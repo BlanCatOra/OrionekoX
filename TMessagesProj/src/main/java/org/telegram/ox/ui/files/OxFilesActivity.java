@@ -1,0 +1,243 @@
+package org.telegram.ox.ui.files;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.json.JSONObject;
+import org.telegram.ox.ui.skin.SkinDocument;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+import java.io.InputStream;
+
+/**
+ * 设定文件页。设计稿 D1 定稿 7-3。
+ *
+ * <pre>
+ * adb shell am start -n <pkg>/org.telegram.ox.ui.files.OxFilesActivity
+ * </pre>
+ */
+public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
+
+    private static final String ASSET = "oxskin/all-skins.json";
+
+    /** 文件列表 View，新建/保存后要刷新。 */
+    @Nullable private OxFilesView filesView;
+    private String agentId;
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        loadSkinIfNeeded();
+        agentId=savedInstanceState==null?getIntent().getStringExtra("agent_id"):savedInstanceState.getString("files.agent");
+        if(agentId!=null&&org.telegram.ox.OxAgentStore.loadAgent(agentId)==null)agentId=null;
+
+        OxFilesView view = new OxFilesView(this);
+        view.setOnBack(this::finish);
+        view.setOnFile(this::openEditor);
+        view.setOnChooseAgent(this::chooseAgent);
+        // 齿轮 → 设置·记忆子页
+        view.setOnMemorySettings(() -> {
+            android.content.Intent i = new android.content.Intent(this,
+                    org.telegram.ox.ui.settings.OxSettingsSubActivity.class);
+            i.putExtra(org.telegram.ox.ui.settings.OxSettingsSubActivity.EXTRA_PAGE,
+                    org.telegram.ox.ui.settings.OxSettingsSubActivity.PAGE_MEMORY);
+            startActivity(i);
+        });
+        // 新建文件：要名字，建空文件，刷新
+        view.setOnNewFile(() -> newFile(view));
+        this.filesView = view;
+        refreshFiles();
+
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.addView(view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(wrap);
+        // 状态栏留白：页面顶栏原来被状态栏盖住。
+        // 用系统给的真实高度，不写死 48dp。
+        org.telegram.ox.ui.shell.OxInsets.edgeToEdge(this);
+        org.telegram.ox.ui.shell.OxInsets.applyWithIme(wrap);
+        // 页面进场：淡入 + 从右侧 16dp 滑入。
+        org.telegram.ox.ui.motion.OxMotion.fadeSlideInX(wrap, org.telegram.ox.ui.motion.OxMotion.PAGE_ENTER_DX);
+
+        applySystemBars();
+        // 统一页面切换动画（M3 forward/backward）
+        org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
+        if(agentId==null)wrap.post(this::chooseAgent);
+    }
+
+    @Override protected void onResume(){super.onResume();if(filesView!=null)refreshFiles();}
+    @Override protected void onSaveInstanceState(Bundle state){state.putString("files.agent",agentId);super.onSaveInstanceState(state);}
+    private void chooseAgent(){
+        java.util.List<org.telegram.ox.OxAgent> agents=org.telegram.ox.OxAgentStore.listAgents();
+        if(agents.isEmpty()){org.telegram.ox.ui.component.OxDialog.toast(this,"请先创建一个Agent");return;}
+        String[] labels=new String[agents.size()];for(int i=0;i<labels.length;i++)labels[i]=agents.get(i).name;
+        org.telegram.ox.ui.component.OxDialog.list(this,labels,which->{agentId=agents.get(which).id;refreshFiles();});
+    }
+    @NonNull private java.io.File workspaceDir() throws java.io.IOException {
+        return org.telegram.ox.OxWaifuStore.workspace(agentId);
+    }
+    private java.io.File workspaceFile(String name)throws java.io.IOException{
+        if(name==null||name.isEmpty()||name.contains("/")||name.contains("\\")||name.equals(".")||name.equals(".."))throw new java.io.IOException("请使用当前工作区中的文件名");
+        java.io.File base=workspaceDir(),raw=new java.io.File(base,name).getAbsoluteFile(),file=raw.getCanonicalFile();
+        if(!base.equals(file.getParentFile())||!raw.equals(file))throw new java.io.IOException("不能打开越界路径或符号链接");return file;
+    }
+
+    /** 刷新文件列表。 */
+    private void refreshFiles() {
+        if (filesView == null) return;
+        if(agentId==null){filesView.setNoAgent();return;}
+        org.telegram.ox.OxAgent owner=org.telegram.ox.OxAgentStore.loadAgent(agentId);
+        if(owner==null){agentId=null;filesView.setNoAgent();return;}
+        filesView.setAgentTitle(owner.name==null?owner.id:owner.name);
+        java.io.File dir;try{dir=workspaceDir();}catch(Exception error){filesView.setNoAgent();org.telegram.ox.ui.component.OxDialog.toast(this,error.getMessage());return;}
+        java.io.File[] all = dir.listFiles();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        java.util.List<String> sizes = new java.util.ArrayList<>();
+        if (all != null) {
+            java.util.Arrays.sort(all, (a, b) ->
+                    a.getName().compareToIgnoreCase(b.getName()));
+            for (java.io.File f : all) {
+                if (!f.isFile() || f.getName().equals("waifu.md.new") || f.getName().equals("waifu.md.bak")) continue;
+                names.add(f.getName());
+                sizes.add(humanSize(f.length()));
+            }
+        }
+        String status="未创建 · 沿用全局";
+        try{org.telegram.ox.OxWaifuStore.Snapshot rules=org.telegram.ox.OxWaifuStore.read(agentId);if(rules.exists){rules.rules();status=humanSize(rules.raw.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);}}
+        catch(Exception invalid){status="规则有误 · 点开修正";}
+        filesView.setAgentFiles(names,sizes,status);
+    }
+
+    /** 字节数转可读大小。 */
+    @NonNull
+    private static String humanSize(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) {
+            return String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0);
+        }
+        return String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    /** 新建文件。 */
+    private void newFile(@NonNull OxFilesView view) {
+        if(agentId==null){chooseAgent();return;}
+        org.telegram.ox.ui.component.OxDialog.prompt(this, "\u65b0\u5efa\u6587\u4ef6",
+                "", name -> {
+                    if (name == null) return;
+                    String n = name.trim();
+                    if (n.isEmpty()) return;
+                    // 没写扩展名就补 .md
+                    if (!n.contains(".")) n = n + ".md";
+                    if(org.telegram.ox.OxWaifuStore.NAME.equalsIgnoreCase(n)){openEditor(org.telegram.ox.OxWaifuStore.NAME);return;}
+                    try {
+                        java.io.File dir=workspaceDir();if(!dir.isDirectory()&&!dir.mkdirs())throw new java.io.IOException("无法创建工作区");
+                        java.io.File f=workspaceFile(n);if (!f.exists()) f.createNewFile();
+                        refreshFiles();
+                    } catch (Throwable t) {
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                                "\u521b\u5efa\u5931\u8d25\uff1a" + t.getMessage());
+                    }
+                });
+    }
+
+    /** 打开编辑器。 */
+    private void openEditor(@NonNull String name) {
+        if(agentId==null){chooseAgent();return;}
+        if(org.telegram.ox.OxWaifuStore.NAME.equals(name)){startActivity(new android.content.Intent(this,OxWaifuActivity.class).putExtra("agent_id",agentId));return;}
+        final java.io.File f;
+        String content = "";
+        try {
+            f=workspaceFile(name);
+            if(f.length()>1024*1024)throw new java.io.IOException("文件超过1MB，请用外部编辑器打开");
+            if (f.exists()) {
+                byte[] buf = new byte[(int) f.length()];
+                java.io.FileInputStream in = new java.io.FileInputStream(f);
+                int off = 0;
+                while (off < buf.length) {
+                    int r = in.read(buf, off, buf.length - off);
+                    if (r < 0) break;
+                    off += r;
+                }
+                in.close();
+                content = new String(buf, 0, off, "UTF-8");
+            }
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    "\u8bfb\u53d6\u5931\u8d25\uff1a" + t.getMessage());
+            return;
+        }
+        final String initial = content;
+        // prompt 接受初始文本，editText 要传 EditText 对象。
+        // 这里用 prompt，它自带输入框。
+        org.telegram.ox.ui.component.OxDialog.prompt(this, name, initial, text -> {
+                    try {
+                        java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+                        out.write(text.getBytes("UTF-8"));
+                        out.close();
+                        refreshFiles();
+                        org.telegram.ox.ui.component.OxDialog.toast(this, "\u5df2\u4fdd\u5b58");
+                    } catch (Throwable t) {
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                                "\u4fdd\u5b58\u5931\u8d25\uff1a" + t.getMessage());
+                    }
+                });
+    }
+
+    private void applySystemBars() {
+        int bg = 0xFFF6F2E9;
+        if (SkinEngine.document() != null) {
+            org.telegram.ox.ui.skin.ResolvedStyle page =
+                    SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+            bg = page.color("background", 0xFFF6F2E9);
+        }
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        getWindow().getDecorView().setBackgroundColor(bg);
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        try {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c == null) return;
+            int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            c.setSystemBarsAppearance(mask, mask);
+        } catch (Throwable t) {
+        org.telegram.ox.OxLog.ignorable("OxFilesActivity", "低版本系统不支持该 API", t);
+        }
+    }
+
+    private void loadSkinIfNeeded() {
+        // 1. 用户存过的当前皮肤
+        try {
+            org.telegram.ox.ui.skin.SkinStore store =
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+            SkinDocument saved = store.loadCurrent(SkinDocument.TARGET_OXUI);
+            if (saved != null) {
+                SkinEngine.setDocument(saved, saved.tokens, saved.isDark());
+                return;
+            }
+        } catch (Throwable t) {
+        org.telegram.ox.OxLog.w("OxFilesActivity", "操作失败", t);
+        }
+
+        if (SkinEngine.document() != null) return;
+        try {
+            InputStream in = getAssets().open(ASSET);
+            byte[] buf = new byte[in.available()];
+            int read = in.read(buf);
+            in.close();
+            JSONObject all = new JSONObject(new String(buf, 0, read, "UTF-8"));
+            JSONObject first = all.optJSONObject("qingmo-light");
+            if (first != null) {
+                SkinDocument doc = SkinDocument.fromJson(first);
+                SkinEngine.setDocument(doc, doc.tokens, doc.isDark());
+            }
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxFilesActivity", "解析 JSON 失败", t);
+        }
+    }
+}

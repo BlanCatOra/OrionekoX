@@ -1,0 +1,655 @@
+package org.telegram.ox;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.SystemClock;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+// Built-in tool set for the M2/M3 agent runtime. All execution stays inside the app process.
+public class OxBuiltinTools {
+
+    public static final Map<String, OxTool> ALL = new LinkedHashMap<>();
+
+    /**
+     * 设备性能分档。原来调 {@code SharedConfig.getDevicePerformanceClass()}，
+     * 但那只是按 SDK_INT + 内存阈值判的；L3 后没有 SharedConfig，
+     * 这里用同一套阈值重写，返回值含义不变（0 低 / 1 中 / 2 高）。
+     */
+    private static int perfClass() {
+        try {
+            int sdk = android.os.Build.VERSION.SDK_INT;
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    OxRuntime.app().getSystemService(android.content.Context.ACTIVITY_SERVICE);
+            if (am == null) return 1;
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            long gb = mi.totalMem / (1024L * 1024L * 1024L);
+            if (sdk >= 30 && gb >= 6) return 2;
+            if (gb >= 3) return 1;
+            return 0;
+        } catch (Throwable t) {
+            return 1;
+        }
+    }
+
+    private static void register(OxTool t) {
+        ALL.put(t.name(), t);
+    }
+
+    static {
+        register(new OxTool.Completing() {
+            @Override public String name() { return "get_time"; }
+            @Override public String description() { return "Get the current local date/time on this device."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() {
+                return schema(new String[0]);
+            }
+            @Override public String execute(JSONObject args) {
+                long now = System.currentTimeMillis();
+                return "unix_ms=" + now + "\n" + java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(now));
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "device_info"; }
+            @Override public String description() { return "Get device model, Android version, Telegram perf class and app settings summary."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() {
+                return schema(new String[0]);
+            }
+            @Override public String execute(JSONObject args) {
+                JSONObject o = new JSONObject();
+                try {
+                    o.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+                    o.put("android", Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")");
+                    o.put("perf_class", perfClass());
+                    o.put("locale", java.util.Locale.getDefault().toString());
+                } catch (Exception t) {
+                    org.telegram.ox.OxLog.e("OxBuiltinTools", "解析 JSON 失败", t);
+                }
+                return o.toString();
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "get_me"; }
+            @Override public String description() { return "Get the local user's display name and the agents on this device."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() {
+                return schema(new String[0]);
+            }
+            @Override public String execute(JSONObject args) {
+                // 原来读 Telegram 账号名。L3 之后没有 Telegram 会话，
+                // 改成读本地昵称 + Agent 清单 —— 这才是这个 app 的「我」。
+                String nick = org.telegram.ox.OxMode.getNickname();
+                StringBuilder sb = new StringBuilder();
+                sb.append("name: ").append(nick == null || nick.isEmpty() ? "(未设置)" : nick);
+                try {
+                    java.util.List<org.telegram.ox.OxAgent> agents =
+                            org.telegram.ox.OxAgentStore.listAgents();
+                    sb.append("\nagents: ").append(agents.size());
+                    for (org.telegram.ox.OxAgent a : agents) {
+                        if (a == null) continue;
+                        sb.append("\n- ").append(a.name == null || a.name.isEmpty() ? a.id : a.name);
+                    }
+                } catch (Throwable t) {
+                    sb.append("\nagents: error ").append(t);
+                }
+                return sb.toString();
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "shell_in_container"; }
+            @Override public String description() { return "Run a shell command inside the built-in Ubuntu container (PRoot userland, sandboxed to the app). First call installs the rootfs (~30MB download). Use for file operations, text processing, package listing inside the container."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() {
+                JSONObject s = schema(new String[]{"command"});
+                try {
+                    JSONObject props = s.optJSONObject("properties");
+                    if (props != null) {
+                        props.put("command", new JSONObject().put("type", "string").put("description", "sh command to run inside the container"));
+                        props.put("timeout_sec", new JSONObject().put("type", "integer").put("description", "optional timeout, default 30"));
+                    }
+                } catch (Exception t) {
+                    org.telegram.ox.OxLog.e("OxBuiltinTools", "解析 JSON 失败", t);
+                }
+                return s;
+            }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String cmd = args.optString("command", "").trim();
+                if (cmd.isEmpty()) return OxToolResult.failed("error: missing 'command'", "builtin_shell_in_container");
+                long timeout = Math.max(5, Math.min(300, args.optInt("timeout_sec", 30))) * 1000L;
+                return org.telegram.ox.OxContainerManager.runResult(cmd, timeout);
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "container_status"; }
+            @Override public String description() { return "Get the Ubuntu container install state (not installed / installing / ready) and basic info. Auto policy."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() {
+                return schema(new String[0]);
+            }
+            @Override public String execute(JSONObject args) {
+                org.json.JSONObject o = new org.json.JSONObject();
+                try {
+                    // 看磁盘，不看 getState()：那个是进程内 volatile，
+                    // 杀进程就回到 STATE_NONE，但 rootfs / proot 还在。
+                    int st = org.telegram.ox.OxContainerManager.getStateOnDisk();
+                    o.put("state", st == org.telegram.ox.OxContainerManager.STATE_READY ? "ready"
+                            : st == org.telegram.ox.OxContainerManager.STATE_INSTALLING ? "installing"
+                            : st == org.telegram.ox.OxContainerManager.STATE_ERROR ? "error: " + org.telegram.ox.OxContainerManager.getErrorText()
+                            : "not installed");
+                    o.put("prootBinary", org.telegram.ox.OxContainerManager.isProotAvailable());
+                    o.put("rootfs", org.telegram.ox.OxContainerManager.isRootfsReady());
+                    o.put("rootfsDiag", org.telegram.ox.OxContainerManager.rootfsDiagnostics());
+                } catch (Exception t) {
+                    org.telegram.ox.OxLog.w("OxBuiltinTools", "操作失败", t);
+                }
+                return o.toString();
+            }
+        });
+
+        register(new OxTool.Completing() {
+            @Override public String name() { return "http_get"; }
+            @Override public String description() { return "HTTP GET a URL and return the first 2000 bytes of the response body. Use for fetching public information."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() {
+                return schema(new String[]{"url"});
+            }
+            @Override public String execute(JSONObject args) throws Exception {
+                String url = args.getString("url");
+                if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                    throw new IllegalArgumentException("url must be http(s)");
+                }
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setConnectTimeout(10_000);
+                    conn.setReadTimeout(20_000);
+                    conn.setRequestProperty("User-Agent", "OrionekoX/0.1.0");
+                    int code = conn.getResponseCode();
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                        String line;
+                        while (sb.length() < 2000 && (line = r.readLine()) != null) {
+                            sb.append(line).append('\n');
+                        }
+                    }
+                    return "HTTP " + code + "\n" + sb;
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        });
+    }
+
+
+    static {
+        register(new OxTool() {
+            @Override public String name() { return "remember"; }
+            @Override public String description() { return "Save a durable fact about the user into this agent's long-term memory library."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[]{"text"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public String executeWithAgent(JSONObject args, OxAgent agent) throws Exception {
+                String text = args.optString("text", "").trim();
+                if (text.isEmpty()) throw new IllegalArgumentException("text is empty");
+                OxMemoryStore.rememberFact(agent.id, text);
+                OxAgentStore.appendMemory(agent.id, text);
+                return "remembered (long-term): " + text;
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "recall"; }
+            @Override public String description() { return "Search this agent's local memory library for relevant past conversation, facts and summaries."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[]{"query"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public String executeWithAgent(JSONObject args, OxAgent agent) {
+                String q = args.optString("query", "").trim();
+                String mode = agent.memoryMode == null ? OxMemoryStore.MODE_NORMAL : agent.memoryMode;
+                String r = OxMemoryStore.recall(agent.id, q, 8,
+                        OxMemoryStore.MODE_OFF.equals(mode) ? OxMemoryStore.MODE_NORMAL : mode);
+                if (!r.isEmpty()) return r;
+                String legacy = OxAgentStore.searchMemory(agent.id, q, 30);
+                if (!legacy.isEmpty()) return legacy;
+                // Imported agents may carry their facts only in the migrated chat history.
+                StringBuilder sb = new StringBuilder();
+                int n = 0;
+                for (OxChatEntry e : OxAgentStore.loadChat(agent.id)) {
+                    if (e.content != null && (q.isEmpty() || e.content.toLowerCase().contains(q.toLowerCase()))) {
+                        sb.append(e.role).append(": ").append(e.content).append('\n');
+                        if (++n >= 10) break;
+                    }
+                }
+                return sb.length() == 0 ? "no matching memory" : sb.toString().trim();
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "memory_search"; }
+            @Override public String description() { return "Search the local memory library with dates and relevance. Use when you suspect an earlier conversation mentioned something but you are not sure."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[]{"query", "limit"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public String executeWithAgent(JSONObject args, OxAgent agent) {
+                String q = args.optString("query", "").trim();
+                int limit = Math.max(1, Math.min(20, args.optInt("limit", 8)));
+                String mode = agent.memoryMode == null ? OxMemoryStore.MODE_NORMAL : agent.memoryMode;
+                String r = OxMemoryStore.recall(agent.id, q, limit,
+                        OxMemoryStore.MODE_OFF.equals(mode) ? OxMemoryStore.MODE_NORMAL : mode);
+                return r.isEmpty() ? "no matching memory for: " + q : r;
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "memory_verify"; }
+            @Override public String description() { return "Verify a claim against the local memory library. Returns dated evidence or an explicit not-found warning; never invent a memory."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[]{"query"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public String executeWithAgent(JSONObject args, OxAgent agent) {
+                String q = args.optString("query", "").trim();
+                if (q.isEmpty()) return "query is empty";
+                return OxMemoryStore.verify(agent.id, q);
+            }
+        });
+
+        register(new OxTool.Completing() {
+            @Override public String name() { return "list_dir"; }
+            @Override public String description() { return "List files in this agent's private workspace."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[]{"path"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public String executeWithAgent(JSONObject args, OxAgent agent) throws Exception {
+                File f = OxAgentStore.resolveWorkspace(agent.id, args.optString("path", "."));
+                if (!f.exists()) throw new java.io.FileNotFoundException("not found");
+                if (!f.isDirectory()) throw new IllegalArgumentException("not a directory");
+                File[] files = f.listFiles();
+                if (files == null) throw new java.io.IOException("cannot list directory");
+                java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                StringBuilder sb = new StringBuilder();
+                int n = 0;
+                for (File c : files) {
+                    if (n++ >= 200) { sb.append("...\n"); break; }
+                    sb.append(c.isDirectory() ? "d " : "f ").append(c.getName());
+                    if (c.isFile()) sb.append("  ").append(c.length()).append("B");
+                    sb.append('\n');
+                }
+                return sb.toString().trim();
+            }
+        });
+
+        register(new OxTool.Completing() {
+            @Override public String name() { return "read_file"; }
+            @Override public String description() { return "Read a UTF-8 text file from this agent's private workspace (max 64 KB)."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"path"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public String executeWithAgent(JSONObject args, OxAgent agent) throws Exception {
+                File f = OxAgentStore.resolveWorkspace(agent.id, args.optString("path", ""));
+                if (!f.exists() || !f.isFile()) throw new java.io.FileNotFoundException("not found");
+                try (FileInputStream in = new FileInputStream(f)) {
+                    byte[] buf = new byte[(int) Math.min(f.length(), 65536)];
+                    int off = 0, n;
+                    while (off < buf.length && (n = in.read(buf, off, buf.length - off)) > 0) off += n;
+                    return new String(buf, 0, off, StandardCharsets.UTF_8);
+                }
+            }
+        });
+
+        register(new OxTool.Completing() {
+            @Override public String name() { return "write_file"; }
+            @Override public String description() { return "Write a UTF-8 text file inside this agent's private workspace."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"path", "content"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public String executeWithAgent(JSONObject args, OxAgent agent) throws Exception {
+                File f = OxAgentStore.resolveWorkspace(agent.id, args.optString("path", ""));
+                File parent = f.getParentFile();
+                if (parent != null) parent.mkdirs();
+                byte[] data = args.optString("content", "").getBytes(StandardCharsets.UTF_8);
+                try (FileOutputStream out = new FileOutputStream(f)) {
+                    out.write(data);
+                }
+                return "wrote " + data.length + " bytes to " + args.optString("path", "");
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "notify"; }
+            @Override public String description() { return "Show a short toast notification on the device."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"text"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                final String text = args.optString("text", "");
+                OxRuntime.runOnUi(() ->
+                        Toast.makeText(OxRuntime.app(), text, Toast.LENGTH_LONG).show());
+                return OxToolResult.of(OxToolResult.State.ACCEPTED, "notified", "ui_dispatch");
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "open_url"; }
+            @Override public String description() { return "Open an http(s) URL in the system browser."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"url"}); }
+            @Override public String execute(JSONObject args) throws Exception {
+                String url = args.optString("url", "").trim();
+                if (!url.startsWith("http://") && !url.startsWith("https://")) throw new IllegalArgumentException("only http(s)");
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                OxRuntime.app().startActivity(i);
+                return "opened " + url;
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "list_skills"; }
+            @Override public String description() { return "List Operit SKILL.md packages found under Download/Operit/skills and Download/Operit2/skills."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[0]); }
+            @Override public String execute(JSONObject args) { return OxSkillStore.listJson(); }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "read_skill"; }
+            @Override public String description() { return "Read one Operit SKILL.md package by its name or folder id."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"name"}); }
+            @Override public String execute(JSONObject args) { return OxSkillStore.read(args.optString("name", "")); }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_dump"; }
+            @Override public String description() { return "Dump the active screen's accessibility tree (text, content descriptions, bounds, clickable flags). Requires the OrionekoX accessibility service."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[0]); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) { return OxAccessibilityService.dumpUiResult(); }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "app_open"; }
+            @Override public String description() { return "Open an installed app by exact package name or part of its launcher label. Uses the launcher intent."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"package", "name"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                try {
+                    String pkg = args.optString("package", "").trim();
+                    String needle = args.optString("name", "").trim().toLowerCase();
+                    if (pkg.isEmpty() && needle.isEmpty()) return OxToolResult.failed("error: package or name is required", "builtin_app_open");
+                    android.content.pm.PackageManager pm = OxRuntime.app().getPackageManager();
+                    Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                    java.util.List<android.content.pm.ResolveInfo> apps = pm.queryIntentActivities(main, 0);
+                    android.content.pm.ResolveInfo chosen = null;
+                    android.content.pm.ResolveInfo contains = null;
+                    for (android.content.pm.ResolveInfo ri : apps) {
+                        if (ri.activityInfo == null) continue;
+                        String p = ri.activityInfo.packageName;
+                        if (!pkg.isEmpty() && pkg.equals(p)) {
+                            chosen = ri;
+                            break;
+                        }
+                        if (needle.isEmpty()) continue;
+                        String label = ri.loadLabel(pm).toString().toLowerCase();
+                        if (label.equals(needle)) {
+                            chosen = ri;
+                            break;
+                        }
+                        if (contains == null && (label.contains(needle) || p.toLowerCase().contains(needle))) {
+                            contains = ri;
+                        }
+                    }
+                    if (chosen == null) chosen = contains;
+                    if (chosen == null) return OxToolResult.failed("error: app not found", "builtin_app_open");
+                    Intent launch = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                    launch.setComponent(new android.content.ComponentName(
+                            chosen.activityInfo.packageName, chosen.activityInfo.name));
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    OxRuntime.app().startActivity(launch);
+                    return OxToolResult.of(OxToolResult.State.ACCEPTED, "opened " + chosen.loadLabel(pm) + " (" + chosen.activityInfo.packageName + ")", "ui_dispatch");
+                } catch (Throwable t) {
+                    return OxToolResult.failed("error: " + t.getMessage(), "builtin_app_open");
+                }
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_tap"; }
+            @Override public String description() { return "Tap a screen coordinate in pixels using the accessibility gesture API. Requires the accessibility service."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"x", "y"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                int x = intArg(args, "x"), y = intArg(args, "y");
+                if (x < 0 || y < 0) return OxToolResult.failed("error: x and y are required", "builtin_ui_tap");
+                return OxToolResult.decision(OxAccessibilityService.tap(x, y), OxToolResult.State.ACCEPTED, "tapped " + x + "," + y, "error: gesture dispatch failed or service disabled", "gesture_dispatch");
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_long_press"; }
+            @Override public String description() { return "Long-press a screen coordinate in pixels (default 900 ms) using the accessibility gesture API. Requires the accessibility service."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"x", "y", "duration_ms"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                int x = intArg(args, "x"), y = intArg(args, "y"), duration = intArg(args, "duration_ms");
+                if (x < 0 || y < 0) return OxToolResult.failed("error: x and y are required", "builtin_ui_long_press");
+                return OxToolResult.decision(OxAccessibilityService.longPress(x, y, duration > 0 ? duration : 900), OxToolResult.State.ACCEPTED, "long-pressed " + x + "," + y, "error: gesture dispatch failed or service disabled", "gesture_dispatch");
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_swipe"; }
+            @Override public String description() { return "Swipe from one screen coordinate to another in pixels. Optional duration_ms (50-2000). Requires the accessibility service."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"x1", "y1", "x2", "y2"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                int x1 = intArg(args, "x1"), y1 = intArg(args, "y1"), x2 = intArg(args, "x2"), y2 = intArg(args, "y2");
+                int duration = intArg(args, "duration_ms");
+                if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) return OxToolResult.failed("error: coordinates are required", "builtin_ui_swipe");
+                return OxToolResult.decision(OxAccessibilityService.swipe(x1, y1, x2, y2, duration > 0 ? duration : 300), OxToolResult.State.ACCEPTED, "swiped", "error: gesture dispatch failed or service disabled", "gesture_dispatch");
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_key"; }
+            @Override public String description() { return "Press a global navigation key: back, home, recents, notifications, quick_settings or power. Requires the accessibility service."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"key"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String key = args.optString("key", "");
+                return OxToolResult.decision(OxAccessibilityService.globalAction(key), OxToolResult.State.ACCEPTED, "pressed " + key, "error: unknown key or service disabled", "global_action");
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_tap_text"; }
+            @Override public String description() { return "Find a visible text or content description on screen and click it. Case-insensitive substring match. Requires the accessibility service."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"text"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String text = args.optString("text", "").trim();
+                if (text.isEmpty()) return OxToolResult.failed("error: text is required", "builtin_ui_tap_text");
+                return OxAccessibilityService.tapTextResult(text);
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_long_press_text"; }
+            @Override public String description() { return "Find visible text or content description and long-press its center (default 900 ms), useful for application context menus. Requires the accessibility service."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"text", "duration_ms"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String text = args.optString("text", "").trim();
+                if (text.isEmpty()) return OxToolResult.failed("error: text is required", "builtin_ui_long_press_text");
+                return OxAccessibilityService.longPressTextResult(text, intArg(args, "duration_ms"));
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_wait_text"; }
+            @Override public String description() { return "Wait up to timeout_ms (default 5000, max 15000) for visible text or a content description to appear. Returns the label and bounds, or a timeout message."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"text", "timeout_ms"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String text = args.optString("text", "").trim();
+                if (text.isEmpty()) return OxToolResult.failed("error: text is required", "builtin_ui_wait_text");
+                return OxAccessibilityService.waitForTextResult(text, intArg(args, "timeout_ms"));
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_input_text"; }
+            @Override public String description() { return "Type text into the focused or first editable field. Optional target selects a field by visible text, content description or hint."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"text", "target"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                if (!args.has("text")) return OxToolResult.failed("error: text is required", "builtin_ui_input_text");
+                return OxAccessibilityService.inputTextResult(args.optString("target", ""), args.optString("text", ""));
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_find_text"; }
+            @Override public String description() { return "Find visible text by scrolling the active scrollable container up to max_scrolls times. Set direction=backward to scroll up. Returns label, bounds and clickable flag without clicking."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"text", "max_scrolls", "direction"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String text = args.optString("text", "").trim();
+                if (text.isEmpty()) return OxToolResult.failed("error: text is required", "builtin_ui_find_text");
+                int max = intArg(args, "max_scrolls");
+                boolean backward = "backward".equalsIgnoreCase(args.optString("direction", ""));
+                return OxAccessibilityService.findTextScrolledResult(text, max > 0 ? max : 5, false, backward);
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_scroll_tap_text"; }
+            @Override public String description() { return "Scroll the active container until the text is found, then click it. max_scrolls defaults to 5; direction=backward scrolls up."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"text", "max_scrolls", "direction"}); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String text = args.optString("text", "").trim();
+                if (text.isEmpty()) return OxToolResult.failed("error: text is required", "builtin_ui_scroll_tap_text");
+                int max = intArg(args, "max_scrolls");
+                boolean backward = "backward".equalsIgnoreCase(args.optString("direction", ""));
+                return OxAccessibilityService.findTextScrolledResult(text, max > 0 ? max : 5, true, backward);
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_ocr"; }
+            @Override public String description() { return "Take the current screen and run on-device text recognition. Returns recognized text blocks with approximate bounds. Requires the accessibility service and Google Play Services OCR."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[0]); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                OxToolResult shot=OxAccessibilityService.screenshotResult();
+                if(shot.state!=OxToolResult.State.SUCCEEDED)return shot;
+                String path=shot.output;
+                android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeFile(path);
+                if (bitmap == null) return OxToolResult.failed("error: could not decode screenshot", "builtin_ui_ocr");
+                com.google.android.gms.vision.text.TextRecognizer recognizer = null;
+                try {
+                    recognizer = new com.google.android.gms.vision.text.TextRecognizer.Builder(OxRuntime.app()).build();
+                    if (!recognizer.isOperational()) {
+                        return OxToolResult.failed("error: OCR model is not available yet (Google Play Services may still be downloading it)", "builtin_ui_ocr");
+                    }
+                    com.google.android.gms.vision.Frame frame = new com.google.android.gms.vision.Frame.Builder().setBitmap(bitmap).build();
+                    android.util.SparseArray<com.google.android.gms.vision.text.TextBlock> blocks = recognizer.detect(frame);
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < blocks.size(); i++) {
+                        com.google.android.gms.vision.text.TextBlock block = blocks.valueAt(i);
+                        if (block == null) continue;
+                        android.graphics.Rect r = block.getBoundingBox();
+                        if (sb.length() > 0) sb.append('\n');
+                        sb.append(block.getValue());
+                        if (r != null) sb.append(" [").append(r.left).append(',').append(r.top).append("][").append(r.right).append(',').append(r.bottom).append(']');
+                        if (sb.length() > 8000) break;
+                    }
+                    return OxToolResult.of(OxToolResult.State.SUCCEEDED, sb.length() == 0 ? "(no text recognized)" : sb.toString(), "ocr_result");
+                } catch (Throwable t) {
+                    return OxToolResult.failed("error: " + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()), "builtin_ui_ocr");
+                } finally {
+                    if (recognizer != null) recognizer.release();
+                    bitmap.recycle();
+                }
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "ui_screenshot"; }
+            @Override public String description() { return "Capture the current screen to a PNG in the app's oxauto folder and return the absolute path. Requires Android 11+ and the accessibility service."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[0]); }
+            @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) { return OxAccessibilityService.screenshotResult(); }
+        });
+    }
+
+    private static int intArg(JSONObject args, String key) {
+        if (args == null) return -1;
+        Object value = args.opt(key);
+        if (value instanceof Number) return ((Number) value).intValue();
+        if (value != null) {
+            try {
+                return Integer.parseInt(value.toString().trim());
+            } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxBuiltinTools", "操作失败", t);
+            }
+        }
+        return -1;
+    }
+
+    private static JSONObject schema(String[] requiredProps) {
+        JSONObject s = new JSONObject();
+        try {
+            s.put("type", "object");
+            JSONObject props = new JSONObject();
+            for (String p : requiredProps) {
+                props.put(p, new JSONObject().put("type", "string"));
+            }
+            s.put("properties", props);
+            JSONArray req = new JSONArray();
+            for (String p : requiredProps) req.put(p);
+            if (requiredProps.length > 0) s.put("required", req);
+        } catch (Exception t) {
+            org.telegram.ox.OxLog.e("OxBuiltinTools", "解析 JSON 失败", t);
+        }
+        return s;
+    }
+}

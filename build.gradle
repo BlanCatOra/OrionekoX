@@ -1,0 +1,48 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+buildscript {
+    repositories {
+        mavenCentral()
+        google()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.2'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0"
+    }
+}
+repositories {
+    google()
+}
+
+// 所有模块统一用 Google Maven + Maven Central。
+// 原来还有 flatDir 指向 TMessagesProj/libs（放 sing-box 的 libbox-lx.aar），
+// P1 删了应用内代理之后那个 libs 目录已经空了，P7 一起删掉。
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+// kotlin-stdlib 1.8 之后把 jdk7 / jdk8 的内容并进了主包。
+// 旧依赖还会带进 kotlin-stdlib-jdk7 / -jdk8，两份同名类会在打包时撞车
+// （checkDebugDuplicateClasses 直接失败）。全局禁掉这两个模块，
+// 只保留 kotlin-stdlib 本体 —— 类不会少，因为内容已经在主包里了。
+allprojects {
+    configurations.all {
+        exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+        exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+    }
+}
+
+// 所有 APK 模块统一忽略的打包噪音（VCS 目录、缩略图缓存、编辑器备份）。
+// 原来这里还有一段「剥掉 JLatexMath 字体」的逻辑 —— jlatexmath 模块已随 P7 删除，
+// 那段没有作用对象了。
+subprojects {
+    plugins.withId('com.android.application') {
+        android {
+            androidResources {
+                ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+            }
+        }
+    }
+}

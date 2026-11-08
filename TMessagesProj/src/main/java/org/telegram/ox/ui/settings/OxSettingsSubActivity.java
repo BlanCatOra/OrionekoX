@@ -1,0 +1,1296 @@
+package org.telegram.ox.ui.settings;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.ui.motion.OxMotion;
+import org.telegram.ox.ui.shell.OxInsets;
+import org.telegram.ox.ui.skin.SkinEngine;
+import org.telegram.ox.ui.font.OxFonts;
+
+/**
+ * 设置子页容器。设计稿：设置页里「终端 / 记忆 / 对话 / 外观」四个组
+ * 点标题进入独立子页，其余三个组（账户 / 隐私 / 关于）原地展开。
+ *
+ * <pre>
+ * adb shell am start -n &lt;pkg&gt;/org.telegram.ox.ui.settings.OxSettingsSubActivity \
+ *     --es page terminal
+ * </pre>
+ *
+ * <p>四个子页共用同一个容器，内容按 {@code page} 参数决定。
+ */
+public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
+
+    /** 皮肤导入：选 .oxtheme / theme.json。 */
+    private static final int REQ_SKIN_IMPORT = 4501;
+    /** 皮肤导出：存 .oxtheme。 */
+    private static final int REQ_SKIN_EXPORT = 4502;
+
+    /** 子页标识。 */
+    public static final String EXTRA_PAGE = "page";
+
+    public static final String PAGE_TERMINAL = "terminal";
+    public static final String PAGE_MEMORY = "memory";
+    public static final String PAGE_CHAT = "chat";
+    public static final String PAGE_LOOK = "look";
+    public static final String PAGE_BACKGROUND = "background";
+
+    private static final float HEADER_H = 52f;
+    private static final float HEADER_PAD_H = 8f;
+    private static final float HEADER_BTN = 44f;
+    private static final float TITLE_SP = 17f;
+
+    // 以下数值全部对齐父页 OxSettingsView，保证子页和父页的框一样大。
+    private static final float ROW_H = 46f;
+    private static final float ROW_PAD_H = 16f;
+    private static final float ROW_SP = 14f;
+    private static final float ROW_VALUE_SP = 13f;
+    private static final float ROW_CHEV = 13f;
+    private static final float ROW_CHEV_GAP = 6f;
+
+    private static final float CARD_RADIUS = 16f;
+    private static final float GROUP_MARGIN_H = 16f;
+    private static final float GROUP_GAP = 18f;
+    private static final float GROUP_PAD_H = 16f;
+    private static final float GROUP_PAD_V = 14f;
+    private static final float GROUP_SP = 15f;
+
+    @NonNull
+    private String page = PAGE_TERMINAL;
+    @Nullable private LinearLayout contentColumn;
+
+    @Override
+    protected void onCreate(@Nullable Bundle b) {
+        super.onCreate(b);
+        OxSettingsActivity.loadSkinIfNeeded(this);
+
+        String p = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_PAGE);
+        if (p != null) page = p;
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        root.addView(buildHeader(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(HEADER_H)));
+
+        LinearLayout col = new LinearLayout(this);
+        contentColumn = col;
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(8), 0, dp(24));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(col, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        buildContent(col);
+
+        FrameLayout wrap = new org.telegram.ox.ui.shell.OxMaterialScene(this, "settings");
+        wrap.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(wrap);
+
+        OxInsets.edgeToEdge(this);
+        OxInsets.applyBoth(wrap);
+        OxMotion.fadeSlideInX(wrap, OxMotion.PAGE_ENTER_DX);
+
+        applySystemBars();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (PAGE_LOOK.equals(page) || PAGE_BACKGROUND.equals(page)) rebuild();
+    }
+
+    /** 顶栏：返回 + 标题。 */
+    @NonNull
+    private View buildHeader() {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(HEADER_PAD_H), 0, dp(HEADER_PAD_H), 0);
+
+        ImageView back = new ImageView(this);
+        back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        back.setImageDrawable(new OxIconDrawable(OxIcons.get("back")));
+        back.setColorFilter(color("foreground", 0xFF0A251F));
+        back.setTag("back");
+        back.setBackground(null);
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            back.setPadding(dp(12), dp(12), dp(12), dp(12));
+            org.telegram.ox.ui.shell.OxMaterial.apply(back,
+                    org.telegram.ox.ui.shell.OxMaterial.resolve(
+                            org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL,
+                            org.telegram.ox.OxMode.getMaterialStudy(), 22),
+                    org.telegram.ox.ui.shell.OxMaterial.surface(SkinEngine.isDark()), 0);
+        }
+        back.setOnClickListener(v -> finish());
+        OxMotion.press(back);
+        header.addView(back, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
+
+        TextView title = new TextView(this);
+        title.setText(titleOf(page));
+        title.setTextColor(color("foreground", 0xFF0A251F));
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, TITLE_SP);
+        title.setTypeface(OxFonts.medium(this));
+        title.setIncludeFontPadding(false);
+        title.setGravity(Gravity.CENTER);
+        title.setTag("subTitle");
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        header.addView(title, tlp);
+
+        // 右侧占位，让标题真正居中
+        View spacer = new View(this);
+        header.addView(spacer, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
+
+        return header;
+    }
+
+    @NonNull
+    private static String titleOf(@NonNull String page) {
+        switch (page) {
+            case PAGE_MEMORY: return "记忆";
+            case PAGE_CHAT: return "对话";
+            case PAGE_LOOK: return "外观";
+            case PAGE_BACKGROUND: return "页面背景";
+            default: return "终端";
+        }
+    }
+
+    /** 按 page 建内容。 */
+    private void buildContent(@NonNull LinearLayout col) {
+        switch (page) {
+            case PAGE_TERMINAL: buildTerminal(col); break;
+            case PAGE_MEMORY: buildMemory(col); break;
+            case PAGE_CHAT: buildChat(col); break;
+            case PAGE_LOOK: buildLook(col); break;
+            case PAGE_BACKGROUND: buildBackground(col); break;
+            default: buildTerminal(col); break;
+        }
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 终端
+    // ══════════════════════════════════════════════════════
+    private void buildTerminal(@NonNull LinearLayout col) {
+        col.addView(groupTitle("会话"), titleLp());
+        LinearLayout c1 = card();
+        c1.addView(row("默认 Shell", shellName(),
+                () -> pickShell(c1)), lp());
+        c1.addView(divider());
+        c1.addView(row("滚动缓冲行数",
+                String.valueOf(org.telegram.ox.OxMode.getTermBuffer()),
+                () -> pickBuffer(c1)), lp());
+        c1.addView(divider());
+        c1.addView(row("字体大小",
+                org.telegram.ox.OxMode.getTermFontSize() + "sp",
+                () -> pickFontSize(c1)), lp());
+        c1.addView(divider());
+        c1.addView(row("终端密码", org.telegram.ox.OxMode.getTermSecret().isEmpty() ? "未配置" : "已配置",
+                this::editTerminalSecret), lp());
+        col.addView(c1, lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("容器"), titleLp());
+        LinearLayout c2 = card();
+        boolean on = org.telegram.ox.OxMode.isContainerEnabled();
+        c2.addView(row("OxLinux 容器", on ? "已启用" : "未启用", () -> {
+            org.telegram.ox.OxMode.setContainerEnabled(!on);
+            rebuild();
+        }), lp());
+        c2.addView(divider());
+        c2.addView(row("镜像源", mirrorName(), () -> pickMirror(c2)), lp());
+        c2.addView(divider());
+        c2.addView(row("系统版本", org.telegram.ox.OxMode.getContainerVersion(),
+                () -> pickVersion(c2)), lp());
+        c2.addView(divider());
+        c2.addView(row("安装状态", containerStateLabel(), this::installContainer), lp());
+        c2.addView(divider());
+        c2.addView(row("诊断信息", "", this::showContainerDiagnostics), lp());
+        c2.addView(divider());
+        // 自检：真的走一遍 Agent 会走的 shell_in_container 工具。
+        // 光有「已就绪」不代表 Agent 那条路通 —— 状态只看磁盘，
+        // 而工具执行要走 OxContainerManager.run()，两者的失败点不一样
+        // （loader、绑定项、proot 参数）。这一行把工具本身跑一次给结论。
+        c2.addView(row("运行自检", "跑一次 shell_in_container", this::runContainerSelfTest), lp());
+        col.addView(c2, lp());
+    }
+
+    /**
+     * 容器状态文案。
+     *
+     * <p>把 {@code OxContainerManager} 的四个状态翻译成人话。
+     * 「已就绪」还区分 proot 是否可用 —— 只有 rootfs 没有 proot 是装不全的。
+     */
+    @NonNull
+    private String containerStateLabel() {
+        switch (org.telegram.ox.OxContainerManager.getState()) {
+            case org.telegram.ox.OxContainerManager.STATE_READY:
+                return "已就绪";
+            case org.telegram.ox.OxContainerManager.STATE_INSTALLING:
+                return "安装中…";
+            case org.telegram.ox.OxContainerManager.STATE_ERROR:
+                String e = org.telegram.ox.OxContainerManager.getErrorText();
+                return e == null || e.isEmpty() ? "安装失败" : "安装失败";
+            default:
+                // state 是进程内 volatile，杀进程后会回到 STATE_NONE。
+                // 所以这里要靠磁盘上的实物判断，不能只看 state ——
+                // 否则装好的容器重进设置页会显示「部分就绪」。
+                boolean proot = org.telegram.ox.OxContainerManager.isProotAvailable();
+                boolean rootfs = org.telegram.ox.OxContainerManager.isRootfsReady();
+                if (proot && rootfs) return "已就绪";
+                if (!proot) return "缺少 proot";
+                if (!rootfs) return "未安装";
+                return "部分就绪";
+        }
+    }
+
+    /**
+     * 装容器。
+     *
+     * <p>这一步原来只能从终端页的一个私有方法触发，而那个方法
+     * ({@code OxTerminalActivity.installContainer}) 没有任何调用方 ——
+     * 也就是说用户根本没有路径装容器，OxLinux 那一整块功能等于不可用。
+     * 现在把入口放在设置 → 终端 → 容器里（用户找容器设置会来这里）。
+     *
+     * <p>下载 30 MB rootfs，跑在后台线程上，进度用一个不可取消的提示表示。
+     */
+    private void installContainer() {
+        if (org.telegram.ox.OxContainerManager.getState()
+                == org.telegram.ox.OxContainerManager.STATE_INSTALLING) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "正在安装，请稍候");
+            return;
+        }
+        String state = containerStateLabel();
+        if ("已就绪".equals(state)) {
+            org.telegram.ox.ui.component.OxDialog.confirm(this, "容器已就绪",
+                    "OxLinux 容器已经装好，可以直接在终端里切到容器模式。\n\n"
+                            + "要重新安装吗？会先清掉现有的 rootfs。",
+                    "重新安装", () -> doInstallContainer(true));
+            return;
+        }
+        org.telegram.ox.ui.component.OxDialog.confirm(this, "安装 OxLinux 容器",
+                "下载并解压 Ubuntu rootfs（约 30 MB，只在第一次需要）。\n\n"
+                        + "装好之后终端可以切到容器模式，Agent 的 "
+                        + "shell_in_container 工具也才能用。\n\n"
+                        + "建议连 Wi-Fi。",
+                "开始安装", () -> doInstallContainer(false));
+    }
+
+    private void doInstallContainer(boolean force) {
+        final Runnable closer = org.telegram.ox.ui.component.OxDialog.progress(
+                this, "正在安装容器…（约 30 MB）");
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            String message;
+            try {
+                String r = org.telegram.ox.OxContainerManager.ensureInstalled();
+                if ("ready".equals(r)) {
+                    message = "安装完成。\n\n" + org.telegram.ox.OxContainerManager.rootfsDiagnostics();
+                } else {
+                    message = "安装失败：" + r;
+                }
+            } catch (Throwable t) {
+                message = "安装失败：" + (t.getMessage() == null
+                        ? t.getClass().getSimpleName() : t.getMessage());
+            }
+            final String text = message;
+            org.telegram.ox.OxRuntime.runOnUi(() -> {
+                closer.run();
+                if (isFinishing() || isDestroyed()) return;
+                org.telegram.ox.ui.component.OxDialog.alert(this, "OxLinux 容器", text);
+                rebuild();
+            });
+        });
+    }
+
+    /** 诊断：rootfs 路径、proot 是否可用、目录大小。 */
+    /**
+     * 容器自检：走 Agent 真正会用的那个工具，而不是直接调底层。
+     *
+     * <p>为什么必须走工具而不是直接 {@code OxContainerManager.run}：
+     * 工具层有超时、参数校验、异常包装，Agent 拿到的是工具的输出。
+     * 自检跑通才说明 Agent 那条链路是通的。
+     */
+    private void runContainerSelfTest() {
+        final Runnable closer = org.telegram.ox.ui.component.OxDialog.progress(this, "正在容器里执行…");
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            String body;
+            try {
+                org.telegram.ox.OxTool tool =
+                        org.telegram.ox.OxBuiltinTools.ALL.get("shell_in_container");
+                if (tool == null) {
+                    body = "失败：内置工具表里没有 shell_in_container";
+                } else {
+                    org.json.JSONObject args = new org.json.JSONObject();
+                    args.put("command", "echo SELF_TEST_OK; uname -m; "
+                            + "head -1 /etc/os-release; echo $((6*7)); pwd");
+                    args.put("timeout_sec", 60);
+                    String out = tool.execute(args);
+                    body = (out == null || out.trim().isEmpty())
+                            ? "容器返回空输出（工具可能未安装）" : out;
+                }
+            } catch (Throwable t) {
+                body = "失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+            }
+            final String text = body;
+            org.telegram.ox.OxRuntime.runOnUi(() -> {
+                closer.run();
+                if (isFinishing() || isDestroyed()) return;
+                org.telegram.ox.ui.component.OxDialog.alert(this, "shell_in_container 自检", text);
+            });
+        });
+    }
+
+    private void showContainerDiagnostics() {
+        String body;
+        try {
+            body = org.telegram.ox.OxContainerManager.rootfsDiagnostics();
+            if (body == null || body.trim().isEmpty()) body = "（没有诊断信息）";
+            String err = org.telegram.ox.OxContainerManager.getErrorText();
+            if (err != null && !err.isEmpty()) body += "\n\n最近一次错误：\n" + err;
+        } catch (Throwable t) {
+            body = "读取失败：" + t.getMessage();
+        }
+        org.telegram.ox.ui.component.OxDialog.alert(this, "容器诊断", body);
+    }
+
+    @NonNull
+    private String shellName() {
+        return org.telegram.ox.OxMode.getTermShell();
+    }
+
+    private void editTerminalSecret() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        TextView hint = new TextView(this);
+        hint.setText("用于密码快捷键，仅在终端关闭输入回显时填入，不自动回车。保存在本机应用私有设置中，不随皮肤导出。留空保存可清除。");
+        hint.setTextSize(14); hint.setTextColor(color("muted",0xff9a9ca5));
+        hint.setPadding(0,0,0,dp(16)); content.addView(hint);
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("输入新密码"); input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setTextColor(color("foreground",0xfff5f5f7));
+        content.addView(input,new LinearLayout.LayoutParams(-1,dp(52)));
+        TextView error = new TextView(this); error.setTextColor(0xfff07379); error.setTextSize(13);
+        error.setPadding(0,dp(10),0,0); content.addView(error);
+        final android.app.Dialog[] dialog = new android.app.Dialog[1];
+        final java.util.concurrent.atomic.AtomicBoolean saving = new java.util.concurrent.atomic.AtomicBoolean();
+        dialog[0] = org.telegram.ox.ui.component.OxDialog.formDialogValidated(this,"终端密码",content,"保存",()->{
+            if(saving.get()) return false;
+            String value=input.getText().toString();
+            if(value.length()>1024 || value.indexOf('\n')>=0 || value.indexOf('\r')>=0 || value.indexOf('\0')>=0){
+                error.setText("密码最多 1024 个字符，不能包含换行或空字符。");return false;
+            }
+            saving.set(true); input.setEnabled(false); error.setText("正在保存…");
+            new Thread(()->{
+                boolean saved=org.telegram.ox.OxMode.saveTermSecret(value);
+                runOnUiThread(()->{
+                    saving.set(false);
+                    if(isDestroyed()) return;
+                    if(saved){input.setText("");dialog[0].dismiss();rebuild();}
+                    else {input.setEnabled(true);error.setText("保存失败，请重试。输入仍保留。");}
+                });
+            },"ox-terminal-secret").start();
+            return false;
+        });
+        dialog[0].setOnDismissListener(d -> input.setText(""));
+    }
+
+    @NonNull
+    private String mirrorName() {
+        String m = org.telegram.ox.OxMode.getContainerMirror();
+        if ("official".equals(m)) return "Ubuntu 官方";
+        if ("tuna".equals(m)) return "清华 TUNA";
+        if ("aliyun".equals(m)) return "阿里云";
+        return m;
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 记忆
+    // ══════════════════════════════════════════════════════
+    private void buildMemory(@NonNull LinearLayout col) {
+        col.addView(groupTitle("存储"), titleLp());
+        LinearLayout c1 = card();
+        c1.addView(row("记忆总开关",
+                org.telegram.ox.OxMode.isMemoryOn() ? "开启" : "关闭",
+                () -> {
+                    org.telegram.ox.OxMode.setMemoryOn(!org.telegram.ox.OxMode.isMemoryOn());
+                    rebuild();
+                }), lp());
+        c1.addView(divider());
+        c1.addView(row("自动总结",
+                org.telegram.ox.OxMode.isAutoSummaryOn() ? "开启" : "关闭",
+                () -> {
+                    org.telegram.ox.OxMode.setAutoSummaryOn(
+                            !org.telegram.ox.OxMode.isAutoSummaryOn());
+                    rebuild();
+                }), lp());
+        c1.addView(divider());
+        c1.addView(row("存储位置",
+                org.telegram.ox.OxMode.getMemoryStorage(),
+                () -> pickStorage(c1)), lp());
+        col.addView(c1, lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("检索"), titleLp());
+        LinearLayout c2 = card();
+        c2.addView(row("向量辅助记忆",
+                org.telegram.ox.OxMode.isVectorMemoryOn() ? "已启用" : "未启用",
+                () -> {
+                    org.telegram.ox.OxMode.setVectorMemoryOn(
+                            !org.telegram.ox.OxMode.isVectorMemoryOn());
+                    rebuild();
+                }), lp());
+        c2.addView(divider());
+        c2.addView(row("召回条数",
+                String.valueOf(org.telegram.ox.OxMode.getMemoryRecall()),
+                () -> pickRecall(c2)), lp());
+        col.addView(c2, lp());
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 对话
+    // ══════════════════════════════════════════════════════
+    private void buildChat(@NonNull LinearLayout col) {
+        col.addView(groupTitle("模型"), titleLp());
+        LinearLayout c1 = card();
+        c1.addView(row("默认模型", org.telegram.ox.OxMode.getModelLabel(),
+                () -> pickModel(c1)), lp());
+        c1.addView(divider());
+        c1.addView(row("温度",
+                String.format(java.util.Locale.US, "%.1f",
+                        org.telegram.ox.OxMode.getTemperature()),
+                () -> pickTemperature(c1)), lp());
+        c1.addView(divider());
+        c1.addView(row("测试连接", "点一下发个请求", () -> testConnection(c1)), lp());
+        col.addView(c1, lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("展示"), titleLp());
+        LinearLayout c2 = card();
+        c2.addView(row("思考展示",
+                org.telegram.ox.OxMode.isShowThinking() ? "展开" : "折叠",
+                () -> {
+                    org.telegram.ox.OxMode.setShowThinking(
+                            !org.telegram.ox.OxMode.isShowThinking());
+                    rebuild();
+                }), lp());
+        c2.addView(divider());
+        c2.addView(row("工具调用",
+                org.telegram.ox.OxMode.isShowTools() ? "展开" : "折叠",
+                () -> {
+                    org.telegram.ox.OxMode.setShowTools(
+                            !org.telegram.ox.OxMode.isShowTools());
+                    rebuild();
+                }), lp());
+        c2.addView(divider());
+        c2.addView(row("消息竖线",
+                org.telegram.ox.OxMode.isShowRail() ? "显示" : "隐藏",
+                () -> {
+                    org.telegram.ox.OxMode.setShowRail(
+                            !org.telegram.ox.OxMode.isShowRail());
+                    rebuild();
+                }), lp());
+        c2.addView(divider());
+        c2.addView(row("切句模式", splitModeName(), () -> pickSplitMode(c2)), lp());
+        col.addView(c2, lp());
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 外观
+    // ══════════════════════════════════════════════════════
+    private void buildLook(@NonNull LinearLayout col) {
+        col.addView(groupTitle("启动"), titleLp());
+        LinearLayout startup = card();
+        startup.addView(row("启动页", org.telegram.ox.OxMode.isSplashEnabled() ? "欢迎页" : "直接进入首页",
+                () -> startActivity(new Intent(this, OxStartupSettingsActivity.class))), lp());
+        col.addView(startup, lp());
+        col.addView(gap(GROUP_GAP));
+        col.addView(groupTitle("材质"), titleLp());
+        LinearLayout material = card();
+        material.addView(row("现代材质", org.telegram.ox.OxMode.isModernMaterialEnabled() ? "开启" : "关闭", () -> {
+            org.telegram.ox.OxMode.setModernMaterialEnabled(!org.telegram.ox.OxMode.isModernMaterialEnabled());
+            recreate();
+        }), lp());
+        material.addView(divider());
+        material.addView(row("玻璃调校", materialName(), () -> pickMaterialStudy()), lp());
+        material.addView(divider());
+        material.addView(row("背景折射", org.telegram.ox.OxMode.isMaterialRefractionEnabled() ? "开启" : "关闭", () -> {
+            org.telegram.ox.OxMode.setMaterialRefractionEnabled(!org.telegram.ox.OxMode.isMaterialRefractionEnabled());
+            recreate();
+        }), lp());
+        material.addView(divider());
+        material.addView(row("背景图片", org.telegram.ox.ui.shell.OxWallpaper.selectedName(),
+                () -> startActivity(new Intent(this, OxWallpaperActivity.class))), lp());
+        material.addView(divider());
+        material.addView(row("页面背景", "分别调节", () -> startActivity(
+                new Intent(this, OxSettingsSubActivity.class).putExtra(EXTRA_PAGE, PAGE_BACKGROUND))), lp());
+        col.addView(material, lp());col.addView(gap(GROUP_GAP));
+        col.addView(groupTitle("可读性与光学"),titleLp());
+        LinearLayout accessibility=card();
+        accessibility.addView(row("高精度折射",org.telegram.ox.OxMode.isHighQualityOptics()?"开启":"关闭",()->{
+            org.telegram.ox.OxMode.setHighQualityOptics(!org.telegram.ox.OxMode.isHighQualityOptics());recreate();}),lp());
+        accessibility.addView(divider());
+        accessibility.addView(row("减少透明",org.telegram.ox.OxMode.isReducedTransparency()?"开启":"关闭",()->{
+            org.telegram.ox.OxMode.setReducedTransparency(!org.telegram.ox.OxMode.isReducedTransparency());recreate();}),lp());
+        accessibility.addView(divider());
+        accessibility.addView(row("增强对比",org.telegram.ox.OxMode.isIncreasedContrast()?"开启":"关闭",()->{
+            org.telegram.ox.OxMode.setIncreasedContrast(!org.telegram.ox.OxMode.isIncreasedContrast());recreate();}),lp());
+        accessibility.addView(divider());
+        accessibility.addView(row("减少动态",org.telegram.ox.OxMode.isReducedMotion()?"开启":"关闭",()->{
+            org.telegram.ox.OxMode.setReducedMotion(!org.telegram.ox.OxMode.isReducedMotion());recreate();}),lp());
+        col.addView(accessibility,lp());col.addView(gap(GROUP_GAP));
+        col.addView(groupTitle("皮肤"), titleLp());
+        LinearLayout c1 = card();
+        c1.addView(row("皮肤", skinName(), () -> {
+            startActivity(new Intent(this, OxSkinEditorActivity.class));
+        }), lp());
+        c1.addView(divider());
+        c1.addView(row("深色风格", darkStyleName(), () -> org.telegram.ox.ui.skin.DarkStylePicker.show(this,
+                org.telegram.ox.ui.skin.SkinSwitcher.getStyle(this),style->{
+                    org.telegram.ox.ui.skin.SkinSwitcher.setStyle(this,style);
+                    if(org.telegram.ox.ui.skin.SkinSwitcher.applyStyle(this,style))recreate();
+                })), lp());
+        c1.addView(divider());
+        c1.addView(row("微调", "", () -> {
+            startActivity(new Intent(this, OxTuneActivity.class));
+        }), lp());
+        c1.addView(divider());
+        c1.addView(row("导入皮肤", ".oxtheme / theme.json", this::pickSkinToImport), lp());
+        c1.addView(divider());
+        c1.addView(row("导出皮肤", ".oxtheme 包", () -> confirmSkinExport(c1)), lp());
+        col.addView(c1, lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("排版"), titleLp());
+        LinearLayout c2 = card();
+        c2.addView(row("字体与字号", "跟随系统", () -> startActivity(new Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS))), lp());
+        c2.addView(divider());
+        c2.addView(row("动效", org.telegram.ox.OxMode.isReducedMotion()?"减少动态":"完整", () -> {
+            org.telegram.ox.OxMode.setReducedMotion(!org.telegram.ox.OxMode.isReducedMotion());recreate();
+        }), lp());
+        col.addView(c2, lp());
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 皮肤导入导出
+    // ══════════════════════════════════════════════════════
+
+    /**
+     * 选一个 .oxtheme / .json 进来。
+     *
+     * <p>为什么放在设置里而不是皮肤编辑器里：外观组是皮肤的唯一入口，
+     * 用户找「换皮肤」会来这里。编辑器是「改当前这套」，导入导出是
+     * 「搬运整套」，两者放一起会让人以为导入会把当前编辑丢掉。
+     */
+    private void pickSkinToImport() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            startActivityForResult(i, REQ_SKIN_IMPORT);
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "没有可用的文件选择器");
+        }
+    }
+
+    /** 导出当前外观为 .oxtheme 包。 */
+    private void confirmSkinExport(@NonNull View anchor) {
+        org.telegram.ox.ui.component.OxDialog.confirm(this, "导出皮肤",
+                "把当前外观连同壁纸、字体一起打包成 .oxtheme，"
+                        + "可以直接发给别人或搬到另一台设备导入。",
+                "导出", () -> {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("application/octet-stream");
+                    i.putExtra(Intent.EXTRA_TITLE,
+                            "orioneko-" + System.currentTimeMillis() + ".oxtheme");
+                    try {
+                        startActivityForResult(i, REQ_SKIN_EXPORT);
+                    } catch (Throwable t) {
+                        org.telegram.ox.ui.component.OxDialog.toast(this, "没有可用的文件保存器");
+                    }
+                });
+    }
+
+    /**
+     * 读一个皮肤文件并应用。
+     *
+     * <p>两种格式都吃：
+     * <ol>
+     *   <li>{@code .oxtheme} 包或 {@code oxskin/1} JSON —— 走
+     *       {@link org.telegram.ox.OxChatTheme#importBytes}，连壁纸和字体一起还原</li>
+     *   <li>别家主题的 JSON —— 走 {@link org.telegram.ox.ui.skin.importer.SkinImporter}，
+     *       能对上多少算多少，对不上的记进 extensions 并在结果里报数</li>
+     * </ol>
+     */
+    private void importSkin(@NonNull android.net.Uri uri) {
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            String message;
+            boolean ok = false;
+            try {
+                byte[] data;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new IllegalStateException("无法打开文件");
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    long total = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > 32L * 1024 * 1024) {
+                            throw new IllegalStateException("文件超过 32 MB");
+                        }
+                        bos.write(buf, 0, n);
+                    }
+                    data = bos.toByteArray();
+                }
+                if (data.length == 0) throw new IllegalStateException("文件是空的");
+
+                boolean zip = data.length > 4 && data[0] == 'P' && data[1] == 'K';
+                String head = new String(data, 0, Math.min(400, data.length), "UTF-8");
+                boolean ours = zip || head.contains("oxskin/");
+
+                if (ours) {
+                    String preview = org.telegram.ox.OxChatTheme.previewBytes(data);
+                    org.telegram.ox.OxChatTheme.importBytes(data);
+                    message = "已导入并应用\n" + preview;
+                } else {
+                    org.telegram.ox.ui.skin.importer.SkinImporter.Result r =
+                            org.telegram.ox.ui.skin.importer.SkinImporter.importJson(
+                                    new String(data, "UTF-8"));
+                    SkinEngine.setDocument(r.patch, r.patch.tokens, r.patch.isDark());
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir()).saveCurrent(r.patch);
+                    message = "已导入（" + r.sourceFormat + "）\n"
+                            + "精确映射 " + r.exactCount()
+                            + " · 近似 " + r.approxCount()
+                            + " · 未映射 " + r.unmappedCount();
+                }
+                ok = true;
+            } catch (Throwable t) {
+                String detail = t.getMessage();
+                message = "导入失败：" + (detail == null || detail.isEmpty()
+                        ? t.getClass().getSimpleName() : detail);
+            }
+            final String text = message;
+            final boolean applied = ok;
+            org.telegram.ox.OxRuntime.runOnUi(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                org.telegram.ox.ui.component.OxDialog.alert(this, "导入皮肤", text, "好");
+                if (applied) {
+                    try {
+                        recreate();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, @Nullable Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != Activity.RESULT_OK || data == null) return;
+        android.net.Uri uri = data.getData();
+        if (uri == null) return;
+        if (req == REQ_SKIN_IMPORT) {
+            importSkin(uri);
+        } else if (req == REQ_SKIN_EXPORT) {
+            org.telegram.ox.OxRuntime.io().execute(() -> {
+                String message;
+                try {
+                    byte[] pkg = org.telegram.ox.OxChatTheme.exportPackage(null);
+                    java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+                    if (os == null) throw new IllegalStateException("无法写入目标文件");
+                    try {
+                        os.write(pkg);
+                        os.flush();
+                    } finally {
+                        os.close();
+                    }
+                    message = "已导出，共 " + (pkg.length / 1024) + " KB。";
+                } catch (Throwable t) {
+                    message = "导出失败：" + t.getMessage();
+                }
+                final String text = message;
+                org.telegram.ox.OxRuntime.runOnUi(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    org.telegram.ox.ui.component.OxDialog.alert(this, "导出皮肤", text);
+                });
+            });
+        }
+    }
+
+    private void buildBackground(@NonNull LinearLayout col) {
+        LinearLayout image = card();
+        image.addView(row("背景图片", org.telegram.ox.ui.shell.OxWallpaper.selectedName(),
+                () -> startActivity(new Intent(this, OxWallpaperActivity.class))), lp());
+        col.addView(image, lp());
+        col.addView(gap(GROUP_GAP));
+        col.addView(groupTitle("背景图强度"), titleLp());
+        TextView hint = new TextView(this);
+        hint.setText("每页分别保存。0% 为纯色，数值越高背景越明显。默认保留柔化，让背景可辨认。");
+        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+        hint.setTextColor(color("muted", 0xFF666D60));
+        hint.setPadding(dp(16), dp(4), dp(16), dp(16));
+        col.addView(hint, lp());
+        LinearLayout strengths = card();
+        String[] scenes = org.telegram.ox.ui.shell.OxMaterialPages.KEYS;
+        String[] labels = org.telegram.ox.ui.shell.OxMaterialPages.LABELS;
+        for (int i = 0; i < scenes.length; i++) {
+            if (i > 0) strengths.addView(divider());
+            strengths.addView(wallpaperSlider(scenes[i], labels[i]));
+        }
+        col.addView(strengths, lp());
+        col.addView(gap(GROUP_GAP));
+        LinearLayout reset = card();
+        reset.addView(row("恢复默认背景", "柔化可辨认", () -> {
+            org.telegram.ox.OxMode.resetWallpaperStrengths();
+            rebuild();
+        }), lp());
+        col.addView(reset, lp());
+    }
+
+    private View wallpaperSlider(String scene, String label) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(14), dp(16), dp(4));
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(label);
+        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        name.setTextColor(color("foreground", 0xFF0A251F));
+        heading.addView(name, new LinearLayout.LayoutParams(0, dp(24), 1));
+        TextView value = new TextView(this);
+        value.setTextColor(color("muted", 0xFF666D60));
+        value.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+        value.setTag("wallpaper-value:" + scene);
+        int current = org.telegram.ox.OxMode.getWallpaperStrength(scene);
+        value.setText(current + "%");
+        heading.addView(value);
+        box.addView(heading);
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(100);
+        slider.setProgress(current);
+        slider.setContentDescription(label + "背景强度");
+        slider.setProgressTintList(android.content.res.ColorStateList.valueOf(
+                color("foreground", 0xFF0A251F)));
+        slider.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                SkinEngine.isDark() ? 0xFF54575C : 0xFFB8BDC4));
+        slider.setThumbTintList(android.content.res.ColorStateList.valueOf(
+                color("foreground", 0xFF0A251F)));
+        slider.setSplitTrack(false);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value.setText(progress + "%");
+                if (!fromUser) return;
+                org.telegram.ox.OxMode.setWallpaperStrength(scene, progress);
+                org.telegram.ox.ui.shell.OxMaterialScene host =
+                        org.telegram.ox.ui.shell.OxMaterialScene.find(bar);
+                if (host != null) host.refreshBackdrop();
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        box.addView(slider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        return box;
+    }
+
+    private String materialName() {
+        switch (org.telegram.ox.OxMode.getMaterialStudy()) {
+            case A: return "A · 标准玻璃";
+            case C: return "C · 通透玻璃";
+            default: return "B · 柔雾玻璃";
+        }
+    }
+
+    private void pickMaterialStudy() {
+        String[] ids = {"A", "B", "C"};
+        String[] names = {"A · 标准玻璃", "B · 柔雾玻璃", "C · 通透玻璃"};
+        org.telegram.ox.ui.component.OxDialog.Item[] items = new org.telegram.ox.ui.component.OxDialog.Item[3];
+        for (int i = 0; i < 3; i++) items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                names[i], false, ids[i].equals(org.telegram.ox.OxMode.getMaterialStudy().name()));
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "玻璃调校", items, which -> {
+            org.telegram.ox.OxMode.setMaterialStudy(ids[which]);
+            if (!isFinishing() && !isDestroyed()) recreate();
+        });
+    }
+
+    @NonNull
+    private String skinName() {
+        try {
+            if (SkinEngine.document() == null) return "默认";
+            String n = SkinEngine.document().name();
+            return (n == null || n.isEmpty()) ? "默认" : n;
+        } catch (Throwable t) {
+            return "默认";
+        }
+    }
+
+    @NonNull
+    private String darkStyleName() {
+        try {
+            return org.telegram.ox.ui.skin.SkinSwitcher.getStyle(this).label;
+        } catch (Throwable t) {
+            return "跟随系统";
+        }
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 组件
+    // ══════════════════════════════════════════════════════
+
+    @NonNull
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        bg.setColor(color("surface", 0xFFFFFDF7));
+        bg.setCornerRadius(dp(CARD_RADIUS));
+        c.setBackground(bg);
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            org.telegram.ox.ui.shell.OxMaterial.apply(c,
+                    org.telegram.ox.ui.shell.OxMaterial.settingsGroup(org.telegram.ox.OxMode.getMaterialStudy()),
+                    org.telegram.ox.ui.shell.OxMaterial.surface(SkinEngine.isDark()), 0);
+        }
+        return c;
+    }
+
+    @NonNull
+    private View divider() {
+        View v = new View(this);
+        v.setBackgroundColor(color("border", 0xFFDAD9CD));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f)));
+        lp.leftMargin = dp(ROW_PAD_H);
+        lp.rightMargin = dp(ROW_PAD_H);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    @NonNull
+    private TextView groupTitle(@NonNull String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, GROUP_SP);
+        t.setTypeface(OxFonts.medium(this));
+        t.setIncludeFontPadding(false);
+        t.setTextColor(color("muted", 0xFF666D60));
+        t.setPadding(dp(GROUP_PAD_H), dp(GROUP_PAD_V), dp(GROUP_PAD_H), dp(6));
+        return t;
+    }
+
+    /** 一行：名称 + 当前值 + 右箭头。 */
+    @NonNull
+    private View row(@NonNull String label, @NonNull String value,
+                     @NonNull Runnable onClick) {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(ROW_PAD_H), 0, dp(ROW_PAD_H), 0);
+        line.setMinimumHeight(dp(ROW_H));
+        line.setClickable(true);
+        line.setContentDescription("列表项");
+        line.setFocusable(true);
+
+        TextView name = new TextView(this);
+        name.setText(label);
+        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_SP);
+        name.setTypeface(OxFonts.regular(this));
+        name.setIncludeFontPadding(false);
+        name.setSingleLine(true);
+        name.setTextColor(color("foreground", 0xFF0A251F));
+        line.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (!value.isEmpty()) {
+            TextView v = new TextView(this);
+            v.setText(value);
+            v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
+            v.setTypeface(OxFonts.regular(this));
+            v.setIncludeFontPadding(false);
+            v.setSingleLine(true);
+            v.setTextColor(color("muted", 0xFF666D60));
+            line.addView(v, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        ImageView chev = new ImageView(this);
+        chev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
+        chev.setColorFilter(color("muted", 0xFF666D60));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                dp(ROW_CHEV), dp(ROW_CHEV));
+        clp.leftMargin = dp(ROW_CHEV_GAP);
+        line.addView(chev, clp);
+
+        line.setOnClickListener(v -> onClick.run());
+        OxMotion.press(line);
+        return line;
+    }
+
+    @NonNull
+    private View gap(float h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(h)));
+        return v;
+    }
+
+    /**
+     * 卡片和标题的布局参数。
+     *
+     * <p>左右各留 {@link #GROUP_MARGIN_H}，和父页每组的外边距一致；
+     * 不留的话子页卡片比父页宽 32dp，看起来像换了一套界面。
+     */
+    @NonNull
+    private LinearLayout.LayoutParams lp() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.leftMargin = dp(GROUP_MARGIN_H);
+        p.rightMargin = dp(GROUP_MARGIN_H);
+        return p;
+    }
+
+    /** 组标题的布局参数：左右外边距和卡片一致，内边距再叠一层。 */
+    @NonNull
+    private LinearLayout.LayoutParams titleLp() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.leftMargin = dp(GROUP_MARGIN_H);
+        p.rightMargin = dp(GROUP_MARGIN_H);
+        return p;
+    }
+
+    private void toast(@NonNull String msg) {
+        org.telegram.ox.ui.component.OxDialog.toast(this, msg);
+    }
+
+    private int color(@NonNull String key, int fallback) {
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            boolean dark = SkinEngine.isDark();
+            if ("foreground".equals(key)) return org.telegram.ox.ui.shell.OxMaterial.foreground(dark);
+            if ("muted".equals(key)) return org.telegram.ox.ui.shell.OxMaterial.muted(dark);
+            if ("surface".equals(key)) return org.telegram.ox.ui.shell.OxMaterial.surface(dark);
+            if ("background".equals(key)) return org.telegram.ox.ui.shell.OxMaterial.background(dark);
+        }
+        try {
+            org.telegram.ox.ui.skin.ResolvedStyle page =
+                    SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+            return page.color(key, fallback);
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private void applySystemBars() {
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            org.telegram.ox.ui.shell.OxMaterialScene.styleSystemBars(this, SkinEngine.isDark());return;
+        }
+        int bg = color("background", 0xFFF6F2E9);
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        getWindow().getDecorView().setBackgroundColor(bg);
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        try {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.setSystemBarsAppearance(
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } catch (Throwable t) {
+        org.telegram.ox.OxLog.ignorable("OxSettingsSubActivity", "低版本系统不支持该 API", t);
+        }
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 选择器
+    // ══════════════════════════════════════════════════════
+
+    /** 重建内容区。设置项改了之后调。 */
+    private void rebuild() {
+        if (contentColumn == null) return;
+        contentColumn.removeAllViews();
+        buildContent(contentColumn);
+        org.telegram.ox.ui.shell.OxMaterialScene host =
+                org.telegram.ox.ui.shell.OxMaterialScene.find(contentColumn);
+        if (host != null) host.refreshBackdrop();
+    }
+
+    /** 选 Shell。 */
+    private void pickShell(@NonNull LinearLayout card) {
+        String[] opts = {"/system/bin/sh", "/system/bin/bash", "/system/bin/ash"};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    opts[i], false, opts[i].equals(org.telegram.ox.OxMode.getTermShell()));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u9ed8\u8ba4 Shell",
+                items, which -> {
+                    org.telegram.ox.OxMode.setTermShell(opts[which]);
+                    rebuild();
+                });
+    }
+
+    /** 选缓冲行数。 */
+    private void pickBuffer(@NonNull LinearLayout card) {
+        int[] opts = {1000, 3000, 5000, 10000, 20000};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    String.valueOf(opts[i]), false,
+                    opts[i] == org.telegram.ox.OxMode.getTermBuffer());
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this,
+                "\u6eda\u52a8\u7f13\u51b2\u884c\u6570", items, which -> {
+                    org.telegram.ox.OxMode.setTermBuffer(opts[which]);
+                    rebuild();
+                });
+    }
+
+    /** 选字号。 */
+    private void pickFontSize(@NonNull LinearLayout card) {
+        int[] opts = {11, 12, 13, 14, 16, 18};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    opts[i] + "sp", false,
+                    opts[i] == org.telegram.ox.OxMode.getTermFontSize());
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u5b57\u53f7",
+                items, which -> {
+                    org.telegram.ox.OxMode.setTermFontSize(opts[which]);
+                    rebuild();
+                });
+    }
+
+    /** 选镜像源。 */
+    private void pickMirror(@NonNull LinearLayout card) {
+        String[] keys = {"official", "tuna", "aliyun"};
+        String[] names = {"Ubuntu \u5b98\u65b9", "\u6e05\u534e TUNA", "\u963f\u91cc\u4e91"};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[keys.length];
+        String cur = org.telegram.ox.OxMode.getContainerMirror();
+        for (int i = 0; i < keys.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    names[i], false, keys[i].equals(cur));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u955c\u50cf\u6e90",
+                items, which -> {
+                    org.telegram.ox.OxMode.setContainerMirror(keys[which]);
+                    rebuild();
+                });
+    }
+
+    /** 选系统版本。 */
+    private void pickVersion(@NonNull LinearLayout card) {
+        String[] opts = {"20.04", "22.04", "24.04"};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        String cur = org.telegram.ox.OxMode.getContainerVersion();
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    "Ubuntu " + opts[i], false, opts[i].equals(cur));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u7cfb\u7edf\u7248\u672c",
+                items, which -> {
+                    org.telegram.ox.OxMode.setContainerVersion(opts[which]);
+                    rebuild();
+                });
+    }
+
+    /** 选存储位置。 */
+    private void pickStorage(@NonNull LinearLayout card) {
+        String[] opts = {"\u672c\u5730", "\u4e91\u7aef"};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        String cur = org.telegram.ox.OxMode.getMemoryStorage();
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    opts[i], false, opts[i].equals(cur));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u5b58\u50a8\u4f4d\u7f6e",
+                items, which -> {
+                    org.telegram.ox.OxMode.setMemoryStorage(opts[which]);
+                    rebuild();
+                });
+    }
+
+    /** 选召回条数。 */
+    private void pickRecall(@NonNull LinearLayout card) {
+        int[] opts = {3, 6, 10, 15, 20};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    String.valueOf(opts[i]), false,
+                    opts[i] == org.telegram.ox.OxMode.getMemoryRecall());
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u53ec\u56de\u6761\u6570",
+                items, which -> {
+                    org.telegram.ox.OxMode.setMemoryRecall(opts[which]);
+                    rebuild();
+                });
+    }
+
+    /** 切句模式名。 */
+    @NonNull
+    private String splitModeName() {
+        String m = org.telegram.ox.OxMode.getSplitMode();
+        switch (m) {
+            case "short": return "念头式连发";
+            case "longform": return "一行一句";
+            default: return "关闭";
+        }
+    }
+
+    /** 选切句模式。 */
+    private void pickSplitMode(@NonNull LinearLayout card) {
+        String[] keys = {"off", "short", "longform"};
+        String[] names = {"关闭", "念头式连发", "一行一句"};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[keys.length];
+        String cur = org.telegram.ox.OxMode.getSplitMode();
+        for (int i = 0; i < keys.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    names[i], false, keys[i].equals(cur));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "切句模式", items, which -> {
+            org.telegram.ox.OxMode.setSplitMode(keys[which]);
+            rebuild();
+        });
+    }
+
+    /**
+     * 选模型。
+     *
+     * <p>先从 {baseUrl}/models 拉真实列表，拉不到再退回写死的常用项。
+     */
+    private void pickModel(@NonNull LinearLayout card) {
+        org.telegram.ox.OxAgent agent = firstAgent();
+        if (agent == null || agent.baseUrl == null || agent.baseUrl.trim().isEmpty()) {
+            showModelSheet(new String[]{"deepseek-chat", "deepseek-reasoner",
+                    "gpt-4o", "claude-sonnet-4"});
+            return;
+        }
+        toast("正在拉取模型列表…");
+        org.telegram.ox.OxModelHub.fetchModels(agent, (ids, error) -> {
+            if (ids == null || ids.isEmpty()) {
+                toast(error == null ? "没拉到模型，用常用项" : "拉取失败：" + error);
+                showModelSheet(new String[]{"deepseek-chat", "deepseek-reasoner",
+                        "gpt-4o", "claude-sonnet-4"});
+                return;
+            }
+            showModelSheet(ids.toArray(new String[0]));
+        });
+    }
+
+    /** 弹模型选择面板。 */
+    private void showModelSheet(@NonNull String[] opts) {
+        if (opts.length == 0) return;
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        String cur = org.telegram.ox.OxMode.getModelLabel();
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    opts[i], false, opts[i].equals(cur));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "默认模型", items, which -> {
+            org.telegram.ox.OxMode.setModelLabel(opts[which]);
+            rebuild();
+        });
+    }
+
+    /**
+     * 测试连接。
+     *
+     * <p>真发一次最小请求（max_tokens=8），显示成功或具体错误。
+     */
+    private void testConnection(@NonNull LinearLayout card) {
+        org.telegram.ox.OxAgent agent = firstAgent();
+        if (agent == null) {
+            toast("没有可测试的 Agent");
+            return;
+        }
+        if (agent.baseUrl == null || agent.baseUrl.trim().isEmpty()) {
+            toast("Base URL 为空，先在 Agent 编辑器里填");
+            return;
+        }
+        toast("正在测试…");
+        final long t0 = System.currentTimeMillis();
+        org.telegram.ox.OxModelHub.test(agent, (ok, message) -> {
+            long ms = System.currentTimeMillis() - t0;
+            if (ok) {
+                toast("连接成功，延迟 " + ms + " ms");
+            } else {
+                toast("连接失败：" + (message == null ? "未知错误" : message));
+            }
+        });
+    }
+
+    /** 取第一个 Agent。 */
+    @Nullable
+    private org.telegram.ox.OxAgent firstAgent() {
+        try {
+            java.util.List<org.telegram.ox.OxAgent> all =
+                    org.telegram.ox.OxAgentStore.listAgents();
+            if (all != null && !all.isEmpty()) return all.get(0);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxSettingsSub", "读 agent 失败", t);
+        }
+        return null;
+    }
+
+    /** 选温度。 */
+    private void pickTemperature(@NonNull LinearLayout card) {
+        float[] opts = {0.0f, 0.3f, 0.7f, 1.0f, 1.5f};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        float cur = org.telegram.ox.OxMode.getTemperature();
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    String.format(java.util.Locale.US, "%.1f", opts[i]), false,
+                    Math.abs(opts[i] - cur) < 0.01f);
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u6e29\u5ea6",
+                items, which -> {
+                    org.telegram.ox.OxMode.setTemperature(opts[which]);
+                    rebuild();
+                });
+    }
+
+}

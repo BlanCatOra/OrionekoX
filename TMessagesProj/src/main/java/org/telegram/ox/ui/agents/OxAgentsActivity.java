@@ -1,0 +1,311 @@
+package org.telegram.ox.ui.agents;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.json.JSONObject;
+import org.telegram.ox.ui.skin.SkinDocument;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+import java.io.InputStream;
+
+/**
+ * C4 验收页：Agent 列表 ↔ 资料页。
+ *
+ * <pre>
+ * adb shell am start -n <pkg>/org.telegram.ox.ui.agents.OxAgentsActivity
+ * </pre>
+ */
+public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
+
+    private static final String ASSET = "oxskin/all-skins.json";
+
+    @NonNull private FrameLayout host = null;
+    @NonNull private OxAgentListView listView = null;
+    @Nullable private String profileId;
+    @Nullable private OxAgentProfileView profileView;
+    @Nullable private Bundle listState;
+    @Nullable private android.window.OnBackInvokedCallback systemBack;
+
+    /** 直接打开某个 Agent 的资料页。不传就显示列表。 */
+    public static final String EXTRA_PROFILE = "profile";
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        loadSkinIfNeeded();
+        if(android.os.Build.VERSION.SDK_INT>=33){systemBack=this::handleNavigationBack;getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,systemBack);}
+        if(savedInstanceState!=null)listState=savedInstanceState.getBundle("ox.agents.list");
+
+        host = new FrameLayout(this);
+        setContentView(host);
+        // 状态栏留白：页面顶栏原来被状态栏盖住。
+        // 用系统给的真实高度，不写死 48dp。
+        org.telegram.ox.ui.shell.OxInsets.edgeToEdge(this);
+        org.telegram.ox.ui.shell.OxInsets.applyBoth(host);
+        // 页面进场：淡入 + 从右侧 16dp 滑入。
+        org.telegram.ox.ui.motion.OxMotion.fadeSlideInX(host, org.telegram.ox.ui.motion.OxMotion.PAGE_ENTER_DX);
+        applySystemBars();
+        // 统一页面切换动画（M3 forward/backward）
+        org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
+
+        String profile = savedInstanceState!=null&&savedInstanceState.containsKey("ox.agents.profile")?savedInstanceState.getString("ox.agents.profile"):getIntent().getStringExtra(EXTRA_PROFILE);
+        if (profile != null && !profile.isEmpty()) {
+            // 从聊天页顶栏过来，直接看这个 Agent 的资料
+            org.telegram.ox.OxAgent found=org.telegram.ox.OxAgentStore.loadAgent(profile);
+            if(found==null){
+                // Accept an older caller's display name only when it is unambiguous.
+                for(org.telegram.ox.OxAgent candidate:org.telegram.ox.OxAgentStore.listAgents()){
+                    if(profile.equals(candidate.name)){if(found!=null){found=null;break;}found=candidate;}
+                }
+            }
+            if(found!=null)showProfile(new OxAgentListView.Agent(found.id,found.name,found.archived?"已加入黑名单":"本地 Agent"));
+            else{showList();org.telegram.ox.ui.component.OxDialog.toast(this,"请选择要查看的 Agent");}
+        } else {
+            showList();
+        }
+    }
+
+    @Override protected void onResume(){
+        super.onResume();if(host!=null)host.post(()->{if(isFinishing()||isDestroyed())return;if(profileView!=null)profileView.onSkinChanged();else if(listView!=null)listView.onSkinChanged();});
+    }
+    private void handleNavigationBack(){
+        String direct=getIntent().getStringExtra(EXTRA_PROFILE);
+        if(profileId!=null && (direct==null||direct.isEmpty()))showList();else finish();
+    }
+    @Override public void onBackPressed(){handleNavigationBack();}
+    @Override protected void onSaveInstanceState(Bundle out){
+        if(profileId==null && listView!=null){listState=new Bundle();listView.saveState(listState);}
+        out.putString("ox.agents.profile",profileId);out.putBundle("ox.agents.list",listState);super.onSaveInstanceState(out);
+    }
+    @Override protected void onDestroy(){
+        if(android.os.Build.VERSION.SDK_INT>=33 && systemBack!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
+        super.onDestroy();
+    }
+    private void showList() {
+        profileId=null;profileView=null;
+        host.removeAllViews();
+        listView = new OxAgentListView(this);
+        listView.setOnAgentClick(agent -> showProfile(agent));
+        host.addView(listView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if(listState!=null)listView.restoreState(listState);
+    }
+
+    private void showProfile(@NonNull OxAgentListView.Agent agent) {
+        if(profileId==null && listView!=null){listState=new Bundle();listView.saveState(listState);}
+        profileId=agent.id;
+        host.removeAllViews();
+        OxAgentProfileView profile = new OxAgentProfileView(this);profileView=profile;
+        profile.setProfile(agent.name, agent.subtitle);
+        for(org.telegram.ox.OxAgent current:org.telegram.ox.OxAgentStore.listAgents())
+            if(current.id.equals(agent.id)){agent.archived=current.archived;break;}
+        profile.setBlocked(agent.archived);
+        profile.setOnBack(this::handleNavigationBack);
+        // 更多：底部面板
+        profile.setOnMore(() -> {
+            org.telegram.ox.ui.component.OxDialog.Item[] items = {
+                    new org.telegram.ox.ui.component.OxDialog.Item("\u7f16\u8f91\u8d44\u6599"),
+                    new org.telegram.ox.ui.component.OxDialog.Item("\u5bfc\u51fa\u5bf9\u8bdd"),
+                    new org.telegram.ox.ui.component.OxDialog.Item("\u5220\u9664 Agent", true, false),
+            };
+            org.telegram.ox.ui.component.OxDialog.sheet(this, "\u66f4\u591a", items, which -> {
+                switch (which) {
+                    case 0:
+                        editAgent(agent, profile);
+                        break;
+                    case 1:
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                                "\u5bfc\u51fa\u529f\u80fd\u5f00\u53d1\u4e2d");
+                        break;
+                    default:
+                        deleteAgent(agent);
+                        break;
+                }
+            });
+        });
+
+        // 设定文件：跳到 7-3 的页面
+        profile.setOnFiles(() -> startActivity(new android.content.Intent(this,
+                org.telegram.ox.ui.files.OxFilesActivity.class).putExtra("agent_id",agent.id)));
+
+        // 拉黑：确认后标记 archived，从列表隐藏
+        profile.setOnBlock(() -> org.telegram.ox.ui.component.OxDialog.confirm(
+                this,
+                agent.archived?"移出黑名单":"加入黑名单",
+                agent.archived?"移出后，这个 Agent 会重新出现在列表中。":"加入后，这个 Agent 会从正常列表移入黑名单，对话记录保留。",
+                agent.archived?"移出":"加入",
+                () -> {
+                    try {
+                        org.telegram.ox.OxAgent a =
+                                org.telegram.ox.OxAgentStore.loadAgent(agent.id);
+                        if (a == null) {
+                            // name 不是 id，按名字找
+                            for (org.telegram.ox.OxAgent x :
+                                    org.telegram.ox.OxAgentStore.listAgents()) {
+                                if (x.id.equals(agent.id)) {
+                                    a = x;
+                                    break;
+                                }
+                            }
+                        }
+                        if(a==null)throw new IllegalStateException("找不到这个 Agent");
+                        boolean next=!a.archived;a.archived=next;org.telegram.ox.OxAgentStore.saveAgent(a);
+                        org.telegram.ox.OxAgent stored=org.telegram.ox.OxAgentStore.loadAgent(a.id);
+                        if(stored==null||stored.archived!=next)throw new IllegalStateException("状态未保存，请重试");
+                        org.telegram.ox.ui.component.OxDialog.toast(this,next?"已加入黑名单":"已移出黑名单");
+                        showList();
+                    } catch (Throwable t) {
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                                "\u64cd\u4f5c\u5931\u8d25\uff1a" + t.getMessage());
+                    }
+                }, !agent.archived));
+
+        // 编辑：进编辑器
+        profile.setOnEdit(() -> editAgent(agent, profile));
+
+        // 文件数量
+        java.io.File[] files = org.telegram.ox.OxAgentStore.workspaceDir(agent.id).listFiles();
+        int count = 0;
+        if (files != null) for (java.io.File file : files) if (file.isFile()) count++;
+        profile.setFileCount(count);
+        host.addView(profile, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** 编辑 Agent：进编辑器。 */
+    private void editAgent(@NonNull OxAgentListView.Agent agent,
+                           @NonNull OxAgentProfileView profile) {
+        try {
+            org.telegram.ox.OxAgent found = null;
+            for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
+                if (x.id.equals(agent.id)) {
+                    found = x;
+                    break;
+                }
+            }
+            if (found == null) {
+                org.telegram.ox.ui.component.OxDialog.toast(this,
+                        "\u627e\u4e0d\u5230\u8fd9\u4e2a Agent");
+                return;
+            }
+            final org.telegram.ox.OxAgent a = found;
+            org.telegram.ox.ui.agents.OxAgentEditor.Result init =
+                    new org.telegram.ox.ui.agents.OxAgentEditor.Result();
+            init.name = a.name;
+            init.temperature = (float) a.temperature;
+            init.maxTokens = a.maxTokens;
+            init.avatar=a.avatarPath;init.provider=a.providerId;init.toolPolicy="保留现有逐项权限";
+            org.telegram.ox.ui.agents.OxAgentEditor.show(this, a.id, init,
+                    result -> {
+                        // Only profile/sampling fields belong to this editor. Routing and
+                        // individual tool permissions retain their existing configurations.
+                        org.telegram.ox.OxAgent updated=org.telegram.ox.OxAgentStore.loadAgent(a.id);
+                        if(updated==null){org.telegram.ox.ui.component.OxDialog.toast(this,"保存失败，请重试");return false;}
+                        updated.name=result.name;updated.avatarPath=result.avatar;
+                        updated.temperature=result.temperature;updated.maxTokens=result.maxTokens;
+                        org.telegram.ox.OxAgentStore.saveAgent(updated);
+                        org.telegram.ox.OxAgent stored=org.telegram.ox.OxAgentStore.loadAgent(a.id);
+                        if(stored==null||!java.util.Objects.equals(stored.name,result.name)
+                                ||!java.util.Objects.equals(stored.avatarPath,result.avatar)
+                                ||Math.abs(stored.temperature-result.temperature)>.0001||stored.maxTokens!=result.maxTokens){
+                            org.telegram.ox.ui.component.OxDialog.toast(this,"保存失败，修改仍保留在编辑器中");return false;}
+                        showProfile(new OxAgentListView.Agent(stored.id,stored.name,agent.subtitle));
+                        return true;
+                    });
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    "\u6253\u5f00\u7f16\u8f91\u5668\u5931\u8d25\uff1a" + t.getMessage());
+        }
+    }
+
+    /** 删除 Agent。 */
+    private void deleteAgent(@NonNull OxAgentListView.Agent agent) {
+        org.telegram.ox.ui.component.OxDialog.confirm(
+                this,
+                "\u5220\u9664 Agent",
+                "\u5220\u9664\u540e\u5bf9\u8bdd\u8bb0\u5f55\u548c\u8bbe\u5b9a\u6587\u4ef6"
+                        + "\u90fd\u4f1a\u4e00\u5e76\u5220\u6389\uff0c\u4e0d\u80fd\u6062\u590d\u3002",
+                "\u5220\u9664",
+                () -> {
+                    try {
+                        for (org.telegram.ox.OxAgent x :
+                                org.telegram.ox.OxAgentStore.listAgents()) {
+                            if (x.id.equals(agent.id)) {
+                                org.telegram.ox.OxAgentStore.deleteAgent(x.id);
+                                break;
+                            }
+                        }
+                        org.telegram.ox.ui.component.OxDialog.toast(this, "\u5df2\u5220\u9664");
+                        showList();
+                    } catch (Throwable t) {
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                                "\u5220\u9664\u5931\u8d25\uff1a" + t.getMessage());
+                    }
+                }, true);
+    }
+
+    /**
+     * 状态栏和导航栏跟皮肤走，图标改深色。
+     *
+     * <p>必须在 {@code setContentView} 之后调：那之前 DecorView 还没建。
+     */
+    private void applySystemBars() {
+        if(org.telegram.ox.ui.shell.OxMaterial.enabled()){org.telegram.ox.ui.shell.OxMaterialScene.styleSystemBars(this,SkinEngine.isDark());return;}
+        int bg = 0xFFF6F2E9;
+        if (SkinEngine.document() != null) {
+            org.telegram.ox.ui.skin.ResolvedStyle page =
+                    SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+            bg = page.color("background", 0xFFF6F2E9);
+        }
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        getWindow().getDecorView().setBackgroundColor(bg);
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        try {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c == null) return;
+            int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            c.setSystemBarsAppearance(mask, mask);
+        } catch (Throwable t) {
+        org.telegram.ox.OxLog.ignorable("OxAgentsActivity", "低版本系统不支持该 API", t);
+        }
+    }
+
+    private void loadSkinIfNeeded() {
+        // 1. 用户存过的当前皮肤
+        try {
+            org.telegram.ox.ui.skin.SkinStore store =
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+            SkinDocument saved = store.loadCurrent(SkinDocument.TARGET_OXUI);
+            if (saved != null) {
+                SkinEngine.setDocument(saved, saved.tokens, saved.isDark());
+                return;
+            }
+        } catch (Throwable t) {
+        org.telegram.ox.OxLog.w("OxAgentsActivity", "操作失败", t);
+        }
+
+        if (SkinEngine.document() != null) return;
+        try {
+            InputStream in = getAssets().open(ASSET);
+            byte[] buf = new byte[in.available()];
+            int read = in.read(buf);
+            in.close();
+            JSONObject all = new JSONObject(new String(buf, 0, read, "UTF-8"));
+            JSONObject first = all.optJSONObject("qingmo-light");
+            if (first != null) {
+                SkinDocument doc = SkinDocument.fromJson(first);
+                SkinEngine.setDocument(doc, doc.tokens, doc.isDark());
+            }
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxAgentsActivity", "解析 JSON 失败", t);
+        }
+    }
+}

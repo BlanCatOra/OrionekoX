@@ -1,0 +1,476 @@
+package org.telegram.ox.ui.agents;
+
+import android.content.Context;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.ui.skin.ResolvedStyle;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+/**
+ * Agent 资料页。按设计稿 D1 定稿 7-1。
+ *
+ * <p>顶栏 48dp（返回 + 更多），下面是大头像 88dp、衬线名字 26sp、副标题 12sp。
+ * 名字用衬线字体，这是设计稿的明确选择，和界面其他地方的 DM Sans 不同。
+ */
+public class OxAgentProfileView extends FrameLayout {
+
+    // ---------- 规格（dp / sp）----------
+
+    /** 状态栏高度。系统绘制。 */
+    private static final float STATUS_BAR_H = 48f;
+    /** 手势条高度。 */
+    private static final float GESTURE_BAR_H = 24f;
+
+    /** 顶栏高度。 */
+    private static final float HEADER_H = 48f;
+    /** 顶栏图标按钮尺寸。 */
+    private static final float HEADER_BTN = 40f;
+    /** 顶栏左右内边距。 */
+    private static final float HEADER_PAD_H = 8f;
+    /** 返回图标尺寸。 */
+    private static final float BACK_ICON = 20f;
+    /** 更多图标尺寸。 */
+    private static final float MORE_ICON = 18f;
+
+    /** 头像区高度。 */
+    private static final float PROFILE_H = 194f;
+    /** 头像区顶部内边距。 */
+    private static final float PROFILE_PAD_TOP = 12f;
+    /** 头像尺寸。 */
+    private static final float AVATAR = 88f;
+    /** 头像字号。 */
+    private static final float AVATAR_SP = 29f;
+    /** 头像到名字的间距。 */
+    private static final float AVATAR_GAP = 14f;
+    /** 名字字号。 */
+    private static final float NAME_SP = 26f;
+    /** 名字行高。 */
+    private static final float NAME_H = 37f;
+    /** 名字到副标题的间距。 */
+    private static final float NAME_GAP = 5f;
+    /** 副标题字号。 */
+    private static final float SUB_SP = 12f;
+    /** 副标题行高。 */
+    private static final float SUB_H = 18f;
+
+    /** 按钮行高度。 */
+    private static final float BTN_ROW_H = 64f;
+    /** 按钮行左右内边距。 */
+    private static final float BTN_ROW_PAD_H = 20f;
+    /** 按钮行顶部间距。 */
+    private static final float BTN_ROW_TOP = 4f;
+    /** 危险按钮高度。 */
+    private static final float DANGER_H = 48f;
+    /** 危险按钮宽度。 */
+    private static final float DANGER_W = 204.8f;
+    /** 描边按钮高度。 */
+    private static final float OUTLINE_H = 48f;
+    /** 描边按钮宽度。 */
+    private static final float OUTLINE_W = 156.3f;
+    /** 按钮圆角。 */
+    private static final float BTN_RADIUS = 16f;
+    /** 按钮字号。 */
+    private static final float BTN_SP = 15f;
+    /** 两个按钮之间的间距。 */
+    private static final float BTN_GAP = 10f;
+
+    /** 设定文件入口高度。 */
+    private static final float FILES_H = 54f;
+    /** 设定文件入口圆角。 */
+    private static final float FILES_RADIUS = 16f;
+    /** 设定文件入口左右外边距。 */
+    private static final float FILES_MARGIN_H = 20f;
+    /** 设定文件入口顶部间距。 */
+    private static final float FILES_TOP = 20f;
+    /** 设定文件入口内边距。 */
+    private static final float FILES_PAD_H = 17f;
+    /** 设定文件入口字号。 */
+    private static final float FILES_SP = 15f;
+    /** 设定文件数量字号。 */
+    private static final float FILES_COUNT_SP = 13f;
+    /** 设定文件箭头尺寸。 */
+    private static final float FILES_ARROW = 15f;
+
+    /** 返回回调。 */
+    public interface OnBack {
+        void onBack();
+    }
+
+    /** 更多回调。 */
+    public interface OnMore {
+        void onMore();
+    }
+
+    /** 加入黑名单回调。 */
+    public interface OnBlock {
+        void onBlock();
+    }
+
+    /** 编辑回调。 */
+    public interface OnEdit {
+        void onEdit();
+    }
+
+    /** 设定文件回调。 */
+    public interface OnFiles {
+        void onFiles();
+    }
+
+    @Nullable private OnBack onBack;
+    @Nullable private OnMore onMore;
+    @Nullable private OnBlock onBlock;
+    @Nullable private OnEdit onEdit;
+    @Nullable private OnFiles onFiles;
+
+    @NonNull private final LinearLayout root;
+    @NonNull private final TextView avatarView;
+    @NonNull private final TextView nameView;
+    @NonNull private final TextView subView;
+    @NonNull private final TextView dangerBtn;
+    @NonNull private final TextView outlineBtn;
+    @NonNull private final LinearLayout filesRow;
+    @NonNull private final TextView filesLabel;
+    @NonNull private final TextView filesCount;
+
+    public OxAgentProfileView(@NonNull Context context) {
+        super(context);
+
+        root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        // 状态栏由 Activity 的 window 处理，这里不再占位
+        root.setPadding(0, 0, 0, 0);
+
+        // ---------- 顶栏 ----------
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(HEADER_PAD_H), 0, dp(HEADER_PAD_H), 0);
+
+        ImageView back = new ImageView(context);
+        back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        back.setImageDrawable(new OxIconDrawable(OxIcons.get("back")));
+        back.setTag(org.telegram.ox.R.id.ox_component, "back");
+        // applyStyle 用 findViewWithTag("back") 找，这里补一个字符串 tag。
+        // 只设 ox_component 那个 id tag 的话找不到，返回图标不会上色，
+        // 深色模式下黑图标压在黑底上完全看不见。
+        back.setTag("back");
+        header.addView(back, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
+
+        View spacer = new View(context);
+        header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        ImageView more = new ImageView(context);
+        more.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        more.setImageDrawable(new OxIconDrawable(OxIcons.get("more")));
+        more.setTag(org.telegram.ox.R.id.ox_component, "more");
+        more.setTag("more");
+        header.addView(more, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
+
+        root.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(HEADER_H)));
+
+        // ---------- 资料区 ----------
+        LinearLayout profile = new LinearLayout(context);
+        profile.setOrientation(LinearLayout.VERTICAL);
+        profile.setGravity(Gravity.CENTER_HORIZONTAL);
+        profile.setPadding(0, dp(PROFILE_PAD_TOP), 0, 0);
+
+        // 大头像
+        avatarView = new TextView(context);
+        avatarView.setGravity(Gravity.CENTER);
+        avatarView.setTextSize(TypedValue.COMPLEX_UNIT_SP, AVATAR_SP);
+        avatarView.setTypeface(OxFonts.serif(context));
+        avatarView.setIncludeFontPadding(false);
+        avatarView.setTag(org.telegram.ox.R.id.ox_component, "avatar");
+        profile.addView(avatarView, new LinearLayout.LayoutParams(dp(AVATAR), dp(AVATAR)));
+
+        // 名字，衬线
+        nameView = new TextView(context);
+        nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, NAME_SP);
+        nameView.setTypeface(OxFonts.serif(context));
+        nameView.setIncludeFontPadding(false);
+        nameView.setGravity(Gravity.CENTER);
+        nameView.setMaxLines(2);nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameLp.topMargin = dp(AVATAR_GAP);
+        profile.addView(nameView, nameLp);
+
+        // 副标题
+        subView = new TextView(context);
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, SUB_SP);
+        subView.setTypeface(OxFonts.regular(context));
+        subView.setIncludeFontPadding(false);
+        subView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(NAME_GAP);
+        profile.addView(subView, subLp);
+
+        profile.setMinimumHeight(dp(PROFILE_H));profile.setPadding(dp(20),dp(PROFILE_PAD_TOP),dp(20),dp(16));
+        root.addView(profile, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---------- 按钮行 ----------
+        LinearLayout btnRow = new LinearLayout(context);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL);
+        btnRow.setPadding(dp(BTN_ROW_PAD_H), dp(BTN_ROW_TOP), dp(BTN_ROW_PAD_H), 0);
+
+        // 危险按钮：红色实心
+        dangerBtn = new TextView(context);
+        dangerBtn.setText("\u52a0\u5165\u9ed1\u540d\u5355");
+        dangerBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, BTN_SP);
+        dangerBtn.setTypeface(OxFonts.medium(context));
+        dangerBtn.setIncludeFontPadding(false);
+        dangerBtn.setGravity(Gravity.CENTER);
+        dangerBtn.setClickable(true);
+        dangerBtn.setContentDescription("加入黑名单");
+        dangerBtn.setFocusable(true);
+        dangerBtn.setTag("danger");
+        // 宽度按权重分，不用固定值：固定值加起来会超出屏幕宽度，
+        // 编辑按钮被挤到屏幕外，左边露一个缺口。
+        btnRow.addView(dangerBtn, new LinearLayout.LayoutParams(
+                0, dp(DANGER_H), 1.4f));
+
+        // 描边按钮：surface 底 + 描边
+        outlineBtn = new TextView(context);
+        outlineBtn.setText("\u7f16\u8f91");
+        outlineBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, BTN_SP);
+        outlineBtn.setTypeface(OxFonts.medium(context));
+        outlineBtn.setIncludeFontPadding(false);
+        outlineBtn.setGravity(Gravity.CENTER);
+        outlineBtn.setClickable(true);
+        outlineBtn.setContentDescription("列表项");
+        outlineBtn.setFocusable(true);
+        outlineBtn.setTag("outline");
+        LinearLayout.LayoutParams outlineLp = new LinearLayout.LayoutParams(
+                0, dp(OUTLINE_H), 1f);
+        outlineLp.leftMargin = dp(BTN_GAP);
+        btnRow.addView(outlineBtn, outlineLp);
+
+        float needed=dangerBtn.getPaint().measureText(dangerBtn.getText().toString())
+                +outlineBtn.getPaint().measureText(outlineBtn.getText().toString())+dp(72+BTN_GAP);
+        int available=getResources().getDisplayMetrics().widthPixels-dp(2*BTN_ROW_PAD_H);
+        int height=Math.max(dp(DANGER_H),(int)Math.ceil(dangerBtn.getPaint().getFontMetrics().descent-dangerBtn.getPaint().getFontMetrics().ascent)+dp(16));
+        if(needed>available){
+            btnRow.setOrientation(LinearLayout.VERTICAL);
+            dangerBtn.setLayoutParams(new LinearLayout.LayoutParams(-1,height));
+            LinearLayout.LayoutParams second=new LinearLayout.LayoutParams(-1,height);second.topMargin=dp(BTN_GAP);outlineBtn.setLayoutParams(second);
+        }else{
+            dangerBtn.getLayoutParams().height=height;outlineBtn.getLayoutParams().height=height;
+        }
+        btnRow.setPadding(dp(BTN_ROW_PAD_H),dp(BTN_ROW_TOP),dp(BTN_ROW_PAD_H),dp(12));
+        root.addView(btnRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---------- 设定文件入口 ----------
+        LinearLayout filesWrap = new LinearLayout(context);
+        filesWrap.setOrientation(LinearLayout.VERTICAL);
+        filesWrap.setPadding(dp(FILES_MARGIN_H), dp(FILES_TOP), dp(FILES_MARGIN_H), 0);
+
+        filesRow = new LinearLayout(context);
+        filesRow.setOrientation(LinearLayout.HORIZONTAL);
+        filesRow.setGravity(Gravity.CENTER_VERTICAL);
+        filesRow.setPadding(dp(FILES_PAD_H), 0, dp(FILES_PAD_H), 0);
+        filesRow.setClickable(true);
+        filesRow.setContentDescription("列表项");
+        filesRow.setFocusable(true);
+        filesRow.setTag("files");
+
+        filesLabel = new TextView(context);
+        filesLabel.setText("\u8bbe\u5b9a\u6587\u4ef6");
+        filesLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, FILES_SP);
+        filesLabel.setTypeface(OxFonts.medium(context));
+        filesLabel.setIncludeFontPadding(false);
+        filesRow.addView(filesLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        filesCount = new TextView(context);
+        filesCount.setTextSize(TypedValue.COMPLEX_UNIT_SP, FILES_COUNT_SP);
+        filesCount.setTypeface(OxFonts.regular(context));
+        filesCount.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        countLp.rightMargin = dp(13);
+        filesRow.addView(filesCount, countLp);
+
+        ImageView filesArrow = new ImageView(context);
+        filesArrow.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        filesArrow.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
+        filesArrow.setTag("filesArrow");
+        filesRow.addView(filesArrow, new LinearLayout.LayoutParams(
+                dp(FILES_ARROW), dp(FILES_ARROW)));
+
+        filesWrap.addView(filesRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(FILES_H)));
+        root.addView(filesWrap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 剩余空间
+        root.addView(new View(context), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 手势条占位
+        root.addView(new View(context), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(GESTURE_BAR_H)));
+
+        addView(root, new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        back.setOnClickListener(v -> {
+            if (onBack != null) onBack.onBack();
+        });
+        more.setOnClickListener(v -> {
+            if (onMore != null) onMore.onMore();
+        });
+        dangerBtn.setOnClickListener(v -> {
+            if (onBlock != null) onBlock.onBlock();
+        });
+        outlineBtn.setOnClickListener(v -> {
+            if (onEdit != null) onEdit.onEdit();
+        });
+        // 资料页所有可点元素挂按下反馈
+        org.telegram.ox.ui.motion.OxMotion.press(back);
+        org.telegram.ox.ui.motion.OxMotion.press(more);
+        org.telegram.ox.ui.motion.OxMotion.press(dangerBtn);
+        org.telegram.ox.ui.motion.OxMotion.press(outlineBtn);
+        org.telegram.ox.ui.motion.OxMotion.press(filesRow);
+
+        filesRow.setOnClickListener(v -> {
+            if (onFiles != null) onFiles.onFiles();
+        });
+
+        applyStyle();
+    }
+
+    // ---------- 对外 ----------
+
+    public void setOnBack(@Nullable OnBack l) {
+        this.onBack = l;
+    }
+
+    public void setOnMore(@Nullable OnMore l) {
+        this.onMore = l;
+    }
+
+    private boolean blocked;
+    public void setBlocked(boolean value){
+        blocked=value;dangerBtn.setText(value?"移出黑名单":"加入黑名单");dangerBtn.setContentDescription(dangerBtn.getText());
+        org.telegram.ox.ui.shell.OxAction.apply(dangerBtn,value?org.telegram.ox.ui.shell.OxAction.Role.PRIMARY:org.telegram.ox.ui.shell.OxAction.Role.DANGER);
+    }
+
+    public void setOnBlock(@Nullable OnBlock l) {
+        this.onBlock = l;
+    }
+
+    public void setOnEdit(@Nullable OnEdit l) {
+        this.onEdit = l;
+    }
+
+    public void setOnFiles(@Nullable OnFiles l) {
+        this.onFiles = l;
+    }
+
+    /** 设定文件数量。 */
+    public void setFileCount(int count) {
+        filesCount.setText(count + " \u4e2a");
+    }
+
+    /** 设置资料。 */
+    public void setProfile(@NonNull String name, @NonNull String subtitle) {
+        String initial = name.isEmpty() ? "?" : name.substring(0, 1);
+        avatarView.setText(initial);
+        nameView.setText(name);
+        subView.setText(subtitle);
+    }
+
+    public void onSkinChanged() {
+        applyStyle();
+    }
+
+    // ---------- 内部 ----------
+
+    private void applyStyle() {
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int bg = page.color("background", 0xFFF6F2E9);
+        int fg = page.color("foreground", 0xFF0A251F);
+        int muted = page.color("muted", 0xFF666D60);
+        int surface = page.color("surface", 0xFFFFFCF3);
+        int border = page.color("borderColor", 0xFFDAD9CD);
+
+        root.setBackgroundColor(bg);
+
+        // 头像：圆形，surface 底 + 1dp 描边
+        GradientDrawable avDraw = new GradientDrawable();
+        avDraw.setShape(GradientDrawable.OVAL);
+        avDraw.setColor(surface);
+        avDraw.setStroke(dp(1), border);
+        avatarView.setBackground(avDraw);
+        avatarView.setTextColor(fg);
+
+        nameView.setTextColor(fg);
+        subView.setTextColor(muted);
+
+        View back = root.findViewWithTag("back");
+        if (back != null) ((ImageView) back).setColorFilter(fg);
+        View more = root.findViewWithTag("more");
+        if (more != null) ((ImageView) more).setColorFilter(fg);
+
+        // 危险按钮：红底，文字用 onError。
+        // 原来写死 0xFFFFFFFF，深色皮肤下 error 是浅粉，白字看不清。
+        int danger = page.color("error", 0xFFA32B22);
+        int onDanger = page.color("onError", 0xFFFFFFFF);
+        GradientDrawable dangerDraw = new GradientDrawable();
+        dangerDraw.setShape(GradientDrawable.RECTANGLE);
+        dangerDraw.setColor(danger);
+        dangerDraw.setCornerRadius(dp(BTN_RADIUS));
+        dangerBtn.setBackground(dangerDraw);
+        dangerBtn.setTextColor(onDanger);
+
+        // 描边按钮：surface 底 + 描边。
+        // 深色下 surface 和 background 只差几个色阶，描边加粗到 1.5dp 才看得出边界。
+        GradientDrawable outlineDraw = new GradientDrawable();
+        outlineDraw.setShape(GradientDrawable.RECTANGLE);
+        outlineDraw.setColor(surface);
+        outlineDraw.setCornerRadius(dp(BTN_RADIUS));
+        outlineDraw.setStroke(dp(SkinEngine.isDark() ? 1.5f : 1f), border);
+        outlineBtn.setBackground(outlineDraw);
+        outlineBtn.setTextColor(fg);
+        if(org.telegram.ox.ui.shell.OxMaterial.enabled()){
+            org.telegram.ox.ui.shell.OxAction.apply(dangerBtn,blocked?org.telegram.ox.ui.shell.OxAction.Role.PRIMARY:org.telegram.ox.ui.shell.OxAction.Role.DANGER);
+            org.telegram.ox.ui.shell.OxAction.apply(outlineBtn,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+        }
+
+        // 设定文件入口
+        GradientDrawable filesDraw = new GradientDrawable();
+        filesDraw.setShape(GradientDrawable.RECTANGLE);
+        filesDraw.setColor(surface);
+        filesDraw.setCornerRadius(dp(FILES_RADIUS));
+        filesRow.setBackground(filesDraw);
+        filesLabel.setTextColor(fg);
+        filesCount.setTextColor(muted);
+        View filesArrow = filesRow.findViewWithTag("filesArrow");
+        if (filesArrow != null) ((ImageView) filesArrow).setColorFilter(muted);
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+}

@@ -1,0 +1,1344 @@
+package org.telegram.ox.ui.onboarding;
+
+import org.telegram.ox.OxRuntime;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.OxAgent;
+import org.telegram.ox.OxAgentStore;
+import org.telegram.ox.OxHarnessAdapter;
+import org.telegram.ox.OxMode;
+import org.telegram.ox.ui.component.OxDialog;
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.ui.motion.OxMotion;
+import org.telegram.ox.ui.skin.ResolvedStyle;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * OxUI 版引导页的视图层。
+ *
+ * <p>七页，顶部进度点，中间可滚动内容，底部固定一行按钮。
+ * 尺寸按 OxUI 规范：间距只用 4/8/12/16/24/32，圆角只用 6/10/16。
+ *
+ * <pre>
+ * 0  开源与 AI 编码
+ * 1  法律声明与免责声明
+ * 2  选择使用方式（登录 Telegram / Ox 模式）
+ * 3  选择界面（OxUI / Telegram UI）
+ * 4  配置 Agent（API / OxLinux / 局域网）
+ * 5  权限配置
+ * 6  OxLinux 容器环境
+ * </pre>
+ */
+public class OxOnboardingOxView extends FrameLayout {
+
+    /** 走完引导。 */
+    public interface OnFinish {
+        void onFinish();
+    }
+
+    /** 用户选了 Telegram UI，要切到 TeleUI 引导。 */
+    // ------------------------------------------------------------------
+    // 规格
+    // ------------------------------------------------------------------
+
+    private static final int PAGES = 7;
+
+    /** 引导页配置的 agent。translator 是内置的 API 直连样板。 */
+    private static final String ONBOARD_AGENT_ID = "translator";
+
+    private static final float PAGE_PAD_H = 24f;
+    private static final float PAGE_PAD_TOP = 24f;
+    private static final float PAGE_PAD_BOTTOM = 28f;
+
+    private static final float DOT_SIZE = 7f;
+    private static final float DOT_GAP = 6f;
+    /** 进度点区域高度。含上下各 12dp 呼吸。 */
+    private static final float DOTS_H = 40f;
+
+    private static final float TITLE_SP = 26f;
+    private static final float TITLE_LINE = 1.25f;
+    private static final float BODY_SP = 14f;
+    private static final float BODY_LINE = 1.65f;
+    private static final float GROUP_SP = 12f;
+    private static final float ROW_SP = 15f;
+    private static final float ROW_SUB_SP = 13f;
+    private static final float ROW_VALUE_SP = 13f;
+
+    private static final float CARD_RADIUS = 16f;
+    private static final float ROW_H = 52f;
+    private static final float ROW_PAD_H = 16f;
+    private static final float ROW_PAD_V = 12f;
+
+    private static final float BOTTOM_H = 84f;
+    private static final float BOTTOM_PAD_H = 20f;
+    /** 底部内边距。手势条 24dp + 呼吸 8dp。 */
+    private static final float BOTTOM_PAD_B = 32f;
+    private static final float PRIMARY_H = 52f;
+    private static final float PRIMARY_RADIUS = 26f;
+    private static final float PRIMARY_SP = 15f;
+    private static final float SECONDARY_H = 52f;
+    private static final float SECONDARY_RADIUS = 26f;
+    private static final float SECONDARY_SP = 15f;
+    private static final float BTN_GAP = 8f;
+
+    private static final float FIELD_H = 48f;
+    private static final float FIELD_RADIUS = 10f;
+    private static final float FIELD_PAD_H = 14f;
+
+    private static final float CHECK_SIZE = 20f;
+
+    // ------------------------------------------------------------------
+    // 状态
+    // ------------------------------------------------------------------
+
+    private int page;
+    private int selectedMode = OxMode.MODE_OX;
+    private int selectedUi = OxMode.UI_OX;
+    private boolean legalAccepted;
+    private int selectedAgent = -1;
+
+    @Nullable private OnFinish onFinish;
+
+    // ------------------------------------------------------------------
+    // 视图
+    // ------------------------------------------------------------------
+
+    @NonNull private final LinearLayout root;
+    @NonNull private final LinearLayout dotsRow;
+    @NonNull private final ScrollView scroll;
+    @NonNull private final LinearLayout content;
+    @NonNull private final TextView primaryBtn;
+    @NonNull private final TextView secondaryBtn;
+    @NonNull private final LinearLayout bottomActions;
+
+    /** 第 4 页（选择界面）的卡片容器。刷新勾选时要用。 */
+    @Nullable private LinearLayout uiCard;
+    /** 第 4 页的接入方式内容容器，选完之后在这里重绘配置页。 */
+    @Nullable private LinearLayout agentContent;
+
+    // 接入配置的输入框。离开第 4 页时读这些值落盘。
+    @Nullable private EditText apiBaseField;
+    @Nullable private EditText apiKeyField;
+    @Nullable private EditText apiModelField;
+    @Nullable private EditText lanAddrField;
+    @Nullable private EditText lanTokenField;
+    /** 第 5 页的权限列表容器。 */
+    @Nullable private LinearLayout permList;
+    /** 第 5 页的权限计数。 */
+    @Nullable private TextView permSummary;
+    /** 第 6 页的容器状态标题。 */
+    @Nullable private TextView containerStatusTitle;
+    /** 第 6 页的容器状态副标题。 */
+    @Nullable private TextView containerStatusSub;
+
+    // ------------------------------------------------------------------
+    // 构造
+    // ------------------------------------------------------------------
+
+    public OxOnboardingOxView(@NonNull Context context) {
+        super(context);
+
+        root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        dotsRow = new LinearLayout(context);
+        dotsRow.setOrientation(LinearLayout.HORIZONTAL);
+        dotsRow.setGravity(Gravity.CENTER);
+        root.addView(dotsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(DOTS_H)));
+
+        scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        content = new LinearLayout(context);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(PAGE_PAD_H), dp(PAGE_PAD_TOP),
+                dp(PAGE_PAD_H), dp(PAGE_PAD_BOTTOM));
+        scroll.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout bottom = new LinearLayout(context);bottomActions=bottom;
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        bottom.setPadding(dp(BOTTOM_PAD_H), dp(8), dp(BOTTOM_PAD_H), dp(BOTTOM_PAD_B));
+        bottom.setMinimumHeight(dp(BOTTOM_H));
+
+        secondaryBtn = new TextView(context);
+        secondaryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, SECONDARY_SP);
+        secondaryBtn.setTypeface(OxFonts.medium(context));
+        secondaryBtn.setIncludeFontPadding(false);
+        secondaryBtn.setGravity(Gravity.CENTER);
+        secondaryBtn.setClickable(true);
+        secondaryBtn.setContentDescription("次要操作");
+        secondaryBtn.setFocusable(true);
+        LinearLayout.LayoutParams secLp = new LinearLayout.LayoutParams(
+                0, dp(SECONDARY_H), 1f);
+        secLp.rightMargin = dp(BTN_GAP);
+        bottom.addView(secondaryBtn, secLp);
+        OxMotion.press(secondaryBtn);
+
+        primaryBtn = new TextView(context);
+        primaryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, PRIMARY_SP);
+        primaryBtn.setTypeface(OxFonts.medium(context));
+        primaryBtn.setIncludeFontPadding(false);
+        primaryBtn.setGravity(Gravity.CENTER);
+        primaryBtn.setClickable(true);
+        primaryBtn.setContentDescription("主要操作");
+        primaryBtn.setFocusable(true);
+        bottom.addView(primaryBtn, new LinearLayout.LayoutParams(
+                0, dp(PRIMARY_H), 1f));
+        OxMotion.press(primaryBtn);
+
+        root.addView(bottom, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        primaryBtn.setOnClickListener(v -> onPrimary());
+        secondaryBtn.setOnClickListener(v -> onSecondary());
+
+        applyStyle();
+        goTo(0, false);
+    }
+
+    // ------------------------------------------------------------------
+    // 对外
+    // ------------------------------------------------------------------
+
+    public void setOnFinish(@Nullable OnFinish l) {
+        onFinish = l;
+    }
+
+    public int selectedMode() {
+        return selectedMode;
+    }
+
+    public int selectedUi() {
+        return selectedUi;
+    }
+
+    // ------------------------------------------------------------------
+    // 页切换
+    // ------------------------------------------------------------------
+
+    private void goTo(int target, boolean animate) {
+        if (target < 0 || target >= PAGES) return;
+
+        // 先记下当前页，再改 page。
+        // 原来写成 page = target 之后才判断 page == 4，
+        // 那时 page 已经是新页了，提交永远不会执行。
+        int leaving = page;
+        page = target;
+        if (leaving == 4) commitAgentConfig();
+
+        uiCard = null;
+        agentContent = null;
+        apiBaseField = null;
+        apiKeyField = null;
+        apiModelField = null;
+        lanAddrField = null;
+        lanTokenField = null;
+        permList = null;
+        permSummary = null;
+        containerStatusTitle = null;
+        containerStatusSub = null;
+        content.removeAllViews();
+        switch (page) {
+            case 0: buildOpenSourcePage(content); break;
+            case 1: buildLegalPage(content); break;
+            case 2: buildModePage(content); break;
+            case 3: buildUiPage(content); break;
+            case 4: buildAgentPage(content); break;
+            case 5: buildPermissionPage(content); break;
+            default: buildContainerPage(content); break;
+        }
+        updateDots();
+        updateBottom();
+        if (animate) OxMotion.fadeSlideIn(content, 8f);
+        scroll.post(() -> scroll.scrollTo(0, 0));
+    }
+
+    private void updateDots() {
+        dotsRow.removeAllViews();
+        int accent = color("accent", 0xFFC8EF6A);
+        // 未选中点用 muted，不用 borderColor。
+        // borderColor #DAD9CD 配 background #F6F2E9 对比度只有 1.09，看不见。
+        int idle = color("muted", 0xFF666D60);
+        for (int i = 0; i < PAGES; i++) {
+            View dot = new View(getContext());
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            if (i == page) {
+                d.setColor(accent);
+            } else {
+                // 未选中：描边不填充，比实心更轻，但能看见。
+                d.setColor(0x00000000);
+                d.setStroke(Math.max(1, dp(1.5f)), idle);
+            }
+            dot.setBackground(d);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    dp(DOT_SIZE), dp(DOT_SIZE));
+            if (i > 0) lp.leftMargin = dp(DOT_GAP);
+            dotsRow.addView(dot, lp);
+        }
+    }
+
+    private void updateBottom() {
+        switch (page) {
+            case 0:
+            case 1:
+                secondaryBtn.setText("\u9000\u51fa");
+                primaryBtn.setText("\u4e0b\u4e00\u6b65");
+                break;
+            case 2:
+            case 3:
+            case 4:
+                // 第 4 页是接入方式，选不选都能往下走，但「跳过」在这里
+                // 语义不对（它不是可跳过的收尾步骤），统一成「上一步」。
+                secondaryBtn.setText("\u4e0a\u4e00\u6b65");
+                primaryBtn.setText("\u4e0b\u4e00\u6b65");
+                break;
+            case 6:
+                // 最后一页。次按钮回上一页，别让用户只能「开始使用」或退出。
+                secondaryBtn.setText("\u4e0a\u4e00\u6b65");
+                primaryBtn.setText("\u5f00\u59cb\u4f7f\u7528");
+                break;
+            default:
+                secondaryBtn.setText("上一步");
+                primaryBtn.setText("\u4e0b\u4e00\u6b65");
+                break;
+        }
+        boolean enabled = !(page == 1 && !legalAccepted);
+        primaryBtn.setEnabled(enabled);
+        primaryBtn.setAlpha(enabled ? 1f : 0.4f);
+        balanceBottomActions();
+    }
+    private void balanceBottomActions(){
+        int available=(getWidth()>0?getWidth():getResources().getDisplayMetrics().widthPixels)-dp(BOTTOM_PAD_H*2+BTN_GAP);
+        float first=secondaryBtn.getPaint().measureText(secondaryBtn.getText().toString())+dp(36);
+        float next=primaryBtn.getPaint().measureText(primaryBtn.getText().toString())+dp(36);
+        int height=Math.max(dp(52),(int)Math.ceil(Math.max(
+                secondaryBtn.getPaint().getFontMetrics().descent-secondaryBtn.getPaint().getFontMetrics().ascent,
+                primaryBtn.getPaint().getFontMetrics().descent-primaryBtn.getPaint().getFontMetrics().ascent))+dp(16));
+        boolean stack=first+next>available;bottomActions.setOrientation(stack?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+        float extra=Math.max(0,available-first-next)*.5f;
+        LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(stack?-1:0,height,stack?0:first+extra);
+        LinearLayout.LayoutParams z=new LinearLayout.LayoutParams(stack?-1:0,height,stack?0:next+extra);
+        if(stack)a.bottomMargin=dp(BTN_GAP);else a.rightMargin=dp(BTN_GAP);
+        secondaryBtn.setLayoutParams(a);primaryBtn.setLayoutParams(z);
+    }
+    @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);post(this::balanceBottomActions);}
+    /** Debug fixture only, never changes configuration or completes onboarding. */
+    public void previewStep(int step){if(org.telegram.ox.BuildConfig.DEBUG)goTo(Math.max(0,Math.min(PAGES-1,step)),false);}
+
+
+    private void onPrimary() {
+        if (page == 1 && !legalAccepted) {
+            toast("\u8bf7\u5148\u52fe\u9009\u540c\u610f\u4e0a\u8ff0\u58f0\u660e");
+            return;
+        }
+        if (page == PAGES - 1) {
+            if (onFinish != null) onFinish.onFinish();
+            return;
+        }
+        goTo(page + 1, true);
+    }
+
+    private void onSecondary() {
+        switch (page) {
+            case 0:
+            case 1:
+                if (getContext() instanceof Activity) {
+                    ((Activity) getContext()).finish();
+                }
+                break;
+            case 2:
+            case 3:
+            case 4:
+                goTo(page - 1, true);
+                break;
+            case 5:
+                goTo(4, true);
+                break;
+            case 6:
+                // 最后一页回上一页。原来这里直接 finish，等于没有退路。
+                goTo(5, true);
+                break;
+            default:
+                goTo(PAGES - 1, true);
+                break;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 样式
+    // ------------------------------------------------------------------
+
+    private void applyStyle() {
+        int bg = color("background", 0xFFF6F2E9);
+        int fg = color("foreground", 0xFF0A251F);
+        int accent = color("accent", 0xFFC8EF6A);
+        int accentOn = color("accentOn", 0xFF141210);
+        int border = color("borderColor", 0xFFDAD9CD);
+
+        setBackgroundColor(bg);
+        scroll.setBackgroundColor(bg);
+
+        GradientDrawable primary = new GradientDrawable();
+        primary.setShape(GradientDrawable.RECTANGLE);
+        primary.setColor(accent);
+        primary.setCornerRadius(dp(PRIMARY_RADIUS));
+        primaryBtn.setBackground(primary);
+        primaryBtn.setTextColor(accentOn);
+
+        GradientDrawable secondary = new GradientDrawable();
+        secondary.setShape(GradientDrawable.RECTANGLE);
+        secondary.setColor(0x00000000);
+        secondary.setStroke(Math.max(1, dp(1f)), border);
+        secondary.setCornerRadius(dp(SECONDARY_RADIUS));
+        secondaryBtn.setBackground(secondary);
+        secondaryBtn.setTextColor(fg);
+        if(org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            org.telegram.ox.ui.shell.OxAction.apply(primaryBtn,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+            org.telegram.ox.ui.shell.OxAction.apply(secondaryBtn,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 构件
+    // ------------------------------------------------------------------
+
+    private int color(@NonNull String key, int fallback) {
+        ResolvedStyle pageStyle = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        return pageStyle.color(key, fallback);
+    }
+
+    @NonNull
+    private TextView title(@NonNull String text) {
+        TextView t = new TextView(getContext());
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, TITLE_SP);
+        t.setTypeface(OxFonts.medium(getContext()));
+        t.setIncludeFontPadding(false);
+        t.setLineSpacing(0, TITLE_LINE);
+        t.setTextColor(color("foreground", 0xFF0A251F));
+        return t;
+    }
+
+    @NonNull
+    private TextView body(@NonNull String text) {
+        TextView t = new TextView(getContext());
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, BODY_SP);
+        t.setTypeface(OxFonts.regular(getContext()));
+        t.setIncludeFontPadding(false);
+        t.setLineSpacing(0, BODY_LINE);
+        t.setTextColor(color("secondary", 0xFF4C5C4F));
+        return t;
+    }
+
+    @NonNull
+    private TextView groupTitle(@NonNull String text) {
+        TextView t = new TextView(getContext());
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, GROUP_SP);
+        t.setTypeface(OxFonts.medium(getContext()));
+        t.setIncludeFontPadding(false);
+        t.setTextColor(color("muted", 0xFF666D60));
+        t.setPadding(dp(4), 0, dp(4), dp(8));
+        return t;
+    }
+
+    @NonNull
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(getContext());
+        c.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setColor(color("surface", 0xFFFFFCF3));
+        bg.setCornerRadius(dp(CARD_RADIUS));
+        c.setBackground(bg);
+        c.setClipToOutline(true);
+        return c;
+    }
+
+    @NonNull
+    private View divider() {
+        View v = new View(getContext());
+        v.setBackgroundColor(color("borderColor", 0xFFDAD9CD));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1f)));
+        lp.leftMargin = dp(ROW_PAD_H);
+        lp.rightMargin = dp(ROW_PAD_H);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    @NonNull
+    private LinearLayout row(@NonNull String label,
+                             @Nullable String sub,
+                             @Nullable String value,
+                             @Nullable Boolean checked,
+                             @Nullable Runnable onClick) {
+        int fg = color("foreground", 0xFF0A251F);
+        int muted = color("muted", 0xFF666D60);
+        int accent = color("accent", 0xFFC8EF6A);
+        int accentOn = color("accentOn", 0xFF141210);
+
+        LinearLayout r = new LinearLayout(getContext());
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(ROW_PAD_H), dp(ROW_PAD_V), dp(ROW_PAD_H), dp(ROW_PAD_V));
+        r.setMinimumHeight(dp(ROW_H));
+        if (onClick != null) {
+            r.setClickable(true);
+            r.setContentDescription("选项");
+            r.setFocusable(true);
+            r.setOnClickListener(v -> onClick.run());
+            OxMotion.press(r);
+        }
+
+        LinearLayout textCol = new LinearLayout(getContext());
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView t = new TextView(getContext());
+        t.setText(label);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_SP);
+        t.setTypeface(OxFonts.regular(getContext()));
+        t.setIncludeFontPadding(false);
+        t.setTextColor(fg);
+        textCol.addView(t, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(getContext());
+            s.setText(sub);
+            s.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_SUB_SP);
+            s.setTypeface(OxFonts.regular(getContext()));
+            s.setIncludeFontPadding(false);
+            s.setLineSpacing(0, 1.5f);
+            s.setTextColor(muted);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sLp.topMargin = dp(4);
+            textCol.addView(s, sLp);
+        }
+
+        r.addView(textCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (value != null && !value.isEmpty()) {
+            TextView v = new TextView(getContext());
+            v.setText(value);
+            v.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
+            v.setTypeface(OxFonts.regular(getContext()));
+            v.setIncludeFontPadding(false);
+            v.setTextColor(muted);
+            v.setGravity(Gravity.END);
+            LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            vLp.leftMargin = dp(12);
+            r.addView(v, vLp);
+        }
+
+        if (checked != null) {
+            FrameLayout check = new FrameLayout(getContext());
+            GradientDrawable cd = new GradientDrawable();
+            cd.setShape(GradientDrawable.OVAL);
+            if (checked) {
+                cd.setColor(accent);
+            } else {
+                cd.setColor(0x00000000);
+                cd.setStroke(Math.max(1, dp(1.5f)), muted);
+            }
+            check.setBackground(cd);
+            if (checked) {
+                ImageView tick = new ImageView(getContext());
+                tick.setImageDrawable(new OxIconDrawable(OxIcons.get("check")).tint(accentOn));
+                check.addView(tick, new FrameLayout.LayoutParams(
+                        dp(CHECK_SIZE * 0.6f), dp(CHECK_SIZE * 0.6f), Gravity.CENTER));
+            }
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    dp(CHECK_SIZE), dp(CHECK_SIZE));
+            cLp.leftMargin = dp(12);
+            r.addView(check, cLp);
+        }
+
+        return r;
+    }
+
+    @NonNull
+    private EditText field(@NonNull String hint, @Nullable String value) {
+        EditText e = new EditText(getContext());
+        e.setHint(hint);
+        if (value != null) e.setText(value);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        e.setTypeface(OxFonts.regular(getContext()));
+        e.setIncludeFontPadding(false);
+        e.setSingleLine(true);
+        e.setTextColor(color("foreground", 0xFF0A251F));
+        e.setHintTextColor(color("muted", 0xFF666D60));
+        e.setPadding(dp(FIELD_PAD_H), 0, dp(FIELD_PAD_H), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setColor(color("surfaceSunken", 0xFFF1EEE5));
+        bg.setCornerRadius(dp(FIELD_RADIUS));
+        e.setBackground(bg);
+        return e;
+    }
+
+    @NonNull
+    private View gap(float h) {
+        View v = new View(getContext());
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(h)));
+        return v;
+    }
+
+    /**
+     * 提示。
+     *
+     * <p>抬到页面底部按钮栏上方，否则会被按钮盖住。
+     * 按钮栏 84dp（含底部内边距 32），再留 12dp 呼吸。
+     */
+    private void toast(@NonNull String text) {
+        if (getContext() instanceof Activity) {
+            OxDialog.toastAt((Activity) getContext(), text, BOTTOM_H + 12f);
+        }
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    // ==================================================================
+    // 第 0 页：开源与 AI 编码
+    // ==================================================================
+
+    private void buildOpenSourcePage(@NonNull LinearLayout col) {
+        col.addView(title("\u5f00\u6e90\u4e0e AI Coding"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(12));
+        col.addView(body("OrionekoX \u662f\u72ec\u7acb\u5f00\u6e90\u4f5c\u54c1\uff0c\u91c7\u7528 GPL-3.0-or-later \u6388\u6743\uff1b\u5b8c\u6574\u6e90\u7801\u516c\u5f00\uff0c\u518d\u5206\u53d1\u9700\u540c\u6837\u5f00\u6e90\u3002"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(24));
+
+        LinearLayout repoCard = card();
+        repoCard.addView(row("github.com/BlanCatOra/OrionekoX", "\u6253\u5f00\u4ed3\u5e93",
+                "\u203a", null, () -> {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/BlanCatOra/OrionekoX"));
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        getContext().startActivity(i);
+                    } catch (Throwable t) {
+                    org.telegram.ox.OxLog.e("OxOnboardingOxView", "解析 URI 失败", t);
+                    }
+                }), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(repoCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(24));
+
+        col.addView(body("\u4f7f\u7528 OrionekoX \u5373\u4ee3\u8868\u4f60\u5df2\u77e5\u6653\u672c\u9879\u76ee\u542b\u5927\u91cf AI Coding \u4ee3\u7801\uff0c\u7406\u89e3 AI Coding \u4ee3\u7801\u53ef\u80fd\u5b58\u5728\u975e\u6076\u610f\u7559\u5b58\u7684 BUG \u6216\u540e\u95e8\uff0c\u5f00\u53d1\u8005\u4e0d\u5bf9 AI \u4ee3\u7801\u8d1f\u8d23\uff0c\u4e00\u5207\u53ef\u80fd\u9020\u6210\u7684\u540e\u679c\u4e0e\u635f\u5931\u90fd\u7531\u60a8\u81ea\u884c\u627f\u62c5"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    // ==================================================================
+    // 第 1 页：法律声明与免责声明
+    // ==================================================================
+
+    private void buildLegalPage(@NonNull LinearLayout col) {
+        col.addView(title("\u6cd5\u5f8b\u58f0\u660e\u4e0e\u514d\u8d23\u58f0\u660e"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        LinearLayout legalCard = card();
+        TextView legalBody = body(
+                "OrionekoX \u4ec5\u9762\u5411\u6cd5\u5f8b\u6cd5\u89c4\u5141\u8bb8"
+                        + "\u63d0\u4f9b\u670d\u52a1\u4e0e\u652f\u6301\u7684\u56fd\u5bb6"
+                        + "\u548c\u5730\u533a\u7684\u7528\u6237\u63d0\u4f9b\u7b2c\u4e09\u65b9"
+                        + " Telegram \u5ba2\u6237\u7aef\u76f8\u5173\u670d\u52a1\uff0c"
+                        + "\u4e0d\u5305\u542b\u4e2d\u56fd\u5927\u9646\u5730\u533a\u3002"
+                        + "\n\n"
+                        + "OrionekoX \u4e5f\u5e76\u4e0d\u662f Telegram \u5ba2\u6237\u7aef"
+                        + "\u76f8\u5173\u670d\u52a1\u7684\u63d0\u4f9b\u5546\u3002"
+                        + "\u4f60\u9700\u8981\u81ea\u884c\u9075\u5b88 Telegram \u7684"
+                        + "\u670d\u52a1\u6761\u6b3e\u3002"
+                        + "\n\n"
+                        + "\u5f00\u53d1\u8005\u4e0d\u5bf9 Agent \u751f\u6210\u7684"
+                        + "\u5185\u5bb9\u3001\u5de5\u5177\u8c03\u7528\u7684\u7ed3\u679c"
+                        + "\u8d1f\u8d23\uff0c\u8bf7\u81ea\u884c\u8bc4\u4f30\u98ce\u9669"
+                        + "\u540e\u4f7f\u7528\u3002");
+        legalBody.setPadding(dp(16), dp(16), dp(16), dp(16));
+        legalCard.addView(legalBody, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(legalCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        LinearLayout consentCard = card();
+        consentCard.addView(row("\u6211\u5df2\u9605\u8bfb\u5e76\u540c\u610f\u4e0a\u8ff0\u58f0\u660e",
+                null, null, legalAccepted, () -> {
+                    legalAccepted = !legalAccepted;
+                    OxMode.setLegalAccepted(legalAccepted);
+                    goTo(1, false);
+                }), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(consentCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    // ==================================================================
+    // 第 2 页：选择使用方式
+    // ==================================================================
+
+    private void buildModePage(@NonNull LinearLayout col) {
+        col.addView(title("\u5de5\u4f5c\u65b9\u5f0f"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        LinearLayout modeCard = card();
+        modeCard.addView(row("Ox Mode",
+                "\u672c\u5730 Agent\u3001\u672c\u5730\u5bf9\u8bdd\u3001\u672c\u5730\u5de5\u4f5c\u533a\uff1b"
+                        + "\u4e0d\u9700\u8981\u4efb\u4f55\u8d26\u53f7",
+                null, true, () -> { }), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(modeCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        col.addView(body("\u6a21\u5f0f\u5df2\u56fa\u5b9a\u3002\u4f60\u7684 Agent "
+                        + "\u914d\u7f6e\u3001\u5bf9\u8bdd\u8bb0\u5f55\u3001"
+                        + "\u4efb\u52a1\u4e0e\u8bbe\u5b9a\u6587\u4ef6\u90fd\u53ea\u5b58\u5728\u8fd9\u53f0"
+                        + "\u8bbe\u5907\u4e0a\uff0c\u4e0d\u4f1a\u4e0a\u4f20\u3002"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    // ==================================================================
+    // 第 3 页：选择界面
+    // ==================================================================
+
+    private void buildUiPage(@NonNull LinearLayout col) {
+        col.addView(title("\u754c\u9762"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        LinearLayout uiCard = card();
+        this.uiCard = uiCard;
+        uiCard.addView(row("OxUI",
+                "\u4e3a Agent \u8bbe\u8ba1\u7684\u539f\u751f\u754c\u9762\uff08\u552f\u4e00\u754c\u9762\uff09",
+                null, true, () -> { }), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(uiCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        col.addView(body("\u4e4b\u524d\u7684\u300cTelegram UI\u300d\u9009\u9879\u5df2\u79fb\u9664\u3002"
+                        + "\u672c\u7248\u672c\u53ea\u63d0\u4f9b OxUI\u3002"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /**
+     * 把勾选圈画成选中或未选中。
+     *
+     * <p>同时更新无障碍状态：自定义 View 不实现 AccessibilityNodeInfo 的话，
+     * 读屏软件和 uiautomator 都读不到勾没勾。
+     */
+    private void applyCheck(@NonNull FrameLayout check, boolean checked) {
+        // 无障碍：告诉系统这是可勾选的，当前状态是什么
+        check.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(
+                    @NonNull android.view.View host,
+                    @NonNull android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setCheckable(true);
+                info.setChecked(checked);
+                info.setClassName("android.widget.CheckBox");
+            }
+        });
+        int accent = color("accent", 0xFFC8EF6A);
+        int accentOn = color("accentOn", 0xFF141210);
+        int muted = color("muted", 0xFF666D60);
+
+        GradientDrawable cd = new GradientDrawable();
+        cd.setShape(GradientDrawable.OVAL);
+        if (checked) {
+            cd.setColor(accent);
+        } else {
+            cd.setColor(0x00000000);
+            cd.setStroke(Math.max(1, dp(1.5f)), muted);
+        }
+        check.setBackground(cd);
+        check.removeAllViews();
+        if (checked) {
+            ImageView tick = new ImageView(getContext());
+            tick.setImageDrawable(new OxIconDrawable(OxIcons.get("check")).tint(accentOn));
+            check.addView(tick, new FrameLayout.LayoutParams(
+                    dp(CHECK_SIZE * 0.6f), dp(CHECK_SIZE * 0.6f), Gravity.CENTER));
+        }
+        // 勾选切换给个缩放反馈
+        check.setScaleX(0.85f);
+        check.setScaleY(0.85f);
+        check.animate().scaleX(1f).scaleY(1f).setDuration(160)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(2f))
+                .start();
+    }
+
+    // ==================================================================
+    // 第 4 页：配置 Agent
+    // ==================================================================
+
+    private void buildAgentPage(@NonNull LinearLayout col) {
+        col.addView(title("\u914d\u7f6e\u4f60\u7684 Agent"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        agentContent = new LinearLayout(getContext());
+        agentContent.setOrientation(LinearLayout.VERTICAL);
+        col.addView(agentContent, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        renderAgentPicker();
+    }
+
+    /** 三种接入方式的选择列表。 */
+    private void renderAgentPicker() {
+        if (agentContent == null) return;
+        agentContent.removeAllViews();
+
+        LinearLayout picker = card();
+        picker.addView(row("API Key",
+                "\u9700\u8981 Base URL \u548c Key\uff08OpenAI \u517c\u5bb9\uff09",
+                null, selectedAgent == 0,
+                () -> pickAgent(0)), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        picker.addView(divider());
+        picker.addView(row("\u5728 OxLinux \u4e2d\u8fd0\u884c Agent",
+                "OxLinux(Ubuntu)\uff0c\u4f60\u9700\u8981\u914d\u7f6e Harness",
+                null, selectedAgent == 1,
+                () -> pickAgent(1)), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        picker.addView(divider());
+        picker.addView(row("\u8fde\u63a5\u5c40\u57df\u7f51\u5185\u5176\u4ed6\u8bbe\u5907\u5185\u7684 Agent",
+                "\u901a\u8fc7 API Key \u6216\u5176\u4ed6\u65b9\u5f0f\u8fde\u63a5",
+                null, selectedAgent == 2,
+                () -> pickAgent(2)), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentContent.addView(picker, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentContent.addView(gap(16));
+        agentContent.addView(body("\u4f60\u4e5f\u53ef\u4ee5\u7a0d\u540e\u5728\u8bbe\u7f6e\u4e2d\u914d\u7f6e"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** 点了某个接入方式：先弹提示，点「我知道了」再切内容。 */
+    private void pickAgent(int mode) {
+        String title;
+        String body;
+        switch (mode) {
+            case 0:
+                title = "API Key \u63a5\u5165";
+                body = "\u9700\u8981\u4e00\u4e2a OpenAI \u517c\u5bb9\u7684 Base URL "
+                        + "\u548c API Key\u3002\u4e0b\u4e00\u9875\u586b\u5b8c\u5c31\u80fd\u7528\uff0c"
+                        + "\u4e4b\u540e\u4e5f\u53ef\u4ee5\u5728\u8bbe\u7f6e\u91cc\u6539\u3002";
+                break;
+            case 1:
+                title = "OxLinux \u63a5\u5165";
+                body = "OxLinux \u63a5\u5165\u65b9\u5f0f\u95e8\u69db\u8f83\u9ad8\uff0c\u53ef\u80fd\u5e76\u4e0d\u9002\u5408\u6bcf\u4e00\u4f4d\u7528\u6237\uff1b\u4f60\u53ef\u4ee5\u5728\u540e\u7eed\u9875\u9762\u5feb\u901f\u914d\u7f6e OxLinux\uff0c\u4f46\u4ecd\u9700\u8981\u4f60\u5728\u7ec8\u7aef\u624b\u52a8\u5b89\u88c5 Harness";
+                break;
+            default:
+                title = "\u5c40\u57df\u7f51\u8bbe\u5907\u63a5\u5165";
+                body = "\u5c40\u57df\u7f51\u8bbe\u5907\u63a5\u5165\u65b9\u5f0f\u53ef\u80fd\u56e0\u4e3a\u8ddd\u79bb\u7b49\u9650\u5236\u5f71\u54cd\u4f60\u7684\u5b9e\u9645\u4f53\u9a8c\uff0c\u6211\u4eec\u5efa\u8bae\u4f60\u540e\u7eed\u914d\u7f6e\u5185\u7f51\u7a7f\u900f\u6216\u8fc1\u79fb\u81f3\u4e91\u670d\u52a1\u5668";
+                break;
+        }
+        if (!(getContext() instanceof Activity)) return;
+        OxDialog.confirm((Activity) getContext(), title, body,
+                "\u6211\u77e5\u9053\u4e86", () -> applyAgent(mode));
+    }
+
+    /** 确认之后：切到对应配置内容。 */
+    private void applyAgent(int mode) {
+        selectedAgent = mode;
+        if (mode == 1) {
+            // OxLinux：打开容器开关，直接跳到最后一页（容器环境）。
+            // 原来这里写 goTo(4) 是回到自己这页，等于什么都没发生。
+            // 三种接入里只有 OxLinux 会离开接入方式页去自己的配置页。
+            OxMode.setContainerEnabled(true);
+            goTo(6, false);
+            return;
+        }
+        if (agentContent == null) return;
+        agentContent.removeAllViews();
+        if (mode == 0) {
+            renderApiConfig();
+        } else {
+            renderLanConfig();
+        }
+    }
+
+    /** API 直连配置。 */
+    private void renderApiConfig() {
+        if (agentContent == null) return;
+
+        // 回填已存的值，没有就用占位提示
+        OxAgent saved = OxAgentStore.loadAgent(ONBOARD_AGENT_ID);
+        String savedBase = saved != null && saved.baseUrl != null ? saved.baseUrl : "";
+        String savedKey = saved != null && saved.apiKey != null ? saved.apiKey : "";
+        String savedModel = saved != null && saved.model != null ? saved.model : "";
+
+        LinearLayout apiCard = card();
+        apiCard.addView(fieldLabel("Base URL"));
+        apiBaseField = field("https://api.deepseek.com", savedBase);
+        apiCard.addView(apiBaseField, fieldLp());
+        apiCard.addView(fieldLabel("API Key"));
+        apiKeyField = field("sk-...", savedKey);
+        apiCard.addView(apiKeyField, fieldLp());
+        apiCard.addView(fieldLabel("\u6a21\u578b\u540d"));
+        apiModelField = field("model name", savedModel);
+        apiCard.addView(apiModelField, fieldLp());
+        agentContent.addView(apiCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentContent.addView(gap(16));
+        agentContent.addView(body("\u70b9\u51fb\u4e0b\u4e00\u6b65\u4ee5\u7ee7\u7eed\uff1b\u4f60\u4ecd\u53ef\u4ee5\u5728\u8bbe\u7f6e\u4e2d\u66f4\u6539"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentContent.addView(gap(12));
+        TextView back = link("\u6362\u4e00\u79cd\u63a5\u5165\u65b9\u5f0f");
+        back.setOnClickListener(v -> {
+            selectedAgent = -1;
+            renderAgentPicker();
+        });
+        agentContent.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** 局域网配置。 */
+    private void renderLanConfig() {
+        if (agentContent == null) return;
+
+        OxAgent saved = OxAgentStore.loadAgent(ONBOARD_AGENT_ID);
+        String savedAddr = saved != null && saved.harnessEndpoint != null
+                ? saved.harnessEndpoint : "";
+        String savedToken = saved != null && saved.harnessToken != null
+                ? saved.harnessToken : "";
+
+        LinearLayout lanCard = card();
+        lanCard.addView(fieldLabel("\u8bbe\u5907\u5730\u5740"));
+        lanAddrField = field("http://192.168.1.10:11434", savedAddr);
+        lanCard.addView(lanAddrField, fieldLp());
+        lanCard.addView(fieldLabel("Token\uff08\u53ef\u9009\uff09"));
+        lanTokenField = field("", savedToken);
+        lanCard.addView(lanTokenField, fieldLp());
+        agentContent.addView(lanCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentContent.addView(gap(16));
+        agentContent.addView(body("\u586b\u5199 URL \u5730\u5740\uff0cToken \u548c API Key \u4ee5\u7ee7\u7eed"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentContent.addView(gap(12));
+        TextView back = link("\u6362\u4e00\u79cd\u63a5\u5165\u65b9\u5f0f");
+        back.setOnClickListener(v -> {
+            selectedAgent = -1;
+            renderAgentPicker();
+        });
+        agentContent.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /**
+     * 把第 4 页输入框里的值写进 agent。
+     *
+     * <p>引导页不新建 agent，直接配置内置的 translator：
+     * 它本来就是 API 直连的样板，用户填完就能用。
+     * 三种接入方式落到同一个 agent 的不同字段：
+     * <ul>
+     *   <li>API 直连 → baseUrl / apiKey / model，harness = api</li>
+     *   <li>局域网 → harnessEndpoint / harnessToken，harness = device</li>
+     *   <li>OxLinux → 只置容器开关，harness 由第 6 步决定</li>
+     * </ul>
+     */
+    private void commitAgentConfig() {
+        if (selectedAgent < 0) return;
+        try {
+            OxAgent a = OxAgentStore.loadAgent(ONBOARD_AGENT_ID);
+            if (a == null) return;
+            boolean dirty = false;
+
+            if (selectedAgent == 0) {
+                String base = text(apiBaseField);
+                String key = text(apiKeyField);
+                String model = text(apiModelField);
+                if (!base.isEmpty()) { a.baseUrl = base; dirty = true; }
+                if (!key.isEmpty()) { a.apiKey = key; dirty = true; }
+                if (!model.isEmpty()) { a.model = model; dirty = true; }
+                if (dirty) { a.harness = "api"; }
+            } else if (selectedAgent == 2) {
+                String addr = text(lanAddrField);
+                String token = text(lanTokenField);
+                if (!addr.isEmpty()) { a.harnessEndpoint = addr; dirty = true; }
+                if (!token.isEmpty()) { a.harnessToken = token; dirty = true; }
+                if (dirty) { a.harness = "device"; }
+            }
+
+            if (dirty) OxAgentStore.saveAgent(a);
+        } catch (Throwable t) {
+            OxRuntime.e("OxOnboardingOx", t);
+        }
+    }
+
+    /** 读输入框文字，null 和空白都返回空串。 */
+    @NonNull
+    private static String text(@Nullable EditText e) {
+        if (e == null) return "";
+        CharSequence cs = e.getText();
+        return cs == null ? "" : cs.toString().trim();
+    }
+
+    /** 字段标签。 */
+    @NonNull
+    private TextView fieldLabel(@NonNull String text) {
+        TextView t = new TextView(getContext());
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        t.setTypeface(OxFonts.regular(getContext()));
+        t.setIncludeFontPadding(false);
+        t.setTextColor(color("muted", 0xFF666D60));
+        t.setPadding(dp(16), dp(12), dp(16), dp(6));
+        return t;
+    }
+
+    /** 字段布局：左右留 16，底部留 8。 */
+    @NonNull
+    private LinearLayout.LayoutParams fieldLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(FIELD_H));
+        lp.leftMargin = dp(16);
+        lp.rightMargin = dp(16);
+        lp.bottomMargin = dp(8);
+        return lp;
+    }
+
+    /** 文字链接。 */
+    @NonNull
+    private TextView link(@NonNull String text) {
+        TextView t = new TextView(getContext());
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        t.setTypeface(OxFonts.medium(getContext()));
+        t.setIncludeFontPadding(false);
+        t.setTextColor(color("accentText", 0xFF567500));
+        t.setPadding(dp(4), dp(8), dp(4), dp(8));
+        t.setClickable(true);
+        t.setContentDescription("链接");
+        t.setFocusable(true);
+        OxMotion.press(t);
+        return t;
+    }
+
+    // ==================================================================
+    // 第 5 页：权限配置
+    // ==================================================================
+
+    private void buildPermissionPage(@NonNull LinearLayout col) {
+        col.addView(title("\u6743\u9650\u914d\u7f6e"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(12));
+
+        permSummary = body("");
+        col.addView(permSummary, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        permList = new LinearLayout(getContext());
+        permList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout permCard = card();
+        permCard.addView(permList, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(permCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        col.addView(body("\u5168\u90e8\u4e3a\u53ef\u9009\u9879\u3002\u7eff\u8272\u8868\u793a"
+                        + "\u5df2\u6388\u6743\uff1b\u70b9\u51fb\u7070\u8272\u6761\u76ee"
+                        + "\u53d1\u8d77\u7533\u8bf7\u3002"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        rebuildPermissions();
+    }
+
+    /** 重建权限列表。 */
+    private void rebuildPermissions() {
+        if (permList == null) return;
+        permList.removeAllViews();
+
+        String[][] perms = {
+                {"\u5c1d\u8bd5\u4e0d\u901a\u8fc7 Shizuku \u83b7\u53d6\u65e0\u7ebf\u8c03\u8bd5\u6743\u9650", "\u7167\u7247\u8bfb\u53d6\u3001\u901a\u77e5"},
+                {"\u65e0\u969c\u788d\u670d\u52a1\u6743\u9650", "\u8bfb\u5c4f\u5e55\u4e0a\u7684\u6309\u94ae\u4f4d\u7f6e"},
+                {"\u5e94\u7528\u5185 ADB \u65e0\u7ebf\u8c03\u8bd5", "\u4e0d\u901a\u8fc7 Shizuku \u76f4\u63a5\u8c03\u7528"},
+                {"Shizuku \u6388\u6743", "\u901a\u8fc7 Shizuku \u8c03\u7528\u7cfb\u7edf\u63a5\u53e3"},
+                {"\u8bbe\u5907\u7ba1\u7406\u5458\u6743\u9650", "\u9501\u5c4f\u3001\u6e05\u6570\u636e\u7b49\u9ad8\u7ea7\u64cd\u4f5c"},
+                {"ROOT \u6743\u9650", "\u9700\u5728\u7cfb\u7edf\u4e2d\u81ea\u884c\u6388\u4e88"},
+        };
+
+        for (int i = 0; i < perms.length; i++) {
+            if (i > 0) permList.addView(divider());
+            final int idx = i;
+            permList.addView(row(perms[i][0], perms[i][1], null, false,
+                    () -> requestPermission(idx)), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (permSummary != null) {
+            permSummary.setText("\u5f53\u524d\u6743\u9650\u7ea7\u522b\uff1a" + perms.length);
+        }
+    }
+
+    /** 申请权限。 */
+    private void requestPermission(int idx) {
+        if (!(getContext() instanceof Activity)) return;
+        Activity a = (Activity) getContext();
+        switch (idx) {
+            case 0:
+                // 只请求真正需要的：附件选图（Android 13 起读媒体权限换成了
+                // READ_MEDIA_IMAGES，13 以前是 READ_EXTERNAL_STORAGE），
+                // 以及通知（工作流结果 + 终端会话前台通知）。
+                //
+                // 原来这里连 CAMERA 和 RECORD_AUDIO 一起要，但 app 根本不开相机
+                // 也不录音 —— 附件走 ACTION_GET_CONTENT 选已有文件。
+                // 高敏感权限按「声明了就要能解释用途」的标准不该出现在这里。
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    a.requestPermissions(new String[]{
+                            "android.permission.READ_MEDIA_IMAGES",
+                            android.Manifest.permission.POST_NOTIFICATIONS}, 7301);
+                } else if (android.os.Build.VERSION.SDK_INT >= 23) {
+                    a.requestPermissions(new String[]{
+                            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                            android.Manifest.permission.POST_NOTIFICATIONS}, 7301);
+                }
+                break;
+            case 1:
+                // 无障碍：跳系统设置
+                try {
+                    Intent i = new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                    a.startActivity(i);
+                } catch (Throwable t) {
+                    toast("\u65e0\u6cd5\u6253\u5f00\u65e0\u969c\u788d\u8bbe\u7f6e");
+                }
+                break;
+            case 2:
+                toast("\u5728\u7ec8\u7aef\u8f93\u5165 adb pair \u4ee5\u5f00\u542f\u65e0\u7ebf\u8c03\u8bd5");
+                break;
+            case 3:
+                toast("\u672a\u627e\u5230 Shizuku");
+                break;
+            case 4:
+                try {
+                    Intent i = new Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+                    a.startActivity(i);
+                } catch (Throwable t) {
+                    toast("\u65e0\u6cd5\u6253\u5f00\u8bbe\u5907\u7ba1\u7406\u5458\u8bbe\u7f6e");
+                }
+                break;
+            default:
+                toast("\u8bf7\u5728 KernelSU \u6216\u5176\u4ed6\u5e94\u7528\u4e2d\u6388\u4e88");
+                break;
+        }
+    }
+
+    // ==================================================================
+    // 第 6 页：OxLinux 容器环境
+    // ==================================================================
+
+    private void buildContainerPage(@NonNull LinearLayout col) {
+        col.addView(title("\u914d\u7f6e OxLinux"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        // 状态卡
+        LinearLayout statusCard = card();
+        LinearLayout statusRow = new LinearLayout(getContext());
+        statusRow.setOrientation(LinearLayout.VERTICAL);
+        statusRow.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        containerStatusTitle = new TextView(getContext());
+        containerStatusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        containerStatusTitle.setTypeface(OxFonts.medium(getContext()));
+        containerStatusTitle.setIncludeFontPadding(false);
+        statusRow.addView(containerStatusTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        containerStatusSub = new TextView(getContext());
+        containerStatusSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        containerStatusSub.setTypeface(OxFonts.regular(getContext()));
+        containerStatusSub.setIncludeFontPadding(false);
+        containerStatusSub.setLineSpacing(0, 1.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        statusRow.addView(containerStatusSub, subLp);
+
+        statusCard.addView(statusRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(statusCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        // 镜像源
+        LinearLayout configCard = card();
+        configCard.addView(row("\u955c\u50cf\u6e90", null, mirrorName(), null,
+                () -> pickMirror()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        configCard.addView(divider());
+        configCard.addView(row("\u7cfb\u7edf\u7248\u672c", null,
+                OxMode.getContainerVersion(), null,
+                () -> pickVersion()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(configCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+        // 组件
+        col.addView(groupTitle("\u52fe\u9009\u8981\u5b89\u88c5\u7684\u7ec4\u4ef6"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout compCard = card();
+        String[][] comps = {
+                {"nodejs", "Node.js"},
+                {"python3", "Python 3"},
+                {"git", "Git"},
+                {"curl", "curl"},
+                {"tools", "\u547d\u4ee4\u884c\u5de5\u5177"},
+        };
+        for (int i = 0; i < comps.length; i++) {
+            if (i > 0) compCard.addView(divider());
+            final String key = comps[i][0];
+            compCard.addView(row(comps[i][1], null, null, componentOn(key),
+                    () -> {
+                        setComponent(key, !componentOn(key));
+                        goTo(6, false);
+                    }), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        col.addView(compCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
+
+
+        updateContainerStatus();
+    }
+
+    /** 刷新容器状态。 */
+    private void updateContainerStatus() {
+        if (containerStatusTitle == null) return;
+        boolean on = OxMode.isContainerEnabled();
+        containerStatusTitle.setText(on
+                ? "OxLinux \u5bb9\u5668\u5df2\u542f\u7528"
+                : "OxLinux \u5bb9\u5668\u672a\u542f\u7528");
+        containerStatusTitle.setTextColor(on
+                ? color("foreground", 0xFF0A251F)
+                : color("muted", 0xFF666D60));
+        if (containerStatusSub != null) {
+            containerStatusSub.setText(on
+                    ? "\u4f60\u53ef\u4ee5\u5728\u8bbe\u7f6e\u4e2d\u5173\u95ed"
+                    : "\u56de\u5230\u7b2c 5 \u6b65\u9009\u62e9\u300c API Key \u300d"
+                        + "\u6216\u300c\u5728 OxLinux \u4e2d\u8fd0\u884c Agent\u300d"
+                        + "\u4ee5\u542f\u7528");
+            containerStatusSub.setTextColor(color("muted", 0xFF666D60));
+        }
+    }
+
+    /** 镜像源名。 */
+    @NonNull
+    private String mirrorName() {
+        switch (OxMode.getContainerMirror()) {
+            case "tuna": return "\u6e05\u534e TUNA";
+            case "ustc": return "\u4e2d\u79d1\u5927 USTC";
+            case "aliyun": return "\u963f\u91cc\u4e91";
+            default: return "Ubuntu \u5b98\u65b9";
+        }
+    }
+
+    /** 选镜像源。 */
+    private void pickMirror() {
+        if (!(getContext() instanceof Activity)) return;
+        String[] labels = {"Ubuntu \u5b98\u65b9", "\u6e05\u534e TUNA",
+                "\u4e2d\u79d1\u5927 USTC", "\u963f\u91cc\u4e91"};
+        OxDialog.sheet((Activity) getContext(), "\u955c\u50cf\u6e90",
+                toItems(labels, -1), which -> {
+                    OxMode.setContainerMirror(
+                            new String[]{"official", "tuna", "ustc", "aliyun"}[which]);
+                    goTo(6, false);
+                });
+    }
+
+    /** 选系统版本。 */
+    private void pickVersion() {
+        if (!(getContext() instanceof Activity)) return;
+        String[] labels = {"Ubuntu 22.04 LTS", "Ubuntu 24.04 LTS"};
+        OxDialog.sheet((Activity) getContext(), "\u7cfb\u7edf\u7248\u672c",
+                toItems(labels, -1), which -> {
+                    OxMode.setContainerVersion(which == 0 ? "22.04" : "24.04");
+                    goTo(6, false);
+                });
+    }
+
+    /** 字符串数组转菜单项。 */
+    @NonNull
+    private OxDialog.Item[] toItems(@NonNull String[] labels, int selected) {
+        OxDialog.Item[] items = new OxDialog.Item[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            items[i] = new OxDialog.Item(labels[i], false, i == selected);
+        }
+        return items;
+    }
+
+    /** 组件是否勾选。 */
+    private boolean componentOn(@NonNull String key) {
+        return OxMode.isComponentOn(key);
+    }
+
+    /** 设置组件。 */
+    private void setComponent(@NonNull String key, boolean on) {
+        OxMode.setComponentOn(key, on);
+    }
+}

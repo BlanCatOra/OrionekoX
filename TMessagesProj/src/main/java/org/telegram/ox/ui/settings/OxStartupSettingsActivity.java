@@ -1,0 +1,230 @@
+package org.telegram.ox.ui.settings;
+
+import org.telegram.ox.OxRuntime;
+
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import org.telegram.ox.OxMode;
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.ui.motion.OxMotion;
+import org.telegram.ox.ui.shell.OxAction;
+import org.telegram.ox.ui.shell.OxInsets;
+import org.telegram.ox.ui.shell.OxMaterial;
+import org.telegram.ox.ui.shell.OxMaterialActivity;
+import org.telegram.ox.ui.shell.OxMaterialScene;
+import org.telegram.ox.ui.shell.OxSplashActivity;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+/** Dedicated welcome-page preferences. Navigation back leaves the existing welcome draft intact. */
+public final class OxStartupSettingsActivity extends OxMaterialActivity {
+    private OxMaterialScene scene;
+    private LinearLayout column;
+    private TextView error;
+    private boolean saving;
+    private final Runnable refreshAtMidnight = () -> {
+        if (isFinishing() || isDestroyed()) return;
+        render();
+        scheduleMidnight();
+    };
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        scene = new OxMaterialScene(this, "settings");
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(header(), new LinearLayout.LayoutParams(-1, dp(56)));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(dp(20), dp(16), dp(20), dp(28));
+        scroll.addView(column, new ScrollView.LayoutParams(-1, -2));
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        scene.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(scene);
+        OxInsets.edgeToEdge(this);
+        OxInsets.applyBoth(scene);
+        render();
+        OxMotion.fadeSlideInX(root, OxMotion.PAGE_ENTER_DX);
+    }
+
+    private View header() {
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), 0, dp(12), 0);
+        ImageView back = new ImageView(this);
+        back.setContentDescription("返回");
+        back.setImageDrawable(new OxIconDrawable(OxIcons.get("back")));
+        back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        back.setPadding(dp(12), dp(12), dp(12), dp(12));
+        back.setOnClickListener(v -> finish());
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        OxAction.apply(back, OxAction.Role.SECONDARY);
+        TextView title = text("启动页", 18, true);
+        title.setGravity(Gravity.CENTER);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(new View(this), new LinearLayout.LayoutParams(dp(44), dp(44)));
+        return header;
+    }
+
+    private void render() {
+        column.removeAllViews();
+        boolean dark = SkinEngine.isDark();
+        if (!OxMaterial.enabled()) scene.setBackgroundColor(SkinEngine.resolve(
+                "page", null, SkinEngine.STATE_DEFAULT, null).color("background", dark ? 0xFF111315 : 0xFFF5F5F7));
+        else scene.setBackground(null);
+        TextView lead = text("以喜欢的方式，开始。", 23, true);
+        column.addView(lead);
+        TextView detail = text("欢迎页会展示本机的在一起天数与日记。没有记录时，保留真实的空状态。", 14, false);
+        detail.setTextColor(OxMaterial.muted(dark));
+        detail.setLineSpacing(dp(4), 1);
+        detail.setPadding(0, dp(12), 0, dp(24));
+        column.addView(detail);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        if (OxMaterial.enabled()) {
+            OxMaterial.apply(card, OxMaterial.settingsGroup(OxMode.getMaterialStudy()), OxMaterial.surface(dark), 0);
+        } else {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
+                    .color("surface", dark ? 0xFF292C30 : 0xFFFFFFFF));
+            bg.setCornerRadius(dp(18));
+            card.setBackground(bg);
+        }
+        card.addView(toggle("启动时显示欢迎页", "关闭后直接进入首页，也可以随时在这里预览。",
+                OxMode.isSplashEnabled(), checked -> save(false, checked)));
+        View divider = new View(this);
+        divider.setBackgroundColor(dark ? 0x22FFFFFF : 0x1F000000);
+        LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(-1, dp(1));
+        dividerLp.setMargins(dp(16), 0, dp(16), 0);
+        card.addView(divider, dividerLp);
+        card.addView(toggle("今日不再展示", "只对本地日期的今天生效；跨日后自动恢复。",
+                OxMode.isSplashSuppressedToday(), checked -> save(true, checked)));
+        column.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        TextView state = text(OxMode.isSplashEnabled()
+                ? OxMode.isSplashSuppressedToday() ? "今天将直接进入首页。明天恢复欢迎页。" : "下次启动将展示欢迎页。"
+                : "欢迎页已关闭。开启后继续按当天的展示偏好执行。", 13, false);
+        state.setTextColor(OxMaterial.muted(dark));
+        state.setLineSpacing(dp(4), 1);
+        state.setPadding(dp(4), dp(14), dp(4), dp(24));
+        column.addView(state);
+        TextView preview = text("预览欢迎页", 15, true);
+        preview.setContentDescription("预览欢迎页");
+        preview.setGravity(Gravity.CENTER);
+        preview.setOnClickListener(v -> startActivity(new Intent(this, OxSplashActivity.class)
+                .putExtra(OxSplashActivity.EXTRA_PREVIEW, true)));
+        preview.setEnabled(!saving);
+        column.addView(preview, new LinearLayout.LayoutParams(-1, -2));
+        OxAction.apply(preview, OxAction.Role.PRIMARY);
+        preview.setMinimumHeight(dp(48));
+        OxMotion.press(preview);
+        error = text("", 13, false);
+        error.setTextColor(dark ? 0xFFFF8A85 : 0xFFB42332);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        error.setPadding(dp(4), dp(16), dp(4), 0);
+        error.setVisibility(View.GONE);
+        column.addView(error);
+        OxMaterialScene.styleSystemBars(this, dark);
+    }
+
+    private interface Checked { void changed(boolean checked); }
+
+    private View toggle(String title, String summary, boolean checked, Checked onChange) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(16), dp(16), dp(16));
+        row.setMinimumHeight(dp(88));
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        TextView label = text(title, 15, true);
+        copy.addView(label);
+        TextView hint = text(summary, 13, false);
+        hint.setTextColor(OxMaterial.muted(SkinEngine.isDark()));
+        hint.setLineSpacing(dp(3), 1);
+        hint.setPadding(0, dp(6), dp(16), 0);
+        copy.addView(hint);
+        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch control = new Switch(this);
+        control.setShowText(false);
+        control.setChecked(checked);
+        control.setContentDescription(title);
+        control.setMinimumWidth(dp(48));
+        control.setMinimumHeight(dp(48));
+        int accent = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
+                .color("accent", SkinEngine.isDark() ? 0xFFC8EF6A : 0xFF486A24);
+        control.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{accent, OxMaterial.muted(SkinEngine.isDark())}));
+        control.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{(accent & 0xFFFFFF) | 0x66000000, SkinEngine.isDark() ? 0x33FFFFFF : 0x22000000}));
+        control.setEnabled(!saving);
+        control.setOnCheckedChangeListener((button, value) -> onChange.changed(value));
+        row.addView(control, new LinearLayout.LayoutParams(-2, -2));
+        row.setOnClickListener(v -> control.setChecked(!control.isChecked()));
+        row.setEnabled(!saving);
+        return row;
+    }
+
+    private void save(boolean dateChoice, boolean value) {
+        if (saving) return;
+        saving = true;
+        render();
+        OxRuntime.io().execute(() -> {
+            boolean saved = dateChoice ? OxMode.saveSplashSkipDate(value ? OxMode.todayYmd() : "")
+                    : OxMode.saveSplashEnabled(value);
+            runOnUiThread(() -> {
+                saving = false;
+                if (isFinishing() || isDestroyed()) return;
+                render();
+                if (!saved) {
+                    error.setText("未能保存展示偏好，请重试。");
+                    error.setVisibility(View.VISIBLE);
+                }
+            });
+        });
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (column == null) return;
+        render();
+        scheduleMidnight();
+    }
+    private void scheduleMidnight() {
+        scene.removeCallbacks(refreshAtMidnight);
+        java.util.Calendar next = java.util.Calendar.getInstance();
+        next.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        next.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        next.set(java.util.Calendar.MINUTE, 0);
+        next.set(java.util.Calendar.SECOND, 0);
+        next.set(java.util.Calendar.MILLISECOND, 0);
+        scene.postDelayed(refreshAtMidnight, Math.max(1000, next.getTimeInMillis() - System.currentTimeMillis()));
+    }
+    @Override protected void onPause() {
+        super.onPause();
+        if (scene != null) scene.removeCallbacks(refreshAtMidnight);
+    }
+    private TextView text(String value, int size, boolean medium) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(OxMaterial.foreground(SkinEngine.isDark()));
+        view.setTypeface(medium ? OxFonts.medium(this) : OxFonts.regular(this));
+        view.setIncludeFontPadding(false);
+        return view;
+    }
+    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+}

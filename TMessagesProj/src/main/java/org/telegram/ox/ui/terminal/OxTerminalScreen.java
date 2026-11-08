@@ -1,0 +1,173 @@
+package org.telegram.ox.ui.terminal;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Selection;
+import android.text.SpannableStringBuilder;
+import android.util.AttributeSet;
+import android.view.GestureDetector;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import org.telegram.ox.ui.font.OxFonts;
+
+/** Fixed-cell terminal canvas; all edits go to the live PTY, including IME commits. */
+public final class OxTerminalScreen extends View {
+    public interface Resize { void resized(int rows,int columns); }
+    private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final GestureDetector gestures;
+    private TerminalPty terminal;
+    private TerminalPty.Frame frame;
+    private Resize resize;
+    private float cellWidth,lineHeight,baseline;
+    private int rows=24,columns=48,scroll,scrollTotal;
+    private int inputEpoch;
+    private TerminalConnection inputConnection;
+    private String composing="";
+    public OxTerminalScreen(Context context){
+        super(context);setFocusable(true);setFocusableInTouchMode(true);setContentDescription("终端屏幕");
+        gestures=new GestureDetector(context,new GestureDetector.SimpleOnGestureListener(){
+            public boolean onDown(MotionEvent event){return true;}
+            public boolean onSingleTapUp(MotionEvent event){showKeyboard();return true;}
+            public boolean onScroll(MotionEvent first,MotionEvent current,float x,float y){
+                if(frame!=null&&!frame.alternate){scroll=Math.max(0,Math.min(frame.history,scroll+Math.round(y/lineHeight)));refresh();}return true;
+            }
+            public void onLongPress(MotionEvent event){showContextMenu();}
+        });
+        setOnCreateContextMenuListener((menu,v,info)->menu.add("复制当前屏幕").setOnMenuItemClickListener(item->{
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            if(clipboard!=null&&frame!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("终端",frame.text()));return true;
+        }));
+        configure();
+    }
+    public void configure(){
+        paint.setTypeface(OxFonts.mono());paint.setTextSize(org.telegram.ox.OxMode.getTermFontSize()*getResources().getDisplayMetrics().scaledDensity);
+        cellWidth=paint.measureText("M");Paint.FontMetrics metrics=paint.getFontMetrics();
+        lineHeight=(float)Math.ceil((metrics.descent-metrics.ascent)*1.22f);baseline=-metrics.ascent;
+        setPadding(dp(20),dp(12),dp(20),dp(12));dimensions();invalidate();
+    }
+    public void setResize(Resize listener){resize=listener;dimensions();}
+    public void bind(TerminalPty value){
+        if(terminal!=value){invalidateInput();terminal=value;frame=null;scroll=0;scrollTotal=0;
+            if(terminal!=null&&resize!=null)resize.resized(rows,columns);
+        }
+        refresh();
+    }
+    public void refresh(){
+        if(terminal!=null){
+            TerminalPty.Frame latest=terminal.frame(scroll);
+            if(latest!=null&&scroll>0&&latest.scrollTotal>scrollTotal){scroll=Math.min(latest.history,scroll+latest.scrollTotal-scrollTotal);latest=terminal.frame(scroll);}
+            frame=latest;if(frame!=null)scrollTotal=frame.scrollTotal;
+        }
+        invalidate();
+    }
+    private void dimensions(){
+        if(cellWidth<=0||lineHeight<=0||getWidth()==0||getHeight()==0)return;
+        int newColumns=Math.max(2,(int)((getWidth()-getPaddingLeft()-getPaddingRight())/cellWidth));
+        int newRows=Math.max(2,(int)((getHeight()-getPaddingTop()-getPaddingBottom())/lineHeight));
+        if(newColumns!=columns||newRows!=rows){columns=newColumns;rows=newRows;if(resize!=null)resize.resized(rows,columns);}
+    }
+    @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);dimensions();}
+    @Override public boolean onTouchEvent(MotionEvent event){return gestures.onTouchEvent(event);}
+    @Override protected void onDraw(Canvas canvas){
+        super.onDraw(canvas);TerminalPty.Frame visible=frame;if(visible==null)return;
+        int save=canvas.save();canvas.clipRect(getPaddingLeft(),getPaddingTop(),getWidth()-getPaddingRight(),getHeight()-getPaddingBottom());
+        for(int row=0;row<visible.rows;row++)for(int col=0;col<visible.columns;col++){
+            int at=8+(row*visible.columns+col)*10;int flags=visible.cells[at+8],width=visible.cells[at+9];
+            if(visible.cells[at]==-1||width==0)continue;
+            float x=getPaddingLeft()+col*cellWidth,y=getPaddingTop()+row*lineHeight;
+            int foreground=visible.cells[at+6],background=visible.cells[at+7];boolean reverse=(flags&16)!=0;
+            if(reverse){int temp=foreground;foreground=background;background=temp;}
+            if((flags&64)==0||reverse){paint.setColor(background);canvas.drawRect(x,y,x+Math.max(1,width)*cellWidth,y+lineHeight,paint);}
+            if((flags&128)!=0||visible.cells[at]<=0)continue;
+            StringBuilder text=new StringBuilder();for(int i=0;i<6&&visible.cells[at+i]>0;i++)text.appendCodePoint(TerminalPty.scalar(visible.cells[at+i]));
+            paint.setColor(foreground);paint.setFakeBoldText((flags&1)!=0);paint.setTextSkewX((flags&2)!=0?-.18f:0);
+            canvas.drawText(text.toString(),x,y+baseline,paint);paint.setFakeBoldText(false);paint.setTextSkewX(0);
+            if((flags&4)!=0)canvas.drawRect(x,y+baseline+dp(1),x+width*cellWidth,y+baseline+dp(2),paint);
+            if((flags&8)!=0)canvas.drawRect(x,y+lineHeight*.5f,x+width*cellWidth,y+lineHeight*.5f+dp(1),paint);
+        }
+        if(scroll==0&&visible.cursorVisible){
+            float x=getPaddingLeft()+visible.cursorColumn*cellWidth,y=getPaddingTop()+visible.cursorRow*lineHeight;
+            paint.setColor(0xFFC8EF9B);canvas.drawRect(x,y+lineHeight-dp(2),x+cellWidth,y+lineHeight,paint);
+            if(!composing.isEmpty()){paint.setColor(0xFFBFC5CD);canvas.drawText(composing,x,y+baseline,paint);}
+        }
+        canvas.restoreToCount(save);
+    }
+    public void showKeyboard(){requestFocus();InputMethodManager ime=(InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);if(ime!=null)ime.showSoftInput(this,InputMethodManager.SHOW_IMPLICIT);}
+    /** The parent calls this after visibility and keyboard ownership are settled. */
+    public void restartInput(){InputMethodManager ime=(InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);if(ime!=null&&hasFocus())ime.restartInput(this);}
+    private void invalidateInput(){inputEpoch++;if(inputConnection!=null)inputConnection.invalidateConnection();inputConnection=null;composing="";}
+    @Override protected void onDetachedFromWindow(){invalidateInput();super.onDetachedFromWindow();}
+    public void toBottom(){scroll=0;refresh();}
+    @Override public boolean onCheckIsTextEditor(){return true;}
+    @Override public InputConnection onCreateInputConnection(EditorInfo info){
+        if(inputConnection!=null)inputConnection.invalidateConnection();
+        info.inputType=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        info.imeOptions=EditorInfo.IME_ACTION_NONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        info.initialSelStart=info.initialSelEnd=0;
+        inputConnection=new TerminalConnection();return inputConnection;
+    }
+    private final class TerminalConnection extends BaseInputConnection {
+            final TerminalPty target=terminal;
+            final int epoch=inputEpoch;
+            final Editable editable=new SpannableStringBuilder();
+            boolean closed;
+            TerminalConnection(){super(OxTerminalScreen.this,true);Selection.setSelection(editable,0);}
+            private boolean current(){return !closed&&epoch==inputEpoch&&target!=null&&target==terminal&&target.isAlive();}
+            void invalidateConnection(){closed=true;editable.clear();Selection.setSelection(editable,0);}
+            @Override public void closeConnection(){invalidateConnection();super.closeConnection();}
+            public Editable getEditable(){return editable;}
+            private void flush(){if(current()&&editable.length()>0){target.text(editable.toString());editable.clear();Selection.setSelection(editable,0);toBottom();}composing="";invalidate();}
+            public boolean setComposingText(CharSequence text,int position){if(!current())return false;boolean result=super.setComposingText(text,position);composing=editable.toString();invalidate();return result;}
+            public boolean commitText(CharSequence text,int position){if(!current())return false;super.commitText(text,position);flush();return true;}
+            public boolean finishComposingText(){if(!current())return false;super.finishComposingText();flush();return true;}
+            public boolean deleteSurroundingText(int before,int after){
+                if(!current())return false;
+                if(editable.length()>0)return super.deleteSurroundingText(before,after);
+                if(target!=null){for(int i=0;i<Math.min(1000,before);i++)target.key(3,0,false);for(int i=0;i<Math.min(1000,after);i++)target.key(10,0,false);}toBottom();return true;
+            }
+            public boolean performEditorAction(int action){if(!current())return false;flush();target.key(1,0,false);toBottom();return true;}
+            public boolean sendKeyEvent(KeyEvent event){return current()&&key(target,event);}
+    }
+    private int special(int key){
+        switch(key){
+            case KeyEvent.KEYCODE_ENTER:return 1;case KeyEvent.KEYCODE_TAB:return 2;case KeyEvent.KEYCODE_DEL:return 3;
+            case KeyEvent.KEYCODE_ESCAPE:return 4;case KeyEvent.KEYCODE_DPAD_UP:return 5;case KeyEvent.KEYCODE_DPAD_DOWN:return 6;
+            case KeyEvent.KEYCODE_DPAD_LEFT:return 7;case KeyEvent.KEYCODE_DPAD_RIGHT:return 8;case KeyEvent.KEYCODE_INSERT:return 9;
+            case KeyEvent.KEYCODE_FORWARD_DEL:return 10;case KeyEvent.KEYCODE_MOVE_HOME:return 11;case KeyEvent.KEYCODE_MOVE_END:return 12;
+            case KeyEvent.KEYCODE_PAGE_UP:return 13;case KeyEvent.KEYCODE_PAGE_DOWN:return 14;
+            default:return key>=KeyEvent.KEYCODE_F1&&key<=KeyEvent.KEYCODE_F12?257+key-KeyEvent.KEYCODE_F1:0;
+        }
+    }
+    private boolean key(TerminalPty target,KeyEvent event){
+        int special=special(event.getKeyCode());
+        int unicode=event.getUnicodeChar(event.getMetaState()&~(KeyEvent.META_CTRL_MASK|KeyEvent.META_ALT_MASK));
+        if(target==null||special==0&&unicode==0)return false;
+        if(event.getAction()==KeyEvent.ACTION_DOWN){
+            int modifiers=(event.isShiftPressed()?1:0)|(event.isAltPressed()?2:0)|(event.isCtrlPressed()?4:0);
+            if(special!=0)target.key(special,modifiers,false);else target.key(unicode,modifiers,true);toBottom();
+        }
+        return true;
+    }
+    @Override public boolean onKeyDown(int key,KeyEvent event){return key(terminal,event)||super.onKeyDown(key,event);}
+    @Override public boolean onKeyUp(int key,KeyEvent event){return key(terminal,event)||super.onKeyUp(key,event);}
+    @Override public boolean onKeyPreIme(int code,KeyEvent event){
+        // Physical keys belong to the focused terminal, before an IME can relay
+        // them through an older asynchronous connection. Soft text stays on IME.
+        if((event.getFlags()&KeyEvent.FLAG_SOFT_KEYBOARD)==0&&key(terminal,event))return true;
+        return super.onKeyPreIme(code,event);
+    }
+    @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info){
+        super.onInitializeAccessibilityNodeInfo(info);info.setClassName("android.widget.TextView");if(frame!=null)info.setText(frame.text());
+    }
+    private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
+}

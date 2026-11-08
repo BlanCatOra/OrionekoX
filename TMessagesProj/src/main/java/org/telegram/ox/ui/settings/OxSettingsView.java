@@ -1,0 +1,1040 @@
+package org.telegram.ox.ui.settings;
+
+import android.content.Context;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.ui.skin.ResolvedStyle;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+/**
+ * 设置页。按设计稿 D1 定稿 4-1。
+ *
+ * <p>自上而下：顶栏 52dp / 搜索框 54dp / 头像区 142dp / 六个折叠组 / 底部三个声明。
+ * 折叠组默认全部收起，点标题展开。
+ */
+public class OxSettingsView extends FrameLayout {
+
+    // ---------- 规格（dp / sp）----------
+
+    /** 状态栏高度。系统绘制。 */
+    private static final float STATUS_BAR_H = 48f;
+    /** 手势条高度。 */
+    private static final float GESTURE_BAR_H = 24f;
+
+    /** 顶栏高度。 */
+    private static final float HEADER_H = 56f;
+    /** 顶栏图标按钮尺寸。 */
+    private static final float HEADER_BTN = 44f;
+    /** 顶栏左右内边距。 */
+    private static final float HEADER_PAD_H = 16f;
+    /** 顶栏标题字号。 */
+    private static final float HEADER_SP = 19f;
+    /** 顶栏图标尺寸。 */
+    private static final float HEADER_ICON = 20f;
+    /** 更多图标尺寸。 */
+    private static final float HEADER_MORE = 18f;
+
+    /** 搜索区高度。 */
+    private static final float SEARCH_H = 60f;
+    /** 搜索框高度。 */
+    private static final float SEARCH_FIELD_H = 44f;
+    /** 搜索框圆角。 */
+    private static final float SEARCH_RADIUS = 22f;
+    /** 搜索框左右内边距。定稿是 14px。 */
+    private static final float SEARCH_PAD_H = 14f;
+    /** 搜索框左右外边距。 */
+    private static final float SEARCH_MARGIN_H = 16f;
+    /** 搜索区顶部内边距。 */
+    private static final float SEARCH_PAD_TOP = 16f;
+    /** 搜索区底部内边距。 */
+    private static final float SEARCH_PAD_BOTTOM = 0f;
+    /** 搜索图标尺寸。 */
+    private static final float SEARCH_ICON = 15f;
+    /** 搜索图标到文字的间距。 */
+    private static final float SEARCH_ICON_GAP = 8f;
+    /** 搜索文字字号。 */
+    private static final float SEARCH_SP = 14f;
+
+    /** 头像区高度。 */
+    private static final float PROFILE_H = 152f;
+    /** 头像区顶部内边距。 */
+    private static final float PROFILE_PAD_TOP = 0f;
+    /**
+     * 头像区底部内边距。
+     *
+     * <p>定稿是 20dp，但名字 TextView 自己带约 4dp 行距留白，
+     * 20 + 4 = 24，比定稿多。改成 14，加留白约 18dp，接近定稿的 20。
+     */
+    /**
+     * 头像区底部内边距。
+     *
+     * <p>实测定稿：名字底 → 第一组顶 = 28.6dp。
+     * 名字 TextView 自己带约 5dp 行距留白，所以 padding 取 23。
+     */
+    private static final float PROFILE_PAD_BOTTOM = 0f;
+    /** 头像尺寸。 */
+    private static final float AVATAR = 68f;
+    /** 头像圆角。 */
+    private static final float AVATAR_RADIUS = 36f;
+    /** 头像内图标尺寸。 */
+    private static final float AVATAR_ICON = 30f;
+    /** 头像文字字号。 */
+    private static final float AVATAR_SP = 29f;
+    /**
+     * 头像到名字的间距。
+     *
+     * <p>定稿是 CSS 的 margin-top:14px，从字形底部算。
+     * Android 的 topMargin 从 TextView 底部算，而 TextView 比字形高约 9dp
+     * （19sp 的字，TextView 约 26dp，字形约 17dp，上下各留 4.5dp）。
+     * 14 - 9 = 5，实测能对上。
+     */
+    private static final float AVATAR_GAP = 13f;
+    /** 名字字号。 */
+    private static final float NAME_SP = 17f;
+    /** 名字行高。 */
+    private static final float NAME_H = 28f;
+
+    /** 折叠组标题行最小高度。定稿是 padding 14px 16px 自适应，约 48dp。 */
+    private static final float GROUP_H = 52f;
+    /** 滚动区顶部内边距。 */
+    private static final float SCROLL_PAD_TOP = 0f;
+    /** 滚动区底部内边距。 */
+    private static final float SCROLL_PAD_BOTTOM = 24f;
+    /** 折叠组圆角。 */
+    private static final float GROUP_RADIUS = 20f;
+    /** 折叠组左右外边距。 */
+    private static final float GROUP_MARGIN_H = 16f;
+    /** 折叠组之间的间距。 */
+    private static final float GROUP_GAP = 12f;
+    /** 折叠组左右内边距。 */
+    private static final float GROUP_PAD_H = 17f;
+    /** 折叠组上下内边距。 */
+    private static final float GROUP_PAD_V = 14f;
+    /** 折叠组标题字号。 */
+    private static final float GROUP_SP = 16f;
+    private static final float GROUP_SIGN = 13f;
+
+    /** 条目数字号。 */
+    private static final float GROUP_COUNT_SP = 12f;
+
+    /** 条目数到加号/减号的间距。 */
+    private static final float GROUP_COUNT_GAP = 10f;
+
+    /** 折叠箭头尺寸。 */
+    private static final float GROUP_ARROW = 15f;
+
+    /** 底部声明区顶部间距。 */
+    /**
+     * 底部声明区顶部间距。
+     *
+     * <p>组自己带 GROUP_GAP=18 的底部 padding，这里再加就会叠。
+     * 实测定稿：关于组底 → 声明顶 = 17.9dp，正好是 GROUP_GAP。
+     * 所以这里归零。
+     */
+    private static final float FOOTER_GAP = 0f;
+    /** 底部声明字号。 */
+    private static final float FOOTER_SP = 11f;
+    /** 底部声明行高。 */
+    private static final float FOOTER_H = 16f;
+
+    /**
+     * 六个折叠组，每组带若干行。
+     *
+     * <p>每行四段：组 id、行 id、图标名、名称。当前值不写在这里，
+     * 由 {@link #valueOf} 从真实来源读，这样换皮肤、改昵称之后不用重建。
+     */
+    @NonNull
+    private static final String[][][] GROUPS = {
+        {   // 账户（折叠组）
+            {"account", "nickname", "edit", "\u6635\u79f0\u4e0e\u5934\u50cf"},
+            {"account", "localmode", "check", "\u672c\u5730\u6a21\u5f0f"},
+            {"account", "backup", "file", "\u6570\u636e\u4e0e\u5907\u4efd"},
+        },
+        {   // 外观（子页组）
+            {"look", "skin", "edit", "\u76ae\u80a4"},
+            {"look", "darkstyle", "theme", "\u6df1\u8272\u98ce\u683c"},
+            {"look", "tune", "palette", "\u5fae\u8c03"},
+            {"look", "font", "file", "\u5b57\u4f53"},
+            {"look", "motion", "star", "\u52a8\u6548"},
+        },
+        {   // 对话（子页组）
+            {"chat", "model", "speak", "\u6a21\u578b"},
+            {"chat", "thinking", "check", "\u601d\u8003\u5c55\u793a"},
+            {"chat", "tool", "code", "\u5de5\u5177\u8c03\u7528"},
+        },
+        {   // 记忆（子页组）
+            {"memory", "memswitch", "heart", "\u8bb0\u5fc6\u603b\u5f00\u5173"},
+            {"memory", "summary", "copy", "\u81ea\u52a8\u603b\u7ed3"},
+            {"memory", "memstore", "file", "\u5b58\u50a8\u4f4d\u7f6e"},
+        },
+        {   // 工具（折叠组）
+            {"tools", "mcp", "code", "MCP \u670d\u52a1\u5668"},
+            {"tools", "workflow", "refresh", "\u5b9a\u65f6\u5de5\u4f5c\u6d41"},
+            {"tools", "skills", "file", "Skills"},
+            {"tools", "workspace", "file", "\u5de5\u4f5c\u533a"},
+            {"tools", "group", "contact", "\u7fa4\u7ec4"},
+            {"tools", "toolpolicy", "check", "\u5de5\u5177\u4e0e\u6743\u9650"},
+        },
+        {   // 隐私（折叠组）
+            {"privacy", "privmode", "check", "\u672c\u5730\u6a21\u5f0f"},
+            {"privacy", "log", "file", "\u65e5\u5fd7"},
+        },
+        {   // 关于（折叠组）
+            {"about", "version", "file", "\u7248\u672c\u53f7"},
+            {"about", "license", "share", "\u5f00\u6e90\u8bb8\u53ef"},
+            {"about", "repo", "code", "\u4ee3\u7801\u4ed3\u5e93"},
+            {"about", "onboarding", "refresh", "\u5f15\u5bfc\u7a0b\u5e8f"},
+        },
+    };
+
+    /**
+     * 每个组的类型。
+     *
+     * <p>{@code true} = 折叠组：点标题原地展开，右侧显示条目数 + 加号/减号。
+     * <p>{@code false} = 子页组：点标题跳独立子页，右侧只显示右箭头，不带数字。
+     *
+     * <p>顺序与 {@link #GROUPS}、{@link #GROUP_TITLES} 一一对应。
+     */
+    private static final boolean[] GROUP_COLLAPSIBLE = {
+            true,    // 账户
+            false,   // 外观 → 子页
+            false,   // 对话 → 子页
+            false,   // 记忆 → 子页
+            true,    // 工具
+            true,    // 隐私
+            true,    // 关于
+    };
+
+    /** 展开后每行的高度。 */
+    private static final float ROW_H = 46f;
+    /** 行左右内边距。 */
+    private static final float ROW_PAD_H = 16f;
+    /** 行图标尺寸。 */
+    private static final float ROW_ICON = 17f;
+    /** 行图标到名称的间距。 */
+    private static final float ROW_ICON_GAP = 11f;
+    /** 行名称字号。 */
+    private static final float ROW_SP = 14f;
+    /** 行当前值字号。 */
+    private static final float ROW_VALUE_SP = 13f;
+    /** 行右箭头尺寸。 */
+    private static final float ROW_CHEV = 13f;
+    /** 当前值到右箭头的间距。 */
+    private static final float ROW_CHEV_GAP = 6f;
+
+    /** 六个组的标题，跟 GROUPS 一一对应。 */
+    @NonNull
+    private static final String[] GROUP_TITLES = {
+            "\u8d26\u6237",   // 账户
+            "\u5916\u89c2",   // 外观
+            "\u5bf9\u8bdd",   // 对话
+            "\u8bb0\u5fc6",   // 记忆
+            "\u5de5\u5177",   // 工具
+            "\u9690\u79c1",   // 隐私
+            "\u5173\u4e8e",   // 关于
+    };
+
+    /** 底部声明点击回调。 */
+    public interface OnFooterClick {
+        void onFooterClick(int index, @NonNull String title);
+    }
+
+    @Nullable private OnFooterClick onFooterClick;
+
+    public void setOnFooterClick(@Nullable OnFooterClick l) {
+        onFooterClick = l;
+    }
+
+    /** 底部三个声明。 */
+    @NonNull
+    private static final String[] FOOTER = {
+            "AI Coding \u58f0\u660e",
+            "\u6cd5\u5f8b\u4fe1\u606f",
+            "\u514d\u8d23\u58f0\u660e",
+    };
+
+    /** 返回回调。 */
+    public interface OnBack {
+        void onBack();
+    }
+
+    @Nullable private OnBack onBack;
+
+    /** 点某一行的回调。 */
+    public interface OnRowClick {
+        void onRowClick(@NonNull String groupId, @NonNull String rowId, @NonNull String label);
+    }
+
+    /** 子页组点击回调。只有子页组会触发。 */
+    public interface OnGroupClick {
+        void onGroupClick(int index, @NonNull String title);
+    }
+
+    @Nullable private OnGroupClick onGroupClick;
+
+    public void setOnGroupClick(@Nullable OnGroupClick l) {
+        this.onGroupClick = l;
+    }
+
+    @Nullable private OnRowClick onRowClick;
+
+    public void setOnRowClick(@Nullable OnRowClick l) {
+        this.onRowClick = l;
+    }
+
+    @NonNull private final LinearLayout root;
+    @NonNull private final LinearLayout groupColumn;
+    @NonNull private final TextView title;
+    @NonNull private final LinearLayout footerRow;
+
+    public OxSettingsView(@NonNull Context context) {
+        super(context);
+
+        root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        // 状态栏由 Activity 的 fitsSystemWindows 处理，View 里不再加 padding。
+
+        // ---------- 顶栏 ----------
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(HEADER_PAD_H), 0, dp(HEADER_PAD_H), 0);
+
+        ImageView back = new ImageView(context);
+        back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        back.setImageDrawable(new OxIconDrawable(OxIcons.get("back")));
+        back.setTag(org.telegram.ox.R.id.ox_component, "back");
+        // applyStyle 用 findViewWithTag("back") 找，补一个字符串 tag。
+        // 只设 id tag 的话找不到，深色下箭头是黑的。
+        back.setTag("back");
+        back.setBackground(null);
+        header.addView(back, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
+
+        title = new TextView(context);
+        title.setText("\u8bbe\u7f6e");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, HEADER_SP);
+        title.setTypeface(OxFonts.medium(context));
+        title.setIncludeFontPadding(false);
+        title.setGravity(Gravity.CENTER);
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 右边补一个跟返回按钮等宽的占位。
+        // 不补的话标题用 weight 吃满剩余空间，中心会偏右 20dp。
+        View titleBalance = new View(context);
+        header.addView(titleBalance, new LinearLayout.LayoutParams(
+                dp(HEADER_BTN), dp(HEADER_BTN)));
+
+        root.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(HEADER_H)));
+
+        // ---------- 搜索框 ----------
+        LinearLayout searchWrap = new LinearLayout(context);
+        searchWrap.setOrientation(LinearLayout.HORIZONTAL);
+        searchWrap.setGravity(Gravity.CENTER_VERTICAL);
+        // 定稿：内层上下 padding 是 0，靠 height 38dp + gravity CENTER_VERTICAL 居中。
+        // 原来上 10 下 0，把图标和文字往下推了 5dp。
+        searchWrap.setPadding(dp(SEARCH_PAD_H), 0, dp(SEARCH_PAD_H), 0);
+        searchWrap.setTag(org.telegram.ox.R.id.ox_component, "search");
+
+        ImageView searchIcon = new ImageView(context);
+        searchIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        searchIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("search")));
+        // 打 tag，applyStyle 靠它上色。不打的话一直是默认黑，深色下看不见。
+        searchIcon.setTag("searchIcon");
+        LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(
+                dp(SEARCH_ICON), dp(SEARCH_ICON));
+        siLp.rightMargin = dp(SEARCH_ICON_GAP);
+        searchWrap.addView(searchIcon, siLp);
+
+        TextView searchHint = new TextView(context);
+        searchHint.setText("\u641c\u7d22");
+        searchHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, SEARCH_SP);
+        searchHint.setTypeface(OxFonts.regular(context));
+        searchHint.setIncludeFontPadding(false);
+        searchHint.setTag("searchHint");
+        searchWrap.addView(searchHint, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 搜索框背景：圆角胶囊
+        GradientDrawable searchBg = new GradientDrawable();
+        searchBg.setShape(GradientDrawable.RECTANGLE);
+        searchBg.setCornerRadius(dp(SEARCH_RADIUS));
+        searchWrap.setBackground(searchBg);
+        // 同时设默认 key 的 tag：applyStyle 用 findViewWithTag("searchField") 找，
+        // 那个方法走默认 key，只设 ox_component 这个 id key 找不到。
+        searchWrap.setTag("searchField");
+
+        LinearLayout searchOuter = new LinearLayout(context);
+        searchOuter.setOrientation(LinearLayout.VERTICAL);
+        // 定稿：外层 padding 10px 16px 6px
+        searchOuter.setPadding(dp(SEARCH_MARGIN_H), dp(SEARCH_PAD_TOP),
+                dp(SEARCH_MARGIN_H), dp(SEARCH_PAD_BOTTOM));
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(SEARCH_FIELD_H));
+        searchOuter.addView(searchWrap, swLp);
+        root.addView(searchOuter, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(SEARCH_H)));
+
+        // ---------- 滚动区 ----------
+        ScrollView scroll = new ScrollView(context);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
+        LinearLayout content = new LinearLayout(context);
+        content.setOrientation(LinearLayout.VERTICAL);
+        // 定稿：滚动区 padding 8px 0 24px
+        content.setPadding(0, dp(SCROLL_PAD_TOP), 0, dp(SCROLL_PAD_BOTTOM));
+
+        // 头像区
+        LinearLayout profile = new LinearLayout(context);
+        profile.setOrientation(LinearLayout.VERTICAL);
+        profile.setGravity(Gravity.CENTER);
+        // 定稿：padding 8px 16px 20px。原来底部 0，
+        // 容器固定 142dp 时内容挤在上面，下面空一大块。
+        profile.setPadding(0, dp(PROFILE_PAD_TOP), 0, dp(PROFILE_PAD_BOTTOM));
+
+        FrameLayout avatar = new FrameLayout(context);
+        avatar.setTag(org.telegram.ox.R.id.ox_component, "avatar");
+        // 补默认 key 的 tag：applyStyle 用 findViewWithTag("avatar") 找。
+        avatar.setTag("avatar");
+        // 头像用账户名首字母，不用图标。
+        // 账户名是 Cheng，首字母 C；改了昵称头像跟着变。
+        TextView avatarText = new TextView(context);
+        avatarText.setTextSize(TypedValue.COMPLEX_UNIT_SP, AVATAR_SP);
+        avatarText.setTypeface(OxFonts.medium(context));
+        avatarText.setIncludeFontPadding(false);
+        avatarText.setGravity(Gravity.CENTER);
+        avatarText.setTag("avatarText");
+        avatar.addView(avatarText, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        profile.addView(avatar, new LinearLayout.LayoutParams(dp(AVATAR), dp(AVATAR)));
+
+        TextView name = new TextView(context);
+        // 显示账户名，不是 Agent 名。Agent 名是 Puppy，账户名是 Cheng。
+        name.setText(org.telegram.ox.OxMode.getNickname());
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, NAME_SP);
+        name.setTypeface(OxFonts.medium(context));
+        name.setIncludeFontPadding(false);
+        // 压掉默认行距。不压的话 19sp 文字实际占 26dp，
+        // 比字形高 4dp，头像到名字的间距看起来比设定的 14dp 大。
+        name.setLineSpacing(0, 1f);
+        name.setGravity(Gravity.CENTER);
+        name.setTag("profileName");
+        // 名字高度自适应。原来写死 28dp，setIncludeFontPadding(false) 后
+        // 文字实际只有 22dp，多出的 6dp 全堆在底部，文字偏下 3dp。
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameLp.topMargin = dp(AVATAR_GAP);
+        profile.addView(name, nameLp);
+
+        // 头像区高度自适应：8 + 72 + 14 + 22 + 20 = 136dp。
+        // 原来写死 142dp，比内容多 6dp，底部多空一截。
+        content.addView(profile, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(PROFILE_H)));
+
+        // 折叠组
+        groupColumn = new LinearLayout(context);
+        groupColumn.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < GROUP_TITLES.length; i++) {
+            groupColumn.addView(buildGroup(i));
+        }
+        content.addView(groupColumn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 底部声明
+        footerRow = new LinearLayout(context);
+        footerRow.setOrientation(LinearLayout.HORIZONTAL);
+        footerRow.setGravity(Gravity.CENTER);
+        footerRow.setPadding(0, dp(FOOTER_GAP), 0, 0);
+        for (int i = 0; i < FOOTER.length; i++) {
+            if (i > 0) {
+                TextView dot = new TextView(context);
+                dot.setText(" \u00b7 ");
+                dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, FOOTER_SP);
+                dot.setTypeface(OxFonts.regular(context));
+                dot.setIncludeFontPadding(false);
+                footerRow.addView(dot, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(FOOTER_H)));
+            }
+            final int idx = i;
+            TextView link = new TextView(context);
+            link.setText(FOOTER[i]);
+            link.setTextSize(TypedValue.COMPLEX_UNIT_SP, FOOTER_SP);
+            link.setTypeface(OxFonts.regular(context));
+            link.setIncludeFontPadding(false);
+            link.setGravity(Gravity.CENTER);
+            link.setTag(org.telegram.ox.R.id.ox_component, "footer" + i);
+            // 点开看全文
+            link.setClickable(true);
+            link.setContentDescription(FOOTER[idx]);
+            link.setFocusable(true);
+            link.setOnClickListener(v -> {
+                if (onFooterClick != null) onFooterClick.onFooterClick(idx, FOOTER[idx]);
+            });
+            org.telegram.ox.ui.motion.OxMotion.press(link);
+            footerRow.addView(link, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(FOOTER_H)));
+        }
+        content.addView(footerRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        scroll.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 手势条占位
+        root.addView(new View(context), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(GESTURE_BAR_H)));
+
+        addView(root, new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        back.setOnClickListener(v -> {
+            if (onBack != null) onBack.onBack();
+        });
+
+        applyStyle();
+    }
+
+    // ---------- 对外 ----------
+
+    public void setOnBack(@Nullable OnBack l) {
+        this.onBack = l;
+    }
+
+    public void onSkinChanged() {
+        applyStyle();
+        // 行值也要刷：换了深色风格、换了皮肤，右边那列的值会变。
+        // 只 applyStyle 的话颜色变了但文字还是旧的。
+        refreshValues();
+    }
+
+    // ---------- 内部 ----------
+
+    @NonNull
+    /**
+     * 建一个折叠组。
+     *
+     * <p>标题行常驻，点它展开或收起。展开后每行三段：图标、名称、当前值，
+     * 点行进入编辑。
+     */
+    private View buildGroup(int index) {
+        String title = GROUP_TITLES[index];
+        String[][] rows = GROUPS[index];
+        boolean collapsible = GROUP_COLLAPSIBLE[index];
+
+        // 展开内容容器。只有折叠组会用到，子页组留 null。
+        LinearLayout body = null;
+        if (collapsible) {
+            body = new LinearLayout(getContext());
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setVisibility(GONE);
+            body.setTag(org.telegram.ox.R.id.ox_component, "body:" + title);
+        }
+
+        LinearLayout wrap = new LinearLayout(getContext());
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(GROUP_MARGIN_H), 0, dp(GROUP_MARGIN_H), dp(GROUP_GAP));
+
+        // 卡片底：标题和展开内容包在同一个圆角块里
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setTag(org.telegram.ox.R.id.ox_component, "groupCard:" + title);
+
+        // 标题行
+        LinearLayout head = new LinearLayout(getContext());
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(GROUP_PAD_H), dp(GROUP_PAD_V), dp(GROUP_PAD_H), dp(GROUP_PAD_V));
+        head.setMinimumHeight(dp(GROUP_H));
+        head.setClickable(true);
+        // 描述带标题名和条目数，读屏用户才知道这是哪一组
+        head.setContentDescription(title + "，" + rows.length + " 项");
+        head.setFocusable(true);
+        head.setTag(org.telegram.ox.R.id.ox_component, "group:" + title);
+
+        TextView tv = new TextView(getContext());
+        tv.setText(title);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, GROUP_SP);
+        tv.setTypeface(OxFonts.medium(getContext()));
+        tv.setIncludeFontPadding(false);
+        head.addView(tv, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (collapsible) {
+            // ── 折叠组：条目数 + 加号/减号 ──
+            TextView count = new TextView(getContext());
+            count.setText(String.valueOf(rows.length));
+            count.setTextSize(TypedValue.COMPLEX_UNIT_SP, GROUP_COUNT_SP);
+            count.setTypeface(OxFonts.regular(getContext()));
+            count.setIncludeFontPadding(false);
+            count.setTag(org.telegram.ox.R.id.ox_component, "groupCount:" + title);
+            LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            countLp.rightMargin = dp(GROUP_COUNT_GAP);
+            head.addView(count, countLp);
+
+            ImageView sign = new ImageView(getContext());
+            sign.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            sign.setImageDrawable(new OxIconDrawable(OxIcons.get("plus")));
+            sign.setTag(org.telegram.ox.R.id.ox_component, "sign:" + title);
+            head.addView(sign, new LinearLayout.LayoutParams(
+                    dp(GROUP_SIGN), dp(GROUP_SIGN)));
+
+            for (String[] row : rows) {
+                body.addView(buildRow(row));
+            }
+
+            org.telegram.ox.ui.motion.OxMotion.press(head);
+
+            final LinearLayout bodyRef = body;
+            final int rowCount = rows.length;
+            head.setOnClickListener(v -> {
+                boolean open = org.telegram.ox.ui.motion.OxMotion.isUnfolded(bodyRef);
+                // 展开收起时更新无障碍描述
+                head.setContentDescription(title + "，" + rowCount + " 项，"
+                        + (open ? "已收起" : "已展开"));
+                // 展开收起：高度从 0 长到内容高度，同时淡入。
+                org.telegram.ox.ui.motion.OxMotion.unfold(bodyRef, !open);
+                // 加号 ↔ 减号
+                sign.setImageDrawable(new OxIconDrawable(
+                        OxIcons.get(open ? "plus" : "minus")));
+                // 图标切换给一个轻微缩放，避免生硬
+                sign.animate().cancel();
+                if(org.telegram.ox.ui.motion.OxMotion.reduced()){sign.setScaleX(1);sign.setScaleY(1);}
+                else{
+                    sign.setScaleX(.85f);sign.setScaleY(.85f);
+                    sign.animate().scaleX(1).scaleY(1).setDuration(org.telegram.ox.ui.motion.OxMotion.duration("fast"))
+                            .setInterpolator(org.telegram.ox.ui.motion.OxMotion.easing("spring")).start();
+                }
+            });
+
+        } else {
+            // ── 子页组：只有右箭头，不带数字 ──
+            ImageView chev = new ImageView(getContext());
+            chev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
+            chev.setTag(org.telegram.ox.R.id.ox_component, "chev:" + title);
+            head.addView(chev, new LinearLayout.LayoutParams(
+                    dp(GROUP_SIGN), dp(GROUP_SIGN)));
+
+            org.telegram.ox.ui.motion.OxMotion.press(head);
+
+            head.setOnClickListener(v -> {
+                if (onGroupClick != null) onGroupClick.onGroupClick(index, title);
+            });
+        }
+
+        // 定稿：标题行 padding 14px 16px，高度由内容撑开（约 48dp）。
+        //
+        // head 必须先加：applyStyle 用 card.getChildAt(0) 取标题行，
+        // body 加在前面会让它取到 body（GONE），标题颜色永远设不上。
+        card.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (collapsible) {
+            card.addView(body, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        wrap.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return wrap;
+    }
+
+    /**
+     * 建一行：图标 + 名称 + 当前值 + 箭头。
+     *
+     * <p>当前值从 {@link #valueOf} 读真实数据，不写死。
+     */
+    @NonNull
+    private View buildRow(@NonNull String[] row) {
+        String groupId = row[0];
+        String rowId = row[1];
+        String icon = row[2];
+        String label = row[3];
+
+        LinearLayout line = new LinearLayout(getContext());
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(ROW_PAD_H), 0, dp(ROW_PAD_H), 0);
+        line.setMinimumHeight(dp(ROW_H));
+        line.setClickable(true);
+        // 描述带名称和当前值
+        String rowValue = valueOf(groupId, rowId);
+        line.setContentDescription(label
+                + (rowValue == null || rowValue.isEmpty() ? "" : "，当前 " + rowValue));
+        line.setFocusable(true);
+        line.setTag(org.telegram.ox.R.id.ox_component, "row:" + rowId);
+
+        // 图标
+        ImageView ic = new ImageView(getContext());
+        ic.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        ic.setImageDrawable(new OxIconDrawable(OxIcons.get(icon)));
+        ic.setTag(org.telegram.ox.R.id.ox_component, "rowIcon:" + rowId);
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(
+                dp(ROW_ICON), dp(ROW_ICON));
+        icLp.rightMargin = dp(ROW_ICON_GAP);
+        line.addView(ic, icLp);
+
+        // 名称
+        TextView name = new TextView(getContext());
+        name.setText(label);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_SP);
+        name.setTypeface(OxFonts.regular(getContext()));
+        name.setIncludeFontPadding(false);
+        name.setSingleLine(true);
+        name.setTag(org.telegram.ox.R.id.ox_component, "rowLabel:" + rowId);
+        line.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 当前值
+        TextView value = new TextView(getContext());
+        value.setText(valueOf(groupId, rowId));
+        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
+        value.setTypeface(OxFonts.regular(getContext()));
+        value.setIncludeFontPadding(false);
+        value.setSingleLine(true);
+        value.setTag(org.telegram.ox.R.id.ox_component, "rowValue:" + rowId);
+        line.addView(value, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 右箭头
+        ImageView chev = new ImageView(getContext());
+        chev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
+        chev.setTag(org.telegram.ox.R.id.ox_component, "rowChev:" + rowId);
+        LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(
+                dp(ROW_CHEV), dp(ROW_CHEV));
+        chevLp.leftMargin = dp(ROW_CHEV_GAP);
+        line.addView(chev, chevLp);
+
+        line.setOnClickListener(v -> {
+            if (onRowClick != null) onRowClick.onRowClick(groupId, rowId, label);
+        });
+        // 按下反馈：缩到 0.97 再弹回。
+        org.telegram.ox.ui.motion.OxMotion.press(line);
+
+        return line;
+    }
+
+    /**
+     * 一行的当前值。
+     *
+     * <p>全部从真实来源读：皮肤名读 SkinEngine，版本读 BuildConfig，
+     * 本地模式读 OxMode。读不到的返回短横线，不编一个假值。
+     */
+    @NonNull
+    private String valueOf(@NonNull String groupId, @NonNull String rowId) {
+        switch (rowId) {
+            case "nickname":
+                return org.telegram.ox.OxMode.getNickname();
+            case "localmode":
+            case "privmode":
+                return org.telegram.ox.OxMode.isOxUi() ? "\u5f00\u542f" : "\u5173\u95ed";
+            case "group": {
+                int n = 0;
+                try {
+                    n = org.telegram.ox.OxGroupStore.chatIds().size();
+                } catch (Throwable ignored) {
+                }
+                return n == 0 ? "\u65e0" : (n + " \u4e2a");
+            }
+            case "backup": {
+                int n = 0;
+                try {
+                    for (org.telegram.ox.OxAgent a : org.telegram.ox.OxAgentStore.listAgents()) {
+                        if (a != null && !a.builtIn && a.id != null && !a.id.isEmpty()) n++;
+                    }
+                } catch (Throwable ignored) {
+                }
+                return n + " \u4e2a Agent";
+            }
+            case "skin": {
+                if (SkinEngine.document() == null) return "\u9ed8\u8ba4";
+                String n = SkinEngine.document().name();
+                return (n == null || n.isEmpty()) ? "\u9ed8\u8ba4" : n;
+            }
+            case "darkstyle":
+                return org.telegram.ox.ui.skin.SkinSwitcher.getStyle(
+                        getContext()).label;
+            case "font":
+                return "\u7cfb\u7edf\u9ed8\u8ba4";
+            case "motion":
+                return "\u8ddf\u968f\u7cfb\u7edf";
+            case "model":
+                return org.telegram.ox.OxMode.getModelLabel();
+            case "thinking":
+                return "\u6298\u53e0";
+            case "tool":
+                return "\u5361\u7247";
+            case "memswitch":
+                return org.telegram.ox.OxMode.isMemoryOn() ? "\u5f00" : "\u5173";
+            case "summary":
+                return "\u6bcf 20 \u8f6e";
+            case "memstore":
+                return "memory.md";
+            case "mcp": {
+                int n = org.telegram.ox.OxMcpManager.getServers().size();
+                return n == 0 ? "\u672a\u914d\u7f6e" : (n + " \u4e2a");
+            }
+            case "workflow": {
+                int n = org.telegram.ox.OxWorkflowStore.list().size();
+                return n == 0 ? "\u672a\u521b\u5efa" : (n + " \u4e2a");
+            }
+            case "skills": {
+                int n = org.telegram.ox.OxSkillStore.list().size();
+                return n == 0 ? "\u672a\u5b89\u88c5" : (n + " \u4e2a");
+            }
+            case "workspace": {
+                int n = org.telegram.ox.OxAgentStore.listAgents().size();
+                return n == 0 ? "\u65e0\u5de5\u4f5c\u533a" : (n + " \u4e2a Agent");
+            }
+            case "toolpolicy": {
+                int n = org.telegram.ox.OxBuiltinTools.ALL.size();
+                return n + " \u4e2a\u5de5\u5177";
+            }
+            case "log":
+                return "\u4ec5\u9519\u8bef";
+            case "version":
+                return org.telegram.ox.OxMode.versionName();
+            case "license":
+                return "GPL-3.0";
+            case "repo":
+                return "BlanCatOra/OrionekoX";
+            default:
+                return "\u2014";
+        }
+    }
+
+    /** 刷新所有行的当前值。改完设置后调。 */
+    public void refreshValues() {
+        for (String[][] group : GROUPS) {
+            for (String[] row : group) {
+                // 从 groupColumn 往下找，不经过 root：
+                // root 里还有搜索框、头像区，多绕一层没必要。
+                View tv = findRowByTag(groupColumn, "rowValue:" + row[1]);
+                if (tv instanceof TextView) {
+                    ((TextView) tv).setText(valueOf(row[0], row[1]));
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private View findRowByTag(@NonNull View v, @NonNull String tag) {
+        Object t = v.getTag(org.telegram.ox.R.id.ox_component);
+        if (tag.equals(t)) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View found = findRowByTag(g.getChildAt(i), tag);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private void applyStyle() {
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int bg = page.color("background", 0xFFF6F2E9);
+        int fg = page.color("foreground", 0xFF0A251F);
+        int secondary = page.color("secondary", 0xFF4C5C4F);
+        int muted = page.color("muted", 0xFF666D60);
+        int surface = page.color("surface", 0xFFFFFCF3);
+        int sunken = page.color("surfaceSunken", 0xFFF1EEE5);
+        int border = page.color("borderColor", 0xFFDAD9CD);
+        // 搜索框填充色：从页面底色算，不写死。
+        //
+        // 比例按大厂实测值定：
+        //   微信   #EDEDED on #FFFFFF = 1.048:1
+        //   iOS    #EFEFF0 on #FFFFFF = 1.043:1
+        //   Material #F1F3F4 on #FFFFFF = 1.056:1
+        // 都在 1.04~1.06。浅色取 2.5% 混合落在 1.05，深色取 4% 落在 1.06~1.12。
+        //
+        // 之前用 8%/10%，得到 1.19~1.34，比大厂重一倍，看着像描边。
+        boolean light = org.telegram.ox.ui.skin.Contrast.isLight(bg);
+        int searchFill = org.telegram.ox.ui.skin.Contrast.blend(
+                bg, light ? 0xFF000000 : 0xFFFFFFFF, light ? 0.025f : 0.04f);
+
+        root.setBackgroundColor(bg);
+        title.setTextColor(fg);
+
+        // 搜索框：无描边，靠底色区分。
+        //
+        // 描边太抢眼。微信、iOS、Material 的搜索框都不画边框，
+        // 靠「比页面深一档的填充色 + 大圆角」表达这是个输入区。
+        // 描边是表单控件的语言，搜索框属于轻量筛选，不该有。
+        //
+        // 底色用 searchFill：浅色比页面深、深色比页面浅，
+        // 保证跟页面底有 1.2:1 以上的区分度，肉眼能看出边界。
+        View searchField = root.findViewWithTag("searchField");
+        if (searchField != null) {
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.RECTANGLE);
+            d.setCornerRadius(dp(SEARCH_RADIUS));
+            d.setColor(searchFill);
+            searchField.setBackground(d);
+        }
+        // 搜索框里的图标和提示文字。
+        // 原来只给背景上色，图标和文字用默认黑，深色下看不见。
+        View searchIcon = root.findViewWithTag("searchIcon");
+        if (searchIcon instanceof ImageView) {
+            ((ImageView) searchIcon).setColorFilter(muted);
+        }
+        View searchHint = root.findViewWithTag("searchHint");
+        if (searchHint instanceof TextView) {
+            ((TextView) searchHint).setTextColor(muted);
+        }
+
+        // 头像：无描边，跟搜索框同一套做法。
+        // 微信、Telegram、iOS 的头像都是纯填充色，不画圈。
+        // 描边会让头像看起来像个按钮，抢视线。
+        View avatar = root.findViewWithTag("avatar");
+        if (avatar != null) {
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(searchFill);
+            avatar.setBackground(d);
+        }
+        // 头像文字：账户名首字母，跟名字同色。
+        // 不设的话用默认黑色，深色背景下完全看不见。
+        View avatarText = root.findViewWithTag("avatarText");
+        if (avatarText instanceof TextView) {
+            String nick = org.telegram.ox.OxMode.getNickname();
+            String initial = (nick == null || nick.isEmpty())
+                    ? "?" : nick.substring(0, 1).toUpperCase();
+            ((TextView) avatarText).setText(initial);
+            ((TextView) avatarText).setTextColor(fg);
+        }
+        View profileName = root.findViewWithTag("profileName");
+        if (profileName instanceof TextView) {
+            ((TextView) profileName).setTextColor(fg);
+        }
+
+        // 折叠组
+        // 每个组：wrap → card → head（标题 + 箭头）/ body（若干行）
+        for (int i = 0; i < groupColumn.getChildCount(); i++) {
+            LinearLayout wrap = (LinearLayout) groupColumn.getChildAt(i);
+            LinearLayout card = (LinearLayout) wrap.getChildAt(0);
+
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.RECTANGLE);
+            d.setCornerRadius(dp(GROUP_RADIUS));
+            d.setColor(surface);
+            card.setBackground(d);
+
+            LinearLayout head = (LinearLayout) card.getChildAt(0);
+            if (head.getChildCount() > 0 && head.getChildAt(0) instanceof TextView) {
+                ((TextView) head.getChildAt(0)).setTextColor(fg);
+            }
+            // 标题行右侧：折叠组是「数字 + 加减号」，子页组是「右箭头」。
+            // 不按索引取，逐个孩子判断类型。
+            for (int k = 1; k < head.getChildCount(); k++) {
+                View child = head.getChildAt(k);
+                if (child instanceof ImageView) {
+                    ((ImageView) child).setColorFilter(muted);
+                } else if (child instanceof TextView) {
+                    ((TextView) child).setTextColor(muted);
+                }
+            }
+
+            // 展开内容里的每一行。子页组没有 body，跳过。
+            View bodyView = card.getChildCount() > 1 ? card.getChildAt(1) : null;
+            if (bodyView instanceof LinearLayout) {
+                LinearLayout body = (LinearLayout) bodyView;
+                for (int j = 0; j < body.getChildCount(); j++) {
+                    if (!(body.getChildAt(j) instanceof LinearLayout)) continue;
+                    LinearLayout line = (LinearLayout) body.getChildAt(j);
+                    if (line.getChildCount() > 0 && line.getChildAt(0) instanceof ImageView) {
+                        ((ImageView) line.getChildAt(0)).setColorFilter(muted);
+                    }
+                    if (line.getChildCount() > 1 && line.getChildAt(1) instanceof TextView) {
+                        ((TextView) line.getChildAt(1)).setTextColor(fg);
+                    }
+                    if (line.getChildCount() > 2 && line.getChildAt(2) instanceof TextView) {
+                        ((TextView) line.getChildAt(2)).setTextColor(muted);
+                    }
+                    if (line.getChildCount() > 3 && line.getChildAt(3) instanceof ImageView) {
+                        ((ImageView) line.getChildAt(3)).setColorFilter(muted);
+                    }
+                }
+            }
+        }
+
+        // 底部声明
+        for (int i = 0; i < footerRow.getChildCount(); i++) {
+            ((TextView) footerRow.getChildAt(i)).setTextColor(muted);
+        }
+            if (org.telegram.ox.ui.shell.OxMaterial.enabled()) applyModernStyle();
+    }
+
+    private void applyModernStyle() {
+        boolean dark = SkinEngine.isDark();
+        int fg = org.telegram.ox.ui.shell.OxMaterial.foreground(dark);
+        int muted = org.telegram.ox.ui.shell.OxMaterial.muted(dark);
+        int surface = org.telegram.ox.ui.shell.OxMaterial.surface(dark);
+        root.setBackground(null);
+        title.setTextColor(fg);
+        org.telegram.ox.ui.shell.OxMaterial.Study study = org.telegram.ox.OxMode.getMaterialStudy();
+        org.telegram.ox.ui.shell.OxMaterial.Spec control = org.telegram.ox.ui.shell.OxMaterial.resolve(
+                org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL, study, 22);
+        View back = root.findViewWithTag("back");
+        if (back instanceof ImageView) {
+            ((ImageView) back).setColorFilter(fg);
+            back.setPadding(dp(12), dp(12), dp(12), dp(12));
+            org.telegram.ox.ui.shell.OxMaterial.apply(back, control, surface, 0);
+        }
+        View search = root.findViewWithTag("searchField");
+        if (search != null) org.telegram.ox.ui.shell.OxMaterial.apply(search, control, surface, 0);
+        colorModernTree(groupColumn, fg, muted);
+        colorModernTree(footerRow, muted, muted);
+        for (String key : new String[]{"profileName", "avatarText"}) {
+            View text = root.findViewWithTag(key);
+            if (text instanceof TextView) ((TextView) text).setTextColor(fg);
+        }
+        View hint = root.findViewWithTag("searchHint");
+        if (hint instanceof TextView) ((TextView) hint).setTextColor(muted);
+        View avatar = root.findViewWithTag("avatar");
+        if (avatar != null) {
+            GradientDrawable fill = new GradientDrawable();fill.setShape(GradientDrawable.OVAL);
+            fill.setColor(dark ? 0xFF30362A : 0xFFE7EDD9);avatar.setBackground(fill);
+        }
+        for (int i = 0; i < groupColumn.getChildCount(); i++) {
+            LinearLayout card = (LinearLayout) ((LinearLayout) groupColumn.getChildAt(i)).getChildAt(0);
+            org.telegram.ox.ui.shell.OxMaterial.apply(card,
+                    org.telegram.ox.ui.shell.OxMaterial.settingsGroup(study), surface, 0);
+        }
+    }
+
+    private void colorModernTree(View view, int fg, int muted) {
+        if (view instanceof TextView) ((TextView) view).setTextColor(fg);
+        if (view instanceof ImageView) ((ImageView) view).setColorFilter(muted);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) colorModernTree(group.getChildAt(i), fg, muted);
+        }
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+}

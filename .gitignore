@@ -1,0 +1,41 @@
+.idea/
+.gradle/
+build/
+obj/
+*.iml
+local.properties
+TMessagesProj/.cxx/
+TMessagesProj/jniLibs/
+TMessagesProj/jniRes/
+**/.DS_Store
+TMessagesProj/afat/
+TMessagesProj_App/afat/
+TMessagesProj_AppHockeyApp/afat/
+TMessagesProj_AppStandalone/afat/
+TMessagesProj_AppHuawei/afat/
+TMessagesProj/jni/ffmpeg/build_android
+orioneko.keystore
+dist/
+patches/*.patch
+__pycache__/
+
+# NDK/CMake 中间产物
+**/.cxx/
+
+# 打好的 APK 是构建产物，不进仓库（体积几十 MB，且每次构建都变）
+trans-apk/
+
+# 私密配置、签名、设备数据、工具运行状态
+signing.local.properties
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.pfx
+**/google-services.json
+.workbuddy/
+.worktree/
+*.hprof
+*.log

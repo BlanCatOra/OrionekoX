@@ -1,0 +1,126 @@
+package org.telegram.ox.ui.settings;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+import androidx.annotation.Nullable;
+
+import org.json.JSONObject;
+import org.telegram.ox.ui.skin.SkinDocument;
+import org.telegram.ox.ui.skin.SkinEngine;
+import org.telegram.ox.ui.skineditor.OxFlowPreviewView;
+
+import java.io.InputStream;
+
+/**
+ * 全流程预览页。设计稿 D1 定稿 TODO-D1-04。
+ *
+ * <pre>
+ * adb shell am start -n <pkg>/org.telegram.ox.ui.settings.OxFlowPreviewActivity
+ * </pre>
+ */
+public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
+
+    private static final String ASSET = "oxskin/all-skins.json";
+
+    /** 从哪一页开始。不传就从主页开始。 */
+    public static final String EXTRA_PAGE = "page";
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        loadSkinIfNeeded();
+
+        OxFlowPreviewView view = new OxFlowPreviewView(this);
+        view.setOnBack(this::finish);
+        view.setOnEdit(pageKey -> {
+            // 点 edit 进微调页，把当前页面带过去
+            Intent i = new Intent(this, OxTuneActivity.class);
+            i.putExtra(OxTuneActivity.EXTRA_PAGE, pageKey);
+            startActivity(i);
+        });
+
+        String start = getIntent().getStringExtra(EXTRA_PAGE);
+        if (start != null && !start.isEmpty()) view.goTo(start);
+
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.addView(view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        wrap.setFitsSystemWindows(true);
+        setContentView(wrap);
+        // 状态栏留白。用系统给的真实高度，不写死 48dp。
+        org.telegram.ox.ui.shell.OxInsets.edgeToEdge(this);
+        org.telegram.ox.ui.shell.OxInsets.applyTop(wrap);
+        org.telegram.ox.ui.motion.OxMotion.fadeSlideInX(wrap,
+                org.telegram.ox.ui.motion.OxMotion.PAGE_ENTER_DX);
+
+        applySystemBars();
+        // 统一页面切换动画（M3 forward/backward）
+        org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
+    }
+
+    private void applySystemBars() {
+        int bg = 0xFFF6F2E9;
+        if (SkinEngine.document() != null) {
+            org.telegram.ox.ui.skin.ResolvedStyle page =
+                    SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+            bg = page.color("background", 0xFFF6F2E9);
+        }
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        getWindow().getDecorView().setBackgroundColor(bg);
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        try {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c == null) return;
+            int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            c.setSystemBarsAppearance(mask, mask);
+        } catch (Throwable t) {
+        org.telegram.ox.OxLog.ignorable("OxFlowPreviewActivity", "低版本系统不支持该 API", t);
+        }
+    }
+
+    /**
+     * 加载皮肤。
+     *
+     * <p>顺序：用户存的当前皮肤 → 默认预设。
+     * 全流程预览要跟用户平时看到的一样，不能拿默认配置糊弄。
+     */
+    private void loadSkinIfNeeded() {
+        // 1. 用户存过的当前皮肤
+        try {
+            org.telegram.ox.ui.skin.SkinStore store =
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+            SkinDocument saved = store.loadCurrent(SkinDocument.TARGET_OXUI);
+            if (saved != null) {
+                SkinEngine.setDocument(saved, saved.tokens, saved.isDark());
+                return;
+            }
+        } catch (Throwable t) {
+        org.telegram.ox.OxLog.w("OxFlowPreviewActivity", "操作失败", t);
+        }
+
+        // 2. 引擎里已经有就直接用
+        if (SkinEngine.document() != null) return;
+
+        // 3. 兜底：默认预设
+        try {
+            InputStream in = getAssets().open(ASSET);
+            byte[] buf = new byte[in.available()];
+            int read = in.read(buf);
+            in.close();
+            JSONObject all = new JSONObject(new String(buf, 0, read, "UTF-8"));
+            JSONObject first = all.optJSONObject("qingmo-light");
+            if (first != null) {
+                SkinDocument doc = SkinDocument.fromJson(first);
+                SkinEngine.setDocument(doc, doc.tokens, doc.isDark());
+            }
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxFlowPreviewActivity", "解析 JSON 失败", t);
+        }
+    }
+}

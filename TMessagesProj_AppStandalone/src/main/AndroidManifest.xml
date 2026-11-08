@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:installLocation="auto">
+
+    <!--
+      L3 之后这个模块自己的清单只剩「它相对库模块多出来的东西」。
+
+      Application 类由库模块的清单声明（org.telegram.ox.OxApp）。
+      原来这里用 tools:replace="name" 覆盖成 ApplicationLoaderImpl（Telegram 的
+      应用实现），P6 删掉那个类之后覆盖就成了「指向不存在的类」，
+      安装后一启动就 ClassNotFoundException 崩溃。
+
+      现在这里不再声明 android:name，让库模块的值生效。
+    -->
+
+    <application
+        tools:replace="android:icon,android:roundIcon,android:label"
+        android:icon="@mipmap/ic_launcher_sa"
+        android:roundIcon="@mipmap/ic_launcher_sa"
+        android:label="@string/AppName" />
+
+</manifest>

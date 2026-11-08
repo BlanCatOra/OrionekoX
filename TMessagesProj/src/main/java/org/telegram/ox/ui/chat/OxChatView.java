@@ -1,0 +1,1228 @@
+package org.telegram.ox.ui.chat;
+
+import android.content.Context;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.OxChatEntry;
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.ui.skin.ResolvedStyle;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 聊天页：顶栏 + 消息列表 + 回底胶囊 + 输入区。
+ *
+ * <p>所有尺寸来自 {@link OxChatSpec}，那个类里的数值是从设计稿
+ * {@code D1-定稿对比.html} 的 3-7 面板逐个元素量出来的。
+ *
+ * <p>布局自上而下：
+ * <pre>
+ *   顶栏 56dp（胶囊 44dp，左右各 12dp 外边距）
+ *   消息列表（吃掉剩余高度）
+ *   输入区 61dp
+ * </pre>
+ *
+ * <p>回底胶囊浮在列表右下角，不占布局高度。
+ */
+public class OxChatView extends FrameLayout {
+
+    /** 发送回调。 */
+    public interface OnSend {
+        boolean onSend(@NonNull String text);
+    }
+
+    /** 返回回调。 */
+    public interface OnBack {
+        void onBack();
+    }
+
+    /** 底栏项点击回调。 */
+    /** 消息操作回调。 */
+    public interface OnMessageAction {
+        void onAction(@NonNull String action, @NonNull ChatMessage msg);
+    }
+
+    @NonNull private final FrameLayout root;
+    @NonNull private final FrameLayout headerWrap;
+    @NonNull private final LinearLayout headerPill;
+    @NonNull private final ImageView backIcon;
+    @NonNull private final TextView title;
+    @NonNull private final ImageView moreIcon;
+    @NonNull private final FrameLayout listWrap;
+    @NonNull private final androidx.recyclerview.widget.RecyclerView list;
+    @NonNull private final ChatAdapter adapter;
+
+    /** 流式气泡在列表里的位置。-1 表示当前没有正在生成的回答。 */
+    private int streamIndex = -1;
+    private final String streamId="stream:"+java.util.UUID.randomUUID();
+    private long streamStarted;
+    private String streamingSender="Agent";
+    public void setStreamingSender(String name){streamingSender=name==null||name.isEmpty()?"Agent":name;}
+    @NonNull private final LinearLayout jumpWrap;
+    @NonNull private final LinearLayout jumpPill;
+    @NonNull private final TextView jumpLabel;
+    @NonNull private final TextView jumpDot;
+    @NonNull private final TextView jumpTime;
+    @NonNull private final FrameLayout jumpArrow;
+    @NonNull private final LinearLayout composer;
+    @NonNull private final FrameLayout attachBtn;
+    @NonNull private final EditText input;
+    @NonNull private final FrameLayout sendBtn;
+    @NonNull private final FrameLayout bottomStack;
+    @Nullable private View topFade;
+    @Nullable private View bottomFade;
+
+    @Nullable private OnSend onSend;
+    private final OxDraftIdentity draftIdentity=new OxDraftIdentity();
+    private boolean followLatest=true,userScrolling,viewportPosted,readingAnchorRequested;
+    @Nullable private ReadingAnchor readingAnchor;
+    private final android.view.ViewTreeObserver.OnGlobalLayoutListener viewportListener=this::updateViewportInsets;
+    private static final class ReadingAnchor {
+        final String id;final int position,offset;
+        ReadingAnchor(String id,int position,int offset){this.id=id;this.position=position;this.offset=offset;}
+    }
+    private String sendingId;
+    public String sendingMessageId(){if(sendingId==null)throw new IllegalStateException("No active composer send");return sendingId;}
+    @Nullable private OnBack onBack;
+
+    /** 顶栏更多按钮回调：进 Agent 资料页。 */
+    public interface OnMore {
+        void onMore();
+    }
+
+    @Nullable private OnMore onMore;
+    @Nullable private Runnable onAttach;
+    public void setOnAttach(@Nullable Runnable action){onAttach=action;}
+    public View attachmentAnchor(){return attachBtn;}
+    public String draftText(){return input.getText().toString();}
+    public void clearDraftIfEqual(String sent){if(sent!=null && sent.equals(draftText()))input.setText("");}
+    public void saveDraft(android.os.Bundle state){
+        adapter.saveExpanded(state);
+        state.putBoolean("ox.chat.viewport.follow",followLatest);
+        ReadingAnchor anchor=readingAnchor!=null?readingAnchor:captureReadingAnchor();
+        if(!followLatest&&anchor!=null){
+            state.putString("ox.chat.viewport.id",anchor.id);state.putInt("ox.chat.viewport.position",anchor.position);state.putInt("ox.chat.viewport.offset",anchor.offset);
+        }else state.remove("ox.chat.viewport.id");
+        state.putString("ox.chat.draft",draftText());
+        state.putInt("ox.chat.selection.start",input.getSelectionStart());state.putInt("ox.chat.selection.end",input.getSelectionEnd());
+        state.remove("ox.chat.quote");state.remove("ox.chat.send_identity");
+        String identity=draftIdentity.save();if(identity!=null)state.putString("ox.chat.send_identity",identity);
+        if(quoting!=null)try{state.putString("ox.chat.quote",org.telegram.ox.OxChatEntry.toJsonArray(java.util.Collections.singletonList(quoting)).toString());}catch(Exception ignored){}
+    }
+    public void restoreDraft(android.os.Bundle state){
+        if(state==null || !state.containsKey("ox.chat.draft"))return;
+        adapter.restoreExpanded(state);
+        followLatest=state.getBoolean("ox.chat.viewport.follow",true);
+        String anchorId=state.getString("ox.chat.viewport.id");
+        if(!followLatest&&anchorId!=null)readingAnchor=new ReadingAnchor(anchorId,state.getInt("ox.chat.viewport.position"),state.getInt("ox.chat.viewport.offset"));
+        input.setText(state.getString("ox.chat.draft",""));int length=input.length();
+        int start=Math.max(0,Math.min(length,state.getInt("ox.chat.selection.start",length)));
+        int end=Math.max(0,Math.min(length,state.getInt("ox.chat.selection.end",start)));input.setSelection(Math.min(start,end),Math.max(start,end));
+        clearQuote();String quote=state.getString("ox.chat.quote");
+        if(quote!=null)try{setQuoting(org.telegram.ox.OxChatEntry.fromJsonArray(new org.json.JSONArray(quote)).get(0),null);}catch(Exception ignored){}
+        draftIdentity.restore(draftText().isEmpty()?null:state.getString("ox.chat.send_identity"));
+    }
+    public OxChatEntry quotingEntry(){return quoting;}
+
+    public void setOnMore(@Nullable OnMore l) {
+        onMore = l;
+    }
+    @Nullable private OnMessageAction onMessageAction;
+    @NonNull private final OxChatMenu menu;
+
+    /** 正在引用的消息。发送时挂到 user 消息的 replyTo* 字段上。 */
+    @Nullable private OxChatEntry quoting;
+    /** 已确认随下一条消息发出的引用，等 Activity 取走。 */
+    @Nullable private OxChatEntry pendingQuote;
+    /** 输入区上方的引用条。没有引用时 GONE。 */
+    @NonNull private final LinearLayout quoteBar;
+    @NonNull private final TextView quoteText;
+    @NonNull private final TextView quoteWho;
+    /** 会话内搜索栏。默认 GONE，点顶栏搜索才显示。 */
+    @NonNull private final OxChatSearch search;
+
+    public OxChatView(@NonNull Context context) {
+        super(context);
+
+        // root 是叠层容器：列表铺满整个区域，顶栏和输入区浮在它上面。
+        // 竖排 LinearLayout 会把列表夹在两条之间，那两条就成了实心条带，
+        // 消息进不去，看起来像一条遮挡带。
+        root = new FrameLayout(context);
+
+        // ---------- 顶栏 ----------
+        headerWrap = new FrameLayout(context);
+
+        headerPill = new LinearLayout(context);
+        headerPill.setOrientation(LinearLayout.HORIZONTAL);
+        headerPill.setGravity(Gravity.CENTER_VERTICAL);
+        headerPill.setPadding(dp(OxChatSpec.HEADER_PAD_L), 0,
+                dp(OxChatSpec.HEADER_PAD_R), 0);
+        headerPill.setTag(org.telegram.ox.R.id.ox_component, "header");
+
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(OxChatSpec.HEADER_PILL_H));
+        pillLp.leftMargin = dp(OxChatSpec.HEADER_MARGIN_H);
+        pillLp.rightMargin = dp(OxChatSpec.HEADER_MARGIN_H);
+        pillLp.topMargin = dp(OxChatSpec.HEADER_TOP);
+        headerWrap.addView(headerPill, pillLp);
+
+        // 返回按钮 40dp
+        backIcon = new ImageView(context);
+        backIcon.setContentDescription("返回");
+        backIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        backIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("back")));
+        headerPill.addView(backIcon, new LinearLayout.LayoutParams(
+                dp(OxChatSpec.HEADER_ICON_BTN), dp(OxChatSpec.HEADER_ICON_BTN)));
+
+        // 标题
+        title = new TextView(context);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.HEADER_TITLE_SP);
+        title.setTypeface(OxFonts.medium(context));
+        title.setSingleLine(true);
+        title.setIncludeFontPadding(false);
+        // 设计稿标题居中，宽度吃掉剩余空间
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        // 标题可点：点一下开关会话内搜索。
+        //
+        // 顶栏只有「返回 / 标题 / 更多」三个位置，没有多余位置放放大镜。
+        // 点标题开搜索是最省事也最容易发现的落点（Telegram 自己的聊天页
+        // 也是点标题进资料/搜索）。
+        title.setClickable(true);
+        title.setFocusable(true);
+        title.setContentDescription("标题，点击搜索消息");
+        title.setOnClickListener(v -> showSearch());
+        headerPill.addView(title, titleLp);
+
+        // 更多按钮 40dp
+        moreIcon = new ImageView(context);
+        moreIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        moreIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("more")));
+        moreIcon.setClickable(true);
+        moreIcon.setContentDescription("更多选项");
+        moreIcon.setFocusable(true);
+        moreIcon.setOnClickListener(v -> {
+            if (onMore != null) onMore.onMore();
+        });
+        headerPill.addView(moreIcon, new LinearLayout.LayoutParams(
+                dp(OxChatSpec.HEADER_ICON_BTN), dp(OxChatSpec.HEADER_ICON_BTN)));
+
+        // 顶栏浮在列表上方，顶部对齐。它只占自己的高度，不挤压列表。
+        // 加入顺序在构造末尾统一处理，保证叠层正确。
+        FrameLayout.LayoutParams headerLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(OxChatSpec.HEADER_H),
+                Gravity.TOP);
+
+        // ---------- 列表 + 回底胶囊 ----------
+        listWrap = new FrameLayout(context);
+        list = new androidx.recyclerview.widget.RecyclerView(context) {
+            @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){
+                if(oldh>0)rememberReadingAnchor();
+                super.onSizeChanged(w,h,oldw,oldh);
+            }
+            @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+                super.onLayout(changed,l,t,r,b);
+                if(readingAnchorRequested){readingAnchor=null;readingAnchorRequested=false;}
+                postViewportAdjustment();
+            }
+            @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
+                if (!org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+                    super.dispatchDraw(canvas);return;
+                }
+                int layer = canvas.saveLayer(0, 0, getWidth(), getHeight(), null);
+                super.dispatchDraw(canvas);
+                drawFloatingProtection(canvas);
+                canvas.restoreToCount(layer);
+            }
+        };
+        list.setVerticalScrollBarEnabled(false);
+        list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(context));
+        list.setClipToPadding(false);
+        // 列表铺满整个区域，顶部要让出顶栏高度，否则第一条消息被顶栏压住。
+        list.setPadding(0,
+                dp(OxChatSpec.HEADER_H + OxChatSpec.LIST_PAD_TOP), 0,
+                dp(OxChatSpec.LIST_PAD_BOTTOM));
+        adapter = new ChatAdapter();
+        list.setAdapter(adapter);
+        list.setItemAnimator(null);
+        // 行间距由 MessageRow 的底部内边距提供（对应设计稿的 margin-bottom 20px）
+        listWrap.addView(list, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 回底胶囊：胶囊 + 箭头，右下角
+        jumpWrap = new LinearLayout(context);
+        jumpWrap.setOrientation(LinearLayout.HORIZONTAL);
+        jumpWrap.setGravity(Gravity.CENTER_VERTICAL);
+        jumpWrap.setVisibility(GONE);
+
+        // 胶囊内三段：文字 / 分隔点 / 时间，时间用等宽
+        jumpPill = new LinearLayout(context);
+        jumpPill.setOrientation(LinearLayout.HORIZONTAL);
+        jumpPill.setGravity(Gravity.CENTER_VERTICAL);
+        jumpPill.setPadding(dp(OxChatSpec.JUMP_PILL_PAD_H), 0,
+                dp(OxChatSpec.JUMP_PILL_PAD_H), 0);
+        jumpPill.setTag(org.telegram.ox.R.id.ox_component, "jumpPill");
+
+        jumpLabel = new TextView(context);
+        jumpLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.JUMP_PILL_SP);
+        jumpLabel.setTypeface(OxFonts.medium(context));
+        jumpLabel.setIncludeFontPadding(false);
+        jumpLabel.setText("回到最新");
+        jumpPill.addView(jumpLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        jumpDot = new TextView(context);
+        jumpDot.setText("\u00b7");
+        jumpDot.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.JUMP_PILL_SP);
+        jumpDot.setTypeface(OxFonts.regular(context));
+        jumpDot.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dotLp.leftMargin = dp(6);
+        dotLp.rightMargin = dp(6);
+        jumpPill.addView(jumpDot, dotLp);
+
+        jumpTime = new TextView(context);
+        jumpTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.JUMP_PILL_SP);
+        jumpTime.setTypeface(OxFonts.mono());
+        jumpTime.setIncludeFontPadding(false);
+        jumpPill.addView(jumpTime, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams jpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(OxChatSpec.JUMP_PILL_H));
+        jumpWrap.addView(jumpPill, jpLp);
+
+        jumpArrow = new FrameLayout(context);
+        jumpArrow.setTag(org.telegram.ox.R.id.ox_component, "jumpArrow");
+        ImageView arrowIcon = new ImageView(context);
+        arrowIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        arrowIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("arrowDown")));
+        jumpArrow.addView(arrowIcon, new FrameLayout.LayoutParams(
+                dp(OxChatSpec.JUMP_ARROW_ICON), dp(OxChatSpec.JUMP_ARROW_ICON),
+                Gravity.CENTER));
+        LinearLayout.LayoutParams jaLp = new LinearLayout.LayoutParams(
+                dp(OxChatSpec.JUMP_ARROW), dp(OxChatSpec.JUMP_ARROW));
+        jaLp.leftMargin = dp(OxChatSpec.JUMP_GAP);
+        jumpWrap.addView(jumpArrow, jaLp);
+
+        FrameLayout.LayoutParams jwLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.BOTTOM);
+        jwLp.rightMargin = dp(OxChatSpec.JUMP_MARGIN_R);
+        // 回底胶囊要浮在输入区上方，不然会被输入区压住
+        jwLp.bottomMargin = dp(OxChatSpec.JUMP_MARGIN_B
+                + OxChatSpec.COMPOSER_H + OxChatSpec.COMPOSER_MARGIN_B);
+        listWrap.addView(jumpWrap, jwLp);
+        jumpWrap.setContentDescription("回到最新消息");jumpWrap.setFocusable(true);
+
+        // 列表铺满整个区域，顶栏和输入区从它上面浮过去。
+        // 加入顺序在构造末尾统一处理。
+
+        // ---------- 输入区 ----------
+        composer = new LinearLayout(context);
+        composer.setOrientation(LinearLayout.HORIZONTAL);
+        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setPadding(dp(OxChatSpec.COMPOSER_PAD_H), 0,
+                dp(OxChatSpec.COMPOSER_PAD_H), 0);
+        // 内边距只用来给控件留位置，不裁子视图。
+        //
+        // clipToPadding 默认 true，会把子视图裁在内容区边界上。两端的加号和
+        // 发送键正好贴着这条边界，它们外侧那半圈阴影就被裁掉了，看起来像
+        // 圆形被切掉一块。关掉之后阴影能画到内边距里。
+        composer.setClipToPadding(false);
+        composer.setClipChildren(false);
+        composer.setTag(org.telegram.ox.R.id.ox_component, "composer");
+        composer.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(OxChatSpec.COMPOSER_H)));
+
+        // 加号 34dp
+        attachBtn = new FrameLayout(context);
+        attachBtn.setTag(org.telegram.ox.R.id.ox_component, "attach");
+        attachBtn.setContentDescription("添加附件");attachBtn.setFocusable(true);
+        attachBtn.setOnClickListener(v->{if(onAttach!=null)onAttach.run();});
+        ImageView plusIcon = new ImageView(context);
+        plusIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        plusIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("plus")));
+        attachBtn.addView(plusIcon, new FrameLayout.LayoutParams(
+                dp(OxChatSpec.COMPOSER_ICON), dp(OxChatSpec.COMPOSER_ICON), Gravity.CENTER));
+        composer.addView(attachBtn, new LinearLayout.LayoutParams(
+                dp(OxChatSpec.COMPOSER_BTN), dp(OxChatSpec.COMPOSER_BTN)));
+
+        // 输入框
+        input = new EditText(context);
+        input.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence text,int start,int count,int after){}
+            public void onTextChanged(CharSequence text,int start,int before,int count){}
+            public void afterTextChanged(android.text.Editable text){if(text.length()==0)draftIdentity.clear();}
+        });
+        input.setHint(hintFor(title.getText().toString()));
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.COMPOSER_SP);
+        input.setTypeface(OxFonts.regular(context));
+        input.setBackground(null);
+        input.setPadding(dp(OxChatSpec.COMPOSER_FIELD_PAD_H), 0,
+                dp(OxChatSpec.COMPOSER_FIELD_PAD_H), 0);
+        input.setSingleLine(true);
+        input.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
+                0, dp(OxChatSpec.COMPOSER_FIELD_H), 1f);
+        inLp.leftMargin = dp(9);
+        inLp.rightMargin = dp(9);
+        composer.addView(input, inLp);
+
+        // 发送 34dp
+        sendBtn = new FrameLayout(context);
+        sendBtn.setTag(org.telegram.ox.R.id.ox_component, "send");
+        sendBtn.setContentDescription("发送消息");sendBtn.setFocusable(true);
+        ImageView sendIcon = new ImageView(context);
+        sendIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        sendIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("send")));
+        sendBtn.addView(sendIcon, new FrameLayout.LayoutParams(
+                dp(OxChatSpec.COMPOSER_ICON), dp(OxChatSpec.COMPOSER_ICON), Gravity.CENTER));
+        composer.addView(sendBtn, new LinearLayout.LayoutParams(
+                dp(OxChatSpec.COMPOSER_BTN), dp(OxChatSpec.COMPOSER_BTN)));
+
+        // 输入区浮在消息列表上方。两种形态，见 OxChatSpec.composerForm：
+        //
+        //   SPLIT：加号、输入框、发送键各自独立悬浮，各自带底和描边。
+        //   CAPSULE：三个控件包在一条胶囊里，整条悬浮。
+        //
+        // 两种形态都浮在列表上方，列表底部让出的高度相同。
+        applyComposerForm();
+
+        bottomStack = new FrameLayout(context);
+        FrameLayout.LayoutParams composerLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(OxChatSpec.COMPOSER_H),
+                Gravity.BOTTOM);
+        composerLp.leftMargin = dp(OxChatSpec.COMPOSER_MARGIN_H);
+        composerLp.rightMargin = dp(OxChatSpec.COMPOSER_MARGIN_H);
+        composerLp.bottomMargin = dp(OxChatSpec.COMPOSER_MARGIN_B);
+        bottomStack.addView(composer, composerLp);
+
+        // ---------- 引用条 ----------
+        //
+        // 长按「回复 / 引用」之后，输入区上方出现一条窄条，显示被引用的
+        // 那段话，右侧一个 × 取消。默认 GONE，不占位。
+        quoteBar = new LinearLayout(context);
+        quoteBar.setOrientation(LinearLayout.HORIZONTAL);
+        quoteBar.setGravity(Gravity.CENTER_VERTICAL);
+        quoteBar.setVisibility(GONE);
+        quoteBar.setTag(org.telegram.ox.R.id.ox_component, "quoteBar");
+        quoteBar.setPadding(dp(12), dp(6), dp(8), dp(6));
+        GradientDrawable quoteBg = new GradientDrawable();
+        quoteBg.setShape(GradientDrawable.RECTANGLE);
+        quoteBg.setCornerRadius(dp(12));
+        quoteBar.setBackground(quoteBg);
+
+        // 左侧竖线
+        View quoteStripe = new View(context);
+        quoteStripe.setTag(org.telegram.ox.R.id.ox_component, "quoteStripe");
+        LinearLayout.LayoutParams stripeLp = new LinearLayout.LayoutParams(dp(3),
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        stripeLp.rightMargin = dp(8);
+        quoteBar.addView(quoteStripe, stripeLp);
+
+        LinearLayout quoteCol = new LinearLayout(context);
+        quoteCol.setOrientation(LinearLayout.VERTICAL);
+        quoteWho = new TextView(context);
+        quoteWho.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        quoteWho.setTypeface(OxFonts.medium(context));
+        quoteWho.setIncludeFontPadding(false);
+        quoteWho.setSingleLine(true);
+        quoteCol.addView(quoteWho, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        quoteText = new TextView(context);
+        quoteText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        quoteText.setTypeface(OxFonts.regular(context));
+        quoteText.setIncludeFontPadding(false);
+        quoteText.setSingleLine(true);
+        quoteText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        quoteCol.addView(quoteText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        quoteBar.addView(quoteCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView quoteClose = new TextView(context);
+        quoteClose.setText("\u00d7");
+        quoteClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        quoteClose.setTypeface(OxFonts.regular(context));
+        quoteClose.setGravity(Gravity.CENTER);
+        quoteClose.setClickable(true);
+        quoteClose.setFocusable(true);
+        quoteClose.setContentDescription("取消引用");
+        quoteClose.setOnClickListener(v -> clearQuote());
+        quoteBar.addView(quoteClose, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        FrameLayout.LayoutParams quoteLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        quoteLp.leftMargin = dp(OxChatSpec.COMPOSER_MARGIN_H);
+        quoteLp.rightMargin = dp(OxChatSpec.COMPOSER_MARGIN_H);
+        quoteLp.bottomMargin = dp(OxChatSpec.COMPOSER_H + OxChatSpec.COMPOSER_MARGIN_B + 8);
+        quoteLp.gravity = Gravity.BOTTOM;
+        bottomStack.addView(quoteBar, quoteLp);
+
+        // 透明容器按当前可见控件测量；引用条、间距和输入胶囊均占真实高度。
+        FrameLayout.LayoutParams bottomLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM);
+
+        // ---------- 渐隐层 ----------
+        //
+        // 列表铺满整个区域，顶栏和输入区浮在它上面。两块浮层之间和两侧
+        // 的空隙要能看到消息，所以这里不放实心垫底，只放渐变：
+        // 消息滚到边缘时淡出，没有硬边。
+        //
+        // 渐变的高度覆盖整个浮层区域，这样消息在浮层旁边也是淡的，
+        // 不会在胶囊侧边被切一刀。
+        topFade = new View(context);
+        topFade.setTag(org.telegram.ox.R.id.ox_component, "topFade");
+        FrameLayout.LayoutParams topFadeLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(OxChatSpec.HEADER_H + OxChatSpec.FADE_H),
+                Gravity.TOP);
+
+        bottomFade = new View(context);
+        bottomFade.setTag(org.telegram.ox.R.id.ox_component, "bottomFade");
+        FrameLayout.LayoutParams bottomFadeLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(OxChatSpec.COMPOSER_H + OxChatSpec.COMPOSER_MARGIN_B + OxChatSpec.FADE_H),
+                Gravity.BOTTOM);
+
+        // 叠层顺序：列表 → 渐隐层 → 顶栏 → 输入区。
+        // 后加的在上层，所以顶栏和输入区压在渐隐层之上。
+        root.removeAllViews();
+        root.addView(listWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(topFade, topFadeLp);
+        root.addView(bottomFade, bottomFadeLp);
+        root.addView(headerWrap, headerLp);
+        root.addView(bottomStack, bottomLp);
+
+        addView(root, new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // ---------- 事件 ----------
+        backIcon.setOnClickListener(v -> {
+            if (onBack != null) onBack.onBack();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(backIcon);
+        org.telegram.ox.ui.motion.OxMotion.press(moreIcon);
+        sendBtn.setOnClickListener(v -> doSend());
+        // 输入区三个控件都挂按下反馈
+        org.telegram.ox.ui.motion.OxMotion.press(attachBtn);
+        org.telegram.ox.ui.motion.OxMotion.press(sendBtn);
+        jumpWrap.setOnClickListener(v -> scrollToBottom());
+
+        // 滚动时控制回底胶囊显隐
+        list.addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull androidx.recyclerview.widget.RecyclerView rv,
+                                   int dx, int dy) {
+                if(userScrolling)followLatest=isAtBottom();
+                updateJumpVisibility();
+            }
+            @Override public void onScrollStateChanged(@NonNull androidx.recyclerview.widget.RecyclerView rv,int state){
+                if(state==androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING){userScrolling=true;followLatest=false;readingAnchor=null;readingAnchorRequested=false;}
+                if(state==androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE&&userScrolling){followLatest=isAtBottom();userScrolling=false;postViewportAdjustment();}
+            }
+        });
+
+        // 长按菜单
+        menu = new OxChatMenu(context);
+        adapter.setOnMessageLongClick((msg, anchor) ->
+                menu.show(anchor, OxChatMenu.defaultItems(msg), action -> {
+                    if (onMessageAction != null) onMessageAction.onAction(action, msg);
+                }));
+
+        // 会话内搜索栏：浮在顶栏下面，盖在列表上方。
+        //
+        // OxChatSearch 是 P5 就写好的组件（229 行，输入框 + 上下一跳 + 命中数），
+        // 但一直没人把它接到界面上 —— 聊天页只有长按菜单，没有搜索。
+        // 这里挂进去，点标题区就打开（见 setOnTitleClick 的说明）。
+        search = new OxChatSearch(context);
+        FrameLayout.LayoutParams searchLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(OxChatSpec.SEARCH_H),
+                Gravity.TOP);
+        searchLp.topMargin = dp(OxChatSpec.HEADER_H);
+        searchLp.leftMargin = dp(OxChatSpec.HEADER_MARGIN_H);
+        searchLp.rightMargin = dp(OxChatSpec.HEADER_MARGIN_H);
+        root.addView(search, searchLp);
+
+        search.setOnSearch(new OxChatSearch.OnSearch() {
+            @Override
+            public void onResults(@NonNull List<Integer> positions, @NonNull String query) {
+                if (query.isEmpty()) return;
+                List<Integer> hits = OxChatSearch.find(adapter.items(), query);
+                search.setHits(hits);
+            }
+
+            @Override
+            public void onJump(int position, int index, int total) {
+                followLatest=false;userScrolling=false;readingAnchor=null;readingAnchorRequested=false;
+                ((androidx.recyclerview.widget.LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(position,0);
+            }
+        });
+
+        applyStyle();
+    }
+
+    /** 打开会话内搜索。 */
+    public void showSearch() {
+        if (search.isShowing()) {
+            search.hide();
+            return;
+        }
+        search.show();
+    }
+
+    /** 关掉会话内搜索。 */
+    public void hideSearch() {
+        if (search.isShowing()) search.hide();
+    }
+
+    /** 搜索栏是否开着。 */
+    public boolean isSearching() {
+        return search.isShowing();
+    }
+
+    /**
+     * 输入框提示文字。
+     *
+     * <p>规格里的模板带 {name}，替换成当前对话的名字。用户在微调里
+     * 改过这段文字就用改过的，没改过用默认模板。
+     */
+    @NonNull
+    private String hintFor(@Nullable String name) {
+        String tpl = OxChatSpec.composerHint;
+        if (tpl == null || tpl.isEmpty()) tpl = "\u7ed9 {name} \u53d1\u6d88\u606f";
+        String who = (name == null || name.isEmpty()) ? "\u5bf9\u65b9" : name;
+        return tpl.replace("{name}", who);
+    }
+
+    /** 改输入框提示文字。用户在微调里改过之后调这个。 */
+    public void setComposerHint(@Nullable String tpl) {
+        OxChatSpec.composerHint = tpl;
+        input.setHint(hintFor(title.getText().toString()));
+    }
+
+    // ---------- 对外 ----------
+
+    public void setOnSend(@Nullable OnSend l) {
+        this.onSend = l;
+    }
+
+    public void setOnBack(@Nullable OnBack l) {
+        this.onBack = l;
+    }
+
+    public void setOnMessageAction(@Nullable OnMessageAction l) {
+        this.onMessageAction = l;
+    }
+
+    public void dismissMenu() {
+        menu.dismiss();
+    }
+
+    @NonNull
+    /**
+     * 显示流式回答的中间态。
+     *
+     * <p>ChatMessage 是不可变的，所以每次重建整条列表再 submit。
+     * 消息量不大（一屏几十条），重建比增量刷新简单可靠。
+     */
+    public void setStreamingText(@NonNull String text) {
+        rememberReadingAnchor();
+        boolean existing=streamIndex>=0&&streamIndex<adapter.count()&&streamId.equals(adapter.items().get(streamIndex).id);
+        if(!existing)streamStarted=System.currentTimeMillis();
+        OxChatEntry entry=new OxChatEntry("assistant",text,streamStarted);entry.id=streamId;entry.kind="reply";entry.sender=streamingSender;
+        ChatMessage message=ChatMessage.of(entry,"streaming");
+        if(existing){adapter.items().set(streamIndex,message);adapter.notifyItemChanged(streamIndex);}
+        else{streamIndex=adapter.count();adapter.append(message);}
+        postViewportAdjustment();
+    }
+
+    /** 清掉流式气泡。onFinal 或 onError 时调。 */
+    public void clearStreamingText() {
+        if (streamIndex < 0) return;
+        rememberReadingAnchor();
+        List<ChatMessage> next = new ArrayList<>(adapter.items());
+        if (streamIndex < next.size()&&streamId.equals(next.get(streamIndex).id)) next.remove(streamIndex);
+        streamIndex = -1;
+        adapter.submit(next);
+        postViewportAdjustment();
+    }
+    public void replaceConversation(List<ChatMessage> rows,String streaming){
+        rememberReadingAnchor();List<ChatMessage> next=new ArrayList<>(rows);streamIndex=-1;
+        if(!streaming.isEmpty()){
+            if(streamStarted==0)streamStarted=System.currentTimeMillis();
+            OxChatEntry entry=new OxChatEntry("assistant",streaming,streamStarted);entry.id=streamId;entry.kind="reply";entry.sender=streamingSender;
+            streamIndex=next.size();next.add(ChatMessage.of(entry,"streaming"));
+        }
+        adapter.submit(next);postViewportAdjustment();
+    }
+
+    public ChatAdapter adapter() {
+        return adapter;
+    }
+
+    @NonNull
+    public androidx.recyclerview.widget.RecyclerView list() {
+        return list;
+    }
+
+    /**
+     * 设置顶栏标题。
+     *
+     * <p>标题和输入框提示里的名字是同一个来源，改标题时提示跟着变。
+     */
+    public void setTitle(@Nullable CharSequence t) {
+        title.setText(t);
+        input.setHint(hintFor(t == null ? "" : t.toString()));
+    }
+
+    /** 兼容旧调用。设计稿没有副标题，传进来直接忽略。 */
+    public void setSubtitle(@Nullable CharSequence t) {
+        // 3-4-2 胶囊顶栏只有标题，没有副标题
+    }
+
+    /**
+     * 回底胶囊上的文案。
+     *
+     * @param label 如「3 条新消息」
+     * @param time  如「09:41」，用等宽字体
+     */
+    public void setJumpLabel(@Nullable CharSequence label, @Nullable CharSequence time) {
+        boolean hasLabel = label != null && label.length() > 0;
+        boolean hasTime = time != null && time.length() > 0;
+        jumpLabel.setText(hasLabel ? label : "回到最新");
+        jumpDot.setVisibility(hasLabel && hasTime ? VISIBLE : GONE);
+        jumpTime.setText(hasTime ? time : "");
+        updateJumpVisibility();
+    }
+
+    public void scrollToBottom() {
+        userScrolling=false;list.stopScroll();followLatest=true;readingAnchor=null;readingAnchorRequested=false;
+        if (adapter.count() > 0) {
+            list.scrollToPosition(adapter.count() - 1);
+            jumpWrap.setVisibility(GONE);
+            postViewportAdjustment();
+        }
+    }
+
+    @Override protected void onAttachedToWindow(){
+        super.onAttachedToWindow();getViewTreeObserver().addOnGlobalLayoutListener(viewportListener);postViewportAdjustment();
+    }
+    @Override protected void onDetachedFromWindow(){
+        if(getViewTreeObserver().isAlive())getViewTreeObserver().removeOnGlobalLayoutListener(viewportListener);
+        super.onDetachedFromWindow();
+    }
+    @Nullable private ReadingAnchor captureReadingAnchor(){
+        if(list==null||adapter==null||adapter.count()==0)return null;
+        androidx.recyclerview.widget.LinearLayoutManager lm=(androidx.recyclerview.widget.LinearLayoutManager)list.getLayoutManager();
+        int p=lm.findFirstVisibleItemPosition();View child=lm.findViewByPosition(p);
+        if(p<0||p>=adapter.count()||child==null)return null;
+        return new ReadingAnchor(adapter.items().get(p).id,p,lm.getDecoratedTop(child)-list.getPaddingTop());
+    }
+    private void rememberReadingAnchor(){if(!followLatest&&!userScrolling&&readingAnchor==null)readingAnchor=captureReadingAnchor();}
+    private void updateViewportInsets(){
+        int top=headerWrap.getHeight()+dp(OxChatSpec.LIST_PAD_TOP);
+        if(search.getVisibility()==VISIBLE)top=Math.max(top,search.getBottom()+dp(OxChatSpec.LIST_PAD_TOP));
+        int bottom=Math.max(dp(OxChatSpec.LIST_PAD_BOTTOM),bottomStack.getHeight()+dp(OxChatSpec.COMPOSER_GAP));
+        if(list.getPaddingTop()!=top||list.getPaddingBottom()!=bottom){rememberReadingAnchor();list.setPadding(0,top,0,bottom);}
+        FrameLayout.LayoutParams jump=(FrameLayout.LayoutParams)jumpWrap.getLayoutParams();
+        int margin=bottomStack.getHeight()+dp(OxChatSpec.JUMP_MARGIN_B);
+        if(jump.bottomMargin!=margin){jump.bottomMargin=margin;jumpWrap.setLayoutParams(jump);}
+        if(bottomFade!=null){ViewGroup.LayoutParams fade=bottomFade.getLayoutParams();int height=bottomStack.getHeight()+dp(OxChatSpec.FADE_H);if(fade.height!=height){fade.height=height;bottomFade.setLayoutParams(fade);}}
+        postViewportAdjustment();
+    }
+    private void postViewportAdjustment(){
+        if(list==null||viewportPosted)return;viewportPosted=true;
+        list.post(()->{
+            viewportPosted=false;if(adapter.count()==0||list.getHeight()==0)return;
+            if(userScrolling){updateJumpVisibility();return;}
+            androidx.recyclerview.widget.LinearLayoutManager lm=(androidx.recyclerview.widget.LinearLayoutManager)list.getLayoutManager();
+            if(followLatest){
+                View last=lm.findViewByPosition(adapter.count()-1);
+                if(last==null)lm.scrollToPosition(adapter.count()-1);
+                else list.scrollBy(0,lm.getDecoratedBottom(last)-(list.getHeight()-list.getPaddingBottom()));
+            }else if(readingAnchor!=null&&!readingAnchorRequested){
+                ReadingAnchor saved=readingAnchor;int position=-1;
+                for(int i=0;i<adapter.count();i++)if(saved.id.equals(adapter.items().get(i).id)){position=i;break;}
+                if(position<0)position=Math.min(saved.position,adapter.count()-1);
+                readingAnchorRequested=true;lm.scrollToPositionWithOffset(Math.max(0,position),saved.offset);
+            }
+            updateJumpVisibility();
+        });
+    }
+
+    public void onSkinChanged() {
+        applyStyle();
+        adapter.onSkinChanged();
+    }
+
+    // ---------- 内部 ----------
+
+    /**
+     * 回底胶囊的显隐。
+     *
+     * <p>设计稿 3-7 是从顶部看的长会话，胶囊一直显示。
+     * 滚到底部时自动隐藏，因为那时候没有「回底」的意义。
+     */
+    private void updateJumpVisibility() {
+        androidx.recyclerview.widget.LinearLayoutManager lm =
+                (androidx.recyclerview.widget.LinearLayoutManager) list.getLayoutManager();
+        if (lm == null) {
+            showJump();
+            return;
+        }
+        boolean atBottom = isAtBottom()||adapter.count()==0;
+        if (atBottom) hideJump();
+        else showJump();
+    }
+
+    /** 回底胶囊出现：淡入 + 从下方 8dp 浮上来。 */
+    private void showJump() {
+        if (jumpWrap.getVisibility() == VISIBLE && jumpWrap.getAlpha() > 0.9f) return;
+        org.telegram.ox.ui.motion.OxMotion.fadeSlideIn(
+                jumpWrap, org.telegram.ox.ui.motion.OxMotion.JUMP_ENTER_DY);
+    }
+
+    /** 回底胶囊消失：淡出 + 往下 8dp。 */
+    private void hideJump() {
+        if (jumpWrap.getVisibility() != VISIBLE) return;
+        org.telegram.ox.ui.motion.OxMotion.fadeSlideOut(
+                jumpWrap, org.telegram.ox.ui.motion.OxMotion.JUMP_ENTER_DY);
+    }
+
+    private void doSend() {
+        String text=input.getText().toString();if(text.trim().isEmpty()||onSend==null)return;
+        OxChatEntry submittedQuote=quoting;pendingQuote=submittedQuote;sendingId=draftIdentity.prepare(text,submittedQuote);
+        try{
+            if(onSend.onSend(text)){
+                draftIdentity.accepted(sendingId);
+                if(text.equals(draftText()))input.setText("");
+                if(quoting==submittedQuote)clearQuote();
+            }
+        }finally{sendingId=null;pendingQuote=null;}
+    }
+    public boolean isAtBottom(){return !list.canScrollVertically(1);}
+
+    /**
+     * 设置正在引用的消息。输入区上方出现引用条。
+     *
+     * @param entry  被引用的消息
+     * @param onSet  设置成功后的回调，可空
+     */
+    public void setQuoting(@Nullable OxChatEntry entry, @Nullable Runnable onSet) {
+        rememberReadingAnchor();
+        quoting = entry;
+        if (entry == null) {
+            clearQuote();
+            return;
+        }
+        quoteText.setText(entry.content == null ? "" : entry.content.replace("\n", " "));
+        quoteWho.setText("assistant".equals(entry.role) ? "引用回复" : "引用你自己的消息");
+        quoteBar.setVisibility(VISIBLE);
+        org.telegram.ox.ui.motion.OxMotion.fadeSlideIn(quoteBar, 8f);
+        if (input != null) input.requestFocus();
+        if (onSet != null) onSet.run();
+    }
+
+    /** 取消引用。 */
+    public void clearQuote() {
+        clearQuoteUi();
+        quoting = null;
+    }
+
+    private void clearQuoteUi() {
+        rememberReadingAnchor();
+        if (quoteBar.getVisibility() == VISIBLE) {
+            quoteBar.setVisibility(GONE);
+        }
+    }
+
+    /** 取出待发送的引用（取一次就清空）。 */
+    @Nullable
+    public OxChatEntry takePendingQuote() {
+        OxChatEntry q = pendingQuote;
+        pendingQuote = null;
+        return q;
+    }
+
+    /** 当前是否挂着引用。 */
+    public boolean hasQuote() {
+        return quoting != null;
+    }
+
+    private void applyStyle() {
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) { applyModernStyle(); return; }
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int bg = page.color("background", 0xFFF6F2E9);
+        int fg = page.color("foreground", 0xFF0A251F);
+        int secondary = page.color("secondary", 0xFF4C5C4F);
+        int muted = page.color("muted", 0xFF666D60);
+
+        root.setBackgroundColor(bg);
+
+        // 浮层处理：顶栏和输入区底下的消息怎么过渡。
+        applyOverlay();
+
+        // 顶栏胶囊
+        ResolvedStyle hd = SkinEngine.resolve("header", null, SkinEngine.STATE_DEFAULT, null);
+        int hdBg = hd.color("background", 0xFFFFFCF3);
+        int hdBorder = hd.color("borderColor", 0xFFDAD9CD);
+        float hdRadius = hd.dimen("radius", OxChatSpec.HEADER_PILL_RADIUS);
+        float hdBorderW = hd.dimen("borderWidth", 1f);
+        GradientDrawable hdDraw = new GradientDrawable();
+        hdDraw.setShape(GradientDrawable.RECTANGLE);
+        hdDraw.setColor(hdBg);
+        hdDraw.setCornerRadius(dp(hdRadius));
+        if (hdBorderW > 0) hdDraw.setStroke(dp(hdBorderW), hdBorder);
+        headerPill.setBackground(hdDraw);
+        headerPill.setElevation(dp(OxChatSpec.HEADER_SHADOW_DY));
+
+        title.setTextColor(fg);
+        backIcon.setColorFilter(fg);
+        moreIcon.setColorFilter(fg);
+
+        // 输入区：按当前形态上样式。SPLIT 是三个控件各自悬浮，
+        // CAPSULE 是整条一个胶囊。两者都在这里统一处理，避免互相覆盖。
+        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, null);
+
+        if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) {
+            GradientDrawable composerDraw = new GradientDrawable();
+            composerDraw.setShape(GradientDrawable.RECTANGLE);
+            composerDraw.setColor(cp.color("background", 0xFFFFFCF3));
+            composerDraw.setCornerRadius(dp(OxChatSpec.COMPOSER_RADIUS));
+            composerDraw.setStroke(dp(1), cp.color("borderColor", 0xFFDAD9CD));
+            composer.setBackground(composerDraw);
+            attachBtn.setBackground(null);
+            input.setBackground(null);
+            sendBtn.setBackground(null);
+        } else {
+            composer.setBackground(null);
+            attachBtn.setBackground(floatingCircle());
+            input.setBackground(floatingField());
+            sendBtn.setBackground(floatingCircle());
+        }
+
+        if (attachBtn.getChildCount() > 0) {
+            ((ImageView) attachBtn.getChildAt(0)).setColorFilter(muted);
+        }
+
+        input.setTextColor(fg);
+        input.setHintTextColor(muted);
+
+        // 发送按钮：强调色。两种形态都用强调色实心圆。
+        GradientDrawable sendDraw = new GradientDrawable();
+        sendDraw.setShape(GradientDrawable.OVAL);
+        sendDraw.setColor(page.color("accent", 0xFFC8EF6A));
+        sendBtn.setBackground(sendDraw);
+        if (sendBtn.getChildCount() > 0) {
+            ((ImageView) sendBtn.getChildAt(0)).setColorFilter(
+                    page.color("accentOn", 0xFF0A251F));
+        }
+
+        // 回底胶囊
+        GradientDrawable pillDraw = new GradientDrawable();
+        pillDraw.setShape(GradientDrawable.RECTANGLE);
+        pillDraw.setColor(page.color("accentInk", 0xFF0A251F));
+        pillDraw.setCornerRadius(dp(OxChatSpec.JUMP_PILL_RADIUS));
+        jumpPill.setBackground(pillDraw);
+        jumpLabel.setTextColor(bg);
+        jumpDot.setTextColor(bg);
+        jumpTime.setTextColor(bg);
+
+        GradientDrawable arrowDraw = new GradientDrawable();
+        arrowDraw.setShape(GradientDrawable.OVAL);
+        arrowDraw.setColor(hdBg);
+        arrowDraw.setStroke(dp(1), hdBorder);
+        jumpArrow.setBackground(arrowDraw);
+        if (jumpArrow.getChildCount() > 0) {
+            ((ImageView) jumpArrow.getChildAt(0)).setColorFilter(fg);
+        }
+        GradientDrawable quoteSurface=new GradientDrawable();quoteSurface.setColor(hdBg);quoteSurface.setCornerRadius(dp(16));quoteSurface.setStroke(dp(1),hdBorder);quoteBar.setBackground(quoteSurface);
+        styleQuote(fg,muted,page.color("accent",fg));
+
+    }
+
+    private void styleQuote(int foreground,int muted,int accent){
+        quoteWho.setTextColor(accent);quoteText.setTextColor(foreground);
+        quoteBar.getChildAt(0).setBackgroundColor(accent);
+        ((TextView)quoteBar.getChildAt(2)).setTextColor(muted);
+    }
+
+    private void applyModernStyle() {
+        boolean dark = SkinEngine.isDark();
+        int fg = org.telegram.ox.ui.shell.OxMaterial.foreground(dark);
+        int muted = org.telegram.ox.ui.shell.OxMaterial.muted(dark);
+        int surface = org.telegram.ox.ui.shell.OxMaterial.surface(dark);
+        root.setBackground(null);
+        applyOverlay();
+        headerPill.setBackground(null);
+        headerPill.setElevation(0);
+        org.telegram.ox.ui.shell.OxMaterial.Spec control = org.telegram.ox.ui.shell.OxMaterial.resolve(
+                org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL,
+                org.telegram.ox.OxMode.getMaterialStudy(), 22);
+        for (ImageView icon : new ImageView[]{backIcon, moreIcon}) {
+            icon.setPadding(dp(12), dp(12), dp(12), dp(12));
+            icon.setColorFilter(fg);
+            org.telegram.ox.ui.shell.OxMaterial.apply(icon, control, surface, 0);
+        }
+        title.setTextColor(fg);
+        composer.setElevation(0);
+        attachBtn.setElevation(0);input.setElevation(0);sendBtn.setElevation(0);
+        if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) {
+            org.telegram.ox.ui.shell.OxMaterial.apply(composer, control, surface, 0);
+            attachBtn.setBackground(null);input.setBackground(null);
+        } else {
+            composer.setBackground(null);
+            org.telegram.ox.ui.shell.OxMaterial.apply(attachBtn, control, surface, 0);
+            org.telegram.ox.ui.shell.OxMaterial.apply(input, control, surface, 0);
+        }
+        if (attachBtn.getChildCount() > 0) ((ImageView) attachBtn.getChildAt(0)).setColorFilter(fg);
+        input.setTextColor(fg);input.setHintTextColor(muted);
+        org.telegram.ox.ui.shell.OxAction.apply(sendBtn,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+        org.telegram.ox.ui.shell.OxAction.apply(attachBtn,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+        org.telegram.ox.ui.shell.OxMaterial.apply(jumpPill, control, surface, 0);
+        org.telegram.ox.ui.shell.OxMaterial.apply(jumpArrow, control, surface, 0);
+        org.telegram.ox.ui.shell.OxMaterial.apply(quoteBar,org.telegram.ox.ui.shell.OxMaterial.resolve(
+                org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL,org.telegram.ox.OxMode.getMaterialStudy(),16),surface,0);
+        styleQuote(fg,muted,org.telegram.ox.ui.shell.OxAction.ink(org.telegram.ox.ui.shell.OxAction.Role.PRIMARY,dark));
+        jumpLabel.setTextColor(fg);jumpTime.setTextColor(muted);jumpDot.setTextColor(muted);
+        if (jumpArrow.getChildCount() > 0) ((ImageView) jumpArrow.getChildAt(0)).setColorFilter(fg);
+    }
+
+    private final android.graphics.Paint protectionPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    private final int[] protectionOrigin = new int[2];
+    private final int[] protectionPosition = new int[2];
+    private final android.graphics.RectF protectionRect = new android.graphics.RectF();
+
+    /** Alpha holes track the three actual controls, including keyboard/position changes. */
+    private void drawFloatingProtection(android.graphics.Canvas canvas) {
+        protectionPaint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT));
+        protectionPaint.setShader(new android.graphics.LinearGradient(0, dp(58), 0, dp(80),
+                0xFF000000, 0x00000000, android.graphics.Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, list.getWidth(), dp(80), protectionPaint);
+        protectionPaint.setShader(null);
+        list.getLocationInWindow(protectionOrigin);
+        View[] targets = OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE
+                ? new View[]{composer,quoteBar,jumpPill,jumpArrow,search} : new View[]{attachBtn,input,sendBtn,quoteBar,jumpPill,jumpArrow,search};
+        for (View target : targets) {
+            if(!target.isShown()||target.getWidth()==0||target.getHeight()==0)continue;
+            target.getLocationInWindow(protectionPosition);
+            float x = protectionPosition[0] - protectionOrigin[0], y = protectionPosition[1] - protectionOrigin[1];
+            protectionRect.set(x, y, x + target.getWidth(), y + target.getHeight());
+            // Two low-alpha rings feather only the outside edge, leaving the 10dp gaps open.
+            for (int ring = 2; ring >= 0; ring--) {
+                float spread = ring * getResources().getDisplayMetrics().density;
+                protectionPaint.setColor(ring == 0 ? 0xFF000000 : ring == 1 ? 0x55000000 : 0x18000000);
+                protectionRect.inset(-spread, -spread);
+                int radius=dp(target==quoteBar||target==search?16:22);
+                canvas.drawRoundRect(protectionRect, radius + spread, radius + spread, protectionPaint);
+                protectionRect.inset(spread, spread);
+            }
+        }
+        protectionPaint.setXfermode(null);protectionPaint.setAlpha(255);
+    }
+
+    // ---------- 悬浮输入区 ----------
+
+    // ---------- 浮层处理 ----------
+
+    /**
+     * 顶栏和输入区底下的消息怎么处理。
+     *
+     * <p>列表铺满整个区域，顶栏和输入区浮在它上面。浮层本身不透明，
+     * 但它周围的空隙会让消息露出来，所以每个浮层配一块同色实心垫底，
+     * 再在朝向消息的那一侧加一段渐变，让消息淡出。
+     *
+     * <p>FADE：实心垫底 + 渐变过渡。
+     * BLUR：垫底和浮层都改成半透明，消息在后面透出来。
+     */
+    private void applyOverlay() {
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            if (topFade != null) topFade.setVisibility(GONE);
+            if (bottomFade != null) bottomFade.setVisibility(GONE);
+            return;
+        }
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int bg = page.color("background", 0xFFF6F2E9);
+
+        if (OxChatSpec.overlayForm == OxChatSpec.OVERLAY_BLUR) {
+            applyOverlayBlur(page, bg);
+        } else {
+            applyOverlayFade(bg);
+        }
+    }
+
+    /**
+     * 边缘渐隐。
+     *
+     * <p>渐变从浮层一侧的实色，过渡到消息一侧的透明。顶栏那段是上实下虚，
+     * 输入区那段是下实上虚。中间那段全透明，消息正常显示。
+     */
+    private void applyOverlayFade(int bg) {
+        int opaque = android.graphics.Color.argb(255,
+                android.graphics.Color.red(bg),
+                android.graphics.Color.green(bg),
+                android.graphics.Color.blue(bg));
+        int clear = android.graphics.Color.argb(0,
+                android.graphics.Color.red(bg),
+                android.graphics.Color.green(bg),
+                android.graphics.Color.blue(bg));
+
+        if (topFade != null) {
+            topFade.setVisibility(VISIBLE);
+            topFade.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{opaque, opaque, clear}));
+        }
+        if (bottomFade != null) {
+            bottomFade.setVisibility(VISIBLE);
+            bottomFade.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.BOTTOM_TOP,
+                    new int[]{opaque, opaque, clear}));
+        }
+    }
+
+    /**
+     * 半透明模糊。
+     *
+     * <p>浮层底和渐变都改成半透明，消息在后面隐约可见。API 30 以下
+     * 没有实时模糊，退成半透明纯色。
+     */
+    private void applyOverlayBlur(@NonNull ResolvedStyle page, int bg) {
+        int translucent = android.graphics.Color.argb(217,
+                android.graphics.Color.red(bg),
+                android.graphics.Color.green(bg),
+                android.graphics.Color.blue(bg));
+        int clear = android.graphics.Color.argb(0,
+                android.graphics.Color.red(bg),
+                android.graphics.Color.green(bg),
+                android.graphics.Color.blue(bg));
+
+        if (topFade != null) {
+            topFade.setVisibility(VISIBLE);
+            topFade.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{translucent, translucent, clear}));
+        }
+        if (bottomFade != null) {
+            bottomFade.setVisibility(VISIBLE);
+            bottomFade.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.BOTTOM_TOP,
+                    new int[]{translucent, translucent, clear}));
+        }
+
+        // 顶栏胶囊也半透明
+        int surface = page.color("surface", 0xFFFFFCF3);
+        int surfaceTranslucent = android.graphics.Color.argb(217,
+                android.graphics.Color.red(surface),
+                android.graphics.Color.green(surface),
+                android.graphics.Color.blue(surface));
+        if (headerPill.getBackground() instanceof GradientDrawable) {
+            GradientDrawable hd = (GradientDrawable) headerPill.getBackground().mutate();
+            hd.setColor(surfaceTranslucent);
+            headerPill.setBackground(hd);
+        }
+    }
+
+    /**
+     * 按当前形态给输入区上样式。
+     *
+     * <p>SPLIT：整条透明，加号、输入框、发送键各自带底和描边，三个独立圆。
+     * CAPSULE：整条一个胶囊底，三个控件自身透明。
+     */
+    private void applyComposerForm() {
+        if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) {
+            composer.setBackground(composerBackground());
+            composer.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
+            attachBtn.setBackground(null);
+            input.setBackground(null);
+            sendBtn.setBackground(null);
+            return;
+        }
+
+        // SPLIT：整条透明，三个控件各自悬浮。
+        composer.setBackground(null);
+        composer.setElevation(0f);
+        attachBtn.setBackground(floatingCircle());
+        attachBtn.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
+        input.setBackground(floatingField());
+        input.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
+        sendBtn.setBackground(floatingCircle());
+        sendBtn.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
+    }
+
+    /** 独立悬浮的圆形按钮底。 */
+    @NonNull
+    private GradientDrawable floatingCircle() {
+        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, null);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(cp.color("fieldBackground", 0xFFFFFCF3));
+        d.setStroke(dp(OxChatSpec.COMPOSER_FIELD_STROKE),
+                cp.color("borderColor", 0xFFDAD9CD));
+        return d;
+    }
+
+    /** 独立悬浮的输入框底。 */
+    @NonNull
+    private GradientDrawable floatingField() {
+        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, null);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setColor(cp.color("fieldBackground", 0xFFFFFCF3));
+        d.setCornerRadius(dp(OxChatSpec.COMPOSER_FIELD_RADIUS_FLOAT));
+        d.setStroke(dp(OxChatSpec.COMPOSER_FIELD_STROKE),
+                cp.color("borderColor", 0xFFDAD9CD));
+        return d;
+    }
+
+    /**
+     * 输入区的悬浮背景：圆角胶囊 + 描边。
+     *
+     * <p>整条输入区浮在消息列表上方，所以它自己要有底色和圆角，
+     * 否则消息会从下面透出来。
+     */
+    @NonNull
+    private GradientDrawable composerBackground() {
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int surface = page.color("surface", 0xFFFFFCF3);
+        int border = page.color("borderColor", 0xFFDAD9CD);
+
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setColor(surface);
+        d.setCornerRadius(dp(OxChatSpec.COMPOSER_RADIUS));
+        d.setStroke(dp(1), border);
+        return d;
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+}

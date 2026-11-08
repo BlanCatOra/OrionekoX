@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 脱敏检查
+        run: python3 tools/sanitize_scan.py --all
+
+      - name: 对比度检查
+        run: |
+          python3 tools/contrast-check.py \
+            --assets TMessagesProj/src/main/assets/oxskin/all-skins.json
+
+      - name: 单元测试
+        run: |
+          ./gradlew :TMessagesProj:testDebugUnitTest \
+            --tests "org.telegram.ox.*" \
+            --no-daemon
+
+      - name: 编译 debug
+        run: |
+          ./gradlew :TMessagesProj_AppStandalone:assembleAfatDebug \
+            --no-daemon
+
+      - name: 上传测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: TMessagesProj/build/reports/tests/
+          retention-days: 7

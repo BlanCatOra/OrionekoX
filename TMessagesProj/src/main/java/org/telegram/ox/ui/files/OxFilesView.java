@@ -1,0 +1,558 @@
+package org.telegram.ox.ui.files;
+
+import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.ui.skin.ResolvedStyle;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+/**
+ * 设定文件页。按设计稿 D1 定稿 7-3。
+ *
+ * <p>四个分组：人设与指令 / 记忆 / 系统 / 私密。
+ * 文件名全大写，右侧只显示大小，不显示类型徽章。
+ * 「记忆」组标题右边有一个齿轮，快捷跳到记忆设置。
+ */
+public class OxFilesView extends FrameLayout {
+
+    // ---------- 规格（dp / sp）----------
+
+    /** 状态栏高度。系统绘制。 */
+    private static final float STATUS_BAR_H = 48f;
+    /** 手势条高度。 */
+    private static final float GESTURE_BAR_H = 24f;
+
+    /** 顶栏高度。 */
+    private static final float HEADER_H = 52f;
+    /** 顶栏图标按钮尺寸。 */
+    private static final float HEADER_BTN = 44f;
+    /** 顶栏左右内边距。 */
+    private static final float HEADER_PAD_H = 8f;
+    /** 顶栏标题字号。 */
+    private static final float HEADER_SP = 16f;
+
+    /** 内容区左右内边距。 */
+    private static final float PAD_H = 16f;
+    /** 内容区顶部内边距。 */
+    private static final float PAD_TOP = 16f;
+
+    /** 分组标题字号。 */
+    private static final float GROUP_SP = 12f;
+    /** 分组标题行高。 */
+    private static final float GROUP_H = 26f;
+    /** 分组标题左边距。 */
+    private static final float GROUP_PAD_L = 4f;
+    /** 分组标题到卡片的间距。 */
+    private static final float GROUP_GAP = 0f;
+    /** 分组之间的间距。 */
+    private static final float GROUP_BLOCK_GAP = 16f;
+
+    /** 卡片圆角。 */
+    private static final float CARD_RADIUS = 16f;
+    /** 行高。 */
+    private static final float ROW_H = 45.5f;
+    /** 行左右内边距。 */
+    private static final float ROW_PAD_H = 16f;
+    /** 文件名字号。 */
+    private static final float NAME_SP = 16f;
+    /** 文件名字距。 */
+    private static final float NAME_LETTER_SPACING = 0.3f;
+    /** 大小字号。 */
+    private static final float SIZE_SP = 12f;
+
+    /** 齿轮按钮尺寸。 */
+    private static final float GEAR_SIZE = 26f;
+    /** 齿轮按钮圆角。 */
+    private static final float GEAR_RADIUS = 13f;
+    /** 齿轮图标尺寸。 */
+    private static final float GEAR_ICON = 14f;
+
+    /** 新建文件按钮高度。 */
+    private static final float NEW_H = 48f;
+    /** 新建文件按钮圆角。 */
+    private static final float NEW_RADIUS = 16f;
+    /** 新建文件按钮字号。 */
+    private static final float NEW_SP = 15f;
+    /** 新建按钮顶部间距。 */
+    private static final float NEW_GAP = 16f;
+    /** 加号图标尺寸。 */
+    private static final float NEW_ICON = 16f;
+    /** 加号到文字的间距。 */
+    private static final float NEW_ICON_GAP = 8f;
+
+    /**
+     * 四个分组。每组是「标题 + 若干文件」。
+     *
+     * <p>第一组三个文件，第二组一个，第三组两个，第四组两个。
+     */
+    @NonNull
+    private static final String[][] GROUPS = {
+            {"\u4eba\u8bbe\u4e0e\u6307\u4ee4", "PERSONA.MD", "4.2 KB",
+                    "AGENTS.MD", "2.8 KB", "CLAUDE.MD", "1.1 KB"},
+            {"\u8bb0\u5fc6", "MEMORY.MD", "18.6 KB"},
+            {"\u7cfb\u7edf", "WAIFU.MD", "0.9 KB", "OX.MD", "6.4 KB"},
+            {"\u79c1\u5bc6", "SECRET.MD", "1.4 KB", "NSFW.MD", "0.6 KB"},
+    };
+
+    /**
+     * 用真实文件列表刷新界面。
+     *
+     * <p>原来 GROUPS 是写死的假数据，文件根本不存在。
+     * 这个方法把真实文件名和大小填进去。
+     *
+     * @param names 文件名（含扩展名）
+     * @param sizes 对应的大小文字，如 "2.8 KB"
+     */
+    public void setFiles(@NonNull java.util.List<String> names,
+                         @NonNull java.util.List<String> sizes) {
+        // 空列表：给明确空状态，不要渲染一个只有标题的空组
+        if (names.isEmpty()) {
+            renderEmpty("\u8fd8\u6ca1\u6709\u6587\u4ef6",
+                    "\u70b9\u53f3\u4e0b\u89d2 + \u65b0\u5efa\uff0c"
+                            + "\u6216\u4ece Agent \u8d44\u6599\u9875\u5bfc\u5165\u3002");
+            return;
+        }
+        // 全部归到一个「工作区文件」分组里，按名字排序
+        int n = names.size();
+        String[] data = new String[1 + n * 2];
+        data[0] = "\u5de5\u4f5c\u533a\u6587\u4ef6";
+        for (int i = 0; i < n; i++) {
+            data[1 + i * 2] = names.get(i);
+            data[2 + i * 2] = sizes.get(i);
+        }
+        renderGroups(new String[][]{data});
+    }
+
+    /**
+     * 渲染空状态。
+     *
+     * <p>说清「为什么空」+「怎么让它不空」，不要只写「暂无数据」。
+     */
+    private void renderEmpty(@NonNull String title, @NonNull String hint) {
+        content.removeAllViews();
+
+        LinearLayout col = new LinearLayout(getContext());
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(android.view.Gravity.CENTER);
+        col.setPadding(dp(32), dp(80), dp(32), dp(80));
+
+        TextView t = new TextView(getContext());
+        t.setText(title);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+        t.setTypeface(OxFonts.medium(getContext()));
+        t.setIncludeFontPadding(false);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setTag("emptyTitle");
+        col.addView(t, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView h = new TextView(getContext());
+        h.setText(hint);
+        h.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+        h.setTypeface(OxFonts.regular(getContext()));
+        h.setIncludeFontPadding(false);
+        h.setGravity(android.view.Gravity.CENTER);
+        h.setTag("emptyHint");
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = dp(10);
+        col.addView(h, hlp);
+
+        content.addView(col, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        applyStyle();
+    }
+
+    /** 用给定分组重建内容区。 */
+    private void renderGroups(@NonNull String[][] groups) {
+        content.removeAllViews();
+        for (int i = 0; i < groups.length; i++) {
+            content.addView(buildGroup(i, groups[i]));
+            if (i < groups.length - 1) {
+                View gap = new View(getContext());
+                content.addView(gap, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(GROUP_BLOCK_GAP)));
+            }
+        }
+        applyStyle();
+    }
+
+    /** 返回回调。 */
+    public interface OnBack {
+        void onBack();
+    }
+
+    /** 文件点击回调。 */
+    public interface OnFile {
+        void onFile(@NonNull String name);
+    }
+
+    /** 齿轮回调。 */
+    public interface OnMemorySettings {
+        void onMemorySettings();
+    }
+
+    /** 新建文件回调。 */
+    public interface OnNewFile {
+        void onNewFile();
+    }
+
+    @Nullable private OnBack onBack;
+    @Nullable private OnFile onFile;
+    @Nullable private OnMemorySettings onMemorySettings;
+    @Nullable private OnNewFile onNewFile;
+    @Nullable private Runnable onChooseAgent;
+    public void setOnChooseAgent(Runnable action){onChooseAgent=action;}
+    public void setAgentTitle(String name){titleView.setText("设定文件 · "+name);}
+    public void setNoAgent(){newRow.setEnabled(false);renderEmpty("先选择一个Agent","点右上角选择需要管理设定文件的Agent。");}
+    public void setAgentFiles(java.util.List<String> names,java.util.List<String> sizes,String waifuStatus){
+        newRow.setEnabled(true);java.util.List<String> data=new java.util.ArrayList<>();data.add("工作区文件");
+        for(int i=0;i<names.size();i++)if(!org.telegram.ox.OxWaifuStore.NAME.equals(names.get(i))){data.add(names.get(i));data.add(sizes.get(i));}
+        String[] rules={"回复与切句","waifu.md",waifuStatus};
+        renderGroups(data.size()==1?new String[][]{rules}:new String[][]{rules,data.toArray(new String[0])});
+    }
+
+    @NonNull private final LinearLayout root;
+    @NonNull private final LinearLayout content;
+    @NonNull private final TextView titleView;
+    @NonNull private final TextView newButton;
+    @NonNull private final LinearLayout newRow;
+
+    public OxFilesView(@NonNull Context context) {
+        super(context);
+
+        root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        // 状态栏由 Activity 的 fitsSystemWindows 处理，View 里不再加 padding。
+
+        // ---------- 顶栏 ----------
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(HEADER_PAD_H), 0, dp(HEADER_PAD_H), 0);
+
+        ImageView back = new ImageView(context);
+        back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        back.setImageDrawable(new OxIconDrawable(OxIcons.get("back")));
+        back.setTag("back");
+        // 去掉系统给可点击 ImageView 的默认灰底
+        back.setBackground(null);
+        header.addView(back, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
+
+        titleView = new TextView(context);
+        titleView.setText("\u8bbe\u5b9a\u6587\u4ef6");
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, HEADER_SP);
+        titleView.setTypeface(OxFonts.medium(context));
+        titleView.setIncludeFontPadding(false);
+        titleView.setSingleLine(true);titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setGravity(Gravity.CENTER);
+        header.addView(titleView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView choose=org.telegram.ox.ui.shell.OxAction.icon(context,"more","选择Agent",org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        choose.setOnClickListener(v->{if(onChooseAgent!=null)onChooseAgent.run();});
+        header.addView(choose,new LinearLayout.LayoutParams(dp(HEADER_BTN),dp(HEADER_BTN)));
+
+        root.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(HEADER_H)));
+
+        // ---------- 滚动区 ----------
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        content = new LinearLayout(context);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(PAD_H), dp(PAD_TOP), dp(PAD_H), dp(96));
+
+
+        // 新建文件按钮：加号 + 文字，整体居中。
+        // 原来用 drawableLeft，加号贴在按钮最左边，跟文字离很远。
+        newRow = new LinearLayout(context);
+        newRow.setPadding(dp(18),dp(10),dp(18),dp(10));newRow.setMinimumHeight(dp(44));
+        newRow.setOrientation(LinearLayout.HORIZONTAL);
+        newRow.setGravity(Gravity.CENTER);
+        newRow.setClickable(true);
+        newRow.setContentDescription("新建文件");
+        newRow.setFocusable(true);
+        newRow.setTag("newFile");
+
+        ImageView plusIcon = new ImageView(context);
+        plusIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        plusIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("plus")));
+        plusIcon.setTag("newFileIcon");
+        LinearLayout.LayoutParams piLp = new LinearLayout.LayoutParams(
+                dp(NEW_ICON), dp(NEW_ICON));
+        piLp.rightMargin = dp(NEW_ICON_GAP);
+        newRow.addView(plusIcon, piLp);
+
+        newButton = new TextView(context);
+        newButton.setText("\u65b0\u5efa\u6587\u4ef6");
+        newButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, NEW_SP);
+        newButton.setTypeface(OxFonts.regular(context));
+        newButton.setIncludeFontPadding(false);
+        newButton.setGravity(Gravity.CENTER);
+        newButton.setTag("newFileLabel");
+        newRow.addView(newButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        scroll.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        addView(root,new LayoutParams(-1,-1));
+        FrameLayout.LayoutParams floating=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
+        floating.rightMargin=dp(16);floating.bottomMargin=dp(16);addView(newRow,floating);
+        org.telegram.ox.ui.shell.OxAction.apply(back,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+
+        back.setOnClickListener(v -> {
+            if (onBack != null) onBack.onBack();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(back);
+        newRow.setOnClickListener(v -> {
+            if (onNewFile != null) onNewFile.onNewFile();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(newButton);
+
+        applyStyle();
+    }
+
+    // ---------- 对外 ----------
+
+    public void setOnBack(@Nullable OnBack l) {
+        this.onBack = l;
+    }
+
+    public void setOnFile(@Nullable OnFile l) {
+        this.onFile = l;
+    }
+
+    public void setOnMemorySettings(@Nullable OnMemorySettings l) {
+        this.onMemorySettings = l;
+    }
+
+    public void setOnNewFile(@Nullable OnNewFile l) {
+        this.onNewFile = l;
+    }
+
+    public void onSkinChanged() {
+        applyStyle();
+    }
+
+    // ---------- 内部 ----------
+
+    /**
+     * 建一个分组。
+     *
+     * @param index 组序号，用来生成 tag
+     * @param data  第一个是组标题，后面是「文件名 / 大小」成对
+     */
+    @NonNull
+    private View buildGroup(int index, @NonNull String[] data) {
+        LinearLayout block = new LinearLayout(getContext());
+        block.setOrientation(LinearLayout.VERTICAL);
+        // 打 tag：applyStyle 靠它数实际有几组
+        block.setTag("groupWrap:" + index);
+        LinearLayout.LayoutParams blockLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (index > 0) blockLp.topMargin = dp(GROUP_BLOCK_GAP);
+        block.setLayoutParams(blockLp);
+
+        // 组标题行
+        LinearLayout headRow = new LinearLayout(getContext());
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        headRow.setPadding(dp(GROUP_PAD_L), 0, 0, 0);
+
+        TextView head = new TextView(getContext());
+        head.setText(data[0]);
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, GROUP_SP);
+        head.setTypeface(OxFonts.medium(getContext()));
+        head.setIncludeFontPadding(false);
+        head.setTag("groupTitle:" + index);
+        headRow.addView(head, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 「记忆」组右边加齿轮
+        if (index == 1) {
+            FrameLayout gear = new FrameLayout(getContext());
+            gear.setTag("gear");
+            gear.setClickable(true);
+            gear.setContentDescription("设置");
+            gear.setFocusable(true);
+            ImageView gearIcon = new ImageView(getContext());
+            gearIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            gearIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("settings")));
+            gearIcon.setTag("gearIcon");
+            gear.addView(gearIcon, new FrameLayout.LayoutParams(
+                    dp(GEAR_ICON), dp(GEAR_ICON), Gravity.CENTER));
+            gear.setOnClickListener(v -> {
+                if (onMemorySettings != null) onMemorySettings.onMemorySettings();
+            });
+            org.telegram.ox.ui.motion.OxMotion.press(gear);
+            headRow.addView(gear, new LinearLayout.LayoutParams(
+                    dp(GEAR_SIZE), dp(GEAR_SIZE)));
+        }
+
+        block.addView(headRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(GROUP_H)));
+
+        // 卡片
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setTag("groupCard:" + index);
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.topMargin = dp(GROUP_GAP);
+
+        for (int i = 1; i + 1 < data.length; i += 2) {
+            card.addView(buildRow(data[i], data[i + 1]));
+        }
+
+        block.addView(card, cardLp);
+        return block;
+    }
+
+    @NonNull
+    private View buildRow(@NonNull String name, @NonNull String size) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(ROW_PAD_H), 0, dp(ROW_PAD_H), 0);
+        row.setClickable(true);
+        row.setContentDescription("列表项");
+        row.setFocusable(true);
+        row.setTag("file:" + name);
+        row.setOnClickListener(v -> {
+            if (onFile != null) onFile.onFile(name);
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(row);
+
+        TextView nameView = new TextView(getContext());
+        nameView.setText(name);
+        nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, NAME_SP);
+        nameView.setTypeface(OxFonts.regular(getContext()));
+        nameView.setIncludeFontPadding(false);
+        nameView.setSingleLine(true);
+        nameView.setLetterSpacing(NAME_LETTER_SPACING / NAME_SP);
+        nameView.setTag("fileName");
+        row.addView(nameView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView sizeView = new TextView(getContext());
+        sizeView.setText(size);
+        sizeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, SIZE_SP);
+        sizeView.setTypeface(OxFonts.regular(getContext()));
+        sizeView.setIncludeFontPadding(false);
+        sizeView.setSingleLine(true);
+        sizeView.setTag("fileSize");
+        row.addView(sizeView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        row.setMinimumHeight(dp(ROW_H));
+        return row;
+    }
+
+    private void applyStyle() {
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int bg = page.color("background", 0xFFF6F2E9);
+        int fg = page.color("foreground", 0xFF0A251F);
+        int muted = page.color("muted", 0xFF666D60);
+        int surface = page.color("surface", 0xFFFFFCF3);
+        int sunken = page.color("surfaceSunken", 0xFFF1EEE5);
+        int border = page.color("borderColor", 0xFFDAD9CD);
+        int accentText = page.color("accentText", 0xFF567500);
+
+        root.setBackgroundColor(bg);
+        titleView.setTextColor(fg);
+
+        View back = root.findViewWithTag("back");
+        if (back != null) ((ImageView) back).setColorFilter(fg);
+
+        // 分组标题
+        //
+        // 不能用 GROUPS.length：setFiles 传的是动态数据，
+        // 组数是运行时决定的，跟静态 GROUPS 对不上。
+        // 按 content 的实际子 View 数量遍历（每组一个卡片 + 可能的间距）。
+        int groupCount = 0;
+        for (int i = 0; i < content.getChildCount(); i++) {
+            if (content.getChildAt(i).getTag() != null
+                    && content.getChildAt(i).getTag().toString().startsWith("groupWrap:")) {
+                groupCount++;
+            }
+        }
+        for (int i = 0; i < groupCount; i++) {
+            View t = content.findViewWithTag("groupTitle:" + i);
+            if (t != null) ((TextView) t).setTextColor(accentText);
+
+            View card = content.findViewWithTag("groupCard:" + i);
+            if (card != null) {
+                GradientDrawable d = new GradientDrawable();
+                d.setShape(GradientDrawable.RECTANGLE);
+                d.setColor(surface);
+                d.setCornerRadius(dp(CARD_RADIUS));
+                card.setBackground(d);
+            }
+        }
+
+        // 齿轮
+        View gear = content.findViewWithTag("gear");
+        if (gear != null) {
+            // 齿轮按钮：surface 底 + border 描边。
+            // 只用 sunken 的话跟页面底几乎同色，看不出是个按钮。
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(surface);
+            // 边框用 muted，过 WCAG 非文本 3:1。border 只有 1.27:1。
+            d.setStroke(dp(1), muted);
+            gear.setBackground(d);
+            View icon = ((FrameLayout) gear).findViewWithTag("gearIcon");
+            if (icon != null) ((ImageView) icon).setColorFilter(muted);
+        }
+
+        // 文件名和大小
+        for (View v : findAll(content, "fileName")) ((TextView) v).setTextColor(fg);
+        for (View v : findAll(content, "fileSize")) ((TextView) v).setTextColor(muted);
+
+        newButton.setBackground(null);
+        org.telegram.ox.ui.shell.OxAction.apply(newRow,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+    }
+
+    /** 递归找所有带指定 tag 的 View。 */
+    @NonNull
+    private static java.util.List<View> findAll(@NonNull View rootView, @NonNull String tag) {
+        java.util.List<View> out = new java.util.ArrayList<>();
+        collect(rootView, tag, out);
+        return out;
+    }
+
+    private static void collect(@NonNull View v, @NonNull String tag,
+                                @NonNull java.util.List<View> out) {
+        if (tag.equals(v.getTag())) out.add(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collect(g.getChildAt(i), tag, out);
+            }
+        }
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+}

@@ -1,0 +1,7 @@
+Source: https://github.com/neovim/libvterm
+Commit: 934bc2fbf21800ac3458a499df8820ca5fb45fd3
+License: MIT; see LICENSE.
+Local patch: src/screen.c resize_buffer stops continuation scanning at visible
+row 0. A top row can continue a line already in scrollback; scanning to row -1
+caused an out-of-bounds read during IME/viewport resize. Covered by the native
+wrapped-line resize stress test with AddressSanitizer and UndefinedBehaviorSanitizer.

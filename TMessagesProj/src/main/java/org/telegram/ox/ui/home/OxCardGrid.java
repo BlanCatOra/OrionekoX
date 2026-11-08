@@ -1,0 +1,69 @@
+package org.telegram.ox.ui.home;
+
+import android.content.Context;
+import android.view.View;
+import android.view.ViewGroup;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Two-column card grid. Existing child views survive every drag layout update. */
+final class OxCardGrid extends ViewGroup implements org.telegram.ox.ui.shell.OxMaterialScene.BackdropPaint {
+    private List<OxCardData> order=new ArrayList<>();
+    private List<OxCardLayout.Cell> cells=new ArrayList<>();
+    private final int gap,unit;
+    private int columns=2;
+    private String dragged;
+    private final android.graphics.Paint placeholder=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    OxCardGrid(Context context){super(context);float d=getResources().getDisplayMetrics().density;
+        // Match the reference's intrinsic CSS geometry at the 411dp viewport.
+        // A scaled browser screenshot is not a dp measurement.
+        gap=Math.round(10*d);unit=Math.round(118*d*Math.max(1,getResources().getConfiguration().fontScale));
+        setClipChildren(false);setClipToPadding(false);setWillNotDraw(false);}
+    void setDragged(String id){dragged=id;invalidate();}
+    @Override protected void onDraw(android.graphics.Canvas canvas){
+        super.onDraw(canvas);drawBackdrop(canvas);
+    }
+    @Override public void drawBackdrop(android.graphics.Canvas canvas){
+        if(dragged==null)return;View slot=findViewWithTag("wrap:"+dragged);if(slot==null)return;
+        float d=getResources().getDisplayMetrics().density;
+        android.graphics.RectF rect=new android.graphics.RectF(slot.getLeft()+d,slot.getTop()+d,slot.getRight()-d,slot.getBottom()-d);
+        int ink=org.telegram.ox.ui.shell.OxAction.ink(org.telegram.ox.ui.shell.OxAction.Role.PRIMARY,org.telegram.ox.ui.skin.SkinEngine.isDark());
+        placeholder.setColor((ink&0xFFFFFF)|0x12000000);placeholder.setStyle(android.graphics.Paint.Style.FILL);canvas.drawRoundRect(rect,18*d,18*d,placeholder);
+        placeholder.setColor((ink&0xFFFFFF)|0x70000000);placeholder.setStyle(android.graphics.Paint.Style.STROKE);placeholder.setStrokeWidth(d);
+        canvas.drawRoundRect(rect,18*d,18*d,placeholder);
+    }
+    void setOrder(List<OxCardData> data){order=new ArrayList<>();for(OxCardData d:data)if(!d.hidden)order.add(d);requestLayout();}
+    @Override protected void onMeasure(int widthSpec,int heightSpec){
+        int width=MeasureSpec.getSize(widthSpec),available=width-getPaddingLeft()-getPaddingRight();
+        columns=getResources().getConfiguration().fontScale>=1.6f?1:2;
+        int half=columns==1?available:(available-gap)/2,maxRow=0;
+        List<OxCardSize> sizes=new ArrayList<>();for(OxCardData d:order)sizes.add(d.size);
+        cells=OxCardLayout.pack(sizes,columns);
+        for(int i=0;i<order.size();i++){
+            View child=findViewWithTag("wrap:"+order.get(i).id);if(child==null)continue;
+            OxCardLayout.Cell cell=cells.get(i);
+            child.measure(MeasureSpec.makeMeasureSpec(cell.columns==columns?available:half,MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(unit*cell.rows+gap*(cell.rows-1),MeasureSpec.EXACTLY));
+            maxRow=Math.max(maxRow,cell.row+cell.rows);
+        }
+        int height=getPaddingTop()+getPaddingBottom()+Math.max(0,maxRow*unit+(maxRow-1)*gap);
+        setMeasuredDimension(width,resolveSize(height,heightSpec));
+    }
+    @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+        int available=getWidth()-getPaddingLeft()-getPaddingRight();
+        int half=columns==1?available:(available-gap)/2;
+        for(int i=0;i<order.size()&&i<cells.size();i++){
+            View child=findViewWithTag("wrap:"+order.get(i).id);if(child==null)continue;
+            OxCardLayout.Cell cell=cells.get(i);
+            int x=getPaddingLeft()+cell.column*(half+gap),y=getPaddingTop()+cell.row*(unit+gap);
+            child.layout(x,y,x+child.getMeasuredWidth(),y+child.getMeasuredHeight());
+        }
+        java.util.List<View> spatial=new java.util.ArrayList<>();
+        for(int i=0;i<getChildCount();i++)spatial.add(getChildAt(i));
+        spatial.sort((a,z)->a.getTop()==z.getTop()?Integer.compare(a.getLeft(),z.getLeft()):Integer.compare(a.getTop(),z.getTop()));
+        int previous=View.NO_ID;
+        for(View child:spatial){if(child instanceof ViewGroup&&((ViewGroup)child).getChildCount()>0){
+            View body=((ViewGroup)child).getChildAt(0);body.setAccessibilityTraversalAfter(previous);previous=body.getId();}}
+    }
+    @Override protected LayoutParams generateDefaultLayoutParams(){return new LayoutParams(-2,-2);}
+}

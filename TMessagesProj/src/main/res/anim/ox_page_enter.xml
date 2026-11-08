@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  页面进场：淡入 + 从右侧 24dp 滑入。
+
+  数值取自 M3 forward/backward 规范：
+  Android 用「淡入 + 短距滑动」，时长 400ms，曲线 emphasizedDecelerate
+  cubic-bezier(0.05, 0.7, 0.1, 1)。
+
+  不做整屏滑动：M3 明确说整屏滑运动量太大，
+  淡入配短距滑动既表达了方向，又不晃眼。
+-->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/decelerate_cubic">
+    <alpha
+        android:fromAlpha="0.0"
+        android:toAlpha="1.0"
+        android:duration="400" />
+    <translate
+        android:fromXDelta="24dp"
+        android:toXDelta="0"
+        android:duration="400" />
+</set>

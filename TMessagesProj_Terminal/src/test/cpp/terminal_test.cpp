@@ -1,0 +1,59 @@
+#include "../../main/cpp/oxterminal.cpp"
+#include <cassert>
+#include <iostream>
+#include <sys/prctl.h>
+static void feed(Terminal& t,const std::string& text){vterm_input_write(t.vt,text.data(),text.size());vterm_screen_flush_damage(t.screen);}
+static std::string text(Terminal& t){return t.transcript();}
+int main(){
+    {Terminal t(6,20,20);std::string bytes="中文🐈";feed(t,bytes.substr(0,2));feed(t,bytes.substr(2));assert(t.cell(0,0).chars[0]==0x4e2d);assert(t.cell(0,2).chars[0]==0x6587);assert(t.cell(0,4).chars[0]==0x1f408);}std::cout<<"PASS split UTF-8 and wide glyphs\n";
+    {Terminal t(6,20,20);feed(t,"hello\rbye\033[K");assert(t.cell(0,0).chars[0]=='b');assert(t.cell(0,3).chars[0]==0);}std::cout<<"PASS carriage return and erase\n";
+    {Terminal t(6,20,20);feed(t,"\033[1;38;2;32;64;128mX");auto cell=t.cell(0,0);vterm_screen_convert_color_to_rgb(t.screen,&cell.fg);assert(cell.attrs.bold&&cell.fg.rgb.red==32&&cell.fg.rgb.green==64&&cell.fg.rgb.blue==128);}std::cout<<"PASS true color and bold\n";
+    {Terminal t(6,20,20);feed(t,"\033[2;4HX");assert(t.cell(1,3).chars[0]=='X');assert(t.cursor.row==1&&t.cursor.col==4);}std::cout<<"PASS cursor addressing\n";
+    {Terminal t(6,20,20);feed(t,"PRIMARY\033[?1049hALTERNATE");assert(t.alternate);feed(t,"\033[?1049l");assert(!t.alternate&&text(t).find("PRIMARY")!=std::string::npos&&text(t).find("ALTERNATE")==std::string::npos);}std::cout<<"PASS alternate screen restore\n";
+    {Terminal t(6,20,20);vterm_keyboard_key(t.vt,VTERM_KEY_UP,VTERM_MOD_NONE);assert(t.output=="\033[A");t.output.clear();feed(t,"\033[?1h");vterm_keyboard_key(t.vt,VTERM_KEY_UP,VTERM_MOD_NONE);assert(t.output=="\033OA");}std::cout<<"PASS application cursor key mode\n";
+    {Terminal t(6,20,20);feed(t,"\033[?2004h");vterm_keyboard_start_paste(t.vt);t.output+="a\rb";vterm_keyboard_end_paste(t.vt);assert(t.output=="\033[200~a\rb\033[201~");}std::cout<<"PASS bracketed paste\n";
+    {Terminal t(4,20,10);for(int i=0;i<40;i++)feed(t,"line "+std::to_string(i)+"\r\n");assert(t.history.size()==10&&t.scrollTotal>10);assert(text(t).find("line 39")!=std::string::npos);}std::cout<<"PASS bounded scrollback\n";
+    {Terminal t(6,20,20);feed(t,"\033[?25l");assert(!t.visible);feed(t,"\033[?25h");assert(t.visible);}std::cout<<"PASS cursor visibility\n";
+    {Terminal t(6,20,20);vterm_keyboard_unichar(t.vt,'c',VTERM_MOD_CTRL);assert(t.output==std::string(1,3));}std::cout<<"PASS Ctrl+C is SIGINT control byte\n";
+    {Terminal t(4,20,200);for(int i=0;i<10;i++)feed(t,"abcdefghijklmnopqrst\r\n");std::string before=text(t);before.erase(std::remove(before.begin(),before.end(),'\n'),before.end());t.resize(4,8);std::string after=text(t);after.erase(std::remove(after.begin(),after.end(),'\n'),after.end());assert(before==after);}std::cout<<"PASS resize preserves older scrollback characters\n";
+    {Terminal t(12,48,1000);for(int j=0;j<100;j++){
+        for(int i=0;i<7;i++)feed(t,"line abcdefghijklmnopqrstuvwxyz "+std::to_string(i)+"\r\n");
+        t.resize(6+(j%4)*7,48+(j%3)*5);
+        int r,c;vterm_get_size(t.vt,&r,&c);
+        for(int y=0;y<(int)t.history.size()+r;y++)for(int x=0;x<c;x++){
+            auto value=t.cell(y,x);
+            for(auto cp:value.chars){if(!cp||cp==0xffffffff)break;assert(cp<=0x10ffff);}
+        }
+    }}std::cout<<"PASS repeated resize and scrollback produce valid Unicode cells\n";
+    {Terminal t(12,48,1000);feed(t,std::string("\xfd\x82\x80\x80\x80\x80",6));assert(t.cell(0,0).chars[0]==0xfffd);assert(text(t).find("\xef\xbf\xbd")!=std::string::npos);}std::cout<<"PASS legacy six-byte UTF-8 is mapped to a Unicode replacement scalar\n";
+    {Terminal t(12,48,1000);for(int j=0;j<120;j++){
+        feed(t,"$ abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\r\n");
+        feed(t,"\033[1A\r\033[K$ modified line\r\n");
+        t.resize(j%2?27:7,j%3?48:34);
+        int r,c;vterm_get_size(t.vt,&r,&c);
+        for(int y=0;y<(int)t.history.size()+r;y++)for(int x=0;x<c;x++){
+            auto value=t.cell(y,x);for(auto cp:value.chars){if(!cp||cp==0xffffffff)break;assert(cp<=0x10ffff);}
+        }
+    }}std::cout<<"PASS wrapped shell lines, cursor edits and keyboard resize stress\n";
+
+    { // The leader has exited; a background job in another process group remains.
+        assert(prctl(PR_SET_CHILD_SUBREAPER,1)==0);
+        int report[2],ready[2];assert(pipe(report)==0&&pipe(ready)==0);
+        int master=open("/dev/ptmx",O_RDWR|O_NOCTTY|O_CLOEXEC);assert(master>=0&&grantpt(master)==0&&unlockpt(master)==0);
+        char name[128];assert(ptsname_r(master,name,sizeof(name))==0);
+        int slave=open(name,O_RDWR|O_NOCTTY|O_CLOEXEC);assert(slave>=0);
+        pid_t leader=fork();assert(leader>=0);
+        if(leader==0){
+            close(report[0]);close(ready[1]);assert(setsid()>0&&ioctl(slave,TIOCSCTTY,0)==0);
+            int ack[2];assert(pipe(ack)==0);pid_t job=fork();assert(job>=0);
+            if(job==0){close(ack[0]);assert(setpgid(0,0)==0);pid_t self=getpid();assert(write(report[1],&self,sizeof(self))==sizeof(self));char value=1;assert(write(ack[1],&value,1)==1);for(;;)pause();}
+            close(ack[1]);char value;assert(read(ack[0],&value,1)==1);_exit(0);
+        }
+        close(report[1]);close(slave);close(ready[0]);close(ready[1]);pid_t job=0;assert(read(report[0],&job,sizeof(job))==sizeof(job));close(report[0]);int status;assert(waitpid(leader,&status,0)==leader&&WIFEXITED(status));assert(kill(job,0)==0);
+        assert(Java_org_telegram_ox_ui_terminal_TerminalPty_stopNative(nullptr,nullptr,master,leader));
+        assert(waitpid(job,&status,0)==job&&WIFSIGNALED(status)&&WTERMSIG(status)==SIGKILL);close(master);
+        assert(prctl(PR_SET_CHILD_SUBREAPER,0)==0);
+    }std::cout<<"PASS stop reparented background jobs in the owned PTY session\n";
+
+}
+

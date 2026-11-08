@@ -1,0 +1,1903 @@
+package org.telegram.ox.ui.home;
+
+import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.R;
+import org.telegram.ox.ui.motion.OxMotion;
+import org.telegram.ox.ui.skin.Contrast;
+import org.telegram.ox.ui.skin.ResolvedStyle;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 主页卡片瀑布流。按设计稿 D1 定稿 2-1。
+ *
+ * <p>顶栏 52dp（「家」+ 更多），下面是一列卡片：全宽大卡、两列小卡、全宽卡。
+ * 卡片统一 118dp 高、16dp 圆角，两列之间 10dp，行间 10dp。
+ * 右下角浮一个「编辑」胶囊，88×48，圆角 24。
+ */
+public class OxHomeView extends FrameLayout {
+
+    // ---------- 规格（dp / sp）----------
+
+    /** 状态栏高度。系统绘制。 */
+    private static final float STATUS_BAR_H = 48f;
+    /** 手势条高度。 */
+    private static final float GESTURE_BAR_H = 24f;
+
+    /** 顶栏高度。 */
+    private static final float HEADER_H = 52f;
+    /** 顶栏左右内边距。 */
+    private static final float HEADER_PAD_H = 16f;
+    /** 顶栏标题字号。 */
+    private static final float HEADER_SP = 25f;
+    /** 顶栏更多图标尺寸。 */
+    private static final float HEADER_MORE = 20f;
+    /** 顶栏更多的触摸区尺寸。图标 16dp，外面留够手指的位置。 */
+    private static final float HEADER_MORE_BTN = 44f;
+
+    /** 内容区左右内边距。 */
+    private static final float PAD_H = 16f;
+    /** 内容区顶部内边距。 */
+    private static final float PAD_TOP = 6f;
+
+    /** 卡片圆角。 */
+    private static final float CARD_RADIUS = 18f;
+    /** 卡片高度。 */
+    private static final float CARD_H = 118f;
+    /** 卡片内边距。 */
+    private static final float CARD_PAD = 15f;
+    /** 深色下卡片的描边宽度。内描边会吃掉内容区，内边距要减掉这个值。 */
+    private static final float CARD_STROKE = 1.5f;
+    /** 两列之间的间距。 */
+    private static final float COL_GAP = 10f;
+    /** 行之间的间距。 */
+    private static final float ROW_GAP = 10f;
+
+    /** 卡片标签字号。 */
+    private static final float LABEL_SP = 12f;
+    /** 卡片标签行高。 */
+    private static final float LABEL_H = 15f;
+    /** 卡片正文字号。 */
+    private static final float BODY_SP = 14f;
+    /** 卡片正文行高倍数。 */
+    private static final float BODY_LINE_MULT = 1.45f;
+    /** 卡片脚注字号。 */
+    private static final float FOOT_SP = 11f;
+    /** 卡片脚注行高。 */
+    /**
+     * 脚注行高。
+     *
+     * <p>原来是 15dp，但只有 foot 没有 big/body 时 foot 用 bodySp 字号
+     * （约 20sp），15dp 装不下会被裁掉，看起来像贴顶。
+     * 提到 22dp 装得下。
+     */
+    private static final float FOOT_H = 22f;
+
+    /** 大数字字号。 */
+    private static final float BIG_SP = 42f;
+    /** 大数字行高。留够 44sp 字体的位置，又不挤掉下面的副标题。 */
+    private static final float BIG_H = 46f;
+
+    /** 编辑按钮宽度。 */
+    private static final float EDIT_W = 84f;
+    /** 编辑按钮高度。 */
+    private static final float EDIT_H = 44f;
+    /** 编辑按钮圆角。 */
+    private static final float EDIT_RADIUS = 22f;
+    /** 编辑按钮字号。 */
+    private static final float EDIT_SP = 14f;
+    /** 编辑按钮图标尺寸。 */
+    private static final float EDIT_ICON = 17f;
+    /** 编辑按钮图标到文字的间距。 */
+    private static final float EDIT_ICON_GAP = 6f;
+    /** 编辑按钮距右边距。 */
+    private static final float EDIT_MARGIN_R = 16f;
+    /** 编辑按钮距底边距。 */
+    private static final float EDIT_MARGIN_B = 10f;
+
+    /** 返回回调。 */
+    public interface OnBack {
+        void onBack();
+    }
+
+    /** 卡片点击回调。 */
+    public interface OnCard {
+        void onCard(@NonNull String id);
+    }
+
+    /** 编辑回调。 */
+    public interface OnEdit {
+        void onEdit();
+    }
+
+    /** 右上角更多回调。 */
+    public interface OnMore {
+        void onMore();
+    }
+
+    @Nullable private OnBack onBack;
+    @Nullable private OnCard onCard;
+    @Nullable private OnEdit onEdit;
+    @Nullable private OnMore onMore;
+    /** 是否在编辑态。 */
+    private boolean editing = false;
+    /** 编辑态下每张卡片右上角的显隐开关。 */
+    @NonNull private final java.util.List<View> editToggles = new java.util.ArrayList<>();
+    /** 编辑态下每张卡片右下角的尺寸手柄。 */
+    @NonNull private final java.util.List<View> editHandles = new java.util.ArrayList<>();
+
+
+    /** 卡片数据。顺序就是显示顺序。 */
+    @NonNull private final List<OxCardData> cardData = new ArrayList<>();
+    /** 卡片 id → 卡片视图。拖动和改尺寸时用。 */
+    @NonNull private final java.util.Map<String, View> cardViews = new java.util.HashMap<>();
+    /** 卡片 id → 外层包装（含编辑角标）。 */
+    @NonNull private final java.util.Map<String, View> cardWraps = new java.util.HashMap<>();
+
+
+    @NonNull private final FrameLayout root;
+    @NonNull private final OxCardGrid cards;
+    private final ScrollView cardScroll;
+    private final TextView addButton;
+    private final LinearLayout editActions;
+    private List<OxCardStore.Entry> editBefore;
+    private List<OxCardStore.Entry> dragBefore;
+    @NonNull private final TextView titleView;
+    /** Floating controls; the gaps let the card stream show and receive touches. */
+    @NonNull private final FrameLayout headerBar;
+    @NonNull private final FrameLayout moreButton;
+    @NonNull private final ImageView moreIcon;
+    @NonNull private final TextView doneButton;
+    @NonNull private final LinearLayout editButton;
+
+    public OxHomeView(@NonNull Context context) {
+        super(context);
+
+        root = new FrameLayout(context);
+        // 状态栏由 Activity 的 window 处理，这里不再占位
+        root.setPadding(0, 0, 0, 0);
+
+        // ---------- 顶栏 ----------
+        FrameLayout header = new FrameLayout(context);
+        header.setTag("home-header");
+        header.setClipChildren(false);
+        header.setClipToPadding(false);
+        headerBar = header;
+
+        titleView = new TextView(context);
+        titleView.setText("\u5bb6");
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, HEADER_SP);
+        titleView.setTypeface(OxFonts.medium(context));
+        titleView.setIncludeFontPadding(false);
+        titleView.setTag("home-title");
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setMinHeight(dp(44));
+        titleView.setPadding(dp(12), dp(4), dp(12), dp(4));
+        header.addView(titleView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL));
+
+        // 右上角更多：做成真按钮，有触摸区域和点击反馈。
+        // 图标本身 16dp，外面包一层 40dp 的触摸区，手指好点。
+        moreButton = new FrameLayout(context);
+        moreButton.setClickable(true);
+        moreButton.setContentDescription("更多选项");
+        moreButton.setFocusable(true);
+        moreButton.setTag("more");
+        moreIcon = new ImageView(context);
+        moreIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        moreIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("more")));
+        moreIcon.setTag("moreIcon");
+        moreButton.addView(moreIcon, new FrameLayout.LayoutParams(
+                dp(HEADER_MORE), dp(HEADER_MORE), Gravity.CENTER));
+        header.addView(moreButton, new FrameLayout.LayoutParams(
+                dp(HEADER_MORE_BTN), dp(HEADER_MORE_BTN), Gravity.END | Gravity.CENTER_VERTICAL));
+
+        moreButton.setOnClickListener(v -> {
+            if (onMore != null) onMore.onMore();
+        });
+        // 40dp 的小按钮，0.97 看不出来，用 0.90
+        org.telegram.ox.ui.motion.OxMotion.press(moreButton,
+                org.telegram.ox.ui.motion.OxMotion.PRESS_SCALE_SMALL);
+
+        // 编辑态的「完成」：平时隐藏，进编辑态才出现，跟「更多」同一个位置。
+        editActions=new LinearLayout(context);editActions.setOrientation(LinearLayout.HORIZONTAL);
+        editActions.setGravity(Gravity.CENTER_VERTICAL);editActions.setPadding(dp(2),dp(2),dp(2),dp(2));
+        editActions.setVisibility(GONE);editActions.setTag("edit-actions");
+        addButton=new TextView(context);addButton.setText("+");addButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP,22);
+        addButton.setGravity(Gravity.CENTER);addButton.setTag("add-card");
+        addButton.setContentDescription("添加卡片");addButton.setVisibility(GONE);
+        LinearLayout.LayoutParams addLp=new LinearLayout.LayoutParams(dp(44),dp(44));addLp.rightMargin=dp(8);
+        editActions.addView(addButton,addLp);addButton.setOnClickListener(v->openCardLibrary());
+        doneButton = new TextView(context);
+        doneButton.setText("保存");
+        doneButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        doneButton.setTypeface(OxFonts.medium(context));
+        doneButton.setIncludeFontPadding(false);
+        doneButton.setGravity(Gravity.CENTER);
+        doneButton.setClickable(true);
+        doneButton.setContentDescription("保存卡片布局");
+        doneButton.setFocusable(true);
+        doneButton.setTag("done");
+        doneButton.setVisibility(GONE);
+        editActions.addView(doneButton,new LinearLayout.LayoutParams(-2,dp(HEADER_MORE_BTN)));
+        header.addView(editActions,new FrameLayout.LayoutParams(-2,-2,Gravity.END | Gravity.CENTER_VERTICAL));
+
+        doneButton.setOnClickListener(v -> saveEditing());
+
+        FrameLayout.LayoutParams headerLayout = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        header.setMinimumHeight(dp(HEADER_H));header.setPadding(dp(4),dp(4),dp(HEADER_PAD_H),dp(4));
+        headerLayout.topMargin = dp(4);
+
+        // ---------- 滚动区 ----------
+        ScrollView scroll = new ScrollView(context);
+        cardScroll=scroll;
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
+        cards = new OxCardGrid(context);
+        // 底部留白 = 编辑按钮高度 + 边距 + 手势条 + 呼吸。
+        //
+        // 手势条约 24dp，加上它之后最后一张卡才不会被裁
+        // （实测「现在」卡片被切掉一半）。
+        int bottomPad = dp(78);
+        cards.setPadding(dp(PAD_H), dp(4 + HEADER_H + 6 + PAD_TOP), dp(PAD_H), bottomPad);
+
+        buildCards();
+
+        scroll.addView(cards, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams scrollLayout = new FrameLayout.LayoutParams(-1, -1);
+        scrollLayout.bottomMargin = dp(GESTURE_BAR_H);
+        root.addView(scroll, scrollLayout);
+        // Only the initial resting position clears the controls. The viewport itself
+        // starts at the page top, so cards can keep moving underneath the lenses.
+        header.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            int top = b + dp(6 + PAD_TOP);
+            if (cards.getPaddingTop() != top) {
+                cards.setPadding(cards.getPaddingLeft(), top,
+                        cards.getPaddingRight(), cards.getPaddingBottom());
+            }
+        });
+
+        addView(root, new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        addView(header, headerLayout);
+
+        // 列表底部留出编辑按钮的空间，不然最后一排卡片被压住。
+        // 按钮高 EDIT_H + 底边距 EDIT_MARGIN_B + 12dp 呼吸。
+        if (scroll != null) {
+            scroll.setClipToPadding(false);
+            scroll.setPadding(
+                    scroll.getPaddingLeft(),
+                    scroll.getPaddingTop(),
+                    scroll.getPaddingRight(),
+                    0);
+        }
+
+        // ---------- 编辑按钮（浮在最上层）----------
+        editButton = new LinearLayout(context);
+        editButton.setOrientation(LinearLayout.HORIZONTAL);
+        editButton.setGravity(Gravity.CENTER);
+        editButton.setClickable(true);
+        editButton.setContentDescription("编辑");
+        editButton.setFocusable(true);
+        editButton.setTag("edit");
+        editButton.setMinimumWidth(dp(EDIT_W));
+        editButton.setMinimumHeight(dp(EDIT_H));
+        editButton.setPadding(dp(14), dp(8), dp(14), dp(8));
+
+        ImageView editIcon = new ImageView(context);
+        editIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        editIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("edit")));
+        editIcon.setTag("editIcon");
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                dp(EDIT_ICON), dp(EDIT_ICON));
+        iconLp.rightMargin = dp(EDIT_ICON_GAP);
+        editButton.addView(editIcon, iconLp);
+
+        TextView editLabel = new TextView(context);
+        editLabel.setText("\u7f16\u8f91");
+        editLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, EDIT_SP);
+        editLabel.setTypeface(OxFonts.medium(context));
+        editLabel.setIncludeFontPadding(false);
+        editLabel.setTag("editLabel");
+        editButton.addView(editLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 编辑按钮浮在右下角。
+        FrameLayout.LayoutParams editLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.BOTTOM);
+        editLp.rightMargin = dp(EDIT_MARGIN_R);
+        editLp.bottomMargin = dp(EDIT_MARGIN_B);
+        addView(editButton, editLp);
+
+        // 底部悬浮按钮要避开手势条，不然被压住。
+        org.telegram.ox.ui.shell.OxInsets.liftAboveGestureBar(
+                editButton, EDIT_MARGIN_B);
+
+        editButton.setOnClickListener(v -> {
+            if (onEdit != null) onEdit.onEdit();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(editButton);
+
+        // 拖动浮层：构造时建好，常驻 View 树，永远在最上层。
+        // 懒建的话第一次拖时还没 layout，实测 layerSize=0x0。
+        dragOverlay = new FrameLayout(context);
+        dragOverlay.setClipChildren(false);
+        dragOverlay.setClipToPadding(false);
+        dragOverlay.setVisibility(GONE);
+        dragOverlay.setClickable(false);
+        dragOverlay.setFocusable(false);
+
+        dragGhost = new FrameLayout(context);dragGhost.setTag("drag-card-lens");
+        dragGhost.setClickable(false);
+        dragOverlay.addView(dragGhost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        addView(dragOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        dragOverlay.bringToFront();
+        headerBar.bringToFront();
+
+        applyStyle();
+    }
+
+    // ---------- 对外 ----------
+
+    /**
+     * 把壁纸铺到外层容器。
+     *
+     * <p>为什么需要单独调：{@code applyStyle()} 在构造函数里跑，
+     * 那时这个 View 还没有 parent，壁纸只能设在自身。
+     * 而顶栏和底部有 inset padding，只有外层容器铺满才能盖住状态栏和手势条。
+     *
+     * <p>Activity 在 setContentView + applyTop 之后调这个方法。
+     */
+    public void applyWallpaperToOuter() {
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            setBackground(null);
+            root.setBackground(null);
+            org.telegram.ox.ui.shell.OxMaterialScene scene =
+                    org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+            if (scene != null) scene.invalidate();
+        }
+    }
+
+    public void setOnBack(@Nullable OnBack l) {
+        this.onBack = l;
+    }
+
+    public void setOnCard(@Nullable OnCard l) {
+        this.onCard = l;
+    }
+
+    public void setOnEdit(@Nullable OnEdit l) {
+        this.onEdit = l;
+    }
+
+    public void setOnMore(@Nullable OnMore l) {
+        this.onMore = l;
+    }
+
+    /**
+     * 进入或退出编辑态。
+     *
+     * <p>编辑态里每张卡片右上角出现显隐开关，右下角出现尺寸手柄，
+     * 顶栏右侧的「更多」换成「完成」。点完成保存并退出。
+     */
+    public void setEditing(boolean on) {
+        if(editing==on)return;
+        if(on)editBefore=snapshot();
+        editing=on;
+        if(!on){stopJiggle();cancelDrag(false);}
+        moreButton.setVisibility(on?GONE:VISIBLE);doneButton.setVisibility(on?VISIBLE:GONE);
+        addButton.setVisibility(on?VISIBLE:GONE);editActions.setVisibility(on?VISIBLE:GONE);editButton.setVisibility(on?GONE:VISIBLE);
+        rebuildCards();if(on)expandEditActions();
+    }
+    private android.animation.ValueAnimator editExpansion;
+    private void expandEditActions(){
+        if(editExpansion!=null)editExpansion.cancel();
+        if(OxMotion.reduced())return;
+        editActions.measure(MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+        int width=editActions.getMeasuredWidth();ViewGroup.LayoutParams lp=editActions.getLayoutParams();
+        addButton.setAlpha(0);doneButton.setAlpha(0);
+        editExpansion=android.animation.ValueAnimator.ofInt(dp(44),width);editExpansion.setDuration(OxMotion.duration("base"));
+        editExpansion.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        editExpansion.addUpdateListener(animation->{lp.width=(int)animation.getAnimatedValue();editActions.setLayoutParams(lp);
+            float progress=animation.getAnimatedFraction();addButton.setAlpha(Math.min(1,progress*1.5f));doneButton.setAlpha(Math.max(0,(progress-.25f)/.75f));});
+        editExpansion.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator animation){
+            lp.width=ViewGroup.LayoutParams.WRAP_CONTENT;editActions.setLayoutParams(lp);addButton.setAlpha(1);doneButton.setAlpha(1);}});
+        editExpansion.start();
+    }
+
+    private List<OxCardStore.Entry> snapshot(){
+        List<OxCardStore.Entry> result=new ArrayList<>();
+        for(OxCardData d:cardData)result.add(new OxCardStore.Entry(d.id,d.size,d.hidden));return result;
+    }
+    private void restoreSnapshot(List<OxCardStore.Entry> entries){
+        if(entries==null)return;
+        cardData.clear();cardData.addAll(OxCardStore.apply(defaultCards(),entries));
+    }
+    public boolean hasEditChanges(){
+        if(!editing||editBefore==null)return false;
+        List<OxCardStore.Entry> now=snapshot();if(now.size()!=editBefore.size())return true;
+        for(int i=0;i<now.size();i++){OxCardStore.Entry a=now.get(i),b=editBefore.get(i);
+            if(!a.id.equals(b.id)||a.size!=b.size||a.hidden!=b.hidden)return true;}return false;
+    }
+    private boolean savingLayout;
+    private static final java.util.concurrent.ExecutorService layoutWriter=java.util.concurrent.Executors.newSingleThreadExecutor();
+    public void saveEditing(){
+        if(!editing||savingLayout)return;cancelDrag(false);savingLayout=true;
+        doneButton.setEnabled(false);addButton.setEnabled(false);doneButton.setText("保存中");
+        List<OxCardStore.Entry> entries=snapshot();Context app=getContext().getApplicationContext();
+        layoutWriter.execute(()->{
+            boolean saved=OxCardStore.save(app,entries);
+            org.telegram.ox.OxRuntime.runOnUi(()->{savingLayout=false;doneButton.setEnabled(true);addButton.setEnabled(true);doneButton.setText("保存");
+                if(saved){editBefore=null;setEditing(false);}
+                android.app.Activity activity=activityOf();
+                if(isAttachedToWindow()&&activity!=null)org.telegram.ox.ui.component.OxDialog.toast(activity,
+                        saved?"布局已保存":"保存失败，改动仍保留在编辑中");
+            });
+        });
+    }
+    public void discardEditing(){cancelDrag(true);restoreSnapshot(editBefore);editBefore=null;setEditing(false);}
+    public void requestLeaveEditing(){
+        if(savingLayout)return;
+        if(!hasEditChanges()){discardEditing();return;}
+        android.app.Activity activity=activityOf();if(activity==null)return;
+        org.telegram.ox.ui.component.OxDialog.sheet(activity,"保存卡片布局？",
+                new org.telegram.ox.ui.component.OxDialog.Item[]{
+                    new org.telegram.ox.ui.component.OxDialog.Item("保存布局"),
+                    new org.telegram.ox.ui.component.OxDialog.Item("放弃改动",true,false),
+                    new org.telegram.ox.ui.component.OxDialog.Item("继续编辑")},
+                index->{if(index==0)saveEditing();else if(index==1)discardEditing();});
+    }
+    private void openCardLibrary(){
+        android.app.Activity activity=activityOf();if(activity==null)return;
+        OxCardLibrary.show(activity,addButton,defaultCards(),cardData,(template,size)->{
+            OxCardData added=template.copy(template.kind()+"@"+java.util.UUID.randomUUID().toString().substring(0,12));
+            added.size=size;added.hidden=false;cardData.add(added);rebuildCards();
+            cards.post(()->{View v=cardViews.get(added.id);if(v!=null)cardScroll.smoothScrollTo(0,v.getBottom());});
+        },id->{for(OxCardData d:cardData)if(d.id.equals(id))d.hidden=false;rebuildCards();});
+    }
+
+    public void saveEditState(android.os.Bundle state){
+        if(!editing)return;state.putBoolean("ox.cards.editing",true);
+        state.putStringArrayList("ox.cards.before",encodeEntries(editBefore));
+        state.putStringArrayList("ox.cards.draft",encodeEntries(snapshot()));
+    }
+    public void restoreEditState(android.os.Bundle state){
+        if(state==null||!state.getBoolean("ox.cards.editing"))return;
+        List<OxCardStore.Entry> draft=decodeEntries(state.getStringArrayList("ox.cards.draft"));
+        if(draft.isEmpty())return;setEditing(true);
+        editBefore=decodeEntries(state.getStringArrayList("ox.cards.before"));restoreSnapshot(draft);rebuildCards();
+    }
+    private static java.util.ArrayList<String> encodeEntries(List<OxCardStore.Entry> entries){
+        java.util.ArrayList<String> result=new java.util.ArrayList<>();
+        if(entries!=null)for(OxCardStore.Entry e:entries)result.add(e.id+"|"+e.size.key+"|"+e.hidden);return result;
+    }
+    private static List<OxCardStore.Entry> decodeEntries(java.util.ArrayList<String> entries){
+        List<OxCardStore.Entry> result=new ArrayList<>();if(entries==null)return result;
+        for(String raw:entries){String[] parts=raw.split("\\|");if(parts.length==3)
+            result.add(new OxCardStore.Entry(parts[0],OxCardSize.fromKey(parts[1]),Boolean.parseBoolean(parts[2])));}
+        return result;
+    }
+
+    public boolean isEditing() {
+        return editing;
+    }
+
+    /** 编辑态下关掉卡片点击。 */
+    private void setCardsClickable(boolean clickable) {
+        for (int i = 0; i < cards.getChildCount(); i++) {
+            setClickableDeep(cards.getChildAt(i), clickable);
+        }
+    }
+
+    private void setClickableDeep(@NonNull View v, boolean clickable) {
+        if (v.getTag() instanceof String && ((String) v.getTag()).startsWith("card:")) {
+            v.setClickable(clickable);
+            return;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                setClickableDeep(g.getChildAt(i), clickable);
+            }
+        }
+    }
+
+    public void onSkinChanged() {
+        applyStyle();
+    }
+
+    // ---------- 内部 ----------
+
+    /**
+     * 建卡片。
+     *
+     * <p>顺序按用途排：能用的排前面，没页面的排后面，工具类垫底。
+     * 消息排第一，因为聊天是这个软件的主要功能。
+     */
+    /**
+     * 建卡片。
+     *
+     * <p>先建默认数据，再把用户存的排布套上去，然后按顺序铺进网格。
+     * 网格是 2 列，每张卡按自己的尺寸占 1 或 2 列、1 或 2 行。
+     */
+    private void buildCards() {
+        editToggles.clear();
+        editHandles.clear();
+        cardViews.clear();
+        cardWraps.clear();
+
+        if(cardData.isEmpty())cardData.addAll(OxCardStore.apply(defaultCards(),OxCardStore.load(getContext())));
+        for(OxCardData d:cardData){
+            if(d.hidden)continue;
+            View wrap=withEditOverlay(buildCardFor(d),d);
+            cards.addView(wrap,new ViewGroup.LayoutParams(-2,-2));cardViews.put(d.id,wrap);
+        }
+        cards.setOrder(cardData);
+    }
+
+    /**
+     * 默认卡片数据。
+     *
+     * <p>顺序按用途排：能用的排前面，没页面的排后面，工具类垫底。
+     * 消息排第一，因为聊天是这个软件的主要功能。
+     */
+    @NonNull
+    private List<OxCardData> defaultCards() {
+        List<OxCardData> out = new ArrayList<>();
+        android.content.Context ctx = getContext();
+
+        // ── 消息 ──
+        int unread = OxHomeData.unreadCount(ctx);
+        String lastAgent = OxHomeData.lastChatAgent(ctx);
+        String msgFoot = unread > 0
+                ? unread + " \u672a\u8bfb"
+                : (lastAgent.isEmpty() ? "\u8fd8\u6ca1\u6709\u5bf9\u8bdd"
+                : "\u6700\u8fd1\u4e0e " + lastAgent);
+        out.add(new OxCardData("messages", "\u6d88\u606f", null,
+                unread > 0 ? String.valueOf(unread) : null,
+                msgFoot, "cardAccent", false, OxCardSize.S2x1));
+
+        // ── 记忆 ──
+        int memCount = OxHomeData.memoryCount(ctx);
+        String memLatest = OxHomeData.latestMemory(ctx);
+        out.add(new OxCardData("memory", "\u8bb0\u5fc6",
+                memLatest.isEmpty() ? "\u8fd8\u6ca1\u6709\u8bb0\u5fc6" : memLatest,
+                null,
+                memCount + " \u6761", "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 设定文件 ──
+        int fileCount = OxHomeData.fileCount(ctx);
+        String fileNames = OxHomeData.fileNames(ctx);
+        out.add(new OxCardData("files", "\u8bbe\u5b9a\u6587\u4ef6",
+                fileNames.isEmpty() ? "\u8fd8\u6ca1\u6709\u6587\u4ef6" : fileNames,
+                null, fileCount + " \u4e2a",
+                "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 终端 ──
+        out.add(new OxCardData("terminal", "\u7ec8\u7aef",
+                "\u547d\u4ee4\u884c", null, "\u5c31\u7eea",
+                "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 待办 ──
+        int todoCount = OxHomeData.listCount(ctx, "todo");
+        String todoTitles = OxHomeData.listTitles(ctx, "todo");
+        out.add(new OxCardData("todo", "\u5f85\u529e",
+                todoTitles.isEmpty() ? "\u8fd8\u6ca1\u6709\u5f85\u529e" : todoTitles,
+                null, todoCount + " \u9879",
+                "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 便签 ──
+        int noteCount = OxHomeData.listCount(ctx, "notes");
+        String noteTitles = OxHomeData.listTitles(ctx, "notes");
+        out.add(new OxCardData("notes", "\u4fbf\u7b7e",
+                noteTitles.isEmpty() ? "\u8fd8\u6ca1\u6709\u4fbf\u7b7e" : noteTitles,
+                null, noteCount + " \u9879",
+                "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 日记 ──
+        int diaryCount = OxHomeData.listCount(ctx, "diary");
+        String diaryBody = OxHomeData.listFirstBody(ctx, "diary");
+        out.add(new OxCardData("diary", "\u65e5\u8bb0",
+                diaryBody.isEmpty() ? "\u8fd8\u6ca1\u6709\u65e5\u8bb0" : diaryBody,
+                null, diaryCount + " \u7bc7",
+                "cardWarm", true, OxCardSize.S1x1));
+
+        // ── 在一起 ──
+        int togetherDays = OxHomeData.togetherDays(ctx);
+        String togetherStart = OxHomeData.togetherStart(ctx);
+        String togetherFoot = togetherStart.isEmpty()
+                ? "\u70b9\u4e00\u4e0b\u8bbe\u8d77\u59cb\u65e5"
+                : "\u5929 \u00b7 \u4ece " + togetherStart + " \u8d77";
+        out.add(new OxCardData("together", "\u5728\u4e00\u8d77", null,
+                togetherStart.isEmpty() ? null : String.valueOf(togetherDays),
+                togetherFoot, "cardAccent", false, OxCardSize.S2x1));
+
+        // ── 现在 ──
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        String hhmm = String.format(java.util.Locale.US, "%02d:%02d",
+                cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE));
+        out.add(new OxCardData("now", "\u73b0\u5728", null, hhmm, null,
+                "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 天气 ──
+        boolean weatherOk = OxHomeData.weatherConfigured(ctx);
+        out.add(new OxCardData("weather", "\u5929\u6c14", null,
+                weatherOk ? null : null,
+                weatherOk ? "\u5df2\u914d\u7f6e" : "\u672a\u914d\u7f6e",
+                "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 最近在听 ──
+        out.add(new OxCardData("music", "\u6700\u8fd1\u5728\u542c",
+                "\u9700\u8981\u901a\u77e5\u4f7f\u7528\u6743", null,
+                "\u70b9\u4e00\u4e0b\u53bb\u6388\u6743", "cardSurface", false,
+                OxCardSize.S2x1));
+
+        // ── 拍立得 ──
+        int photoCount = OxHomeData.photoCount(ctx);
+        out.add(new OxCardData("photo", "\u62cd\u7acb\u5f97", null, null,
+                photoCount > 0 ? photoCount + " \u5f20" : "\u8fd8\u6ca1\u6709\u7167\u7247",
+                "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 信件 ──
+        int letterCount = OxHomeData.listCount(ctx, "letter");
+        String letterTitles = OxHomeData.listTitles(ctx, "letter");
+        out.add(new OxCardData("letter", "\u4fe1\u4ef6",
+                letterTitles.isEmpty() ? "\u8fd8\u6ca1\u6709\u4fe1" : letterTitles,
+                null, letterCount + " \u5c01",
+                "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 这周 ──
+        int weekCount = OxHomeData.listCount(ctx, "week");
+        out.add(new OxCardData("week", "\u8fd9\u5468",
+                weekCount > 0 ? weekCount + " \u4ef6\u4e8b" : "\u8fd8\u6ca1\u6709\u5b89\u6392",
+                null, null, "cardSurface", false, OxCardSize.S1x1));
+
+        // ── 记录 ──
+        int annCount = OxHomeData.listCount(ctx, "anniversary");
+        out.add(new OxCardData("anniversary", "\u7eaa\u5f55",
+                annCount > 0 ? annCount + " \u6761" : "\u8fd8\u6ca1\u6709\u8bb0\u5f55",
+                null, null, "cardWarm", true, OxCardSize.S1x1));
+
+        return out;
+    }
+
+    /**
+     * 按数据建一张卡片。
+     *
+     * <p>四种尺寸的排布不同：
+     * 1×1 竖排标签+正文+脚注；2×1 横向；1×2 竖长多几行；2×2 放大。
+     */
+    @NonNull
+    private View buildCardFor(@NonNull OxCardData d) {
+        LinearLayout card = cardBase(d.id, d.style);
+        card.setContentDescription(d.label+(d.body==null?"":"，"+d.body)+(d.big==null?"":"，"+d.big)+(d.foot==null?"":"，"+d.foot));
+        if(android.os.Build.VERSION.SDK_INT>=28)card.setScreenReaderFocusable(true);
+        card.setId(View.generateViewId());
+        // 深色下卡片有 1.5dp 内描边，描边吃掉内容区。
+        // 内边距减掉描边宽度，内容起点跟浅色一致。
+        // 不减的话内容整体往内缩 1.5dp，视觉上就是「边距变小」。
+        boolean dark = org.telegram.ox.ui.skin.SkinEngine.isDark();
+        float pad = dark ? CARD_PAD - CARD_STROKE : CARD_PAD;
+        card.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
+
+        if (d.isHorizontal()) {
+            buildHorizontal(card, d);
+        } else {
+            buildVertical(card, d);
+        }
+        return card;
+    }
+
+    /** 竖排：标签在上，正文/数字在下，脚注垫底。1×1 / 1×2 / 2×2 都用这个。 */
+    private void buildVertical(@NonNull LinearLayout card, @NonNull OxCardData d) {
+        TextView l = label(d.label, d.accentLabel ? "cardLabelAccent" : "cardLabel");
+        l.setTextSize(TypedValue.COMPLEX_UNIT_SP, d.labelSp());
+        l.setMinHeight(dp(LABEL_H));
+        card.addView(l, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 标签贴顶，内容垂直居中。
+        //
+        // 原来是「标签贴顶 + 一个 weight=1 的空白 + 内容贴底」，
+        // 卡片高 118dp 时中间会空出 40% 的高度，看起来像没填满。
+        // 改成上下各一个半权重空白，内容落在垂直中线偏下，
+        // 视觉上跟标签的距离更自然。
+        // 上方空白。
+        //
+        // 三种情况：
+        //   有 big/body + 有 foot → 0.6f（内容偏上，脚注贴底）
+        //   有 big/body + 无 foot → 0.5f（真居中）
+        //   只有 foot           → 0.5f（foot 就是唯一内容，也要居中）
+        boolean hasFoot = d.foot != null;
+        boolean hasMain = d.big != null || d.body != null;
+        if (hasMain) {
+            card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, hasFoot ? 0.6f : 0.5f));
+        } else if (hasFoot) {
+            // 只有 foot：上方补 0.5f，让 foot 落在垂直中线
+            card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.5f));
+        }
+
+        if (d.big != null) {
+            TextView b = new TextView(getContext());
+            b.setText(d.big);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, d.bigSp());
+            b.setTypeface(OxFonts.medium(getContext()));
+            b.setIncludeFontPadding(false);
+            b.setTag("cardBig");
+            card.addView(b, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else if (d.body != null) {
+            TextView b = new TextView(getContext());
+            b.setText(d.body);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, d.bodySp());
+            b.setTypeface(OxFonts.regular(getContext()));
+            b.setIncludeFontPadding(false);
+            b.setLineSpacing(0, BODY_LINE_MULT);
+            b.setMaxLines(d.bodyLines());
+            b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            b.setTag("cardBody");
+            card.addView(b, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        if (d.foot != null) {
+            // 脚注前补空白，让脚注贴底。
+            //
+            // 但只有 big/body 存在时才补 —— 否则空白会全落在
+            // 标签和脚注之间，中间就是一大片空（消息卡片、在一起卡片
+            // 都是只有 foot 没有 big/body，实测中间空 40%）。
+            if (d.big != null || d.body != null) {
+                card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.4f));
+            }
+            TextView f = new TextView(getContext());
+            f.setText(d.foot);
+            f.setTextSize(TypedValue.COMPLEX_UNIT_SP, d.footSp());
+            f.setTypeface(OxFonts.regular(getContext()));
+            f.setIncludeFontPadding(false);
+            f.setTag("cardFoot");
+            f.setMinHeight(dp(FOOT_H));f.setMaxLines(2);f.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            card.addView(f, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else if (hasMain) {
+            // 没有脚注时补下方空白，让内容真正垂直居中
+            card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.5f));
+        } else if (hasFoot) {
+            // 只有 foot：下方也补 0.5f
+            card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.5f));
+        }
+    }
+
+    /** 横排：标签浮左上，数字/正文在右下。2×1 用这个。 */
+    /**
+     * 横排卡片（S2x1）：标签在上，内容在下，垂直排列。
+     *
+     * <p>原来用 FrameLayout 叠加（标签浮左上、内容居中），
+     * 实测标签被内容盖住看不见，中间还空一大片。
+     * 改成跟 {@link #buildVertical} 一样的垂直排列，最稳。
+     */
+    private void buildHorizontal(@NonNull LinearLayout card, @NonNull OxCardData d) {
+        card.setOrientation(LinearLayout.VERTICAL);
+
+        // 标签
+        TextView l = label(d.label, d.accentLabel ? "cardLabelAccent" : "cardLabel");
+        l.setTextSize(TypedValue.COMPLEX_UNIT_SP, d.labelSp());
+        l.setMinHeight(dp(LABEL_H));
+        card.addView(l, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 内容 + 脚注
+        boolean hasMain = d.big != null || d.body != null;
+        boolean hasFoot = d.foot != null;
+
+        // 上方空白。
+        //
+        // 有 big/body：0.6f（内容偏下，脚注贴底）或 0.5f（真居中）
+        // 只有 foot：0.5f —— 让 foot 在标签下方的剩余空间里垂直居中。
+        //   贴顶会显得头重，贴底会显得像脚注，居中才平衡。
+        card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0,
+                hasMain ? (hasFoot ? 0.6f : 0.5f) : 0.5f));
+
+        if (d.big != null) {
+            TextView b = new TextView(getContext());
+            b.setText(d.big);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, d.bigSp());
+            b.setTypeface(OxFonts.medium(getContext()));
+            b.setIncludeFontPadding(false);
+            b.setTag("cardBig");
+            card.addView(b, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else if (d.body != null) {
+            TextView b = new TextView(getContext());
+            b.setText(d.body);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, d.bodySp());
+            b.setTypeface(OxFonts.regular(getContext()));
+            b.setIncludeFontPadding(false);
+            b.setMaxLines(d.bodyLines());
+            b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            b.setTag("cardBody");
+            card.addView(b, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        if (hasFoot) {
+            if (hasMain) {
+                // 有正文 + 有脚注：中间补 0.4f，脚注贴底
+                card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.4f));
+            }
+            TextView f = new TextView(getContext());
+            f.setText(d.foot);
+            // 没有 big/body 时 foot 是唯一内容，用 body 字号
+            f.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                    hasMain ? d.footSp() : d.bodySp());
+            f.setTypeface(OxFonts.regular(getContext()));
+            f.setIncludeFontPadding(false);
+            f.setTag("cardFoot");
+            f.setMinHeight(dp(FOOT_H));f.setMaxLines(2);f.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            card.addView(f, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            if (!hasMain) {
+                // 只有脚注：脚注后面也要补 0.5f，跟上方对称，
+                // 否则脚注贴底、中间空一大片（实测「消息」「在一起」
+                // 两张卡中间空 60%）。
+                card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.5f));
+            }
+        } else {
+            // 没有脚注：下方补 0.5f，跟上方对称
+            card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.5f));
+        }
+    }
+
+    @NonNull
+    private LinearLayout.LayoutParams rowLp(float topGap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(CARD_H));
+        lp.topMargin = dp(topGap);
+        return lp;
+    }
+
+    /** 两列布局。 */
+    @NonNull
+    private View twoColumns(@NonNull View left, @NonNull View right) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                0, dp(CARD_H), 1f);
+        row.addView(left, leftLp);
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
+                0, dp(CARD_H), 1f);
+        rightLp.leftMargin = dp(COL_GAP);
+        row.addView(right, rightLp);
+        return row;
+    }
+
+    /**
+     * 全宽大卡：标签 + 大数字。
+     *
+     * <p>设计稿里大卡只有两段：标签 18dp + 间距 7dp + 数字 61dp，
+     * 加上下内边距 16dp 正好 118dp。再加一行脚注会溢出被裁掉。
+     */
+    @NonNull
+    private View bigCard(@NonNull String id, @NonNull String label, @NonNull String big,
+                         @Nullable String sub) {
+        LinearLayout card = cardBase(id, "cardAccent");
+        card.setPadding(dp(CARD_PAD), dp(CARD_PAD), dp(CARD_PAD), dp(CARD_PAD));
+
+        TextView l = label(label, "cardLabel");
+        card.addView(l, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(LABEL_H)));
+
+        // 标签在上、数字和副标题在下，中间留白。设计稿是上下分布。
+        View spacer = new View(getContext());
+        card.addView(spacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView b = new TextView(getContext());
+        b.setText(big);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, BIG_SP);
+        b.setTypeface(OxFonts.medium(getContext()));
+        b.setIncludeFontPadding(false);
+        b.setTag("cardBig");
+        card.addView(b, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(BIG_H)));
+
+        // 第三行副标题（「天 · 从 2026-03-14 起」）。
+        if (sub != null) {
+            TextView s2 = label(sub, "cardSub");
+            s2.setTag("cardSub");
+            card.addView(s2, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(15)));
+        }
+
+        return card;
+    }
+
+    /** 小卡：标签 + 正文 + 脚注。 */
+    @NonNull
+    private View smallCard(@NonNull String id, @NonNull String label, @Nullable String body,
+                           @Nullable String big, @Nullable String foot, boolean accentLabel) {
+        LinearLayout card = cardBase(id, accentLabel ? "cardWarm" : "cardSurface");
+        card.setPadding(dp(CARD_PAD), dp(CARD_PAD), dp(CARD_PAD), dp(CARD_PAD));
+
+        TextView l = label(label, accentLabel ? "cardLabelAccent" : "cardLabel");
+        card.addView(l, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(LABEL_H)));
+
+        // 正文或大数字
+        if (big != null) {
+            TextView b = new TextView(getContext());
+            b.setText(big);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+            b.setTypeface(OxFonts.medium(getContext()));
+            b.setIncludeFontPadding(false);
+            b.setTag("cardBig");
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            bLp.topMargin = dp(6);
+            card.addView(b, bLp);
+        } else if (body != null) {
+            TextView b = new TextView(getContext());
+            b.setText(body);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, BODY_SP);
+            b.setTypeface(OxFonts.regular(getContext()));
+            b.setIncludeFontPadding(false);
+            b.setLineSpacing(0, BODY_LINE_MULT);
+            b.setTag("cardBody");
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            bLp.topMargin = dp(8);
+            card.addView(b, bLp);
+        } else {
+            card.addView(new View(getContext()), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+
+        if (foot != null) {
+            TextView f = new TextView(getContext());
+            f.setText(foot);
+            f.setTextSize(TypedValue.COMPLEX_UNIT_SP, FOOT_SP);
+            f.setTypeface(OxFonts.regular(getContext()));
+            f.setIncludeFontPadding(false);
+            f.setTag("cardFoot");
+            card.addView(f, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(FOOT_H)));
+        }
+
+        return card;
+    }
+
+    /** 「最近在听」全宽卡：标签 + 圆形图标 + 标题 + 时间。 */
+    @NonNull
+    private View listeningCard() {
+        LinearLayout card = cardBase("listening", "cardSurface");
+        card.setPadding(dp(CARD_PAD), dp(CARD_PAD), dp(CARD_PAD), dp(CARD_PAD));
+
+        TextView l = label("\u6700\u8fd1\u5728\u542c", "cardLabel");
+        card.addView(l, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(LABEL_H)));
+
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        rowLp.topMargin = dp(8);
+
+        FrameLayout disc = new FrameLayout(getContext());
+        disc.setTag("disc");
+        ImageView wave = new ImageView(getContext());
+        wave.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        wave.setImageDrawable(new OxIconDrawable(OxIcons.get("music")));
+        wave.setTag("discIcon");
+        disc.addView(wave, new FrameLayout.LayoutParams(
+                dp(18), dp(18), Gravity.CENTER));
+        LinearLayout.LayoutParams discLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        discLp.rightMargin = dp(12);
+        row.addView(disc, discLp);
+
+        LinearLayout col = new LinearLayout(getContext());
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView name = new TextView(getContext());
+        name.setText("Serene Station");
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        name.setTypeface(OxFonts.medium(getContext()));
+        name.setIncludeFontPadding(false);
+        name.setTag("cardBody");
+        col.addView(name, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView time = new TextView(getContext());
+        time.setText("32 \u5206\u949f\u524d");
+        time.setTextSize(TypedValue.COMPLEX_UNIT_SP, FOOT_SP);
+        time.setTypeface(OxFonts.regular(getContext()));
+        time.setIncludeFontPadding(false);
+        time.setTag("cardFoot");
+        LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        timeLp.topMargin = dp(3);
+        col.addView(time, timeLp);
+
+        row.addView(col, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(row, rowLp);
+
+        return card;
+    }
+
+    /** 照片卡：上面图片占位，下面时间。 */
+    @NonNull
+    private View photoCard(@NonNull String id, @NonNull String foot) {
+        LinearLayout card = cardBase(id, "cardSurface");
+        card.setPadding(0, 0, 0, 0);
+
+        View photo = new View(getContext());
+        photo.setTag("photoPlaceholder");
+        card.addView(photo, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView f = new TextView(getContext());
+        f.setText(foot);
+        f.setTextSize(TypedValue.COMPLEX_UNIT_SP, LABEL_SP);
+        f.setTypeface(OxFonts.regular(getContext()));
+        f.setIncludeFontPadding(false);
+        f.setGravity(Gravity.CENTER_VERTICAL);
+        f.setPadding(dp(CARD_PAD), 0, dp(CARD_PAD), 0);
+        f.setTag("cardFoot");
+        card.addView(f, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+
+        return card;
+    }
+
+    /** 卡片外壳：可点、有 tag。 */
+    @NonNull
+    private LinearLayout cardBase(@NonNull String id, @NonNull String style) {
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setTag("card:" + id);
+        card.setTag(R.id.ox_component,style);
+        card.setOnClickListener(v -> {
+            if (onCard != null) onCard.onCard(id);
+        });
+        // 按下反馈：缩到 0.97 再弹回。
+        org.telegram.ox.ui.motion.OxMotion.press(card);
+        return card;
+    }
+
+    /**
+     * 给卡片叠上编辑态的控件。
+     *
+     * <p>左上角减号隐藏卡片，右下角圆点弹尺寸选择器。
+     * 两个角标平时隐藏，进编辑态才淡入。
+     */
+    @NonNull
+    private View withEditOverlay(@NonNull View card, @NonNull OxCardData d) {
+        FrameLayout wrap = new FrameLayout(getContext());
+        wrap.setTag("wrap:" + d.id);
+
+        // 已隐藏的卡片画一圈虚线，明确表达「这是被移除的，点加号恢复」。
+        if (d.hidden) {
+            android.graphics.drawable.GradientDrawable dash =
+                    new android.graphics.drawable.GradientDrawable();
+            dash.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            dash.setCornerRadius(dp(CARD_RADIUS));
+            dash.setColor(0x00000000);
+            dash.setStroke(dp(1.5f), 0xFF9AA39B, dp(5), dp(4));
+            wrap.setBackground(dash);
+        }
+        // 不裁切：卡片自己就是圆角，wrap 再裁一次会在右侧产生白边凹口。
+        wrap.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 左上角：减号，点它隐藏卡片
+        FrameLayout hide = new FrameLayout(getContext());
+        hide.setTag("hide:" + d.id);
+        hide.setClickable(true);
+        hide.setContentDescription("移除卡片："+d.label);
+        hide.setFocusable(true);
+        hide.setVisibility(GONE);
+
+        FrameLayout hideVisual=new FrameLayout(getContext());hideVisual.setDuplicateParentStateEnabled(true);
+        hideVisual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        hide.addView(hideVisual,new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER));
+
+        TextView minus = new TextView(getContext());
+        // 已隐藏的卡片显示加号，点它恢复；正常卡片显示减号，点它隐藏。
+        minus.setText(d.hidden ? "+" : "\u2212");
+        minus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        minus.setTypeface(OxFonts.medium(getContext()));
+        minus.setIncludeFontPadding(false);
+        minus.setGravity(Gravity.CENTER);
+        minus.setTextColor(0xFFFFFFFF);
+        hideVisual.addView(minus, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        org.telegram.ox.ui.shell.OxAction.apply(hideVisual,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+
+        FrameLayout.LayoutParams hLp = new FrameLayout.LayoutParams(
+                dp(48), dp(48), Gravity.START | Gravity.TOP);
+        hLp.leftMargin = 0;
+        hLp.topMargin = 0;
+        wrap.addView(hide, hLp);
+        editToggles.add(hide);
+
+        hide.setOnClickListener(v -> {
+            if(savingLayout)return;
+            // 已隐藏的卡片，点减号是恢复；正常卡片，点减号是隐藏。
+            d.hidden = true;
+            rebuildCards();
+        });
+
+        // 标签避让减号的 padding 不在这里设。
+        // 这里设的话非编辑态也会右移，标签会永久偏移。
+        // 改到 setEditing 里统一控制。
+
+        // 右下角：圆点，点它弹尺寸选择器
+        FrameLayout sizeBtn = new FrameLayout(getContext());
+        sizeBtn.setTag("size:" + d.id);
+        sizeBtn.setClickable(true);
+        sizeBtn.setContentDescription("调整卡片尺寸");
+        sizeBtn.setFocusable(true);
+        sizeBtn.setVisibility(GONE);
+
+        FrameLayout sizeVisual=new FrameLayout(getContext());sizeVisual.setDuplicateParentStateEnabled(true);
+        sizeVisual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        sizeBtn.addView(sizeVisual,new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER));
+
+        ImageView frameIcon = new ImageView(getContext());
+        frameIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        frameIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("resize")));
+        frameIcon.setTag("sizeIcon");
+        sizeVisual.addView(frameIcon, new FrameLayout.LayoutParams(
+                dp(12), dp(12), Gravity.CENTER));
+        org.telegram.ox.ui.shell.OxAction.apply(sizeVisual,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+
+        FrameLayout.LayoutParams sLp = new FrameLayout.LayoutParams(
+                dp(48), dp(48), Gravity.END | Gravity.BOTTOM);
+        sLp.rightMargin = 0;
+        sLp.bottomMargin = 0;
+        wrap.addView(sizeBtn, sLp);
+        editHandles.add(sizeBtn);
+
+        sizeBtn.setOnClickListener(v -> openSizePicker(d));
+
+        // 长按进编辑态
+        card.setOnLongClickListener(v -> {
+            if (!editing) setEditing(true);
+            return true;
+        });
+
+        // 卡片点击跳转（编辑态下不跳）
+        card.setOnClickListener(v -> {
+            if (editing) return;
+            if (onCard != null) onCard.onCard(d.kind());
+        });
+        OxMotion.press(card);
+
+        return wrap;
+    }
+
+    /** 弹尺寸选择器。选完改尺寸、存本地、重建。 */
+    private void openSizePicker(@NonNull OxCardData d) {
+        if(savingLayout)return;
+        android.app.Activity a = activityOf();
+        if (a == null) return;
+        OxCardSizePicker.show(a, d.size, size -> {
+            if (size == d.size) return;
+            d.size = size;
+            rebuildCards();
+        });
+    }
+
+    /** 找宿主 Activity。 */
+    @Nullable
+    private android.app.Activity activityOf() {
+        android.content.Context c = getContext();
+        while (c instanceof android.content.ContextWrapper) {
+            if (c instanceof android.app.Activity) return (android.app.Activity) c;
+            c = ((android.content.ContextWrapper) c).getBaseContext();
+        }
+        return null;
+    }
+
+    /** Rebuild after a draft mutation. Disk is read only when the page is first created. */
+    private void rebuildCards(){
+        stopJiggle();cards.removeAllViews();buildCards();applyStyle();
+        if(editing){for(View t:editToggles)t.setVisibility(VISIBLE);for(View h:editHandles)h.setVisibility(VISIBLE);
+            applyEditingPadding(true);
+            for(OxCardData d:cardData){View wrap=cardViews.get(d.id);if(wrap!=null)attachDrag(wrap,d);}}
+        setCardsClickable(!editing);
+    }
+
+    /** 编辑态下标签避让减号：右移 33dp。退出时还原。 */
+    private void applyEditingPadding(boolean on) {
+        for (OxCardData d : cardData) {
+            View wrap = cardViews.get(d.id);
+            if (wrap == null) continue;
+            int pad = on ? dp(44) : 0;
+            for (View v : findAll(wrap, d.accentLabel ? "cardLabelAccent" : "cardLabel")) {
+                v.setPadding(pad, 0, 0, 0);
+            }
+        }
+    }
+
+    /** Editing and drag keep native live surfaces; no cached bitmap or idle jiggle loop. */
+    private void stopJiggle() {
+        for(View wrap:cardViews.values()){wrap.setRotation(0);wrap.setLayerType(View.LAYER_TYPE_NONE,null);}
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);if(!focused && dragId!=null)cancelDrag(true);
+    }
+    @Override
+    protected void onDetachedFromWindow() {
+        // 页面销毁时停掉动画，不然动画持有 View 引用，泄漏。
+        cancelDrag(true);stopJiggle();if(editExpansion!=null)editExpansion.cancel();
+        super.onDetachedFromWindow();
+    }
+
+    // Drag uses live native content above a stable grid; no bitmap ghost or mid-gesture rebuild.
+    @NonNull private final FrameLayout dragOverlay;
+    @NonNull private final FrameLayout dragGhost;
+    @Nullable private String dragId;
+    private float dragDownX,dragDownY,dragCurX,dragCurY,dragLeft,dragTop;
+    private boolean dragActive;
+    private final OxDragCollision dragCollision=new OxDragCollision();
+    private final OxDragAutoScroll dragAutoScroll=new OxDragAutoScroll();
+    private android.view.VelocityTracker dragVelocity;
+    private long lastDragFrame;
+    private int dragGeneration;
+    private float dragVx,dragVy;
+    private void trackDragVelocity(android.view.MotionEvent event){
+        if(dragVelocity==null)return;
+        android.view.MotionEvent raw=android.view.MotionEvent.obtain(event);raw.offsetLocation(event.getRawX()-event.getX(),event.getRawY()-event.getY());dragVelocity.addMovement(raw);raw.recycle();
+        dragVelocity.computeCurrentVelocity(1000,dp(4000));dragVx=dragVelocity.getXVelocity();dragVy=dragVelocity.getYVelocity();
+    }
+    private void recycleDragVelocity(){if(dragVelocity!=null){dragVelocity.recycle();dragVelocity=null;}dragVx=dragVy=0;}
+    private final Runnable dragFrame=new Runnable(){public void run(){
+        if(!dragActive)return;
+        int[] area=new int[2];cardScroll.getLocationOnScreen(area);
+        if(!isShown() || !hasWindowFocus()){cancelDrag(true);return;}
+        long now=android.os.SystemClock.uptimeMillis();
+        int dy=dragAutoScroll.step(dragCurY,area[1],area[1]+cardScroll.getHeight(),dp(64),dp(720),now);
+        if(dy!=0){int before=cardScroll.getScrollY();cardScroll.scrollBy(0,dy);int actual=cardScroll.getScrollY()-before;dragCollision.scroll(actual);if(actual!=dy)dragAutoScroll.reachedBoundary();}
+        float dt=Math.min(.05f,Math.max(.001f,(now-lastDragFrame)/1000f));lastDragFrame=now;
+        float decay=(float)Math.exp(-dt*12);dragVx*=decay;dragVy*=decay;
+        float vx=Math.max(-1,Math.min(1,dragVx/dp(2000))),vy=Math.max(-1,Math.min(1,dragVy/dp(2000)));
+        float settle=1-(float)Math.exp(-dt*20);
+        float sx=OxMotion.reduced()?1:1.025f+Math.abs(vx)*.025f-Math.abs(vy)*.012f;
+        float sy=OxMotion.reduced()?1:1.025f+Math.abs(vy)*.025f-Math.abs(vx)*.012f;
+        dragGhost.setScaleX(dragGhost.getScaleX()+(sx-dragGhost.getScaleX())*settle);
+        dragGhost.setScaleY(dragGhost.getScaleY()+(sy-dragGhost.getScaleY())*settle);
+        float angle=OxMotion.reduced()?0:vx*1.6f;dragGhost.setRotation(dragGhost.getRotation()+(angle-dragGhost.getRotation())*settle);
+        updateDragTarget();postOnAnimation(this);
+    }};
+    private void attachDrag(View wrap,OxCardData data){
+        View card=((ViewGroup)wrap).getChildAt(0);if(card==null)return;
+        card.setTag(R.id.ox_drag_card_id,data.id);card.setOnTouchListener(dragListener);
+    }
+    private final View.OnTouchListener dragListener=(v,event)->{
+        if(!editing)return false;
+        if(savingLayout)return true;
+        switch(event.getActionMasked()){
+            case android.view.MotionEvent.ACTION_DOWN:
+                if(dragId!=null)cancelDrag(false);
+                recycleDragVelocity();dragVelocity=android.view.VelocityTracker.obtain();trackDragVelocity(event);dragCollision.reset();dragGeneration++;
+                dragId=(String)v.getTag(R.id.ox_drag_card_id);dragDownX=dragCurX=event.getRawX();
+                dragDownY=dragCurY=event.getRawY();dragBefore=snapshot();
+                v.getParent().requestDisallowInterceptTouchEvent(true);return true;
+            case android.view.MotionEvent.ACTION_MOVE:
+                dragCurX=event.getRawX();dragCurY=event.getRawY();
+                trackDragVelocity(event);
+                if(!dragActive&&Math.hypot(dragCurX-dragDownX,dragCurY-dragDownY)>dp(8))liftGhost();
+                if(dragActive)moveDragGhost();
+                return true;
+            case android.view.MotionEvent.ACTION_UP:
+                v.getParent().requestDisallowInterceptTouchEvent(false);dropGhost();return true;
+            case android.view.MotionEvent.ACTION_POINTER_DOWN:
+            case android.view.MotionEvent.ACTION_CANCEL:
+                v.getParent().requestDisallowInterceptTouchEvent(false);cancelDrag(true);return true;
+            default:return true;
+        }
+    };
+    private void invalidateMovingMaterial(){
+        org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+        if(scene!=null)scene.invalidateBackdrop();
+    }
+    private void invalidateDragLens(){
+        org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+        if(scene!=null)scene.invalidate();
+    }
+    private void moveDragGhost(){
+        dragGhost.setTranslationX(dragCurX-dragDownX);dragGhost.setTranslationY(dragCurY-dragDownY);
+        invalidateDragLens();
+    }
+    private void liftGhost(){
+        View original=cardViews.get(dragId);if(original==null)return;
+        OxCardData data=null;for(OxCardData d:cardData)if(d.id.equals(dragId))data=d;if(data==null)return;
+        int[] at=new int[2],overlay=new int[2];original.getLocationOnScreen(at);dragOverlay.getLocationOnScreen(overlay);
+        dragLeft=at[0];dragTop=at[1];
+        dragGhost.removeAllViews();View live=buildCardFor(data);dragGhost.addView(live,new FrameLayout.LayoutParams(-1,-1));
+        boolean dark=SkinEngine.isDark();int fg=org.telegram.ox.ui.shell.OxMaterial.foreground(dark),surface=org.telegram.ox.ui.shell.OxMaterial.surface(dark);
+        styleRow(live,surface,surface,surface,fg);styleTree(live,surface,surface,surface,fg,fg,
+                org.telegram.ox.ui.shell.OxMaterial.muted(dark),fg,surface,fg);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(original.getWidth(),original.getHeight());
+        lp.leftMargin=at[0]-overlay[0];lp.topMargin=at[1]-overlay[1];dragGhost.setLayoutParams(lp);
+        dragGhost.setTranslationX(dragCurX-dragDownX);dragGhost.setTranslationY(dragCurY-dragDownY);
+        dragGhost.setAlpha(1);dragGhost.setScaleX(OxMotion.reduced()?1:1.025f);dragGhost.setScaleY(OxMotion.reduced()?1:1.025f);dragGhost.setRotation(0);lastDragFrame=android.os.SystemClock.uptimeMillis();
+        dragAutoScroll.reset(lastDragFrame);
+        org.telegram.ox.ui.shell.OxMaterial.apply(live,org.telegram.ox.ui.shell.OxMaterial.resolve(
+                org.telegram.ox.ui.shell.OxMaterial.Layer.LIFTED,org.telegram.ox.OxMode.getMaterialStudy(),CARD_RADIUS),surface,0);
+        int[] scrollAt=new int[2];cardScroll.getLocationOnScreen(scrollAt);
+        dragOverlay.setClipBounds(new android.graphics.Rect(0,scrollAt[1]-overlay[1],getWidth(),getHeight()-dp(12)));
+        cards.setDragged(dragId);original.setAlpha(0);dragActive=true;dragOverlay.setVisibility(VISIBLE);dragOverlay.bringToFront();
+        headerBar.bringToFront();
+        org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+        if(scene!=null)scene.setMovingOverlay(dragOverlay);
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);postOnAnimation(dragFrame);
+    }
+    private void updateDragTarget(){
+        float x=dragLeft+dragCurX-dragDownX+dragGhost.getWidth()/2f;
+        float y=dragTop+dragCurY-dragDownY+dragGhost.getHeight()/2f;
+        int[] gridAt=new int[2];cards.getLocationOnScreen(gridAt);String hit=null;float distance=Float.MAX_VALUE;
+        android.graphics.RectF hitBounds=new android.graphics.RectF();
+        for(OxCardData data:cardData){
+            if(data.hidden||data.id.equals(dragId))continue;
+            View v=cardViews.get(data.id);if(v==null)continue;
+            float inset=Math.min(dp(18),Math.min(v.getWidth(),v.getHeight())*.16f);
+            // Collision follows the visible, interruptible reflow, not a future layout slot.
+            float left=gridAt[0]+v.getX(),top=gridAt[1]+v.getY();
+            if(x>left+inset&&x<left+v.getWidth()-inset&&y>top+inset&&y<top+v.getHeight()-inset){
+                float score=(float)(Math.pow((x-left-v.getWidth()/2f)/v.getWidth(),2)+Math.pow((y-top-v.getHeight()/2f)/v.getHeight(),2));
+                if(score<distance){distance=score;hit=data.id;hitBounds.set(left,top,left+v.getWidth(),top+v.getHeight());}
+            }
+        }
+        long now=android.os.SystemClock.uptimeMillis();
+        if(dragCollision.ready(hit,x,y,now)){
+            dragCollision.swapped(hitBounds.left,hitBounds.top,hitBounds.right,hitBounds.bottom,now);
+            swapSlots(dragId,hit);performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+        }
+    }
+    private void swapSlots(String from,String to){
+        int a=-1,b=-1;for(int i=0;i<cardData.size();i++){if(cardData.get(i).id.equals(from))a=i;if(cardData.get(i).id.equals(to))b=i;}
+        if(a<0||b<0)return;
+        final java.util.Map<View,float[]> before=new java.util.HashMap<>();
+        for(View v:cardViews.values())before.put(v,new float[]{v.getX(),v.getY()});
+        final int generation=dragGeneration;
+        java.util.Collections.swap(cardData,a,b);cards.setOrder(cardData);
+        cards.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){public boolean onPreDraw(){
+            cards.getViewTreeObserver().removeOnPreDrawListener(this);
+            if(generation!=dragGeneration)return true;
+            for(java.util.Map.Entry<View,float[]> entry:before.entrySet()){
+                View v=entry.getKey();v.animate().cancel();v.setTranslationX(entry.getValue()[0]-v.getLeft());v.setTranslationY(entry.getValue()[1]-v.getTop());
+                v.animate().translationX(0).translationY(0).setDuration(OxMotion.duration("fast")).setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .setUpdateListener(a->invalidateMovingMaterial()).withEndAction(()->v.animate().setUpdateListener(null)).start();
+            }return true;
+        }});
+    }
+    private void dropGhost(){
+        recycleDragVelocity();
+        if(!dragActive){dragId=null;return;}
+        removeCallbacks(dragFrame);dragActive=false;
+        final int generation=dragGeneration;
+        if(cards.isLayoutRequested()){
+            cards.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){public boolean onPreDraw(){
+                cards.getViewTreeObserver().removeOnPreDrawListener(this);if(generation==dragGeneration)animateDrop();return true;
+            }});
+        }else animateDrop();
+    }
+    private void animateDrop(){
+        View target=cardViews.get(dragId);if(target==null){cancelDrag(false);return;}
+        int[] at=new int[2],overlay=new int[2];cards.getLocationOnScreen(at);at[0]+=target.getLeft();at[1]+=target.getTop();dragOverlay.getLocationOnScreen(overlay);
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)dragGhost.getLayoutParams();
+        dragGhost.animate().translationX(at[0]-overlay[0]-lp.leftMargin).translationY(at[1]-overlay[1]-lp.topMargin)
+                .scaleX(1).scaleY(1).rotation(0).setDuration(OxMotion.duration("fast")).setUpdateListener(a->invalidateDragLens()).withEndAction(()->{
+                    dragGhost.animate().setUpdateListener(null);
+                    target.setAlpha(1);cards.setDragged(null);dragOverlay.setVisibility(GONE);dragGhost.removeAllViews();dragId=null;
+                    org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+                    if(scene!=null)scene.setMovingOverlay(null);
+                }).start();
+        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+    }
+    private void cancelDrag(boolean restore){
+        recycleDragVelocity();dragCollision.reset();dragGeneration++;
+        removeCallbacks(dragFrame);dragGhost.animate().cancel();dragGhost.animate().setUpdateListener(null);dragActive=false;
+        org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+        if(scene!=null)scene.setMovingOverlay(null);
+        dragOverlay.setVisibility(GONE);dragGhost.removeAllViews();cards.setDragged(null);
+        for(View v:cardViews.values()){v.animate().cancel();v.animate().setUpdateListener(null);v.setAlpha(1);v.setTranslationX(0);v.setTranslationY(0);}
+        if(restore&&dragId!=null){restoreSnapshot(dragBefore);cards.setOrder(cardData);}
+        dragId=null;
+    }
+
+    @NonNull
+    private TextView label(@NonNull String text, @NonNull String tag) {
+        TextView t = new TextView(getContext());
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, LABEL_SP);
+        t.setTypeface(OxFonts.regular(getContext()));
+        t.setIncludeFontPadding(false);
+        t.setTag(tag);
+        return t;
+    }
+
+    private void applyStyle() {
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            applyModernStyle();
+            return;
+        }
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int bg = page.color("background", 0xFFF6F2E9);
+        int fg = page.color("foreground", 0xFF0A251F);
+        int muted = page.color("muted", 0xFF666D60);
+        int surface = page.color("surface", 0xFFFFFCF3);
+        int sunken = page.color("surfaceSunken", 0xFFF1EEE5);
+        int warm = page.color("accentSoft", 0xFFF6F0DC);
+        int accent = page.color("accent", 0xFFC8EF6A);
+        int accentOn = page.color("accentOn", 0xFF0A251F);
+        int accentText = page.color("accentText", 0xFF567500);
+        int ink = page.color("accentInk", 0xFF0A251F);
+
+        // ── 背景 ──
+        //
+        // 材质开启时用壁纸，否则纯色。
+        // Liquid Glass 的前提是底下有东西可透，纯色背景下玻璃出不来。
+        boolean modernBg = org.telegram.ox.OxMode.isModernMaterialEnabled();
+        if (modernBg) {
+            // 壁纸要铺满整个窗口，包括状态栏和手势条区域。
+            //
+            // 原来只设在 root 上，但 root 在 wrap 里、受 wrap 的 inset
+            // padding 限制，状态栏和底部露出的是窗口底色（纯黑）。
+            // 截图实测：webui 状态栏 #18191C，实机 #000201。
+            //
+            // 这里同时设到 root 和它的外层 parent，让壁纸铺满。
+            float dim = org.telegram.ox.ui.skin.SkinEngine.isDark() ? 0.42f : 0.86f;
+            // 只设外层，root 保持透明。
+            //
+            // 两层都设会叠两遍壁纸，亮度翻倍（实测卡片间从 #404033 变成 #595E4D）。
+            android.view.ViewParent vp = root.getParent();
+            android.view.View outer = vp instanceof android.view.View ? (android.view.View) vp : root;
+            boolean ok = org.telegram.ox.ui.shell.OxWallpaper.apply(
+                    outer, org.telegram.ox.ui.shell.OxWallpaper.Builtin.RAIN, dim);
+            if (ok) {
+                root.setBackground(null);
+            } else {
+                root.setBackgroundColor(bg);
+            }
+        } else {
+            root.setBackgroundColor(bg);
+            android.view.ViewParent vp = root.getParent();
+            if (vp instanceof android.view.View) {
+                ((android.view.View) vp).setBackgroundColor(bg);
+            }
+        }
+        // 标题和顶栏图标：材质开启时压在壁纸上，按壁纸亮度选色。
+        //
+        // 深色雨天壁纸下用深色字，标题「家」几乎看不见（实测）。
+        // 这里按壁纸中部亮度判断：偏暗用浅字，偏亮用深字。
+        int topFg = fg;
+        if (modernBg) {
+            float wallDim = org.telegram.ox.ui.skin.SkinEngine.isDark() ? 0.42f : 0.86f;
+            int wallSample = org.telegram.ox.ui.shell.OxWallpaper.sampleMid();
+            int dimmed = Contrast.blend(wallSample, 0xFF000000, 1f - wallDim);
+            topFg = Contrast.onColor(dimmed, 7.0, fg, bg, ink, 0xFFFFFFFF, 0xFF000000);
+        }
+        titleView.setTextColor(topFg);
+        // 更多按钮现在是 FrameLayout 包着 ImageView，取里面的图标上色。
+        moreIcon.setColorFilter(topFg);
+        doneButton.setTextColor(modernBg ? topFg : accentText);
+
+        // Reading protection belongs to the title lens, not a full-width strip.
+        headerBar.setBackground(null);
+        if (modernBg) {
+            org.telegram.ox.ui.shell.OxMaterial.Study study =
+                    org.telegram.ox.OxMode.getMaterialStudy();
+            org.telegram.ox.ui.shell.OxMaterial.Spec spec =
+                    org.telegram.ox.ui.shell.OxMaterial.resolve(
+                            org.telegram.ox.ui.shell.OxMaterial.Layer.CONTAINER, study, dp(22));
+            org.telegram.ox.ui.shell.OxMaterial.apply(titleView, spec, surface, 0);
+        } else {
+            titleView.setBackground(null);
+        }
+
+        // 卡片底色按 contentDescription 里的样式名
+        for (int i = 0; i < cards.getChildCount(); i++) {
+            styleRow(cards.getChildAt(i), surface, sunken, warm, accent);
+        }
+
+        // 一次遍历搞定所有上色。
+        // 原来按 tag 分别 findAll 八次，每次都递归整棵树，
+        // 15 张卡 × 8 次 = 120 次递归，切换皮肤时明显卡顿。
+        styleTree(cards, surface, sunken, warm, accent,
+                fg, muted, accentText, bg, ink);
+
+        // 编辑按钮
+        // 尺寸手柄里的图标。原来没上色，深色下是黑的看不见。
+        for (View v : findAll(cards, "sizeIcon")) {
+            if (v instanceof ImageView) ((ImageView) v).setColorFilter(muted);
+        }
+
+        // 编辑按钮：深色底 + 白字。
+        //
+        // 原来是 accent 底 + accentOn 字，但按钮浮在 accent 卡片上，
+        // 绿底绿按钮完全看不见（实测截图里按钮跟卡片融为一体）。
+        // 改成深色底，跟任何卡片底色都能分开。
+        GradientDrawable editDraw = new GradientDrawable();
+        editDraw.setShape(GradientDrawable.RECTANGLE);
+        editDraw.setColor(fg);
+        editDraw.setCornerRadius(dp(EDIT_RADIUS));
+        editButton.setBackground(editDraw);
+        View editLabel = editButton.findViewWithTag("editLabel");
+        if (editLabel != null) ((TextView) editLabel).setTextColor(bg);
+        View editIcon = editButton.findViewWithTag("editIcon");
+        if (editIcon != null) ((ImageView) editIcon).setColorFilter(bg);
+    }
+
+    private void applyModernStyle() {
+        boolean dark = SkinEngine.isDark();
+        int fg = org.telegram.ox.ui.shell.OxMaterial.foreground(dark);
+        int muted = org.telegram.ox.ui.shell.OxMaterial.muted(dark);
+        int surface = org.telegram.ox.ui.shell.OxMaterial.surface(dark);
+        root.setBackground(null);
+        setBackground(null);
+        headerBar.setBackground(null);
+        titleView.setTextColor(fg);
+        moreIcon.setColorFilter(fg);
+        doneButton.setTextColor(fg);
+        org.telegram.ox.ui.shell.OxMaterial.Spec control = org.telegram.ox.ui.shell.OxMaterial.resolve(
+                org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL,
+                org.telegram.ox.OxMode.getMaterialStudy(), 22);
+        org.telegram.ox.ui.shell.OxMaterial.apply(moreButton, control, surface, 0);
+        org.telegram.ox.ui.shell.OxMaterial.apply(titleView, control, surface, 0);
+        org.telegram.ox.ui.shell.OxMaterial.apply(editButton, control, surface, 0);
+        org.telegram.ox.ui.shell.OxAction.apply(editButton,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+        editButton.setMinimumWidth(dp(EDIT_W));
+        org.telegram.ox.ui.shell.OxAction.apply(doneButton,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+        doneButton.setMinWidth((int)Math.ceil(doneButton.getPaint().measureText("保存中"))+dp(36));
+        org.telegram.ox.ui.shell.OxAction.apply(addButton,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+        addButton.setMinWidth(dp(44));addButton.setPadding(0,0,0,0);
+        org.telegram.ox.ui.shell.OxAction.apply(editActions,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+        // Closely related actions share one lens; inner controls keep their own hit targets and ink.
+        addButton.setBackground(null);doneButton.setBackground(null);
+        for (int i = 0; i < cards.getChildCount(); i++) {
+            styleRow(cards.getChildAt(i), surface, surface, surface, 0xFFC8EF6A);
+        }
+        styleTree(cards, surface, surface, surface, 0xFFC8EF6A,
+                fg, muted, dark ? 0xFFC7E99A : 0xFF4E6D2C,
+                org.telegram.ox.ui.shell.OxMaterial.background(dark), fg);
+        for (View v : findAll(cards, "sizeIcon")) {
+            if (v instanceof ImageView) ((ImageView) v).setColorFilter(muted);
+        }
+        applyWallpaperToOuter();
+    }
+
+    /** 给一行（可能是单卡或两列）上色。 */
+    /**
+     * 给一行里的卡片上色。
+     *
+     * <p>卡片外面现在包了一层编辑浮层，所以不能只看一层。这里递归往下找，
+     * 遇到带 card: 标签的就上色，遇到容器就继续往里走。
+     */
+    /**
+     * 一次遍历给整棵树上色。
+     *
+     * <p>按 tag 分发：标签、正文、数字、脚注、唱片、占位图各走各的分支。
+     * 比按 tag 分别 findAll 快得多，后者每个 tag 都要递归一遍整棵树。
+     */
+    private void styleTree(@Nullable View v, int surface, int sunken, int warm, int accent,
+                           int fg, int muted, int accentText, int bg, int ink) {
+        styleTree(v, surface, sunken, warm, accent, fg, muted, accentText, bg, ink, false);
+    }
+
+    /**
+     * 一次遍历给整棵树上色。
+     *
+     * @param onAccent 这张卡是不是强调色底。是的话文字用 accentOn，
+     *                 不然深色模式下白字压在亮绿底上看不清。
+     */
+    private void styleTree(@Nullable View v, int surface, int sunken, int warm, int accent,
+                           int fg, int muted, int accentText, int bg, int ink,
+                           boolean onAccent) {
+        if (v == null) return;
+        Object tag = v.getTag();
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            if (v instanceof TextView && tag instanceof String) {
+                String textTag = (String) tag;
+                if (textTag.startsWith("cardLabel") || "cardFoot".equals(textTag)) {
+                    ((TextView) v).setTextColor(muted);
+                } else if ("cardBody".equals(textTag) || "cardBig".equals(textTag)) {
+                    ((TextView) v).setTextColor(fg);
+                }
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) v;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    styleTree(group.getChildAt(i), surface, sunken, warm, accent,
+                            fg, muted, accentText, bg, ink, false);
+                }
+            }
+            return;
+        }
+
+        // 自己是不是强调色卡片？是的话把 onAccent 置真，
+        // 一路传给所有子 View。原来只在递归子级时判，自己这层漏了。
+        if (tag instanceof String && ((String) tag).startsWith("card:")) {
+            CharSequence cs = (CharSequence)v.getTag(R.id.ox_component);
+            onAccent = "cardAccent".contentEquals(cs);
+        }
+
+        // 这张卡的底色和配好的前景色。
+        //
+        // 材质开启时卡片是半透明的，实际底色 = 卡片色 × alpha + 壁纸色 × (1-alpha)。
+        // 不这么算的话，深色壁纸上会算出「深色卡片配深色字」，
+        // 标签完全看不见（实测「记忆」「设定文件」等全部消失）。
+        int cardBg = onAccent ? accent : surface;
+        if (!onAccent && org.telegram.ox.OxMode.isModernMaterialEnabled()) {
+            org.telegram.ox.ui.shell.OxMaterial.Study study =
+                    org.telegram.ox.OxMode.getMaterialStudy();
+            org.telegram.ox.ui.shell.OxMaterial.Spec spec =
+                    org.telegram.ox.ui.shell.OxMaterial.resolve(
+                            org.telegram.ox.ui.shell.OxMaterial.Layer.CONTENT, study, -1);
+            // 壁纸在深色下压到 42%，浅色 86%
+            float wallDim = org.telegram.ox.ui.skin.SkinEngine.isDark() ? 0.42f : 0.86f;
+            // 按最亮区域算，不用平均值 —— 壁纸明暗不均，
+            // 平均值会让亮区上的卡片文字不够对比（实测右侧「设定文件」
+            // 「待办」「日记」三张卡文字偏淡）。
+            int wallSample = org.telegram.ox.ui.shell.OxWallpaper.sampleBright();
+            int dimmed = Contrast.blend(wallSample, 0xFF000000, 1f - wallDim);
+            cardBg = Contrast.blend(cardBg, dimmed, 1f - spec.alpha);
+        }
+        int cardFg = Contrast.onColor(cardBg, fg, bg, ink);
+
+        if (tag instanceof String) {
+            String t = (String) tag;
+            switch (t) {
+                // 卡片文字按底色自适应。
+                // 原来写死 onAccent ? bg : xxx，日间亮绿卡配米白字只有 1.17:1，
+                // 完全看不清。改成用 Contrast 按实际底色算合格前景色。
+                case "cardLabel":
+                case "cardLabelAccent":
+                    // 标签用最高对比度。
+                    //
+                    // 半透明卡压在雨天壁纸上，斑驳纹理吃掉对比度。
+                    // 这里用 onColor 按 7:1 门槛重算，而不是复用 cardFg
+                    // （cardFg 是按 4.5:1 算的，壁纸纹理下不够）。
+                    ((TextView) v).setTextColor(
+                            onAccent ? cardFg
+                                    : Contrast.onColor(cardBg, 7.0, fg, bg, ink,
+                                            0xFF000000, 0xFFFFFFFF));
+                    break;
+                case "cardBody":
+                case "cardBig":
+                    ((TextView) v).setTextColor(cardFg);
+                    break;
+                case "cardFoot":
+                    // 脚注也不 blend，理由同标签
+                    ((TextView) v).setTextColor(cardFg);
+                    break;
+                case "disc": {
+                    GradientDrawable d = new GradientDrawable();
+                    d.setShape(GradientDrawable.OVAL);
+                    d.setColor(ink);
+                    v.setBackground(d);
+                    break;
+                }
+                case "discIcon":
+                    ((ImageView) v).setColorFilter(bg);
+                    break;
+                case "photoPlaceholder": {
+                    GradientDrawable d = new GradientDrawable();
+                    d.setShape(GradientDrawable.RECTANGLE);
+                    d.setColor(sunken);
+                    d.setCornerRadii(new float[]{
+                            dp(CARD_RADIUS), dp(CARD_RADIUS), dp(CARD_RADIUS), dp(CARD_RADIUS),
+                            0, 0, 0, 0});
+                    v.setBackground(d);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View child = g.getChildAt(i);
+                if (child != null) {
+                    // 子 View 继承父卡片的底色状态
+                    boolean childOnAccent = onAccent;
+                    Object ct = child.getTag();
+                    if (ct instanceof String && ((String) ct).startsWith("card:")) {
+                        CharSequence cs = (CharSequence)child.getTag(R.id.ox_component);
+                        childOnAccent = "cardAccent".contentEquals(cs);
+                    }
+                    styleTree(child, surface, sunken, warm, accent,
+                            fg, muted, accentText, bg, ink, childOnAccent);
+                }
+            }
+        }
+    }
+
+    private void styleRow(@Nullable View row, int surface, int sunken, int warm, int accent) {
+        if (row == null) return;
+        Object tag = row.getTag();
+        if (tag instanceof String && ((String) tag).startsWith("card:")) {
+            styleCard(row, surface, sunken, warm, accent);
+            return;
+        }
+        if (row instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) row;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View child = g.getChildAt(i);
+                if (child != null) styleRow(child, surface, sunken, warm, accent);
+            }
+        }
+    }
+
+    /**
+     * 给卡片上色。
+     *
+     * <p>深色模式下卡片底色和页面底色只差 1-3 个色阶（对比度 1.02），
+     * 边界完全看不出来，视觉上像是卡片边距变小了。
+     * 按 Material Design 3 的做法，深色下用描边代替阴影划分层级：
+     * 卡片加 1dp border 描边，边界就出来了。
+     *
+     * <p>浅色下底色差 1.09 已经够用，不加描边，保持干净。
+     */
+    private void styleCard(@NonNull View card, int surface, int sunken, int warm, int accent) {
+        Object tag = card.getTag();
+        if (!(tag instanceof String) || !((String) tag).startsWith("card:")) return;
+        CharSequence style = (CharSequence)card.getTag(R.id.ox_component);
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            boolean dark = SkinEngine.isDark();
+            int tint = org.telegram.ox.ui.shell.OxMaterial.surface(dark);
+            if ("cardAccent".contentEquals(style)) {
+                tint = Contrast.blend(tint, 0xFFC8EF6A, dark ? .12f : .06f);
+            }
+            org.telegram.ox.ui.shell.OxMaterial.apply(card,
+                    org.telegram.ox.ui.shell.OxMaterial.resolve(
+                            org.telegram.ox.ui.shell.OxMaterial.Layer.CONTENT,
+                            org.telegram.ox.OxMode.getMaterialStudy(), CARD_RADIUS), tint, 0);
+            return;
+        }
+        int color = surface;
+        boolean isAccent = "cardAccent".contentEquals(style);
+        if (isAccent) {
+            color = accent;
+        } else if ("cardWarm".contentEquals(style)) {
+            color = warm;
+        } else if ("cardSunken".contentEquals(style)) {
+            color = sunken;
+        }
+        // ── 材质 ──
+        //
+        // 卡片是内容层（Layer.CONTENT），用 STANDARD 材质：
+        // 轻模糊 + 低不透明度，不折射。这是 Apple Liquid Glass 的分层规则
+        // —— 内容层不施加玻璃折射，只有控件层和浮层才用玻璃。
+        //
+        // 强调色卡（消息 / 在一起）保持不透明，因为它们是视觉焦点，
+        // 半透明会让强调色失效。
+        boolean modern = org.telegram.ox.OxMode.isModernMaterialEnabled();
+
+        // 强调卡：webui 里是 rgba(60,67,55,0.1)，淡淡一层着色，
+        // 不是满饱和的绿。实机原来直接用 accent 铺满，
+        // 截图采样是 #C8EF6A，跟 webui 的 #111214 差了一个数量级。
+        if (modern && isAccent) {
+            org.telegram.ox.ui.shell.OxMaterial.Study study =
+                    org.telegram.ox.OxMode.getMaterialStudy();
+            // webui 强调卡 alpha 0.1–0.2（B 版最高）
+            float accentAlpha = study == org.telegram.ox.ui.shell.OxMaterial.Study.C ? 0.14f : 0.20f;
+            int tinted = Contrast.blend(surface, accent, accentAlpha);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.RECTANGLE);
+            d.setColor((tinted & 0x00FFFFFF) | 0x33F00000);
+            d.setCornerRadius(dp(CARD_RADIUS));
+            ResolvedStyle page = org.telegram.ox.ui.skin.SkinEngine.resolve(
+                    "page", null, org.telegram.ox.ui.skin.SkinEngine.STATE_DEFAULT, null);
+            int border = page.color("borderColor", 0xFF2D2E2B);
+            d.setStroke(dp(1f), (border & 0x00FFFFFF) | 0x3D000000);
+            card.setBackground(d);
+            return;
+        }
+
+        if (modern && !isAccent) {
+            org.telegram.ox.ui.shell.OxMaterial.Study study =
+                    org.telegram.ox.OxMode.getMaterialStudy();
+            org.telegram.ox.ui.shell.OxMaterial.Spec spec =
+                    org.telegram.ox.ui.shell.OxMaterial.resolve(
+                            org.telegram.ox.ui.shell.OxMaterial.Layer.CONTENT,
+                            study, dp(CARD_RADIUS));
+            ResolvedStyle page = org.telegram.ox.ui.skin.SkinEngine.resolve(
+                    "page", null, org.telegram.ox.ui.skin.SkinEngine.STATE_DEFAULT, null);
+            int border = page.color("borderColor", 0xFF2D2E2B);
+            org.telegram.ox.ui.shell.OxMaterial.apply(card, spec, color, border);
+            return;
+        }
+
+        // 实色路径：保持原来的逻辑
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setColor(color);
+        d.setCornerRadius(dp(CARD_RADIUS));
+
+        // 深色下加描边。强调色卡本身够亮，不用描。
+        if (org.telegram.ox.ui.skin.SkinEngine.isDark() && !isAccent) {
+            ResolvedStyle page = org.telegram.ox.ui.skin.SkinEngine.resolve(
+                    "page", null, org.telegram.ox.ui.skin.SkinEngine.STATE_DEFAULT, null);
+            int border = page.color("borderColor", 0xFF2D2E2B);
+            // 1dp 在深色下只有 1.51:1，太淡。1.5dp 配 border 色能到 2:1 左右，
+            // 再深就抢戏了。
+            d.setStroke(dp(CARD_STROKE), border);
+        }
+
+        card.setBackground(d);
+    }
+
+    /** 递归找所有带指定 tag 的 View。 */
+    @NonNull
+    private static java.util.List<View> findAll(@NonNull View rootView, @NonNull String tag) {
+        java.util.List<View> out = new java.util.ArrayList<>();
+        collect(rootView, tag, out);
+        return out;
+    }
+
+    private static void collect(@Nullable View v, @NonNull String tag,
+                                @NonNull java.util.List<View> out) {
+        // 必须判空：ViewGroup.getChildAt 在子 View 被移除的瞬间
+        // 可能返回 null（拖动重建时就会遇到）。
+        if (v == null) return;
+        if (tag.equals(v.getTag())) out.add(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collect(g.getChildAt(i), tag, out);
+            }
+        }
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+}

@@ -1,0 +1,518 @@
+#!/usr/bin/env python3
+"""Protocol and normalization tests for tools/ox-harness-bridge.py.
+
+Run: python3 -m unittest tools/test_ox_harness_bridge.py -v
+No external harness is contacted; fake is in-process and real CLI parsers are
+fed recorded event shapes.
+"""
+
+import importlib.util
+import hashlib
+import http.client
+import socket
+import urllib.parse
+from unittest import mock
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location(
+    "ox_harness_bridge", ROOT / "ox-harness-bridge.py")
+bridge = importlib.util.module_from_spec(spec)
+sys.modules["ox_harness_bridge"] = bridge
+spec.loader.exec_module(bridge)
+
+
+class BridgeHttpTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.token = "test-token-0123456789"
+        args = bridge.parse_args([
+            "--host", "127.0.0.1", "--port", "0",
+            "--workdir", cls.tmp.name,
+            "--allow-root", cls.tmp.name,
+            "--state-dir", cls.tmp.name + "/state",
+            "--token", cls.token, "--enable-fake",
+            "--turn-timeout", "20", "--compact-timeout", "20",
+        ])
+        cls.bridge = bridge.Bridge(args)
+        cls.server = bridge.BridgeHTTPServer(("127.0.0.1", 0), cls.bridge)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        bridge.OPENCODE_SERVER.stop_all()
+        cls.tmp.cleanup()
+
+    def request(self, method, path, body=None, token=None, raw=False):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", data=data, method=method,
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + (token or self.token)})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            payload = resp.read()
+            return resp.status, (payload if raw else json.loads(payload or b"{}"))
+
+    def create(self, harness="fake", **extra):
+        body = {"harness": harness, "cwd": self.tmp.name}
+        body.update(extra)
+        code, obj = self.request("POST", "/v1/sessions", body)
+        self.assertEqual(code, 201, obj)
+        return obj["session"]
+
+    def turn(self, sid, text, attachments=None):
+        body = {"text": text}
+        if attachments:
+            body["attachments"] = attachments
+        code, raw = self.request("POST", f"/v1/sessions/{sid}/turns", body, raw=True)
+        self.assertEqual(code, 200)
+        return [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+
+    def put_upload(self, sid, chunks, size, digest, name="中文图像.png", mime="image/png", kind="image", token=None, message_source=None):
+        message_source = message_source or hashlib.sha256(b"test-message").hexdigest()
+        key = hashlib.sha256((digest + "\0" + mime + "\0" + kind + "\0" + name + "\0" + message_source).encode()).hexdigest()
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        conn.putrequest("PUT", f"/v1/sessions/{sid}/attachments/{key}")
+        for name_, value in {"Authorization": "Bearer " + (token or self.token),
+                "Content-Length": str(size), "Content-Type": "application/octet-stream",
+                "X-Ox-Name": urllib.parse.quote(name), "X-Ox-Mime": mime,
+                "X-Ox-Kind": kind, "X-Ox-SHA256": digest, "X-Ox-Source": message_source}.items():
+            conn.putheader(name_, value)
+        conn.endheaders()
+        try:
+            for chunk in chunks:
+                conn.send(chunk)
+            response = conn.getresponse()
+            return key, response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
+    def small_upload(self, sid, data=b"\x89PNG\r\ncontrolled original image", **kwargs):
+        return self.put_upload(sid, [data], len(data), hashlib.sha256(data).hexdigest(), **kwargs)
+
+    def test_stream_upload_original_bytes_sha_and_real_turn_reference(self):
+        sess = self.create(); sid = sess["session_id"]
+        data = b"\x89PNG\r\nORIGINAL_BYTES_\0\xff"
+        key, status, result = self.small_upload(sid, data)
+        self.assertEqual(status, 201, result)
+        self.assertEqual(result["attachment"]["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(result["attachment"]["name"], "中文图像.png")
+        code, fetched = self.request("GET", f"/v1/sessions/{sid}/attachments/{key}")
+        self.assertEqual(code, 200); self.assertNotIn("path", fetched["attachment"])
+        events = self.turn(sid, "read original", [{"id": key}])
+        self.assertEqual(events[-1]["type"], "done")
+        record = self.bridge.uploaded(self.bridge.registry.get(sid), key)
+        self.assertEqual(Path(record["path"]).read_bytes(), data)
+        self.assertIn(record["path"], events[-1]["text"])
+        self.assertEqual(Path(record["path"]).stat().st_mode & 0o777, 0o600)
+
+    def test_stream_64m_file_is_transferred_in_chunks(self):
+        sess = self.create(); block = bytes(range(256)) * 256
+        checksum = hashlib.sha256()
+        for _ in range(1024): checksum.update(block)
+        key, status, result = self.put_upload(sess["session_id"], (block for _ in range(1024)),
+                64 * 1024 * 1024, checksum.hexdigest(), name="完整64MB.bin", mime="application/octet-stream", kind="file")
+        self.assertEqual(status, 201, result)
+        record = self.bridge.uploaded(self.bridge.registry.get(sess["session_id"]), key)
+        self.assertEqual(record["bytes"], 64 * 1024 * 1024)
+        self.assertEqual(record["sha256"], checksum.hexdigest())
+
+    def test_stream_wrong_checksum_does_not_publish_or_leave_partial(self):
+        sess = self.create(); key, status, _ = self.put_upload(sess["session_id"], [b"modified"], 8, "0" * 64)
+        self.assertEqual(status, 400)
+        self.assertIsNone(self.bridge.uploaded(self.bridge.registry.get(sess["session_id"]), key))
+        self.assertFalse(list((Path(self.tmp.name) / ".ox-attachments" / sess["session_id"]).iterdir()))
+
+    def test_stream_uploads_cannot_cross_session_ownership(self):
+        owner = self.create(); other = self.create(); key, code, _ = self.small_upload(owner["session_id"])
+        self.assertEqual(code, 201)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("GET", f"/v1/sessions/{other['session_id']}/attachments/{key}")
+        self.assertEqual(ctx.exception.code, 404)
+        ctx.exception.close()
+        events = self.turn(other["session_id"], "wrong owner", [{"id": key}])
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(self.bridge.registry.get(other["session_id"]).turn_count, 0)
+
+    def test_stream_retry_and_registry_reload_keep_same_owned_file(self):
+        sess = self.create(); sid = sess["session_id"]; key, code, _ = self.small_upload(sid)
+        self.assertEqual(code, 201); first = self.bridge.uploaded(self.bridge.registry.get(sid), key)
+        key2, code, _ = self.small_upload(sid)
+        self.assertEqual(code, 201); self.assertEqual(key2, key)
+        second = self.bridge.uploaded(self.bridge.registry.get(sid), key)
+        self.assertEqual(first["path"], second["path"])
+        self.assertEqual(len(list(Path(first["path"]).parent.iterdir())), 1)
+        cold = bridge.Bridge(self.bridge.args)
+        self.assertEqual(cold.uploaded(cold.registry.get(sid), key)["sha256"], first["sha256"])
+
+    def test_stream_changed_remote_file_fails_before_native_turn(self):
+        sess = self.create(); sid = sess["session_id"]; key, code, _ = self.small_upload(sid)
+        self.assertEqual(code, 201); record = self.bridge.uploaded(self.bridge.registry.get(sid), key)
+        Path(record["path"]).write_bytes(b"changed")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("GET", f"/v1/sessions/{sid}/attachments/{key}")
+        self.assertEqual(ctx.exception.code, 409)
+        ctx.exception.close()
+        events = self.turn(sid, "do not consume changed file", [{"id": key}])
+        self.assertEqual(events[-1]["type"], "error"); self.assertEqual(self.bridge.registry.get(sid).turn_count, 0)
+
+    def test_stream_symlink_directory_cannot_escape_workspace(self):
+        folder = Path(self.tmp.name) / "symlink-upload"; folder.mkdir()
+        elsewhere = Path(self.tmp.name) / "outside-upload"; elsewhere.mkdir()
+        (folder / ".ox-attachments").symlink_to(elsewhere, target_is_directory=True)
+        sess = self.create(cwd=str(folder)); _, code, _ = self.small_upload(sess["session_id"])
+        self.assertEqual(code, 400); self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_stream_registry_failure_is_not_acknowledged_and_retry_recovers(self):
+        sess = self.create(); sid = sess["session_id"]
+        with mock.patch.object(self.bridge.registry, "save", side_effect=OSError("controlled disk failure")):
+            key, code, _ = self.small_upload(sid)
+        self.assertEqual(code, 500); self.assertIsNone(self.bridge.uploaded(self.bridge.registry.get(sid), key))
+        key2, code, result = self.small_upload(sid)
+        self.assertEqual(code, 201, result); self.assertEqual(key2, key)
+        self.assertIsNotNone(self.bridge.uploaded(self.bridge.registry.get(sid), key))
+
+    def test_stream_oversize_and_unauthorized_requests_are_rejected_before_read(self):
+        sess = self.create(); sid = sess["session_id"]
+        for size, kind in [(16 * 1024 * 1024 + 1, "image"), (64 * 1024 * 1024 + 1, "file")]:
+            _, code, _ = self.put_upload(sid, [], size, "0" * 64, kind=kind)
+            self.assertEqual(code, 400)
+        _, code, _ = self.small_upload(sid, token="wrong")
+        self.assertEqual(code, 401)
+        self.assertEqual(self.bridge.registry.get(sid).uploads, {})
+
+    def test_stream_more_than_eight_references_are_not_silently_dropped(self):
+        sess = self.create(); key, code, _ = self.small_upload(sess["session_id"])
+        self.assertEqual(code, 201)
+        events = self.turn(sess["session_id"], "nine references", [{"id": key}] * 9)
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(self.bridge.registry.get(sess["session_id"]).turn_count, 0)
+
+    def test_stream_interrupted_upload_removes_partial_and_has_no_receipt(self):
+        sess = self.create(); sid = sess["session_id"]
+        content = b"x" * 65536; digest = hashlib.sha256(content).hexdigest()
+        message_source = hashlib.sha256(b"partial-message").hexdigest()
+        key = hashlib.sha256((digest + "\0application/octet-stream\0file\0partial.bin\0" + message_source).encode()).hexdigest()
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.putrequest("PUT", f"/v1/sessions/{sid}/attachments/{key}")
+        for name, value in {"Authorization": "Bearer " + self.token, "Content-Length": str(len(content)),
+                "X-Ox-SHA256": digest, "X-Ox-Source": message_source, "X-Ox-Name": "partial.bin", "X-Ox-Mime": "application/octet-stream", "X-Ox-Kind": "file"}.items():
+            conn.putheader(name, value)
+        conn.endheaders(); conn.send(content[:1024]); conn.sock.shutdown(socket.SHUT_WR)
+        try:
+            response = conn.getresponse(); body = response.read()
+            self.assertEqual(response.status, 400, body)
+        finally:
+            conn.close()
+        self.assertIsNone(self.bridge.uploaded(self.bridge.registry.get(sid), key))
+        self.assertEqual(list((Path(self.tmp.name) / ".ox-attachments" / sid).iterdir()), [])
+
+    def test_stream_image_limit_and_capability_are_actual(self):
+        _, health = self.request("GET", "/v1/health")
+        self.assertEqual(health["uploads"]["max_image_bytes"], 16 * 1024 * 1024)
+        self.assertEqual(health["uploads"]["max_file_bytes"], 64 * 1024 * 1024)
+        self.assertEqual(health["uploads"]["scope"], "session")
+        sess = self.create(); block = bytes(range(256)) * 256; checksum = hashlib.sha256()
+        for _ in range(256): checksum.update(block)
+        key, code, result = self.put_upload(sess["session_id"], (block for _ in range(256)), 16 * 1024 * 1024,
+                checksum.hexdigest(), name="原始图.png", mime="image/png", kind="image")
+        self.assertEqual(code, 201, result)
+        self.assertEqual(self.bridge.uploaded(self.bridge.registry.get(sess["session_id"]), key)["bytes"], 16 * 1024 * 1024)
+
+    def test_stream_same_bytes_under_different_names_do_not_mutate_prior_receipt(self):
+        sess = self.create(); sid = sess["session_id"]
+        first, code, _ = self.small_upload(sid, name="first.png"); self.assertEqual(code, 201)
+        second, code, _ = self.small_upload(sid, name="second.png"); self.assertEqual(code, 201)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.bridge.uploaded(self.bridge.registry.get(sid), first)["name"], "first.png")
+        self.assertEqual(self.bridge.uploaded(self.bridge.registry.get(sid), second)["name"], "second.png")
+
+    def test_stream_explicit_new_message_can_reupload_without_overwriting_changed_old_copy(self):
+        sess = self.create(); sid = sess["session_id"]
+        old, code, _ = self.small_upload(sid); self.assertEqual(code, 201)
+        old_path = Path(self.bridge.uploaded(self.bridge.registry.get(sid), old)["path"])
+        old_path.write_bytes(b"remote edited working copy")
+        new, code, _ = self.small_upload(sid, message_source=hashlib.sha256(b"explicit-new-message").hexdigest())
+        self.assertEqual(code, 201); self.assertNotEqual(old, new)
+        self.assertEqual(old_path.read_bytes(), b"remote edited working copy")
+        self.assertNotEqual(Path(self.bridge.uploaded(self.bridge.registry.get(sid), new)["path"]), old_path)
+
+    def test_stream_historical_index_keeps_more_than_eight_distinct_files(self):
+        sess = self.create(); sid = sess["session_id"]; refs=[]
+        for i in range(9):
+            key, code, _ = self.small_upload(sid, message_source=hashlib.sha256(("history-"+str(i)).encode()).hexdigest())
+            self.assertEqual(code, 201); refs.append({"id":key})
+        code, raw = self.request("POST", f"/v1/sessions/{sid}/turns", {"text":"review historical files","history_attachments":refs}, raw=True)
+        events=[json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+        self.assertEqual(code,200); self.assertEqual(events[-1]["type"],"done")
+        for ref in refs:
+            self.assertIn(self.bridge.uploaded(self.bridge.registry.get(sid),ref["id"])["path"],events[-1]["text"])
+        self.assertEqual(self.bridge.registry.get(sid).turn_count,1)
+
+    def test_stream_historical_index_cannot_borrow_another_sessions_upload(self):
+        owner=self.create();other=self.create();key,code,_=self.small_upload(owner["session_id"]);self.assertEqual(code,201)
+        _, raw=self.request("POST", f"/v1/sessions/{other['session_id']}/turns", {"text":"wrong historical source","history_attachments":[{"id":key}]},raw=True)
+        events=[json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+        self.assertEqual(events[-1]["type"],"error");self.assertEqual(self.bridge.registry.get(other["session_id"]).turn_count,0)
+
+    def test_stream_publication_does_not_require_hard_link_permission(self):
+        sess=self.create()
+        with mock.patch.object(bridge.os,"link",side_effect=PermissionError("Android sandbox forbids hard links")):
+            key,code,result=self.small_upload(sess["session_id"])
+        self.assertEqual(code,201,result)
+        stored=self.bridge.uploaded(self.bridge.registry.get(sess["session_id"]),key)
+        self.assertTrue(Path(stored["path"]).is_file())
+
+    def test_stream_old_flat_receipt_survives_upgrade_reload_and_retry(self):
+        sess = self.create(); sid = sess["session_id"]
+        key, code, _ = self.small_upload(sid)
+        self.assertEqual(code, 201)
+        stored = self.bridge.uploaded(self.bridge.registry.get(sid), key)
+        current = Path(stored["path"])
+        flat = current.parent.parent / (key + ".png")
+        current.rename(flat); current.parent.rmdir()
+        with self.bridge.registry.lock:
+            self.bridge.registry.get(sid).uploads[key]["file"] = flat.name
+            self.bridge.registry.save()
+        cold = bridge.Bridge(self.bridge.args)
+        self.assertEqual(cold.uploaded(cold.registry.get(sid), key)["path"], str(flat))
+        _, receipt = self.request("GET", f"/v1/sessions/{sid}/attachments/{key}")
+        self.assertEqual(receipt["attachment"]["sha256"], stored["sha256"])
+        _, code, _ = self.small_upload(sid)
+        self.assertEqual(code, 201)
+        self.assertEqual(self.bridge.uploaded(self.bridge.registry.get(sid), key)["path"], str(flat))
+        self.assertFalse((flat.parent / key).exists())
+
+    def test_health_requires_token(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("GET", "/v1/health", token="wrong")
+        self.assertEqual(ctx.exception.code, 401)
+        ctx.exception.close()
+        code, obj = self.request("GET", "/v1/health")
+        self.assertEqual(code, 200)
+        self.assertTrue(obj["ok"])
+        self.assertEqual(obj["bridge"], "orionekox-harness-bridge")
+        self.assertIn("fake", obj["harnesses"])
+        self.assertTrue(obj["harnesses"]["fake"]["found"])
+
+    def test_fake_turn_events_and_done(self):
+        sess = self.create()
+        events = self.turn(sess["session_id"], "hello")
+        kinds = [e["type"] for e in events]
+        self.assertIn("text", kinds)
+        self.assertIn("tool_call", kinds)
+        self.assertIn("tool_result", kinds)
+        self.assertEqual(kinds[-1], "done")
+        self.assertEqual(events[0]["type"], "session")
+        done = events[-1]
+        self.assertEqual(done["text"], "fake:hello")
+        self.assertEqual(done["native_session"], sess["session_id"])
+        self.assertIn("context", done)
+        self.assertEqual(done["context"]["prompt_tokens"], len("hello"))
+        self.assertEqual(done["context"]["context_budget"], 1000)
+        # second turn resumes the same fake session
+        events2 = self.turn(sess["session_id"], "again")
+        self.assertEqual(events2[-1]["session_id"], sess["session_id"])
+
+    def test_context_endpoint_reports_harness_state(self):
+        sess = self.create()
+        code, obj = self.request("GET", f"/v1/sessions/{sess['session_id']}/context")
+        self.assertEqual(code, 200)
+        self.assertTrue(obj["ok"])
+        self.assertEqual(obj["context"], {})
+        self.turn(sess["session_id"], "hello context")
+        code, obj = self.request("GET", f"/v1/sessions/{sess['session_id']}/context")
+        self.assertEqual(code, 200)
+        self.assertEqual(obj["harness"], "fake")
+        self.assertEqual(obj["context"]["prompt_tokens"], len("hello context"))
+        self.assertEqual(obj["context"]["context_budget"], 1000)
+        self.assertFalse(obj["context"]["should_compact"])
+        self.assertIn("usage", obj["context"])
+
+    def test_fake_attachment_is_written(self):
+        sess = self.create()
+        payload = {"name": "../evil name.txt", "mime": "text/plain",
+                   "kind": "file",
+                   "base64": "aGVsbG8tYXR0YWNobWVudA=="}
+        events = self.turn(sess["session_id"], "with file", [payload])
+        joined = " ".join(e.get("text", "") for e in events)
+        self.assertIn("attachments=", joined)
+        files = list((Path(self.tmp.name) / ".ox-attachments").glob("*"))
+        self.assertTrue(files)
+        self.assertNotIn("evil name", files[0].name)
+        self.assertEqual(files[0].read_text(), "hello-attachment")
+
+    def test_fake_error_event(self):
+        sess = self.create()
+        events = self.turn(sess["session_id"], "please fail")
+        self.assertIn("error", [e["type"] for e in events])
+        self.assertNotIn("done", [e["type"] for e in events])
+
+    def test_fake_compact(self):
+        sess = self.create()
+        code, obj = self.request(
+            "POST", f"/v1/sessions/{sess['session_id']}/compact", {})
+        self.assertEqual(code, 200)
+        self.assertTrue(obj["ok"])
+        self.assertIn("fake compaction", obj["result"])
+        self.assertEqual(obj["session_id"], sess["session_id"])
+
+    def test_session_persistence(self):
+        sess = self.create()
+        reloaded = bridge.Registry(Path(self.tmp.name) / "state" / "sessions.json")
+        found = reloaded.get(sess["session_id"])
+        self.assertIsNotNone(found)
+        self.assertEqual(found.harness, "fake")
+
+    def test_unknown_session_and_harness(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("POST", "/v1/sessions/oxs_0000000000000000/turns",
+                         {"text": "x"})
+        self.assertEqual(ctx.exception.code, 404)
+        ctx.exception.close()
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("POST", "/v1/sessions", {"harness": "nope"})
+        self.assertEqual(ctx.exception.code, 400)
+        ctx.exception.close()
+
+    def test_delete_session(self):
+        sess = self.create()
+        code, obj = self.request("DELETE", f"/v1/sessions/{sess['session_id']}")
+        self.assertEqual(code, 200)
+        self.assertTrue(obj["ok"])
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("GET", f"/v1/sessions/{sess['session_id']}")
+        self.assertEqual(ctx.exception.code, 404)
+        ctx.exception.close()
+
+
+class ParserTest(unittest.TestCase):
+    def state(self, sid="oxs_0123456789abcdef", native=""):
+        return {"session": sid, "native": native, "text": "", "final": "",
+                "usage": {}, "is_error": False, "error_text": "",
+                "result_seen": False, "saw_partial": False,
+                "tools_seen": set(), "tool_names": {}}
+
+    def test_commandcode_text_tool_and_done(self):
+        st = self.state()
+        events = []
+        fixtures = [
+            {"type": "event", "event": {"type": "run_start", "sessionId": "abc"}},
+            {"type": "event", "event": {"type": "text_delta", "delta": "O"}},
+            {"type": "event", "event": {"type": "text_delta", "delta": "K"}},
+            {"type": "event", "event": {"type": "tool_queued",
+                                        "toolCallId": "t1", "toolName": "bash",
+                                        "input": {"command": "echo hi"}}},
+            {"type": "event", "event": {"type": "tool_completed",
+                                        "toolCallId": "t1", "toolName": "bash",
+                                        "result": "hi"}},
+            {"type": "event", "event": {"type": "run_end", "result": {
+                "finalText": "OK", "nextState": {"sessionId": "abc"}}}},
+            {"type": "result", "subtype": "success", "sessionId": "abc",
+             "finalText": "OK"},
+        ]
+        for fixture in fixtures:
+            events.extend(bridge.parse_commandcode_event(fixture, st))
+        kinds = [e["type"] for e in events]
+        self.assertEqual(st["native"], "abc")
+        self.assertEqual(st["final"], "OK")
+        self.assertIn("tool_call", kinds)
+        self.assertIn("tool_result", kinds)
+        self.assertEqual([e["text"] for e in events if e["type"] == "text"], ["O", "K"])
+
+    def test_commandcode_error_result(self):
+        st = self.state()
+        list(bridge.parse_commandcode_event(
+            {"type": "result", "subtype": "error", "sessionId": "abc",
+             "error": "Rate limit exceeded."}, st))
+        self.assertTrue(st["is_error"])
+        self.assertIn("Rate limit", st["error_text"])
+
+    def test_opencode_text_and_tool(self):
+        st = self.state()
+        events = []
+        events.extend(bridge.parse_opencode_event(
+            {"type": "step_start", "sessionID": "ses_1", "part": {}}, st))
+        events.extend(bridge.parse_opencode_event(
+            {"type": "tool_use", "sessionID": "ses_1", "part": {
+                "type": "tool", "tool": "shell",
+                "state": {"status": "completed", "input": {"command": "printf x"},
+                          "output": "x"}}}, st))
+        events.extend(bridge.parse_opencode_event(
+            {"type": "text", "sessionID": "ses_1",
+             "part": {"text": "x"}}, st))
+        self.assertEqual(st["native"], "ses_1")
+        self.assertIn("session", [e["type"] for e in events])
+        call = [e for e in events if e["type"] == "tool_call"][0]
+        self.assertEqual(call["name"], "shell")
+        result = [e for e in events if e["type"] == "tool_result"][0]
+        self.assertEqual(result["content"], "x")
+
+    def test_claude_partial_and_tool(self):
+        st = self.state(native="11111111-1111-1111-1111-111111111111")
+        events = []
+        events.extend(bridge.parse_claude_event(
+            {"type": "system", "subtype": "init",
+             "session_id": st["native"], "model": "m", "tools": ["Bash"]}, st))
+        events.extend(bridge.parse_claude_event(
+            {"type": "stream_event", "event": {
+                "type": "content_block_delta",
+                "delta": {"type": "text_delta", "text": "hi"}}}, st))
+        events.extend(bridge.parse_claude_event(
+            {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "hi"},
+                {"type": "tool_use", "id": "tu1", "name": "Bash",
+                 "input": {"command": "true"}}]}}, st))
+        events.extend(bridge.parse_claude_event(
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "tu1",
+                 "content": [{"type": "text", "text": "done"}]}]}}, st))
+        events.extend(bridge.parse_claude_event(
+            {"type": "result", "session_id": st["native"], "result": "hi",
+             "is_error": False, "usage": {"input_tokens": 3}}, st))
+        self.assertTrue(st["saw_partial"])
+        self.assertEqual(st["final"], "hi")
+        # partial delta only once, not duplicated by the assistant message
+        self.assertEqual([e["text"] for e in events if e["type"] == "text"], ["hi"])
+        result = [e for e in events if e["type"] == "tool_result"][0]
+        self.assertEqual(result["name"], "Bash")
+        self.assertEqual(result["content"], "done")
+
+    def test_opencode_context_normalization(self):
+        ctx = bridge.merge_opencode_session_context({}, {"data": {
+            "tokens": {"input": 1197, "output": 73, "reasoning": 320,
+                       "cache": {"read": 15296, "write": 5}},
+            "model": {"id": "mimo-v2.6-flash-free", "providerID": "opencode"},
+            "cost": 0}})
+        self.assertEqual(ctx["usage"]["input"], 1197)
+        self.assertEqual(ctx["usage"]["cache_read"], 15296)
+        self.assertEqual(ctx["model"], "mimo-v2.6-flash-free")
+        self.assertEqual(ctx["provider"], "opencode")
+
+    def test_claude_auth_error(self):
+        st = self.state()
+        list(bridge.parse_claude_event(
+            {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "Failed to authenticate."}]}}, st))
+        list(bridge.parse_claude_event(
+            {"type": "result", "session_id": "x", "result": "Failed to authenticate.",
+             "is_error": True}, st))
+        self.assertTrue(st["is_error"])
+        self.assertIn("authenticate", st["error_text"])
+
+
+if __name__ == "__main__":
+    unittest.main()

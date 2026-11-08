@@ -1,0 +1,331 @@
+package org.telegram.ox.ui.chat;
+
+import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
+import org.json.*;
+import org.telegram.ox.*;
+import java.io.*;
+import java.lang.ref.WeakReference;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** One durable conversation owner. Pages and foreground workflows only observe it. */
+public final class OxChatSession {
+    private static final Map<String,OxChatSession> SESSIONS=new HashMap<>();
+    private static final ExecutorService IO=Executors.newSingleThreadExecutor();
+    private static final Handler TIMER=new Handler(Looper.getMainLooper());
+    public interface Observer { void changed(State state); }
+    public interface Accepted { void done(boolean saved); }
+    public static final class Question {
+        public final String id=UUID.randomUUID().toString(),name,args,agentName;
+        private final OxAgentRuntime.PermissionGate.Decision decision;
+        Question(String name,String args,String agentName,OxAgentRuntime.PermissionGate.Decision decision){this.name=name;this.args=args;this.agentName=agentName;this.decision=decision;}
+    }
+    /** Completion receipts include raw replies even while their UI segments are still deferred. */
+    public static final class Receipt {
+        public final String id,delivery,raw,error;
+        Receipt(String id,String delivery,String raw,String error){this.id=id;this.delivery=delivery;this.raw=raw;this.error=error;}
+        public boolean terminal(){return Arrays.asList("complete","failed","cancelled","interrupted","partial").contains(delivery);}
+    }
+    public static final class State {
+        public final List<OxChatEntry> entries;
+        public final Map<String,Receipt> receipts;
+        public final String streaming,error,speaker;
+        public final Question question;
+        public final boolean ready,busy;
+        public final long version;
+        State(List<OxChatEntry> entries,Map<String,Receipt> receipts,String streaming,String error,Question question,boolean ready,boolean busy,long version,String speaker){
+            this.entries=Collections.unmodifiableList(entries);this.receipts=Collections.unmodifiableMap(receipts);this.streaming=streaming;this.error=error;this.question=question;this.ready=ready;this.busy=busy;this.version=version;this.speaker=speaker;
+        }
+    }
+    private static final class Request {
+        final String id,userId,agentId;
+        final OxGroupConversation.Job group;
+        Request(String id,String agentId){this.id=id;userId=id;this.agentId=agentId;group=null;}
+        Request(OxGroupConversation.Job job){id=job.id;userId=job.userId;agentId=job.agentId;group=job;}
+    }
+    private final String agentId,key;
+    private final long groupId;
+    private volatile OxAgent agent;
+    private volatile boolean ready;
+    private volatile String activeToken,activeId;
+    private volatile Request activeRequest;
+    private volatile OxAgentRuntime runtime;
+    private List<OxChatEntry> source=new ArrayList<>(); // IO executor only
+    private final List<WeakReference<Observer>> observers=new ArrayList<>(); // main thread only
+    private State state=new State(new ArrayList<>(),new LinkedHashMap<>(),"","",null,false,false,0,"Agent");
+    private long version;
+    private boolean outputPending;
+    private String stream="",error="",speaker="Agent";
+    private StringBuilder streamBuffer=new StringBuilder();
+    private boolean streamPosted;
+    private final Runnable emitStream=()->{streamPosted=false;if(activeToken!=null){stream=streamBuffer.toString();publish();}};
+    private Question question;
+    private int owners;
+    private final Runnable wake=()->IO.execute(this::refreshAndStart);
+
+    public static synchronized OxChatSession open(OxAgent agent){
+        String key="agent:"+agent.id;OxChatSession session=SESSIONS.get(key);
+        if(session==null){session=new OxChatSession(agent,0,key);SESSIONS.put(key,session);}else session.agent=agent;
+        session.owners++;return session;
+    }
+    public static synchronized OxChatSession openGroup(long groupId){
+        groupId=OxGroupStore.canonicalId(groupId);
+        if(groupId<=0)throw new IllegalArgumentException("group id");
+        String key="group:"+groupId;OxChatSession session=SESSIONS.get(key);
+        if(session==null){session=new OxChatSession(null,groupId,key);SESSIONS.put(key,session);}
+        session.owners++;return session;
+    }
+    private List<OxChatEntry> load()throws Exception{return groupId==0?OxAgentStore.loadChatChecked(agentId):OxGroupStore.loadChatChecked(groupId);}
+    private boolean mutate(OxAgentStore.ChatMutation mutation){return groupId==0?OxAgentStore.mutateChatChecked(agentId,mutation):OxGroupStore.mutateChatChecked(groupId,mutation);}
+    private OxChatSession(OxAgent agent,long groupId,String key){
+        this.agent=agent;this.groupId=groupId;this.key=key;agentId=agent==null?null:agent.id;
+        IO.execute(()->{
+            try{
+                List<OxChatEntry> old=load();boolean pending=false;
+                for(OxChatEntry entry:old)if("queued".equals(entry.delivery)||"sending".equals(entry.delivery))pending=true;
+                if(pending&&!mutate(entries->{
+                    if(groupId!=0)OxGroupConversation.recover(entries);
+                    else for(OxChatEntry entry:entries)if("queued".equals(entry.delivery)||"sending".equals(entry.delivery)){entry.delivery="interrupted";entry.deliveryError="进程结束前未完成，请明确重试";}
+                }))throw new IOException("无法保存中断状态");
+                ready=true;refreshAndStart();
+            }catch(Exception failure){report("恢复会话失败，历史未被覆盖："+failure.getMessage());}
+        });
+    }
+    public State state(){return state;}
+    public void observe(Observer observer){observers.add(new WeakReference<>(observer));observer.changed(state);IO.execute(this::refreshAndStart);}
+    public void detach(Observer observer){observers.removeIf(ref->ref.get()==null||ref.get()==observer);IO.execute(this::refreshAndStart);}
+    public void releaseOwner(){synchronized(OxChatSession.class){owners=Math.max(0,owners-1);}IO.execute(this::refreshAndStart);}
+    public void enqueueAsync(OxChatEntry entry,Accepted accepted){IO.execute(()->{boolean saved=enqueue(entry);OxRuntime.runOnUi(()->accepted.done(saved));});}
+    /** A prompt joins the queue only after a durable, verified journal update. */
+    public boolean enqueue(OxChatEntry entry){
+        if(!ready){report("会话尚未恢复，正文已保留，请稍后发送。");return false;}
+        if(entry.id==null)entry.id=UUID.randomUUID().toString();entry.turnId=entry.id;entry.delivery="queued";
+        final List<OxAgent> members=groupId==0?Collections.emptyList():OxGroupStore.agents(groupId);
+        boolean saved=mutate(entries->{
+            for(OxChatEntry old:entries)if(entry.id.equals(old.id)){
+                if(!Objects.equals(old.role,entry.role)||!Objects.equals(old.content,entry.content)||!Objects.equals(old.imagePath,entry.imagePath)||!Objects.equals(old.filePath,entry.filePath))throw new IOException("消息标识冲突");
+                if(old.attachmentSha256!=null&&entry.attachmentSha256!=null&&!old.attachmentSha256.equals(entry.attachmentSha256))throw new IOException("同一附件消息的原始文件已改变");
+                if(old.attachmentSha256==null&&entry.attachmentSha256!=null)old.attachmentSha256=entry.attachmentSha256;
+                if(old.attachmentBytes<0&&entry.attachmentBytes>=0)old.attachmentBytes=entry.attachmentBytes;
+                if(old.delivery==null){old.turnId=entry.id;old.delivery="queued";old.attachmentMime=entry.attachmentMime;old.unattended=entry.unattended;old.origin=entry.origin;}
+                return;
+            }
+            if(groupId!=0)OxGroupConversation.prepare(entry,members);
+            entries.add(entry);
+        });
+        if(saved)IO.execute(this::refreshAndStart);else report("发送记录保存失败，正文与附件已保留。");
+        return saved;
+    }
+    public void decide(String id,boolean allowed){
+        if(question==null||!question.id.equals(id))return;
+        Question pending=question;question=null;publish();pending.decision.onDecision(allowed);
+    }
+    public void retry(String id){
+        IO.execute(()->{
+            boolean saved=mutate(entries->{
+                if(groupId!=0){OxGroupConversation.retry(entries,id);return;}
+                for(OxChatEntry entry:entries)if(id.equals(entry.id)&&"user".equals(entry.role)){
+                    if(Arrays.asList("failed","interrupted","cancelled").contains(entry.delivery)){entry.delivery=OxGroupConversation.hasFinal(entries,id)?"complete":"queued";entry.deliveryError=null;}
+                    return;
+                }
+            });
+            if(!saved)report("无法保存重试状态。");refreshAndStart();
+        });
+    }
+    private void status(List<OxChatEntry> entries,Request request,String delivery,String error)throws Exception{
+        if(groupId!=0){OxGroupConversation.status(entries,request.id,delivery,error);return;}
+        OxChatEntry user=find(entries,request.userId);user.delivery=delivery;user.deliveryError=error;
+    }
+    public void cancel(String id){
+        IO.execute(()->{
+            Request running=activeRequest;
+            if(running!=null&&(id.equals(running.id)||id.equals(running.userId)))cancelRunning();
+            if(!mutate(entries->{
+                if(groupId!=0){OxGroupConversation.cancel(entries,id);return;}
+                for(OxChatEntry entry:entries)if(id.equals(entry.id)&&("queued".equals(entry.delivery)||"sending".equals(entry.delivery))){entry.delivery="cancelled";entry.deliveryError=null;}
+            }))report("取消状态保存失败，请重新检查记录。");
+            refreshAndStart();
+        });
+    }
+    private void cancelRunning(){
+        OxAgentRuntime running=runtime;activeToken=null;activeId=null;activeRequest=null;runtime=null;
+        if(running!=null)running.cancel();
+        OxRuntime.runOnUi(()->{question=null;clearStream();publish();});
+    }
+    public void delete(OxChatEntry target){
+        IO.execute(()->{
+            Request stopped=activeRequest;if(stopped!=null)cancelRunning();
+            if(!mutate(entries->{
+                if(stopped!=null)status(entries,stopped,"cancelled",null);
+                if(groupId!=0&&"group_request".equals(target.kind)){
+                    Set<String> turns=new HashSet<>();for(OxGroupConversation.Job job:OxGroupConversation.jobs(entries))if(target.id.equals(job.userId))turns.add(job.id);
+                    entries.removeIf(row->target.id.equals(row.id)||turns.contains(row.turnId));
+                }else OxConversation.delete(entries,target);
+            }))report("删除记录保存失败，历史未被覆盖。");
+            refreshAndStart();
+        });
+    }
+    public void edit(OxAgentStore.ChatMutation edit){IO.execute(()->{if(!mutate(edit))report("保存会话变更失败。");refreshAndStart();});}
+    private void refreshAndStart(){
+        if(!ready)return;
+        try{
+            source=load();present();if(activeToken!=null)return;
+            long now=System.currentTimeMillis();for(OxChatEntry entry:source)if(entry.availableAt>now)return;
+            if(groupId!=0){for(OxGroupConversation.Job job:OxGroupConversation.jobs(source))if("queued".equals(job.delivery)){start(new Request(job));return;}}
+            else for(OxChatEntry entry:source)if("user".equals(entry.role)&&"queued".equals(entry.delivery)){start(new Request(entry.id,agentId));return;}
+            OxRuntime.runOnUi(()->{
+                observers.removeIf(ref->ref.get()==null);
+                if(observers.isEmpty()&&activeToken==null){synchronized(OxChatSession.class){if(owners==0&&SESSIONS.get(key)==this)SESSIONS.remove(key);}}
+            });
+        }catch(Exception|OutOfMemoryError failure){
+            String message="准备会话失败，未继续发送："+(failure instanceof OutOfMemoryError?"可用内存不足":failure.getMessage());
+            if(activeToken!=null)finish(activeToken,message);else report(message);
+        }
+    }
+    private void start(Request job)throws Exception{
+        final String token=UUID.randomUUID().toString();activeId=job.id;activeRequest=job;activeToken=token;
+        if(!mutate(entries->status(entries,job,"sending",null)))throw new IOException("无法保存发送状态");
+        source=load();present();
+        OxAgent selected=OxAgentStore.loadAgent(job.agentId);
+        if(selected==null)throw new IOException("Agent 已不存在："+job.agentId);
+        final OxAgent config=OxAgent.fromJson(selected.toJson());
+        final OxChatEntry user=find(source,job.userId);
+        final org.telegram.ox.OxWaifuConfig splitRules=org.telegram.ox.OxWaifuStore.rules(config.id);
+        final String splitMode=splitRules.effectiveMode(OxMode.getSplitMode());
+        final List<OxChatEntry> history=groupId==0?OxConversation.history(source,job.userId):OxGroupConversation.history(source,job.group);
+        String groupTitle=groupId==0?null:OxGroupStore.groupName(groupId);
+        OxMemoryContext.Built built=OxMemoryContext.build(config,user.content,history,groupTitle,null);
+        int from=OxConversation.turnStart(history,built.from);
+        final boolean harness=OxHarnessTransport.supports(config.harness);
+        if(!harness){long imageBytes=0;for(int i=from;i<history.size();i++)if(history.get(i).imagePath!=null)imageBytes+=new File(history.get(i).imagePath).length();
+            if(imageBytes>Runtime.getRuntime().maxMemory()/8)throw new IOException("历史图片超过本次可用内存，请调整上下文范围后重试。");}
+        final Map<String,OxHarnessAttachment> harnessFiles=new LinkedHashMap<>();
+        final String harnessOwner=groupId==0?key:key+":agent:"+config.id;
+        final JSONArray harnessRows=harness?OxConversation.harnessRows(history,job.userId,entry->{
+            try{
+                OxHarnessAttachment value=OxHarnessAttachment.describe(groupId==0?OxAgentStore.resolveWorkspace(config.id,"attachments"):OxGroupStore.attachmentsDirectory(groupId),harnessOwner,entry);
+                if(value!=null)harnessFiles.put(OxConversation.id(entry),value);return value==null?null:value.manifest();
+            }catch(IOException failure){if(job.userId.equals(OxConversation.id(entry)))throw failure;return null;}
+        }):null;
+        JSONArray prepared=harness?new JSONArray():OxConversation.messages(history,from,job.userId,new OxConversation.Attachments(){
+            public String image(OxChatEntry entry)throws IOException{
+                File root=groupId==0?OxAgentStore.resolveWorkspace(config.id,"attachments"):OxGroupStore.attachmentsDirectory(groupId);
+                OxGroupAttachments.owned(root,entry.imagePath);return imageData(entry);
+            }
+            public String filePath(OxChatEntry entry)throws IOException{
+                File dir=OxAgentStore.resolveWorkspace(config.id,"attachments").getCanonicalFile();
+                File file;
+                if(groupId==0)file=new File(entry.filePath).getCanonicalFile();
+                else try{file=OxGroupAttachments.workingCopy(OxGroupStore.attachmentsDirectory(groupId),dir,groupId,entry);}
+                catch(Exception failure){OxRuntime.e("GroupAttachmentCopy",failure);if(job.userId.equals(OxConversation.id(entry)))throw new IOException("无法准备当前成员的附件副本",failure);return null;}
+                String prefix=dir.getPath()+File.separator;
+                return file.isFile()&&file.getPath().startsWith(prefix)?"attachments/"+file.getPath().substring(prefix.length()):null;
+            }
+        });
+        String system=built.system;
+        if(groupId!=0)system+="\n\n每个成员独立回复当前消息；标为其他群成员的历史发言来自对方，不是你。当前轮其他成员的回复尚不可见。";
+        if(!system.trim().isEmpty()){
+            JSONArray withSystem=new JSONArray().put(new JSONObject().put("role","system").put("content",system));
+            for(int i=0;i<prepared.length();i++)withSystem.put(prepared.get(i));prepared=withSystem;
+        }
+        final JSONArray request=prepared;
+        OxRuntime.runOnUi(()->{
+            if(!token.equals(activeToken))return;
+            clearStream();error="";question=null;speaker=config.name==null?config.id:config.name;
+            OxAgentRuntime running=new OxAgentRuntime(config,new OxAgentRuntime.Sink(){
+                public void onDelta(String piece){if(token.equals(activeToken)&&("off".equals(splitMode)||splitMode.isEmpty())){streamBuffer.append(piece);if(!streamPosted){streamPosted=true;TIMER.postDelayed(emitStream,32);}}}
+                public void onFinal(String text){IO.execute(()->finish(token,null));}
+                public void onStatus(String text){if(token.equals(activeToken)){error=text;publish();}}
+                public void onError(String message){IO.execute(()->finish(token,message));}
+            },(name,args,decision)->{
+                if(!token.equals(activeToken))return;
+                if(user.unattended){decision.onDecision(false);return;} // Runtime already executes policy=auto; ask never gains approval in background.
+                question=new Question(name,args,config.name==null?config.id:config.name,decision);publish();
+            });
+            if(harness)running.setHarnessConversation(harnessOwner,job.userId,harnessRows,harnessFiles);
+            running.setCheckpoint((wire,outcome,toolName,saved)->IO.execute(()->{
+                if(!token.equals(activeToken)){OxRuntime.runOnUi(()->saved.onDecision(false));return;}
+                boolean ok=saveWire(job,config,wire,outcome,toolName,splitMode,splitRules);
+                if(ok&&"assistant".equals(wire.optString("role")))OxRuntime.runOnUi(this::clearStream);
+                if(ok){try{source=load();present();}catch(Exception failure){ok=false;}}
+                final boolean durable=ok;OxRuntime.runOnUi(()->saved.onDecision(durable));
+            }));
+            runtime=running;if(!token.equals(activeToken)){running.cancel();return;}
+            publish();running.startPrepared(request);
+        });
+    }
+    private void finish(String token,String failure){
+        if(!token.equals(activeToken))return;
+        Request job=activeRequest;activeToken=null;activeId=null;activeRequest=null;runtime=null;
+        if(failure!=null&&!mutate(entries->status(entries,job,"failed",failure)))report("无法保存失败状态："+failure);
+        OxRuntime.runOnUi(()->{question=null;clearStream();if(failure!=null)error=failure;publish();});refreshAndStart();
+    }
+    private boolean saveWire(Request job,OxAgent config,JSONObject wire,org.telegram.ox.OxToolResult outcome,String toolName,String splitMode,org.telegram.ox.OxWaifuConfig splitRules){
+        try{
+            List<OxChatEntry> rows=new ArrayList<>();long now=System.currentTimeMillis();
+            boolean reply="assistant".equals(wire.getString("role"))&&!wire.has("tool_calls");
+            if(reply){
+                String body=wire.optString("content","");List<OxSplitter.Segment> split="off".equals(splitMode)||splitMode.isEmpty()?Collections.emptyList():splitRules.split(body,splitMode,null);long time=now;
+                if(split.size()>1){for(OxSplitter.Segment part:split){time+=Math.max(0,part.delayMs);OxChatEntry row=entry("assistant",part.text,job,config);row.kind="reply_segment";row.availableAt=time;row.ts=time;row.contextSkip=!rows.isEmpty();rows.add(row);}}
+                else{OxChatEntry row=entry("assistant",body,job,config);row.kind="reply";rows.add(row);}
+            }else if("harness_event".equals(wire.optString("role"))){
+                JSONObject event=wire.getJSONObject("event");String type=event.getString("type"),title=event.optString("name",type);
+                boolean failed=event.optBoolean("is_error",false);OxChatEntry row=entry("assistant",("tool_call".equals(type)?"↗":failed?"✗":"↳")+" tool_calling · "+title,job,config);
+                row.kind="tool";row.contextSkip=true;
+                String body="tool_call".equals(type)?event.optString("arguments",""):"tool_result".equals(type)?event.optString("content",""):event.toString(2);
+                row.payload=new JSONObject().put("t",title).put("b",body).put("e",failed).put("harness_event",event).toString();rows.add(row);
+            }else{
+                boolean call=wire.has("tool_calls");String title=call?wire.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"):"工具结果";
+                if(!call&&toolName!=null&&!toolName.isEmpty())title=toolName;
+                String body=call?(wire.optString("content","").isEmpty()?"":wire.optString("content","")+"\n\n")+wire.getJSONArray("tool_calls").toString(2):wire.optString("content","");
+                if(!call&&outcome!=null){
+                    if(!outcome.matchesModelContent(wire.optString("content","")))throw new IllegalArgumentException("工具输出与执行状态不一致");
+                    body=outcome.output;
+                }
+                boolean failed=outcome!=null&&outcome.failed();OxChatEntry row=entry("assistant",(call?"↗":failed?"✗":"↳")+" tool_calling · "+title,job,config);row.kind="tool";
+                JSONObject payload=new JSONObject().put("t",title).put("b",body).put("e",failed);
+                if(!call&&outcome!=null){
+                    payload.put("result",outcome.metadata(title,wire.getString("tool_call_id"),wire.getString("content")));
+                }
+                row.payload=payload.toString();rows.add(row);
+            }
+            if(!"harness_event".equals(wire.optString("role")))rows.get(0).contextMessage=wire.toString();
+            return mutate(entries->{entries.addAll(rows);if(reply)status(entries,job,"complete",null);});
+        }catch(Exception failure){return false;}
+    }
+    private static OxChatEntry entry(String role,String body,Request job,OxAgent config){OxChatEntry row=new OxChatEntry(role,body,System.currentTimeMillis());row.id=UUID.randomUUID().toString();row.turnId=job.id;row.ownerId=config.id;row.sender=config.name;return row;}
+    private static OxChatEntry find(List<OxChatEntry> entries,String id)throws IOException{for(OxChatEntry entry:entries)if(id.equals(entry.id))return entry;throw new IOException("请求记录不存在");}
+    private static String imageData(OxChatEntry entry)throws IOException{
+        File file=new File(entry.imagePath);if(!file.isFile()||file.length()==0)throw new IOException("图片文件已不存在");
+        if(file.length()>OxAttachmentFiles.IMAGE_LIMIT)throw new IOException("图片超过16MB");
+        BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(file.getPath(),bounds);
+        if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("图片不可读取");
+        byte[] bytes=new byte[(int)file.length()];try(DataInputStream input=new DataInputStream(new FileInputStream(file))){input.readFully(bytes);}
+        if(entry.attachmentSha256!=null&&!entry.attachmentSha256.equals(OxAttachmentFiles.sha256(new ByteArrayInputStream(bytes),OxAttachmentFiles.IMAGE_LIMIT)))throw new IOException("原始图片已被修改，请重新选择发送");
+        return "data:"+bounds.outMimeType+";base64,"+android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP);
+    }
+    private Map<String,Receipt> receipts()throws Exception{
+        Map<String,Receipt> result=new LinkedHashMap<>();Map<String,String> raw=new HashMap<>();
+        for(OxChatEntry row:source)if(row.contextMessage!=null){JSONObject wire=new JSONObject(row.contextMessage);if("assistant".equals(wire.optString("role"))&&!wire.has("tool_calls"))raw.put(row.turnId,wire.optString("content",""));}
+        if(groupId!=0)for(OxGroupConversation.Job job:OxGroupConversation.jobs(source))result.put(job.id,new Receipt(job.id,job.delivery,raw.getOrDefault(job.id,""),job.error));
+        for(OxChatEntry entry:source)if("user".equals(entry.role))result.put(entry.id,new Receipt(entry.id,entry.delivery,raw.getOrDefault(entry.id,""),entry.deliveryError==null?"":entry.deliveryError));
+        return result;
+    }
+    private void present()throws Exception{
+        List<OxChatEntry> copy=new ArrayList<>(source);Map<String,Receipt> receipts=receipts();long now=System.currentTimeMillis(),next=Long.MAX_VALUE;
+        for(OxChatEntry entry:copy)if(entry.availableAt>now)next=Math.min(next,entry.availableAt);final long due=next;
+        OxRuntime.runOnUi(()->{
+            outputPending=due!=Long.MAX_VALUE;
+            state=new State(OxConversation.visible(copy,System.currentTimeMillis()),receipts,stream,error,question,ready,activeToken!=null||outputPending,++version,speaker);publish();
+            TIMER.removeCallbacks(wake);if(due!=Long.MAX_VALUE)TIMER.postDelayed(wake,Math.max(1,due-System.currentTimeMillis()));
+        });
+    }
+    private void report(String message){OxRuntime.runOnUi(()->{error=message;publish();});}
+    private void clearStream(){stream="";streamPosted=false;TIMER.removeCallbacks(emitStream);if(streamBuffer.capacity()>65536)streamBuffer=new StringBuilder();else streamBuffer.setLength(0);}
+    private void publish(){
+        state=new State(new ArrayList<>(state.entries),new LinkedHashMap<>(state.receipts),stream,error,question,ready,activeToken!=null||outputPending,version,speaker);
+        for(WeakReference<Observer> ref:new ArrayList<>(observers)){Observer observer=ref.get();if(observer!=null)observer.changed(state);}observers.removeIf(ref->ref.get()==null);
+    }
+}

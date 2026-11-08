@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  页面退场：淡出 + 向右 8dp。
+
+  时长 200ms，曲线 emphasizedAccelerate cubic-bezier(0.3, 0, 0.8, 0.15)。
+  退场比进场快一倍，让旧页面先让位，符合 M3 的 accelerate 语义。
+-->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/accelerate_cubic">
+    <alpha
+        android:fromAlpha="1.0"
+        android:toAlpha="0.0"
+        android:duration="200" />
+    <translate
+        android:fromXDelta="0"
+        android:toXDelta="8dp"
+        android:duration="200" />
+</set>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OrionekoX ears reuse the exact ox_ears_white geometry. Kept within the Android splash safe area. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="288dp" android:height="288dp"
+            android:viewportWidth="288" android:viewportHeight="288">
+            <group android:name="brand" android:pivotX="144" android:pivotY="144">
+                <group android:scaleX="3" android:scaleY="3" android:translateX="72" android:translateY="72">
+                    <path android:fillColor="#FFFFFF"
+                        android:pathData="M8,39 L12.8,10.5 Q13.8,6.5 17.2,9.2 L23,16 L20,39 Z" />
+                    <path android:fillColor="#FFFFFF"
+                        android:pathData="M28,39 L25,16 L30.8,9.2 Q34.2,6.5 35.2,10.5 L40,39 Z" />
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="brand">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:duration="180"
+                    android:valueFrom="0.94" android:valueTo="1" android:valueType="floatType"
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
+                <objectAnimator android:propertyName="scaleY" android:duration="180"
+                    android:valueFrom="0.94" android:valueTo="1" android:valueType="floatType"
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

@@ -1,0 +1,695 @@
+package org.telegram.ox;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+
+// Agent-only mode: use OrionekoX without a Telegram account. The chat/dialog system is
+// skipped entirely; the app home becomes the local/cloud agent list. Telegram tg_* tools
+// are hidden from agents while no account is signed in (they would only error out).
+public class OxMode {
+
+    private static final String PREFS = "orioneko_config";
+
+    public static final int MODE_UNSET = -1;
+    public static final int MODE_OX = 0;
+    public static final int MODE_LOGIN = 1;
+    public static final String THEME_SYSTEM = "system";
+    public static final String THEME_LIGHT = "light";
+    public static final String THEME_DARK = "dark";
+
+    /** Local terminal secret for the one-tap key. Stored in plain prefs and
+     *  deliberately excluded from the exported skin JSON. */
+    public static String getTermSecret() {
+        try {
+            Context ctx = OxRuntime.app();
+            if (ctx == null) return "";
+            return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString("term_secret", "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static void setTermSecret(String value) {
+        saveTermSecret(value);
+    }
+
+    /** Call off the UI thread. A successful return is the persistence barrier. */
+    public static boolean saveTermSecret(String value) {
+        try {
+            Context ctx = OxRuntime.app();
+            if (ctx == null) return false;
+            return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString("term_secret", value == null ? "" : value).commit();
+        } catch (Exception t) {
+            return false;
+        }
+    }
+
+    public static final int PENDING_NONE = 0;
+    public static final int PENDING_LOGIN = 1;
+    public static final int PENDING_OX = 2;
+
+    public static boolean isAgentOnly() {
+        try {
+            Context ctx = OxRuntime.app();
+            if (ctx == null) return false;
+            SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            return p.getBoolean("agent_only", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---------- UI 风格 ----------
+
+    /** 用 OxUI（新的那套界面）。 */
+    public static final int UI_OX = 0;
+    /** 用 Telegram UI（原来那套）。 */
+    public static final int UI_TELEGRAM = 1;
+
+    /**
+     * 当前用哪套 UI。
+     *
+     * <p>默认 {@link #UI_OX}：OxUI 是这个 app 的默认界面，
+     * Telegram UI 保留为可选项，方便对照和回退。
+     */
+    public static int getUiStyle() {
+        try {
+            return prefs().getInt("ui_style", UI_OX);
+        } catch (Exception e) {
+            return UI_OX;
+        }
+    }
+
+    public static void setUiStyle(int value) {
+        try {
+            prefs().edit().putInt("ui_style", value).apply();
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+        }
+    }
+
+    /** 是否用 OxUI。 */
+    public static boolean isOxUi() {
+        return getUiStyle() == UI_OX;
+    }
+
+    /**
+     * 开屏页「今日不再展示」记录的日期。
+     *
+     * <p>格式 yyyy-MM-dd。空串表示没勾过。
+     */
+    public static String getSplashSkipDate() {
+        return prefs().getString("splash_skip_date", "");
+    }
+
+    public static void setSplashSkipDate(String ymd) {
+        // Compatibility setter. User-facing save paths use the checked result below.
+        saveSplashSkipDate(ymd);
+    }
+
+    /** Call off the UI thread. True means the choice has reached persistent storage. */
+    public static synchronized boolean saveSplashSkipDate(String ymd) {
+        if (!OxStartupPolicy.validDateOrEmpty(ymd)) return false;
+        try {
+            SharedPreferences preferences = prefs();
+            String before = preferences.getString("splash_skip_date", "");
+            boolean saved = preferences.edit().putString("splash_skip_date", ymd == null ? "" : ymd).commit();
+            // SharedPreferences changes its in-memory value even when commit fails.
+            if (!saved) preferences.edit().putString("splash_skip_date", before).commit();
+            return saved;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean isSplashEnabled() {
+        return prefs().getBoolean("splash_enabled", true);
+    }
+
+    /** Call off the UI thread; disabling the page preserves its date preference. */
+    public static synchronized boolean saveSplashEnabled(boolean enabled) {
+        try {
+            SharedPreferences preferences = prefs();
+            boolean before = preferences.getBoolean("splash_enabled", true);
+            boolean saved = preferences.edit().putBoolean("splash_enabled", enabled).commit();
+            if (!saved) preferences.edit().putBoolean("splash_enabled", before).commit();
+            return saved;
+        }
+        catch (Exception e) { return false; }
+    }
+
+    public static boolean isSplashSuppressedToday() {
+        return OxStartupPolicy.suppressedToday(getSplashSkipDate(), System.currentTimeMillis(),
+                java.util.TimeZone.getDefault());
+    }
+
+    /** 今天是否该跳过开屏页。 */
+    public static boolean shouldSkipSplashToday() {
+        return !isSplashEnabled() || isSplashSuppressedToday();
+    }
+
+    /** 今天的 yyyy-MM-dd。 */
+    @NonNull
+    public static String todayYmd() {
+        return OxStartupPolicy.localDate(System.currentTimeMillis(), java.util.TimeZone.getDefault());
+    }
+
+    public static boolean isOnboardingDone() {
+        return prefs().getBoolean("onboarding_done", false);
+    }
+
+    public static void setOnboardingDone(boolean value) {
+        prefs().edit().putBoolean("onboarding_done", value).apply();
+    }
+
+    /** Local "premium": unlocks Telegram's premium UI locally, with no subscription or server call. */
+    // ---------- 设置页要读的当前值 ----------
+
+    /** 昵称。用户在设置里改过就用改过的，没改过用默认。 */
+    @NonNull
+    public static String getNickname() {
+        try {
+            String n = prefs().getString("nickname", "");
+            return (n == null || n.isEmpty()) ? "Cheng" : n;
+        } catch (Exception e) {
+            return "Cheng";
+        }
+    }
+
+    public static void setNickname(@Nullable String value) {
+        try {
+            prefs().edit().putString("nickname",
+                    value == null ? "" : value.trim()).apply();
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+        }
+    }
+
+    /** 当前模型档位。没设过返回「默认」。 */
+    @NonNull
+    public static String getModelLabel() {
+        try {
+            String m = prefs().getString("model_label", "");
+            return (m == null || m.isEmpty()) ? "\u9ed8\u8ba4" : m;
+        } catch (Exception e) {
+            return "\u9ed8\u8ba4";
+        }
+    }
+
+    /** 记忆总开关。默认开。 */
+    public static boolean isMemoryOn() {
+        try {
+            return prefs().getBoolean("memory_on", true);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    public static void setMemoryOn(boolean value) {
+        try {
+            prefs().edit().putBoolean("memory_on", value).apply();
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+        }
+    }
+
+    /** 版本名，从应用的 versionName 读。读不到返回短横线。 */
+    @NonNull
+    public static String versionName() {
+        try {
+            android.content.Context c = OxRuntime.app();
+            if (c == null) return "\u2014";
+            return c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "\u2014";
+        }
+    }
+
+    /** 版本号（versionCode），从应用读。读不到返回 -1。 */
+    public static int versionCode() {
+        try {
+            android.content.Context c = OxRuntime.app();
+            if (c == null) return -1;
+            return c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    public static boolean isLocalPremium() {
+        try {
+            return prefs().getBoolean("local_premium", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void setLocalPremium(boolean value) {
+        try {
+            prefs().edit().putBoolean("local_premium", value).apply();
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+        }
+    }
+
+    public static String getContainerMirror() {
+        return prefs().getString("container_mirror", "official");
+    }
+
+    public static void setContainerMirror(String v) {
+        prefs().edit().putString("container_mirror", v).apply();
+    }
+
+    public static String getContainerVersion() {
+        return prefs().getString("container_version", "22.04");
+    }
+
+    public static void setContainerVersion(String v) {
+        prefs().edit().putString("container_version", v).apply();
+    }
+
+    public static String getContainerComponents() {
+        return prefs().getString("container_components", "nodejs,python3,git,curl");
+    }
+
+    public static void setContainerComponents(String csv) {
+        prefs().edit().putString("container_components", csv).apply();
+    }
+
+    /** 单元测试用的内存兜底：没有 Android 上下文时读写都不落盘。 */
+    private static volatile SharedPreferences memoryPrefs;
+
+    private static SharedPreferences prefs() {
+        android.content.Context ctx = OxRuntime.appOrNull();
+        if (ctx != null) {
+            return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        }
+        // JVM 单元测试走这条：返回一份内存实现，读拿到默认值，写只改内存。
+        // 这样 OxMaterial 那类纯计算逻辑在测试里能跑，不必上 Robolectric。
+        SharedPreferences m = memoryPrefs;
+        if (m == null) {
+            synchronized (OxMode.class) {
+                m = memoryPrefs;
+                if (m == null) m = memoryPrefs = new MemoryPrefs();
+            }
+        }
+        return m;
+    }
+
+    /** 极小的内存 SharedPreferences。只实现 OxMode 用得到的几个方法。 */
+    private static final class MemoryPrefs implements SharedPreferences {
+        private final java.util.Map<String, Object> map = new java.util.HashMap<>();
+
+        @Override public java.util.Map<String, ?> getAll() { return new java.util.HashMap<>(map); }
+        @Override public String getString(String k, String d) {
+            Object v = map.get(k); return v instanceof String ? (String) v : d; }
+        @Override public java.util.Set<String> getStringSet(String k, java.util.Set<String> d) {
+            Object v = map.get(k); return v instanceof java.util.Set ? (java.util.Set<String>) v : d; }
+        @Override public int getInt(String k, int d) {
+            Object v = map.get(k); return v instanceof Integer ? (Integer) v : d; }
+        @Override public long getLong(String k, long d) {
+            Object v = map.get(k); return v instanceof Long ? (Long) v : d; }
+        @Override public float getFloat(String k, float d) {
+            Object v = map.get(k); return v instanceof Float ? (Float) v : d; }
+        @Override public boolean getBoolean(String k, boolean d) {
+            Object v = map.get(k); return v instanceof Boolean ? (Boolean) v : d; }
+        @Override public boolean contains(String k) { return map.containsKey(k); }
+        @Override public Editor edit() { return new MemoryEditor(); }
+        @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
+        @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
+
+        private final class MemoryEditor implements Editor {
+            private final java.util.Map<String, Object> pending = new java.util.HashMap<>();
+            private final java.util.Set<String> removed = new java.util.HashSet<>();
+            private boolean clear;
+
+            @Override public Editor putString(String k, String v) { pending.put(k, v); return this; }
+            @Override public Editor putStringSet(String k, java.util.Set<String> v) { pending.put(k, v); return this; }
+            @Override public Editor putInt(String k, int v) { pending.put(k, v); return this; }
+            @Override public Editor putLong(String k, long v) { pending.put(k, v); return this; }
+            @Override public Editor putFloat(String k, float v) { pending.put(k, v); return this; }
+            @Override public Editor putBoolean(String k, boolean v) { pending.put(k, v); return this; }
+            @Override public Editor remove(String k) { removed.add(k); return this; }
+            @Override public Editor clear() { clear = true; return this; }
+            @Override public boolean commit() { apply(); return true; }
+            @Override public void apply() {
+                if (clear) map.clear();
+                for (String k : removed) map.remove(k);
+                map.putAll(pending);
+                pending.clear();
+                removed.clear();
+                clear = false;
+            }
+        }
+    }
+
+    public static void setAgentOnly(boolean value) {
+        try {
+            prefs().edit().putBoolean("agent_only", value).apply();
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+        }
+    }
+
+    /** Mode selected on the onboarding "start mode" step. */
+    public static int getOnboardingMode() {
+        return prefs().getInt("onboarding_mode", MODE_UNSET);
+    }
+
+    public static void setOnboardingMode(int value) {
+        prefs().edit().putInt("onboarding_mode", value).apply();
+    }
+
+    public static boolean isLegalAccepted() {
+        return prefs().getBoolean("legal_accepted", false);
+    }
+
+    public static void setLegalAccepted(boolean value) {
+        prefs().edit().putBoolean("legal_accepted", value).apply();
+    }
+
+    public static boolean isContainerEnabled() {
+        return prefs().getBoolean("container_enabled", false);
+    }
+
+    /**
+     * 是否已经切到 TeleUI 版引导。
+     *
+     * <p>用户在 OxUI 引导的「选择界面」里选了 Telegram UI 之后置 true，
+     * LaunchActivity 看到这个标记就跳过 OxUI 引导，直接走 TeleUI 引导。
+     * 引导做完之后清掉。
+     */
+    public static boolean isOnboardingTeleUi() {
+        try {
+            return prefs().getBoolean("onboarding_teleui", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void setOnboardingTeleUi(boolean value) {
+        try {
+            prefs().edit().putBoolean("onboarding_teleui", value).apply();
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+        }
+    }
+
+    /**
+     * TeleUI 引导从第几页开始。
+     *
+     * <p>用户在 OxUI 引导的「选择界面」里选了 Telegram UI 时，
+     * 前面三步（开源、法律、使用方式）已经答过了，不重复问。
+     * 这里记下接着走的那一页，TeleUI 引导读它当起始页。
+     * 0 表示从头开始。
+     */
+    public static int getOnboardingTeleUiStart() {
+        try {
+            return prefs().getInt("onboarding_teleui_start", 0);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public static void setOnboardingTeleUiStart(int page) {
+        try {
+            prefs().edit().putInt("onboarding_teleui_start", Math.max(0, page)).apply();
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+        }
+    }
+
+    /** 容器组件是否勾选。默认全开。 */
+    public static boolean isComponentOn(@NonNull String key) {
+        try {
+            return prefs().getBoolean("container_comp_" + key, true);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    public static void setComponentOn(@NonNull String key, boolean value) {
+        try {
+            prefs().edit().putBoolean("container_comp_" + key, value).apply();
+        } catch (Exception t) {
+        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+        }
+    }
+
+    public static void setContainerEnabled(boolean value) {
+        prefs().edit().putBoolean("container_enabled", value).apply();
+    }
+
+    /**
+     * A logout is asynchronous: LaunchActivity consumes this right after appDidLogout and
+     * replaces the intro screen with the requested root (LoginActivity or local MainTabs).
+     */
+    public static int getPendingMode() {
+        return prefs().getInt("pending_mode", PENDING_NONE);
+    }
+
+    public static void setPendingMode(int value) {
+        prefs().edit().putInt("pending_mode", value).apply();
+    }
+
+    public static int consumePendingMode() {
+        int v = getPendingMode();
+        if (v != PENDING_NONE) {
+            prefs().edit().putInt("pending_mode", PENDING_NONE).apply();
+        }
+        return v;
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 终端设置
+    // ══════════════════════════════════════════════════════
+
+    /** 默认 Shell。 */
+    @NonNull
+    public static String getTermShell() {
+        return prefs().getString("term_shell", "/system/bin/sh");
+    }
+
+    public static void setTermShell(@NonNull String v) {
+        prefs().edit().putString("term_shell", v).apply();
+    }
+
+    /** 滚动缓冲行数。 */
+    public static int getTermBuffer() {
+        return prefs().getInt("term_buffer", 5000);
+    }
+
+    public static void setTermBuffer(int v) {
+        prefs().edit().putInt("term_buffer", Math.max(500, Math.min(50000, v))).apply();
+    }
+
+    /** 终端字号。 */
+    public static int getTermFontSize() {
+        return prefs().getInt("term_font_size", 13);
+    }
+
+    public static void setTermFontSize(int v) {
+        prefs().edit().putInt("term_font_size", Math.max(9, Math.min(24, v))).apply();
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 记忆设置
+    // ══════════════════════════════════════════════════════
+
+    /** 自动总结开关。 */
+    public static boolean isAutoSummaryOn() {
+        return prefs().getBoolean("mem_auto_summary", true);
+    }
+
+    public static void setAutoSummaryOn(boolean v) {
+        prefs().edit().putBoolean("mem_auto_summary", v).apply();
+    }
+
+    /** 记忆存储位置：本地 / 云端。 */
+    @NonNull
+    public static String getMemoryStorage() {
+        return prefs().getString("mem_storage", "\u672c\u5730");
+    }
+
+    public static void setMemoryStorage(@NonNull String v) {
+        prefs().edit().putString("mem_storage", v).apply();
+    }
+
+    /** 向量辅助记忆开关。 */
+    public static boolean isVectorMemoryOn() {
+        return prefs().getBoolean("mem_vector", false);
+    }
+
+    public static void setVectorMemoryOn(boolean v) {
+        prefs().edit().putBoolean("mem_vector", v).apply();
+    }
+
+    /** 召回条数。 */
+    public static int getMemoryRecall() {
+        return prefs().getInt("mem_recall", 6);
+    }
+
+    public static void setMemoryRecall(int v) {
+        prefs().edit().putInt("mem_recall", Math.max(1, Math.min(50, v))).apply();
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 对话设置
+    // ══════════════════════════════════════════════════════
+
+    /** 默认模型名。 */
+    public static void setModelLabel(@NonNull String v) {
+        prefs().edit().putString("model_label", v).apply();
+    }
+
+    /**
+     * 实验性：向量辅助记忆库。
+     *
+     * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
+     */
+    public static boolean isVectorMemoryEnabled() {
+        return prefs().getBoolean("exp_vector_memory", false);
+    }
+
+    public static void setVectorMemoryEnabled(boolean v) {
+        prefs().edit().putBoolean("exp_vector_memory", v).apply();
+    }
+
+    /**
+     * 实验性：现代材质。
+     *
+     * <p>默认开启背景散射与独立的玻璃控件；保留用户手动关闭状态。
+     */
+    public static boolean isModernMaterialEnabled() {
+        return prefs().getBoolean("exp_modern_material", true);
+    }
+
+    public static void setModernMaterialEnabled(boolean v) {
+        prefs().edit().putBoolean("exp_modern_material", v).apply();
+    }
+
+    @NonNull
+    public static org.telegram.ox.ui.shell.OxMaterial.Study getMaterialStudy() {
+        String v = prefs().getString("material_study", "B");
+        if (v == null) return org.telegram.ox.ui.shell.OxMaterial.Study.B;
+        switch (v) {
+            case "A": return org.telegram.ox.ui.shell.OxMaterial.Study.A;
+            case "C": return org.telegram.ox.ui.shell.OxMaterial.Study.C;
+            case "B":
+            default: return org.telegram.ox.ui.shell.OxMaterial.Study.B;
+        }
+    }
+
+    public static void setMaterialStudy(@NonNull String v) {
+        prefs().edit().putString("material_study", v).apply();
+    }
+
+    private static boolean visualFlag(String key){
+        // appOrNull：JVM 单元测试里没有 Android 上下文，app() 会抛。
+        return OxRuntime.appOrNull() != null && prefs().getBoolean(key, false);
+    }
+    public static boolean isHighQualityOptics(){return visualFlag("material_high_quality");}
+    public static void setHighQualityOptics(boolean value){prefs().edit().putBoolean("material_high_quality",value).apply();}
+    public static boolean isReducedTransparency(){return visualFlag("material_reduce_transparency");}
+    public static void setReducedTransparency(boolean value){prefs().edit().putBoolean("material_reduce_transparency",value).apply();}
+    public static boolean isIncreasedContrast(){return visualFlag("material_increase_contrast");}
+    public static void setIncreasedContrast(boolean value){prefs().edit().putBoolean("material_increase_contrast",value).apply();}
+    public static boolean isReducedMotion(){return visualFlag("material_reduce_motion");}
+    public static void setReducedMotion(boolean value){prefs().edit().putBoolean("material_reduce_motion",value).apply();}
+
+    public static boolean isMaterialRefractionEnabled() {
+        return prefs().getBoolean("material_refraction", true);
+    }
+
+    public static void setMaterialRefractionEnabled(boolean enabled) {
+        prefs().edit().putBoolean("material_refraction", enabled).apply();
+    }
+
+    @NonNull public static String getWallpaperId() {
+        String id = prefs().getString("wallpaper_id", "rain");
+        return id == null ? "rain" : id;
+    }
+
+    public static void setWallpaperId(String id) {
+        prefs().edit().putString("wallpaper_id", id).apply();
+    }
+
+    /** Independent wallpaper visibility; changing glass presets preserves these values. */
+    public static int getWallpaperStrength(@NonNull String scene) {
+        return org.telegram.ox.ui.shell.OxMaterial.clampWallpaperStrength(prefs().getInt(
+                "wallpaper_strength_" + scene,
+                org.telegram.ox.ui.shell.OxMaterial.defaultWallpaperStrength(scene)));
+    }
+
+    public static void setWallpaperStrength(@NonNull String scene, int value) {
+        prefs().edit().putInt("wallpaper_strength_" + scene,
+                org.telegram.ox.ui.shell.OxMaterial.clampWallpaperStrength(value)).apply();
+    }
+
+    public static void resetWallpaperStrengths() {
+        SharedPreferences.Editor editor = prefs().edit();
+        for (String scene : org.telegram.ox.ui.shell.OxMaterialPages.KEYS) {
+            editor.remove("wallpaper_strength_" + scene);
+        }
+        editor.apply();
+    }
+
+    /**
+     * 切句模式。
+     *
+     * <p>{@code off} 不切，整段发；{@code short} 念头式连发；{@code longform} 一行一句。
+     */
+    @NonNull
+    public static String getSplitMode() {
+        return prefs().getString("chat_split_mode", "off");
+    }
+
+    public static void setSplitMode(@NonNull String v) {
+        prefs().edit().putString("chat_split_mode", v).apply();
+    }
+
+    /** 默认温度。 */
+    public static float getTemperature() {
+        return prefs().getFloat("chat_temperature", 0.7f);
+    }
+
+    public static void setTemperature(float v) {
+        prefs().edit().putFloat("chat_temperature",
+                Math.max(0f, Math.min(2f, v))).apply();
+    }
+
+    /** 思考展示是否展开。 */
+    public static boolean isShowThinking() {
+        return prefs().getBoolean("chat_show_thinking", false);
+    }
+
+    public static void setShowThinking(boolean v) {
+        prefs().edit().putBoolean("chat_show_thinking", v).apply();
+    }
+
+    /** 工具调用是否展开。 */
+    public static boolean isShowTools() {
+        return prefs().getBoolean("chat_show_tools", false);
+    }
+
+    public static void setShowTools(boolean v) {
+        prefs().edit().putBoolean("chat_show_tools", v).apply();
+    }
+
+    /** 消息竖线是否显示。 */
+    public static boolean isShowRail() {
+        return prefs().getBoolean("chat_show_rail", true);
+    }
+
+    public static void setShowRail(boolean v) {
+        prefs().edit().putBoolean("chat_show_rail", v).apply();
+    }
+}

@@ -1,0 +1,776 @@
+package org.telegram.ox.ui.chat;
+
+import android.content.Context;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.ui.icon.OxIcons;
+import org.telegram.ox.ui.skin.ResolvedStyle;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+/**
+ * 一行消息。严格按设计稿 3-7-3 C 版画。
+ *
+ * <p>结构（左右内边距 16dp）：
+ * <pre>
+ *   | 竖线 3dp | 11dp | 内容
+ * </pre>
+ *
+ * <p>内容是两段：
+ * <ul>
+ *   <li>头像行：头像 28dp + 9dp + 名字，时间靠右；出向时头像和名字靠右</li>
+ *   <li>正文：16sp / 行高 1.7；出向右对齐</li>
+ * </ul>
+ *
+ * <p>thinking 和 tool_calling 走扁平行：竖线 + 标签 + meta + 展开箭头，
+ * 点一下展开具体内容。两种行的结构完全一样，只有颜色和标签不同。
+ *
+ * <p>消息没有气泡背景，这是设计稿的明确选择。
+ */
+final class MessageRow extends FrameLayout {
+
+    /** 长按回调。 */
+    interface OnLongPress {
+        void onLongPress(@NonNull ChatMessage msg, @NonNull View anchor);
+    }
+
+    /** 展开状态变化回调，用来让 RecyclerView 重新量高度。 */
+    interface OnExpandChanged {
+        void onExpandChanged();
+    }
+
+    @Nullable private OnLongPress longPress;
+    @Nullable private OnExpandChanged expandChanged;
+    @Nullable private ChatMessage bound;
+
+    @NonNull private final LinearLayout root;
+    @NonNull private final BarView bar;
+    @NonNull private final LinearLayout content;
+    @NonNull private final LinearLayout headRow;
+    @NonNull private final TextView avatar;
+    @NonNull private final TextView name;
+    @NonNull private final TextView time;
+    @NonNull private final TextView body;
+    @NonNull private final OxAttachmentView attachment;
+    @NonNull private final TextView plainTime;
+    @NonNull private final TextView delivery;
+    @NonNull private final LinearLayout flatRow;
+    @NonNull private final TextView flatMark;
+    @NonNull private final TextView flatLabel;
+    @NonNull private final TextView flatMeta;
+    @NonNull private final android.widget.ImageView flatChevron;
+    @NonNull private final LinearLayout flatBody;
+    @NonNull private final TextView flatBodyText;
+    @NonNull private final TextView flatCode;
+    @NonNull private final LinearLayout flatActions;
+    @NonNull private final TextView copyOutput,copySource;
+    @NonNull private final TextView previewStatus,openOutput;
+    @Nullable private ToolPresentation toolPresentation;
+    @Nullable private android.app.Dialog outputDialog;
+
+    private boolean expanded;
+
+    /**
+     * 头像是否独立成列。
+     *
+     * <p>3-3 是独立列（竖线 2dp + 头像 30dp + 内容），
+     * 3-7 是头像在内容行内（竖线 3dp + 内容，头像在内容里）。
+     * 默认 3-7。
+     */
+    private boolean avatarInColumn;
+
+    /**
+     * 纯文本模式（3-4）：没有竖线、没有头像、没有名字，只有正文和时间。
+     *
+     * <p>设计稿 3-4 的消息从 x=20 起，宽 371，正文 16sp，
+     * 时间 11sp 在正文下方。
+     */
+    private boolean plainMode;
+
+    MessageRow(@NonNull Context context) {
+        super(context);
+
+        root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        // 底部间距按消息类型在 bind 里设，这里先给普通行的值
+        root.setPadding(dp(OxChatSpec.LIST_PAD_H), 0,
+                dp(OxChatSpec.LIST_PAD_H), dp(OxChatSpec.ROW_GAP));
+
+        // 竖线：自绘。高度由 BarView 自己按整行算，见 onDraw
+        bar = new BarView(context);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                dp(OxChatSpec.BAR_W), ViewGroup.LayoutParams.MATCH_PARENT);
+        barLp.rightMargin = dp(OxChatSpec.BAR_GAP);
+        root.addView(bar, barLp);
+
+        // 内容列
+        content = new LinearLayout(context);
+        content.setOrientation(LinearLayout.VERTICAL);
+        root.addView(content, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // ---------- 头像行 ----------
+        headRow = new LinearLayout(context);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        headRow.setPadding(0, dp(OxChatSpec.HEAD_ROW_PAD_TOP), 0,
+                dp(OxChatSpec.HEAD_ROW_PAD_BOTTOM));
+
+        avatar = new TextView(context);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.AVATAR_SP);
+        avatar.setTypeface(OxFonts.regular(context));
+        avatar.setIncludeFontPadding(false);
+        int av = dp(OxChatSpec.AVATAR);
+        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(av, av);
+        avLp.rightMargin = dp(OxChatSpec.AVATAR_GAP);
+        headRow.addView(avatar, avLp);
+
+        name = new TextView(context);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.NAME_SP);
+        name.setTypeface(OxFonts.medium(context));
+        name.setSingleLine(true);
+        name.setIncludeFontPadding(false);
+        headRow.addView(name, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        View spacer = new View(context);
+        headRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        time = new TextView(context);
+        time.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.TIME_SP);
+        time.setSingleLine(true);
+        time.setIncludeFontPadding(false);
+        time.setTypeface(OxFonts.mono());
+        headRow.addView(time, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        content.addView(headRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---------- 正文 ----------
+        body = new TextView(context);
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.BODY_SP);
+        body.setTypeface(OxFonts.regular(context));
+        body.setIncludeFontPadding(false);
+        body.setLineSpacing(0, OxChatSpec.BODY_LINE_MULT);
+        content.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        attachment=new OxAttachmentView(context);
+        LinearLayout.LayoutParams attachmentLp=new LinearLayout.LayoutParams(-1,-2);
+        attachmentLp.topMargin=dp(12);
+        content.addView(attachment,attachmentLp);
+
+        // 3-4 纯文本模式专用：时间单独一行，放在正文下面
+        plainTime = new TextView(context);
+        plainTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.TIME_SP);
+        plainTime.setTypeface(OxFonts.mono());
+        plainTime.setIncludeFontPadding(false);
+        plainTime.setVisibility(GONE);
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(14));
+        ptLp.topMargin = dp(6);
+        content.addView(plainTime, ptLp);
+
+        delivery = new TextView(context);
+        delivery.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        delivery.setTypeface(OxFonts.regular(context));
+        delivery.setIncludeFontPadding(false);
+        delivery.setLineSpacing(0, 1.2f);
+        LinearLayout.LayoutParams deliveryLp = new LinearLayout.LayoutParams(-1, -2);
+        deliveryLp.topMargin = dp(8);
+        content.addView(delivery, deliveryLp);
+
+        // ---------- 扁平行（thinking / tool_calling）----------
+        flatRow = new LinearLayout(context);
+        flatRow.setOrientation(LinearLayout.HORIZONTAL);
+        flatRow.setGravity(Gravity.CENTER_VERTICAL);
+        flatRow.setMinimumHeight(dp(48));
+        flatRow.setPadding(dp(10),dp(8),dp(10),dp(8));
+
+        flatMark = new TextView(context);
+        flatMark.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.FLAT_META_SP);
+        flatMark.setTypeface(OxFonts.regular(context));
+        flatMark.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        markLp.rightMargin = dp(4);
+        flatRow.addView(flatMark, markLp);
+
+        flatLabel = new TextView(context);
+        flatLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.FLAT_LABEL_SP);
+        flatLabel.setTypeface(OxFonts.medium(context));
+        flatLabel.setLetterSpacing(OxChatSpec.FLAT_LABEL_LETTER_SPACING
+                / OxChatSpec.FLAT_LABEL_SP);
+        flatLabel.setIncludeFontPadding(false);
+        flatRow.addView(flatLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        flatMeta = new TextView(context);
+        flatMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.FLAT_META_SP);
+        flatMeta.setTypeface(OxFonts.mono());
+        flatMeta.setIncludeFontPadding(false);
+        flatMeta.setSingleLine(true);
+        flatMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT,1f);
+        metaLp.leftMargin = dp(10);
+        metaLp.rightMargin=dp(10);
+        flatRow.addView(flatMeta, metaLp);
+
+        flatChevron = new android.widget.ImageView(context);
+        flatChevron.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
+        int ch = dp(20);
+        flatRow.addView(flatChevron, new LinearLayout.LayoutParams(ch, ch));
+
+        content.addView(flatRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 展开内容
+        flatBody = new LinearLayout(context);
+        flatBody.setOrientation(LinearLayout.VERTICAL);
+        flatBody.setVisibility(GONE);
+        int fbTop = dp(OxChatSpec.FLAT_BODY_GAP);
+        flatBody.setPadding(dp(12), fbTop, dp(12), dp(12));
+
+        flatBodyText = new TextView(context);
+        flatBodyText.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.FLAT_BODY_SP);
+        flatBodyText.setTypeface(OxFonts.regular(context));
+        flatBodyText.setIncludeFontPadding(false);
+        flatBodyText.setLineSpacing(0, OxChatSpec.FLAT_BODY_LINE_MULT);
+        flatBody.addView(flatBodyText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        flatCode = new TextView(context);
+        flatCode.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.FLAT_CODE_SP);
+        flatCode.setLineSpacing(0, OxChatSpec.FLAT_CODE_LINE_MULT);
+        flatCode.setTypeface(OxFonts.mono());
+        flatCode.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams codeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        codeLp.topMargin = dp(OxChatSpec.FLAT_CODE_GAP);
+        flatCode.setHorizontallyScrolling(false);
+        flatCode.setPadding(0,dp(8),0,dp(8));
+        flatBody.addView(flatCode, codeLp);
+        previewStatus=new TextView(context);previewStatus.setTextSize(12);previewStatus.setLineSpacing(0,1.3f);
+        previewStatus.setPadding(0,dp(8),0,dp(8));flatBody.addView(previewStatus,new LinearLayout.LayoutParams(-1,-2));
+        openOutput=new TextView(context);openOutput.setText("查看完整输出");openOutput.setTextSize(12);
+        openOutput.setContentDescription("查看完整工具输出");
+        flatBody.addView(openOutput,new LinearLayout.LayoutParams(-2,-2));
+        openOutput.setOnClickListener(v->{if(toolPresentation!=null&&outputDialog==null)outputDialog=ToolOutputReader.show(getContext(),toolPresentation.body,()->outputDialog=null);});
+        org.telegram.ox.ui.motion.OxMotion.press(openOutput);
+        flatActions=new LinearLayout(context);
+        flatActions.setOrientation(LinearLayout.HORIZONTAL);
+        flatActions.setBaselineAligned(false);
+        flatActions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        flatActions.setPadding(0,dp(12),0,0);
+        copyOutput=new TextView(context);copyOutput.setText("复制输出");
+        copySource=new TextView(context);copySource.setText("复制记录");
+        for(TextView action:new TextView[]{copyOutput,copySource}){
+            action.setTextSize(12);action.setTypeface(OxFonts.medium(context));
+            LinearLayout.LayoutParams actionLp=new LinearLayout.LayoutParams(-2,-2);
+            actionLp.leftMargin=dp(8);
+            flatActions.addView(action,actionLp);
+            org.telegram.ox.ui.motion.OxMotion.press(action);
+        }
+        copyOutput.setOnClickListener(v->copyTool(false));
+        copySource.setOnClickListener(v->copyTool(true));
+        flatBody.addView(flatActions,new LinearLayout.LayoutParams(-1,-2));
+
+        content.addView(flatBody, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        addView(root, new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 点扁平行展开 / 收起
+        flatRow.setOnClickListener(v -> toggleExpanded());
+        org.telegram.ox.ui.motion.OxMotion.press(flatRow);
+    }
+
+    /** 切换成 3-3 的布局：头像独立成列。 */
+    void setAvatarInColumn(boolean inColumn) {
+        avatarInColumn = inColumn;
+        applyAvatarLayout();
+    }
+
+    /** 切换成 3-4 的布局：纯文本，无竖线无头像。 */
+    void setPlainMode(boolean plain) {
+        plainMode = plain;
+    }
+
+    void setLongPress(@Nullable OnLongPress l) {
+        this.longPress = l;
+    }
+
+    void setOnExpandChanged(@Nullable OnExpandChanged l) {
+        this.expandChanged = l;
+    }
+
+    private void toggleExpanded() {
+        expanded = !expanded;
+        // The full content height comes from the next real layout, including large
+        // fonts and action padding; do not freeze an early measured height.
+        flatBody.getLayoutParams().height=ViewGroup.LayoutParams.WRAP_CONTENT;
+        flatBody.setVisibility(expanded?VISIBLE:GONE);
+        if(expanded)org.telegram.ox.ui.motion.OxMotion.fadeSlideIn(flatBody,0);
+        rotateChevron();
+        updateExpandDescription();
+        if (expandChanged != null) expandChanged.onExpandChanged();
+    }
+
+    @Nullable String boundId(){return bound==null?null:bound.id;}
+    boolean isExpanded(){return expanded;}
+    private void updateExpandDescription(){
+        flatRow.setContentDescription(flatLabel.getText()+" · "+flatMeta.getText()+" · "+(expanded?"收起详情":"展开详情"));
+    }
+    private void copyTool(boolean raw){
+        if(toolPresentation==null)return;
+        android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText(raw?"tool record":"tool content",raw?toolPresentation.source:toolPresentation.body));
+    }
+
+    private void rotateChevron() {
+        org.telegram.ox.ui.motion.OxMotion.rotate(flatChevron, expanded ? 90f : 0f);
+    }
+
+    /**
+     * 按模式重排头像位置。
+     *
+     * <p>3-3 模式：头像从内容行里拿出来，放到 root 里竖线之后。
+     * 3-7 模式：头像回到内容行里，和名字并列。
+     */
+    private void applyAvatarLayout() {
+        if (avatarInColumn) {
+            // 从内容行里移除
+            if (avatar.getParent() == headRow) headRow.removeView(avatar);
+            // 加到 root 里，竖线之后（入向在左，出向在右，见 placeAvatar）
+            if (avatar.getParent() == null) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        dp(30), dp(30));
+                lp.rightMargin = dp(10);
+                lp.topMargin = dp(2);
+                root.addView(avatar, 1, lp);
+            }
+            // 竖线改 2dp
+            LinearLayout.LayoutParams barLp =
+                    (LinearLayout.LayoutParams) bar.getLayoutParams();
+            barLp.width = dp(2);
+            barLp.rightMargin = dp(10);
+            bar.setLayoutParams(barLp);
+        } else {
+            // 从 root 里移除
+            if (avatar.getParent() == root) root.removeView(avatar);
+            // 竖线改回 3dp
+            LinearLayout.LayoutParams barLp =
+                    (LinearLayout.LayoutParams) bar.getLayoutParams();
+            barLp.width = dp(OxChatSpec.BAR_W);
+            barLp.rightMargin = dp(OxChatSpec.BAR_GAP);
+            bar.setLayoutParams(barLp);
+        }
+    }
+
+    /**
+     * 3-3 模式下把头像放到正确的一侧。
+     *
+     * <p>设计稿：入向头像在左（x=28），出向头像在右（x=365）。
+     * root 里是「竖线 + 头像 + 内容」三段，出向时头像挪到最后。
+     */
+    /**
+     * 摆竖线。
+     *
+     * <p>Agent 消息的竖线在左，自己的消息在右。竖线是 root 的第一个子 View，
+     * 换边靠改它的 LayoutParams 和 root 的排列方向。
+     */
+    private void placeBar(boolean out) {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) bar.getLayoutParams();
+        if (out) {
+            // 自己：竖线靠右，右边距归零，左边距给内容留空
+            lp.rightMargin = 0;
+            lp.leftMargin = dp(OxChatSpec.BAR_GAP);
+            root.setLayoutDirection(android.view.View.LAYOUT_DIRECTION_LTR);
+            // 竖线是第一个子 View，要挪到最后才靠右
+            root.removeView(bar);
+            root.addView(bar, lp);
+        } else {
+            // Agent：竖线靠左
+            lp.leftMargin = 0;
+            lp.rightMargin = dp(OxChatSpec.BAR_GAP);
+            root.removeView(bar);
+            root.addView(bar, 0, lp);
+        }
+    }
+
+    private void placeAvatar(boolean out) {
+        if (!avatarInColumn) return;
+        if (avatar.getParent() != root) return;
+
+        root.removeView(avatar);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                dp(30), dp(30));
+        lp.topMargin = dp(2);
+        if (out) {
+            lp.leftMargin = dp(10);
+            root.addView(avatar, lp);          // 末尾
+        } else {
+            lp.rightMargin = dp(10);
+            root.addView(avatar, 1, lp);       // 竖线之后
+        }
+    }
+
+    void bind(@NonNull ChatMessage msg,@Nullable Boolean savedExpanded) {
+        bound = msg;
+        String status = deliveryLabel(msg.entry.delivery);
+        delivery.setText(status);
+        delivery.setVisibility(status.isEmpty() ? GONE : VISIBLE);
+        delivery.setGravity(msg.isOut() ? Gravity.END : Gravity.START);
+
+        View.OnLongClickListener lp = v -> {
+            if (longPress != null) {
+                longPress.onLongPress(msg, v);
+                return true;
+            }
+            return false;
+        };
+        setOnLongClickListener(lp);
+        body.setOnLongClickListener(lp);
+        attachment.bind(msg.kind==ChatMessage.Kind.IMAGE||msg.kind==ChatMessage.Kind.FILE?msg.entry:null,lp);
+
+        boolean out = msg.isOut();
+        boolean flat = msg.kind == ChatMessage.Kind.TOOL || msg.kind == ChatMessage.Kind.WORKING;
+        boolean media = msg.kind == ChatMessage.Kind.IMAGE || msg.kind == ChatMessage.Kind.FILE;
+        boolean attachmentOnly = media && (msg.text().isEmpty() ||
+                (msg.kind == ChatMessage.Kind.FILE && msg.text().equals("📎 " + msg.entry.fileName)));
+
+        // 3-4 纯文本模式：隐藏竖线和头像行，正文左对齐，时间在下方
+        if (plainMode&&!flat) {
+            bar.setVisibility(GONE);
+            headRow.setVisibility(GONE);
+            body.setVisibility(attachmentOnly ? GONE : VISIBLE);
+            flatRow.setVisibility(GONE);
+            flatBody.setVisibility(GONE);
+            body.setText(msg.text());
+            body.setGravity(Gravity.START);
+            root.setPadding(dp(20), 0, dp(20), dp(12));
+            // 时间单独一行放在正文下面（headRow 隐藏了，时间不能放那里）
+            plainTime.setText(formatTime(msg.ts()));
+            plainTime.setVisibility(VISIBLE);
+            reapplyStyle();
+            return;
+        }
+
+        // 头像行：出向靠右，入向靠左
+        headRow.setGravity(out ? (Gravity.CENTER_VERTICAL | Gravity.END)
+                : (Gravity.CENTER_VERTICAL | Gravity.START));
+
+        String sender = msg.sender();
+        avatar.setText(sender.isEmpty() ? "?" : sender.substring(0, 1));
+        name.setText(sender);
+        time.setText(formatTime(msg.ts()));
+
+        // 3-3 模式下头像独立成列，不参与内容行的重排
+        if (avatarInColumn) {
+            placeAvatar(out);
+            headRow.removeAllViews();
+            headRow.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            View sp = new View(getContext());
+            headRow.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+            headRow.addView(time, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            headRow.setGravity(out ? (Gravity.CENTER_VERTICAL | Gravity.END)
+                    : (Gravity.CENTER_VERTICAL | Gravity.START));
+        } else if (out) {
+            headRow.removeAllViews();
+            headRow.addView(time, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            View sp = new View(getContext());
+            LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, 1, 1f);
+            headRow.addView(sp, spLp);
+            headRow.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(
+                    dp(OxChatSpec.AVATAR), dp(OxChatSpec.AVATAR));
+            avLp.leftMargin = dp(OxChatSpec.AVATAR_GAP);
+            headRow.addView(avatar, avLp);
+        } else {
+            headRow.removeAllViews();
+            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(
+                    dp(OxChatSpec.AVATAR), dp(OxChatSpec.AVATAR));
+            avLp.rightMargin = dp(OxChatSpec.AVATAR_GAP);
+            headRow.addView(avatar, avLp);
+            headRow.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            View sp = new View(getContext());
+            headRow.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+            headRow.addView(time, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        plainTime.setVisibility(GONE);
+
+        if (flat) {
+            body.setVisibility(GONE);
+            flatRow.setVisibility(VISIBLE);
+            bindFlat(msg,savedExpanded);
+        } else {
+            body.setVisibility(attachmentOnly ? GONE : VISIBLE);
+            flatRow.setVisibility(GONE);
+            flatBody.setVisibility(GONE);
+            body.setText(msg.text());
+            body.setGravity(out ? Gravity.END : Gravity.START);
+        }
+
+        // 扁平行没有头像行，隐藏
+        headRow.setVisibility(flat ? GONE : VISIBLE);
+
+        // 两种消息都画竖线：Agent 消息在左，自己的消息在右。
+        // 位置在 placeBar 里按方向摆。
+        bar.setVisibility(VISIBLE);
+        placeBar(out);
+
+        // 底部间距：扁平行 14dp，普通行 20dp
+        root.setPadding(dp(OxChatSpec.LIST_PAD_H), 0, dp(OxChatSpec.LIST_PAD_H),
+                dp(flat ? OxChatSpec.FLAT_ROW_GAP : OxChatSpec.ROW_GAP));
+
+        reapplyStyle();
+    }
+
+    /** Keep protocol facts separate from the decorative legacy message body. */
+    private void bindFlat(@NonNull ChatMessage msg,@Nullable Boolean savedExpanded) {
+        boolean tool = msg.kind == ChatMessage.Kind.TOOL;
+        String text = msg.text();
+
+        if (tool) {
+            toolPresentation=ToolPresentation.of(msg.entry);
+            flatMark.setText(toolPresentation.mark());
+            flatLabel.setText(toolPresentation.label());
+            flatMeta.setText(toolPresentation.name);
+        } else {
+            toolPresentation=null;
+            flatMark.setText("");
+            flatLabel.setText("思考中");
+            flatMeta.setText(extractThinkDuration(text));
+        }
+
+        // 展开内容
+        String title = msg.flatTitle == null ? "" : msg.flatTitle;
+        String bodyText = msg.flatBody == null ? "" : msg.flatBody;
+        String code = msg.flatCode == null ? "" : msg.flatCode;
+        if(toolPresentation!=null){
+            title=toolPresentation.name;
+            bodyText=toolPresentation.section()+(toolPresentation.identity.isEmpty()?"":" · "+toolPresentation.identity);
+            if(!toolPresentation.explanation.isEmpty())bodyText+="\n\n"+toolPresentation.explanation;
+            code=toolPresentation.body;
+            copyOutput.setText(toolPresentation.copyLabel());
+            copyOutput.setContentDescription(copyOutput.getText());
+            copySource.setContentDescription("复制工具原始记录");
+        }
+        flatActions.setVisibility(tool?VISIBLE:GONE);
+
+        flatBodyText.setText(bodyText);
+        flatBodyText.setVisibility(bodyText.isEmpty() ? GONE : VISIBLE);
+        int previewEnd=TextChunks.end(code,0,4096);
+        boolean preview=tool&&previewEnd<code.length();
+        flatCode.setText(preview?code.substring(0,previewEnd):code);
+        previewStatus.setText(preview?"预览前 "+previewEnd+" / "+code.length()+" 字符；复制保留完整内容。":"");
+        previewStatus.setVisibility(preview?VISIBLE:GONE);openOutput.setVisibility(preview?VISIBLE:GONE);
+        flatCode.setVisibility(code.isEmpty() ? GONE : VISIBLE);
+
+        // 标题只在 tool_calling 用，加粗小一号
+        if (!title.isEmpty()) {
+            flatBodyText.setText(title + (bodyText.isEmpty() ? "" : "\n" + bodyText));
+            flatBodyText.setVisibility(VISIBLE);
+        }
+
+        // 默认展开状态
+        expanded = savedExpanded==null?msg.defaultExpanded:savedExpanded;
+        flatBody.setVisibility(expanded ? VISIBLE : GONE);
+        flatChevron.setRotation(expanded ? 90f : 0f);
+        updateExpandDescription();
+    }
+
+    /** 从 "thinking 2.4s" 里取出 "2.4s"。 */
+    @NonNull
+    private static String extractThinkDuration(@NonNull String text) {
+        String t = text.trim();
+        if (t.startsWith("thinking")) {
+            return t.substring("thinking".length()).trim();
+        }
+        return "";
+    }
+
+    /** 皮肤变了只重取样式，不重建视图。 */
+    void reapplyStyle() {
+        if (bound == null) return;
+
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int text = page.color("foreground", 0xFF0A251F);
+        int secondary = page.color("secondary", 0xFF4C5C4F);
+        int muted = page.color("muted", 0xFF666D60);
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            boolean dark = SkinEngine.isDark();
+            text = org.telegram.ox.ui.shell.OxMaterial.foreground(dark);
+            secondary = org.telegram.ox.ui.shell.OxMaterial.muted(dark);
+            muted = dark ? 0xFF9A9EA6 : 0xFF72767F;
+        }
+
+        name.setTextColor(secondary);
+        time.setTextColor(muted);
+        body.setTextColor(text);
+        flatMeta.setTextColor(muted);
+        flatBodyText.setTextColor(secondary);
+        previewStatus.setTextColor(secondary);
+        flatCode.setTextColor(secondary);
+
+        // 竖线颜色按消息类型
+        int barColor;
+        if (bound.kind == ChatMessage.Kind.TOOL) {
+            barColor=toolPresentation!=null&&toolPresentation.failure()
+                    ?org.telegram.ox.ui.shell.OxAction.ink(org.telegram.ox.ui.shell.OxAction.Role.DANGER,SkinEngine.isDark())
+                    :toolPresentation!=null&&toolPresentation.state==ToolPresentation.State.CALL
+                    ?org.telegram.ox.ui.shell.OxAction.ink(org.telegram.ox.ui.shell.OxAction.Role.PRIMARY,SkinEngine.isDark()):secondary;
+            flatMark.setTextColor(barColor);
+            flatLabel.setTextColor(barColor);
+        } else if (bound.kind == ChatMessage.Kind.WORKING) {
+            barColor = page.color("warning", 0xFF8A5A00);
+            flatMark.setTextColor(barColor);
+            flatLabel.setTextColor(0xFF8A7385);
+        } else {
+            barColor = page.color("accentText", 0xFF567500);
+        }
+
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            boolean dark = SkinEngine.isDark();
+            if (bound.kind == ChatMessage.Kind.WORKING) barColor = dark ? 0xFFD4BC88 : 0xFF826523;
+            else if(bound.kind!=ChatMessage.Kind.TOOL)barColor = dark ? 0xFFC7E99A : 0xFF4E6D2C;
+        }
+        bar.setBarColor(barColor);
+        flatCode.setTextColor(text);
+        flatBodyText.setTextColor(secondary);
+        flatRow.setBackground(org.telegram.ox.ui.shell.OxPresentation.rounded(
+                (SkinEngine.isDark()?0x14:0x0A)<<24|barColor&0xFFFFFF,
+                0x40<<24|barColor&0xFFFFFF,dp(14),dp(.7f)));
+        flatBody.setBackground(org.telegram.ox.ui.shell.OxPresentation.rounded(
+                (SkinEngine.isDark()?0x28:0x12)<<24|page.color("background",SkinEngine.isDark()?0xFF101318:0xFFFFFFFF)&0xFFFFFF,
+                0,dp(12),0));
+        org.telegram.ox.ui.shell.OxAction.apply(copyOutput,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        org.telegram.ox.ui.shell.OxAction.apply(copySource,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        org.telegram.ox.ui.shell.OxAction.apply(openOutput,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+
+        // 头像：入向用 surface，出向用 accentSoft
+        ResolvedStyle av = SkinEngine.resolve("avatar", null, SkinEngine.STATE_DEFAULT, null);
+        int avBg = bound.isOut() ? page.color("accentSoft", 0xFFF6F0DC)
+                : av.color("background", 0xFFFFFCF3);
+        int avFg = bound.isOut() ? page.color("accentText", 0xFF567500)
+                : av.color("foreground", 0xFF4C5C4F);
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            avBg = SkinEngine.isDark() ? 0xFF30362A : 0xFFE7EDD9;
+            avFg = org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark());
+        }
+        GradientDrawable avDraw = new GradientDrawable();
+        avDraw.setShape(GradientDrawable.OVAL);
+        avDraw.setColor(avBg);
+        avatar.setBackground(avDraw);
+        avatar.setTextColor(avFg);
+
+        plainTime.setTextColor(muted);
+        String status = bound.entry.delivery;
+        boolean failed = "failed".equals(status) || "interrupted".equals(status);
+        delivery.setTextColor(failed ? (SkinEngine.isDark() ? 0xFFFFB4AB : 0xFFA32B22) : muted);
+        flatChevron.setColorFilter(muted);
+        attachment.restyle();
+    }
+
+    private static String deliveryLabel(String delivery) {
+        if (delivery == null) return "";
+        switch (delivery) {
+            case "queued": return "等待发送 · 长按可取消";
+            case "sending": return "正在回复 · 长按可取消";
+            case "partial": return "部分成员未完成 · 长按可重试";
+            case "failed": return "发送未完成 · 长按可重试";
+            case "interrupted": return "上次发送已中断 · 长按可重试";
+            case "cancelled": return "已取消 · 长按可重试";
+            default: return "";
+        }
+    }
+
+    void release() {
+        if(outputDialog!=null){outputDialog.dismiss();outputDialog=null;}
+        attachment.release();
+        toolPresentation=null;
+        bound = null;
+    }
+
+    @Override protected void onDetachedFromWindow(){
+        if(outputDialog!=null){outputDialog.dismiss();outputDialog=null;}
+        super.onDetachedFromWindow();
+    }
+
+    @NonNull
+    private static String formatTime(long ts) {
+        if (ts <= 0) return "";
+        java.text.SimpleDateFormat f =
+                new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
+        return f.format(new java.util.Date(ts));
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * 竖线。
+     *
+     * <p>自己画而不是用背景色，因为要上下各内缩 2dp：
+     * 设计稿里竖线比内容矮 4dp，用布局改高度会在测量阶段打架。
+     */
+    private final class BarView extends View {
+
+        @NonNull private final android.graphics.Paint paint = new android.graphics.Paint();
+        @NonNull private final android.graphics.RectF rect = new android.graphics.RectF();
+        private final float inset;
+        private final float radius;
+
+        BarView(@NonNull Context context) {
+            super(context);
+            paint.setAntiAlias(true);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            inset = dp(2);
+            radius = dp(OxChatSpec.BAR_RADIUS);
+        }
+
+        void setBarColor(int color) {
+            paint.setColor(color);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(@NonNull android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            // 竖线高度跟内容列一致，上下各内缩 2dp
+            float contentH = content.getHeight();
+            if (contentH <= 0) contentH = getHeight();
+            float top = inset;
+            float bottom = contentH - inset;
+            if (bottom <= top) return;
+            rect.set(0, top, w, bottom);
+            canvas.drawRoundRect(rect, radius, radius, paint);
+        }
+    }
+}

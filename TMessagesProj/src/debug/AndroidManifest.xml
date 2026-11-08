@@ -1,0 +1,26 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>
+        <activity android:name="org.telegram.ox.ui.diagnostics.OxTuneActivity" android:exported="true" />
+
+        <activity android:name="org.telegram.ox.ui.files.OxWaifuQaActivity"
+            android:exported="true" android:windowSoftInputMode="adjustResize" />
+
+<activity android:name="org.telegram.ox.ui.agents.OxGroupConversationQaActivity" android:exported="true" android:windowSoftInputMode="adjustResize" />
+<service android:name="org.telegram.ox.ui.chat.OxShortWorkflowQaService" android:exported="false" android:foregroundServiceType="dataSync" />
+<activity android:name="org.telegram.ox.ui.chat.OxSessionQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.chat.OxAttachmentQaActivity" android:exported="true" />
+<provider android:name="org.telegram.ox.ui.chat.OxAttachmentQaProvider" android:authorities="${applicationId}.qa.attachments" android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS"><intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter></provider>
+<activity android:name="org.telegram.ox.ui.agents.OxAgentLayoutQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.home.OxHomeDragQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.home.OxHomeHeaderQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.shell.OxMorphQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.shell.OxMotionQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.shell.OxMaterialQaActivity" android:exported="true"
+android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+<activity android:name="org.telegram.ox.ui.terminal.OxTerminalInputQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.shell.OxNotificationQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.shell.OxBackdropQaActivity" android:exported="true" />
+<activity android:name="org.telegram.ox.ui.shell.OxMaterialPolicyQaActivity" android:exported="true" />
+<service android:name="org.telegram.ox.ui.shell.OxNotificationQaService" android:exported="false" android:foregroundServiceType="specialUse">
+<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Debug-only local notification rendering comparison" />
+</service>
+</application></manifest>

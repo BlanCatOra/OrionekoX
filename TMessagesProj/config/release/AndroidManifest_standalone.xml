@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:installLocation="auto">
+
+    <!--
+      L3 之后这个 flavor 的清单只剩三件事：
+        1) 覆盖 icon / label / theme（应用商店里显示的身份）
+        2) 声明 OxUI 真正需要的两个服务 + 一个接收器
+        3) 保留 Standalone 特有的商店元数据（地图 API key 已随 Telegram 功能一起删）
+
+      P1 已删应用内代理；P6 已删 Telegram 的推送 / 通话 / 短信 / 地图业务，
+      所以原来那一整屏权限（LOCATION / CALL_LOG / SEND_SMS / c2dm …）
+      全部跟着实现一起删掉 —— 留着只是让商店审核追问。
+    -->
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <application
+        android:icon="@mipmap/ic_launcher_sa"
+        android:roundIcon="@mipmap/ic_launcher_sa"
+        android:label="@string/AppName"
+        android:hardwareAccelerated="true"
+        android:largeHeap="true"
+        android:supportsRtl="false"
+        tools:replace="android:icon,android:roundIcon,android:label,android:hardwareAccelerated,android:largeHeap,android:supportsRtl">
+
+        <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true" />
+        <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false" />
+
+        <receiver
+            tools:replace="android:enabled"
+            android:name="com.google.android.gms.measurement.AppMeasurementReceiver"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.android.gms.measurement.UPLOAD" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            tools:replace="android:enabled"
+            android:name="com.google.android.gms.measurement.AppMeasurementService"
+            android:enabled="false"
+            android:exported="false" />
+    </application>
+
+</manifest>
