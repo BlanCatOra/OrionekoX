@@ -76,13 +76,16 @@ android {
             }
         }
     }
-    // 正式包缺少私密配置时明确失败，避免悄悄改用 debug 签名。
+    // 无签名配置时 AGP 不会创建 validateSigning 任务，使用独立闸门。
+    def checkStandaloneSigning = tasks.register('checkStandaloneSigning') {
+        doLast {
+            if (!hasSigning) throw new GradleException(
+                    'Standalone signing requires a local keystore and signing.local.properties or environment variables.')
+        }
+    }
     tasks.configureEach { task ->
-        if (task.name.startsWith('validateSigning') && task.name.endsWith('Standalone')) {
-            task.doFirst {
-                if (!hasSigning) throw new GradleException(
-                        'Standalone signing requires a local keystore and signing.local.properties or environment variables.')
-            }
+        if (task.name.startsWith('pre') && task.name.endsWith('StandaloneBuild')) {
+            task.dependsOn(checkStandaloneSigning)
         }
     }
 
