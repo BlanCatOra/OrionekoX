@@ -48,14 +48,24 @@ public final class OxEdgeGlowView extends View {
         }
     }
 
-    /** 触点位置。负值表示没有触点，光斑回到中心。 */
+    /**
+     * 触点位置。
+     *
+     * <p>负值表示手指抬起——这时保留最后位置，不把 tx 设成 -1。
+     * 原来抬手直接设 -1，onDraw 首行 {@code if (tx < 0) return} 就返回，
+     * 光斑根本来不及画（实测 0 像素变化）。抬手后光斑停在原处慢慢淡出
+     * 才是「跟随」的正确行为。
+     */
     public void setLight(float x, float y) {
-        tx = x;
-        ty = y;
-        if (lx < 0) {
-            lx = x;
-            ly = y;
+        if (x >= 0 && y >= 0) {
+            tx = x;
+            ty = y;
+            if (lx < 0) {
+                lx = x;
+                ly = y;
+            }
         }
+        // 抬手（负值）不动 tx/ty，让光斑停在最后位置。
         postInvalidateOnAnimation();
     }
 
@@ -78,11 +88,25 @@ public final class OxEdgeGlowView extends View {
 
         int w = getWidth(), h = getHeight();
         float radius = Math.min(w, h) * RADIUS_RATIO;
+        // 只在边缘环带画，中间正文区一点不碰。
+        //
+        // 原来 drawRect(0,0,w,h) 铺满全屏，RadialGradient 用 TileMode.CLAMP
+        // 会把超出半径的区域全填成 0x38 绿——实测终端整屏被染绿，违反
+        // 「正文不受染色」的硬约束。改成裁剪到边框环带：光斑仍然跟随触点，
+        // 但只在四周晕开，文字区域保持原色。
+        float band = Math.min(w, h) * 0.16f;
+        canvas.save();
+        android.graphics.Path ring = new android.graphics.Path();
+        ring.setFillType(android.graphics.Path.FillType.EVEN_ODD);
+        ring.addRect(0, 0, w, h, android.graphics.Path.Direction.CW);
+        ring.addRect(band, band, w - band, h - band, android.graphics.Path.Direction.CW);
+        canvas.clipPath(ring);
         paint.setShader(new RadialGradient(lx, ly, radius,
                 new int[]{0x00C8EF6A, 0x00C8EF6A, 0x38C8EF6A},
                 new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, w, h, paint);
         paint.setShader(null);
+        canvas.restore();
 
         if (Math.abs(tx - lx) > 0.5f || Math.abs(ty - ly) > 0.5f) {
             postInvalidateOnAnimation();

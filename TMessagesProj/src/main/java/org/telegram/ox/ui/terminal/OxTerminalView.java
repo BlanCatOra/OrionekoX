@@ -1196,11 +1196,34 @@ public class OxTerminalView extends FrameLayout {
         });
     }
 
+    /**
+     * 把触点转给边缘柔光层（LB37）。
+     *
+     * <p>装饰层在内容之下，OnTouchListener 收不到事件（被终端输出区消费）。
+     * 在 dispatchTouchEvent 里转发，返回 false 不影响正常分发。
+     */
+    @Override
+    public boolean dispatchTouchEvent(@NonNull android.view.MotionEvent event) {
+        android.view.View glow = findViewWithTag("ox.effect.edge_glow");
+        if (glow != null && glow.getVisibility() == android.view.View.VISIBLE) {
+            boolean lifting = event.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                    || event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL;
+            org.telegram.ox.ui.shell.OxEffect.touch(glow,
+                    lifting ? -1 : event.getX(), lifting ? -1 : event.getY());
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
     private void refreshTerminalEffect(@NonNull String effectId, @NonNull String tag) {
         android.view.View layer = findViewWithTag(tag);
         if (layer == null) return;
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        // 这些层靠 setRunning(true) 才画——只设可见性 running 还是 false，
+        // onDraw 首行就 return（实测 setLight 收到了但 running=false）。
+        if (layer instanceof org.telegram.ox.ui.shell.OxEdgeGlowView) {
+            ((org.telegram.ox.ui.shell.OxEdgeGlowView) layer).setRunning(on);
+        }
         org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
                 org.telegram.ox.OxMode.isReducedMotion());
     }
