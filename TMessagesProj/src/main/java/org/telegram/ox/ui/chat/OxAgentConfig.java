@@ -121,6 +121,38 @@ public final class OxAgentConfig {
         EditText baseUrl = field(activity, agent.baseUrl, "https://api.deepseek.com", surface, fg, muted);
         col.addView(baseUrl, fieldLp(activity));
 
+        // ── Provider 预设 ──
+        // 选预设会把 Base URL 填进去，用户仍可改。这是「全局 Provider 管理」
+        // 在 Agent 侧的入口：预设只是起点，不是限制。
+        final String[] providerId = {agent.providerId == null ? "custom" : agent.providerId};
+        col.addView(label(activity, "Provider 预设", muted));
+        TextView providerBtn = button(activity, providerLabel(providerId[0]), surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(providerBtn,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        providerBtn.setOnClickListener(v -> {
+            java.util.List<org.telegram.ox.OxProviderPreset> presets =
+                    org.telegram.ox.OxProviderPreset.ALL;
+            org.telegram.ox.ui.component.OxDialog.Item[] items =
+                    new org.telegram.ox.ui.component.OxDialog.Item[presets.size()];
+            for (int i = 0; i < presets.size(); i++) {
+                org.telegram.ox.OxProviderPreset preset = presets.get(i);
+                items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                        preset.name, false, preset.id.equals(providerId[0]));
+            }
+            OxDialog.sheet(activity, "Provider 预设", items, which -> {
+                org.telegram.ox.OxProviderPreset preset = presets.get(which);
+                providerId[0] = preset.id;
+                providerBtn.setText(preset.name);
+                // 预设给了 Base URL 就填进去；用户已经手填过就不覆盖。
+                if (preset.baseUrl != null && !preset.baseUrl.isEmpty()
+                        && baseUrl.getText().toString().trim().isEmpty()) {
+                    baseUrl.setText(preset.baseUrl);
+                }
+            });
+        });
+        col.addView(providerBtn, fieldLp(activity));
+
+
         col.addView(label(activity, "API Key", muted));
         EditText apiKey = field(activity, agent.apiKey, "sk-...", surface, fg, muted);
         apiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -129,6 +161,82 @@ public final class OxAgentConfig {
         col.addView(label(activity, "模型名", muted));
         EditText model = field(activity, agent.model, "deepseek-chat", surface, fg, muted);
         col.addView(model, fieldLp(activity));
+        // 从后端拉模型列表：失败保留明确错误，不静默。
+        TextView fetch = button(activity, "从后端获取模型列表", surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(fetch,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        fetch.setOnClickListener(v -> {
+            String url = baseUrl.getText().toString().trim();
+            if (url.isEmpty()) {
+                org.telegram.ox.ui.component.OxDialog.toast(activity, "先填 Base URL");
+                return;
+            }
+            fetch.setEnabled(false);
+            fetch.setText("获取中…");
+            org.telegram.ox.OxAgent probe = OxAgentStore.loadAgent(agent.id);
+            if (probe == null) probe = agent;
+            probe.baseUrl = url;
+            probe.apiKey = apiKey.getText().toString().trim();
+            org.telegram.ox.OxModelHub.fetchModels(probe, (list, error) -> {
+                fetch.setEnabled(true);
+                fetch.setText("从后端获取模型列表");
+                if (error != null && !error.isEmpty()) {
+                    org.telegram.ox.ui.component.OxDialog.toast(activity,
+                            "获取失败：" + error);
+                    return;
+                }
+                if (list == null || list.isEmpty()) {
+                    org.telegram.ox.ui.component.OxDialog.toast(activity, "后端没有返回模型");
+                    return;
+                }
+                org.telegram.ox.ui.component.OxDialog.Item[] items =
+                        new org.telegram.ox.ui.component.OxDialog.Item[list.size()];
+                for (int i = 0; i < list.size(); i++) {
+                    items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                            list.get(i), false, list.get(i).equals(model.getText().toString().trim()));
+                }
+                OxDialog.sheet(activity, "选择模型", items, which -> model.setText(list.get(which)));
+            });
+        });
+        col.addView(fetch, fieldLp(activity));
+
+        // ── 生成参数 ──
+        // Agent 覆盖全局：留空表示继承全局值，填了才覆盖。这样用户不必
+        // 每个 Agent 都填一遍，也能对单个 Agent 单独调。
+        col.addView(label(activity, "生成参数（留空继承全局）", muted));
+
+        final org.telegram.ox.ui.component.OxNumberField temperatureField =
+                new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2f, false,
+                        (float) agent.temperature);
+        temperatureField.setTag("temperature");
+        col.addView(paramRow(activity, "温度", "0–2，留空继承", temperatureField, agent.temperature > 0),
+                fieldLp(activity));
+
+        final org.telegram.ox.ui.component.OxNumberField topPField =
+                new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 1f, false, (float) agent.topP);
+        topPField.setTag("topP");
+        col.addView(paramRow(activity, "top-p", "0–1，留空继承", topPField, agent.topP > 0),
+                fieldLp(activity));
+
+        final org.telegram.ox.ui.component.OxNumberField topKField =
+                new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200f, true, agent.topK);
+        topKField.setTag("topK");
+        col.addView(paramRow(activity, "top-k", "整数，0 表示继承", topKField, agent.topK > 0),
+                fieldLp(activity));
+
+        final org.telegram.ox.ui.component.OxNumberField maxTokensField =
+                new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200000f, true,
+                        agent.maxTokens);
+        maxTokensField.setTag("maxTokens");
+        col.addView(paramRow(activity, "输出上限", "token 数，0 表示继承", maxTokensField,
+                agent.maxTokens > 0), fieldLp(activity));
+
+        final org.telegram.ox.ui.component.OxNumberField contextField =
+                new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
+                        agent.contextLength);
+        contextField.setTag("contextLength");
+        col.addView(paramRow(activity, "上下文长度", "token 数，0 表示继承", contextField,
+                agent.contextLength > 0), fieldLp(activity));
 
         // ── harness 字段 ──
         col.addView(label(activity, "Harness 桥接地址（形态二用）", muted));
@@ -147,11 +255,18 @@ public final class OxAgentConfig {
         saveLp.topMargin = dp(activity, 24);
         save.setOnClickListener(v -> {
             agent.harness = harness[0];
+            agent.providerId = providerId[0];
             agent.baseUrl = baseUrl.getText().toString().trim();
             agent.apiKey = apiKey.getText().toString().trim();
             agent.model = model.getText().toString().trim();
             agent.harnessEndpoint = endpoint.getText().toString().trim();
             agent.harnessToken = token.getText().toString().trim();
+            // 参数只在合法时写入；非法值保留原值，不静默变成 0。
+            if (temperatureField.valid()) agent.temperature = temperatureField.value();
+            if (topPField.valid()) agent.topP = topPField.value();
+            if (topKField.valid()) agent.topK = Math.round(topKField.value());
+            if (maxTokensField.valid()) agent.maxTokens = Math.round(maxTokensField.value());
+            if (contextField.valid()) agent.contextLength = Math.round(contextField.value());
             try {
                 OxAgentStore.saveAgent(agent);
                 OxAgent stored=OxAgentStore.loadAgent(agent.id);
@@ -243,6 +358,55 @@ public final class OxAgentConfig {
         t.setContentDescription("配置项");
         t.setFocusable(true);
         return t;
+    }
+
+    /**
+     * 一行参数：左边名字和说明，右边数值输入器。
+     *
+     * <p>「留空继承」不是靠空字符串判断，而是靠 0：0 表示不覆盖，非 0
+     * 才写进请求。这样用户清空输入框等于恢复继承，行为可预期。
+     */
+    @NonNull
+    private static LinearLayout paramRow(@NonNull android.app.Activity activity,
+                                         @NonNull String name, @NonNull String hint,
+                                         @NonNull org.telegram.ox.ui.component.OxNumberField field,
+                                         boolean overridden) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        LinearLayout texts = new LinearLayout(activity);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(activity);
+        title.setText(name);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+        title.setTypeface(org.telegram.ox.ui.font.OxFonts.regular(activity));
+        title.setIncludeFontPadding(false);
+        texts.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView sub = new TextView(activity);
+        sub.setText(hint + (overridden ? "" : "（当前继承）"));
+        sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+        sub.setTypeface(org.telegram.ox.ui.font.OxFonts.regular(activity));
+        sub.setIncludeFontPadding(false);
+        texts.addView(sub, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.addView(field, new LinearLayout.LayoutParams(
+                Math.round(110 * activity.getResources().getDisplayMetrics().density),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    /** Provider 预设的显示名；未知 id 原样显示。 */
+    @NonNull
+    private static String providerLabel(@NonNull String id) {
+        for (org.telegram.ox.OxProviderPreset preset : org.telegram.ox.OxProviderPreset.ALL) {
+            if (preset.id.equals(id)) return preset.name;
+        }
+        return id;
     }
 
     private static LinearLayout.LayoutParams fieldLp(Context c) {
