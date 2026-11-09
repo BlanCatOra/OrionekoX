@@ -730,6 +730,30 @@ public class OxMode {
         }
     }
 
+    /**
+     * 触感强度档位。
+     *
+     * <p>-1 = 跟随系统，0 = 关闭，1 = 轻，2 = 中，3 = 强。
+     * 默认跟随系统：用户没表态时按系统设置走，不擅自替他决定。
+     */
+    public static int getHapticLevel() {
+        try {
+            return prefs().getInt("haptic_level", -1);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** 设置触感强度。越界夹到 -1..3。 */
+    public static void setHapticLevel(int level) {
+        int v = Math.max(-1, Math.min(3, level));
+        try {
+            prefs().edit().putInt("haptic_level", v).apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写触感强度失败", t);
+        }
+    }
+
     public static boolean isReducedMotion(){return visualFlag("material_reduce_motion");}
     public static void setReducedMotion(boolean value){prefs().edit().putBoolean("material_reduce_motion",value).apply();}
 

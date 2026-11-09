@@ -1375,7 +1375,7 @@ public class OxHomeView extends FrameLayout {
         headerBar.bringToFront();
         org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
         if(scene!=null)scene.setMovingOverlay(dragOverlay);
-        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);postOnAnimation(dragFrame);
+        org.telegram.ox.ui.motion.OxHaptic.play(this, org.telegram.ox.ui.motion.OxHaptic.Kind.DRAG_START);postOnAnimation(dragFrame);
     }
     private void updateDragTarget(){
         float x=dragLeft+dragCurX-dragDownX+dragGhost.getWidth()/2f;
@@ -1396,7 +1396,7 @@ public class OxHomeView extends FrameLayout {
         long now=android.os.SystemClock.uptimeMillis();
         if(dragCollision.ready(hit,x,y,now)){
             dragCollision.swapped(hitBounds.left,hitBounds.top,hitBounds.right,hitBounds.bottom,now);
-            swapSlots(dragId,hit);performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            swapSlots(dragId,hit);org.telegram.ox.ui.motion.OxHaptic.play(this, org.telegram.ox.ui.motion.OxHaptic.Kind.STEP);
         }
     }
     private void swapSlots(String from,String to){
@@ -1438,7 +1438,7 @@ public class OxHomeView extends FrameLayout {
                     org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
                     if(scene!=null)scene.setMovingOverlay(null);
                 }).start();
-        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+        org.telegram.ox.ui.motion.OxHaptic.play(this, org.telegram.ox.ui.motion.OxHaptic.Kind.DRAG_END);
     }
     private void cancelDrag(boolean restore){
         recycleDragVelocity();dragCollision.reset();dragGeneration++;

@@ -653,6 +653,49 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      * <p>主外观页只留一行入口，避免 11 行材质设置把页面撑满；具体开关
      * 一个不少地搬到这里，功能不缩水。
      */
+    /** 触感强度显示名。 */
+    @NonNull
+    private String hapticName() {
+        switch (org.telegram.ox.OxMode.getHapticLevel()) {
+            case org.telegram.ox.ui.motion.OxHaptic.LEVEL_OFF: return "关闭";
+            case org.telegram.ox.ui.motion.OxHaptic.LEVEL_LIGHT: return "轻";
+            case org.telegram.ox.ui.motion.OxHaptic.LEVEL_MEDIUM: return "中";
+            case org.telegram.ox.ui.motion.OxHaptic.LEVEL_STRONG: return "强";
+            default: return "跟随系统";
+        }
+    }
+
+    /**
+     * 选触感强度。
+     *
+     * <p>五档：跟随系统 / 关闭 / 轻 / 中 / 强。选完立即用一次当前档位，
+     * 让用户当场感觉到差别——只改数字不给反馈，等于让用户猜。
+     */
+    private void pickHapticLevel() {
+        int[] levels = {
+                org.telegram.ox.ui.motion.OxHaptic.LEVEL_SYSTEM,
+                org.telegram.ox.ui.motion.OxHaptic.LEVEL_OFF,
+                org.telegram.ox.ui.motion.OxHaptic.LEVEL_LIGHT,
+                org.telegram.ox.ui.motion.OxHaptic.LEVEL_MEDIUM,
+                org.telegram.ox.ui.motion.OxHaptic.LEVEL_STRONG};
+        String[] names = {"跟随系统", "关闭", "轻", "中", "强"};
+        int cur = org.telegram.ox.OxMode.getHapticLevel();
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[levels.length];
+        for (int i = 0; i < levels.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    names[i], false, levels[i] == cur);
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "震动强度", items, which -> {
+            if (which < 0 || which >= levels.length) return;
+            org.telegram.ox.OxMode.setHapticLevel(levels[which]);
+            // 当场试一次，让用户感觉到刚选的档位。
+            org.telegram.ox.ui.motion.OxHaptic.play(this,
+                    org.telegram.ox.ui.motion.OxHaptic.Kind.SELECT);
+            rebuild();
+        });
+    }
+
     private void buildMaterial(@NonNull LinearLayout col) {
         col.addView(groupTitle("材质"), titleLp());
         LinearLayout material = card();
@@ -682,6 +725,16 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 () -> startActivity(new Intent(this, OxSettingsSubActivity.class)
                         .putExtra(EXTRA_PAGE, PAGE_EFFECTS))), lp());
         col.addView(effects, lp());
+        col.addView(gap(GROUP_GAP));
+
+        // 触感：全局入口，覆盖点击/选择/步进/拖放（Q02 / Q05）。
+        col.addView(groupTitle("触感"), titleLp());
+        LinearLayout haptic = card();
+        haptic.addView(row("震动强度", hapticName(), this::pickHapticLevel), lp());
+        haptic.addView(divider());
+        haptic.addView(row("当前状态", org.telegram.ox.ui.motion.OxHaptic.enabled(this)
+                ? "会震动" : "不震动", () -> {}), lp());
+        col.addView(haptic, lp());
         col.addView(gap(GROUP_GAP));
 
         col.addView(groupTitle("可读性与光学"), titleLp());

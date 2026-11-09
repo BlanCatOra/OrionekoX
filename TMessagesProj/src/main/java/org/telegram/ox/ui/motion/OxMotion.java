@@ -244,6 +244,14 @@ public final class OxMotion {
                 case android.view.MotionEvent.ACTION_MOVE:
                     if(down&&(event.getX()<0||event.getX()>view.getWidth()||event.getY()<0||event.getY()>view.getHeight())){down=false;stopWatching();move(view,1,false);}break;
                 case android.view.MotionEvent.ACTION_UP:
+                    // 点击触感：只在手指仍在控件内时给，滑出去再抬起不算点击。
+                    // 统一走 OxHaptic，用户关了就不震（Q05）。
+                    boolean inside = event.getX() >= 0 && event.getX() <= view.getWidth()
+                            && event.getY() >= 0 && event.getY() <= view.getHeight();
+                    if (down && inside) {
+                        OxHaptic.play(view, OxHaptic.Kind.TAP);
+                    }
+                    down=false;stopWatching();move(view,1,false);break;
                 case android.view.MotionEvent.ACTION_CANCEL:down=false;stopWatching();move(view,1,false);break;
             }
             return false;
