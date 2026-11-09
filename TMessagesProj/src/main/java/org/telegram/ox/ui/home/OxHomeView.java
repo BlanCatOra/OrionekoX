@@ -681,10 +681,14 @@ public class OxHomeView extends FrameLayout {
                 weekCount > 0 ? weekCount + " \u4ef6\u4e8b" : "\u8fd8\u6ca1\u6709\u5b89\u6392",
                 null, null, "cardSurface", false, OxCardSize.S1x1));
 
-        // ── 记录 ──
+        // ── 纪念日 ──
+        //
+        // 卡片标题必须跟列表页一致：列表页 titleOf(KIND_ANNIVERSARY) 是
+        // 「纪念日」，这里原来写「记录」——同一个模块两个名字，用户点进去
+        // 会以为进错了地方。而且「记录」跟 KIND_RECORD 那个模块撞名。
         int annCount = OxHomeData.listCount(ctx, "anniversary");
-        out.add(new OxCardData("anniversary", "\u8bb0\u5f55",
-                annCount > 0 ? annCount + " \u6761" : "\u8fd8\u6ca1\u6709\u8bb0\u5f55",
+        out.add(new OxCardData("anniversary", "\u7eaa\u5ff5\u65e5",
+                annCount > 0 ? annCount + " \u6761" : "\u8fd8\u6ca1\u6709\u7eaa\u5ff5\u65e5",
                 null, null, "cardWarm", true, OxCardSize.S1x1));
 
         return out;
