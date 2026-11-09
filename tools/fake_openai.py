@@ -122,8 +122,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/v1/models"):
+            # 多个模型，含中文名——用来验 LB20 的换形过渡和完整字形布局。
             self._json({"object": "list", "data": [
-                {"id": "fake-model", "object": "model", "owned_by": "fake"}]})
+                {"id": "fake-model", "object": "model", "owned_by": "fake"},
+                {"id": "qwen-3.8-max", "object": "model", "owned_by": "fake"},
+                {"id": "深度求索-V4-超长上下文", "object": "model", "owned_by": "fake"}]})
             return
         if self.path == "/log":
             self._json(LOG)

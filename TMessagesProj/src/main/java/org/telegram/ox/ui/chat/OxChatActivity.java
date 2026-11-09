@@ -518,6 +518,29 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
      * <p>agent 从 OxAgentStore 读第一个；读不到就用一个内存里的默认 agent，
      * 这样界面至少能跑起来并显示「未配置」的明确提示。
      */
+    /**
+     * 换模型（LB20）。
+     *
+     * <p>从后端真实拉列表——不写死候选。拉不到就如实报错，不列假选项。
+     * 选中后写回 agent 配置并让胶囊 morphTo 过渡。
+     */
+    private void pickModel(@NonNull org.telegram.ox.OxAgent agent) {
+        org.telegram.ox.OxModelHub.fetchModels(agent, (ids, error) -> {
+            if (error != null || ids.isEmpty()) {
+                org.telegram.ox.ui.component.OxDialog.alert(this, "获取模型失败",
+                        error == null ? "后端没有返回模型" : error);
+                return;
+            }
+            String[] labels = ids.toArray(new String[0]);
+            org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
+                String picked = labels[which];
+                agent.model = picked;
+                org.telegram.ox.OxAgentStore.saveAgent(agent);
+                chat.setModelLabel(picked);
+            });
+        });
+    }
+
     private void setupRuntime() {
         org.telegram.ox.OxAgent agent = null;
         try {
@@ -557,6 +580,10 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         // reasoningEffort 是后端参数（auto/low/medium/high），不是界面自己
         // 编的进度。auto 显示最简——后端会自己决定，界面不该假装知道。
         chat.setThinkingEffort(agent.reasoningEffort);
+        // LB20：模型胶囊显示真实模型名，点击从真实列表切换。
+        chat.setModelLabel(agent.model);
+        final org.telegram.ox.OxAgent modelAgent = agent;
+        chat.setOnModelClick(() -> pickModel(modelAgent));
 
         session=OxChatSession.open(agent);
         sessionObserver=this::renderSession;

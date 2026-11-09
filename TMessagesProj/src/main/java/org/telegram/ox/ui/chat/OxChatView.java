@@ -86,6 +86,11 @@ public class OxChatView extends FrameLayout {
     @NonNull private final TextView jumpTime;
     @NonNull private final FrameLayout jumpArrow;
     @NonNull private final LinearLayout composer;
+
+    /** LB20：模型/模式内联胶囊。显示当前模型名，换模型时 morphTo 过渡。 */
+    @Nullable private org.telegram.ox.ui.shell.OxInlinePillView modelPill;
+    /** 当前模型名；空表示还没拿到。 */
+    @NonNull private String modelLabel = "";
     @NonNull private final FrameLayout attachBtn;
     @NonNull private final EditText input;
     @NonNull private final FrameLayout sendBtn;
@@ -359,6 +364,19 @@ public class OxChatView extends FrameLayout {
         // 加入顺序在构造末尾统一处理。
 
         // ---------- 输入区 ----------
+        // LB20：模型胶囊放在输入区上方。
+        //
+        // 顶栏只有「返回/标题/更多」三个位置，塞不下；输入区上方是模型/
+        // 模式切换的自然位置。胶囊只在拿到真实模型名后才显示——没有模型
+        // 就空着，不写「未选择」冒充状态。
+        if (org.telegram.ox.ui.shell.OxEffect.enabled("inline_pill")) {
+            modelPill = new org.telegram.ox.ui.shell.OxInlinePillView(context);
+            modelPill.setRunning(true);
+            modelPill.setVisibility(View.GONE);
+            modelPill.setClickable(true);
+            modelPill.setFocusable(true);
+        }
+
         composer = new LinearLayout(context);
         composer.setOrientation(LinearLayout.HORIZONTAL);
         composer.setGravity(Gravity.CENTER_VERTICAL);
@@ -442,6 +460,18 @@ public class OxChatView extends FrameLayout {
         composerLp.rightMargin = dp(OxChatSpec.COMPOSER_MARGIN_H);
         composerLp.bottomMargin = dp(OxChatSpec.COMPOSER_MARGIN_B);
         bottomStack.addView(composer, composerLp);
+
+        // 模型胶囊浮在输入区正上方，右对齐。
+        if (modelPill != null) {
+            FrameLayout.LayoutParams modelLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(26),
+                    Gravity.BOTTOM | Gravity.END);
+            modelLp.rightMargin = dp(OxChatSpec.COMPOSER_MARGIN_H);
+            // composer 高 + 底边距 + 4dp 间隙。
+            modelLp.bottomMargin = dp(OxChatSpec.COMPOSER_H)
+                    + dp(OxChatSpec.COMPOSER_MARGIN_B) + dp(4);
+            bottomStack.addView(modelPill, modelLp);
+        }
 
         // ---------- 引用条 ----------
         //
@@ -798,6 +828,36 @@ public class OxChatView extends FrameLayout {
     public void setTitle(@Nullable CharSequence t) {
         title.setText(t);
         input.setHint(hintFor(t == null ? "" : t.toString()));
+    }
+
+    /**
+     * 设置当前模型名（LB20）。
+     *
+     * <p>首次用 setText 直接定宽，之后换模型走 morphTo——宽度按实测字宽
+     * 过渡，中文不会被截断。空字符串表示没有模型，胶囊隐藏。
+     */
+    public void setModelLabel(@Nullable String model) {
+        if (modelPill == null) return;
+        String next = model == null ? "" : model.trim();
+        if (next.equals(modelLabel)) return;
+        boolean first = modelLabel.isEmpty();
+        modelLabel = next;
+        if (next.isEmpty()) {
+            modelPill.setVisibility(View.GONE);
+            return;
+        }
+        modelPill.setVisibility(View.VISIBLE);
+        if (first) modelPill.setText(next);
+        else modelPill.morphTo(next);
+        modelPill.setContentDescription("当前模型：" + next + "，点击切换");
+    }
+
+    /** 模型胶囊点击回调（LB20）。 */
+    public void setOnModelClick(@Nullable Runnable action) {
+        if (modelPill == null) return;
+        modelPill.setOnClickListener(v -> {
+            if (action != null) action.run();
+        });
     }
 
     /** 兼容旧调用。设计稿没有副标题，传进来直接忽略。 */
