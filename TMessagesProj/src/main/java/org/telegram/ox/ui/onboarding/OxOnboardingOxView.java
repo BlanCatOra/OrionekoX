@@ -69,6 +69,9 @@ public class OxOnboardingOxView extends FrameLayout {
     /** 权限申请请求码。 */
     static final int REQ_PERMISSION = 7302;
 
+    /** 设备管理员授权请求码。 */
+    static final int REQ_DEVICE_ADMIN = 7303;
+
     /** 引导页配置的 agent。translator 是内置的 API 直连样板。 */
     private static final String ONBOARD_AGENT_ID = "translator";
 
@@ -1211,12 +1214,82 @@ public class OxOnboardingOxView extends FrameLayout {
                 }), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 特权等级：设备管理员与 Root（S04）。
+        // 这两项不是运行时权限，走各自的系统流程，单独列。
+        permList.addView(divider());
+        boolean adminOn = org.telegram.ox.OxPrivilege.isDeviceAdmin(getContext());
+        boolean adminOk = org.telegram.ox.OxPrivilege.deviceAdminAvailable(getContext());
+        permList.addView(row("设备管理员",
+                "锁屏、清数据等高级操作",
+                adminOn ? "已激活" : (adminOk ? "未激活" : "此设备不支持"),
+                adminOn,
+                () -> onDeviceAdminTapped()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        permList.addView(divider());
+        boolean rootOn = org.telegram.ox.OxPrivilege.hasRoot();
+        permList.addView(row("Root",
+                "系统级操作，需自行刷入",
+                rootOn ? "可用" : "不可用",
+                rootOn,
+                () -> onRootTapped()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         if (permSummary != null) {
             int granted = org.telegram.ox.OxPermissions.grantedCount(getContext(), act);
             int applicable = org.telegram.ox.OxPermissions.applicableCount(getContext());
+            String lvl = org.telegram.ox.OxPrivilege.label(
+                    org.telegram.ox.OxPrivilege.level(getContext()));
             permSummary.setText("已授权 " + granted + " / 可申请 " + applicable
-                    + "。点未授权的条目发起申请。");
+                    + " · 特权等级：" + lvl + "。点条目查看或申请。");
         }
+    }
+
+    /**
+     * 点设备管理员。
+     *
+     * <p>未激活就发起系统授权；已激活说明怎么关；设备不支持就说清原因。
+     * 跳转不等于激活——回来时 onResume 会重建，状态重新查。
+     */
+    private void onDeviceAdminTapped() {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        if (org.telegram.ox.OxPrivilege.isDeviceAdmin(act)) {
+            org.telegram.ox.ui.component.OxDialog.confirm(act, "设备管理员",
+                    "已激活。\n\n要关闭请到系统设置里操作——"
+                            + "应用内不能替用户撤销系统级授权。",
+                    "去系统设置", () -> {
+                        if (!org.telegram.ox.OxPrivilege.openDeviceAdminSettings(act)) {
+                            toast("打不开设备管理设置页。");
+                        }
+                    });
+            return;
+        }
+        if (!org.telegram.ox.OxPrivilege.deviceAdminAvailable(act)) {
+            toast("这台设备不支持设备管理员（可能被定制 ROM 或工作资料禁用）。");
+            return;
+        }
+        if (!org.telegram.ox.OxPrivilege.requestDeviceAdmin(act, REQ_DEVICE_ADMIN)) {
+            toast("发起设备管理员授权失败：系统没有可用的授权页面。");
+        }
+    }
+
+    /**
+     * 点 Root。
+     *
+     * <p>Root 不能由应用发起——它是用户在系统层面刷的。这里只如实说明
+     * 为什么没有（S04 要求失败原因可见）。
+     */
+    private void onRootTapped() {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        if (org.telegram.ox.OxPrivilege.hasRoot()) {
+            toast("Root 可用。");
+            return;
+        }
+        org.telegram.ox.ui.component.OxDialog.alert(act, "Root 不可用",
+                org.telegram.ox.OxPrivilege.rootReason()
+                        + "\n\nRoot 需要你自己在系统层面刷入，应用无法代为申请。");
     }
 
     /**
@@ -1273,58 +1346,6 @@ public class OxOnboardingOxView extends FrameLayout {
      */
     void onPermissionResult() {
         rebuildPermissions();
-    }
-
-    /** 申请权限。 */
-    private void requestPermission(int idx) {
-        if (!(getContext() instanceof Activity)) return;
-        Activity a = (Activity) getContext();
-        switch (idx) {
-            case 0:
-                // 只请求真正需要的：附件选图（Android 13 起读媒体权限换成了
-                // READ_MEDIA_IMAGES，13 以前是 READ_EXTERNAL_STORAGE），
-                // 以及通知（工作流结果 + 终端会话前台通知）。
-                //
-                // 原来这里连 CAMERA 和 RECORD_AUDIO 一起要，但 app 根本不开相机
-                // 也不录音 —— 附件走 ACTION_GET_CONTENT 选已有文件。
-                // 高敏感权限按「声明了就要能解释用途」的标准不该出现在这里。
-                if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    a.requestPermissions(new String[]{
-                            "android.permission.READ_MEDIA_IMAGES",
-                            android.Manifest.permission.POST_NOTIFICATIONS}, 7301);
-                } else if (android.os.Build.VERSION.SDK_INT >= 23) {
-                    a.requestPermissions(new String[]{
-                            android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                            android.Manifest.permission.POST_NOTIFICATIONS}, 7301);
-                }
-                break;
-            case 1:
-                // 无障碍：跳系统设置
-                try {
-                    Intent i = new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS);
-                    a.startActivity(i);
-                } catch (Throwable t) {
-                    toast("\u65e0\u6cd5\u6253\u5f00\u65e0\u969c\u788d\u8bbe\u7f6e");
-                }
-                break;
-            case 2:
-                toast("\u5728\u7ec8\u7aef\u8f93\u5165 adb pair \u4ee5\u5f00\u542f\u65e0\u7ebf\u8c03\u8bd5");
-                break;
-            case 3:
-                toast("\u672a\u627e\u5230 Shizuku");
-                break;
-            case 4:
-                try {
-                    Intent i = new Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
-                    a.startActivity(i);
-                } catch (Throwable t) {
-                    toast("\u65e0\u6cd5\u6253\u5f00\u8bbe\u5907\u7ba1\u7406\u5458\u8bbe\u7f6e");
-                }
-                break;
-            default:
-                toast("\u8bf7\u5728 KernelSU \u6216\u5176\u4ed6\u5e94\u7528\u4e2d\u6388\u4e88");
-                break;
-        }
     }
 
     // ==================================================================

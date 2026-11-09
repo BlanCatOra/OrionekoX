@@ -53,6 +53,19 @@ public class OxOnboardingOxActivity extends org.telegram.ox.ui.shell.OxMaterialA
         if (view != null) view.onPermissionResult();
     }
 
+    /**
+     * 设备管理员授权返回。
+     *
+     * <p>系统弹窗里点「激活」或「取消」都会回到这里。不假设成功——
+     * 交给 View 重建，状态重新从 {@code DevicePolicyManager.isAdminActive} 查。
+     */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != OxOnboardingOxView.REQ_DEVICE_ADMIN) return;
+        if (view != null) view.onPermissionResult();
+    }
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
