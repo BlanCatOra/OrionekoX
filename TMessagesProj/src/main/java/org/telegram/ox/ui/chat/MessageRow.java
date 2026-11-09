@@ -459,8 +459,55 @@ final class MessageRow extends FrameLayout {
         } else {
             rich.setVisibility(GONE);
             body.setVisibility(VISIBLE);
-            body.setText(msg.text());
+            // B05：纯文本路径也要去掉首尾无语义的空行。
+            // 模型回复常以空行开头或结尾，直接 setText 会在消息上下
+            // 各留一截空白，看起来像排版错误。中间的空行保留——那是
+            // 作者的分段意图。
+            body.setText(trimBlankEdges(msg.text()));
         }
+    }
+
+    /**
+     * 去掉首尾空行，保留中间空行。
+     *
+     * <p>只处理换行与空白字符，不动正文内容；全是空白时返回空串，
+     * 由调用方按空消息处理。
+     */
+    @NonNull
+    private static String trimBlankEdges(@Nullable String source) {
+        if (source == null || source.isEmpty()) return "";
+        int start = 0;
+        int end = source.length();
+        // 头部：跳过所有前导空白行
+        while (start < end) {
+            char c = source.charAt(start);
+            if (c == '\n' || c == '\r') {
+                start++;
+            } else if (c == ' ' || c == '\t') {
+                // 行首空格：只有整行都是空白才跳过
+                int probe = start;
+                while (probe < end && (source.charAt(probe) == ' ' || source.charAt(probe) == '\t')) probe++;
+                if (probe < end && source.charAt(probe) != '\n' && source.charAt(probe) != '\r') break;
+                start = probe;
+            } else {
+                break;
+            }
+        }
+        // 尾部：跳过所有尾随空白行
+        while (end > start) {
+            char c = source.charAt(end - 1);
+            if (c == '\n' || c == '\r') {
+                end--;
+            } else if (c == ' ' || c == '\t') {
+                int probe = end;
+                while (probe > start && (source.charAt(probe - 1) == ' ' || source.charAt(probe - 1) == '\t')) probe--;
+                if (probe > start && source.charAt(probe - 1) != '\n' && source.charAt(probe - 1) != '\r') break;
+                end = probe;
+            } else {
+                break;
+            }
+        }
+        return start >= end ? "" : source.substring(start, end);
     }
 
     void bind(@NonNull ChatMessage msg,@Nullable Boolean savedExpanded) {
