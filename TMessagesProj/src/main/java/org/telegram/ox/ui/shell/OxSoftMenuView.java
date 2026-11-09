@@ -106,9 +106,17 @@ public final class OxSoftMenuView extends View {
      * 用户开了「交错展开菜单」什么都不发生。交错逻辑本来就在这个类里
      * （STAGGER_MS 每项晚 40ms），只是没接上 id。
      */
+    /** 菜单效果是否开启（公开，宿主判断要不要回退到普通网格）。 */
+    public boolean menuEnabled() {
+        return menuEffectOn();
+    }
+
     private boolean menuEffectOn() {
-        return OxEffect.shouldDraw("soft_menu", isShown())
-                || OxEffect.shouldDraw("stagger_menu", isShown());
+        // 用 enabled() 不用 shouldDraw()：后者还看 isShown()，而层在构造期
+        // 是 GONE，isShown() 为 false——菜单永远判成「没开」，宿主回退到
+        // 普通网格（实测点更多弹出的是网格菜单，不是柔光菜单）。
+        // 开关状态是用户意图，和当前是否可见无关。
+        return OxEffect.enabled("soft_menu") || OxEffect.enabled("stagger_menu");
     }
 
     /** 展开方向：靠右往左，靠底往上。 */
@@ -143,7 +151,7 @@ public final class OxSoftMenuView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        if (!menuEffectOn() || !isShown() || !running) return;
+        if (!menuEffectOn() || !running) return;
         if (!open || labels.length == 0) return;
 
         long now = SystemClock.uptimeMillis();

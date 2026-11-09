@@ -236,6 +236,33 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
     private void showMoreMenu(@NonNull org.telegram.ox.ui.home.OxHomeView view) {
         boolean dark = org.telegram.ox.ui.skin.SkinEngine.isDark();
 
+        // LB24：柔光快捷菜单优先。效果没开就回退到下面的普通网格。
+        //
+        // 锚点是「更多」按钮中心——单手可达，菜单自己按锚点位置决定
+        // 往左还是往右展开（靠右往左，靠底往上）。
+        android.view.View moreAnchor = view.findViewWithTag("more");
+        if (moreAnchor != null) {
+            int[] loc = new int[2];
+            moreAnchor.getLocationInWindow(loc);
+            float ax = loc[0] + moreAnchor.getWidth() / 2f;
+            float ay = loc[1] + moreAnchor.getHeight() / 2f;
+            String[] softLabels = {"\u6d45\u8272\u6a21\u5f0f", "\u8bbe\u7f6e", "\u5b9e\u9a8c\u6027\u529f\u80fd"};
+            boolean shown = view.showSoftMenu(softLabels, ax, ay, index -> {
+                if (index == 0) {
+                    // 切深色是换整套皮肤文档，不是只改标志位。
+                    org.telegram.ox.ui.skin.SkinSwitcher.setDark(this, !dark);
+                    view.onSkinChanged();
+                    applySystemBars();
+                } else if (index == 1) {
+                    startActivity(new android.content.Intent(this,
+                            org.telegram.ox.ui.settings.OxSettingsActivity.class));
+                } else if (index == 2) {
+                    showExperimental(moreAnchor);
+                }
+            });
+            if (shown) return;
+        }
+
         java.util.List<org.telegram.ox.ui.chat.OxChatMenu.Item> items =
                 new java.util.ArrayList<>();
         items.add(new org.telegram.ox.ui.chat.OxChatMenu.Item(

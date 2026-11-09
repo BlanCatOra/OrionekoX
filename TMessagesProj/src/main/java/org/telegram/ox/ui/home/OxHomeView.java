@@ -2156,10 +2156,12 @@ public class OxHomeView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxLineSenseView(getContext()),
                 v -> ((org.telegram.ox.ui.shell.OxLineSenseView) v).setRunning(
                         org.telegram.ox.ui.shell.OxEffect.shouldDraw("ox_line", isShown())));
-        attachWallpaperLayer(group,
-                "soft_menu", EFFECT_TAG_SOFTMENU,
-                () -> new org.telegram.ox.ui.shell.OxSoftMenuView(getContext()),
-                v -> { /* 菜单层由交互驱动，静态时不画 */ });
+        // soft_menu 不挂在壁纸层容器里。
+        //
+        // 那个容器的注释写得很清楚：「永远在内容之下，不接收触摸」——
+        // 它是给装饰用的。菜单是交互控件，挂进去就永远被卡片盖住
+        // （实测点更多后菜单 VISIBLE 但屏幕上什么都没有）。改挂到最外层
+        // FrameLayout，见 attachSoftMenuLayer()。
         // OxInkSwitchView 是 ink_spread 的「切换流程」版本（触点位置、
         // 连续重选接续、解码失败回退），跟 OxInkSpreadView 共用扩散画法。
         // 两者都开时只留一层，避免叠成一片糊。
@@ -2246,5 +2248,59 @@ public class OxHomeView extends FrameLayout {
     private static final String EFFECT_TAG_PARTICLES = "ox.effect.ox_particles";
     private static final String EFFECT_TAG_LINE = "ox.effect.ox_line";
     private static final String EFFECT_TAG_SOFTMENU = "ox.effect.soft_menu";
+
+    /**
+     * 显示柔光快捷菜单（LB24 / LB25）。
+     *
+     * <p>锚点是「更多」按钮的中心。菜单自己处理边缘避让（靠右往左、
+     * 靠底往上）和交错展开（每项晚 40ms）。
+     *
+     * <p>效果没开时返回 false，调用方回退到普通网格菜单——这是 LB24
+     * 要求的「普通网格回退」。
+     */
+    public boolean showSoftMenu(@NonNull String[] labels, float anchorX, float anchorY,
+                                @Nullable org.telegram.ox.ui.shell.OxSoftMenuView.OnPick onPick) {
+        if (!org.telegram.ox.ui.shell.OxEffect.enabled("soft_menu")
+                && !org.telegram.ox.ui.shell.OxEffect.enabled("stagger_menu")) {
+            return false;
+        }
+        // 按需创建，不常驻。
+        //
+        // 常驻一个全屏 MATCH_PARENT 的层挂最上层，即使 GONE 也会让
+        // 「更多」按钮点不动（实测 showMoreMenu 完全没被调用）。
+        // 菜单只在打开时存在，关掉就移除——不占资源也不挡触摸。
+        android.view.View existing = findViewWithTag(EFFECT_TAG_SOFTMENU);
+        org.telegram.ox.ui.shell.OxSoftMenuView menu;
+        if (existing instanceof org.telegram.ox.ui.shell.OxSoftMenuView) {
+            menu = (org.telegram.ox.ui.shell.OxSoftMenuView) existing;
+        } else {
+            menu = new org.telegram.ox.ui.shell.OxSoftMenuView(getContext());
+            menu.setTag(EFFECT_TAG_SOFTMENU);
+            menu.setClickable(true);
+            menu.setFocusable(true);
+            addView(menu, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        menu.setLabels(labels);
+        menu.setOnPick(onPick);
+        menu.setRunning(true);
+        menu.setVisibility(android.view.View.VISIBLE);
+        menu.bringToFront();
+        menu.show(anchorX, anchorY);
+        return true;
+    }
+
+    /** 收起柔光菜单（LB25 立即可取消）。 */
+    public void cancelSoftMenu() {
+        android.view.View layer = findViewWithTag(EFFECT_TAG_SOFTMENU);
+        if (layer instanceof org.telegram.ox.ui.shell.OxSoftMenuView) {
+            org.telegram.ox.ui.shell.OxSoftMenuView menu =
+                    (org.telegram.ox.ui.shell.OxSoftMenuView) layer;
+            menu.cancel();
+            // 收起就移除——不常驻，不挡触摸。
+            removeView(menu);
+        }
+    }
     private static final String EFFECT_TAG_INKSWITCH = "ox.effect.ink_switch";
 }
