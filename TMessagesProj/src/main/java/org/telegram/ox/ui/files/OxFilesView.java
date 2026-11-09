@@ -393,6 +393,17 @@ public class OxFilesView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         addView(root,new LayoutParams(-1,-1));
+
+        // 文件页的可选特效层（LeiBox）。
+        //
+        // 挂在最外层 FrameLayout 的 index 0（root 之下）：装饰在文件列表
+        // 背后，不挡点击、不进无障碍树、开关关着时 GONE。文件名和路径
+        // 必须始终清晰可读。
+        attachFilesEffect("fan_preview", "ox.effect.fan_preview",
+                () -> new org.telegram.ox.ui.shell.OxFanPreviewView(context));
+        attachFilesEffect("depth_browse", "ox.effect.depth_browse",
+                () -> new org.telegram.ox.ui.shell.OxDepthBrowseView(context));
+
         // 两个按钮并排浮在右下角。
         //
         // 不用 translationX 硬推——新建按钮的文字宽度随字号变，硬推会错位。
@@ -673,5 +684,27 @@ public class OxFilesView extends FrameLayout {
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * 挂一层文件页特效（LeiBox）。
+     *
+     * <p>跟其他页面同一套规则：复用、不接收触摸、不进无障碍树、
+     * 开关关着时 GONE。文件页额外一条：文件名和路径必须始终清晰可读。
+     */
+    private void attachFilesEffect(@NonNull String effectId,
+                                   @NonNull String tag,
+                                   @NonNull java.util.function.Supplier<android.view.View> factory) {
+        android.view.View layer = findViewWithTag(tag);
+        if (layer == null) {
+            layer = factory.get();
+            layer.setTag(tag);
+            layer.setClickable(false);
+            layer.setFocusable(false);
+            layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(layer, 0, new FrameLayout.LayoutParams(-1, -1));
+        }
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 }

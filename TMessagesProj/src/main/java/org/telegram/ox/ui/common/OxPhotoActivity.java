@@ -44,6 +44,22 @@ public class OxPhotoActivity extends OxCardPageActivity {
     protected void buildContent(@NonNull LinearLayout col) {
         loadPhotos();
 
+        // 照片页的可选特效层（LeiBox share_sheet）。
+        //
+        // 分享面板收拢效果：挂在内容区最前，装饰在照片网格背后，
+        // 不挡点击、不进无障碍树、开关关着时 GONE。
+        boolean alive = !isFinishing() && !isDestroyed();
+        if (org.telegram.ox.ui.shell.OxEffect.shouldDraw("share_sheet", alive)) {
+            android.view.View sheet = new org.telegram.ox.ui.shell.OxShareSheetView(this);
+            sheet.setClickable(false);
+            sheet.setFocusable(false);
+            sheet.setImportantForAccessibility(
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int h = Math.round(160 * getResources().getDisplayMetrics().density);
+            col.addView(sheet, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, h));
+        }
+
         if (photos.isEmpty()) {
             addNotice(col, "还没有照片",
                     "点下面的「选照片」，从相册挑几张存进来。");

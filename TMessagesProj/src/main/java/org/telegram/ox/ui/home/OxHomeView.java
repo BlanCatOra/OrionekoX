@@ -1982,6 +1982,29 @@ public class OxHomeView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxLiquidObjectView(getContext()),
                 v -> ((org.telegram.ox.ui.shell.OxLiquidObjectView) v).setRunning(
                         org.telegram.ox.ui.shell.OxEffect.shouldDraw("liquid_object", isShown())));
+        // ox_particles 用 OxOxParticlesView（LB50 的 Ox 标记聚散），
+        // 不是 OxParticleFieldView——后者是通用粒子场，语义不同。
+        attachWallpaperLayer(group,
+                "ox_particles", EFFECT_TAG_PARTICLES,
+                () -> new org.telegram.ox.ui.shell.OxOxParticlesView(getContext()),
+                v -> ((org.telegram.ox.ui.shell.OxOxParticlesView) v).setRunning(
+                        org.telegram.ox.ui.shell.OxEffect.shouldDraw("ox_particles", isShown())));
+        attachWallpaperLayer(group,
+                "ox_line", EFFECT_TAG_LINE,
+                () -> new org.telegram.ox.ui.shell.OxLineSenseView(getContext()),
+                v -> ((org.telegram.ox.ui.shell.OxLineSenseView) v).setRunning(
+                        org.telegram.ox.ui.shell.OxEffect.shouldDraw("ox_line", isShown())));
+        attachWallpaperLayer(group,
+                "soft_menu", EFFECT_TAG_SOFTMENU,
+                () -> new org.telegram.ox.ui.shell.OxSoftMenuView(getContext()),
+                v -> { /* 菜单层由交互驱动，静态时不画 */ });
+        // OxInkSwitchView 是 ink_spread 的「切换流程」版本（触点位置、
+        // 连续重选接续、解码失败回退），跟 OxInkSpreadView 共用扩散画法。
+        // 两者都开时只留一层，避免叠成一片糊。
+        attachWallpaperLayer(group,
+                "ink_spread", EFFECT_TAG_INKSWITCH,
+                () -> new org.telegram.ox.ui.shell.OxInkSwitchView(getContext()),
+                v -> { /* 切换流程由交互驱动 */ });
     }
 
     /**
@@ -2023,4 +2046,8 @@ public class OxHomeView extends FrameLayout {
     private static final String EFFECT_TAG_INK = "ox.effect.ink_spread";
     private static final String EFFECT_TAG_RIPPLE = "ox.effect.dot_ripple";
     private static final String EFFECT_TAG_LIQUID = "ox.effect.liquid_object";
+    private static final String EFFECT_TAG_PARTICLES = "ox.effect.ox_particles";
+    private static final String EFFECT_TAG_LINE = "ox.effect.ox_line";
+    private static final String EFFECT_TAG_SOFTMENU = "ox.effect.soft_menu";
+    private static final String EFFECT_TAG_INKSWITCH = "ox.effect.ink_switch";
 }

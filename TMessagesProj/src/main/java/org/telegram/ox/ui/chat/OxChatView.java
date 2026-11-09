@@ -547,6 +547,11 @@ public class OxChatView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxThinkingShapeView(getContext()));
         attachChatEffect(root, "tool_particles", "ox.effect.tool_particles",
                 () -> new org.telegram.ox.ui.shell.OxToolStageView(getContext()));
+        // OxParticleFieldView 是 LB50/LB34/LB21 共用的通用粒子场。
+        // 工具阶段（LB34）除了 OxToolStageView 的形态切换，还可以叠一层
+        // 粒子场做氛围——两者都开才画，各自独立。
+        attachChatEffect(root, "tool_particles", "ox.effect.particle_field",
+                () -> new org.telegram.ox.ui.shell.OxParticleFieldView(getContext()));
         attachChatEffect(root, "dot_loading", "ox.effect.dot_loading",
                 () -> new org.telegram.ox.ui.shell.OxDotLoadingView(getContext()));
         android.view.View dots = root.findViewWithTag("ox.effect.dot_loading");
@@ -554,6 +559,10 @@ public class OxChatView extends FrameLayout {
                 ? (org.telegram.ox.ui.shell.OxDotLoadingView) dots : null;
         attachChatEffect(root, "inline_pill", "ox.effect.inline_pill",
                 () -> new org.telegram.ox.ui.shell.OxInlinePillView(getContext()));
+        attachChatEffect(root, "emoji_panel", "ox.effect.emoji_panel",
+                () -> new org.telegram.ox.ui.shell.OxEmojiPanelView(getContext()));
+        attachChatEffect(root, "chat_pill_expand", "ox.effect.chat_pill_expand",
+                () -> new org.telegram.ox.ui.shell.OxChatPillExpandView(getContext()));
         root.addView(topFade, topFadeLp);
         root.addView(bottomFade, bottomFadeLp);
         root.addView(headerWrap, headerLp);

@@ -524,6 +524,16 @@ public class OxSettingsView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxFrostLayerView(getContext()));
         attachSettingsEffect("glass_optics", "ox.effect.glass_optics",
                 () -> new org.telegram.ox.ui.shell.OxGlassOpticsView(getContext()));
+        attachSettingsEffect("model_slider", "ox.effect.model_slider",
+                () -> new org.telegram.ox.ui.shell.OxLevelSliderView(getContext()));
+        attachSettingsEffect("permission_pill", "ox.effect.permission_pill",
+                () -> new org.telegram.ox.ui.shell.OxPermissionPillView(getContext()));
+        attachSettingsEffect("wireless_pair", "ox.effect.wireless_pair",
+                () -> new org.telegram.ox.ui.shell.OxPairCodeView(getContext()));
+        attachSettingsEffect("ox_ascii", "ox.effect.ox_ascii",
+                () -> new org.telegram.ox.ui.shell.OxAsciiPreviewView(getContext()));
+        attachSettingsEffect("ascii_lens", "ox.effect.ascii_lens",
+                () -> new org.telegram.ox.ui.shell.OxAsciiLensView(getContext()));
 
         back.setOnClickListener(v -> {
             if (onBack != null) onBack.onBack();
