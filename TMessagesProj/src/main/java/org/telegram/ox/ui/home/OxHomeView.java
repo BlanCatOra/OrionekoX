@@ -1510,11 +1510,29 @@ public class OxHomeView extends FrameLayout {
                 .scaleX(1).scaleY(1).rotation(0).setDuration(OxMotion.duration("fast")).setUpdateListener(a->invalidateDragLens()).withEndAction(()->{
                     dragGhost.animate().setUpdateListener(null);
                     target.setAlpha(1);cards.setDragged(null);dragOverlay.setVisibility(GONE);dragGhost.removeAllViews();dragId=null;
+                    // LB42：拖完就存顺序。
+                    //
+                    // 原来只有「编辑模式点保存」才写盘——用户拖完卡片直接
+                    // 退出，顺序就丢了。拖拽是真实操作，落盘要跟着走。
+                    persistOrder();
                     org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
                     if(scene!=null)scene.setMovingOverlay(null);
                 }).start();
         org.telegram.ox.ui.motion.OxHaptic.play(this, org.telegram.ox.ui.motion.OxHaptic.Kind.DRAG_END);
     }
+    /**
+     * 把当前卡片顺序写盘（LB42）。
+     *
+     * <p>和 {@link #saveEditing()} 的区别：那个是编辑模式的显式保存（带
+     * 按钮状态、toast），这个是拖拽结束后的静默落盘——用户拖完就完事，
+     * 不该还要点一次保存。
+     */
+    private void persistOrder() {
+        List<OxCardStore.Entry> entries = snapshot();
+        Context app = getContext().getApplicationContext();
+        layoutWriter.execute(() -> OxCardStore.save(app, entries));
+    }
+
     private void cancelDrag(boolean restore){
         recycleDragVelocity();dragCollision.reset();dragGeneration++;
         removeCallbacks(dragFrame);dragGhost.animate().cancel();dragGhost.animate().setUpdateListener(null);dragActive=false;
