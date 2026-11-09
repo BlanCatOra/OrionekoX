@@ -7,7 +7,7 @@
 #   2. 有足够的颜色层次（不是一片死色）
 #   3. 文字与背景有对比（不是同色）
 #
-# 用法：tools/skin_sweep.sh [设备序列号] [输出目录]
+# 用法：tools/skin_sweep.sh [设备序列号] [输出目录] [light|dark]
 
 set -u
 DEV="${1:-emulator-5554}"
@@ -25,10 +25,17 @@ say() { printf '%s\n' "$*"; }
 # 用卡片中心而不是文字中心：可点区域是 [42,738][356,961] 这种整卡，
 # 文字只在卡片下半部。点文字中心（920）会落在卡片与文字的夹缝里，
 # 实测会切到上一个预设。
-NAMES=(青墨 暖纸 鼠尾草 夜色 工作台 奶油 方格纸 阅读 墨蓝)
-# 每个预设对应的皮肤 id，用来核对「点的是这个，切到的也是这个」。
-EXPECT=(qingmo-light nuanzhi-light shuwei-light yesek-light gongzuotai-light
-        naiyou-light fangge-light yuedu-light molan-light)
+# 跑哪一组：light（默认）或 dark。
+GROUP="${3:-light}"
+if [ "$GROUP" = "dark" ]; then
+  NAMES=(青墨深 暖纸深 鼠尾草深 夜色深 工作台深 奶油深 方格纸深 阅读深 墨蓝深)
+  EXPECT=(qingmo-dark nuanzhi-dark shuwei-dark yesek-dark gongzuotai-dark
+          naiyou-dark fangge-dark yuedu-dark molan-dark)
+else
+  NAMES=(青墨 暖纸 鼠尾草 夜色 工作台 奶油 方格纸 阅读 墨蓝)
+  EXPECT=(qingmo-light nuanzhi-light shuwei-light yesek-light gongzuotai-light
+          naiyou-light fangge-light yuedu-light molan-light)
+fi
 XS=(199 539 880)
 YS=(850 1105 1360)
 
@@ -54,7 +61,7 @@ def lum(c):
 lums = [lum(c) for c in px[::37]]  # 抽样
 lo = sum(1 for l in lums if l < 0.2) / len(lums)
 hi = sum(1 for l in lums if l > 0.7) / len(lums)
-print(f"{len(q)} {lo:.2f} {hi:.2f}")
+print(f"{len(q)} {lo:.4f} {hi:.4f}")
 PY
 }
 
@@ -63,7 +70,7 @@ fail=0
 ok()  { pass=$((pass+1)); say "  ✓ $*"; }
 bad() { fail=$((fail+1)); say "  ✗ $*"; }
 
-say "=== O05 逐皮肤核对 ==="
+say "=== O05 逐皮肤核对（$GROUP）==="
 say "设备：$DEV"
 say "输出：$OUT"
 say ""
@@ -125,13 +132,32 @@ for i in "${!NAMES[@]}"; do
 
   if [ -s "$HOME_PNG" ]; then
     read -r colors lo hi <<< "$(analyze "$HOME_PNG")"
-    # 判据：颜色层次 ≥ 20 种（不是死色），且不是全暗或全亮
+    # 判据分深浅两组。
+    #
+    # 浅色皮肤：暗像素应该很少（< 0.5），否则说明大面积深色块压上来了。
+    # 深色皮肤：暗像素本来就该占绝大多数（> 0.8），但必须还有一点亮像素
+    #   （文字/图标），全暗说明文字没渲染出来。
+    #
+    # 原来只判「暗 > 0.95 就异常」，对深色皮肤是错的判据——九套深色
+    # 全部误报（实测暗 0.99 是正常值）。
     if [ "$colors" -lt 20 ]; then
       bad "$name 首页：颜色层次只有 $colors 种，可能是纯色/空白"
-    elif [ "$(python3 -c "print(1 if $lo > 0.95 or $hi > 0.95 else 0)")" = "1" ]; then
-      bad "$name 首页：亮度分布异常（暗 $lo / 亮 $hi）"
+    elif [ "$GROUP" = "dark" ]; then
+      if [ "$(python3 -c "print(1 if $lo < 0.80 else 0)")" = "1" ]; then
+        bad "$name 首页：深色皮肤但暗像素只占 $lo，底色没生效"
+      # 亮像素门槛 0.3%：深色皮肤下文字/图标本来就只占很小面积，
+      # 实测九套都在 0.9% 左右。门槛设 0.1% 会误报。
+      elif [ "$(python3 -c "print(1 if $hi < 0.003 else 0)")" = "1" ]; then
+        bad "$name 首页：全暗无亮像素，文字可能没渲染"
+      else
+        ok "$name 首页：$colors 色 · 暗 $lo · 亮 $hi"
+      fi
     else
-      ok "$name 首页：$colors 色 · 暗 $lo · 亮 $hi"
+      if [ "$(python3 -c "print(1 if $lo > 0.50 else 0)")" = "1" ]; then
+        bad "$name 首页：浅色皮肤但暗像素占 $lo，可能有异常深色块"
+      else
+        ok "$name 首页：$colors 色 · 暗 $lo · 亮 $hi"
+      fi
     fi
   else
     bad "$name 首页：截图失败"
