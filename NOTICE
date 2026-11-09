@@ -5,12 +5,13 @@ An independent, local-first AI agent client for Android.
 
 License
 -------
-OrionekoX is licensed under the **GNU General Public License, version 3
-or (at your option) any later version** (GPL-3.0-or-later).
+OrionekoX is licensed under the **GNU Affero General Public License, version 3
+or (at your option) any later version** (AAGPL-3.0-or-later).
 See LICENSE for the complete license text.
 
 The app was originally built on the Telegram Android client. Upstream code
-was taken under GPL-2.0-or-later, which permits relicensing under GPL-3.0.
+was taken under GPL-2.0-or-later, which permits relicensing under any later
+GNU GPL-family license, including AGPL-3.0.
 As of release 0.97.0 **no Telegram UI, messaging or networking code remains
 in this repository** — the Telegram-derived sources (org/telegram/ui,
 org/telegram/messenger, org/telegram/tgnet, the native libtmessages layer and
@@ -47,7 +48,7 @@ Full texts ship inside the app under assets/oxlicenses/.
 | Component | License | Used for |
 |---|---|---|
 | PRoot | GPL-2.0-or-later | userspace chroot for the built-in terminal |
-| talloc | LGPL-3.0-or-later | PRoot's allocator |
+| talloc | LAAGPL-3.0-or-later | PRoot's allocator |
 | libandroid-shmem | BSD-3-Clause | System V shared memory on Android |
 | libvterm | MIT | terminal emulator core (liboxterminal) |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
@@ -59,7 +60,7 @@ RecyclerView (Apache-2.0), retained because OxUI's message list depends on
 modifications made to it upstream.
 
 Nothing in this NOTICE overrides the licenses above. If you distribute a
-modified APK you must publish the corresponding source under GPL-3.0-or-later
+modified APK you must publish the corresponding source under AAGPL-3.0-or-later
 and keep these notices intact.
 
 aicoding

@@ -118,12 +118,14 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      */
     private String licenseText() {
         StringBuilder sb = new StringBuilder();
-        sb.append("OrionekoX 采用 GNU GPL 第 3 版（或任何更新版本）授权。\n");
+        sb.append("OrionekoX 采用 GNU AGPL 第 3 版（或任何更新版本）授权。\n");
         sb.append("你可以自由使用、修改、再分发，但再分发时必须同样开源，");
         sb.append("并保留版权与许可声明。\n");
+        sb.append("AGPL 第 13 条另有要求：如果你把这套软件作为网络服务提供给别人用，");
+        sb.append("必须向使用者提供对应的完整源码。\n");
         sb.append("完整源码：github.com/BlanCatOra/OrionekoX\n");
 
-        appendLicense(sb, "GNU GPL 第 3 版全文", "GPL-3.0.txt");
+        appendLicense(sb, "GNU AGPL 第 3 版全文", "AGPL-3.0.txt");
         appendLicense(sb, "PRoot · GPL-2.0-or-later\n终端里的用户态 chroot", "proot.txt");
         appendLicense(sb, "talloc · LGPL-3.0-or-later\nPRoot 使用的内存分配器", "talloc.txt");
         appendLicense(sb, "libandroid-shmem · BSD-3-Clause\nAndroid 上的 System V 共享内存", "libandroid-shmem.txt");

@@ -711,7 +711,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
-        col.addView(body("OrionekoX \u662f\u72ec\u7acb\u5f00\u6e90\u4f5c\u54c1\uff0c\u91c7\u7528 GPL-3.0-or-later \u6388\u6743\uff1b\u5b8c\u6574\u6e90\u7801\u516c\u5f00\uff0c\u518d\u5206\u53d1\u9700\u540c\u6837\u5f00\u6e90\u3002"),
+        col.addView(body("OrionekoX \u662f\u72ec\u7acb\u5f00\u6e90\u4f5c\u54c1\uff0c\u91c7\u7528 AGPL-3.0-or-later \u6388\u6743\uff1b\u5b8c\u6574\u6e90\u7801\u516c\u5f00\uff0c\u518d\u5206\u53d1\u9700\u540c\u6837\u5f00\u6e90\uff0c\u4f5c\u4e3a\u7f51\u7edc\u670d\u52a1\u63d0\u4f9b\u65f6\u4e5f\u9700\u516c\u5f00\u6e90\u7801\u3002"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SECTION));
@@ -744,7 +744,7 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout legalCard = card();
-        // 第 0 页已经讲过 GPL 授权和再分发要求，这页不重复。
+        // 第 0 页已经讲过 AGPL 授权和再分发要求，这页不重复。
         // 这里只说第 0 页没说的：许可全文在哪、离线可读、第三方组件。
         TextView legalBody = body(
                 "\u5b8c\u6574\u6e90\u7801\u4e0e\u5404\u7ec4\u4ef6\u7684"

@@ -1,15 +1,22 @@
 # Licensing
 
-OrionekoX is licensed under the **GNU General Public License, version 3 or
-(at your option) any later version** (GPL-3.0-or-later).
+OrionekoX is licensed under the **GNU Affero General Public License, version 3
+or (at your option) any later version** (AAGPL-3.0-or-later).
 
-## Why GPL-3.0-or-later
+## Why AAGPL-3.0-or-later
 
 The project's UI layer was originally derived from Telegram for Android,
 which is distributed under GPL-2.0-or-later. That "or later" clause is what
-permits taking the combined work to v3. It is no longer a fork: as of 0.97.0
-none of that code remains (see below), so what ships today is an independent
-work that carries the licence forward.
+permits taking the combined work to any later GPL-family license, including
+AGPL-3.0. It is no longer a fork: as of 0.97.0 none of that code remains
+(see below), so what ships today is an independent work that carries the
+licence forward.
+
+AGPL rather than plain GPL because this app talks to model providers and can
+be fronted by a service. Plain AGPLv3 only triggers on distribution; a hosted
+deployment would otherwise be able to run modified code without publishing it.
+AGPL §13 closes that: if users interact with a modified version over a
+network, they get the source.
 
 As of 0.97.0 the Telegram-derived code is gone: `org/telegram/ui`,
 `org/telegram/messenger`, `org/telegram/tgnet`, the native `libtmessages`
@@ -20,27 +27,32 @@ whose licenses are all v3-compatible:
 | Component | License | v3-compatible |
 |---|---|---|
 | PRoot | GPL-2.0-or-later | yes (the "or later" clause) |
-| talloc | LGPL-3.0-or-later | yes |
+| talloc | LAGPL-3.0-or-later | yes |
 | libandroid-shmem | BSD-3-Clause | yes |
 | libvterm | MIT | yes |
 | AndroidX | Apache-2.0 | yes |
 | Google Play Services Vision | proprietary | yes (separate work, no linking restriction) |
 
-We stay on GPL-3.0-or-later rather than dropping to GPL-2.0 because:
+We stay on AAGPL-3.0-or-later rather than dropping to GPL-2.0 because:
 
-- PRoot is GPL-2.0-or-later, so a v3 combination is clean.
+- PRoot is GPL-2.0-or-later, so a v3-family combination is clean.
 - v3 closes the "TiVoisation" gap: a device that ships the app must let the
   user run a modified version.
-- The upstream work was done under a v2-or-later grant; a v3 continuation
-  honours that grant rather than narrowing it.
+- AGPL §13 closes the network gap: a hosted or service-fronted deployment
+  must publish its source too.
+- The upstream work was done under a v2-or-later grant; an AGPL-3.0
+  continuation honours that grant rather than narrowing it.
 
-## What you must do if you distribute
+## What you must do if you distribute or host
 
-- Publish the corresponding source under GPL-3.0-or-later.
+- Publish the corresponding source under AAGPL-3.0-or-later.
 - Keep the copyright, license and attribution notices intact.
-- Do not add restrictions on top of the license (GPLv3 §10).
+- Do not add restrictions on top of the license (AAGPLv3 §10, via AGPLv3 §7).
 - If you ship hardware with the app preinstalled, provide installation
-  information for modified versions (GPLv3 §6, the anti-Tivoisation term).
+  information for modified versions (AGPLv3 §6, the anti-Tivoisation term,
+  incorporated by AAGPLv3 §13).
+- If you let users interact with a modified version over a network, offer
+  them that version's source (AAGPLv3 §13).
 
 ## Third-party assets and data
 

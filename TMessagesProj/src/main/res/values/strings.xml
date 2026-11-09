@@ -11597,7 +11597,7 @@
     <string name="OxMcpPresetChoose">Provider / endpoint preset</string>
     <string name="OxMcpHeadersHint">Extra headers JSON, e.g. {\"Authorization\":\"Bearer x\"} (optional)</string>
     <string name="OxObOpenTitle">Open source &amp; AI-coded</string>
-    <string name="OxObOpenBody">OrionekoX is an independent open-source work, licensed under GPL-3.0-or-later. Full source is public; redistribution must remain open source.</string>
+    <string name="OxObOpenBody">OrionekoX is an independent open-source work, licensed under AGPL-3.0-or-later. Full source is public; redistribution must remain open source.</string>
     <string name="OxObRepoHint">Repository: github.com/BlanCatOra/OrionekoX</string>
     <string name="OxObAiNote">This project contains a large amount of AI-coded code. The developer is not responsible for AI-generated code.</string>
     <string name="OxObLegalTitle">Legal &amp; disclaimer</string>
