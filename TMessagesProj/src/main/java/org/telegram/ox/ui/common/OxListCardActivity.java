@@ -1279,12 +1279,44 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         blp.topMargin = dp(14);
         box.addView(bodyLabel, blp);
 
-        final android.widget.EditText bodyField = new android.widget.EditText(this);
+        final OxSelectionEditText bodyField = new OxSelectionEditText(this);
         bodyField.setSingleLine(false);
         bodyField.setGravity(Gravity.TOP | Gravity.START);
         bodyField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         bodyField.setMinLines(4);
+        // LB19：选区花朵反馈接真实文本选区。
+        //
+        // LB19：选区花朵反馈接真实文本选区。
+        //
+        // TextView.OnSelectionChangedListener 不是公开 API，所以用自定义
+        // 子类重写 onSelectionChanged（protected，可以重写）。只读选区
+        // 位置画花，不碰 EditText 自己的选区、复制、手柄——原生行为全保留。
+        // 花朵层放进编辑框自己这一层，不是列表页。
+        //
+        // 原来挂在 listHost 上——编辑器是 Dialog，盖在列表页上面，花朵
+        // 画在 Dialog 底下，用户看不到（实测截图里只有原生选区高亮）。
+        // 现在用 FrameLayout 把正文和花朵叠在一起，花朵在正文之上。
+        final org.telegram.ox.ui.shell.OxSelectionBloomView[] bloomHolder = {null};
+        bodyField.setSelectionListener((int selStart, int selEnd) -> {
+            org.telegram.ox.ui.shell.OxSelectionBloomView view = bloomHolder[0];
+            if (view == null) return;
+            if (selStart == selEnd) {
+                view.clearSelection();
+                return;
+            }
+            android.text.Layout layout = bodyField.getLayout();
+            if (layout == null) return;
+            int start = Math.min(selStart, selEnd), end = Math.max(selStart, selEnd);
+            int startLine = layout.getLineForOffset(start);
+            int endLine = layout.getLineForOffset(end);
+            float left = layout.getPrimaryHorizontal(start);
+            float right = layout.getPrimaryHorizontal(end);
+            float top = layout.getLineTop(startLine);
+            float bottom = layout.getLineBottom(endLine);
+            if (right < left) { float swap = left; left = right; right = swap; }
+            view.setSelection(left, top, right, bottom);
+        });
         bodyField.setMaxLines(10);
         bodyField.setText(item.sub);
         bodyField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
@@ -1293,7 +1325,27 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         bodyField.setHint("写点什么");
         bodyField.setHintTextColor(color("muted", 0xFF666D60));
         bodyField.setPadding(0, dp(6), 0, dp(6));
-        box.addView(bodyField, new LinearLayout.LayoutParams(
+        // 正文 + 花朵叠一层。
+        //
+        // 花朵要跟着选区走，必须和正文在同一个坐标系里。FrameLayout 让
+        // 两者叠在一起：正文在下、花朵在上，花朵不接触摸（setClickable
+        // false），原生选区、复制、手柄全部照旧。
+        android.widget.FrameLayout bodyStack = new android.widget.FrameLayout(this);
+        bodyStack.addView(bodyField, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (org.telegram.ox.ui.shell.OxEffect.shouldDraw("selection_bloom", true)) {
+            org.telegram.ox.ui.shell.OxSelectionBloomView bloom =
+                    new org.telegram.ox.ui.shell.OxSelectionBloomView(this);
+            bloom.setClickable(false);
+            bloom.setFocusable(false);
+            bloom.setImportantForAccessibility(
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            bloom.setRunning(true);
+            bodyStack.addView(bloom, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            bloomHolder[0] = bloom;
+        }
+        box.addView(bodyStack, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 附件（L03）。
