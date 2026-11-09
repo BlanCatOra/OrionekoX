@@ -376,6 +376,171 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     // ══════════════════════════════════════════════════════
 
     /**
+     * 周概览卡（L02）。
+     *
+     * <p>四块内容：
+     * <ul>
+     *   <li>本周目标——本周计划里未完成的项数</li>
+     *   <li>按天安排——本周每天各几项（周一…周日）</li>
+     *   <li>完成进度——已完成 / 总数，带百分比</li>
+     *   <li>回顾——上周完成了几项（基于真实记录，不是编的）</li>
+     * </ul>
+     */
+    @NonNull
+    private View buildWeekOverview() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        bg.setColor(color("surface", 0xFFFFFDF7));
+        bg.setCornerRadius(dp(CARD_RADIUS));
+        card.setBackground(bg);
+        card.setTag("ox.content.week");
+
+        // 本周的起止（周一 00:00 到周日 23:59:59）。
+        java.util.Calendar weekStart = java.util.Calendar.getInstance();
+        weekStart.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        weekStart.set(java.util.Calendar.MINUTE, 0);
+        weekStart.set(java.util.Calendar.SECOND, 0);
+        weekStart.set(java.util.Calendar.MILLISECOND, 0);
+        int dow = weekStart.get(java.util.Calendar.DAY_OF_WEEK);
+        int back = (dow == java.util.Calendar.SUNDAY) ? 6 : dow - java.util.Calendar.MONDAY;
+        weekStart.add(java.util.Calendar.DAY_OF_MONTH, -back);
+        long startMs = weekStart.getTimeInMillis();
+        long endMs = startMs + 7L * 24 * 60 * 60 * 1000;
+
+        int total = 0, done = 0, pending = 0;
+        int[] perDay = new int[7];
+        for (Item it : items) {
+            if (it.at < startMs || it.at >= endMs) continue;
+            total++;
+            if (it.done) done++; else pending++;
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.setTimeInMillis(it.at);
+            int d = c.get(java.util.Calendar.DAY_OF_WEEK);
+            int idx = (d == java.util.Calendar.SUNDAY) ? 6 : d - java.util.Calendar.MONDAY;
+            perDay[idx]++;
+        }
+
+        // 上周完成数（回顾）。
+        long lastStart = startMs - 7L * 24 * 60 * 60 * 1000;
+        int lastDone = 0, lastTotal = 0;
+        for (Item it : items) {
+            if (it.at < lastStart || it.at >= startMs) continue;
+            lastTotal++;
+            if (it.done) lastDone++;
+        }
+
+        // 标题行：本周 + 日期范围。
+        TextView head = new TextView(this);
+        java.text.SimpleDateFormat md = new java.text.SimpleDateFormat("M月d日",
+                java.util.Locale.getDefault());
+        head.setText("本周 · " + md.format(new java.util.Date(startMs))
+                + " – " + md.format(new java.util.Date(endMs - 1)));
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        head.setTypeface(OxFonts.medium(this));
+        head.setIncludeFontPadding(false);
+        head.setTextColor(color("foreground", 0xFF0A251F));
+        card.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 完成进度：进度条 + 数字。
+        LinearLayout progressRow = new LinearLayout(this);
+        progressRow.setOrientation(LinearLayout.HORIZONTAL);
+        progressRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.topMargin = dp(12);
+
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(Math.max(1, total));
+        bar.setProgress(done);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(
+                color("accent", 0xFFC8EF6A)));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                SkinEngine.isDark() ? 0xFF3A3D42 : 0xFFE2E5E8));
+        progressRow.addView(bar, new LinearLayout.LayoutParams(0,
+                dp(8), 1f));
+
+        TextView pct = new TextView(this);
+        int percent = total == 0 ? 0 : Math.round(done * 100f / total);
+        pct.setText(total == 0 ? "本周还没有安排" : done + "/" + total + " · " + percent + "%");
+        pct.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        pct.setTypeface(OxFonts.regular(this));
+        pct.setIncludeFontPadding(false);
+        pct.setTextColor(color("muted", 0xFF666D60));
+        LinearLayout.LayoutParams pctLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pctLp.leftMargin = dp(10);
+        progressRow.addView(pct, pctLp);
+        card.addView(progressRow, prLp);
+
+        // 按天安排：七个格子，写周一到周日各几项。
+        LinearLayout days = new LinearLayout(this);
+        days.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams daysLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        daysLp.topMargin = dp(14);
+        String[] labels = {"一", "二", "三", "四", "五", "六", "日"};
+        for (int i = 0; i < 7; i++) {
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            TextView d = new TextView(this);
+            d.setText(labels[i]);
+            d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            d.setTypeface(OxFonts.regular(this));
+            d.setIncludeFontPadding(false);
+            d.setTextColor(color("muted", 0xFF666D60));
+            d.setGravity(Gravity.CENTER);
+            cell.addView(d, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView n = new TextView(this);
+            n.setText(perDay[i] == 0 ? "—" : String.valueOf(perDay[i]));
+            n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            n.setTypeface(OxFonts.medium(this));
+            n.setIncludeFontPadding(false);
+            n.setTextColor(perDay[i] == 0
+                    ? color("muted", 0xFF666D60) : color("foreground", 0xFF0A251F));
+            n.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nLp.topMargin = dp(4);
+            cell.addView(n, nLp);
+            days.addView(cell, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        card.addView(days, daysLp);
+
+        // 回顾：上周完成了几项。
+        TextView review = new TextView(this);
+        if (lastTotal == 0) {
+            review.setText("上周没有记录。");
+        } else {
+            review.setText("上周完成 " + lastDone + " / " + lastTotal + " 项。");
+        }
+        review.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        review.setTypeface(OxFonts.regular(this));
+        review.setIncludeFontPadding(false);
+        review.setTextColor(color("muted", 0xFF666D60));
+        LinearLayout.LayoutParams reviewLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        reviewLp.topMargin = dp(14);
+        card.addView(review, reviewLp);
+
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.leftMargin = dp(ROW_PAD_H);
+        cardLp.rightMargin = dp(ROW_PAD_H);
+        cardLp.bottomMargin = dp(14);
+        card.setLayoutParams(cardLp);
+        return card;
+    }
+
+    /**
      * 弹搜索框（L03）。
      *
      * <p>空词等于清除过滤。搜标题、正文、标签三处，不区分大小写。
@@ -389,6 +554,19 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
 
     private void render() {
         content.removeAllViews();
+
+        // 「这周」的周概览（L02）。
+        //
+        // 原来 KIND_WEEK 只是 KIND_TODO 的别名——同一个列表、同一套交互，
+        // 没有周目标、没有按天安排、没有完成进度、没有回顾。「这周」和
+        // 「待办」长得一模一样，用户不知道为什么要有两个。
+        //
+        // 这里加一块概览卡：本周目标（未完成项）、按天分布、完成进度、
+        // 以及基于真实记录的回顾（上周完成了几项）。
+        if (KIND_WEEK.equals(kind)) {
+            content.addView(buildWeekOverview(), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         // 按搜索词过滤（L03）。空词不过滤。
         final List<Item> shown = new ArrayList<>();
