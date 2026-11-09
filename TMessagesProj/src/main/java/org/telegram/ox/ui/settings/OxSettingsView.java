@@ -1441,16 +1441,28 @@ public class OxSettingsView extends FrameLayout {
     private static String pairBlockerReason(@NonNull android.content.Context ctx) {
         int enabled = org.telegram.ox.OxAdbLevel.adbWifiEnabled(ctx);
         int port = org.telegram.ox.OxAdbLevel.adbWifiPort(ctx);
+        boolean supported = org.telegram.ox.OxAdbLevel.supportsWirelessPairing(ctx);
+
         StringBuilder sb = new StringBuilder();
-        sb.append("配对码已收下，但本机无法校验：\n\n");
+        sb.append("配对码已收下（").append(6).append(" 位）。\n\n");
+
+        if (!supported) {
+            // 本机就没有无线调试——提示要准确，不让人以为是自己输错了。
+            sb.append("本机不支持无线调试配对：\n");
+            sb.append("· 系统版本 Android ").append(android.os.Build.VERSION.RELEASE)
+                    .append("（SDK ").append(android.os.Build.VERSION.SDK_INT).append("）\n");
+            sb.append("· 模拟器 / 无无线调试能力的设备没有 ADB 配对服务\n");
+            sb.append("· 无线调试开关读数为 ").append(enabled == 1 ? "开" : "关").append('\n');
+            sb.append("\n请在真机上使用「开发者选项 → 无线调试」。");
+            return sb.toString();
+        }
+
+        // 支持无线调试，但 app 内仍校验不了——说明是权限层面的限制。
+        sb.append("本机支持无线调试，但 app 内无法完成校验：\n\n");
         sb.append("· 系统配对服务（AdbPairingClient）是 @hide API，")
                 .append("公开 SDK 里没有\n");
         sb.append("· app 进程访问 adb 服务被拒（Can't find service: adb）\n");
-        if (enabled == -1) {
-            sb.append("· 读不到无线调试开关（缺 INTERACT_ACROSS_USERS）\n");
-        } else {
-            sb.append("· 无线调试开关 = ").append(enabled == 1 ? "开" : "关").append('\n');
-        }
+        sb.append("· 无线调试开关 = ").append(enabled == 1 ? "开" : "关").append('\n');
         if (port > 0) sb.append("· 无线调试端口 = ").append(port).append('\n');
         sb.append("\n请在系统「开发者选项 → 无线调试」里完成配对。")
                 .append("已输入的码保留，可以改一位重试。");

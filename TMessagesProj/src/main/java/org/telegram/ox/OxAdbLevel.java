@@ -173,9 +173,10 @@ public final class OxAdbLevel {
      */
     public static int adbWifiEnabled(@NonNull Context ctx) {
         try {
-            return android.provider.Settings.Global.getInt(
+            int v = android.provider.Settings.Global.getInt(
                     ctx.getContentResolver(),
                     "adb_wifi_enabled", -1);
+            return v;
         } catch (Throwable denied) {
             return -1;
         }
@@ -188,11 +189,44 @@ public final class OxAdbLevel {
      */
     public static int adbWifiPort(@NonNull Context ctx) {
         try {
-            return android.provider.Settings.Global.getInt(
+            int v = android.provider.Settings.Global.getInt(
                     ctx.getContentResolver(),
                     "adb_wifi_port", -1);
+            return v;
         } catch (Throwable denied) {
             return -1;
+        }
+    }
+
+    /**
+     * 本机是否支持无线调试配对（LB38）。
+     *
+     * <p>三条判据，都读真实值：
+     * <ul>
+     *   <li>{@code adb_wifi_enabled} 读得到（不是 -1）——说明系统有这个设置项</li>
+     *   <li>模拟器（{@code ro.kernel.qemu=1}）不支持无线调试，直接排除</li>
+     *   <li>{@code ro.build.version.sdk >= 30}（Android 11 起才有无线调试）</li>
+     * </ul>
+     *
+     * <p>返回 false 时调用方应提示「本机不支持」，而不是「配对失败」。
+     */
+    public static boolean supportsWirelessPairing(@NonNull Context ctx) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false;
+        if ("1".equals(readProp("ro.kernel.qemu"))) return false;
+        // 读得到这个键说明系统有无线调试设置项。
+        return adbWifiEnabled(ctx) != -1;
+    }
+
+    /** 读系统属性（读不到返回空串）。 */
+    @NonNull
+    private static String readProp(@NonNull String name) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            java.lang.reflect.Method get = sp.getMethod("get", String.class);
+            Object v = get.invoke(null, name);
+            return v == null ? "" : v.toString();
+        } catch (Throwable unavailable) {
+            return "";
         }
     }
 
