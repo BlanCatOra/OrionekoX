@@ -138,7 +138,12 @@ public class OxAgentProfileView extends FrameLayout {
     @Nullable private OnFiles onFiles;
 
     @NonNull private final LinearLayout root;
-    @NonNull private final TextView avatarView;
+    /** 头像容器：图片层 + 首字母层叠在一起（E01）。 */
+    @NonNull private final android.widget.FrameLayout avatarView;
+    /** 首字母层。没有自定义头像时显示。 */
+    @NonNull private final TextView avatarInitial;
+    /** 图片层。有自定义头像时显示。 */
+    @NonNull private final android.widget.ImageView avatarImage;
     @NonNull private final TextView nameView;
     @NonNull private final TextView subView;
     @NonNull private final TextView dangerBtn;
@@ -190,13 +195,27 @@ public class OxAgentProfileView extends FrameLayout {
         profile.setGravity(Gravity.CENTER_HORIZONTAL);
         profile.setPadding(0, dp(PROFILE_PAD_TOP), 0, 0);
 
-        // 大头像
-        avatarView = new TextView(context);
-        avatarView.setGravity(Gravity.CENTER);
-        avatarView.setTextSize(TypedValue.COMPLEX_UNIT_SP, AVATAR_SP);
-        avatarView.setTypeface(OxFonts.serif(context));
-        avatarView.setIncludeFontPadding(false);
+        // 大头像：图片层 + 首字母层（E01）。
+        //
+        // 原来是纯 TextView，只显示名字首字母——OxAgent.avatarPath 这个
+        // 字段存在、导入导出也认它，但这里从不读，用户设了头像也看不见。
+        // 改成 FrameLayout 叠两层：有图显示图，没图显示首字母。
+        avatarView = new android.widget.FrameLayout(context);
         avatarView.setTag(org.telegram.ox.R.id.ox_component, "avatar");
+
+        avatarInitial = new TextView(context);
+        avatarInitial.setGravity(Gravity.CENTER);
+        avatarInitial.setTextSize(TypedValue.COMPLEX_UNIT_SP, AVATAR_SP);
+        avatarInitial.setTypeface(OxFonts.serif(context));
+        avatarInitial.setIncludeFontPadding(false);
+        avatarView.addView(avatarInitial, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        avatarImage = new android.widget.ImageView(context);
+        avatarImage.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        avatarImage.setVisibility(android.view.View.GONE);
+        avatarView.addView(avatarImage, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // E01：头像本身要可点——用户第一反应是点头像换头像，不是先找
         // 编辑按钮。点击走同一个编辑入口，不另开一套流程。
         avatarView.setClickable(true);
@@ -403,8 +422,29 @@ public class OxAgentProfileView extends FrameLayout {
 
     /** 设置资料。 */
     public void setProfile(@NonNull String name, @NonNull String subtitle) {
+        setProfile(name, subtitle, null);
+    }
+
+    /**
+     * 设置资料，带自定义头像（E01）。
+     *
+     * @param avatarPath 头像图片路径，null 或空则显示名字首字母
+     */
+    public void setProfile(@NonNull String name, @NonNull String subtitle,
+                          @Nullable String avatarPath) {
         String initial = name.isEmpty() ? "?" : name.substring(0, 1);
-        avatarView.setText(initial);
+        avatarInitial.setText(initial);
+        // 有图显示图，没图显示首字母。
+        android.graphics.Bitmap bmp = org.telegram.ox.OxAvatar.load(avatarPath);
+        if (bmp != null) {
+            avatarImage.setImageBitmap(bmp);
+            avatarImage.setVisibility(android.view.View.VISIBLE);
+            avatarInitial.setVisibility(android.view.View.GONE);
+        } else {
+            avatarImage.setImageDrawable(null);
+            avatarImage.setVisibility(android.view.View.GONE);
+            avatarInitial.setVisibility(android.view.View.VISIBLE);
+        }
         nameView.setText(name);
         subView.setText(subtitle);
     }
@@ -431,7 +471,7 @@ public class OxAgentProfileView extends FrameLayout {
         avDraw.setColor(surface);
         avDraw.setStroke(dp(1), border);
         avatarView.setBackground(avDraw);
-        avatarView.setTextColor(fg);
+        avatarInitial.setTextColor(fg);
 
         nameView.setTextColor(fg);
         subView.setTextColor(muted);

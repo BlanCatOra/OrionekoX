@@ -31,6 +31,25 @@ public final class OxAgentEditor {
         public String toolPolicy;
     }
 
+    /**
+     * 选头像的回调（E01）。
+     *
+     * <p>编辑器自己不开选择器——它是个 Dialog，拿不到 onActivityResult。
+     * 由宿主 Activity 实现这个接口，选完图裁好存盘，把路径回传。
+     */
+    public interface OnPickAvatar {
+        /** @param done 选完调它，传头像路径；取消传 null */
+        void pick(@NonNull java.util.function.Consumer<String> done);
+    }
+
+    /** 当前宿主提供的选图实现。 */
+    @Nullable private static OnPickAvatar onPickAvatar;
+
+    /** 宿主在 show() 之前设进来。 */
+    public static void setOnPickAvatar(@Nullable OnPickAvatar picker) {
+        onPickAvatar = picker;
+    }
+
     /** 保存回调。 */
     public interface OnSave {
         boolean onSave(@NonNull Result result);
@@ -56,8 +75,38 @@ public final class OxAgentEditor {
         EditText name = field(context, "名字", r.name, false);
         addField(col,name);
 
-        EditText avatar = field(context, "头像（emoji 或路径）", r.avatar == null ? "" : r.avatar, false);
-        addField(col,avatar);
+        // 头像：选图按钮 + 当前状态（E01）。
+        //
+        // 原来是一个纯文本输入框「头像（emoji 或路径）」——用户得自己
+        // 知道图片在哪、把绝对路径打进去。没人会这么干，所以头像功能
+        // 等于不存在。改成点一下打开系统图片选择器。
+        //
+        // 选完的图由宿主 Activity 裁好存盘，这里只显示状态。
+        final String[] avatarPath = {r.avatar == null ? "" : r.avatar};
+        TextView avatarRow = new TextView(context);
+        avatarRow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f);
+        avatarRow.setPadding(dp(context, 14), dp(context, 16), dp(context, 14), dp(context, 16));
+        avatarRow.setClickable(true);
+        avatarRow.setFocusable(true);
+        avatarRow.setContentDescription("选择头像图片");
+        java.util.function.Consumer<String> refreshAvatar = path -> {
+            boolean has = path != null && !path.isEmpty();
+            avatarRow.setText(has ? "头像：已选择（点击更换）" : "头像：未设置（点击选择图片）");
+        };
+        refreshAvatar.accept(avatarPath[0]);
+        avatarRow.setOnClickListener(v -> {
+            if (!(context instanceof android.app.Activity)) return;
+            if (onPickAvatar == null) {
+                org.telegram.ox.ui.component.OxDialog.alert((android.app.Activity) context,
+                        "换头像", "这个入口还没接上图片选择器。");
+                return;
+            }
+            onPickAvatar.pick(path -> {
+                avatarPath[0] = path == null ? "" : path;
+                refreshAvatar.accept(avatarPath[0]);
+            });
+        });
+        addRow(col, avatarRow, "头像");
 
         // Provider、Temperature、Max tokens 已移到「设定文件 › 高级设置」（E03）。
         // 这里只留资料本身：名字、头像、工具策略。
@@ -82,13 +131,13 @@ public final class OxAgentEditor {
                     // 生成参数不在这个编辑器里改了，原样带回，不覆盖。
                     // 真正改它们的地方是「设定文件 › 高级设置」。
                     String toolPolicy=policy.getText().toString().trim();
-                    Result out=new Result();out.name=displayName;out.avatar=avatar.getText().toString().trim();
+                    Result out=new Result();out.name=displayName;out.avatar=avatarPath[0];
                     out.provider=r.provider;out.temperature=r.temperature;
                     out.maxTokens=r.maxTokens;out.toolPolicy=toolPolicy;
                     return onSave.onSave(out);
                 });
         android.view.View save=dialog.getWindow().getDecorView().findViewWithTag("dialog-action");
-        EditText[] fields={name,avatar,policy};String[] original=new String[fields.length];
+        EditText[] fields={name,policy};String[] original=new String[fields.length];
         for(int i=0;i<fields.length;i++)original[i]=fields[i].getText().toString();
         if(save!=null){save.setEnabled(initial==null);
             android.text.TextWatcher watcher=new android.text.TextWatcher(){
@@ -98,6 +147,27 @@ public final class OxAgentEditor {
                 public void afterTextChanged(android.text.Editable value){}
             };for(EditText field:fields)field.addTextChangedListener(watcher);
         }
+    }
+
+    /**
+     * 加一行非输入控件（比如头像选图行）。
+     *
+     * <p>{@link #addField} 依赖 {@code field.getTag()} 取标签，只认
+     * EditText。头像行是 TextView，走这个重载。
+     */
+    private static void addRow(LinearLayout col, TextView row, String label) {
+        Context context = col.getContext();
+        TextView title = new TextView(context);
+        title.setText(label);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        title.setTextColor(org.telegram.ox.ui.shell.OxMaterial.muted(
+                org.telegram.ox.ui.skin.SkinEngine.isDark()));
+        title.setPadding(0, dp(context, 18), 0, dp(context, 8));
+        col.addView(title);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(context, 4);
+        row.setMinHeight(dp(context, 48));
+        col.addView(row, lp);
     }
 
     private static void addField(LinearLayout col,EditText field){

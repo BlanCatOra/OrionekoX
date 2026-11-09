@@ -23,6 +23,13 @@ import java.io.InputStream;
  */
 public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
+    /** 选头像的请求码（E01）。 */
+    private static final int PICK_AVATAR = 0x0A71;
+    /** 选完图后等回调的目标 agent id。 */
+    @Nullable private String avatarPickAgentId;
+    /** 选完图后回传给编辑器的回调。 */
+    @Nullable private java.util.function.Consumer<String> avatarPickDone;
+
     private static final String ASSET = "oxskin/all-skins.json";
 
     @NonNull private FrameLayout host = null;
@@ -102,9 +109,11 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         profileId=agent.id;
         host.removeAllViews();
         OxAgentProfileView profile = new OxAgentProfileView(this);profileView=profile;
-        profile.setProfile(agent.name, agent.subtitle);
+        // 带上 avatarPath（E01）——资料页要能显示自定义头像。
+        String avatarPath = null;
         for(org.telegram.ox.OxAgent current:org.telegram.ox.OxAgentStore.listAgents())
-            if(current.id.equals(agent.id)){agent.archived=current.archived;break;}
+            if(current.id.equals(agent.id)){agent.archived=current.archived;avatarPath=current.avatarPath;break;}
+        profile.setProfile(agent.name, agent.subtitle, avatarPath);
         profile.setBlocked(agent.archived);
         profile.setOnBack(this::handleNavigationBack);
         // 更多：底部面板
@@ -201,6 +210,26 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
             init.temperature = (float) a.temperature;
             init.maxTokens = a.maxTokens;
             init.avatar=a.avatarPath;init.provider=a.providerId;init.toolPolicy="保留现有逐项权限";
+            // 宿主提供选图实现（E01）：编辑器是 Dialog，拿不到
+            // onActivityResult，所以由 Activity 开选择器、裁切、存盘。
+            final String pickAgentId = a.id;
+            org.telegram.ox.ui.agents.OxAgentEditor.setOnPickAvatar(done -> {
+                avatarPickAgentId = pickAgentId;
+                avatarPickDone = done;
+                try {
+                    android.content.Intent i = new android.content.Intent(
+                            android.content.Intent.ACTION_OPEN_DOCUMENT);
+                    i.setType("image/*");
+                    i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                    i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(i, PICK_AVATAR);
+                } catch (Throwable t) {
+                    avatarPickAgentId = null;
+                    avatarPickDone = null;
+                    org.telegram.ox.ui.component.OxDialog.alert(this, "打不开图片选择器",
+                            "请确认系统文件应用可用，稍后重试。");
+                }
+            });
             org.telegram.ox.ui.agents.OxAgentEditor.show(this, a.id, init,
                     result -> {
                         // Only profile/sampling fields belong to this editor. Routing and
@@ -221,6 +250,56 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         } catch (Throwable t) {
             org.telegram.ox.ui.component.OxDialog.toast(this,
                     "\u6253\u5f00\u7f16\u8f91\u5668\u5931\u8d25\uff1a" + t.getMessage());
+        }
+    }
+
+    /**
+     * 选完头像图（E01）。
+     *
+     * <p>读图 → 缩到 512 边 → 圆裁 → 存 files/oxavatars/<id>.png →
+     * 把路径回传给编辑器。任何一步失败都给明确提示，不静默吞掉。
+     */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_AVATAR) return;
+        java.util.function.Consumer<String> done = avatarPickDone;
+        String agentId = avatarPickAgentId;
+        avatarPickDone = null;
+        avatarPickAgentId = null;
+        if (done == null) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            // 用户取消：不动现有头像，也不报错。
+            done.accept(null);
+            return;
+        }
+        try {
+            android.net.Uri uri = data.getData();
+            android.graphics.Bitmap raw;
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                raw = android.graphics.BitmapFactory.decodeStream(in);
+            }
+            if (raw == null) {
+                org.telegram.ox.ui.component.OxDialog.alert(this, "这张图读不出来",
+                        "可能不是图片格式，或文件已损坏。换一张试试。");
+                done.accept(null);
+                return;
+            }
+            String saved = org.telegram.ox.OxAvatar.save(this,
+                    agentId == null ? "agent" : agentId, raw);
+            raw.recycle();
+            if (saved == null) {
+                org.telegram.ox.ui.component.OxDialog.alert(this, "头像保存失败",
+                        "写不进应用目录，可能是存储空间不足。");
+                done.accept(null);
+                return;
+            }
+            done.accept(saved);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxAgentsActivity", "处理头像失败", t);
+            org.telegram.ox.ui.component.OxDialog.alert(this, "处理头像失败",
+                    t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+            done.accept(null);
         }
     }
 
