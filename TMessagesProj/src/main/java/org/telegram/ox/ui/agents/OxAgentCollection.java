@@ -4,6 +4,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.RectF;
 import android.view.View;
+import androidx.annotation.NonNull;
 import android.view.ViewGroup;
 import android.widget.TextView;
 import org.telegram.ox.ui.motion.OxMotion;
@@ -26,6 +27,14 @@ final class OxAgentCollection extends ViewGroup {
     private android.widget.ScrollView viewport;
     private Row scrollAnchor;
     private float anchorOffset,anchorFrom,anchorTo;
+    /** 拖拽重排（LB16.2）：正在拖的 Row，null 表示没在拖。 */
+    private Row dragRow;
+    /** 拖拽起点（相对本 View）。 */
+    private float dragStartX, dragStartY;
+    /** 拖拽中手指位置。 */
+    private float dragX, dragY;
+    /** 顺序变化回调（落盘用）。 */
+    private java.util.function.Consumer<java.util.List<String>> orderListener;
     private OxAgentListView.OnAgentClick click;
     private OxAgentListView.OnAgentLongClick longClick;
     OxAgentCollection(Context context,boolean cards){
@@ -33,6 +42,32 @@ final class OxAgentCollection extends ViewGroup {
         getViewTreeObserver().addOnPreDrawListener(()->{if(animator!=null&&OxMotion.reduced())settle();return true;});
     }
     void callbacks(OxAgentListView.OnAgentClick click,OxAgentListView.OnAgentLongClick longClick){this.click=click;this.longClick=longClick;}
+
+    /** 设置顺序变化回调（LB16.2 落盘）。 */
+    void orderListener(java.util.function.Consumer<java.util.List<String>> listener){orderListener=listener;}
+
+    /** 当前可见顺序的 id 列表。 */
+    @NonNull java.util.List<String> order(){
+        java.util.ArrayList<String> ids=new java.util.ArrayList<>();
+        for(Row row:visible)ids.add(row.agent.id);
+        return ids;
+    }
+
+    /** 按给定 id 顺序重排可见列表（LB16.2 恢复偏好）。 */
+    void applyOrder(@NonNull java.util.List<String> ids){
+        if(ids.isEmpty())return;
+        java.util.LinkedHashMap<String,Row> byId=new java.util.LinkedHashMap<>();
+        for(Row row:visible)byId.put(row.agent.id,row);
+        java.util.ArrayList<Row> next=new java.util.ArrayList<>();
+        for(String id:ids){Row row=byId.remove(id);if(row!=null)next.add(row);}
+        next.addAll(byId.values());
+        if(next.size()!=visible.size())return;
+        visible.clear();visible.addAll(next);
+        from.clear();target.clear();current.clear();knownWidth=0;requestLayout();
+    }
+
+    /** 是否正在拖拽。 */
+    boolean dragging(){return dragRow!=null;}
     void viewport(android.widget.ScrollView view){viewport=view;}
     private Row firstVisible(){
         if(viewport==null)return null;int top=viewport.getScrollY()-getTop();
@@ -98,6 +133,111 @@ final class OxAgentCollection extends ViewGroup {
         for(Row row:visible){RectF box=current.get(row);if(box==null)continue;int w=Math.max(1,Math.round(box.width())),h=Math.max(1,Math.round(box.height()));row.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));height=Math.max(height,Math.round(box.bottom));}
         setMeasuredDimension(width,height+getPaddingBottom());
     }
+    /**
+     * 拖拽重排（LB16.2）。
+     *
+     * <p>长按 400ms 进入拖拽，移动时按手指位置交换 visible 顺序，
+     * 松手落盘。拖拽中不响应点击，避免误触。
+     *
+     * <p>用 postDelayed 做长按判定——View 自己的 OnLongClickListener 会被
+     * Row 的点击吃掉。
+     */
+    @Override public boolean onInterceptTouchEvent(android.view.MotionEvent event){
+        if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN){
+            Row hit=rowAt(event.getX(),event.getY());
+            if(hit!=null){
+                pendingRow=hit;pendingX=event.getX();pendingY=event.getY();
+                postDelayed(longPress,android.view.ViewConfiguration.getLongPressTimeout());
+            }
+            return false;
+        }
+        return dragRow!=null;
+    }
+
+    @Override public boolean onTouchEvent(android.view.MotionEvent event){
+        switch(event.getActionMasked()){
+            case android.view.MotionEvent.ACTION_MOVE:
+                if(dragRow!=null){
+                    dragX=event.getX();dragY=event.getY();
+                    reorderUnder(dragX,dragY);
+                    requestLayout();
+                    return true;
+                }
+                break;
+            case android.view.MotionEvent.ACTION_UP:
+            case android.view.MotionEvent.ACTION_CANCEL:
+                removeCallbacks(longPress);
+                pendingRow=null;
+                if(dragRow!=null){
+                    dragRow=null;
+                    settle();
+                    if(orderListener!=null)orderListener.accept(order());
+                    return true;
+                }
+                break;
+            default:break;
+        }
+        return dragRow!=null;
+    }
+
+    private Row pendingRow;
+    private float pendingX,pendingY;
+    private final Runnable longPress=()->{
+        if(pendingRow==null)return;
+        dragRow=pendingRow;dragX=pendingX;dragY=pendingY;
+        dragRow.setElevation(dp(8));
+        dragRow.setAlpha(0.92f);
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+    };
+
+    /** 找坐标下的 Row。 */
+    private Row rowAt(float x,float y){
+        for(Row row:visible){
+            RectF box=current.get(row);
+            if(box!=null&&box.contains(x,y))return row;
+        }
+        return null;
+    }
+
+    /** 手指移到某位置时，把 dragRow 换到那一格。 */
+    private void reorderUnder(float x,float y){
+        if(dragRow==null)return;
+        Row under=rowAt(x,y);
+        if(under==null||under==dragRow)return;
+        int fromIndex=visible.indexOf(dragRow),toIndex=visible.indexOf(under);
+        if(fromIndex<0||toIndex<0||fromIndex==toIndex)return;
+        visible.remove(fromIndex);visible.add(toIndex,dragRow);
+        // 重排后按新顺序算目标位置，动画过渡。
+        from.clear();for(Row row:visible){RectF box=current.get(row);if(box!=null)from.put(row,new RectF(box));}
+        target.clear();targets(getWidth());
+        animateReorder();
+    }
+
+    /** 顺序变化动画：从当前位置滑到新位置。 */
+    private void animateReorder(){
+        if(OxMotion.reduced()||!isAttachedToWindow()){copyTarget();return;}
+        stop();
+        ValueAnimator change=ValueAnimator.ofFloat(0,1);animator=change;
+        change.setDuration(OxMotion.duration("standard"));
+        change.setInterpolator(OxMotion.easing("standard"));
+        change.addUpdateListener(value->{
+            if(animator!=change)return;
+            float t=(float)value.getAnimatedValue();
+            for(Row row:visible){
+                RectF a=from.get(row),b=target.get(row);
+                if(a==null||b==null)continue;
+                current.put(row,new RectF(mix(a.left,b.left,t),mix(a.top,b.top,t),mix(a.right,b.right,t),mix(a.bottom,b.bottom,t)));
+            }
+            requestLayout();
+        });
+        change.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator value){
+                if(animator==change){animator=null;copyTarget();requestLayout();}
+            }
+        });
+        change.start();
+    }
+
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
         int previous=View.NO_ID;
         for(Row row:visible){row.setAccessibilityTraversalAfter(previous);previous=row.getId();RectF box=current.get(row);if(box==null)continue;row.layout(Math.round(box.left),Math.round(box.top),Math.round(box.right),Math.round(box.bottom));OxMaterial.cornerRadius(row,18+6*mode);}

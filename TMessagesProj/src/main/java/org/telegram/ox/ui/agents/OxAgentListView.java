@@ -55,6 +55,15 @@ public class OxAgentListView extends FrameLayout {
         LinearLayout body=new LinearLayout(context);body.setOrientation(LinearLayout.VERTICAL);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         boolean cards="cards".equals(context.getSharedPreferences("ox_agent_list",Context.MODE_PRIVATE).getString("layout","list"));
         collection=new OxAgentCollection(context,cards);collection.viewport(scroll);collection.setTag("agent-collection");body.addView(collection,new LinearLayout.LayoutParams(-1,-2));
+        // 拖拽重排后落盘（LB16.2）。
+        //
+        // 顺序存 ox_agent_list 的 agent_order，逗号分隔 id。
+        // 不存 Row 对象——那是 View，重建就没了；存 id 才能跨进程恢复。
+        collection.orderListener(ids->{
+            if(!persistentLayout)return;
+            getContext().getSharedPreferences("ox_agent_list",Context.MODE_PRIVATE)
+                    .edit().putString("agent_order",android.text.TextUtils.join(",",ids)).apply();
+        });
         empty=new TextView(context);empty.setTextSize(15);empty.setIncludeFontPadding(false);empty.setLineSpacing(0,1.35f);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(32),dp(64),dp(32),dp(64));body.addView(empty,new LinearLayout.LayoutParams(-1,-2));column.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         add=new TextView(context);add.setText("添加 Agent");add.setTextSize(14);add.setTypeface(org.telegram.ox.ui.font.OxFonts.medium(context));add.setContentDescription("添加 Agent");LinearLayout.LayoutParams addLp=new LinearLayout.LayoutParams(-1,-2);addLp.setMargins(dp(16),dp(8),dp(16),dp(16));column.addView(add,addLp);OxAction.apply(add,OxAction.Role.PRIMARY);add.setOnClickListener(v->createAgent());
         layout.setOnClickListener(v->{boolean next=!collection.cards();collection.mode(next,true);if(this.persistentLayout)getContext().getSharedPreferences("ox_agent_list",Context.MODE_PRIVATE).edit().putString("layout",next?"cards":"list").apply();updateLayoutDescription();});
@@ -76,7 +85,17 @@ public class OxAgentListView extends FrameLayout {
         if(!showArchived){visible=0;for(Agent agent:agents)if(!agent.archived)visible++;}
         title.setText(showArchived?"黑名单":"Agent");filter.setVisibility(archived>0?VISIBLE:GONE);filter.setText(showArchived?"返回 Agent 列表":"黑名单 · "+archived);filter.setContentDescription(showArchived?"返回 Agent 列表":"查看黑名单");
         empty.setText(showArchived?"黑名单为空":"还没有 Agent\n点下方按钮新建，或在引导中选择接入方式。");empty.setVisibility(visible==0?VISIBLE:GONE);
-        collection.setVisibility(visible==0?GONE:VISIBLE);collection.data(agents,showArchived);callbacks();updateLayoutDescription();style();
+        collection.setVisibility(visible==0?GONE:VISIBLE);collection.data(agents,showArchived);
+        // 恢复用户拖过的顺序（LB16.2）。
+        //
+        // 必须在 data() 之后——data() 才建好 visible 列表，之前调用
+        // applyOrder 是在空列表上跑，顺序恢复不了（实测重启后丢顺序）。
+        if(persistentLayout){
+            String saved=getContext().getSharedPreferences("ox_agent_list",Context.MODE_PRIVATE)
+                    .getString("agent_order","");
+            if(!saved.isEmpty())collection.applyOrder(java.util.Arrays.asList(saved.split(",")));
+        }
+        callbacks();updateLayoutDescription();style();
     }
     private void style(){boolean dark=SkinEngine.isDark();setBackgroundColor(OxMaterial.enabled()?android.graphics.Color.TRANSPARENT:OxMaterial.background(dark));title.setTextColor(OxMaterial.foreground(dark));filter.setTextColor(OxAction.ink(OxAction.Role.PRIMARY,dark));empty.setTextColor(OxMaterial.muted(dark));OxAction.apply(back,OxAction.Role.SECONDARY);OxAction.apply(layout,OxAction.Role.SECONDARY);OxAction.apply(plus,OxAction.Role.PRIMARY);OxAction.apply(add,OxAction.Role.PRIMARY);}
     private void loadAgents(){agents.clear();try{for(org.telegram.ox.OxAgent data:org.telegram.ox.OxAgentStore.listAgents()){Agent item=new Agent(data.id,data.name==null?data.id:data.name,data.archived?"已加入黑名单":"本地 Agent");item.archived=data.archived;agents.add(item);}}catch(Exception e){org.telegram.ox.OxLog.w("OxAgents","Agent列表读取失败",e);}}
