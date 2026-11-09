@@ -262,7 +262,6 @@ public class OxMemoryStore {
         if (agentId == null) return "";
         ensureOntology(agentId);
         StringBuilder sb = new StringBuilder();
-        sb.append("注意：摘要按时间记录，可能包含后来被更新的事实；有冲突时以最新的“事实”条目为准。\n");
         try {
             Cursor c = db().rawQuery(
                     "SELECT kind,text,created_at FROM memories WHERE agent_id=? "

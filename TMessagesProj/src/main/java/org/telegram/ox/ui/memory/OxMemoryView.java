@@ -332,6 +332,14 @@ public class OxMemoryView extends FrameLayout {
         summaryMore.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         summaryMore.setTypeface(OxFonts.medium(context));
         summaryMore.setIncludeFontPadding(false);
+        // 「查看完整」必须真的能点开。原来只设了文字，没有点击监听，
+        // 点了毫无反应（M02 实测）。
+        summaryMore.setClickable(true);
+        summaryMore.setFocusable(true);
+        summaryMore.setOnClickListener(v -> {
+            if (onSection != null) onSection.onSection("summary");
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(summaryMore);
         summaryFootRow.addView(summaryMore, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
