@@ -975,46 +975,19 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 () -> startActivity(new Intent(this, OxStartupSettingsActivity.class))), lp());
         col.addView(startup, lp());
         col.addView(gap(GROUP_GAP));
-        col.addView(groupTitle("材质"), titleLp());
-        LinearLayout material = card();
-        material.addView(row("现代材质", org.telegram.ox.OxMode.isModernMaterialEnabled() ? "开启" : "关闭", () -> {
-            org.telegram.ox.OxMode.setModernMaterialEnabled(!org.telegram.ox.OxMode.isModernMaterialEnabled());
-            recreate();
-        }), lp());
-        material.addView(divider());
-        material.addView(row("玻璃调校", materialName(), () -> pickMaterialStudy()), lp());
-        material.addView(divider());
-        material.addView(row("背景折射", org.telegram.ox.OxMode.isMaterialRefractionEnabled() ? "开启" : "关闭", () -> {
-            org.telegram.ox.OxMode.setMaterialRefractionEnabled(!org.telegram.ox.OxMode.isMaterialRefractionEnabled());
-            recreate();
-        }), lp());
-        material.addView(divider());
-        material.addView(row("背景图片", org.telegram.ox.ui.shell.OxWallpaper.selectedName(),
-                () -> startActivity(new Intent(this, OxWallpaperActivity.class))), lp());
-        material.addView(divider());
-        material.addView(row("页面背景", "分别调节", () -> startActivity(
-                new Intent(this, OxSettingsSubActivity.class).putExtra(EXTRA_PAGE, PAGE_BACKGROUND))), lp());
-        col.addView(material, lp());col.addView(gap(GROUP_GAP));
-        col.addView(groupTitle("可读性与光学"),titleLp());
-        LinearLayout accessibility=card();
-        accessibility.addView(row("高精度折射",org.telegram.ox.OxMode.isHighQualityOptics()?"开启":"关闭",()->{
-            org.telegram.ox.OxMode.setHighQualityOptics(!org.telegram.ox.OxMode.isHighQualityOptics());recreate();}),lp());
-        accessibility.addView(divider());
-        accessibility.addView(row("减少透明",org.telegram.ox.OxMode.isReducedTransparency()?"开启":"关闭",()->{
-            org.telegram.ox.OxMode.setReducedTransparency(!org.telegram.ox.OxMode.isReducedTransparency());recreate();}),lp());
-        accessibility.addView(divider());
-        accessibility.addView(row("增强对比",org.telegram.ox.OxMode.isIncreasedContrast()?"开启":"关闭",()->{
-            org.telegram.ox.OxMode.setIncreasedContrast(!org.telegram.ox.OxMode.isIncreasedContrast());recreate();}),lp());
-        accessibility.addView(divider());
-        accessibility.addView(row("减少动态",org.telegram.ox.OxMode.isReducedMotion()?"开启":"关闭",()->{
-            org.telegram.ox.OxMode.setReducedMotion(!org.telegram.ox.OxMode.isReducedMotion());recreate();}),lp());
-        accessibility.addView(divider());
-        // 无障碍服务授权（S02）。状态每次读系统设置的实际启用列表，
-        // 不缓存——跳转不等于授权，从系统设置回来要重新查。
-        accessibility.addView(row("无障碍服务",
-                org.telegram.ox.OxAccessibility.granted(this) ? "已开启" : "未开启",
-                this::openAccessibilitySettings), lp());
-        col.addView(accessibility,lp());col.addView(gap(GROUP_GAP));
+        // 材质与可读性光学归入现代材质子页（O03）。
+        //
+        // 原来这两组（材质 5 行 + 可读性与光学 5 行）在外观主页和现代材质
+        // 子页各有一份，完全重复——改一处另一处不动，用户不知道哪个生效，
+        // 主页也被撑得很长。这里只留一个入口，具体设置进子页调。
+        col.addView(groupTitle("材质与光学"), titleLp());
+        LinearLayout materialEntry = card();
+        materialEntry.addView(row("现代材质与光学",
+                org.telegram.ox.OxMode.isModernMaterialEnabled() ? "已开启" : "已关闭",
+                () -> startActivity(new Intent(this, OxSettingsSubActivity.class)
+                        .putExtra(EXTRA_PAGE, PAGE_MATERIAL))), lp());
+        col.addView(materialEntry, lp());
+        col.addView(gap(GROUP_GAP));
         col.addView(groupTitle("皮肤"), titleLp());
         LinearLayout c1 = card();
         c1.addView(row("皮肤", skinName(), () -> {
