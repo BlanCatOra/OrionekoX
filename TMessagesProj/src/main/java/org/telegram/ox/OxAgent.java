@@ -33,6 +33,16 @@ public class OxAgent {
     public double topP = 1.0;
     public int maxTokens = 0;       // 0 = let the provider decide
     public int contextLength = 0;   // 0 = auto (roughly last 20 messages)
+    /**
+     * 输入 token 上限（F02）。
+     *
+     * <p>跟 {@link #contextLength} 不是一回事：contextLength 是「带几条历史」，
+     * 这个是「发出去的请求体最多多少 token」。0 = 不限制。
+     *
+     * <p>超限时从最旧的消息开始丢，直到装得下——不是截断单条消息的正文，
+     * 那样会把用户当前的问题切一半。
+     */
+    public int inputLimit = 0;
     public double presencePenalty = 0;
     public double frequencyPenalty = 0;
     public int topK = 0;            // 0 = omit
@@ -96,6 +106,7 @@ public class OxAgent {
         a.topP = o.optDouble("top_p", 1.0);
         a.maxTokens = o.optInt("max_tokens", 0);
         a.contextLength = o.optInt("context_length", 0);
+        a.inputLimit = o.optInt("input_limit", 0);
         a.presencePenalty = o.optDouble("presence_penalty", 0);
         a.frequencyPenalty = o.optDouble("frequency_penalty", 0);
         a.topK = o.optInt("top_k", 0);
@@ -146,6 +157,7 @@ public class OxAgent {
         o.put("top_p", topP);
         o.put("max_tokens", maxTokens);
         o.put("context_length", contextLength);
+        o.put("input_limit", inputLimit);
         o.put("presence_penalty", presencePenalty);
         o.put("frequency_penalty", frequencyPenalty);
         o.put("top_k", topK);

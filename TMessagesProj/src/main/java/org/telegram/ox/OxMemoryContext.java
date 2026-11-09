@@ -178,8 +178,15 @@ public final class OxMemoryContext {
 
         int threshold = agent.memoryThreshold > 0 ? agent.memoryThreshold : 45;
         int estimatedTokens = OxContextCompactor.estimateTokens(history);
-        boolean tokenPressure = agent.contextLength > 0
-                && estimatedTokens > agent.contextLength * 45 / 100;
+        // 输入上限是硬约束（F02）：超了必须裁，不看记忆模式。
+        //
+        // contextLength 是「带几条历史」的软阈值（45% 触发压缩），
+        // inputLimit 是「请求体最多多少 token」的硬上限。后者超了
+        // 后端会直接报错，所以优先级更高。
+        boolean overInputLimit = agent.inputLimit > 0 && estimatedTokens > agent.inputLimit;
+        boolean tokenPressure = overInputLimit
+                || (agent.contextLength > 0
+                    && estimatedTokens > agent.contextLength * 45 / 100);
 
         int from = defaultFrom;
         String digest = OxMemoryStore.digest(agent.id, DIGEST_MAX_CHARS);
@@ -187,7 +194,13 @@ public final class OxMemoryContext {
         if (size > threshold || tokenPressure) {
             int keep = Math.max(8, threshold / 3);
             if (tokenPressure) {
-                int budget = Math.max(256, agent.contextLength * 55 / 100);
+                // 有硬上限就按硬上限算预算，否则用 contextLength 的 55%。
+                int budget;
+                if (overInputLimit) {
+                    budget = Math.max(256, agent.inputLimit * 90 / 100);
+                } else {
+                    budget = Math.max(256, agent.contextLength * 55 / 100);
+                }
                 keep = Math.max(4, OxContextCompactor.keepByTokens(history, budget));
             }
             keep = Math.min(keep, Math.max(1, size - 1));

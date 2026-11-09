@@ -274,42 +274,64 @@ public final class OxAgentConfig {
         col.addView(fetch, fieldLp(activity));
 
         // ── 生成参数 ──
-        // Agent 覆盖全局：留空表示继承全局值，填了才覆盖。这样用户不必
-        // 每个 Agent 都填一遍，也能对单个 Agent 单独调。
-        col.addView(label(activity, "生成参数（留空继承全局）", muted));
+        // 生成参数（F02）。
+        //
+        // 原来写「留空继承全局」——这是误导。OxModelHub 发请求时直接用
+        // agent 上的值（temperature >= 0 就发、topP >= 0 就发），根本没有
+        // 全局回退逻辑。留空（0）的真实含义是「不发这个参数，由后端用自己
+        // 的默认值」。说成「继承全局」会让用户以为有个全局设置可调，
+        // 实际没有。
+        //
+        // 同时把后端支持情况标出来：top-k 只有部分后端认（OpenAI 兼容接口
+        // 多数忽略），标清楚比让用户填了没效果强。
+        String harnessId = agent.harness == null ? "" : agent.harness;
+        boolean isApi = harnessId.isEmpty() || "api".equals(harnessId);
+        col.addView(label(activity, "生成参数（留空 = 用后端默认）", muted));
 
         final org.telegram.ox.ui.component.OxNumberField temperatureField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2f, false,
                         (float) agent.temperature);
         temperatureField.setTag("temperature");
-        col.addView(paramRow(activity, "温度", "0–2，留空继承", temperatureField, agent.temperature > 0),
+        col.addView(paramRow(activity, "温度", "0–2，留空用后端默认", temperatureField, agent.temperature > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField topPField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 1f, false, (float) agent.topP);
         topPField.setTag("topP");
-        col.addView(paramRow(activity, "top-p", "0–1，留空继承", topPField, agent.topP > 0),
+        col.addView(paramRow(activity, "top-p", "0–1，留空用后端默认", topPField, agent.topP > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField topKField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200f, true, agent.topK);
         topKField.setTag("topK");
-        col.addView(paramRow(activity, "top-k", "整数，0 表示继承", topKField, agent.topK > 0),
+        col.addView(paramRow(activity, "top-k", isApi ? "整数，0 = 不发（多数 OpenAI 兼容后端忽略此项）" : "整数，0 = 不发", topKField, agent.topK > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField maxTokensField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200000f, true,
                         agent.maxTokens);
         maxTokensField.setTag("maxTokens");
-        col.addView(paramRow(activity, "输出上限", "token 数，0 表示继承", maxTokensField,
+        col.addView(paramRow(activity, "输出上限", "token 数，0 = 不发", maxTokensField,
                 agent.maxTokens > 0), fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField contextField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
                         agent.contextLength);
         contextField.setTag("contextLength");
-        col.addView(paramRow(activity, "上下文长度", "token 数，0 表示继承", contextField,
+        col.addView(paramRow(activity, "上下文长度", "带几条历史，0 = 自动（约最近 20 条）", contextField,
                 agent.contextLength > 0), fieldLp(activity));
+
+        // 输入 token 上限（F02）。
+        //
+        // 原来只有「输出上限」和「上下文长度」，没有独立的输入限制。
+        // 上下文长度是「带几条历史」，这个是「请求体最多多少 token」，
+        // 两件事。超限时从最旧的消息开始丢，不截断当前问题。
+        final org.telegram.ox.ui.component.OxNumberField inputLimitField =
+                new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
+                        agent.inputLimit);
+        inputLimitField.setTag("inputLimit");
+        col.addView(paramRow(activity, "输入上限", "token 数，0 = 不限制；超限从最旧的消息开始丢",
+                inputLimitField, agent.inputLimit > 0), fieldLp(activity));
 
         // ── harness 字段 ──
         col.addView(label(activity, "Harness 桥接地址（形态二用）", muted));
@@ -349,6 +371,7 @@ public final class OxAgentConfig {
             if (topKField.valid()) agent.topK = Math.round(topKField.value());
             if (maxTokensField.valid()) agent.maxTokens = Math.round(maxTokensField.value());
             if (contextField.valid()) agent.contextLength = Math.round(contextField.value());
+            if (inputLimitField.valid()) agent.inputLimit = Math.round(inputLimitField.value());
             try {
                 OxAgentStore.saveAgent(agent);
                 OxAgent stored=OxAgentStore.loadAgent(agent.id);
@@ -467,7 +490,12 @@ public final class OxAgentConfig {
         texts.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView sub = new TextView(activity);
-        sub.setText(hint + (overridden ? "" : "（当前继承）"));
+        // 只显示 hint，不再追加「（当前继承/用后端默认）」后缀（F02）。
+        //
+        // hint 本身已经说清「留空用后端默认」或「0 = 不发」，再追加一个
+        // 括号就变成「0 = 不发（多数后端忽略）（当前用后端默认）」——
+        // 两个括号叠在一起，读起来费劲且重复。
+        sub.setText(hint);
         sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
         sub.setTypeface(org.telegram.ox.ui.font.OxFonts.regular(activity));
         sub.setIncludeFontPadding(false);
