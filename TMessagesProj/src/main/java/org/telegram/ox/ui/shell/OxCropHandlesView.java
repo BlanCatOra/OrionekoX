@@ -73,6 +73,17 @@ public final class OxCropHandlesView extends View {
         initial.set(box);
     }
 
+    /**
+     * 当前裁切框（相对本 View 的像素坐标）。
+     *
+     * <p>宿主拿它去裁原图：把框按 View 尺寸归一化，再乘原图尺寸。
+     * 返回副本，调用方改它不影响内部状态。
+     */
+    @NonNull
+    public RectF currentBox() {
+        return new RectF(box);
+    }
+
     /** 取消：回到初始框。 */
     public void cancel() {
         box.set(initial);

@@ -312,22 +312,162 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                 done.accept(null);
                 return;
             }
-            String saved = org.telegram.ox.OxAvatar.save(this,
-                    agentId == null ? "agent" : agentId, raw);
-            raw.recycle();
-            if (saved == null) {
-                org.telegram.ox.ui.component.OxDialog.alert(this, "头像保存失败",
-                        "写不进应用目录，可能是存储空间不足。");
-                done.accept(null);
-                return;
-            }
-            done.accept(saved);
+            // 先进裁切页（E01）。
+            //
+            // 原来选完图直接「缩到 512 → 圆裁 → 存盘」——用户没法调裁切
+            // 范围，头像里人脸偏一点就只能重选。E01 要求「选择图片后支持
+            // 裁切、缩放和保存」，所以这里把原图交给裁切页，用户拖角
+            // 调框、点保存才落盘。
+            showAvatarCrop(raw, agentId, done);
         } catch (Throwable t) {
             org.telegram.ox.OxLog.w("OxAgentsActivity", "处理头像失败", t);
             org.telegram.ox.ui.component.OxDialog.alert(this, "处理头像失败",
                     t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
             done.accept(null);
         }
+    }
+
+    /**
+     * 把裁切框映射回原图坐标（E01）。
+     *
+     * <p>ImageView 用 FIT_CENTER 显示原图：图片按比例缩放后居中，两侧或
+     * 上下留黑边。裁切框是相对 View 的坐标，要减掉黑边偏移、再除以缩放
+     * 比例，才是原图上的像素位置。
+     *
+     * <p>抽成静态方法是为了能单测——这段算法最容易出错（偏移方向、
+     * 缩放比例、越界钳制），而模拟器上选图链路不可靠，靠真机验不出来。
+     *
+     * @return {x, y, w, h}，已钳制在原图范围内
+     */
+    @NonNull
+    static int[] mapCropToImage(@NonNull float[] box,
+                                float viewW, float viewH, int imgW, int imgH) {
+        if (viewW <= 0 || viewH <= 0 || imgW <= 0 || imgH <= 0) {
+            return new int[]{0, 0, 1, 1};
+        }
+        float scale = Math.min(viewW / imgW, viewH / imgH);
+        float drawW = imgW * scale, drawH = imgH * scale;
+        float offX = (viewW - drawW) / 2f, offY = (viewH - drawH) / 2f;
+        int x = Math.round((box[0] - offX) / scale);
+        int y = Math.round((box[1] - offY) / scale);
+        int w = Math.round((box[2] - box[0]) / scale);
+        int h = Math.round((box[3] - box[1]) / scale);
+        x = Math.max(0, Math.min(x, imgW - 1));
+        y = Math.max(0, Math.min(y, imgH - 1));
+        w = Math.max(1, Math.min(w, imgW - x));
+        h = Math.max(1, Math.min(h, imgH - y));
+        return new int[]{x, y, w, h};
+    }
+
+    /** dp 转像素。 */
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * 头像裁切页（E01）。
+     *
+     * <p>用 {@link org.telegram.ox.ui.shell.OxCropHandlesView}：四角可拖，
+     * 框外压暗，框内保持原色。用户拖好框点「保存」才裁图落盘，点「取消」
+     * 不动现有头像。
+     *
+     * <p>裁切算法：把框按 View 尺寸归一化，再乘原图尺寸——这样无论
+     * View 多大、原图多大，裁出来的都是用户框住的那块。
+     */
+    private void showAvatarCrop(@NonNull android.graphics.Bitmap raw,
+                                @Nullable String agentId,
+                                @NonNull java.util.function.Consumer<String> done) {
+        android.app.Dialog d = new android.app.Dialog(this);
+        org.telegram.ox.ui.shell.OxPresentation.own(d, this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundColor(0xFF0A0C0E);
+
+        // 图片铺满，裁切框叠在上面。
+        android.widget.ImageView preview = new android.widget.ImageView(this);
+        preview.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        preview.setImageBitmap(raw);
+        root.addView(preview, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        final org.telegram.ox.ui.shell.OxCropHandlesView crop =
+                new org.telegram.ox.ui.shell.OxCropHandlesView(this);
+        root.addView(crop, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        // 底部操作条。
+        android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
+        bar.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xCC15181A);
+        bar.setPadding(dp(16), dp(10), dp(16), dp(10));
+
+        android.widget.TextView hint = new android.widget.TextView(this);
+        hint.setText("拖四角调整裁切范围");
+        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        hint.setTextColor(0xFFB8BDC4);
+        bar.addView(hint, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+
+        android.widget.TextView cancel = new android.widget.TextView(this);
+        cancel.setText("取消");
+        cancel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+        cancel.setTextColor(0xFFD0D2D6);
+        cancel.setPadding(dp(16), dp(8), dp(16), dp(8));
+        cancel.setClickable(true);
+        cancel.setOnClickListener(v -> { d.dismiss(); done.accept(null); });
+        bar.addView(cancel, new android.widget.LinearLayout.LayoutParams(-2, -2));
+
+        android.widget.TextView save = new android.widget.TextView(this);
+        save.setText("保存");
+        save.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+        save.setTextColor(0xFF141210);
+        save.setBackgroundColor(0xFFC8EF6A);
+        save.setPadding(dp(20), dp(8), dp(20), dp(8));
+        save.setClickable(true);
+        save.setOnClickListener(v -> {
+            try {
+                android.graphics.RectF box = crop.currentBox();
+                float vw = crop.getWidth(), vh = crop.getHeight();
+                if (vw <= 0 || vh <= 0) {
+                    org.telegram.ox.ui.component.OxDialog.toast(this, "裁切框还没准备好");
+                    return;
+                }
+                int[] r = mapCropToImage(
+                        new float[]{box.left, box.top, box.right, box.bottom},
+                        vw, vh, raw.getWidth(), raw.getHeight());
+                int x = r[0], y = r[1], w = r[2], h = r[3];
+
+                android.graphics.Bitmap part =
+                        android.graphics.Bitmap.createBitmap(raw, x, y, w, h);
+                String saved = org.telegram.ox.OxAvatar.save(this,
+                        agentId == null ? "agent" : agentId, part);
+                if (part != raw) part.recycle();
+                d.dismiss();
+                if (saved == null) {
+                    org.telegram.ox.ui.component.OxDialog.alert(this, "头像保存失败",
+                            "写不进应用目录，可能是存储空间不足。");
+                    done.accept(null);
+                    return;
+                }
+                done.accept(saved);
+            } catch (Throwable t) {
+                org.telegram.ox.OxLog.w("OxAgentsActivity", "裁切头像失败", t);
+                org.telegram.ox.ui.component.OxDialog.alert(this, "裁切失败",
+                        t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+            }
+        });
+        bar.addView(save, new android.widget.LinearLayout.LayoutParams(-2, -2));
+
+        android.widget.FrameLayout.LayoutParams barLp = new android.widget.FrameLayout.LayoutParams(
+                -1, -2, android.view.Gravity.BOTTOM);
+        root.addView(bar, barLp);
+
+        d.setContentView(root);
+        if (d.getWindow() != null) {
+            d.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(0xFF0A0C0E));
+            d.getWindow().setLayout(-1, -1);
+        }
+        d.show();
     }
 
     /** 删除 Agent。 */
