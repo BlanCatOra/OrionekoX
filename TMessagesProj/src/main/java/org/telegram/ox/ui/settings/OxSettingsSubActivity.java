@@ -1535,6 +1535,10 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 value.setText(progress + "%");
                 if (!fromUser) return;
+                // 步进触感（Q02）：拖的时候每档给一次轻刻度。
+                // OxHaptic 的 STEP 自带 60ms 节流，连续拖不会震成一片。
+                org.telegram.ox.ui.motion.OxHaptic.play(bar,
+                        org.telegram.ox.ui.motion.OxHaptic.Kind.STEP);
                 org.telegram.ox.OxMode.setWallpaperStrength(scene, progress);
                 org.telegram.ox.ui.shell.OxMaterialScene host =
                         org.telegram.ox.ui.shell.OxMaterialScene.find(bar);

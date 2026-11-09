@@ -48,6 +48,13 @@ public class OxSlider extends OxComponent {
                 if (!fromUser) return;
                 float v = min + progress * step;
                 value.setText(fmt(v));
+                // 步进触感（Q02）。
+                //
+                // 原来滑块完全没触感——用户拖的时候只能靠看数字确认到了哪一档。
+                // OxHaptic 的 STEP 自带 60ms 节流，连续滑动不会震成一片；
+                // 关闭或跟随系统时由 OxHaptic.enabled() 统一判断。
+                org.telegram.ox.ui.motion.OxHaptic.play(sb,
+                        org.telegram.ox.ui.motion.OxHaptic.Kind.STEP);
                 if (onChange != null) onChange.onChange(v);
             }
             @Override public void onStartTrackingTouch(SeekBar sb) {}
