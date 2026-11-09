@@ -118,8 +118,14 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         profile.setOnBack(this::handleNavigationBack);
         // 更多：底部面板
         profile.setOnMore(() -> {
+            // Provider 配置（F01）。
+            //
+            // OxAgentConfig.show 原来只在「新建 Agent」时调一次——建完之后
+            // 想改 Base URL、Key 或换模型，没有任何入口。F01 要求「全局
+            // Provider 管理」，建完就锁死不算管理。
             org.telegram.ox.ui.component.OxDialog.Item[] items = {
                     new org.telegram.ox.ui.component.OxDialog.Item("\u7f16\u8f91\u8d44\u6599"),
+                    new org.telegram.ox.ui.component.OxDialog.Item("Provider \u914d\u7f6e"),
                     new org.telegram.ox.ui.component.OxDialog.Item("\u5bfc\u51fa\u5bf9\u8bdd"),
                     new org.telegram.ox.ui.component.OxDialog.Item("\u5220\u9664 Agent", true, false),
             };
@@ -129,6 +135,9 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                         editAgent(agent, profile);
                         break;
                     case 1:
+                        openProviderConfig(agent);
+                        break;
+                    case 2:
                         org.telegram.ox.ui.component.OxDialog.toast(this,
                                 "\u5bfc\u51fa\u529f\u80fd\u5f00\u53d1\u4e2d");
                         break;
@@ -185,6 +194,24 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         profile.setFileCount(count);
         host.addView(profile, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /**
+     * 打开 Provider 配置（F01）。
+     *
+     * <p>读最新的 Agent 记录再打开，不用界面上的旧快照——用户可能刚在
+     * 别处改过。
+     */
+    private void openProviderConfig(@NonNull OxAgentListView.Agent agent) {
+        org.telegram.ox.OxAgent found = null;
+        for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
+            if (x.id.equals(agent.id)) { found = x; break; }
+        }
+        if (found == null) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "读不到这个 Agent 的配置");
+            return;
+        }
+        org.telegram.ox.ui.chat.OxAgentConfig.show(this, found, () -> showProfile(agent));
     }
 
     /** 编辑 Agent：进编辑器。 */

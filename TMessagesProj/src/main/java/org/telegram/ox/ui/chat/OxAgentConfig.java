@@ -255,7 +255,20 @@ public final class OxAgentConfig {
                     items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
                             list.get(i), false, list.get(i).equals(model.getText().toString().trim()));
                 }
-                OxDialog.sheet(activity, "选择模型", items, which -> model.setText(list.get(which)));
+                // 标题带上实际来源（F01）。
+                //
+                // 原来标题只写「选择模型」——用户不知道这些模型是从哪个
+                // 后端拉来的。同一个模型名在不同 Provider 下可能是不同东西，
+                // 标清来源才知道自己在选什么。
+                String host = url;
+                try {
+                    java.net.URL u = new java.net.URL(url);
+                    host = u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
+                } catch (Throwable ignored) {
+                    // 解析不出来就用原串，不因为格式化失败挡住选模型。
+                }
+                OxDialog.sheet(activity, "选择模型 · " + host + " · " + list.size() + " 个",
+                        items, which -> model.setText(list.get(which)));
             });
         });
         col.addView(fetch, fieldLp(activity));
