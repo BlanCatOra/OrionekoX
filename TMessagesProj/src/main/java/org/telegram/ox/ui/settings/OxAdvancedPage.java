@@ -150,18 +150,31 @@ public class OxAdvancedPage extends OxMaterialActivity {
         content.addView(sectionTitle("生成参数"));
         LinearLayout params = card();
 
+        // 越界时明确告知，不静默改值（C03）。
+        //
+        // 原来输入 999 会被悄悄改成 2，界面只显示「2」，用户不知道
+        // 自己输的东西为什么没生效。现在越界先弹一句「超出范围，
+        // 已取 2」，再落值。
         params.addView(numberRow("温度", String.valueOf(agent.temperature),
                 "0 到 2。越高越发散，越低越稳定。", v -> {
-                    double t = parseDouble(v, agent.temperature);
-                    t = Math.max(TEMP_MIN, Math.min(TEMP_MAX, t));
+                    double raw = parseDouble(v, agent.temperature);
+                    double t = Math.max(TEMP_MIN, Math.min(TEMP_MAX, raw));
+                    if (Math.abs(t - raw) > 0.0001) {
+                        OxDialog.toast(this, "温度范围 " + fmt(TEMP_MIN) + " 到 "
+                                + fmt(TEMP_MAX) + "，已取 " + fmt(t));
+                    }
                     agent.temperature = t;
                     save();
                 }));
         params.addView(divider());
         params.addView(numberRow("最大 token", String.valueOf(agent.maxTokens),
                 "单次回复的上限。", v -> {
-                    int n = (int) parseDouble(v, agent.maxTokens);
-                    n = Math.max(TOKENS_MIN, Math.min(TOKENS_MAX, n));
+                    int raw = (int) parseDouble(v, agent.maxTokens);
+                    int n = Math.max(TOKENS_MIN, Math.min(TOKENS_MAX, raw));
+                    if (n != raw) {
+                        OxDialog.toast(this, "最大 token 范围 " + TOKENS_MIN + " 到 "
+                                + TOKENS_MAX + "，已取 " + n);
+                    }
                     agent.maxTokens = n;
                     save();
                 }));
@@ -235,6 +248,13 @@ public class OxAdvancedPage extends OxMaterialActivity {
     /** 值回调。 */
     private interface OnValue {
         void onValue(@NonNull String raw);
+    }
+
+    /** 数字转成不带多余小数点的字符串（0.0 → "0"，2.0 → "2"）。 */
+    @NonNull
+    private static String fmt(double v) {
+        if (Math.abs(v - Math.rint(v)) < 0.0001) return String.valueOf((long) Math.rint(v));
+        return String.valueOf(v);
     }
 
     private static double parseDouble(@NonNull String raw, double fallback) {
