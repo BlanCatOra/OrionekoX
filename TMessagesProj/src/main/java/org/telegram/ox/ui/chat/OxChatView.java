@@ -183,7 +183,7 @@ public class OxChatView extends FrameLayout {
         pillLp.topMargin = dp(OxChatSpec.HEADER_TOP);
         headerWrap.addView(headerPill, pillLp);
 
-        // 返回按钮 40dp
+        // 返回按钮 44dp（HEADER_ICON_BTN）
         backIcon = new ImageView(context);
         backIcon.setContentDescription("返回");
         backIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -212,7 +212,7 @@ public class OxChatView extends FrameLayout {
         title.setOnClickListener(v -> showSearch());
         headerPill.addView(title, titleLp);
 
-        // 更多按钮 40dp
+        // 更多按钮 44dp（HEADER_ICON_BTN）
         moreIcon = new ImageView(context);
         moreIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         moreIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("more")));

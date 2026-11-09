@@ -46,7 +46,7 @@ public class OxCardActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         back.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         back.setImageDrawable(new org.telegram.ox.ui.icon.OxIconDrawable(
                 org.telegram.ox.ui.icon.OxIcons.get("back")));
-        header.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         android.widget.TextView title = new android.widget.TextView(this);
         title.setText("Puppy");
@@ -60,7 +60,7 @@ public class OxCardActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         more.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         more.setImageDrawable(new org.telegram.ox.ui.icon.OxIconDrawable(
                 org.telegram.ox.ui.icon.OxIcons.get("more")));
-        header.addView(more, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        header.addView(more, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         root.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
