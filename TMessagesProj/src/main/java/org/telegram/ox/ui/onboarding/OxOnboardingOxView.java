@@ -1246,12 +1246,29 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         permList.addView(divider());
-        org.telegram.ox.OxAdbLevel.Shizuku sh =
-                org.telegram.ox.OxAdbLevel.shizuku(getContext());
+        // Shizuku 用三维核对（S05）：声明 / 可见 / 可用分开报，
+        // 不再只按「装没装」一个假设下结论。
+        org.telegram.ox.OxThirdParty.Probe shizuku =
+                org.telegram.ox.OxThirdParty.probeShizuku(getContext());
         permList.addView(row("Shizuku",
-                org.telegram.ox.OxAdbLevel.shizukuNote(getContext()),
-                org.telegram.ox.OxAdbLevel.label(sh), sh == org.telegram.ox.OxAdbLevel.Shizuku.RUNNING,
+                shizuku.note,
+                shizuku.state(), shizuku.ok(),
                 () -> onShizukuTapped()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 「打开应用」能力：不查权限，直接发一次 launcher 查询看能列出多少。
+        permList.addView(divider());
+        String appList = org.telegram.ox.OxThirdParty.probeAppList(getContext());
+        permList.addView(row("打开应用",
+                appList,
+                appList.startsWith("能看到") ? "可用" : "受限",
+                appList.startsWith("能看到"),
+                () -> org.telegram.ox.ui.component.OxDialog.alert(
+                        (Activity) getContext(), "打开应用",
+                        appList + "\n\n这个能力靠清单里的 queries 声明，"
+                                + "不靠「获取应用列表」权限。\n\n"
+                                + "工具 builtin_app_open 按 launcher 图标查应用，"
+                                + "只能看到声明过的那些。")), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         if (permSummary != null) {
