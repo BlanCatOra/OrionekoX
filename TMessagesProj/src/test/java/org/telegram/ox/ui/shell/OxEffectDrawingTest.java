@@ -28,6 +28,8 @@ public class OxEffectDrawingTest {
             "OxAsciiPreviewView", "OxAsciiLensView",
             "OxDepthBrowseView", "OxMetaStackView",
             "OxCropHandlesView", "OxFanPreviewView",
+            "OxSoftMenuView", "OxThinkingShapeView",
+            "OxToolStageView", "OxPermissionPillView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -69,6 +71,10 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("meta_stack"));
         assertNotNull(OxEffect.get("crop_handles"));
         assertNotNull(OxEffect.get("fan_preview"));
+        assertNotNull(OxEffect.get("soft_menu"));
+        assertNotNull(OxEffect.get("thinking_shape"));
+        assertNotNull(OxEffect.get("tool_particles"));
+        assertNotNull(OxEffect.get("permission_pill"));
     }
 
     @Test public void continuousEffectsAreMarked() {
@@ -102,6 +108,11 @@ public class OxEffectDrawingTest {
         // 元数据叠放与裁切把手是静态/交互式，不需要逐帧常驻。
         assertFalse(OxEffect.get("meta_stack").continuous);
         assertFalse(OxEffect.get("crop_handles").continuous);
+        assertTrue(OxEffect.get("soft_menu").continuous);
+        assertTrue(OxEffect.get("thinking_shape").continuous);
+        assertTrue(OxEffect.get("tool_particles").continuous);
+        // 权限胶囊是静态状态展示，不需要逐帧。
+        assertFalse(OxEffect.get("permission_pill").continuous);
     }
 
     @Test public void drawingViewsAreNotContentLayers() {
@@ -112,7 +123,8 @@ public class OxEffectDrawingTest {
                 "particle_texture", "spatial_ring", "glass_optics", "frost_layers",
                 "liquid_object", "ox_line", "fish_school", "rib_fluid",
                 "ox_ascii", "ascii_lens", "depth_browse", "meta_stack",
-                "crop_handles", "fan_preview"}) {
+                "crop_handles", "fan_preview", "soft_menu", "thinking_shape",
+                "tool_particles", "permission_pill"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -126,7 +138,8 @@ public class OxEffectDrawingTest {
                 "particle_texture", "spatial_ring", "glass_optics", "frost_layers",
                 "liquid_object", "ox_line", "fish_school", "rib_fluid",
                 "ox_ascii", "ascii_lens", "depth_browse", "meta_stack",
-                "crop_handles", "fan_preview"}) {
+                "crop_handles", "fan_preview", "soft_menu", "thinking_shape",
+                "tool_particles", "permission_pill"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }
