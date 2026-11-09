@@ -212,10 +212,22 @@ public class OxFilesView extends FrameLayout {
         void onNewFile();
     }
 
+    /** 删除文件回调。长按文件行触发。 */
+    public interface OnDeleteFile {
+        void onDeleteFile(@NonNull String name);
+    }
+
+    /** 导入文件回调。 */
+    public interface OnImportFile {
+        void onImportFile();
+    }
+
     @Nullable private OnBack onBack;
     @Nullable private OnFile onFile;
     @Nullable private OnMemorySettings onMemorySettings;
     @Nullable private OnNewFile onNewFile;
+    @Nullable private OnDeleteFile onDeleteFile;
+    @Nullable private OnImportFile onImportFile;
     @Nullable private Runnable onChooseAgent;
     public void setOnChooseAgent(Runnable action){onChooseAgent=action;}
     public void setAgentTitle(String name){titleView.setText("设定文件 · "+name);}
@@ -345,6 +357,14 @@ public class OxFilesView extends FrameLayout {
         this.onMemorySettings = l;
     }
 
+    public void setOnDeleteFile(@Nullable OnDeleteFile l) {
+        this.onDeleteFile = l;
+    }
+
+    public void setOnImportFile(@Nullable OnImportFile l) {
+        this.onImportFile = l;
+    }
+
     public void setOnNewFile(@Nullable OnNewFile l) {
         this.onNewFile = l;
     }
@@ -437,6 +457,13 @@ public class OxFilesView extends FrameLayout {
         row.setContentDescription("列表项");
         row.setFocusable(true);
         row.setTag("file:" + name);
+        row.setOnLongClickListener(v -> {
+            if (onDeleteFile != null) {
+                onDeleteFile.onDeleteFile(name);
+                return true;
+            }
+            return false;
+        });
         row.setOnClickListener(v -> {
             if (onFile != null) onFile.onFile(name);
         });

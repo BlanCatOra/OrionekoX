@@ -565,11 +565,18 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             startActivity(new Intent(this, OxSkinEditorActivity.class));
         }), lp());
         c1.addView(divider());
-        c1.addView(row("深色风格", darkStyleName(), () -> org.telegram.ox.ui.skin.DarkStylePicker.show(this,
-                org.telegram.ox.ui.skin.SkinSwitcher.getStyle(this),style->{
-                    org.telegram.ox.ui.skin.SkinSwitcher.setStyle(this,style);
-                    if(org.telegram.ox.ui.skin.SkinSwitcher.applyStyle(this,style))recreate();
-                })), lp());
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            // 现代材质下这套设置不生效：显示「—」且不可点，点进去只会
+            // 让人以为改了会变。
+            c1.addView(row("深色风格", "—", () -> toast(
+                    "现代材质开启时使用自己的配色。关闭现代材质后可设置深色风格。")), lp());
+        } else {
+            c1.addView(row("深色风格", darkStyleName(), () -> org.telegram.ox.ui.skin.DarkStylePicker.show(this,
+                    org.telegram.ox.ui.skin.SkinSwitcher.getStyle(this),style->{
+                        org.telegram.ox.ui.skin.SkinSwitcher.setStyle(this,style);
+                        if(org.telegram.ox.ui.skin.SkinSwitcher.applyStyle(this,style))recreate();
+                    })), lp());
+        }
         c1.addView(divider());
         c1.addView(row("微调", "", () -> {
             startActivity(new Intent(this, OxTuneActivity.class));
@@ -849,7 +856,15 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
     @NonNull
+    /**
+     * 深色风格当前值。
+     *
+     * <p>现代材质开启时这套设置不生效：材质走自己的光学与配色，传统
+     * 深色风格只在关闭现代材质后才有意义。这时显示「—」而不是一个
+     * 看起来能用的名字，避免用户以为改了会生效。
+     */
     private String darkStyleName() {
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) return "—";
         try {
             return org.telegram.ox.ui.skin.SkinSwitcher.getStyle(this).label;
         } catch (Throwable t) {

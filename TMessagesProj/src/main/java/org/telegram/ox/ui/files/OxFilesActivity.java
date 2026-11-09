@@ -50,6 +50,10 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
         });
         // 新建文件：要名字，建空文件，刷新
         view.setOnNewFile(() -> newFile(view));
+        // 长按删除：先确认，再删，删不掉说明原因。
+        view.setOnDeleteFile(this::confirmDelete);
+        // 导入：从系统文件选择器挑一个文本文件，复制进工作区。
+        view.setOnImportFile(this::importFile);
         this.filesView = view;
         refreshFiles();
 
@@ -74,7 +78,7 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
     @Override protected void onSaveInstanceState(Bundle state){state.putString("files.agent",agentId);super.onSaveInstanceState(state);}
     private void chooseAgent(){
         java.util.List<org.telegram.ox.OxAgent> agents=org.telegram.ox.OxAgentStore.listAgents();
-        if(agents.isEmpty()){org.telegram.ox.ui.component.OxDialog.toast(this,"请先创建一个Agent");return;}
+        if(agents.isEmpty()){org.telegram.ox.ui.component.OxDialog.toast(this, "请先创建一个Agent");return;}
         String[] labels=new String[agents.size()];for(int i=0;i<labels.length;i++)labels[i]=agents.get(i).name;
         org.telegram.ox.ui.component.OxDialog.list(this,labels,which->{agentId=agents.get(which).id;refreshFiles();});
     }
@@ -94,7 +98,7 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
         org.telegram.ox.OxAgent owner=org.telegram.ox.OxAgentStore.loadAgent(agentId);
         if(owner==null){agentId=null;filesView.setNoAgent();return;}
         filesView.setAgentTitle(owner.name==null?owner.id:owner.name);
-        java.io.File dir;try{dir=workspaceDir();}catch(Exception error){filesView.setNoAgent();org.telegram.ox.ui.component.OxDialog.toast(this,error.getMessage());return;}
+        java.io.File dir;try{dir=workspaceDir();}catch(Exception error){filesView.setNoAgent();org.telegram.ox.ui.component.OxDialog.toast(this, error.getMessage());return;}
         java.io.File[] all = dir.listFiles();
         java.util.List<String> names = new java.util.ArrayList<>();
         java.util.List<String> sizes = new java.util.ArrayList<>();
@@ -139,13 +143,125 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
                         java.io.File f=workspaceFile(n);if (!f.exists()) f.createNewFile();
                         refreshFiles();
                     } catch (Throwable t) {
-                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                        org.telegram.ox.ui.component.OxDialog.toast(this, 
                                 "\u521b\u5efa\u5931\u8d25\uff1a" + t.getMessage());
                     }
                 });
     }
 
     /** 打开编辑器。 */
+    /**
+     * 删除文件：先确认，再删。
+     *
+     * <p>删除不可撤销，所以必须二次确认。删失败要说清原因（权限、
+     * 文件不存在、目录非空），不能静默什么都不发生。
+     */
+    private void confirmDelete(@NonNull String name) {
+        if (agentId == null) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "先选一个 Agent");
+            return;
+        }
+        org.telegram.ox.ui.component.OxDialog.confirm(this, "删除文件",
+                "确定删除「" + name + "」？这个操作不能撤销。",
+                "删除", () -> {
+                    try {
+                        java.io.File f = org.telegram.ox.OxAgentStore
+                                .resolveWorkspace(agentId, name);
+                        if (!f.exists()) {
+                            org.telegram.ox.ui.component.OxDialog.toast(this, "文件已不存在");
+                        } else if (!f.delete()) {
+                            org.telegram.ox.ui.component.OxDialog.toast(this, "删除失败：文件可能被占用或没有权限");
+                        } else {
+                            org.telegram.ox.ui.component.OxDialog.toast(this, "已删除 " + name);
+                        }
+                    } catch (Throwable t) {
+                        org.telegram.ox.ui.component.OxDialog.toast(this, "删除失败：" + t.getMessage());
+                    }
+                    refreshFiles();
+                });
+    }
+
+    /** 导入文件：系统选择器挑一个文件，复制进工作区。 */
+    private void importFile() {
+        if (agentId == null) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "先选一个 Agent");
+            return;
+        }
+        android.content.Intent i = new android.content.Intent(
+                android.content.Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            startActivityForResult(i, REQ_IMPORT);
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "没有可用的文件选择器");
+        }
+    }
+
+    private static final int REQ_IMPORT = 0x0F11;
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_IMPORT || resultCode != RESULT_OK || data == null) return;
+        android.net.Uri uri = data.getData();
+        if (uri == null || agentId == null) return;
+        try {
+            String name = displayName(uri);
+            java.io.File target = org.telegram.ox.OxAgentStore.resolveWorkspace(agentId, name);
+            // 同名不覆盖：加序号，避免用户以为导入成功却丢了原文件。
+            target = uniqueTarget(target);
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                 java.io.FileOutputStream out = new java.io.FileOutputStream(target)) {
+                if (in == null) {
+                    org.telegram.ox.ui.component.OxDialog.toast(this, "无法读取所选文件");
+                    return;
+                }
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            org.telegram.ox.ui.component.OxDialog.toast(this, "已导入 " + target.getName());
+            refreshFiles();
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "导入失败：" + t.getMessage());
+        }
+    }
+
+    /** 从 URI 取显示名；取不到就用时间戳。 */
+    @NonNull
+    private String displayName(@NonNull android.net.Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int index = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    String name = c.getString(index);
+                    if (name != null && !name.trim().isEmpty()) {
+                        // 只留文件名，防止 URI 里带路径分隔符。
+                        return name.substring(name.lastIndexOf('/') + 1);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "imported-" + System.currentTimeMillis() + ".txt";
+    }
+
+    /** 同名时加序号，不覆盖已有文件。 */
+    @NonNull
+    private java.io.File uniqueTarget(@NonNull java.io.File target) {
+        if (!target.exists()) return target;
+        String name = target.getName();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 2; i < 1000; i++) {
+            java.io.File next = new java.io.File(target.getParentFile(), base + "-" + i + ext);
+            if (!next.exists()) return next;
+        }
+        return target;
+    }
+
     private void openEditor(@NonNull String name) {
         if(agentId==null){chooseAgent();return;}
         if(org.telegram.ox.OxWaifuStore.NAME.equals(name)){startActivity(new android.content.Intent(this,OxWaifuActivity.class).putExtra("agent_id",agentId));return;}
@@ -167,7 +283,7 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
                 content = new String(buf, 0, off, "UTF-8");
             }
         } catch (Throwable t) {
-            org.telegram.ox.ui.component.OxDialog.toast(this,
+            org.telegram.ox.ui.component.OxDialog.toast(this, 
                     "\u8bfb\u53d6\u5931\u8d25\uff1a" + t.getMessage());
             return;
         }
@@ -180,9 +296,9 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
                         out.write(text.getBytes("UTF-8"));
                         out.close();
                         refreshFiles();
-                        org.telegram.ox.ui.component.OxDialog.toast(this, "\u5df2\u4fdd\u5b58");
+                        org.telegram.ox.ui.component.OxDialog.toast(this,  "\u5df2\u4fdd\u5b58");
                     } catch (Throwable t) {
-                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                        org.telegram.ox.ui.component.OxDialog.toast(this, 
                                 "\u4fdd\u5b58\u5931\u8d25\uff1a" + t.getMessage());
                     }
                 });
