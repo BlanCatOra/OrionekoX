@@ -112,16 +112,32 @@ public final class OxNowPlaying {
             if (md == null) return null;
             String title = md.getString(MediaMetadata.METADATA_KEY_TITLE);
             String artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
-            if (TextUtils.isEmpty(title)) return null;
             PlaybackState ps = c.getPlaybackState();
             boolean playing = ps != null
                     && ps.getState() == PlaybackState.STATE_PLAYING;
             String app = appLabel(ctx, c.getPackageName());
-            return new Track(title, artist == null ? "" : artist, app, playing);
+            return buildTrack(title, artist, app, playing);
         } catch (Throwable t) {
             OxLog.ignorable("OxNowPlaying", "解析媒体元数据失败", t);
             return null;
         }
+    }
+
+    /**
+     * 从元数据字段构造曲目（N04）。
+     *
+     * <p>抽成纯函数是为了能单测——模拟器上造不出「有在播」的媒体会话
+     * （YouTube Music 要登录、PodcastPlayer 没有元数据、系统没有独立
+     * 播放器），真机验不了这条路径。
+     *
+     * <p>判定规则：标题为空就返回 null（没有标题的会话不算「在播」，
+     * 那多半是播放器的空壳会话）；艺人缺失用空串，不编造。
+     */
+    @Nullable
+    static Track buildTrack(@Nullable String title, @Nullable String artist,
+                            @NonNull String app, boolean playing) {
+        if (title == null || title.trim().isEmpty()) return null;
+        return new Track(title, artist == null ? "" : artist, app, playing);
     }
 
     /** 包名转应用显示名；转不到就用包名。 */
