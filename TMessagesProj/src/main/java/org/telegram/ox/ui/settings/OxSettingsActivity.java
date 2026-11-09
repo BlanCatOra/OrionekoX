@@ -170,12 +170,13 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         String body;
         switch (index) {
             case 0:
+                //
+                // 原来第二段是「AI 生成的代码可能存在漏洞或不合理的实现。
+                // 使用前请自行评估风险。」——没人问、也没人在意，读起来像
+                // 在替自己开脱。第一段已经把分工说清楚了，够了。
                 body = "\u672c\u8f6f\u4ef6\u7684\u754c\u9762\u4ee3\u7801\u3001\u4ea4\u4e92\u903b\u8f91"
                         + "\u548c\u6587\u6863\u7531 AI \u7f16\u5199\u3002"
-                        + "\u4eba\u5de5\u8d1f\u8d23\u9700\u6c42\u3001\u5ba1\u67e5\u548c\u9a8c\u6536\u3002\n\n"
-                        + "AI \u751f\u6210\u7684\u4ee3\u7801\u53ef\u80fd\u5b58\u5728\u758f\u6f0f\u6216"
-                        + "\u4e0d\u5408\u7406\u7684\u5b9e\u73b0\u3002\u4f7f\u7528\u524d\u8bf7\u81ea\u884c"
-                        + "\u8bc4\u4f30\u98ce\u9669\u3002";
+                        + "\u4eba\u5de5\u8d1f\u8d23\u9700\u6c42\u3001\u5ba1\u67e5\u548c\u9a8c\u6536\u3002";
                 break;
             case 1:
             default:
