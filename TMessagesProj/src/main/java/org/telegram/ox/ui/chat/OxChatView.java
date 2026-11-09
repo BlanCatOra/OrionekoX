@@ -112,6 +112,18 @@ public class OxChatView extends FrameLayout {
     public void setOnAttach(@Nullable Runnable action){onAttach=action;}
     public View attachmentAnchor(){return attachBtn;}
     public String draftText(){return input.getText().toString();}
+
+    /**
+     * 设置输入框内容并把光标放到末尾。
+     *
+     * <p>D02 要求「正文、光标和草稿保留」。从磁盘恢复草稿时用这个，
+     * 光标落在末尾——用户回来就能接着打，不用先点一下输入框再按 End。
+     */
+    public void setDraftText(@Nullable String text){
+        input.setText(text==null?"":text);
+        int n=input.length();
+        input.setSelection(n);
+    }
     public void clearDraftIfEqual(String sent){if(sent!=null && sent.equals(draftText()))input.setText("");}
     public void saveDraft(android.os.Bundle state){
         adapter.saveExpanded(state);

@@ -149,6 +149,19 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         businessUi=count==DEFAULT_COUNT;
         setupRuntime();
 
+        // 磁盘草稿优先于 Bundle（D02）。
+        //
+        // Bundle 只在配置变更/进程被杀时有效；用户按返回退出 Activity
+        // 再进来时 Bundle 是空的。原来草稿只在 Bundle 里，所以退出就丢。
+        // 磁盘按 agent id 存，退出再进来能接着打。
+        //
+        // 必须放在 setupRuntime 之后：currentAgent 在那里才解析出来，
+        // 早于它读草稿会拿到 null id（第一次接在这里就是这么错的）。
+        if (currentAgent != null) {
+            String saved = org.telegram.ox.OxDrafts.load(this, currentAgent.id);
+            if (saved != null && !saved.isEmpty()) chat.setDraftText(saved);
+        }
+
         long t0 = System.currentTimeMillis();
         List<ChatMessage> msgs = buildMessages(count);
         long t1 = System.currentTimeMillis();
@@ -537,6 +550,10 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         if(businessUi&&session!=null&&sessionObserver!=null){observing=true;session.observe(sessionObserver);}
     }
     @Override protected void onStop(){
+        // 退出时把草稿写盘（D02）。空内容等于删除，不留空文件。
+        if (chat != null && currentAgent != null) {
+            org.telegram.ox.OxDrafts.save(this, currentAgent.id, chat.draftText());
+        }
         if(observing&&session!=null&&sessionObserver!=null){session.detach(sessionObserver);observing=false;}
         if(questionDialog!=null){questionDialog.dismiss();questionDialog=null;shownQuestion=null;}
         super.onStop();
