@@ -1255,6 +1255,50 @@ public class OxChatView extends FrameLayout {
      *
      * <p>三种情况分别给不同提示，不混成一句「粘贴失败」。
      */
+    /**
+     * 粘贴结果的分类（H03）。
+     *
+     * <p>H03 要求「粘贴确实读取并输入剪贴板，区分读取受限、内容为空与
+     * 执行失败」。这个枚举把五种情况分开，界面按它给不同提示——不混成
+     * 一句「粘贴失败」。
+     */
+    enum PasteOutcome {
+        /** 拿到了文字，可以插入。 */
+        OK,
+        /** 设备没有剪贴板服务。 */
+        NO_SERVICE,
+        /** hasPrimaryClip 抛异常。 */
+        READ_FAILED,
+        /** 剪贴板是空的。 */
+        EMPTY,
+        /** getPrimaryClip 抛异常（Android 12+ 受限）。 */
+        RESTRICTED,
+        /** 有内容但不是文字。 */
+        NOT_TEXT
+    }
+
+    /**
+     * 把剪贴板内容分类（H03）。
+     *
+     * <p>抽成静态方法是为了能单测——真机上长按输入框会被 Gboard 的
+     * 语言切换菜单截获，adb 的 motionevent 也触发不了长按，靠 UI 验
+     * 不出这五种情况。
+     *
+     * @param has   hasPrimaryClip 的结果；null 表示它抛了异常
+     * @param text  getPrimaryClip 取到的文字；null 表示抛异常或没内容
+     * @param failed 是否在读取过程中抛了异常
+     */
+    @NonNull
+    static PasteOutcome classifyPaste(@Nullable Boolean has,
+                                      @Nullable CharSequence text,
+                                      boolean failed) {
+        if (has == null) return PasteOutcome.READ_FAILED;
+        if (!has) return PasteOutcome.EMPTY;
+        if (failed) return PasteOutcome.RESTRICTED;
+        if (text == null || text.length() == 0) return PasteOutcome.NOT_TEXT;
+        return PasteOutcome.OK;
+    }
+
     private void installPaste(@NonNull EditText field) {
         field.setOnLongClickListener(v -> {
             android.content.Context ctx = getContext();
@@ -1287,21 +1331,27 @@ public class OxChatView extends FrameLayout {
                 return true;
             }
             CharSequence text = null;
+            boolean readFailed = false;
             try {
                 android.content.ClipData clip = cm.getPrimaryClip();
                 if (clip != null && clip.getItemCount() > 0) {
                     text = clip.getItemAt(0).coerceToText(act);
                 }
             } catch (Throwable t) {
-                // Android 12+ 在某些场景会拦读取，如实说是受限，不假装是空。
-                org.telegram.ox.ui.component.OxDialog.alert(act, "读不到剪贴板内容",
-                        "系统限制了剪贴板访问。切回应用再试一次，或手动输入。");
-                return true;
+                readFailed = true;
             }
-            if (text == null || text.length() == 0) {
-                org.telegram.ox.ui.component.OxDialog.alert(act, "剪贴板里没有文字",
-                        "复制的是图片或其他非文本内容，粘贴不了。");
-                return true;
+            switch (classifyPaste(Boolean.TRUE, text, readFailed)) {
+                case RESTRICTED:
+                    // Android 12+ 在某些场景会拦读取，如实说是受限，不假装是空。
+                    org.telegram.ox.ui.component.OxDialog.alert(act, "读不到剪贴板内容",
+                            "系统限制了剪贴板访问。切回应用再试一次，或手动输入。");
+                    return true;
+                case NOT_TEXT:
+                    org.telegram.ox.ui.component.OxDialog.alert(act, "剪贴板里没有文字",
+                            "复制的是图片或其他非文本内容，粘贴不了。");
+                    return true;
+                default:
+                    break;
             }
             // 插到光标处，不是覆盖全文。
             int start = Math.max(0, field.getSelectionStart());
