@@ -1179,4 +1179,58 @@ public class OxTerminalView extends FrameLayout {
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
     }
+
+    /**
+     * attach 之后重新校正终端页效果层。
+     *
+     * <p>构建期 {@code isShown()} 还是 false，{@code attachTerminalEffect} 会把
+     * 层设成 GONE。attach 之后才知道真的可见（LB04/LB50/设置页/聊天页同一个坑）。
+     */
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        post(() -> {
+            refreshTerminalEffect("scroll_indicator", "ox.effect.scroll_indicator");
+            refreshTerminalEffect("edge_glow", "ox.effect.edge_glow");
+            bindScrollIndicator();
+        });
+    }
+
+    private void refreshTerminalEffect(@NonNull String effectId, @NonNull String tag) {
+        android.view.View layer = findViewWithTag(tag);
+        if (layer == null) return;
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
+                org.telegram.ox.OxMode.isReducedMotion());
+    }
+
+    /**
+     * 把终端真实滚动位置喂给章节指示器（LB33）。
+     *
+     * <p>「章节」在这里是输出缓冲的分段：按固定行数切，滚动到哪一段就点亮
+     * 哪一格。用真实 scrollY 算，不是定时器转圈。
+     */
+    private void bindScrollIndicator() {
+        android.view.View layer = findViewWithTag("ox.effect.scroll_indicator");
+        if (!(layer instanceof org.telegram.ox.ui.shell.OxScrollIndicatorView)) return;
+        final org.telegram.ox.ui.shell.OxScrollIndicatorView indicator =
+                (org.telegram.ox.ui.shell.OxScrollIndicatorView) layer;
+        outputScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+            int content = output.getHeight();
+            int viewport = outputScroll.getHeight();
+            int total = Math.max(1, content - viewport);
+            // 章节数：每屏算一段，至少 1 段。
+            int sections = Math.max(1, (int) Math.ceil(content / (float) Math.max(1, viewport)));
+            int active = Math.min(sections - 1, (int) ((sy / (float) total) * sections));
+            indicator.setSections(sections, active);
+            indicator.setContentDescription("第 " + (active + 1) + " / " + sections + " 段");
+        });
+        // 首帧先算一次，不然要等用户滚动才显示。
+        int content = output.getHeight();
+        int viewport = outputScroll.getHeight();
+        int sections = Math.max(1, (int) Math.ceil(content / (float) Math.max(1, viewport)));
+        indicator.setSections(sections, 0);
+        indicator.setContentDescription("第 1 / " + sections + " 段");
+    }
 }
