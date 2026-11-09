@@ -185,9 +185,12 @@ public final class DarkStylePicker {
         int cardColor = Color.parseColor(colors[1]);
         int textColor = Color.parseColor(colors[2]);
 
-        // 预览块：背景 + 卡片 + 文字条
-        LinearLayout swatch = new LinearLayout(a);
-        swatch.setOrientation(LinearLayout.VERTICAL);
+        // 预览块：背景 + 卡片 + 文字条。
+        //
+        // 用 FrameLayout 不用 LinearLayout：卡片和液体都是 MATCH_PARENT，
+        // 在垂直 LinearLayout 里第二个会被挤成 0 高——液体永远看不见。
+        // 叠层必须用 FrameLayout。
+        android.widget.FrameLayout swatch = new android.widget.FrameLayout(a);
         swatch.setTag("swatch");
         // 内边距小一点，卡片占的比例更大，层次更明显
         swatch.setPadding(dp(a, 5), dp(a, 5), dp(a, 5), dp(a, 5));
@@ -239,9 +242,35 @@ public final class DarkStylePicker {
         card.addView(line2, l2Lp);
 
         // 卡片块撑满预览区，这样能看到背景和卡片的层次
-        swatch.addView(card, new LinearLayout.LayoutParams(
+        swatch.addView(card, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // LB06：选中时液体从下往上灌满样本框。
+        //
+        // 独立开关，不替代背景折射——两者是不同层的效果，可以同时开。
+        // 液体层叠在 swatch 之上、卡片之下，只覆盖样本框本身。
+        if (on && org.telegram.ox.ui.shell.OxEffect.shouldDraw("liquid_select", true)) {
+            org.telegram.ox.ui.shell.OxLiquidSelectView liquid =
+                    new org.telegram.ox.ui.shell.OxLiquidSelectView(a);
+            liquid.setClickable(false);
+            liquid.setFocusable(false);
+            liquid.setImportantForAccessibility(
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // 加在末尾（卡片之上）。
+            //
+            // 加在 index 0 会被 MATCH_PARENT 的卡片块完全盖住——用户看不到
+            // 液体，只看到选中描边。液体是「选中反馈」，必须盖在最上面。
+            swatch.addView(liquid, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            liquid.setRunning(true);
+            // setSelected 要等 attach 之后再调。
+            //
+            // onDraw 里 shouldDraw 检查 isShown()——View 还没 attach 时它是
+            // false，动画直接不画。post 到下一帧，那时已经在窗口里了。
+            liquid.post(() -> liquid.setSelected(true));
+        }
 
         box.addView(swatch, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(a, SWATCH_H)));
