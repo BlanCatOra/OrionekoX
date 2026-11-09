@@ -143,6 +143,19 @@ public final class SkinStore {
         return writeAtomic(f, doc.toJson()) ? f : null;
     }
 
+    /**
+     * 读一份备份（P03）。
+     *
+     * <p>备份文件是 {@link #backup} 写出来的，路径由调用方从
+     * {@link #listBackups} 拿到。读不出返回 null，不抛。
+     */
+    @Nullable
+    public SkinDocument readBackup(@NonNull File f) {
+        if (!f.exists()) return null;
+        JSONObject o = readJson(f);
+        return o == null ? null : SkinDocument.fromJson(o);
+    }
+
     /** 列出备份文件，新的在前。 */
     @NonNull
     public List<File> listBackups() {

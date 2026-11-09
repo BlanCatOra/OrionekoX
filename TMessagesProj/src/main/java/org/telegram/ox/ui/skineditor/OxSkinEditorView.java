@@ -202,6 +202,18 @@ public class OxSkinEditorView extends FrameLayout {
     }
 
     /** 备份回调。 */
+    /**
+     * 点预览卡进微调（P03）。
+     *
+     * <p>O04 把编辑器里那个 70dp 的「微调」大卡移除了——那是对的，
+     * 编辑器本职是选预设。但移除后编辑器里没有任何路径进微调，
+     * P03 要求「预览可进入独立微调」。预览卡本来就是「看效果」的地方，
+     * 点它进微调最自然。
+     */
+    public interface OnTune {
+        void onTune();
+    }
+
     public interface OnBackup {
         void onBackup();
     }
@@ -215,6 +227,7 @@ public class OxSkinEditorView extends FrameLayout {
     @Nullable private OnSave onSave;
     @Nullable private OnPreset onPreset;
     @Nullable private OnBackup onBackup;
+    @Nullable private OnTune onTune;
     @Nullable private OnRestore onRestore;
 
     @NonNull private final LinearLayout root;
@@ -294,6 +307,13 @@ public class OxSkinEditorView extends FrameLayout {
         previewCard.setPadding(dp(PREVIEW_PAD), dp(PREVIEW_PAD),
                 dp(PREVIEW_PAD), dp(PREVIEW_PAD));
         previewCard.setTag("preview");
+        // 点预览进微调（P03）。
+        previewCard.setClickable(true);
+        previewCard.setFocusable(true);
+        previewCard.setContentDescription("预览，点这里进微调");
+        previewCard.setOnClickListener(v -> {
+            if (onTune != null) onTune.onTune();
+        });
 
         // 第一行：头像 + 「这是预览，点元素选中。」
         previewCard.addView(previewLine("", "\u8fd9\u662f\u9884\u89c8\uff0c\u70b9\u5143\u7d20\u9009\u4e2d\u3002",
@@ -510,6 +530,11 @@ public class OxSkinEditorView extends FrameLayout {
 
     public void setOnRestore(@Nullable OnRestore l) {
         this.onRestore = l;
+    }
+
+    /** 点预览卡进微调（P03）。 */
+    public void setOnTune(@Nullable OnTune l) {
+        this.onTune = l;
     }
 
     /** 设置当前微调项数和备份文件名。 */
