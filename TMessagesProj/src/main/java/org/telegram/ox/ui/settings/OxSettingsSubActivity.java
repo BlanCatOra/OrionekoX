@@ -123,6 +123,10 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         applySystemBars();
     }
 
+    /** 轨道点阵层（LB36）；安装等待时显示。 */
+    @Nullable
+    private org.telegram.ox.ui.shell.OxOrbitDotsView orbitDots;
+
     /** 柔雾转场的宿主；null 表示还没建好界面。 */
     @Nullable
     private android.widget.FrameLayout mistHost;
@@ -161,6 +165,37 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             mist.setRunning(false);
             mistHost.removeView(mist);
         }, 900);
+    }
+
+    /**
+     * 显示/隐藏轨道点阵（LB36）。
+     *
+     * <p>只在真实等待时转：安装开始显示、结果确定就停。离页时
+     * {@code onDetachedFromWindow} 会停绘，不会在后台空转。
+     */
+    private void showOrbitDots(boolean waiting) {
+        if (mistHost == null) return;
+        if (waiting) {
+            if (!org.telegram.ox.ui.shell.OxEffect.shouldDraw("orbit_dots", true)) return;
+            if (orbitDots == null) {
+                orbitDots = new org.telegram.ox.ui.shell.OxOrbitDotsView(this);
+                orbitDots.setClickable(false);
+                orbitDots.setFocusable(false);
+                orbitDots.setImportantForAccessibility(
+                        android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                int h = Math.round(64 * getResources().getDisplayMetrics().density);
+                android.widget.FrameLayout.LayoutParams lp =
+                        new android.widget.FrameLayout.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT, h);
+                lp.gravity = android.view.Gravity.CENTER_HORIZONTAL | android.view.Gravity.CENTER_VERTICAL;
+                mistHost.addView(orbitDots, lp);
+            }
+            orbitDots.setVisibility(android.view.View.VISIBLE);
+            orbitDots.setWaiting(true);
+        } else if (orbitDots != null) {
+            orbitDots.setWaiting(false);
+            orbitDots.setVisibility(android.view.View.GONE);
+        }
     }
 
     @Override protected void onResume() {
@@ -408,6 +443,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     private void doInstallContainer(boolean force) {
         // LB05：处理中阶段走一次雾。绑定真实提交，不是定时播放。
         playMist();
+        // LB36：安装等待时转轨道点阵。绑定真实提交——不是「页面打开就转」。
+        showOrbitDots(true);
         final Runnable closer = org.telegram.ox.ui.component.OxDialog.progress(
                 this, "正在安装容器…（约 30 MB）");
         org.telegram.ox.OxRuntime.io().execute(() -> {
@@ -428,6 +465,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 }
                 // LB05：结果阶段再走一次雾。
                 runOnUiThread(this::playMist);
+                // LB36：完成/失败立即停——转完了还在转是伪造进度。
+                runOnUiThread(() -> showOrbitDots(false));
             } catch (Throwable t) {
                 message = "安装失败：" + (t.getMessage() == null
                         ? t.getClass().getSimpleName() : t.getMessage());
