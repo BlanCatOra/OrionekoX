@@ -560,7 +560,19 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             if (days == 0) return base + " · 就是今天";
             return base + " · 已过 " + (-days) + " 天";
         }
-        if (KIND_RECORD.equals(kind) || KIND_DIARY.equals(kind)) {
+        if (KIND_DIARY.equals(kind)) {
+            // 日记要作者、创建/编辑时间、字数（K02）。
+            // 作者目前只有本地用户一种，写「我」；将来接多作者时改这里。
+            StringBuilder sb = new StringBuilder("我");
+            if (item.at > 0) sb.append(" · ").append(formatDate(item.at));
+            if (item.edited > 0 && item.edited != item.created) {
+                sb.append(" · 编辑于 ").append(formatDateTime(item.edited));
+            }
+            int chars = item.sub == null ? 0 : item.sub.replaceAll("\\s", "").length();
+            sb.append(" · ").append(chars).append(" 字");
+            return sb.toString();
+        }
+        if (KIND_RECORD.equals(kind)) {
             if (item.at <= 0) return "";
             return formatDate(item.at);
         }
@@ -596,6 +608,13 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         t.set(java.util.Calendar.MILLISECOND, 0);
         long diff = t.getTimeInMillis() - today.getTimeInMillis();
         return Math.round(diff / 86400000.0);
+    }
+
+    /** 日期 + 时分。日记的编辑时间要精确到分钟。 */
+    @NonNull
+    private static String formatDateTime(long at) {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(new java.util.Date(at));
     }
 
     @NonNull
