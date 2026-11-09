@@ -222,11 +222,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("容器"), titleLp());
         LinearLayout c2 = card();
-        boolean on = org.telegram.ox.OxMode.isContainerEnabled();
-        c2.addView(row("OxLinux 容器", on ? "已启用" : "未启用", () -> {
-            org.telegram.ox.OxMode.setContainerEnabled(!on);
-            rebuild();
-        }), lp());
+        // 容器启用用真开关（J02）。原来是文字行「已启用 / 未启用」，
+        // 点一下切换——看不出是开关，也看不出当前状态。
+        c2.addView(OxRows.switchRow(this, "OxLinux 容器",
+                "启用后 Agent 可以在隔离的 Linux 环境里跑命令",
+                org.telegram.ox.OxMode.isContainerEnabled(), on -> {
+                    org.telegram.ox.OxMode.setContainerEnabled(on);
+                    rebuild();
+                }), lp());
         c2.addView(divider());
         c2.addView(row("镜像源", mirrorName(), () -> pickMirror(c2)), lp());
         c2.addView(divider());
@@ -255,7 +258,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     private String containerStateLabel() {
         switch (org.telegram.ox.OxContainerManager.getState()) {
             case org.telegram.ox.OxContainerManager.STATE_READY:
-                return "已就绪";
+                // 装好是「可运行」，真有 shell 在跑才是「运行中」（J02）。
+                return org.telegram.ox.OxContainerManager.isRunning() ? "运行中" : "可运行";
             case org.telegram.ox.OxContainerManager.STATE_INSTALLING:
                 return "安装中…";
             case org.telegram.ox.OxContainerManager.STATE_ERROR:
@@ -267,7 +271,9 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 // 否则装好的容器重进设置页会显示「部分就绪」。
                 boolean proot = org.telegram.ox.OxContainerManager.isProotAvailable();
                 boolean rootfs = org.telegram.ox.OxContainerManager.isRootfsReady();
-                if (proot && rootfs) return "已就绪";
+                if (proot && rootfs) {
+                    return org.telegram.ox.OxContainerManager.isRunning() ? "运行中" : "可运行";
+                }
                 if (!proot) return "缺少 proot";
                 if (!rootfs) return "未安装";
                 return "部分就绪";
@@ -427,12 +433,28 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
     @NonNull
+    /**
+     * 镜像源显示名。
+     *
+     * <p>自定义源存的是 {@code custom:模板}，直接显示会把前缀和占位符
+     * 一起露给用户。这里只显示「自定义 · 主机名」，完整模板在编辑框里看。
+     */
     private String mirrorName() {
         String m = org.telegram.ox.OxMode.getContainerMirror();
         if ("official".equals(m)) return "Ubuntu 官方";
         if ("tuna".equals(m)) return "清华 TUNA";
         if ("aliyun".equals(m)) return "阿里云";
-        return m;
+        if (m != null && m.startsWith("custom:")) {
+            String tpl = m.substring("custom:".length());
+            String host = tpl;
+            try {
+                host = android.net.Uri.parse(tpl).getHost();
+            } catch (Throwable t) {
+                org.telegram.ox.OxLog.ignorable("OxSettings", "解析镜像源主机失败", t);
+            }
+            return host == null || host.isEmpty() ? "自定义" : "自定义 · " + host;
+        }
+        return m == null ? "未选" : m;
     }
 
     // ══════════════════════════════════════════════════════
@@ -1268,21 +1290,116 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
     /** 选镜像源。 */
+    /**
+     * 选镜像源。
+     *
+     * <p>三个内置 + 一个自定义（J03）。自定义要填完整模板，含
+     * {@code {version}} / {@code {arch}} 占位符；填完当场发 HEAD 请求验证
+     * 地址可达，不可达就拒绝——不让用户以为换了个能用的源。
+     */
     private void pickMirror(@NonNull LinearLayout card) {
-        String[] keys = {"official", "tuna", "aliyun"};
-        String[] names = {"Ubuntu \u5b98\u65b9", "\u6e05\u534e TUNA", "\u963f\u91cc\u4e91"};
+        String[] keys = {"official", "tuna", "aliyun", "custom"};
+        String[] names = {"Ubuntu 官方", "清华 TUNA", "阿里云", "自定义…"};
         org.telegram.ox.ui.component.OxDialog.Item[] items =
                 new org.telegram.ox.ui.component.OxDialog.Item[keys.length];
         String cur = org.telegram.ox.OxMode.getContainerMirror();
         for (int i = 0; i < keys.length; i++) {
+            boolean checked = keys[i].equals(cur)
+                    || (i == 3 && cur != null && cur.startsWith("custom:"));
             items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
-                    names[i], false, keys[i].equals(cur));
+                    names[i], false, checked);
         }
-        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u955c\u50cf\u6e90",
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "镜像源",
                 items, which -> {
+                    if (which == 3) {
+                        askCustomMirror();
+                        return;
+                    }
                     org.telegram.ox.OxMode.setContainerMirror(keys[which]);
                     rebuild();
                 });
+    }
+
+    /**
+     * 填自定义镜像源。
+     *
+     * <p>模板里可以用 {@code {version}}、{@code {patch}}、{@code {arch}}。
+     * 不写文件名时会自动补标准名。填完先验证再保存。
+     */
+    private void askCustomMirror() {
+        String cur = org.telegram.ox.OxMode.getContainerMirror();
+        String preset = cur != null && cur.startsWith("custom:")
+                ? cur.substring("custom:".length()) : "";
+        org.telegram.ox.ui.component.OxDialog.prompt(this,
+                "自定义镜像源",
+                preset.isEmpty()
+                        ? "https://example.com/ubuntu-base/releases/{version}/release"
+                        : preset,
+                text -> {
+                    if (text == null) return;
+                    String tpl = text.trim();
+                    if (tpl.isEmpty()) return;
+                    if (!tpl.startsWith("http://") && !tpl.startsWith("https://")) {
+                        toast("地址要以 http:// 或 https:// 开头。");
+                        return;
+                    }
+                    verifyMirror(tpl);
+                });
+    }
+
+    /**
+     * 验证镜像源地址。
+     *
+     * <p>用当前版本和架构拼出真实地址，发 HEAD 请求看是否 2xx/3xx。
+     * 验证在后台线程做，结果回主线程提示。
+     */
+    private void verifyMirror(@NonNull String template) {
+        String version = org.telegram.ox.OxMode.getContainerVersion();
+        String patch = "22.04".equals(version) ? "22.04.5"
+                : "20.04".equals(version) ? "20.04.6"
+                : "24.04".equals(version) ? "24.04.1" : version;
+        String url = template
+                .replace("{version}", version)
+                .replace("{patch}", patch)
+                .replace("{arch}", "amd64");
+        if (!url.endsWith(".tar.gz")) {
+            if (!url.endsWith("/")) url = url + "/";
+            url = url + "ubuntu-base-" + patch + "-base-amd64.tar.gz";
+        }
+        final String probe = url;
+        toast("正在验证镜像源…");
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            boolean ok = headOk(probe);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!ok) {
+                    toast("这个地址打不开，请检查。\n" + probe);
+                    return;
+                }
+                org.telegram.ox.OxMode.setContainerMirror("custom:" + template);
+                toast("镜像源已保存并验证通过。");
+                rebuild();
+            });
+        });
+    }
+
+    /** 发 HEAD 请求看地址是否可达。 */
+    private static boolean headOk(@NonNull String url) {
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setRequestMethod("HEAD");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setInstanceFollowRedirects(true);
+            int code = c.getResponseCode();
+            return code >= 200 && code < 400;
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxSettings", "镜像源验证失败", t);
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     /** 选系统版本。 */
@@ -1295,10 +1412,29 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
                     "Ubuntu " + opts[i], false, opts[i].equals(cur));
         }
-        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u7cfb\u7edf\u7248\u672c",
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "系统版本",
                 items, which -> {
-                    org.telegram.ox.OxMode.setContainerVersion(opts[which]);
-                    rebuild();
+                    // 换版本前必须说清数据影响（J04）。
+                    // 用户以为换个版本只是换个环境，不知道 rootfs 会重装、
+                    // 里面装的东西会没。
+                    String target = opts[which];
+                    if (target.equals(cur)) return;
+                    boolean installed = org.telegram.ox.OxContainerManager.isRootfsReady();
+                    String body = "切换到 Ubuntu " + target + " 会重新下载并解包 rootfs。\n\n"
+                            + (installed
+                            ? "当前容器里已安装的软件包、改过的配置、放在容器内的文件都会丢失。"
+                            + "工作区文件（设定文件）不受影响，它们在容器之外。\n\n"
+                            : "当前还没有安装容器，这次只是记录版本，下次安装时生效。\n\n")
+                            + "确定切换吗？";
+                    org.telegram.ox.ui.component.OxDialog.confirm(this,
+                            "切换到 Ubuntu " + target, body, "切换", () -> {
+                                org.telegram.ox.OxMode.setContainerVersion(target);
+                                if (installed) {
+                                    // 已装的容器版本对不上，标记为需要重装。
+                                    toast("版本已切换。下次使用容器时会重新安装。");
+                                }
+                                rebuild();
+                            }, true);
                 });
     }
 

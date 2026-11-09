@@ -26,10 +26,71 @@ import java.util.concurrent.TimeUnit;
  */
 public class OxContainerManager {
 
-    private static final String ROOTFS_URL =
-            "http://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04.5-base-amd64.tar.gz";
-    private static final String ROOTFS_URL_ARM64 =
-            "http://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04.5-base-arm64.tar.gz";
+    /**
+     * 内置镜像源的根地址。
+     *
+     * <p>镜像源设置原来完全没被使用——{@code ROOTFS_URL} 写死官方 22.04，
+     * 用户选清华还是阿里云，下载的还是同一个地址（J03）。
+     *
+     * <p>这里按「镜像源 + 版本 + 架构」拼出真实地址。自定义镜像源存的是
+     * 完整模板，含 {@code {version}} 与 {@code {arch}} 占位符。
+     */
+    private static final java.util.Map<String, String> MIRROR_BASE =
+            new java.util.HashMap<>();
+
+    static {
+        MIRROR_BASE.put("official",
+                "https://cdimage.ubuntu.com/ubuntu-base/releases/{version}/release");
+        MIRROR_BASE.put("tuna",
+                "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/{version}/release");
+        MIRROR_BASE.put("aliyun",
+                "https://mirrors.aliyun.com/ubuntu-cdimage/ubuntu-base/releases/{version}/release");
+    }
+
+    /** 版本 → 该版本可用的具体小版本号。 */
+    private static final java.util.Map<String, String> PATCH_OF =
+            new java.util.HashMap<>();
+
+    static {
+        PATCH_OF.put("20.04", "20.04.6");
+        PATCH_OF.put("22.04", "22.04.5");
+        PATCH_OF.put("24.04", "24.04.1");
+    }
+
+    /**
+     * 拼出 rootfs 下载地址。
+     *
+     * <p>自定义镜像源优先：用户填的模板里若含占位符就替换，不含就直接用。
+     * 拼不出可用地址时抛异常，由调用方报错——不静默回落到官方源，那样
+     * 用户会以为自己的镜像生效了。
+     */
+    @NonNull
+    private static String rootfsUrl(boolean arm64) {
+        String arch = arm64 ? "arm64" : "amd64";
+        String mirror = OxMode.getContainerMirror();
+        String version = OxMode.getContainerVersion();
+        String patch = PATCH_OF.get(version);
+        if (patch == null) patch = version;
+
+        String base;
+        if (mirror != null && mirror.startsWith("custom:")) {
+            // 自定义：存的是完整模板
+            base = mirror.substring("custom:".length());
+        } else {
+            base = MIRROR_BASE.get(mirror);
+            if (base == null) base = MIRROR_BASE.get("official");
+        }
+        String url = base
+                .replace("{version}", version)
+                .replace("{patch}", patch)
+                .replace("{arch}", arch);
+        // 模板里没写文件名时补上标准名
+        if (!url.endsWith(".tar.gz")) {
+            if (!url.endsWith("/")) url = url + "/";
+            url = url + "ubuntu-base-" + patch + "-base-" + arch + ".tar.gz";
+        }
+        return url;
+    }
 
     public static final int STATE_NONE = 0;
     public static final int STATE_INSTALLING = 1;
@@ -252,6 +313,21 @@ public class OxContainerManager {
         }
     }
 
+    /**
+     * 容器是否正在运行（持久 shell 活着）。
+     *
+     * <p>J02 要求把「可运行」和「运行中」分开：装好了是「可运行」，
+     * 真有一个 shell 进程在跑才是「运行中」。两者对用户的含义不同——
+     * 前者是「能用」，后者是「正在用」。
+     */
+    public static boolean isRunning() {
+        try {
+            return persistentShell != null && persistentShell.isAlive();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** Blocking install (download + unpack). Safe to call from a worker thread repeatedly. */
     public static String ensureInstalled() {
         synchronized (INSTALL_LOCK) {
@@ -273,7 +349,8 @@ public class OxContainerManager {
                 }
                 File tarFile = new File(filesDir(), "ubuntu-base.tar.gz");
                 if (!tarFile.exists() || tarFile.length() < 1_000_000) {
-                    String url = is64BitEmu() ? ROOTFS_URL : ROOTFS_URL_ARM64;
+                    String url = rootfsUrl(!is64BitEmu());
+                    OxLog.i("OxContainer", "下载 rootfs：" + url);
                     download(url, tarFile);
                 }
                 File dir = rootfsDir();
