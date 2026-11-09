@@ -74,6 +74,21 @@ public final class OxLevelSliderView extends View {
     }
 
     /** 真实档位标签，来自后端能力。 */
+    /**
+     * 自身尺寸：高度够放旋钮和内边距，宽度撑满可用空间。
+     *
+     * <p>原来没有 onMeasure——View 默认 0×0，父容器量出来是零，层在但
+     * 什么都看不到（实测 vis=VISIBLE size=0x0）。滑块必须自己报尺寸。
+     */
+    @Override
+    protected void onMeasure(int widthSpec, int heightSpec) {
+        float d = getResources().getDisplayMetrics().density;
+        int wantH = Math.round((KNOB_R_DP * 2f + PAD_H_DP * 2f) * d);
+        int w = MeasureSpec.getSize(widthSpec);
+        int h = resolveSize(wantH, heightSpec);
+        setMeasuredDimension(w, h);
+    }
+
     public void setLevels(@NonNull String[] next) {
         labels = next.clone();
         index = Math.max(0, Math.min(Math.max(0, labels.length - 1), index));

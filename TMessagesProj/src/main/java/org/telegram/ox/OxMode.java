@@ -871,6 +871,39 @@ public class OxMode {
                 Math.max(0f, Math.min(2f, v))).apply();
     }
 
+    /**
+     * 全局思考强度（LB28）。
+     *
+     * <p>auto / low / medium / high。Agent 自己配了就用 Agent 的，没配
+     * 就落回这里——和 chat_temperature 一个模式。
+     */
+    @NonNull
+    public static String getReasoningEffort() {
+        String v = prefs().getString("reasoning_effort", "auto");
+        if (v == null) return "auto";
+        switch (v) {
+            case "low":
+            case "medium":
+            case "high":
+                return v;
+            default:
+                return "auto";
+        }
+    }
+
+    public static void setReasoningEffort(@NonNull String v) {
+        String next = v;
+        switch (v) {
+            case "low":
+            case "medium":
+            case "high":
+                break;
+            default:
+                next = "auto";
+        }
+        prefs().edit().putString("reasoning_effort", next).apply();
+    }
+
     /** 思考展示是否展开。 */
     public static boolean isShowThinking() {
         return prefs().getBoolean("chat_show_thinking", false);

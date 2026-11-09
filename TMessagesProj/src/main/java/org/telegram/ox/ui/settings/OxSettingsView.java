@@ -1150,9 +1150,16 @@ public class OxSettingsView extends FrameLayout {
         if (layer == null) {
             layer = factory.get();
             layer.setTag(tag);
-            layer.setClickable(false);
-            layer.setFocusable(false);
-            layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // 滑块是交互控件，不是纯装饰——其余层不接触摸。
+            //
+            // 统一 setClickable(false) 会让滑块收不到触摸（实测拖不动，
+            // effort 一直是 auto）。滑块自己处理触摸，其余层保持不挡操作。
+            boolean interactive = layer instanceof org.telegram.ox.ui.shell.OxLevelSliderView;
+            layer.setClickable(interactive);
+            layer.setFocusable(interactive);
+            layer.setImportantForAccessibility(interactive
+                    ? android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                    : android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             // 底部样本区，不是全屏。
             //
             // 这些是「外观画廊的样本」——铺满全屏会压在正文上：实测截图里
@@ -1243,6 +1250,51 @@ public class OxSettingsView extends FrameLayout {
         return out.toArray(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry[0]);
     }
 
+    /** 当前全局思考强度。 */
+    @NonNull
+    private String currentEffort() {
+        return org.telegram.ox.OxMode.getReasoningEffort();
+    }
+
+    /** 档位名 → 索引。未知值落回 auto。 */
+    private static int effortIndex(@NonNull String effort) {
+        switch (effort) {
+            case "low": return 1;
+            case "medium": return 2;
+            case "high": return 3;
+            default: return 0;
+        }
+    }
+
+    /** 索引 → 档位名。 */
+    @NonNull
+    private static String effortName(int index) {
+        switch (index) {
+            case 1: return "low";
+            case 2: return "medium";
+            case 3: return "high";
+            default: return "auto";
+        }
+    }
+
+    /**
+     * 提交思考强度（LB28）。
+     *
+     * <p>写回第一个 Agent 的 reasoningEffort。没有 Agent 就什么都不做——
+     * 不创建假 Agent 来「存下」这个值。
+     */
+    private void commitEffort(int index) {
+        // 写全局偏好，不是「第一个 Agent」。
+        //
+        // 设置页没有 Agent 上下文，写 listAgents().get(0) 会改到排序第一的
+        // 那个（实测改了 translator 却写到别的 agent 上，看起来像没生效）。
+        // 思考强度是全局默认，和 chat_temperature 一个模式。
+        String name = effortName(index);
+        org.telegram.ox.OxMode.setReasoningEffort(name);
+        android.view.View layer = findViewWithTag("ox.effect.model_slider");
+        if (layer != null) layer.setContentDescription("思考强度：" + name);
+    }
+
     /** 按类型调对应的 setRunning。设置页的效果层各自类型不同。 */
     private static void setLayerRunning(@NonNull android.view.View layer, boolean on) {
         if (layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView) {
@@ -1251,6 +1303,10 @@ public class OxSettingsView extends FrameLayout {
             ((org.telegram.ox.ui.shell.OxFrostLayerView) layer).setRunning(on);
         } else if (layer instanceof org.telegram.ox.ui.shell.OxLiquidSelectView) {
             ((org.telegram.ox.ui.shell.OxLiquidSelectView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxLevelSliderView) {
+            // 滑块 onDraw 首行是 shouldDraw(..., isShown() && running)——
+            // running 不置 true 就永远不画（实测层 VISIBLE 但屏幕上看不到）。
+            ((org.telegram.ox.ui.shell.OxLevelSliderView) layer).setRunning(on);
         }
     }
 
@@ -1263,6 +1319,7 @@ public class OxSettingsView extends FrameLayout {
                 {"glass_optics", "ox.effect.glass_optics"},
                 {"ox_glass", "ox.effect.ox_glass"},
                 {"permission_pill", "ox.effect.permission_pill"},
+                {"model_slider", "ox.effect.model_slider"},
         };
         for (String[] pair : pairs) {
             android.view.View layer = findViewWithTag(pair[1]);
@@ -1285,6 +1342,18 @@ public class OxSettingsView extends FrameLayout {
             //
             // ADB 与 Shizuku 并列，各自回读真实状态——不是写死的「已授权」。
             // 拿不到就如实显示未授权，不猜。
+            // LB28：思考强度滑块喂真实档位。
+            //
+            // 档位来自 agent.reasoningEffort（auto/low/medium/high），不是
+            // 写死的装饰。拖动只改视觉，松手才提交——一次提交，不每帧发请求。
+            if (layer instanceof org.telegram.ox.ui.shell.OxLevelSliderView) {
+                org.telegram.ox.ui.shell.OxLevelSliderView slider =
+                        (org.telegram.ox.ui.shell.OxLevelSliderView) layer;
+                slider.setLevels(new String[]{"auto", "low", "medium", "high"});
+                slider.setIndex(effortIndex(currentEffort()));
+                slider.setOnCommit(i -> commitEffort(i));
+                slider.setContentDescription("思考强度：" + currentEffort());
+            }
             if (layer instanceof org.telegram.ox.ui.shell.OxPermissionPillView) {
                 org.telegram.ox.ui.shell.OxPermissionPillView pill =
                         (org.telegram.ox.ui.shell.OxPermissionPillView) layer;
