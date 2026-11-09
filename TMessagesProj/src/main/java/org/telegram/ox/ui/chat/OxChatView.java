@@ -259,7 +259,8 @@ public class OxChatView extends FrameLayout {
         // LB29：权限胶囊。顶栏放不下第四个按钮，做成叠在顶栏下方的窄条。
         //
         // 只在有真实授权项时显示——读不到状态就不显示，不写「已授权」冒充。
-        if (org.telegram.ox.ui.shell.OxEffect.enabled("permission_pill")) {
+        // 权限胶囊同理：显示 ADB/Shizuku 授权状态，是功能不是装饰。
+        {
             permissionPill = new org.telegram.ox.ui.shell.OxPermissionPillView(context);
             permissionPill.setVisibility(View.GONE);
             permissionPill.setClickable(true);
@@ -391,7 +392,11 @@ public class OxChatView extends FrameLayout {
         // 顶栏只有「返回/标题/更多」三个位置，塞不下；输入区上方是模型/
         // 模式切换的自然位置。胶囊只在拿到真实模型名后才显示——没有模型
         // 就空着，不写「未选择」冒充状态。
-        if (org.telegram.ox.ui.shell.OxEffect.enabled("inline_pill")) {
+        // 模型胶囊不受效果开关控制。
+        //
+        // 它显示「当前在跟哪个模型说话」——关掉等于核心信息消失，不是
+        // 「少个动效」。效果开关只管装饰（粒子、光斑、纹理那些）。
+        {
             modelPill = new org.telegram.ox.ui.shell.OxInlinePillView(context);
             modelPill.setRunning(true);
             modelPill.setVisibility(View.GONE);

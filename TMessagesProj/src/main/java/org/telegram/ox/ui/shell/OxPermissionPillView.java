@@ -103,10 +103,12 @@ public final class OxPermissionPillView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        // 用 enabled() 不用 shouldDraw()：后者看 isShown()，而胶囊在
-        // setPermissionEntries 时刚 addView，isShown() 还是 false——
-        // 状态喂进去了但一帧都不画（实测 pill=true n=2 但屏幕上看不到）。
-        if (!OxEffect.enabled("permission_pill")) return;
+        // 不看效果开关：权限胶囊是功能（显示 ADB/Shizuku 授权状态），
+        // 不是装饰。效果开关只管粒子、光斑、纹理那些。
+        //
+        // 也不看 isShown()：胶囊刚 addView 时它是 false，会一帧都不画。
+        // 有 entries 就画，没有就不画。
+        if (entries.length == 0) return;
 
         int w = getWidth();
         if (!expanded) {
