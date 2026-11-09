@@ -1302,6 +1302,34 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         });
     }
 
+    /**
+     * 把流复制到文件（L03）。
+     *
+     * <p>抽成静态方法是为了能单测——原来这段逻辑嵌在 onActivityResult 里，
+     * 只能靠真机选图验证，而模拟器的文件选择器导航不可靠。
+     */
+    static void copyToFile(@NonNull java.io.InputStream in, @NonNull java.io.File out)
+            throws java.io.IOException {
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+            fos.flush();
+        }
+    }
+
+    /**
+     * 把新附件路径拼到已有列表后面（L03）。
+     *
+     * <p>空列表直接返回新路径，不产生前导逗号——前导逗号会让
+     * describeAttachments 数出多余的空项。
+     */
+    @NonNull
+    static String appendAttachment(@Nullable String current, @NonNull String path) {
+        if (current == null || current.trim().isEmpty()) return path;
+        return current + "," + path;
+    }
+
     /** 附件描述文字（L03）。空表示没有附件。 */
     @NonNull
     private static String describeAttachments(@NonNull String raw) {
@@ -1347,19 +1375,17 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             }
             String name = "a" + System.currentTimeMillis() + ".jpg";
             java.io.File out = new java.io.File(dir, name);
-            try (java.io.InputStream in = getContentResolver().openInputStream(uri);
-                 java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
-                if (in == null) {
-                    org.telegram.ox.ui.component.OxDialog.toast(this, "读不到这张图");
-                    return;
-                }
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+            java.io.InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) {
+                org.telegram.ox.ui.component.OxDialog.toast(this, "读不到这张图");
+                return;
             }
-            String cur = pendingAttachHolder[0] == null ? "" : pendingAttachHolder[0];
-            pendingAttachHolder[0] = cur.isEmpty()
-                    ? out.getAbsolutePath() : cur + "," + out.getAbsolutePath();
+            try {
+                copyToFile(in, out);
+            } finally {
+                try { in.close(); } catch (Throwable ignored) { }
+            }
+            pendingAttachHolder[0] = appendAttachment(pendingAttachHolder[0], out.getAbsolutePath());
             if (pendingAttachLabel != null) {
                 pendingAttachLabel.setText(describeAttachments(pendingAttachHolder[0]));
             }

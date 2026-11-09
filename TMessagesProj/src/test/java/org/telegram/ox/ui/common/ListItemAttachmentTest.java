@@ -69,6 +69,67 @@ public class ListItemAttachmentTest {
         assertEquals(2, countAttachments("/a/b.jpg,/a/c.jpg"));
     }
 
+    /** 复制流到文件：字节完全一致（L03 附件落盘的核心）。 */
+    @Test
+    public void copyToFilePreservesBytes() throws Exception {
+        byte[] payload = new byte[20000];
+        for (int i = 0; i < payload.length; i++) payload[i] = (byte) (i % 251);
+        java.io.File out = java.io.File.createTempFile("oxatt", ".jpg");
+        try {
+            OxListCardActivity.copyToFile(
+                    new java.io.ByteArrayInputStream(payload), out);
+            byte[] back = java.nio.file.Files.readAllBytes(out.toPath());
+            assertEquals("字节数要一致", payload.length, back.length);
+            for (int i = 0; i < payload.length; i++) {
+                if (payload[i] != back[i]) {
+                    throw new AssertionError("第 " + i + " 字节不一致");
+                }
+            }
+        } finally {
+            out.delete();
+        }
+    }
+
+    /** 空流也能正常写出 0 字节文件，不抛。 */
+    @Test
+    public void copyToFileHandlesEmptyStream() throws Exception {
+        java.io.File out = java.io.File.createTempFile("oxatt-empty", ".jpg");
+        try {
+            OxListCardActivity.copyToFile(
+                    new java.io.ByteArrayInputStream(new byte[0]), out);
+            assertEquals("空流写出 0 字节", 0, out.length());
+        } finally {
+            out.delete();
+        }
+    }
+
+    /** 空列表追加不产生前导逗号。 */
+    @Test
+    public void appendToEmptyHasNoLeadingComma() {
+        assertEquals("/a/b.jpg",
+                OxListCardActivity.appendAttachment("", "/a/b.jpg"));
+        assertEquals("/a/b.jpg",
+                OxListCardActivity.appendAttachment(null, "/a/b.jpg"));
+        assertEquals("/a/b.jpg",
+                OxListCardActivity.appendAttachment("   ", "/a/b.jpg"));
+    }
+
+    /** 已有附件时用逗号接在后面。 */
+    @Test
+    public void appendToExistingUsesComma() {
+        assertEquals("/a/b.jpg,/a/c.jpg",
+                OxListCardActivity.appendAttachment("/a/b.jpg", "/a/c.jpg"));
+    }
+
+    /** 追加后的串能数出正确条数——这是副标题显示的依据。 */
+    @Test
+    public void appendedListCountsCorrectly() {
+        String list = OxListCardActivity.appendAttachment("", "/a/1.jpg");
+        list = OxListCardActivity.appendAttachment(list, "/a/2.jpg");
+        list = OxListCardActivity.appendAttachment(list, "/a/3.jpg");
+        assertEquals("三个附件", 3, countAttachments(list));
+    }
+
     /** 跟 describeAttachments 同逻辑的计数（测试内联，避免依赖私有方法）。 */
     private static int countAttachments(String raw) {
         if (raw == null || raw.trim().isEmpty()) return 0;
