@@ -772,6 +772,12 @@ public class OxChatView extends FrameLayout {
             OxChatEntry entry=new OxChatEntry("assistant",streaming,streamStarted);entry.id=streamId;entry.kind="reply";entry.sender=streamingSender;
             streamIndex=next.size();next.add(ChatMessage.of(entry,"streaming"));
         }
+        // 点阵要跟真实流式状态一致。
+        //
+        // 切页回来时走的是 replaceConversation，不是 setStreamingText——
+        // 原来这里不碰 loadingDots，于是「还在流式但点阵停了」。那也是
+        // 伪造状态，只是方向相反：用户以为回复结束了。
+        if (loadingDots != null) loadingDots.setLoading(!streaming.isEmpty());
         adapter.submit(next);postViewportAdjustment();
     }
 
