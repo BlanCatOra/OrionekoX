@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 分享只暴露私有目录里的照片，不暴露整个 files/。 -->
+<paths>
+    <files-path name="oxphotos" path="oxphotos/" />
+</paths>

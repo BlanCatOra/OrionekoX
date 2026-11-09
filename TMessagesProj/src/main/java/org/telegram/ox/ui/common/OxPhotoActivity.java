@@ -263,18 +263,90 @@ public class OxPhotoActivity extends OxCardPageActivity {
                 .format(new java.util.Date(f.lastModified()));
     }
 
-    /** 长按照片：查看 / 裁切 / 删除。 */
+    /** 长按照片：查看 / 分享 / 裁切 / 删除。 */
     private void showPhotoActions(@NonNull File f) {
-        String[] labels = {"查看", "裁切", "删除"};
+        String[] labels = {"查看", "分享", "裁切", "删除"};
         org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
             if (which == 0) {
                 viewPhoto(f);
             } else if (which == 1) {
-                cropPhoto(f);
+                sharePhoto(f);
             } else if (which == 2) {
+                cropPhoto(f);
+            } else if (which == 3) {
                 deletePhoto(f);
             }
         });
+    }
+
+    /**
+     * 系统分享（LB40）。
+     *
+     * <p>真实文件走 FileProvider 的 content:// URI，交给系统选择器。
+     * 不虚构成员、不虚构邀请后端——这是本地导出，不是社交分享。
+     *
+     * <p>同时驱动 share_sheet 的收拢动画：面板从展开收到收起，表示
+     * 「分享面板已经弹出去」。动画是反馈，不是功能本身。
+     */
+    private void sharePhoto(@NonNull File f) {
+        if (!f.exists()) {
+            toast("文件不在了");
+            return;
+        }
+        try {
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                    this, getPackageName() + ".oxfiles", f);
+            android.content.Intent send = new android.content.Intent(
+                    android.content.Intent.ACTION_SEND);
+            send.setType("image/jpeg");
+            send.putExtra(android.content.Intent.EXTRA_STREAM, uri);
+            send.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Android 12+ 必须显式 setClipData。
+            //
+            // 只加 FLAG_GRANT_READ_URI_PERMISSION 不够——选择器进程读不到
+            // EXTRA_STREAM 里的 URI，实测 11 条 Permission Denial。
+            // setClipData 把 URI 放进 clip，系统才会把授权一起传过去。
+            android.content.ClipData clip = android.content.ClipData.newRawUri("photo", uri);
+            send.setClipData(clip);
+            android.content.Intent chooser =
+                    android.content.Intent.createChooser(send, "分享照片");
+            chooser.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(chooser);
+            // 面板收拢：展开态 → 收起态。
+            playShareSheetCollapse();
+        } catch (Throwable failure) {
+            // 拿不到 URI 就如实报错，不假装分享成功。
+            toast("分享失败：" + (failure.getMessage() == null
+                    ? failure.getClass().getSimpleName() : failure.getMessage()));
+        }
+    }
+
+    /** 播一次分享面板收拢（LB40）。层是临时的，播完移除。 */
+    private void playShareSheetCollapse() {
+        if (isFinishing() || isDestroyed()) return;
+        if (!org.telegram.ox.ui.shell.OxEffect.shouldDraw("share_sheet", true)) return;
+        final org.telegram.ox.ui.shell.OxShareSheetView sheet =
+                new org.telegram.ox.ui.shell.OxShareSheetView(this);
+        sheet.setClickable(false);
+        sheet.setFocusable(false);
+        sheet.setImportantForAccessibility(
+                android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        // 宿主是 content（LinearLayout），不是 Activity 本身。
+        //
+        // OxCardPageActivity 没有 addView；内容区是 content。用
+        // LinearLayout.LayoutParams 加进去，播完移除。
+        if (content == null) return;
+        int h = Math.round(160 * getResources().getDisplayMetrics().density);
+        content.addView(sheet, new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, h));
+        sheet.setRunning(true);
+        sheet.setOpen(true);
+        // 展开一帧后收拢——「弹出去再收回来」。
+        sheet.postDelayed(() -> sheet.setOpen(false), 120);
+        sheet.postDelayed(() -> {
+            sheet.setRunning(false);
+            content.removeView(sheet);
+        }, 900);
     }
 
     /**

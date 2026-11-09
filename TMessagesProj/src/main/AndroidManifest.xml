@@ -449,6 +449,18 @@
         </receiver>
 
         <meta-data android:name="android.max_aspect" android:value="2.5" />
+        <!-- 分享照片要用 content:// URI。
+             Android 7+ 不允许 file:// 外发（FileUriExposedException），
+             必须走 FileProvider。authority 用包名 + .oxfiles。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.oxfiles"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/ox_file_paths" />
+        </provider>
     </application>
 
 </manifest>
