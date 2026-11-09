@@ -696,6 +696,32 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         });
     }
 
+    /**
+     * 打开无障碍设置。
+     *
+     * <p>跳过去之后不假设成功：回到本页时 {@code onResume} 会重建，
+     * 状态重新从系统设置读。跳不过去就明确告诉用户手动路径（S02）。
+     */
+    private void openAccessibilitySettings() {
+        if (org.telegram.ox.OxAccessibility.granted(this)) {
+            // 已开：给一个关闭入口，同样走系统设置。
+            org.telegram.ox.ui.component.OxDialog.confirm(this, "无障碍服务",
+                    "无障碍服务已开启。\n\n要关闭请到系统设置里操作——"
+                            + "应用内不能替用户关掉系统级授权。",
+                    "去系统设置", () -> {
+                        if (!org.telegram.ox.OxAccessibility.openSettings(this)) {
+                            toast("这台设备没有可用的无障碍设置页。\n"
+                                    + "请手动打开：系统设置 › 无障碍");
+                        }
+                    });
+            return;
+        }
+        if (!org.telegram.ox.OxAccessibility.openSettings(this)) {
+            toast("这台设备没有可用的无障碍设置页。\n"
+                    + "请手动打开：系统设置 › 无障碍");
+        }
+    }
+
     /** 排版设置摘要。 */
     @NonNull
     private String typographyName() {
@@ -811,6 +837,13 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             org.telegram.ox.OxMode.setReducedMotion(!org.telegram.ox.OxMode.isReducedMotion());
             recreate();
         }), lp());
+        accessibility.addView(divider());
+        // 无障碍服务授权（S02）。
+        // 状态每次都读系统设置的实际启用列表，不缓存——跳转不等于授权，
+        // 用户从系统设置回来必须重新查。
+        accessibility.addView(row("无障碍服务",
+                org.telegram.ox.OxAccessibility.granted(this) ? "已开启" : "未开启",
+                this::openAccessibilitySettings), lp());
         col.addView(accessibility, lp());
         col.addView(gap(GROUP_GAP));
     }
@@ -922,6 +955,12 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         accessibility.addView(divider());
         accessibility.addView(row("减少动态",org.telegram.ox.OxMode.isReducedMotion()?"开启":"关闭",()->{
             org.telegram.ox.OxMode.setReducedMotion(!org.telegram.ox.OxMode.isReducedMotion());recreate();}),lp());
+        accessibility.addView(divider());
+        // 无障碍服务授权（S02）。状态每次读系统设置的实际启用列表，
+        // 不缓存——跳转不等于授权，从系统设置回来要重新查。
+        accessibility.addView(row("无障碍服务",
+                org.telegram.ox.OxAccessibility.granted(this) ? "已开启" : "未开启",
+                this::openAccessibilitySettings), lp());
         col.addView(accessibility,lp());col.addView(gap(GROUP_GAP));
         col.addView(groupTitle("皮肤"), titleLp());
         LinearLayout c1 = card();
