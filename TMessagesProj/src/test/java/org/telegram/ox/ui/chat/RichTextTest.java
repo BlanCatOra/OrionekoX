@@ -2,6 +2,7 @@ package org.telegram.ox.ui.chat;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.*;
@@ -320,6 +321,82 @@ public class RichTextTest {
         assertEquals("https://example.org/a_(b)?q=x,y", link.target);
         RichText.Display shown = RichText.display(paragraph);
         assertEquals("参考 带[嵌套]的说明，注意！。", shown.text);
+    }
+
+    /**
+     * 逐字符流式追加，每一步都必须等于直接解析当前前缀。
+     *
+     * <p>模拟 {@code RichTextView.append()} 的真实路径：保留上一次的
+     * 前缀块，从最后一块起点重解析尾部，再平移偏移。如果这条路径和
+     * 一次性解析有任何分歧，流式过程中就会看到块跳变。
+     */
+    @Test public void incrementalAppendMatchesWholeParseOnEveryCharacter() {
+        String full = MIXED;
+        List<RichText.Block> carried = new ArrayList<>();
+        for (int cut = 1; cut <= full.length(); cut++) {
+            String prefix = full.substring(0, cut);
+            List<RichText.Block> expected = RichText.parse(prefix);
+            carried = incremental(carried, prefix);
+            assertEquals("长度 " + cut + " 块数", expected.size(), carried.size());
+            for (int i = 0; i < expected.size(); i++) {
+                assertEquals("长度 " + cut + " 第 " + i + " 块类型",
+                        expected.get(i).kind, carried.get(i).kind);
+                assertEquals("长度 " + cut + " 第 " + i + " 块起点",
+                        expected.get(i).start, carried.get(i).start);
+                assertEquals("长度 " + cut + " 第 " + i + " 块终点",
+                        expected.get(i).end, carried.get(i).end);
+                assertEquals("长度 " + cut + " 第 " + i + " 块文本",
+                        expected.get(i).text, carried.get(i).text);
+            }
+            assertEquals(prefix, rebuild(prefix, carried));
+        }
+    }
+
+    /** 复刻 RichTextView 的增量算法，供纯 JVM 测试。 */
+    private static List<RichText.Block> incremental(List<RichText.Block> carried, String text) {
+        if (carried.isEmpty()) return RichText.parse(text);
+        int from = carried.get(carried.size() - 1).start;
+        List<RichText.Block> tail = RichText.parse(text.substring(from));
+        if (tail.isEmpty()) return RichText.parse(text);
+        int keep = carried.size() - 1;
+        List<RichText.Block> merged = new ArrayList<>(carried.subList(0, keep));
+        for (RichText.Block block : tail) {
+            merged.add(new RichText.Block(block.kind, block.start + from, block.end + from,
+                    block.level, block.marker, block.closed, block.text, block.spans, block.rows));
+        }
+        return merged;
+    }
+
+    /**
+     * 尾部重解析 + 偏移平移必须等于整条解析。
+     *
+     * <p>这是 RichTextView.append() 用的算法：保留前面的块，从最后一块
+     * 起点重解析尾部，再把偏移加回去。
+     */
+    @Test public void tailReparseWithOffsetMatchesWholeParse() {
+        String full = MIXED;
+        for (int cut = 1; cut < full.length(); cut++) {
+            String prefix = full.substring(0, cut);
+            List<RichText.Block> before = RichText.parse(prefix);
+            if (before.isEmpty()) continue;
+            int from = before.get(before.size() - 1).start;
+            List<RichText.Block> tail = RichText.parse(prefix.substring(from));
+            int keep = before.size() - 1;
+            List<RichText.Block> merged = new ArrayList<>(before.subList(0, keep));
+            for (RichText.Block block : tail) {
+                merged.add(new RichText.Block(block.kind, block.start + from, block.end + from,
+                        block.level, block.marker, block.closed, block.text, block.spans, block.rows));
+            }
+            assertEquals("长度 " + cut + " 合并后块数", before.size(), merged.size());
+            for (int i = 0; i < before.size(); i++) {
+                assertEquals("长度 " + cut + " 第 " + i + " 块类型",
+                        before.get(i).kind, merged.get(i).kind);
+                assertEquals("长度 " + cut + " 第 " + i + " 块起点",
+                        before.get(i).start, merged.get(i).start);
+                assertEquals("长度 " + cut + " 第 " + i + " 块终点",
+                        before.get(i).end, merged.get(i).end);
+            }
+        }
     }
 
     @Test public void randomMarkdownishInputRoundTrips() {

@@ -64,6 +64,8 @@ final class RichTextView extends LinearLayout {
     @Nullable private OnLink onLink;
     @Nullable private RichText.Display[] displays;
     @Nullable private RichText.Block[] blocks;
+    /** 上一次绑定的原文，用来判断是不是流式追加。 */
+    @Nullable private String bound;
 
     private int textColor = 0xFF1D1D1F;
     private int secondaryColor = 0xFF51545B;
@@ -93,6 +95,15 @@ final class RichTextView extends LinearLayout {
      */
     boolean bind(@Nullable String source) {
         String text = source == null ? "" : source;
+        // 流式追加：新正文以旧正文为前缀时，前面的块不可能变，
+        // 只重建最后一块。否则每来一个 chunk 都要重排整条消息。
+        if (bound != null && text.length() >= bound.length() && text.startsWith(bound)) {
+            return append(text);
+        }
+        return full(text);
+    }
+
+    private boolean full(@NonNull String text) {
         List<RichText.Block> parsed = RichText.parse(text);
         if (!RichText.structured(parsed) || parsed.size() > MAX_BLOCKS) {
             clear();
@@ -101,8 +112,124 @@ final class RichTextView extends LinearLayout {
         blocks = parsed.toArray(new RichText.Block[0]);
         displays = new RichText.Display[blocks.length];
         for (int i = 0; i < blocks.length; i++) displays[i] = RichText.display(blocks[i]);
+        bound = text;
         rebuild();
         return true;
+    }
+
+    /**
+     * 流式增量：复用旧块，只重算尾部。
+     *
+     * <p>旧正文是新正文的前缀，所以除了最后一块（可能还在长）之外，
+     * 前面所有块的源码区间和内容都不变。这里保留它们，只重新解析
+     * 从最后一个块起点开始的尾部。
+     *
+     * <p>如果尾部解析结果跟旧块数一样且最后一块内容没变，就什么都不做，
+     * 避免无意义的 requestLayout。
+     */
+    private boolean append(@NonNull String text) {
+        if (blocks == null || displays == null || blocks.length == 0) return full(text);
+        RichText.Block last = blocks[blocks.length - 1];
+        // 从最后一块的起点重解析；它之前的块一定没变。
+        int from = last.start;
+        List<RichText.Block> tail = RichText.parse(text.substring(from));
+        if (tail.isEmpty()) return full(text);
+
+        int keep = blocks.length - 1;
+        RichText.Block[] nextBlocks = new RichText.Block[keep + tail.size()];
+        RichText.Display[] nextDisplays = new RichText.Display[nextBlocks.length];
+        for (int i = 0; i < keep; i++) {
+            nextBlocks[i] = blocks[i];
+            nextDisplays[i] = displays[i];
+        }
+        for (int i = 0; i < tail.size(); i++) {
+            RichText.Block block = tail.get(i);
+            // 尾部解析出来的偏移是相对 from 的，换回整条正文的坐标。
+            nextBlocks[keep + i] = offset(block, from);
+            nextDisplays[keep + i] = RichText.display(nextBlocks[keep + i]);
+        }
+
+        // 结构没变就只换文字，不重建视图。
+        if (nextBlocks.length == blocks.length && sameShape(blocks, nextBlocks)) {
+            blocks = nextBlocks;
+            displays = nextDisplays;
+            bound = text;
+            updateTail();
+            return true;
+        }
+
+        blocks = nextBlocks;
+        displays = nextDisplays;
+        bound = text;
+        rebuild();
+        return true;
+    }
+
+    /** 两个块的类型、级别、标记一致，说明只是内容变长。 */
+    private static boolean sameShape(@NonNull RichText.Block[] a, @NonNull RichText.Block[] b) {
+        if (a.length != b.length) return false;
+        for (int i = 0; i < a.length - 1; i++) {
+            if (a[i].kind != b[i].kind || a[i].level != b[i].level) return false;
+            if (!a[i].marker.equals(b[i].marker)) return false;
+        }
+        RichText.Block x = a[a.length - 1];
+        RichText.Block y = b[b.length - 1];
+        return x.kind == y.kind && x.level == y.level && x.marker.equals(y.marker)
+                && x.closed == y.closed;
+    }
+
+    /** 只把最后一块的文字换掉，不动前面的视图。 */
+    private void updateTail() {
+        if (blocks == null || displays == null || blocks.length == 0) return;
+        int index = blocks.length - 1;
+        RichText.Block block = blocks[index];
+        RichText.Display shown = displays[index];
+        // 找到最后一块对应的那个子 View。
+        View tail = getChildAt(getChildCount() - 1);
+        if (tail == null) {
+            rebuild();
+            return;
+        }
+        if (block.kind == RichText.Kind.PARAGRAPH && tail instanceof TextView) {
+            ((TextView) tail).setText(styled(shown, RichTextStyle.BODY_SP));
+            return;
+        }
+        if (block.kind == RichText.Kind.CODE) {
+            updateCodeTail(tail, block);
+            return;
+        }
+        // 其他类型（表格、公式、标题）在流式里变化不频繁，重建即可。
+        rebuild();
+    }
+
+    /** 代码块流式：只换代码文字，不重建外壳。 */
+    private void updateCodeTail(@NonNull View wrap, @NonNull RichText.Block block) {
+        if (!(wrap instanceof LinearLayout)) {
+            rebuild();
+            return;
+        }
+        LinearLayout box = (LinearLayout) wrap;
+        TextView code = null;
+        for (int i = 0; i < box.getChildCount(); i++) {
+            View child = box.getChildAt(i);
+            if (child instanceof HorizontalScrollView) {
+                View inner = ((HorizontalScrollView) child).getChildAt(0);
+                if (inner instanceof TextView) code = (TextView) inner;
+            }
+        }
+        if (code == null) {
+            rebuild();
+            return;
+        }
+        code.setText(block.text == null ? "" : block.text);
+    }
+
+    /** 把块及其行内片段整体平移 {@code delta}。 */
+    @NonNull
+    private static RichText.Block offset(@NonNull RichText.Block block, int delta) {
+        if (delta == 0) return block;
+        return new RichText.Block(block.kind, block.start + delta, block.end + delta,
+                block.level, block.marker, block.closed, block.text, block.spans, block.rows);
     }
 
     /** 皮肤或字号变了，重取颜色，不重建结构。 */
@@ -137,6 +264,7 @@ final class RichTextView extends LinearLayout {
         decorations.clear();
         displays = null;
         blocks = null;
+        bound = null;
     }
 
     // ---------- 构建 ----------
