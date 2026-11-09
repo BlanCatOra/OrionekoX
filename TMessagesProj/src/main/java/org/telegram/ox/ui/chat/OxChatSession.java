@@ -163,6 +163,17 @@ public final class OxChatSession {
     private void cancelRunning(){
         OxAgentRuntime running=runtime;activeToken=null;activeId=null;activeRequest=null;runtime=null;
         if(running!=null)running.cancel();
+        // LB34：取消是真实事件，粒子要切到 CANCELLED。
+        //
+        // 原来 CANCELLED 只在枚举里定义，没有任何地方设置——用户点停止
+        // 后粒子还停在 CALLING，看起来像「还在跑」。取消是用户主动做的
+        // 事，界面必须承认它发生了。
+        //
+        // 只在确实有工具在跑时切：没有工具调用就取消，切到 CANCELLED 是
+        // 无中生有（用户只是停了一条普通回复）。
+        if (toolStage == org.telegram.ox.ui.shell.OxToolStageView.Stage.CALLING) {
+            toolStage = org.telegram.ox.ui.shell.OxToolStageView.Stage.CANCELLED;
+        }
         OxRuntime.runOnUi(()->{question=null;clearStream();publish();});
     }
     public void delete(OxChatEntry target){
