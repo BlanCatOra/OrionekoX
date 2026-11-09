@@ -197,6 +197,15 @@ public class OxAgentProfileView extends FrameLayout {
         avatarView.setTypeface(OxFonts.serif(context));
         avatarView.setIncludeFontPadding(false);
         avatarView.setTag(org.telegram.ox.R.id.ox_component, "avatar");
+        // E01：头像本身要可点——用户第一反应是点头像换头像，不是先找
+        // 编辑按钮。点击走同一个编辑入口，不另开一套流程。
+        avatarView.setClickable(true);
+        avatarView.setFocusable(true);
+        avatarView.setContentDescription("更换头像");
+        avatarView.setOnClickListener(v -> {
+            if (onEdit != null) onEdit.onEdit();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(avatarView);
         profile.addView(avatarView, new LinearLayout.LayoutParams(dp(AVATAR), dp(AVATAR)));
 
         // 名字，衬线

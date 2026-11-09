@@ -49,6 +49,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     public static final String PAGE_MEMORY = "memory";
     public static final String PAGE_CHAT = "chat";
     public static final String PAGE_LOOK = "look";
+    /** 现代材质子页：材质、可读性、光学。 */
+    public static final String PAGE_MATERIAL = "material";
     public static final String PAGE_BACKGROUND = "background";
 
     private static final float HEADER_H = 52f;
@@ -170,6 +172,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case PAGE_MEMORY: return "记忆";
             case PAGE_CHAT: return "对话";
             case PAGE_LOOK: return "外观";
+            case PAGE_MATERIAL: return "现代材质";
             case PAGE_BACKGROUND: return "页面背景";
             default: return "终端";
         }
@@ -182,6 +185,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case PAGE_MEMORY: buildMemory(col); break;
             case PAGE_CHAT: buildChat(col); break;
             case PAGE_LOOK: buildLook(col); break;
+            case PAGE_MATERIAL: buildMaterial(col); break;
             case PAGE_BACKGROUND: buildBackground(col); break;
             default: buildTerminal(col); break;
         }
@@ -513,6 +517,63 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         c2.addView(divider());
         c2.addView(row("切句模式", splitModeName(), () -> pickSplitMode(c2)), lp());
         col.addView(c2, lp());
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 现代材质子页（O03）
+    // ══════════════════════════════════════════════════════
+    /**
+     * 材质、可读性、光学三组集中在这里。
+     *
+     * <p>主外观页只留一行入口，避免 11 行材质设置把页面撑满；具体开关
+     * 一个不少地搬到这里，功能不缩水。
+     */
+    private void buildMaterial(@NonNull LinearLayout col) {
+        col.addView(groupTitle("材质"), titleLp());
+        LinearLayout material = card();
+        material.addView(row("现代材质", org.telegram.ox.OxMode.isModernMaterialEnabled() ? "开启" : "关闭", () -> {
+            org.telegram.ox.OxMode.setModernMaterialEnabled(!org.telegram.ox.OxMode.isModernMaterialEnabled());
+            recreate();
+        }), lp());
+        material.addView(divider());
+        material.addView(row("玻璃调校", materialName(), () -> pickMaterialStudy()), lp());
+        material.addView(divider());
+        material.addView(row("背景折射", org.telegram.ox.OxMode.isMaterialRefractionEnabled() ? "开启" : "关闭", () -> {
+            org.telegram.ox.OxMode.setMaterialRefractionEnabled(!org.telegram.ox.OxMode.isMaterialRefractionEnabled());
+            recreate();
+        }), lp());
+        material.addView(divider());
+        material.addView(row("背景图片", org.telegram.ox.ui.shell.OxWallpaper.selectedName(),
+                () -> startActivity(new Intent(this, OxWallpaperActivity.class))), lp());
+        material.addView(divider());
+        material.addView(row("页面背景", "分别调节", () -> startActivity(
+                new Intent(this, OxSettingsSubActivity.class).putExtra(EXTRA_PAGE, PAGE_BACKGROUND))), lp());
+        col.addView(material, lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("可读性与光学"), titleLp());
+        LinearLayout accessibility = card();
+        accessibility.addView(row("高精度折射", org.telegram.ox.OxMode.isHighQualityOptics() ? "开启" : "关闭", () -> {
+            org.telegram.ox.OxMode.setHighQualityOptics(!org.telegram.ox.OxMode.isHighQualityOptics());
+            recreate();
+        }), lp());
+        accessibility.addView(divider());
+        accessibility.addView(row("减少透明", org.telegram.ox.OxMode.isReducedTransparency() ? "开启" : "关闭", () -> {
+            org.telegram.ox.OxMode.setReducedTransparency(!org.telegram.ox.OxMode.isReducedTransparency());
+            recreate();
+        }), lp());
+        accessibility.addView(divider());
+        accessibility.addView(row("增强对比", org.telegram.ox.OxMode.isIncreasedContrast() ? "开启" : "关闭", () -> {
+            org.telegram.ox.OxMode.setIncreasedContrast(!org.telegram.ox.OxMode.isIncreasedContrast());
+            recreate();
+        }), lp());
+        accessibility.addView(divider());
+        accessibility.addView(row("减少动态", org.telegram.ox.OxMode.isReducedMotion() ? "开启" : "关闭", () -> {
+            org.telegram.ox.OxMode.setReducedMotion(!org.telegram.ox.OxMode.isReducedMotion());
+            recreate();
+        }), lp());
+        col.addView(accessibility, lp());
+        col.addView(gap(GROUP_GAP));
     }
 
     // ══════════════════════════════════════════════════════
