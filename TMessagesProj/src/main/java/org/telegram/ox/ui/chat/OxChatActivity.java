@@ -572,6 +572,8 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
     }
     private void renderSession(OxChatSession.State state){
         if(!observing||isFinishing()||isDestroyed())return;
+        // 真实工具阶段（LB34）：只按 session 报的实际事件切形态。
+        chat.setToolStage(state.toolStage);
         boolean replaced=false;chat.setStreamingSender(state.speaker);
         if(state.version!=sessionVersion||!java.util.Objects.equals(lastSessionError,state.error)){
             List<ChatMessage> rows=new ArrayList<>();

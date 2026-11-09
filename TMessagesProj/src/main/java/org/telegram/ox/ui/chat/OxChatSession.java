@@ -35,8 +35,15 @@ public final class OxChatSession {
         public final Question question;
         public final boolean ready,busy;
         public final long version;
-        State(List<OxChatEntry> entries,Map<String,Receipt> receipts,String streaming,String error,Question question,boolean ready,boolean busy,long version,String speaker){
-            this.entries=Collections.unmodifiableList(entries);this.receipts=Collections.unmodifiableMap(receipts);this.streaming=streaming;this.error=error;this.question=question;this.ready=ready;this.busy=busy;this.version=version;this.speaker=speaker;
+        /**
+         * 真实工具阶段（LeiBox LB34）。
+         *
+         * <p>只由真实工具事件推进：调用中 / 成功 / 失败 / 取消。
+         * 没有工具事件时是 IDLE——界面不该在没事件时假装「思考中」。
+         */
+        public final org.telegram.ox.ui.shell.OxToolStageView.Stage toolStage;
+        State(List<OxChatEntry> entries,Map<String,Receipt> receipts,String streaming,String error,Question question,boolean ready,boolean busy,long version,String speaker,org.telegram.ox.ui.shell.OxToolStageView.Stage toolStage){
+            this.entries=Collections.unmodifiableList(entries);this.receipts=Collections.unmodifiableMap(receipts);this.streaming=streaming;this.error=error;this.question=question;this.ready=ready;this.busy=busy;this.version=version;this.speaker=speaker;this.toolStage=toolStage;
         }
     }
     private static final class Request {
@@ -54,7 +61,11 @@ public final class OxChatSession {
     private volatile OxAgentRuntime runtime;
     private List<OxChatEntry> source=new ArrayList<>(); // IO executor only
     private final List<WeakReference<Observer>> observers=new ArrayList<>(); // main thread only
-    private State state=new State(new ArrayList<>(),new LinkedHashMap<>(),"","",null,false,false,0,"Agent");
+    /** 真实工具阶段（LB34）。只由 saveWire 里的工具事件推进。 */
+    private volatile org.telegram.ox.ui.shell.OxToolStageView.Stage toolStage =
+            org.telegram.ox.ui.shell.OxToolStageView.Stage.IDLE;
+    private State state=new State(new ArrayList<>(),new LinkedHashMap<>(),"","",null,false,false,0,"Agent",
+            org.telegram.ox.ui.shell.OxToolStageView.Stage.IDLE);
     private long version;
     private boolean outputPending;
     private String stream="",error="",speaker="Agent";
@@ -263,7 +274,28 @@ public final class OxChatSession {
         OxRuntime.runOnUi(()->{question=null;clearStream();if(failure!=null)error=failure;publish();});refreshAndStart();
     }
     private boolean saveWire(Request job,OxAgent config,JSONObject wire,org.telegram.ox.OxToolResult outcome,String toolName,String splitMode,org.telegram.ox.OxWaifuConfig splitRules){
+        // 真实工具阶段（LB34）。
+        //
+        // 只按实际发生的事件推进，不自己编阶段：
+        // - 有 tool_calls → CALLING
+        // - 有 outcome 且失败 → FAILED
+        // - 有 outcome 且成功 → SUCCEEDED
+        // - 普通回复（没有工具）→ IDLE
+        //
+        // 原来 setStage 零调用方，粒子永远停在 IDLE——用户开了效果看不到
+        // 形态切换。这里接上真实事件。
         try{
+            boolean hasCalls = wire.has("tool_calls");
+            boolean isHarness = "harness_event".equals(wire.optString("role"));
+            if (hasCalls || isHarness) {
+                toolStage = org.telegram.ox.ui.shell.OxToolStageView.Stage.CALLING;
+            } else if (outcome != null) {
+                toolStage = outcome.failed()
+                        ? org.telegram.ox.ui.shell.OxToolStageView.Stage.FAILED
+                        : org.telegram.ox.ui.shell.OxToolStageView.Stage.SUCCEEDED;
+            } else if ("assistant".equals(wire.optString("role"))) {
+                toolStage = org.telegram.ox.ui.shell.OxToolStageView.Stage.IDLE;
+            }
             List<OxChatEntry> rows=new ArrayList<>();long now=System.currentTimeMillis();
             boolean reply="assistant".equals(wire.getString("role"))&&!wire.has("tool_calls");
             if(reply){
@@ -318,14 +350,14 @@ public final class OxChatSession {
         for(OxChatEntry entry:copy)if(entry.availableAt>now)next=Math.min(next,entry.availableAt);final long due=next;
         OxRuntime.runOnUi(()->{
             outputPending=due!=Long.MAX_VALUE;
-            state=new State(OxConversation.visible(copy,System.currentTimeMillis()),receipts,stream,error,question,ready,activeToken!=null||outputPending,++version,speaker);publish();
+            state=new State(OxConversation.visible(copy,System.currentTimeMillis()),receipts,stream,error,question,ready,activeToken!=null||outputPending,++version,speaker,toolStage);publish();
             TIMER.removeCallbacks(wake);if(due!=Long.MAX_VALUE)TIMER.postDelayed(wake,Math.max(1,due-System.currentTimeMillis()));
         });
     }
     private void report(String message){OxRuntime.runOnUi(()->{error=message;publish();});}
     private void clearStream(){stream="";streamPosted=false;TIMER.removeCallbacks(emitStream);if(streamBuffer.capacity()>65536)streamBuffer=new StringBuilder();else streamBuffer.setLength(0);}
     private void publish(){
-        state=new State(new ArrayList<>(state.entries),new LinkedHashMap<>(state.receipts),stream,error,question,ready,activeToken!=null||outputPending,version,speaker);
+        state=new State(new ArrayList<>(state.entries),new LinkedHashMap<>(state.receipts),stream,error,question,ready,activeToken!=null||outputPending,version,speaker,toolStage);
         for(WeakReference<Observer> ref:new ArrayList<>(observers)){Observer observer=ref.get();if(observer!=null)observer.changed(state);}observers.removeIf(ref->ref.get()==null);
     }
 }

@@ -76,6 +76,8 @@ public class OxChatView extends FrameLayout {
     private String streamingSender="Agent";
     /** 加载点阵层（LeiBox dot_loading）。由真实流式状态驱动，不无条件转。 */
     @Nullable private org.telegram.ox.ui.shell.OxDotLoadingView loadingDots;
+    /** 工具阶段粒子层（LeiBox LB34）。只由真实工具事件驱动，不伪造。 */
+    @Nullable private org.telegram.ox.ui.shell.OxToolStageView toolStage;
     public void setStreamingSender(String name){streamingSender=name==null||name.isEmpty()?"Agent":name;}
     @NonNull private final LinearLayout jumpWrap;
     @NonNull private final LinearLayout jumpPill;
@@ -547,6 +549,9 @@ public class OxChatView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxThinkingShapeView(getContext()));
         attachChatEffect(root, "tool_particles", "ox.effect.tool_particles",
                 () -> new org.telegram.ox.ui.shell.OxToolStageView(getContext()));
+        android.view.View stage = root.findViewWithTag("ox.effect.tool_particles");
+        toolStage = stage instanceof org.telegram.ox.ui.shell.OxToolStageView
+                ? (org.telegram.ox.ui.shell.OxToolStageView) stage : null;
         // OxParticleFieldView 是 LB50/LB34/LB21 共用的通用粒子场。
         // 工具阶段（LB34）除了 OxToolStageView 的形态切换，还可以叠一层
         // 粒子场做氛围——两者都开才画，各自独立。
@@ -725,6 +730,16 @@ public class OxChatView extends FrameLayout {
      * <p>ChatMessage 是不可变的，所以每次重建整条列表再 submit。
      * 消息量不大（一屏几十条），重建比增量刷新简单可靠。
      */
+    /**
+     * 工具阶段（LeiBox LB34）。
+     *
+     * <p>只接受真实工具事件：调用方在工具开始/成功/失败/取消时调，
+     * 本类不自己推进阶段，也不在没事件时假装「思考中」。
+     */
+    public void setToolStage(@NonNull org.telegram.ox.ui.shell.OxToolStageView.Stage stage) {
+        if (toolStage != null) toolStage.setStage(stage);
+    }
+
     public void setStreamingText(@NonNull String text) {
         // 真的在等回复时才转（LeiBox dot_loading）。
         if (loadingDots != null) loadingDots.setLoading(true);
