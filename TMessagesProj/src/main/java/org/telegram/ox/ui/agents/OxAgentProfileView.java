@@ -37,7 +37,13 @@ public class OxAgentProfileView extends FrameLayout {
     private static final float GESTURE_BAR_H = 24f;
 
     /** 顶栏高度。 */
-    private static final float HEADER_H = 48f;
+    /**
+     * 顶栏高度。
+     *
+     * <p>M04 的全局规则是 52dp（首页/记忆/文件/卡片/列表五处一致）。
+     * 这里原来是 48dp，比别的页矮 4dp。
+     */
+    private static final float HEADER_H = 52f;
     /** 顶栏图标按钮尺寸。 */
     private static final float HEADER_BTN = 40f;
     /** 顶栏左右内边距。 */

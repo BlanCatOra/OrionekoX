@@ -37,8 +37,14 @@ public class OxSettingsView extends FrameLayout {
     /** 手势条高度。 */
     private static final float GESTURE_BAR_H = 24f;
 
-    /** 顶栏高度。 */
-    private static final float HEADER_H = 56f;
+    /**
+     * 顶栏高度。
+     *
+     * <p>M04 要求「设置页顶栏服从全局规则」。全局规则是 52dp——首页、
+     * 记忆页、文件页、卡片页、列表页五处都是 52dp。这里原来是 56dp，
+     * 比别的页高 4dp，切页时顶栏会跳一下。
+     */
+    private static final float HEADER_H = 52f;
     /** 顶栏图标按钮尺寸。 */
     private static final float HEADER_BTN = 44f;
     /** 顶栏左右内边距。 */
