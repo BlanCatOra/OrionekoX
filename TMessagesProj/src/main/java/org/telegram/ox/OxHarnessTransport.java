@@ -1,6 +1,8 @@
 package org.telegram.ox;
 
 
+import androidx.annotation.NonNull;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -46,7 +48,11 @@ public class OxHarnessTransport {
     }
 
     public interface HealthCallback {
-        void onResult(boolean ok, String message);
+        /**
+         * @param capability 本次握手的**实际**能力；没配置/没探测到就是
+         *                   UNCONFIGURED / FAILED，不拿静态枚举冒充
+         */
+        void onResult(boolean ok, String message, @NonNull OxHarnessCapability capability);
     }
 
     public interface ContextCallback {
@@ -435,9 +441,18 @@ public class OxHarnessTransport {
         }
     }
 
+    /**
+     * 探测桥接，并把**这次握手实际谈成的能力**一起交回。
+     *
+     * <p>NX07 要求「连接/鉴权/恢复/能力协商逐项有真实状态；不以枚举值冒充
+     * 适配完成」。所以这里不返回 {@link OxHarnessAdapter.Capabilities}（那是
+     * 静态声明），而是 {@link OxHarnessCapability}——只认桥接真实说了什么，
+     * 没说的按不支持。
+     */
     public static void health(OxAgent agent, HealthCallback callback) {
         if (!isConfigured(agent)) {
-            callback.onResult(false, "未填写桥接地址");
+            callback.onResult(false, "未填写桥接地址",
+                    OxHarnessCapability.unconfigured(agent.harness));
             return;
         }
         new Thread(() -> {
@@ -447,11 +462,13 @@ public class OxHarnessTransport {
                 int code = conn.getResponseCode();
                 String raw = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
                 if (code == 401) {
-                    callback.onResult(false, "桥接拒绝访问（401，检查令牌）");
+                    callback.onResult(false, "桥接拒绝访问（401，检查令牌）",
+                            OxHarnessCapability.failed(agent.harness, "401 令牌被拒"));
                     return;
                 }
                 if (code != 200) {
-                    callback.onResult(false, "HTTP " + code + " · " + clip(raw, 200));
+                    callback.onResult(false, "HTTP " + code + " · " + clip(raw, 200),
+                            OxHarnessCapability.failed(agent.harness, "HTTP " + code));
                     return;
                 }
                 JSONObject obj = new JSONObject(raw);
@@ -460,20 +477,31 @@ public class OxHarnessTransport {
                 String version = obj.optString("version", "?");
                 if (harness == null) {
                     callback.onResult(false, "桥接 " + version + " 不认识 "
-                            + OxHarnessAdapter.label(agent.harness));
+                                    + OxHarnessAdapter.label(agent.harness),
+                            OxHarnessCapability.failed(agent.harness,
+                                    "桥接不认识 " + OxHarnessAdapter.label(agent.harness)));
                     return;
                 }
                 boolean found = harness.optBoolean("found", false);
                 String bin = harness.optString("version", "");
                 String transport = harness.optString("transport", "");
-                callback.onResult(found, "桥接 " + version + " · "
-                        + OxHarnessAdapter.label(agent.harness) + " "
-                        + (found ? (bin.isEmpty() ? "已安装" : bin) : "未安装")
-                        + (transport.isEmpty() ? "" : " · " + transport));
+                if (!found) {
+                    callback.onResult(false, "桥接 " + version + " · "
+                                    + OxHarnessAdapter.label(agent.harness) + " 未安装",
+                            OxHarnessCapability.failed(agent.harness, "后端未安装"));
+                    return;
+                }
+                // 能力从桥接自己报的字段取。桥接没报 compact/resume 就不算支持。
+                callback.onResult(true, "桥接 " + version + " · "
+                                + OxHarnessAdapter.label(agent.harness) + " "
+                                + (bin.isEmpty() ? "已安装" : bin)
+                                + (transport.isEmpty() ? "" : " · " + transport),
+                        OxHarnessCapability.ready(agent.harness, harness));
             } catch (Throwable t) {
                 OxRuntime.e("OxHarnessTransport", t);
-                callback.onResult(false, t.getMessage() == null
-                        ? t.getClass().getSimpleName() : t.getMessage());
+                String message = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                callback.onResult(false, message,
+                        OxHarnessCapability.failed(agent.harness, message));
             } finally {
                 if (conn != null) conn.disconnect();
             }

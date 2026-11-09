@@ -66,6 +66,18 @@ public final class OxStdioSession implements AutoCloseable {
     }
 
     /**
+     * 用一个已经起来的进程建会话。
+     *
+     * <p>给测试用：{@link #start} 必须先有 proot 和 rootfs，容器没装就跑不了，
+     * 但协议层（按行 JSON-RPC、超时、退出、清理）跟 proot 无关。这个入口让
+     * 那部分能用真实子进程验证，而不是只测配置。
+     */
+    @NonNull
+    static OxStdioSession attach(@NonNull Process process) {
+        return new OxStdioSession(process);
+    }
+
+    /**
      * 启动一个 stdio MCP 服务进程。
      *
      * @param command 容器内要执行的命令，例如 {@code npx -y some-mcp-server}

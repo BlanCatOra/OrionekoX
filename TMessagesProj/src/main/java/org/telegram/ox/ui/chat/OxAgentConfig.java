@@ -207,6 +207,7 @@ public final class OxAgentConfig {
             });
         });
         lanBox.addView(lanTest, fieldLp(activity));
+
         // lanBox 是容器，用 WRAP_CONTENT——fieldLp 是给单个输入框的固定高度，
         // 套在容器上会把里面的字段压扁（实测「内网地址」输入框被截断）。
         col.addView(lanBox, new LinearLayout.LayoutParams(
@@ -343,6 +344,38 @@ public final class OxAgentConfig {
         token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         col.addView(token, fieldLp(activity));
 
+        // 探测桥接能力：NX07 要求「连接/鉴权/恢复/能力协商逐项有真实状态」。
+        // 显示的是这次握手**实际谈成**的能力，不是静态枚举里的声明。
+        //
+        // 放在 Harness 区块而不是局域网区块：能力协商是桥接（形态二）的事，
+        // 局域网（形态三）走的是 OpenAI 兼容端点，没有 MCP 握手。
+        TextView probeButton = button(activity, "探测桥接能力", surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(probeButton,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        probeButton.setOnClickListener(v -> {
+            String url = endpoint.getText().toString().trim();
+            if (url.isEmpty()) {
+                OxDialog.toast(activity, "先填 Harness 桥接地址");
+                return;
+            }
+            probeButton.setEnabled(false);
+            probeButton.setText("探测中…");
+            org.telegram.ox.OxAgent probeAgent = new org.telegram.ox.OxAgent();
+            probeAgent.id = agent.id;
+            probeAgent.harness = harness[0];
+            probeAgent.harnessEndpoint = url;
+            probeAgent.harnessToken = token.getText().toString().trim();
+            org.telegram.ox.OxHarnessTransport.health(probeAgent, (ok, message, capability) -> {
+                activity.runOnUiThread(() -> {
+                    probeButton.setEnabled(true);
+                    probeButton.setText(ok ? "探测成功" : "探测失败");
+                    OxDialog.alert(activity, "桥接能力",
+                            message + "\n\n" + describeCapability(capability));
+                });
+            });
+        });
+        col.addView(probeButton, fieldLp(activity));
+
         // ── 保存 ──
         TextView save = button(activity, "保存", accent, onAccent);
         org.telegram.ox.ui.shell.OxAction.apply(save,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
@@ -443,6 +476,39 @@ public final class OxAgentConfig {
         d.setCornerRadius(dp(c, 12));
         e.setBackground(d);
         return e;
+    }
+
+    /**
+     * 把能力状态写成给人看的几行。
+     *
+     * <p>四态分开写：没配置、没探测、失败、就绪。失败带原因，就绪只写
+     * 握手真的说了的项——没说的写「不支持」，不猜。
+     */
+    @NonNull
+    private static String describeCapability(@NonNull org.telegram.ox.OxHarnessCapability capability) {
+        StringBuilder sb = new StringBuilder();
+        switch (capability.state) {
+            case UNCONFIGURED:
+                sb.append("状态：未配置（没有桥接地址）");
+                return sb.toString();
+            case UNPROBED:
+                sb.append("状态：未探测");
+                return sb.toString();
+            case FAILED:
+                sb.append("状态：失败");
+                if (!capability.error.isEmpty()) sb.append(" · ").append(capability.error);
+                return sb.toString();
+            case READY:
+                break;
+        }
+        sb.append("状态：就绪\n");
+        sb.append("协议版本：").append(capability.protocolVersion.isEmpty()
+                ? "桥接未报告" : capability.protocolVersion).append('\n');
+        sb.append("compact：").append("none".equals(capability.compact)
+                ? "不支持" : capability.compact).append('\n');
+        sb.append("续轮：").append(capability.resume ? "支持" : "不支持").append('\n');
+        sb.append("非文本事件：").append(capability.nonTextEvents ? "支持" : "不支持");
+        return sb.toString();
     }
 
     private static TextView button(Context c, String text, int bg, int fg) {
