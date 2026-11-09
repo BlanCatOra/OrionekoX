@@ -110,21 +110,14 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     /**
      * 许可页正文。
      *
-     * <p>0.97.0 起项目改用 GPL-3.0-or-later：Telegram 上游是
-     * GPL-2.0-or-later（"or later" 允许升版），而剩下的第三方组件
-     * （PRoot GPL-2.0+ / talloc LGPL-3.0+ / libandroid-shmem BSD-3 /
-     * libvterm MIT / AndroidX Apache-2.0）全部与 v3 兼容。
-     *
-     * <p>正文按「本项目许可 → 各组件」排列，每段前有一行人话说明，
-     * 后面接完整原文。不写"见仓库"这种让用户读不到的说法 ——
-     * 商店审核和用户都要求离线可读。
+     * <p>按「本项目许可 → 各组件」排列，每段前一行说明，后面接完整原文。
+     * 许可全文内置在 assets 里，离线可读。
      */
     private String licenseText() {
         StringBuilder sb = new StringBuilder();
         sb.append("OrionekoX 采用 GNU GPL 第 3 版（或任何更新版本）授权。\n");
         sb.append("你可以自由使用、修改、再分发，但再分发时必须同样开源，");
         sb.append("并保留版权与许可声明。\n");
-        sb.append("本项目为独立作品，与 Telegram Messenger LLP 无隶属关系。\n");
         sb.append("完整源码：github.com/BlanCatOra/OrionekoX\n");
 
         appendLicense(sb, "GNU GPL 第 3 版全文", "GPL-3.0.txt");

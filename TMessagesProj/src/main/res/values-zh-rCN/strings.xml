@@ -62,7 +62,7 @@
     <string name="OxObOpenBody">OrionekoX 是独立开源作品，采用 GPL-3.0-or-later 授权；完整源码公开，再分发需同样开源。</string>
     <string name="OxObRepoHint">仓库地址：github.com/BlanCatOra/OrionekoX</string>
     <string name="OxObAiNote">本项目含大量 AI Coding 代码，开发者不对 AI 代码负责。</string>
-    <string name="OxObLegalTitle">法律声明与免责声明</string>
+    <string name="OxObLegalTitle">开源与许可</string>
     <string name="OxObLegalBody">本应用仅面向非中国大陆地区用户提供第三方 Telegram 客户端相关服务。你需要自行遵守所在地区的法律法规以及 Telegram 的服务条款。\n\n开发者不对 Agent、工具、容器、VPN 或任何第三方服务可能造成的资料丢失、数据损坏、隐私信息泄露及其他损害承担责任，请自行评估风险后使用。</string>
     <string name="OxObLoginTitle">选择使用方式</string>
     <string name="OxObLoginHint">可随时在 Ox 设置中更改；切换模式需要重新登录。</string>

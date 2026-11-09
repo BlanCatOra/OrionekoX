@@ -44,9 +44,9 @@ import java.util.List;
  *
  * <pre>
  * 0  开源与 AI 编码
- * 1  法律声明与免责声明
- * 2  选择使用方式（登录 Telegram / Ox 模式）
- * 3  选择界面（OxUI / Telegram UI）
+ * 1  开源与许可
+ * 2  选择使用方式
+ * 3  选择界面
  * 4  配置 Agent（API / OxLinux / 局域网）
  * 5  权限配置
  * 6  OxLinux 容器环境
@@ -674,32 +674,28 @@ public class OxOnboardingOxView extends FrameLayout {
     }
 
     // ==================================================================
-    // 第 1 页：法律声明与免责声明
+    // 第 1 页：开源与许可
     // ==================================================================
 
     private void buildLegalPage(@NonNull LinearLayout col) {
-        col.addView(title("\u6cd5\u5f8b\u58f0\u660e\u4e0e\u514d\u8d23\u58f0\u660e"),
+        col.addView(title("\u5f00\u6e90\u4e0e\u8bb8\u53ef"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(16));
 
         LinearLayout legalCard = card();
         TextView legalBody = body(
-                "OrionekoX \u4ec5\u9762\u5411\u6cd5\u5f8b\u6cd5\u89c4\u5141\u8bb8"
-                        + "\u63d0\u4f9b\u670d\u52a1\u4e0e\u652f\u6301\u7684\u56fd\u5bb6"
-                        + "\u548c\u5730\u533a\u7684\u7528\u6237\u63d0\u4f9b\u7b2c\u4e09\u65b9"
-                        + " Telegram \u5ba2\u6237\u7aef\u76f8\u5173\u670d\u52a1\uff0c"
-                        + "\u4e0d\u5305\u542b\u4e2d\u56fd\u5927\u9646\u5730\u533a\u3002"
+                "OrionekoX \u91c7\u7528 GNU GPL \u7b2c 3 \u7248"
+                        + "\uff08\u6216\u4efb\u4f55\u66f4\u65b0\u7248\u672c\uff09"
+                        + "\u6388\u6743\u3002\u4f60\u53ef\u4ee5\u81ea\u7531"
+                        + "\u4f7f\u7528\u3001\u4fee\u6539\u3001\u518d\u5206\u53d1\uff0c"
+                        + "\u518d\u5206\u53d1\u65f6\u9700\u540c\u6837\u5f00\u6e90"
+                        + "\u5e76\u4fdd\u7559\u7248\u6743\u4e0e\u8bb8\u53ef\u58f0\u660e\u3002"
                         + "\n\n"
-                        + "OrionekoX \u4e5f\u5e76\u4e0d\u662f Telegram \u5ba2\u6237\u7aef"
-                        + "\u76f8\u5173\u670d\u52a1\u7684\u63d0\u4f9b\u5546\u3002"
-                        + "\u4f60\u9700\u8981\u81ea\u884c\u9075\u5b88 Telegram \u7684"
-                        + "\u670d\u52a1\u6761\u6b3e\u3002"
-                        + "\n\n"
-                        + "\u5f00\u53d1\u8005\u4e0d\u5bf9 Agent \u751f\u6210\u7684"
-                        + "\u5185\u5bb9\u3001\u5de5\u5177\u8c03\u7528\u7684\u7ed3\u679c"
-                        + "\u8d1f\u8d23\uff0c\u8bf7\u81ea\u884c\u8bc4\u4f30\u98ce\u9669"
-                        + "\u540e\u4f7f\u7528\u3002");
+                        + "\u5b8c\u6574\u6e90\u7801\u4e0e\u5404\u7ec4\u4ef6\u7684"
+                        + "\u8bb8\u53ef\u5168\u6587\u5728\u300c\u8bbe\u5b9a \u203a "
+                        + "\u5f00\u6e90\u534f\u8bae\u300d\u91cc\uff0c"
+                        + "\u79bb\u7ebf\u53ef\u8bfb\u3002");
         legalBody.setPadding(dp(16), dp(16), dp(16), dp(16));
         legalCard.addView(legalBody, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
