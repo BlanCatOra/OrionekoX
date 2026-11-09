@@ -245,6 +245,13 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 而工具执行要走 OxContainerManager.run()，两者的失败点不一样
         // （loader、绑定项、proot 参数）。这一行把工具本身跑一次给结论。
         c2.addView(row("运行自检", "跑一次 shell_in_container", this::runContainerSelfTest), lp());
+        c2.addView(divider());
+        // 后台运行的真实边界（I05）。
+        //
+        // 原来只有「后台通知未开启」这一句提示，用户不知道终端在后台能跑多久、
+        // 什么情况下会被系统停。写清楚能做什么、不能保证什么，比含糊的
+        // 「永不被杀」有用——后者是做不到的承诺。
+        c2.addView(row("后台运行", "能做什么、不保证什么", this::showBackgroundLimits), lp());
         col.addView(c2, lp());
 
         // 组件：勾选是意图，装没装是事实，分开显示（J05）。
@@ -273,6 +280,28 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      * 「已就绪」还区分 proot 是否可用 —— 只有 rootfs 没有 proot 是装不全的。
      */
     @NonNull
+    /**
+     * 后台运行的真实边界（I05）。
+     *
+     * <p>I05 要求「按平台能力实施并测试保活，不显示不可保证的『永不被杀』」。
+     * 这里把能保证的和不能保证的分开写，不夸大。
+     */
+    private void showBackgroundLimits() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("终端跑在前台服务里，所以：\n\n");
+        sb.append("· 切到别的页面、按 HOME 回桌面，终端继续跑。\n");
+        sb.append("· 锁屏后继续跑。\n");
+        sb.append("· 通知栏常驻一条「N 个终端正在运行」，点「停止全部」可以一次停掉。\n\n");
+        sb.append("不能保证的：\n\n");
+        sb.append("· 系统内存紧张时仍可能被回收。前台服务降低概率，不消除。\n");
+        sb.append("· 厂商省电策略（尤其国产 ROM）可能额外限制后台。\n");
+        sb.append("· 手动「强行停止」应用会终止所有终端。\n");
+        sb.append("· 关机、重启会终止。\n\n");
+        sb.append("被系统终止后重开应用，会看到「上次终端已中断，输出记录已保留」，");
+        sb.append("不会自动重跑上次的命令。");
+        org.telegram.ox.ui.component.OxDialog.alert(this, "后台运行", sb.toString(), "知道了");
+    }
+
     private String containerStateLabel() {
         switch (org.telegram.ox.OxContainerManager.getState()) {
             case org.telegram.ox.OxContainerManager.STATE_READY:
