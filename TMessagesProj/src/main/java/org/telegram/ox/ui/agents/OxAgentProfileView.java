@@ -376,8 +376,34 @@ public class OxAgentProfileView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxAgentCoverView(getContext()));
         attachProfileEffect("poster_zoom", "ox.effect.poster_zoom",
                 () -> new org.telegram.ox.ui.shell.OxPosterZoomView(getContext()));
-        attachProfileEffect("meta_stack", "ox.effect.meta_stack",
-                () -> new org.telegram.ox.ui.shell.OxMetaStackView(getContext()));
+        // meta_stack 要画真实元数据，不是空装饰。
+        //
+        // 原来只创建不喂标签，用户开了看到一片空白。标签内容取自这个
+        // Agent 的真实配置：接入方式、模型名、工具数、记忆条数。
+        // meta_stack 不能用全屏层。
+        //
+        // 全屏层会把标签画在屏幕正中，但用户看到的位置取决于布局——绘制
+        // 坐标和触摸坐标对不上，看得见点不到。这里单独挂一条固定高度的
+        // 标签行，位置由布局决定，绘制和触摸都在同一坐标系里。
+        android.view.View metaLayer = findViewWithTag("ox.effect.meta_stack");
+        if (metaLayer == null) {
+            metaLayer = new org.telegram.ox.ui.shell.OxMetaStackView(getContext());
+            metaLayer.setTag("ox.effect.meta_stack");
+            int rowHeight = Math.round(
+                    org.telegram.ox.ui.shell.OxMetaStackView.HEIGHT_DP
+                            * getResources().getDisplayMetrics().density);
+            FrameLayout.LayoutParams metaLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, rowHeight);
+            // 放在设定文件卡片下方，跟截图里看到的位置一致。
+            metaLp.topMargin = Math.round(430 * getResources().getDisplayMetrics().density);
+            addView(metaLayer, metaLp);
+        }
+        boolean metaOn = org.telegram.ox.ui.shell.OxEffect.shouldDraw("meta_stack", isShown());
+        metaLayer.setVisibility(metaOn ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (metaLayer instanceof org.telegram.ox.ui.shell.OxMetaStackView) {
+            metaTags = new java.util.ArrayList<>();
+            ((org.telegram.ox.ui.shell.OxMetaStackView) metaLayer).setLabels(metaTags);
+        }
 
         back.setOnClickListener(v -> {
             if (onBack != null) onBack.onBack();
@@ -467,6 +493,43 @@ public class OxAgentProfileView extends FrameLayout {
         subView.setText(subtitle);
     }
 
+    /**
+     * 设置元数据标签（LB04）。
+     *
+     * <p>标签来自这个 Agent 的真实配置，不是占位文字。宿主在
+     * {@code setProfile} 之后调，传进来什么就画什么。
+     *
+     * <p>读屏可读：整个叠放区挂一个 contentDescription，把全部标签念出来
+     * ——单个小圆点对读屏没有意义。
+     */
+    public void setMetaTags(@NonNull java.util.List<String> tags) {
+        if (metaTags == null) return;
+        metaTags.clear();
+        metaTags.addAll(tags);
+        android.view.View layer = findViewWithTag("ox.effect.meta_stack");
+        if (layer instanceof org.telegram.ox.ui.shell.OxMetaStackView) {
+            org.telegram.ox.ui.shell.OxMetaStackView stack =
+                    (org.telegram.ox.ui.shell.OxMetaStackView) layer;
+            // 用 enabled 而不是 shouldDraw：setMetaTags 在 View 还没 attach 时
+            // 就被调用，isShown() 那时是 false，shouldDraw 会把层设成 GONE，
+            // 用户开了效果却看不到。可见性由 attachProfileEffect 在 attach 后
+            // 的 onAttachedToWindow 里再按 shouldDraw 校正。
+            if (org.telegram.ox.ui.shell.OxEffect.enabled("meta_stack")) {
+                stack.setVisibility(android.view.View.VISIBLE);
+            }
+            stack.setLabels(metaTags);
+            stack.setContentDescription(metaTags.isEmpty()
+                    ? "没有元数据"
+                    : "元数据：" + android.text.TextUtils.join("，", metaTags));
+            // 叠放区本身要能被读屏找到，但它是装饰层——单独开一个可访问副本
+            // 不如让宿主页的正文行承担。这里只保证标签内容可读。
+            stack.setImportantForAccessibility(
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            stack.setClickable(true);
+            stack.setFocusable(true);
+        }
+    }
+
     public void onSkinChanged() {
         applyStyle();
     }
@@ -547,7 +610,35 @@ public class OxAgentProfileView extends FrameLayout {
      * <p>跟其他页面同一套规则：复用、不接收触摸、不进无障碍树、
      * 开关关着时 GONE。资料页的头像和名字必须始终清晰——特效只做背景氛围。
      */
-    private void attachProfileEffect(@NonNull String effectId,
+    /** meta_stack 的标签内容；setProfile 时按真实配置填。 */
+    @Nullable
+    private java.util.List<String> metaTags;
+
+    /**
+     * attach 之后按 shouldDraw 校正特效层可见性。
+     *
+     * <p>构建期 {@code isShown()} 还是 false，{@code attachProfileEffect} 会把
+     * 层设成 GONE。attach 之后才知道真的可见，这时再校正一次——否则用户
+     * 开了效果也看不到。
+     */
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        correctEffectVisibility("ox.effect.agent_cover", "agent_cover");
+        correctEffectVisibility("ox.effect.poster_zoom", "poster_zoom");
+        // meta_stack 是固定高度的标签行，不是全屏装饰层，可见性在
+        // setMetaTags 里按 enabled 处理；这里不重复校正。
+    }
+
+    private void correctEffectVisibility(@NonNull String tag, @NonNull String effectId) {
+        android.view.View layer = findViewWithTag(tag);
+        if (layer == null) return;
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+    }
+
+    @NonNull
+    private android.view.View attachProfileEffect(@NonNull String effectId,
                                      @NonNull String tag,
                                      @NonNull java.util.function.Supplier<android.view.View> factory) {
         android.view.View layer = findViewWithTag(tag);
@@ -563,5 +654,6 @@ public class OxAgentProfileView extends FrameLayout {
         }
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        return layer;
     }
 }

@@ -28,6 +28,7 @@ public final class OxMetaStackView extends View {
     private static final float RADIUS_DP = 9f;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<String> labels = new ArrayList<>();
     private float stepPx;
     private float radiusPx;
@@ -35,6 +36,8 @@ public final class OxMetaStackView extends View {
     public OxMetaStackView(@NonNull Context context) {
         super(context);
         paint.setStyle(Paint.Style.FILL);
+        textPaint.setStyle(Paint.Style.FILL);
+        textPaint.setTypeface(org.telegram.ox.ui.font.OxFonts.regular(context));
         float density = getResources().getDisplayMetrics().density;
         stepPx = STEP_DP * density;
         radiusPx = RADIUS_DP * density;
@@ -62,23 +65,94 @@ public final class OxMetaStackView extends View {
         if (labels.isEmpty()) return;
 
         int w = getWidth(), h = getHeight();
-        int fit = Math.max(1, (int) ((w - stepPx) / stepPx));
-        int shown = Math.min(labels.size(), fit);
-        float y = h / 2f;
-        for (int i = 0; i < shown; i++) {
-            float x = i * stepPx;
-            // 后面的叠在前面之上：越靠后越亮。
-            int alpha = 90 + i * 30;
-            paint.setColor((Math.min(255, alpha) << 24) | 0xC8EF6A);
-            canvas.drawRoundRect(x, y - radiusPx, x + stepPx * 1.6f, y + radiusPx,
-                    radiusPx, radiusPx, paint);
+        float density = getResources().getDisplayMetrics().density;
+        float padH = 10f * density;          // 胶囊左右内边距
+        float gap = 6f * density;            // 胶囊之间
+        float left = 16f * density;          // 与页面左边距对齐
+        float top = h / 2f - radiusPx;
+        float bottom = h / 2f + radiusPx;
+
+        textPaint.setTextSize(11f * density);
+
+        // 先算每个标签要多宽，再决定能放下几个。
+        // 放不下的不硬塞——挤在一起会看不清，改成「+N」。
+        java.util.List<Float> widths = new java.util.ArrayList<>();
+        for (String label : labels) {
+            widths.add(textPaint.measureText(label) + padH * 2);
         }
-        // 超出的用 +N 表示。
+        float available = w - left - 16f * density;
+        int shown = 0;
+        float used = 0;
+        for (int i = 0; i < labels.size(); i++) {
+            float need = widths.get(i) + (i == 0 ? 0 : gap);
+            // 最后一个位置要留给「+N」，所以提前留出空间。
+            float reserve = (i < labels.size() - 1) ? 34f * density : 0f;
+            if (used + need + reserve > available) break;
+            used += need;
+            shown++;
+        }
+        if (shown == 0 && !labels.isEmpty()) shown = 1;   // 至少显示一个
+
+        float x = left;
+        for (int i = 0; i < shown; i++) {
+            float cw = widths.get(i);
+            // 后面的略淡，形成叠放层次；但文字必须清楚。
+            int alpha = 255 - i * 28;
+            paint.setColor((Math.max(150, alpha) << 24) | 0xC8EF6A);
+            canvas.drawRoundRect(x, top, x + cw, bottom, radiusPx, radiusPx, paint);
+            textPaint.setColor(0xFF111315);
+            textPaint.setAlpha(Math.max(150, alpha));
+            canvas.drawText(labels.get(i), x + padH, h / 2f + textPaint.getTextSize() * 0.35f, textPaint);
+            x += cw + gap;
+        }
+
         int extra = labels.size() - shown;
         if (extra > 0) {
-            paint.setColor(0xCCC8EF6A);
-            paint.setTextSize(radiusPx * 1.2f);
-            canvas.drawText("+" + extra, shown * stepPx, y + radiusPx * 0.5f, paint);
+            String more = "+" + extra;
+            float mw = textPaint.measureText(more) + padH * 2;
+            paint.setColor(0x33C8EF6A);
+            canvas.drawRoundRect(x, top, x + mw, bottom, radiusPx, radiusPx, paint);
+            textPaint.setColor(0xFFC8EF6A);
+            canvas.drawText(more, x + padH, h / 2f + textPaint.getTextSize() * 0.35f, textPaint);
         }
+    }
+
+    /** 触点是否落在标签行内（纵向 ±radius，横向到画完的宽度）。 */
+    private boolean insideTagRow(float x, float y) {
+        float density = getResources().getDisplayMetrics().density;
+        float left = 16f * density;
+        float half = radiusPx + 6f * density;   // 上下各留一点余量，手指没那么准
+        float centerY = getHeight() / 2f;
+        return y >= centerY - half && y <= centerY + half && x >= left - half;
+    }
+
+    /**
+     * 点按展开（LB04）。
+     *
+     * <p>叠放时只显示前几个，点一下把完整列表弹出来。用 OxDialog.sheet
+     * 而不是自己画——列表样式跟全应用一致，也自带读屏支持。
+     */
+    @Override
+    public boolean onTouchEvent(@NonNull android.view.MotionEvent event) {
+        // 只认标签行那一条。
+        //
+        // 这个层是全屏的（MATCH_PARENT），如果整层都吃点击，用户在资料页
+        // 任意空白处点一下都会弹出元数据列表——那是骚扰，不是功能。
+        if (!insideTagRow(event.getX(), event.getY())) return false;
+        if (event.getActionMasked() != android.view.MotionEvent.ACTION_UP) {
+            return event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN;
+        }
+        if (labels.isEmpty()) return false;
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[labels.size()];
+        for (int i = 0; i < labels.size(); i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(labels.get(i));
+        }
+        android.content.Context context = getContext();
+        if (context instanceof android.app.Activity) {
+            org.telegram.ox.ui.component.OxDialog.sheet(
+                    (android.app.Activity) context, "元数据", items, which -> { });
+        }
+        return true;
     }
 }

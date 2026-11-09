@@ -115,6 +115,8 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
             if(current.id.equals(agent.id)){agent.archived=current.archived;avatarPath=current.avatarPath;break;}
         profile.setProfile(agent.name, agent.subtitle, avatarPath);
         profile.setBlocked(agent.archived);
+        // LB04：元数据标签用真实配置，不是占位。
+        profile.setMetaTags(metaTagsFor(agent.id));
         profile.setOnBack(this::handleNavigationBack);
         // 更多：底部面板
         profile.setOnMore(() -> {
@@ -194,6 +196,35 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         profile.setFileCount(count);
         host.addView(profile, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /**
+     * 这个 Agent 的元数据标签（LB04）。
+     *
+     * <p>全部取自真实配置：接入方式、模型名、工具数、记忆条数。取不到的
+     * 项不写占位——宁可少一个标签，也不显示「未知」冒充数据。
+     */
+    @NonNull
+    private java.util.List<String> metaTagsFor(@NonNull String agentId) {
+        java.util.List<String> tags = new java.util.ArrayList<>();
+        org.telegram.ox.OxAgent config = null;
+        for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
+            if (x.id.equals(agentId)) { config = x; break; }
+        }
+        if (config == null) return tags;
+
+        String harness = org.telegram.ox.OxHarnessAdapter.label(config.harness);
+        if (harness != null && !harness.isEmpty()) tags.add(harness);
+        if (config.model != null && !config.model.trim().isEmpty()) tags.add(config.model.trim());
+        int tools = org.telegram.ox.OxBuiltinTools.ALL.size();
+        if (tools > 0) tags.add(tools + " 个工具");
+        try {
+            int memories = org.telegram.ox.OxMemoryStore.count();
+            if (memories > 0) tags.add(memories + " 条记忆");
+        } catch (Throwable unavailable) {
+            // 记忆库读不到就不显示这一项，不写 0 冒充「没有记忆」。
+        }
+        return tags;
     }
 
     /**
