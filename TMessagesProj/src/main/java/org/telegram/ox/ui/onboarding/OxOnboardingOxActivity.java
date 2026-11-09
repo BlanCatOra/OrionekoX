@@ -35,6 +35,24 @@ public class OxOnboardingOxActivity extends org.telegram.ox.ui.shell.OxMaterialA
 
     @Nullable private OxOnboardingOxView view;
 
+    /**
+     * 权限申请结果。
+     *
+     * <p>原来整个 App 没有这个方法——开屏第 5 页发出申请，结果从未被接收，
+     * 权限页永远显示写死的「未授权」（S01）。
+     *
+     * <p>这里收到结果就交给 View 重建列表，状态立刻反映真实结果。
+     * 拒绝和永久拒绝的区别由 {@code OxPermissions.state} 判断，不在这里猜。
+     */
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+                                           @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != OxOnboardingOxView.REQ_PERMISSION) return;
+        if (view != null) view.onPermissionResult();
+    }
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);

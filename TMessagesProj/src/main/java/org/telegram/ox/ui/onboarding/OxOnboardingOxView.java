@@ -66,6 +66,9 @@ public class OxOnboardingOxView extends FrameLayout {
 
     private static final int PAGES = 7;
 
+    /** 权限申请请求码。 */
+    static final int REQ_PERMISSION = 7302;
+
     /** 引导页配置的 agent。translator 是内置的 API 直连样板。 */
     private static final String ONBOARD_AGENT_ID = "translator";
 
@@ -1165,30 +1168,111 @@ public class OxOnboardingOxView extends FrameLayout {
         rebuildPermissions();
     }
 
-    /** 重建权限列表。 */
+    /**
+     * 重建权限列表。
+     *
+     * <p>S01：每一项显示真实状态（已允许 / 未允许 / 已拒绝需去设置 /
+     * 此系统不支持），摘要显示「已授权 N / 可申请 M」。
+     *
+     * <p>原来六项全是写死的 checked=false，摘要写「当前权限级别：6」——
+     * 那是数组长度，不是任何权限状态。
+     */
     private void rebuildPermissions() {
         if (permList == null) return;
         permList.removeAllViews();
 
-        String[][] perms = {
-                {"\u5c1d\u8bd5\u4e0d\u901a\u8fc7 Shizuku \u83b7\u53d6\u65e0\u7ebf\u8c03\u8bd5\u6743\u9650", "\u7167\u7247\u8bfb\u53d6\u3001\u901a\u77e5"},
-                {"\u65e0\u969c\u788d\u670d\u52a1\u6743\u9650", "\u8bfb\u5c4f\u5e55\u4e0a\u7684\u6309\u94ae\u4f4d\u7f6e"},
-                {"\u5e94\u7528\u5185 ADB \u65e0\u7ebf\u8c03\u8bd5", "\u4e0d\u901a\u8fc7 Shizuku \u76f4\u63a5\u8c03\u7528"},
-                {"Shizuku \u6388\u6743", "\u901a\u8fc7 Shizuku \u8c03\u7528\u7cfb\u7edf\u63a5\u53e3"},
-                {"\u8bbe\u5907\u7ba1\u7406\u5458\u6743\u9650", "\u9501\u5c4f\u3001\u6e05\u6570\u636e\u7b49\u9ad8\u7ea7\u64cd\u4f5c"},
-                {"ROOT \u6743\u9650", "\u9700\u5728\u7cfb\u7edf\u4e2d\u81ea\u884c\u6388\u4e88"},
-        };
+        Activity act = getContext() instanceof Activity ? (Activity) getContext() : null;
+        org.telegram.ox.OxPermissions.Item[] items =
+                org.telegram.ox.OxPermissions.items();
 
-        for (int i = 0; i < perms.length; i++) {
+        for (int i = 0; i < items.length; i++) {
             if (i > 0) permList.addView(divider());
-            final int idx = i;
-            permList.addView(row(perms[i][0], perms[i][1], null, false,
-                    () -> requestPermission(idx)), new LinearLayout.LayoutParams(
+            org.telegram.ox.OxPermissions.Item item = items[i];
+            org.telegram.ox.OxPermissions.State st =
+                    org.telegram.ox.OxPermissions.state(getContext(), item, act);
+            boolean granted = st == org.telegram.ox.OxPermissions.State.GRANTED;
+            final String perm = item.permission;
+            permList.addView(row(item.label, item.note,
+                    org.telegram.ox.OxPermissions.label(st), granted,
+                    () -> onPermissionTapped(perm)), new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+
+        // 非运行时权限的入口单独放：它们走系统设置，不在 requestPermissions 范围。
+        permList.addView(divider());
+        permList.addView(row("无障碍服务",
+                "读屏幕上的按钮位置",
+                org.telegram.ox.OxAccessibility.granted(getContext()) ? "已开启" : "未开启",
+                org.telegram.ox.OxAccessibility.granted(getContext()),
+                () -> {
+                    if (!org.telegram.ox.OxAccessibility.openSettings(getContext())) {
+                        toast("这台设备没有可用的无障碍设置页。");
+                    }
+                }), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         if (permSummary != null) {
-            permSummary.setText("\u5f53\u524d\u6743\u9650\u7ea7\u522b\uff1a" + perms.length);
+            int granted = org.telegram.ox.OxPermissions.grantedCount(getContext(), act);
+            int applicable = org.telegram.ox.OxPermissions.applicableCount(getContext());
+            permSummary.setText("已授权 " + granted + " / 可申请 " + applicable
+                    + "。点未授权的条目发起申请。");
         }
+    }
+
+    /**
+     * 点一项权限。
+     *
+     * <p>按状态分流：已授权就说明怎么关；被永久拒绝只能去设置页；
+     * 其余发起真实申请。
+     */
+    private void onPermissionTapped(@NonNull String permission) {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        org.telegram.ox.OxPermissions.Item target = null;
+        for (org.telegram.ox.OxPermissions.Item it : org.telegram.ox.OxPermissions.items()) {
+            if (it.permission.equals(permission)) {
+                target = it;
+                break;
+            }
+        }
+        if (target == null) return;
+        org.telegram.ox.OxPermissions.State st =
+                org.telegram.ox.OxPermissions.state(act, target, act);
+        switch (st) {
+            case GRANTED:
+                toast("已授权。要关闭请到系统设置里操作。");
+                return;
+            case NOT_APPLICABLE:
+                toast("这个系统版本没有这项权限，或应用没有声明它。");
+                return;
+            case PERMANENTLY_DENIED:
+                // 系统不会再弹窗，只能去应用详情页手动开。
+                org.telegram.ox.ui.component.OxDialog.confirm(act, target.label,
+                        "这项权限已被拒绝且系统不再询问。\n\n"
+                                + "要到应用设置里手动打开吗？",
+                        "去设置", () -> {
+                            if (!org.telegram.ox.OxPermissions.openAppSettings(act)) {
+                                toast("打不开应用设置页。");
+                            }
+                        });
+                return;
+            case DENIED:
+            default:
+                // 记一笔「申请过」，下次才能区分「拒绝」与「永久拒绝」。
+                org.telegram.ox.OxPermissions.markAsked(act, permission);
+                act.requestPermissions(new String[]{permission}, REQ_PERMISSION);
+                return;
+        }
+    }
+
+    /**
+     * 权限申请结果。
+     *
+     * <p>原来整个 App 没有这个方法——申请发出去了，结果从未被接收。
+     * 这里收到就重建列表，状态立刻反映真实结果。
+     */
+    void onPermissionResult() {
+        rebuildPermissions();
     }
 
     /** 申请权限。 */

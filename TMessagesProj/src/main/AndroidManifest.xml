@@ -29,6 +29,7 @@
       QUERY_ALL_PACKAGES               内置工具 app_open 要按名字列出可启动应用
       READ_MEDIA_IMAGES                附件选图（Android 13+）
       READ_EXTERNAL_STORAGE (<=32)     附件选图（Android 12 及以下）
+      ACCESS_COARSE_LOCATION           天气按当前位置读取（OxWeather.byLocation）
 
       本次删掉四条，理由如下：
 
@@ -64,6 +65,11 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+
+    <!-- 天气按当前位置读取。只要大致位置：天气不需要精确到米，
+         精确位置是多余的敏感度。OxWeather.byLocation 用
+         LocationManager.getLastKnownLocation，不做持续定位。 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
