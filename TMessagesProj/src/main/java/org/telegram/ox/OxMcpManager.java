@@ -63,6 +63,13 @@ public class OxMcpManager {
             o.put("url", url);
             o.put("enabled", enabled);
             o.put("headers", headersJson == null ? "" : headersJson);
+            // transport 和 command 必须一起存。
+            //
+            // 原来这两项只存在内存里：保存后重启，transport 退回默认 http，
+            // 然后拿 stdio:// 去 new URL() —— 报 "unknown protocol: stdio"，
+            // 用户看到的是「失败」两个字，配置看起来没错但永远连不上。
+            o.put("transport", transport == null || transport.isEmpty() ? "http" : transport);
+            o.put("command", command == null ? "" : command);
             return o;
         }
 
@@ -73,6 +80,9 @@ public class OxMcpManager {
             s.url = o.optString("url");
             s.enabled = o.optBoolean("enabled", true);
             s.headersJson = o.optString("headers", "");
+            s.transport = o.optString("transport", "http");
+            if (s.transport == null || s.transport.isEmpty()) s.transport = "http";
+            s.command = o.optString("command", "");
             return s;
         }
     }
@@ -238,9 +248,13 @@ public class OxMcpManager {
                 JSONArray arr = new JSONArray(readFile(f));
                 for (int i = 0; i < arr.length(); i++) {
                     McpServer s = McpServer.fromJson(arr.getJSONObject(i));
-                    if (s.id != null && !s.id.isEmpty() && s.url != null && !s.url.isEmpty()) {
-                        servers.add(s);
-                    }
+                    // stdio 服务器没有 http url，只有 command；按 transport 判断
+                    // 该有什么，不要一律要求 url。
+                    boolean usable = s.id != null && !s.id.isEmpty()
+                            && ("stdio".equals(s.transport)
+                                ? s.command != null && !s.command.trim().isEmpty()
+                                : s.url != null && !s.url.isEmpty());
+                    if (usable) servers.add(s);
                 }
             } catch (Exception e) {
                 OxRuntime.e("OxMcp", e);

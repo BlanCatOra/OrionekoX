@@ -276,11 +276,16 @@ public class OxContainerManager {
         File tmp = new File(filesDir(), "proot-tmp");
         if (!tmp.isDirectory() && !tmp.mkdirs()) throw new java.io.IOException("无法创建容器临时目录。");
         String shell = new File(rootfsDir(), "usr/bin/dash").exists() ? "/usr/bin/dash" : shellPath();
+        // 用 -c 不用 -lc。
+        //
+        // -l 是 login shell：dash 会去读 /etc/profile，那份文件在 proot 里
+        // 可能重置 PATH，导致后面 exec 的命令找不到。stdio MCP 服务端是
+        // 长驻子进程，不需要 login 环境，-c 就够，也少一次文件读取。
         return new String[]{proot.getAbsolutePath(), "--kill-on-exit", "-r",
                 rootfsDir().getAbsolutePath(),
                 "-b", "/dev/urandom:/dev/urandom",
                 "-b", "/proc/self/fd:/proc/self/fd",
-                "-w", "/root", shell, "-lc", command};
+                "-w", "/root", shell, "-c", command};
     }
 
     /** Diagnostics: file counts + key binaries in the extracted rootfs (no proot involved). */

@@ -38,6 +38,10 @@ PIPE_KEYS = {
     "memory_search": ["query"],
     "open_url": ["url"],
     "http_get": ["url"],
+    "shell_in_container": ["command"],
+    "container_status": [],
+    "device_info": [],
+    "get_time": [],
 }
 
 

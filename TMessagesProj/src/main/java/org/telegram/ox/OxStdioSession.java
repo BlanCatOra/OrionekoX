@@ -104,6 +104,14 @@ public final class OxStdioSession implements AutoCloseable {
         pb.environment().put("TERM", "dumb");
 
         Process process = pb.start();
+        // 诊断：把真正执行的 argv 记下来。
+        //
+        // stdio MCP 起不来时最难判断的是「命令到底是什么」——配置里写的是
+        // 容器内命令，实际执行的是 proot 包了一层。把 argv 打出来，日志里
+        // 一眼就能看出路径对不对。
+        StringBuilder argvLog = new StringBuilder();
+        for (String part : argv) argvLog.append(part).append(' ');
+        org.telegram.ox.OxLog.i("OxStdio", "start: " + argvLog);
         return new OxStdioSession(process);
     }
 
@@ -164,7 +172,17 @@ public final class OxStdioSession implements AutoCloseable {
         int skipped = 0;
         while (true) {
             if (System.currentTimeMillis() > deadline) {
-                throw new IOException("timeout waiting for response" + stderrHint());
+                // 超时时把进程状态一起报出来：活着还是死了、退出码多少。
+                // 只说 "timeout" 无法判断是服务端慢、还是进程根本没起来。
+                String state;
+                try {
+                    state = process.isAlive() ? "alive" : ("exited(" + process.exitValue() + ")");
+                } catch (Throwable unreadable) {
+                    state = "unknown";
+                }
+                org.telegram.ox.OxLog.i("OxStdio", "timeout, process=" + state);
+                throw new IOException("timeout waiting for response (process=" + state + ")"
+                        + stderrHint());
             }
             if (!process.isAlive()) {
                 throw new IOException("server exited" + stderrHint());

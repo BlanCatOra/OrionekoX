@@ -113,12 +113,54 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         wrap.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(wrap);
+        // LB05：柔雾转场的挂载点。导入/安装的确认、处理中、结果各走一次雾。
+        mistHost = wrap;
 
         OxInsets.edgeToEdge(this);
         OxInsets.applyBoth(wrap);
         OxMotion.fadeSlideInX(wrap, OxMotion.PAGE_ENTER_DX);
 
         applySystemBars();
+    }
+
+    /** 柔雾转场的宿主；null 表示还没建好界面。 */
+    @Nullable
+    private android.widget.FrameLayout mistHost;
+
+    /**
+     * 走一次柔雾转场（LB05）。
+     *
+     * <p>只在真实阶段推进时调：确认、处理中、结果各一次。本方法不自己
+     * 编造进度——调用方什么时候调，雾就什么时候走。
+     *
+     * <p>层是临时的：加进去、播完、移除。常驻一层会让整个设置页多一层
+     * 全屏 View，滚动时白耗性能。
+     */
+    private void playMist() {
+        if (mistHost == null) {
+            org.telegram.ox.OxLog.i("OxMist", "skip: host not ready");
+            return;
+        }
+        if (!org.telegram.ox.ui.shell.OxEffect.shouldDraw("mist_transition", true)) {
+            org.telegram.ox.OxLog.i("OxMist", "skip: effect off or reduced motion");
+            return;
+        }
+        org.telegram.ox.OxLog.i("OxMist", "play");
+        final org.telegram.ox.ui.shell.OxMistTransitionView mist =
+                new org.telegram.ox.ui.shell.OxMistTransitionView(this);
+        mist.setClickable(false);
+        mist.setFocusable(false);
+        mist.setImportantForAccessibility(
+                android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        mistHost.addView(mist, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mist.setRunning(true);
+        mist.play();
+        // 雾时长 780ms，留一点余量再移除。
+        mist.postDelayed(() -> {
+            mist.setRunning(false);
+            mistHost.removeView(mist);
+        }, 900);
     }
 
     @Override protected void onResume() {
@@ -364,6 +406,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
     private void doInstallContainer(boolean force) {
+        // LB05：处理中阶段走一次雾。绑定真实提交，不是定时播放。
+        playMist();
         final Runnable closer = org.telegram.ox.ui.component.OxDialog.progress(
                 this, "正在安装容器…（约 30 MB）");
         org.telegram.ox.OxRuntime.io().execute(() -> {
@@ -382,6 +426,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                             org.telegram.ox.OxPlanLog.Kind.CONTAINER,
                             "OxLinux 容器", "失败", r);
                 }
+                // LB05：结果阶段再走一次雾。
+                runOnUiThread(this::playMist);
             } catch (Throwable t) {
                 message = "安装失败：" + (t.getMessage() == null
                         ? t.getClass().getSimpleName() : t.getMessage());
@@ -1342,6 +1388,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      * P04：写入失败时把备份恢复回去，不留半份状态。
      */
     private void applyImported(@NonNull ParsedSkin p) {
+        // LB05：导入处理中走一次雾。
+        playMist();
         org.telegram.ox.OxRuntime.io().execute(() -> {
             String message;
             boolean ok = false;
@@ -1373,6 +1421,9 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     message = message + "\n\n原皮肤已备份：" + backup.getName();
                 }
                 ok = true;
+                // LB05：导入结果阶段再走一次雾。
+                final boolean imported = ok;
+                runOnUiThread(this::playMist);
             } catch (Throwable t) {
                 String detail = t.getMessage();
                 message = "导入失败：" + (detail == null || detail.isEmpty()
