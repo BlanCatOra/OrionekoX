@@ -28,7 +28,7 @@ public class OxMusicActivity extends OxCardPageActivity {
             addNotice(col, "还没授权通知使用权",
                     "「最近在听」需要读媒体通知才能知道你在听什么。"
                             + "点下面的「去授权」，在系统设置里打开 OrionekoX 的通知使用权。");
-            col.addView(gap(16));
+            col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
             LinearLayout c = card();
             c.addView(row("去授权", "打开系统设置"));

@@ -40,7 +40,7 @@ public class OxWeatherActivity extends OxCardPageActivity {
                 .getString(KEY_CITY, "");
 
         // 读数据放到后台线程：网络请求不能卡主线程。
-        col.addView(gap(8));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.TIGHT));
         addNotice(col, "正在读取…", "正在向 Open-Meteo 请求当前天气。");
         org.telegram.ox.OxRuntime.io().execute(() -> {
             OxWeather.Reading r = city == null || city.trim().isEmpty()
@@ -81,7 +81,7 @@ public class OxWeatherActivity extends OxCardPageActivity {
             c.addView(row("数据来源", r.source));
             content.addView(c, cardLp());
 
-            content.addView(gap(16));
+            content.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
             addActions();
             return;
         }
@@ -117,7 +117,7 @@ public class OxWeatherActivity extends OxCardPageActivity {
         String lastTemp = getSharedPreferences(PREF, MODE_PRIVATE)
                 .getString(KEY_LAST_TEMP, "");
         if (!lastAt.isEmpty() && !lastTemp.isEmpty()) {
-            content.addView(gap(16));
+            content.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
             LinearLayout old = card();
             old.addView(row("上次读数", lastTemp + " °C"));
             old.addView(divider());
@@ -127,7 +127,7 @@ public class OxWeatherActivity extends OxCardPageActivity {
             content.addView(old, cardLp());
         }
 
-        content.addView(gap(16));
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
         addActions();
     }
 
@@ -142,7 +142,7 @@ public class OxWeatherActivity extends OxCardPageActivity {
         org.telegram.ox.ui.motion.OxMotion.press(c);
         content.addView(c, cardLp());
 
-        content.addView(gap(10));
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         LinearLayout d = card();
         d.addView(row("用当前位置", "需要定位权限"));
         d.setClickable(true);
@@ -152,7 +152,7 @@ public class OxWeatherActivity extends OxCardPageActivity {
         org.telegram.ox.ui.motion.OxMotion.press(d);
         content.addView(d, cardLp());
 
-        content.addView(gap(10));
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         LinearLayout e = card();
         e.addView(row("重新读取", "点一下"));
         e.setClickable(true);

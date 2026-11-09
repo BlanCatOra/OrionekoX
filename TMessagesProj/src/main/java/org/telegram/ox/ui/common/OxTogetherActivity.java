@@ -66,7 +66,7 @@ public class OxTogetherActivity extends OxCardPageActivity {
         int days = daysSince(startDate());
         addBigNumber(col, String.valueOf(days), "天", "从 " + startDate() + " 算起");
 
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout c = card();
         c.addView(row("起始日", startDate()));
@@ -76,7 +76,7 @@ public class OxTogetherActivity extends OxCardPageActivity {
         c.addView(row("最近一条", latestDiary()));
         col.addView(c, cardLp());
 
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         // 改起始日：居中独立长条（G03）。
         //
@@ -209,7 +209,7 @@ public class OxTogetherActivity extends OxCardPageActivity {
                 c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
         addBigNumber(col, hhmm, "", weekday() + " · " + today());
 
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout card = card();
         card.addView(row("日期", today()));
@@ -219,7 +219,7 @@ public class OxTogetherActivity extends OxCardPageActivity {
         card.addView(row("今年第", c.get(Calendar.DAY_OF_YEAR) + " 天"));
         col.addView(card, cardLp());
 
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout weather = card();
         weather.addView(row("天气", "未配置"));

@@ -710,11 +710,11 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(title("\u5f00\u6e90\u4e0e AI Coding"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(12));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         col.addView(body("OrionekoX \u662f\u72ec\u7acb\u5f00\u6e90\u4f5c\u54c1\uff0c\u91c7\u7528 GPL-3.0-or-later \u6388\u6743\uff1b\u5b8c\u6574\u6e90\u7801\u516c\u5f00\uff0c\u518d\u5206\u53d1\u9700\u540c\u6837\u5f00\u6e90\u3002"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(24));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SECTION));
 
         LinearLayout repoCard = card();
         repoCard.addView(row("github.com/BlanCatOra/OrionekoX", "\u6253\u5f00\u4ed3\u5e93",
@@ -741,7 +741,7 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(title("\u5f00\u6e90\u4e0e\u8bb8\u53ef"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout legalCard = card();
         // 第 0 页已经讲过 GPL 授权和再分发要求，这页不重复。
@@ -760,7 +760,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(legalCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout consentCard = card();
         // 勾选只更新勾选框和底部按钮，不重建整页。
@@ -792,7 +792,7 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(title("\u5de5\u4f5c\u65b9\u5f0f"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout modeCard = card();
         modeCard.addView(row("Ox Mode",
@@ -802,7 +802,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(modeCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         col.addView(body("\u6a21\u5f0f\u5df2\u56fa\u5b9a\u3002\u4f60\u7684 Agent "
                         + "\u914d\u7f6e\u3001\u5bf9\u8bdd\u8bb0\u5f55\u3001"
@@ -820,7 +820,7 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(title("\u754c\u9762"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout uiCard = card();
         this.uiCard = uiCard;
@@ -830,7 +830,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(uiCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         col.addView(body("\u4e4b\u524d\u7684\u300cTelegram UI\u300d\u9009\u9879\u5df2\u79fb\u9664\u3002"
                         + "\u672c\u7248\u672c\u53ea\u63d0\u4f9b OxUI\u3002"),
@@ -893,7 +893,7 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(title("\u914d\u7f6e\u4f60\u7684 Agent"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         agentContent = new LinearLayout(getContext());
         agentContent.setOrientation(LinearLayout.VERTICAL);
@@ -928,7 +928,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(picker, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        agentContent.addView(gap(16));
+        agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
         agentContent.addView(body("\u4f60\u4e5f\u53ef\u4ee5\u7a0d\u540e\u5728\u8bbe\u7f6e\u4e2d\u914d\u7f6e"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1001,11 +1001,11 @@ public class OxOnboardingOxView extends FrameLayout {
         apiCard.addView(apiModelField, fieldLp());
         agentContent.addView(apiCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        agentContent.addView(gap(16));
+        agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
         agentContent.addView(body("\u70b9\u51fb\u4e0b\u4e00\u6b65\u4ee5\u7ee7\u7eed\uff1b\u4f60\u4ecd\u53ef\u4ee5\u5728\u8bbe\u7f6e\u4e2d\u66f4\u6539"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        agentContent.addView(gap(12));
+        agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         TextView back = link("\u6362\u4e00\u79cd\u63a5\u5165\u65b9\u5f0f");
         back.setOnClickListener(v -> {
             selectedAgent = -1;
@@ -1034,11 +1034,11 @@ public class OxOnboardingOxView extends FrameLayout {
         lanCard.addView(lanTokenField, fieldLp());
         agentContent.addView(lanCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        agentContent.addView(gap(16));
+        agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
         agentContent.addView(body("\u586b\u5199 URL \u5730\u5740\uff0cToken \u548c API Key \u4ee5\u7ee7\u7eed"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        agentContent.addView(gap(12));
+        agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         TextView back = link("\u6362\u4e00\u79cd\u63a5\u5165\u65b9\u5f0f");
         back.setOnClickListener(v -> {
             selectedAgent = -1;
@@ -1146,12 +1146,12 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(title("\u6743\u9650\u914d\u7f6e"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(12));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
 
         permSummary = body("");
         col.addView(permSummary, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         permList = new LinearLayout(getContext());
         permList.setOrientation(LinearLayout.VERTICAL);
@@ -1160,7 +1160,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(permCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         col.addView(body("\u5168\u90e8\u4e3a\u53ef\u9009\u9879\u3002\u7eff\u8272\u8868\u793a"
                         + "\u5df2\u6388\u6743\uff1b\u70b9\u51fb\u7070\u8272\u6761\u76ee"
@@ -1449,7 +1449,7 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(title("\u914d\u7f6e OxLinux"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         // 状态卡
         LinearLayout statusCard = card();
@@ -1478,7 +1478,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(statusCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         // 镜像源
         LinearLayout configCard = card();
@@ -1492,7 +1492,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(configCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         // 组件
         col.addView(groupTitle("\u52fe\u9009\u8981\u5b89\u88c5\u7684\u7ec4\u4ef6"),
@@ -1518,7 +1518,7 @@ public class OxOnboardingOxView extends FrameLayout {
         }
         col.addView(compCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         // 安装入口（R03）：现在装 / 稍后到设置装。
         //
@@ -1537,7 +1537,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(installCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         updateContainerStatus();
     }

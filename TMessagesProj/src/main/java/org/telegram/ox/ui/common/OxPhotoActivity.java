@@ -51,7 +51,7 @@ public class OxPhotoActivity extends OxCardPageActivity {
             col.addView(buildGrid());
         }
 
-        col.addView(gap(16));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout c = card();
         c.addView(row("选照片", "从相册添加"));

@@ -146,7 +146,7 @@ public class OxAdvancedPage extends OxMaterialActivity {
                 || agent.model.isEmpty() ? "未配置" : agent.model));
         content.addView(providerCard, cardLp());
 
-        content.addView(gap(20));
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.LOOSE));
         content.addView(sectionTitle("生成参数"));
         LinearLayout params = card();
 
@@ -167,7 +167,7 @@ public class OxAdvancedPage extends OxMaterialActivity {
                 }));
         content.addView(params, cardLp());
 
-        content.addView(gap(20));
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.LOOSE));
         content.addView(sectionTitle("说明"));
         LinearLayout note = card();
         note.addView(infoRow("作用范围", "只影响这个 Agent"));

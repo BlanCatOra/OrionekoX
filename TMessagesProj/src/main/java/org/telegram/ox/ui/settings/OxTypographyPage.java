@@ -117,7 +117,7 @@ public class OxTypographyPage extends OxMaterialActivity {
         // 预览放最上面：改任何一项都能立刻看到结果。
         content.addView(sectionTitle("预览"));
         content.addView(buildPreview(), cardLp());
-        content.addView(gap(20));
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.LOOSE));
 
         content.addView(sectionTitle("字体"));
         LinearLayout fontCard = card();
@@ -134,7 +134,7 @@ public class OxTypographyPage extends OxMaterialActivity {
         }));
         content.addView(fontCard, cardLp());
 
-        content.addView(gap(20));
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.LOOSE));
         content.addView(sectionTitle("说明"));
         LinearLayout note = card();
         note.addView(infoRow("作用范围", "聊天正文与列表文字"));
