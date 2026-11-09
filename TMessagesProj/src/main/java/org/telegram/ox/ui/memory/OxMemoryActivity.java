@@ -25,6 +25,18 @@ import java.io.InputStream;
  */
 public class OxMemoryActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
+    /**
+     * 板块空态文案。
+     *
+     * <p>列表和展开面板必须用同一句。原来列表写「还没有主摘要。记忆会在
+     * 对话中逐步积累。」、面板写「这个板块还没有内容。…」，同一个数据源
+     * 两个说法，用户会以为是两回事（M01 实测）。
+     */
+    private static final String EMPTY_SECTION =
+            "\u8fd9\u4e2a\u677f\u5757\u8fd8\u6ca1\u6709\u5185\u5bb9\u3002\n\n"
+                    + "\u8bb0\u5fc6\u4f1a\u5728\u5bf9\u8bdd\u4e2d\u81ea\u52a8\u79ef\u7d2f\uff0c"
+                    + "\u4e5f\u53ef\u4ee5\u5728\u8bbe\u7f6e\u2192\u8bb0\u5fc6\u91cc\u624b\u52a8\u6dfb\u52a0\u3002";
+
     private static final String ASSET = "oxskin/all-skins.json";
 
     @Override
@@ -45,7 +57,7 @@ public class OxMemoryActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 view.setSummary("主摘要", "", body == null || body.trim().isEmpty()
-                        ? "还没有主摘要。记忆会在对话中逐步积累。" : body, "", "查看完整 ›");
+                        ? EMPTY_SECTION : body, "", "查看完整 ›");
             });
         });
         view.setOnSection(this::showSection);
@@ -110,9 +122,7 @@ public class OxMemoryActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                 break;
         }
         if (body == null || body.trim().isEmpty()) {
-            body = "\u8fd9\u4e2a\u677f\u5757\u8fd8\u6ca1\u6709\u5185\u5bb9\u3002\n\n"
-                    + "\u8bb0\u5fc6\u4f1a\u5728\u5bf9\u8bdd\u4e2d\u81ea\u52a8\u79ef\u7d2f\uff0c"
-                    + "\u4e5f\u53ef\u4ee5\u5728\u8bbe\u7f6e\u2192\u8bb0\u5fc6\u91cc\u624b\u52a8\u6dfb\u52a0\u3002";
+            body = EMPTY_SECTION;
         }
         org.telegram.ox.ui.component.OxDialog.alert(this, title, body);
     }
