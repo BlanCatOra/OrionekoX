@@ -202,6 +202,18 @@ public class OxFilesView extends FrameLayout {
         void onFile(@NonNull String name);
     }
 
+    /** 高级设置回调。 */
+    public interface OnAdvancedSettings {
+        void onAdvancedSettings();
+    }
+
+    @Nullable private OnAdvancedSettings onAdvancedSettings;
+
+    /** 设置高级设置回调。 */
+    public void setOnAdvancedSettings(@Nullable OnAdvancedSettings l) {
+        this.onAdvancedSettings = l;
+    }
+
     /** 齿轮回调。 */
     public interface OnMemorySettings {
         void onMemorySettings();
@@ -276,8 +288,26 @@ public class OxFilesView extends FrameLayout {
         header.addView(titleView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        ImageView choose=org.telegram.ox.ui.shell.OxAction.icon(context,"more","选择Agent",org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
-        choose.setOnClickListener(v->{if(onChooseAgent!=null)onChooseAgent.run();});
+        // 页头「…」给三个入口：选择 Agent / 记忆设置 / 高级设置。
+        //
+        // 原来这里只做「选择 Agent」，而记忆设置的齿轮挂在「记忆」组标题上，
+        // 可动态数据里记忆组常常不存在，齿轮就永远不显示——设置入口实际
+        // 不可达（E03 实测）。把两个设置项都提到页头，不依赖某个组存在。
+        ImageView choose=org.telegram.ox.ui.shell.OxAction.icon(context,"more","更多",org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        choose.setOnClickListener(v->{
+            if (!(getContext() instanceof android.app.Activity)) return;
+            String[] labels = {"选择 Agent", "记忆设置", "高级设置"};
+            org.telegram.ox.ui.component.OxDialog.list(
+                    (android.app.Activity) getContext(), labels, which -> {
+                        if (which == 0) {
+                            if (onChooseAgent != null) onChooseAgent.run();
+                        } else if (which == 1) {
+                            if (onMemorySettings != null) onMemorySettings.onMemorySettings();
+                        } else if (which == 2) {
+                            if (onAdvancedSettings != null) onAdvancedSettings.onAdvancedSettings();
+                        }
+                    });
+        });
         header.addView(choose,new LinearLayout.LayoutParams(dp(HEADER_BTN),dp(HEADER_BTN)));
 
         root.addView(header, new LinearLayout.LayoutParams(
@@ -420,8 +450,19 @@ public class OxFilesView extends FrameLayout {
             gearIcon.setTag("gearIcon");
             gear.addView(gearIcon, new FrameLayout.LayoutParams(
                     dp(GEAR_ICON), dp(GEAR_ICON), Gravity.CENTER));
+            // 齿轮给两个入口：记忆设置、高级设置（E03）。
+            // 原来只跳记忆设置，生成参数无处可去，只能塞在 Agent 资料编辑器里。
             gear.setOnClickListener(v -> {
-                if (onMemorySettings != null) onMemorySettings.onMemorySettings();
+                String[] labels = {"记忆设置", "高级设置"};
+                if (!(getContext() instanceof android.app.Activity)) return;
+                org.telegram.ox.ui.component.OxDialog.list(
+                        (android.app.Activity) getContext(), labels, which -> {
+                    if (which == 0) {
+                        if (onMemorySettings != null) onMemorySettings.onMemorySettings();
+                    } else if (which == 1) {
+                        if (onAdvancedSettings != null) onAdvancedSettings.onAdvancedSettings();
+                    }
+                });
             });
             org.telegram.ox.ui.motion.OxMotion.press(gear);
             headRow.addView(gear, new LinearLayout.LayoutParams(

@@ -59,17 +59,9 @@ public final class OxAgentEditor {
         EditText avatar = field(context, "头像（emoji 或路径）", r.avatar == null ? "" : r.avatar, false);
         addField(col,avatar);
 
-        EditText provider = field(context, "Provider（在接入配置中调整）", r.provider == null ? "" : r.provider, false);
-        addField(col,provider);
-        provider.setEnabled(false);provider.setContentDescription("Provider，只读；在接入配置中调整");
-
-        EditText temp = field(context, "Temperature (0-2)",
-                String.valueOf(r.temperature), true);
-        addField(col,temp);
-
-        EditText tokens = field(context, "Max tokens",
-                String.valueOf(r.maxTokens), true);
-        addField(col,tokens);
+        // Provider、Temperature、Max tokens 已移到「设定文件 › 高级设置」（E03）。
+        // 这里只留资料本身：名字、头像、工具策略。
+        // 两处都能改同一组参数，用户不知道哪个生效。
 
         EditText policy = field(context, "工具策略（按工具配置）",
                 r.toolPolicy, false);
@@ -87,20 +79,16 @@ public final class OxAgentEditor {
                 () -> {
                     String displayName=name.getText().toString().trim();
                     if(displayName.isEmpty()){org.telegram.ox.ui.shell.OxPresentation.fieldError(name,"请输入名字");return false;}
-                    float temperature;int maxTokens;
-                    try{temperature=Float.parseFloat(temp.getText().toString().trim());
-                        if(Float.isNaN(temperature)||Float.isInfinite(temperature)||temperature<0||temperature>2)throw new NumberFormatException();
-                    }catch(NumberFormatException error){org.telegram.ox.ui.shell.OxPresentation.fieldError(temp,"请输入 0–2 之间的数值");return false;}
-                    try{maxTokens=Integer.parseInt(tokens.getText().toString().trim());if(maxTokens<0)throw new NumberFormatException();}
-                    catch(NumberFormatException error){org.telegram.ox.ui.shell.OxPresentation.fieldError(tokens,"请输入非负整数，0 表示自动");return false;}
+                    // 生成参数不在这个编辑器里改了，原样带回，不覆盖。
+                    // 真正改它们的地方是「设定文件 › 高级设置」。
                     String toolPolicy=policy.getText().toString().trim();
                     Result out=new Result();out.name=displayName;out.avatar=avatar.getText().toString().trim();
-                    out.provider=provider.getText().toString().trim();out.temperature=temperature;
-                    out.maxTokens=maxTokens;out.toolPolicy=toolPolicy;
+                    out.provider=r.provider;out.temperature=r.temperature;
+                    out.maxTokens=r.maxTokens;out.toolPolicy=toolPolicy;
                     return onSave.onSave(out);
                 });
         android.view.View save=dialog.getWindow().getDecorView().findViewWithTag("dialog-action");
-        EditText[] fields={name,avatar,provider,temp,tokens,policy};String[] original=new String[fields.length];
+        EditText[] fields={name,avatar,policy};String[] original=new String[fields.length];
         for(int i=0;i<fields.length;i++)original[i]=fields[i].getText().toString();
         if(save!=null){save.setEnabled(initial==null);
             android.text.TextWatcher watcher=new android.text.TextWatcher(){

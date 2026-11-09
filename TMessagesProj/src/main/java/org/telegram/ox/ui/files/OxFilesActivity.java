@@ -48,6 +48,14 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
                     org.telegram.ox.ui.settings.OxSettingsSubActivity.PAGE_MEMORY);
             startActivity(i);
         });
+        // 高级设置：生成参数（温度、最大 token）与 Provider 都放这里，
+        // 不再塞在 Agent 资料编辑器里（E03）。
+        view.setOnAdvancedSettings(() -> {
+            android.content.Intent i = new android.content.Intent(this,
+                    org.telegram.ox.ui.settings.OxAdvancedPage.class);
+            i.putExtra("agent_id", agentId);
+            startActivity(i);
+        });
         // 新建文件：要名字，建空文件，刷新
         view.setOnNewFile(() -> newFile(view));
         // 长按删除：先确认，再删，删不掉说明原因。
