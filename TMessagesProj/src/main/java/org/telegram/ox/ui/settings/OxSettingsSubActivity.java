@@ -246,6 +246,18 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // （loader、绑定项、proot 参数）。这一行把工具本身跑一次给结论。
         c2.addView(row("运行自检", "跑一次 shell_in_container", this::runContainerSelfTest), lp());
         col.addView(c2, lp());
+
+        // 组件：勾选是意图，装没装是事实，分开显示（J05）。
+        col.addView(gap(GROUP_GAP));
+        col.addView(groupTitle("组件"), titleLp());
+        LinearLayout c3 = card();
+        int picked = org.telegram.ox.OxContainerPackages.selected().size();
+        c3.addView(row("选择组件",
+                picked == 0 ? "未选" : picked + " 个已勾选",
+                this::pickPackages), lp());
+        c3.addView(divider());
+        c3.addView(row("安装勾选的组件", "装到容器里", this::installPackages), lp());
+        col.addView(c3, lp());
     }
 
     /**
@@ -333,6 +345,80 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 closer.run();
                 if (isFinishing() || isDestroyed()) return;
                 org.telegram.ox.ui.component.OxDialog.alert(this, "OxLinux 容器", text);
+                rebuild();
+            });
+        });
+    }
+
+    /**
+     * 选组件。
+     *
+     * <p>多选列表：每项显示「勾选状态 + 实际是否已装」。
+     * 勾了不等于装了——两个状态分开标，用户才知道还差什么。
+     */
+    private void pickPackages() {
+        java.util.List<org.telegram.ox.OxContainerPackages.Pkg> all =
+                org.telegram.ox.OxContainerPackages.all();
+        java.util.List<String> picked = org.telegram.ox.OxContainerPackages.selected();
+        String[] labels = new String[all.size()];
+        boolean[] checked = new boolean[all.size()];
+        for (int i = 0; i < all.size(); i++) {
+            org.telegram.ox.OxContainerPackages.Pkg p = all.get(i);
+            boolean on = picked.contains(p.id);
+            boolean has = org.telegram.ox.OxContainerPackages.installed(p.id);
+            // 标签里同时写清两件事：勾没勾、装没装。
+            String mark = (on ? "✓ " : "　") + p.label;
+            if (has) mark = mark + "（已装）";
+            labels[i] = mark + "\n" + p.note;
+            checked[i] = on;
+        }
+        // 用「点一项切一项」的列表：点完立即保存并重新打开，
+        // 用户可以连着勾多个。OxDialog 没有多选控件，加一个只为这一处
+        // 不划算，而这个交互同样清楚。
+        org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
+            if (which < 0 || which >= all.size()) return;
+            org.telegram.ox.OxContainerPackages.toggle(all.get(which).id);
+            rebuild();
+            // 重新打开，接着勾下一个。
+            pickPackages();
+        });
+    }
+
+    /**
+     * 安装勾选的组件。
+     *
+     * <p>装完把每个组件的实际结果列出来——成功、失败、已经装过分开说，
+     * 不笼统报「安装完成」。
+     */
+    private void installPackages() {
+        if (org.telegram.ox.OxContainerPackages.selected().isEmpty()) {
+            toast("先勾选要装的组件。");
+            return;
+        }
+        if (!org.telegram.ox.OxContainerManager.isRootfsReady()) {
+            toast("容器还没装好，先装容器。");
+            return;
+        }
+        final Runnable closer = org.telegram.ox.ui.component.OxDialog.progress(
+                this, "正在安装组件…");
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            java.util.List<org.telegram.ox.OxContainerPackages.Result> results =
+                    org.telegram.ox.OxContainerPackages.installSelected();
+            StringBuilder sb = new StringBuilder();
+            int ok = 0;
+            for (org.telegram.ox.OxContainerPackages.Result r : results) {
+                org.telegram.ox.OxContainerPackages.Pkg p =
+                        org.telegram.ox.OxContainerPackages.get(r.id);
+                String name = p == null ? r.id : p.label;
+                sb.append(r.ok ? "✓ " : "✗ ").append(name)
+                        .append(" — ").append(r.detail).append("\n");
+                if (r.ok) ok++;
+            }
+            final String text = "成功 " + ok + " / " + results.size() + "\n\n" + sb;
+            org.telegram.ox.OxRuntime.runOnUi(() -> {
+                closer.run();
+                if (isFinishing() || isDestroyed()) return;
+                org.telegram.ox.ui.component.OxDialog.alert(this, "组件安装结果", text);
                 rebuild();
             });
         });

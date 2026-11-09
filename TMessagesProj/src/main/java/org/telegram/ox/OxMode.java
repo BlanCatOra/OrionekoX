@@ -351,6 +351,29 @@ public class OxMode {
         prefs().edit().putString("container_mirror", v).apply();
     }
 
+    /**
+     * 容器勾选的组件（逗号分隔的 apt 包名）。
+     *
+     * <p>这是用户的「意图」，不代表已经装上。实际是否装上看容器里的
+     * dpkg 状态（J05）。
+     */
+    public static String getContainerPackages() {
+        try {
+            String v = prefs().getString("container_packages", "");
+            return v == null ? "" : v;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static void setContainerPackages(String v) {
+        try {
+            prefs().edit().putString("container_packages", v == null ? "" : v).apply();
+        } catch (Exception t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写容器组件失败", t);
+        }
+    }
+
     public static String getContainerVersion() {
         return prefs().getString("container_version", "22.04");
     }
