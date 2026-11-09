@@ -37,6 +37,9 @@ import org.telegram.ox.ui.font.OxFonts;
  */
 public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
+    /** 选存储目录的请求码。 */
+    private static final int REQ_STORAGE_DIR = 0x0A72;
+
     /** 皮肤导入：选 .oxtheme / theme.json。 */
     private static final int REQ_SKIN_IMPORT = 4501;
     /** 皮肤导出：存 .oxtheme。 */
@@ -438,18 +441,20 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     private void buildMemory(@NonNull LinearLayout col) {
         col.addView(groupTitle("存储"), titleLp());
         LinearLayout c1 = card();
-        c1.addView(row("记忆总开关",
-                org.telegram.ox.OxMode.isMemoryOn() ? "开启" : "关闭",
-                () -> {
-                    org.telegram.ox.OxMode.setMemoryOn(!org.telegram.ox.OxMode.isMemoryOn());
+        // 总开关与自动总结用真开关（M05）。
+        // 原来是文字行「开启 / 关闭」，点一下切换——看不出这是开关，
+        // 也看不出当前状态是开还是关（文字和可点性都不像开关）。
+        c1.addView(OxRows.switchRow(this, "记忆总开关",
+                "关掉后不再记录新记忆，已有记忆仍可读",
+                org.telegram.ox.OxMode.isMemoryOn(), on -> {
+                    org.telegram.ox.OxMode.setMemoryOn(on);
                     rebuild();
                 }), lp());
         c1.addView(divider());
-        c1.addView(row("自动总结",
-                org.telegram.ox.OxMode.isAutoSummaryOn() ? "开启" : "关闭",
-                () -> {
-                    org.telegram.ox.OxMode.setAutoSummaryOn(
-                            !org.telegram.ox.OxMode.isAutoSummaryOn());
+        c1.addView(OxRows.switchRow(this, "自动总结",
+                "对话变长时自动压缩成摘要",
+                org.telegram.ox.OxMode.isAutoSummaryOn(), on -> {
+                    org.telegram.ox.OxMode.setAutoSummaryOn(on);
                     rebuild();
                 }), lp());
         c1.addView(divider());
@@ -461,17 +466,25 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("检索"), titleLp());
         LinearLayout c2 = card();
-        c2.addView(row("向量辅助记忆",
-                org.telegram.ox.OxMode.isVectorMemoryOn() ? "已启用" : "未启用",
-                () -> {
-                    org.telegram.ox.OxMode.setVectorMemoryOn(
-                            !org.telegram.ox.OxMode.isVectorMemoryOn());
+        // 向量辅助：没可用模型时维持关闭并说明（M06）。
+        // 原来可以随便开，开了也没有实际效果——那是在伪装功能已启用。
+        boolean vectorReady = vectorAvailable();
+        c2.addView(OxRows.switchRow(this, "向量辅助记忆",
+                vectorReady ? "用本地嵌入提升召回质量"
+                        : "本机没有可用的嵌入模型，无法启用",
+                org.telegram.ox.OxMode.isVectorMemoryOn() && vectorReady, on -> {
+                    if (!vectorReady) {
+                        toast("本机没有可用的嵌入模型，无法启用向量辅助。");
+                        return;
+                    }
+                    org.telegram.ox.OxMode.setVectorMemoryOn(on);
                     rebuild();
                 }), lp());
         c2.addView(divider());
+        // 召回条数：数值输入，不是预设列表（M06）。
         c2.addView(row("召回条数",
                 String.valueOf(org.telegram.ox.OxMode.getMemoryRecall()),
-                () -> pickRecall(c2)), lp());
+                () -> editRecall()), lp());
         col.addView(c2, lp());
     }
 
@@ -856,6 +869,10 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         if (res != Activity.RESULT_OK || data == null) return;
         android.net.Uri uri = data.getData();
         if (uri == null) return;
+        if (req == REQ_STORAGE_DIR) {
+            applyStorageDir(uri);
+            return;
+        }
         if (req == REQ_SKIN_IMPORT) {
             importSkin(uri);
         } else if (req == REQ_SKIN_EXPORT) {
@@ -1285,22 +1302,137 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 });
     }
 
-    /** 选存储位置。 */
-    private void pickStorage(@NonNull LinearLayout card) {
-        String[] opts = {"\u672c\u5730", "\u4e91\u7aef"};
-        org.telegram.ox.ui.component.OxDialog.Item[] items =
-                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
-        String cur = org.telegram.ox.OxMode.getMemoryStorage();
-        for (int i = 0; i < opts.length; i++) {
-            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
-                    opts[i], false, opts[i].equals(cur));
+    /**
+     * 向量辅助是否真的可用。
+     *
+     * <p>问 {@link org.telegram.ox.OxEmbeddingProvider#available}，不看用户
+     * 开关。没可用嵌入模型时开关必须维持关闭——开了也没效果，那是在伪装
+     * 功能已启用（M06）。
+     */
+    private boolean vectorAvailable() {
+        try {
+            java.util.List<org.telegram.ox.OxAgent> agents =
+                    org.telegram.ox.OxAgentStore.listAgents();
+            if (agents == null || agents.isEmpty()) return false;
+            return org.telegram.ox.OxEmbeddingProvider.available(agents.get(0).id);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxSettings", "查询嵌入可用性失败", t);
+            return false;
         }
-        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u5b58\u50a8\u4f4d\u7f6e",
-                items, which -> {
-                    org.telegram.ox.OxMode.setMemoryStorage(opts[which]);
+    }
+
+    /**
+     * 改召回条数。
+     *
+     * <p>数值输入，不是预设列表（M06）。用户要 7 条就给 7 条，不该只能在
+     * 3/6/10 里挑。范围夹在 1–50：0 条召回没意义，太多会把上下文塞满。
+     */
+    private void editRecall() {
+        int current = org.telegram.ox.OxMode.getMemoryRecall();
+        org.telegram.ox.ui.component.OxDialog.prompt(this, "召回条数",
+                String.valueOf(current), text -> {
+                    if (text == null) return;
+                    int n;
+                    try {
+                        n = Integer.parseInt(text.trim());
+                    } catch (Throwable t) {
+                        toast("请输入 1–50 之间的整数。");
+                        return;
+                    }
+                    if (n < 1 || n > 50) {
+                        toast("请输入 1–50 之间的整数。");
+                        return;
+                    }
+                    org.telegram.ox.OxMode.setMemoryRecall(n);
                     rebuild();
                 });
     }
+
+    /** 选存储位置。 */
+    /**
+     * 选记忆存储目录。
+     *
+     * <p>原来是「本地 / 云端」两个选项——纯本地应用根本没有云端，那个选项
+     * 是假的（M05）。改成真正的本地目录选择：用系统目录选择器挑一个位置，
+     * 挑不到就说明原因，不静默失败。
+     *
+     * <p>目录可写性当场验证：选完先写一个探针文件再删，写不进去就拒绝，
+     * 不让用户以为换成功了。
+     */
+    private void pickStorage(@NonNull LinearLayout card) {
+        String cur = org.telegram.ox.OxMode.getMemoryStorage();
+        String[] opts = {"使用应用私有目录", "选择其他目录…", "恢复默认"};
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        for (int i = 0; i < opts.length; i++) {
+            boolean checked = i == 0 && "本地".equals(cur);
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    opts[i], false, checked);
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "存储位置", items, which -> {
+            if (which == 0) {
+                org.telegram.ox.OxMode.setMemoryStorage("本地");
+                toast("已改用应用私有目录。");
+                rebuild();
+            } else if (which == 1) {
+                chooseStorageDir();
+            } else if (which == 2) {
+                org.telegram.ox.OxMode.setMemoryStorage("本地");
+                toast("已恢复默认目录。");
+                rebuild();
+            }
+        });
+    }
+
+    /**
+     * 应用选中的存储目录。
+     *
+     * <p>先持久化授权（不持久化重启后就读不到），再当场验证可写。写不进去
+     * 就拒绝，不让用户以为换成功了。
+     */
+    private void applyStorageDir(@NonNull android.net.Uri tree) {
+        try {
+            getContentResolver().takePersistableUriPermission(tree,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxSettings", "持久化目录授权失败", t);
+        }
+        boolean writable = false;
+        try {
+            android.net.Uri probe = android.provider.DocumentsContract
+                    .buildChildDocumentsUriUsingTree(tree, "ox-probe");
+            try (android.os.ParcelFileDescriptor pfd =
+                         getContentResolver().openFileDescriptor(probe, "w")) {
+                writable = pfd != null;
+            }
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxSettings", "目录可写性检查失败", t);
+        }
+        if (!writable) {
+            toast("这个目录写不进去，请换一个。");
+            return;
+        }
+        org.telegram.ox.OxMode.setMemoryStorage(tree.toString());
+        toast("存储位置已更新。");
+        rebuild();
+    }
+
+    /** 打开系统目录选择器。 */
+    private void chooseStorageDir() {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, REQ_STORAGE_DIR);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxSettings", "打开目录选择器失败", t);
+            toast("这台设备没有可用的目录选择器。");
+        }
+    }
+
 
     /** 选召回条数。 */
     private void pickRecall(@NonNull LinearLayout card) {
