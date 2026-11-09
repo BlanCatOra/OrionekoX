@@ -95,8 +95,22 @@ public class OxAttachPanel {
         // 原来不收：键盘弹出时点「+」，面板和键盘同时占屏——面板吃掉上半屏、
         // 键盘吃掉下半屏，输入胶囊被夹在中间，两边都挤。用户还得手动收键盘。
         // 实测 mInputShown 一直是 true。
+        // 收键盘是异步的——hide(ime) 只是发个请求，键盘还在。
+        // 面板立刻 show() 会按「键盘占着下半屏」的尺寸算位置，算完键盘才收，
+        // 面板就落在屏幕外（实测键盘开着时点「+」，面板 0 个元素）。
+        // 延一帧等键盘真的收下去再开。
+        // 不判断键盘在不在——直接收 + 延一帧再开。
+        //
+        // 判据不可靠：getWindowVisibleDisplayFrame 在聊天页拿不到正确值
+        // （实测键盘明明开着，判成 false，面板还是按错误尺寸算位置）。
+        // 统一走「收键盘 → 等 150ms → 开面板」，键盘没开时这 150ms 用户
+        // 感知不到，键盘开着时正好等它收完。
         hideIme(anchor);
+        anchor.postDelayed(() -> openPanel(anchor, listener), 150);
+    }
 
+    /** 真正建面板并显示。 */
+    private void openPanel(@NonNull View anchor, @NonNull OnPick listener) {
         ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
         int text = page.color("foreground", 0xFF000000);
         int secondary = page.color("secondary", 0xFF888888);
