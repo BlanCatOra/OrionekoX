@@ -1407,6 +1407,20 @@ public class OxOnboardingOxView extends FrameLayout {
      * 这里收到就重建列表，状态立刻反映真实结果。
      */
     void onPermissionResult() {
+        // R04：把每项权限的真实结果记下来，事后可回看。
+        if (getContext() instanceof Activity) {
+            Activity act = (Activity) getContext();
+            for (org.telegram.ox.OxPermissions.Item item
+                    : org.telegram.ox.OxPermissions.items()) {
+                org.telegram.ox.OxPermissions.State st =
+                        org.telegram.ox.OxPermissions.state(act, item, act);
+                org.telegram.ox.OxPlanLog.append(act,
+                        org.telegram.ox.OxPlanLog.Kind.PERMISSION,
+                        item.label,
+                        org.telegram.ox.OxPermissions.label(st),
+                        "");
+            }
+        }
         rebuildPermissions();
     }
 

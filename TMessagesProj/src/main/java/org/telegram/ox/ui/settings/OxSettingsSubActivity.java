@@ -257,6 +257,12 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 this::pickPackages), lp());
         c3.addView(divider());
         c3.addView(row("安装勾选的组件", "装到容器里", this::installPackages), lp());
+        c3.addView(divider());
+        // R04：结束后可回看真实结果。
+        int logCount = org.telegram.ox.OxPlanLog.read(this).size();
+        c3.addView(row("执行记录",
+                logCount == 0 ? "还没有记录" : logCount + " 条",
+                this::showPlanLog), lp());
         col.addView(c3, lp());
     }
 
@@ -333,8 +339,15 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 String r = org.telegram.ox.OxContainerManager.ensureInstalled();
                 if ("ready".equals(r)) {
                     message = "安装完成。\n\n" + org.telegram.ox.OxContainerManager.rootfsDiagnostics();
+                    // R04：容器安装结果也记一笔。
+                    org.telegram.ox.OxPlanLog.append(this,
+                            org.telegram.ox.OxPlanLog.Kind.CONTAINER,
+                            "OxLinux 容器", "成功", "");
                 } else {
                     message = "安装失败：" + r;
+                    org.telegram.ox.OxPlanLog.append(this,
+                            org.telegram.ox.OxPlanLog.Kind.CONTAINER,
+                            "OxLinux 容器", "失败", r);
                 }
             } catch (Throwable t) {
                 message = "安装失败：" + (t.getMessage() == null
@@ -413,6 +426,9 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 sb.append(r.ok ? "✓ " : "✗ ").append(name)
                         .append(" — ").append(r.detail).append("\n");
                 if (r.ok) ok++;
+                // R04：把每个组件的真实结果记下来，关掉弹窗后还能回看。
+                org.telegram.ox.OxPlanLog.append(this, org.telegram.ox.OxPlanLog.Kind.PACKAGE,
+                        name, r.ok ? "成功" : "失败", r.detail);
             }
             final String text = "成功 " + ok + " / " + results.size() + "\n\n" + sb;
             org.telegram.ox.OxRuntime.runOnUi(() -> {
@@ -720,6 +736,39 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             toast("这台设备没有可用的无障碍设置页。\n"
                     + "请手动打开：系统设置 › 无障碍");
         }
+    }
+
+    /**
+     * 显示计划执行记录。
+     *
+     * <p>R04：结束后可回看真实结果。按时间倒序列出，每条写清类型、对象、
+     * 结果、细节、时间。
+     */
+    private void showPlanLog() {
+        java.util.List<org.telegram.ox.OxPlanLog.Entry> list =
+                org.telegram.ox.OxPlanLog.read(this);
+        if (list.isEmpty()) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "执行记录",
+                    "还没有记录。\n\n装组件、申请权限、装容器之后，"
+                            + "真实结果会记在这里，关掉弹窗也能回看。", "好");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (org.telegram.ox.OxPlanLog.Entry e : list) {
+            if (shown >= 20) {
+                sb.append("…还有 ").append(list.size() - shown).append(" 条\n");
+                break;
+            }
+            sb.append(org.telegram.ox.OxPlanLog.formatTime(e.at))
+                    .append(" · ").append(org.telegram.ox.OxPlanLog.label(e.kind))
+                    .append(" · ").append(e.subject)
+                    .append(" → ").append(e.result);
+            if (!e.detail.isEmpty()) sb.append("（").append(e.detail).append("）");
+            sb.append("\n");
+            shown++;
+        }
+        org.telegram.ox.ui.component.OxDialog.alert(this, "执行记录", sb.toString(), "好");
     }
 
     /** 排版设置摘要。 */
