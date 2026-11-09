@@ -309,6 +309,11 @@
         </service>
 
         <activity
+            android:name="org.telegram.ox.ui.settings.OxTypographyPage"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
+        <activity
             android:name="org.telegram.ox.ui.settings.OxAdvancedPage"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />

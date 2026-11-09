@@ -731,6 +731,59 @@ public class OxMode {
     }
 
     /**
+     * 正文字体族。
+     *
+     * <p>只列项目里真有字形的字体：regular / medium / serif / mono。
+     * 不提供「系统字体」选项——Q03 明确要求不跳到系统字体页代替。
+     */
+    public static String getBodyFont() {
+        try {
+            String v = prefs().getString("body_font", "regular");
+            return v == null ? "regular" : v;
+        } catch (Throwable t) {
+            return "regular";
+        }
+    }
+
+    /** 设置正文字体族。只接受已知值。 */
+    public static void setBodyFont(String v) {
+        String id = v == null ? "regular" : v;
+        if (!"regular".equals(id) && !"medium".equals(id)
+                && !"serif".equals(id) && !"mono".equals(id)) {
+            id = "regular";
+        }
+        try {
+            prefs().edit().putString("body_font", id).apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写正文字体失败", t);
+        }
+    }
+
+    /**
+     * 正文字号缩放。
+     *
+     * <p>0.85 / 1.0 / 1.15 / 1.3 四档，存成浮点。夹在 0.8–1.4：
+     * 再小看不清，再大排版会崩。
+     */
+    public static float getBodyScale() {
+        try {
+            float v = prefs().getFloat("body_scale", 1f);
+            return Math.max(0.8f, Math.min(1.4f, v));
+        } catch (Throwable t) {
+            return 1f;
+        }
+    }
+
+    public static void setBodyScale(float v) {
+        float s = Math.max(0.8f, Math.min(1.4f, v));
+        try {
+            prefs().edit().putFloat("body_scale", s).apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写正文字号失败", t);
+        }
+    }
+
+    /**
      * 触感强度档位。
      *
      * <p>-1 = 跟随系统，0 = 关闭，1 = 轻，2 = 中，3 = 强。

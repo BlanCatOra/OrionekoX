@@ -696,6 +696,59 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         });
     }
 
+    /** 排版设置摘要。 */
+    @NonNull
+    private String typographyName() {
+        String font;
+        switch (org.telegram.ox.OxMode.getBodyFont()) {
+            case "medium": font = "中等"; break;
+            case "serif": font = "衬线"; break;
+            case "mono": font = "等宽"; break;
+            default: font = "常规"; break;
+        }
+        float s = org.telegram.ox.OxMode.getBodyScale();
+        String scale = Math.abs(s - 0.85f) < 0.01f ? "小"
+                : Math.abs(s - 1.15f) < 0.01f ? "大"
+                : Math.abs(s - 1.3f) < 0.01f ? "特大" : "标准";
+        return font + " · " + scale;
+    }
+
+    /**
+     * 选动效模式。
+     *
+     * <p>两档：完整 / 减少动态。选完立即用一次当前模式，让用户当场看到
+     * 差别——只改文字不给预览，等于让用户猜（Q04）。
+     */
+    private void pickMotionMode() {
+        boolean reduced = org.telegram.ox.OxMode.isReducedMotion();
+        String[] names = {"完整", "减少动态"};
+        org.telegram.ox.ui.component.OxDialog.Item[] items = {
+                new org.telegram.ox.ui.component.OxDialog.Item(names[0], false, !reduced),
+                new org.telegram.ox.ui.component.OxDialog.Item(names[1], false, reduced)};
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "动效", items, which -> {
+            if (which < 0 || which > 1) return;
+            org.telegram.ox.OxMode.setReducedMotion(which == 1);
+            // 选完立即按新模式播一次，让用户看到差别。
+            previewMotion();
+            rebuild();
+        });
+    }
+
+    /**
+     * 预览当前动效模式。
+     *
+     * <p>用页面上真实存在的控件做一次进入动画：完整模式能看到位移和淡入，
+     * 减少动态模式直接到位。用户看到的就是全局实际行为。
+     */
+    private void previewMotion() {
+        boolean reduced = org.telegram.ox.OxMode.isReducedMotion();
+        toast(reduced ? "减少动态：直接到位，无位移动画" : "完整：淡入 + 位移");
+        // 对内容区播一次，跟页面进入用的是同一套 OxMotion。
+        if (contentColumn != null) {
+            org.telegram.ox.ui.motion.OxMotion.fadeSlideIn(contentColumn, 8f);
+        }
+    }
+
     private void buildMaterial(@NonNull LinearLayout col) {
         col.addView(groupTitle("材质"), titleLp());
         LinearLayout material = card();
@@ -901,11 +954,17 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("排版"), titleLp());
         LinearLayout c2 = card();
-        c2.addView(row("字体与字号", "跟随系统", () -> startActivity(new Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS))), lp());
+        // Q03：字体与字号在 App 内调，不跳系统显示设置。
+        // 原来这行直接 startActivity(ACTION_DISPLAY_SETTINGS)——那是把用户
+        // 推给系统，改的是整个系统的字号，不是这个 App 的。
+        c2.addView(row("字体与字号", typographyName(),
+                () -> startActivity(new Intent(this, OxTypographyPage.class))), lp());
         c2.addView(divider());
-        c2.addView(row("动效", org.telegram.ox.OxMode.isReducedMotion()?"减少动态":"完整", () -> {
-            org.telegram.ox.OxMode.setReducedMotion(!org.telegram.ox.OxMode.isReducedMotion());recreate();
-        }), lp());
+        // Q04：动效要有可操作预览，不能只给一个开关。
+        c2.addView(row("动效", org.telegram.ox.OxMode.isReducedMotion() ? "减少动态" : "完整",
+                this::pickMotionMode), lp());
+        c2.addView(divider());
+        c2.addView(row("预览动效", "点一下看当前模式", this::previewMotion), lp());
         col.addView(c2, lp());
     }
 
