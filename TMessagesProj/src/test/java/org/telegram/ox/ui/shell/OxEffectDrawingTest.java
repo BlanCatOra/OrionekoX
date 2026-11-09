@@ -22,6 +22,8 @@ public class OxEffectDrawingTest {
             "OxScrollIndicatorView", "OxMistTransitionView",
             "OxFoldOpenView", "OxLiquidSelectView",
             "OxParticleTextureView", "OxSpatialRingView",
+            "OxGlassOpticsView", "OxFrostLayerView",
+            "OxLiquidObjectView", "OxLineSenseView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -51,6 +53,10 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("liquid_select"));
         assertNotNull(OxEffect.get("particle_texture"));
         assertNotNull(OxEffect.get("spatial_ring"));
+        assertNotNull(OxEffect.get("glass_optics"));
+        assertNotNull(OxEffect.get("frost_layers"));
+        assertNotNull(OxEffect.get("liquid_object"));
+        assertNotNull(OxEffect.get("ox_line"));
     }
 
     @Test public void continuousEffectsAreMarked() {
@@ -69,6 +75,11 @@ public class OxEffectDrawingTest {
         assertTrue(OxEffect.get("spatial_ring").continuous);
         // 粒子纹理是静态样本，不需要逐帧。
         assertFalse(OxEffect.get("particle_texture").continuous);
+        assertTrue(OxEffect.get("liquid_object").continuous);
+        assertTrue(OxEffect.get("frost_layers").continuous);
+        // 玻璃光学与线条感应是静态样本，不需要逐帧常驻。
+        assertFalse(OxEffect.get("glass_optics").continuous);
+        assertFalse(OxEffect.get("ox_line").continuous);
     }
 
     @Test public void drawingViewsAreNotContentLayers() {
@@ -76,7 +87,8 @@ public class OxEffectDrawingTest {
         for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading",
                 "ox_particles", "ink_spread", "edge_glow", "orbit_dots",
                 "scroll_indicator", "mist_transition", "fold_open", "liquid_select",
-                "particle_texture", "spatial_ring"}) {
+                "particle_texture", "spatial_ring", "glass_optics", "frost_layers",
+                "liquid_object", "ox_line"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -87,7 +99,8 @@ public class OxEffectDrawingTest {
         for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading",
                 "ox_particles", "ink_spread", "edge_glow", "orbit_dots",
                 "scroll_indicator", "mist_transition", "fold_open", "liquid_select",
-                "particle_texture", "spatial_ring"}) {
+                "particle_texture", "spatial_ring", "glass_optics", "frost_layers",
+                "liquid_object", "ox_line"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }

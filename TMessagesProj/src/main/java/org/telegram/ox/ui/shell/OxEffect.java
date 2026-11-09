@@ -75,7 +75,7 @@ public final class OxEffect {
         add(m, "ascii_lens", "ASCII 镜片滤镜", "只作用于预览，不改正文", false, false);
         add(m, "liquid_object", "液体物体样本", "流场与玻璃层分别控制", false, true);
         add(m, "frost_layers", "霜层/雾层分离", "可选融化效果，不削弱阅读保护", false, true);
-        add(m, "glass_optics", "玻璃光学分层", "法线、深度、菲涅耳、高光、色散", false, true);
+        add(m, "glass_optics", "玻璃光学分层", "法线、深度、菲涅耳、高光、色散", false, false);
         // 交互
         add(m, "soft_menu", "柔光快捷菜单", "单手可达、边缘避让、可回退普通网格", false, true);
         add(m, "stagger_menu", "交错展开菜单", "中断接续、立即可取消", false, true);
