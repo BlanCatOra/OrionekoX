@@ -32,7 +32,44 @@ final class OxCardGrid extends ViewGroup implements org.telegram.ox.ui.shell.OxM
         placeholder.setColor((ink&0xFFFFFF)|0x70000000);placeholder.setStyle(android.graphics.Paint.Style.STROKE);placeholder.setStrokeWidth(d);
         canvas.drawRoundRect(rect,18*d,18*d,placeholder);
     }
-    void setOrder(List<OxCardData> data){order=new ArrayList<>();for(OxCardData d:data)if(!d.hidden)order.add(d);requestLayout();}
+    /**
+     * 换顺序（LB16）。
+     *
+     * <p>同一批卡片在两个视图之间重排时，位置变化要有连续动画——不是
+     * 瞬间跳过去。用 LayoutTransition 捕获 onLayout 里的 child.layout()
+     * 位移，CHANGE 动画负责「同一个元素从旧位置滑到新位置」。
+     *
+     * <p>减动效时关掉动画，直接跳。
+     */
+    void setOrder(List<OxCardData> data){
+        order=new ArrayList<>();
+        for(OxCardData d:data)if(!d.hidden)order.add(d);
+        if (org.telegram.ox.OxMode.isReducedMotion()) setLayoutTransition(null);
+        else if (getLayoutTransition() == null) setLayoutTransition(buildTransition());
+        requestLayout();
+    }
+
+    /** 重排动画：位移 + 淡入淡出，时长跟全局动效档位。 */
+    private static android.animation.LayoutTransition buildTransition() {
+        android.animation.LayoutTransition t = new android.animation.LayoutTransition();
+        long dur = org.telegram.ox.ui.motion.OxMotion.duration("standard");
+        t.setDuration(dur);
+        t.setInterpolator(android.animation.LayoutTransition.APPEARING,
+                org.telegram.ox.ui.motion.OxMotion.easing("standard"));
+        t.setInterpolator(android.animation.LayoutTransition.DISAPPEARING,
+                org.telegram.ox.ui.motion.OxMotion.easing("standard"));
+        t.setInterpolator(android.animation.LayoutTransition.CHANGE_APPEARING,
+                org.telegram.ox.ui.motion.OxMotion.easing("standard"));
+        t.setInterpolator(android.animation.LayoutTransition.CHANGE_DISAPPEARING,
+                org.telegram.ox.ui.motion.OxMotion.easing("standard"));
+        t.setInterpolator(android.animation.LayoutTransition.CHANGING,
+                org.telegram.ox.ui.motion.OxMotion.easing("standard"));
+        // 卡片重排只关心位移，不淡出——淡出会让「同一元素」看起来像换了一个。
+        t.setDuration(android.animation.LayoutTransition.CHANGING, dur);
+        t.disableTransitionType(android.animation.LayoutTransition.DISAPPEARING);
+        t.disableTransitionType(android.animation.LayoutTransition.APPEARING);
+        return t;
+    }
     @Override protected void onMeasure(int widthSpec,int heightSpec){
         int width=MeasureSpec.getSize(widthSpec),available=width-getPaddingLeft()-getPaddingRight();
         columns=getResources().getConfiguration().fontScale>=1.6f?1:2;

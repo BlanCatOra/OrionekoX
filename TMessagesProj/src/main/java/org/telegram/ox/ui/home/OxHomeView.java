@@ -163,6 +163,14 @@ public class OxHomeView extends FrameLayout {
     private List<OxCardStore.Entry> editBefore;
     private List<OxCardStore.Entry> dragBefore;
     @NonNull private final TextView titleView;
+
+    /**
+     * 当前视图（LB16）：false = 家，true = Agent。
+     *
+     * <p>两个视图是同一批卡片的不同顺序——不是两套列表。切换时同一张
+     * 卡片从旧位置滑到新位置，靠 OxCardGrid 的 LayoutTransition。
+     */
+    private boolean agentView;
     /** Floating controls; the gaps let the card stream show and receive touches. */
     @NonNull private final FrameLayout headerBar;
     @NonNull private final FrameLayout moreButton;
@@ -190,6 +198,13 @@ public class OxHomeView extends FrameLayout {
         titleView.setTypeface(OxFonts.medium(context));
         titleView.setIncludeFontPadding(false);
         titleView.setTag("home-title");
+        // 点标题切换视图（LB16）。
+        //
+        // 首页只有「家」一个标题位，塞不下第二个按钮；点标题切换是最省事
+        // 也最容易发现的落点。切换时同一批卡片重排，不是换一套列表。
+        titleView.setClickable(true);
+        titleView.setFocusable(true);
+        titleView.setOnClickListener(v -> setAgentView(!agentView));
         titleView.setGravity(Gravity.CENTER);
         titleView.setMinHeight(dp(44));
         titleView.setPadding(dp(12), dp(4), dp(12), dp(4));
@@ -571,6 +586,58 @@ public class OxHomeView extends FrameLayout {
      * 消息排第一，因为聊天是这个软件的主要功能。
      */
     @NonNull
+    /**
+     * 切换家 / Agent 视图（LB16）。
+     *
+     * <p>两个视图用同一批卡片，只是顺序不同：
+     * - 家：消息 → 记忆 → 设定文件 → 终端 → 待办 → 便签 → 日记
+     * - Agent：设定文件 → 记忆 → 终端 → 消息 → 待办 → 便签 → 日记
+     *
+     * <p>卡片 id 不变，所以是「同一元素连续重排」——LayoutTransition
+     * 负责把每张卡从旧位置滑到新位置。
+     */
+    public void setAgentView(boolean on) {
+        if (agentView == on) return;
+        agentView = on;
+        titleView.setText(on ? "Agent" : "\u5bb6");
+        titleView.setContentDescription(on ? "Agent 视图，点击切回家" : "家，点击切到 Agent 视图");
+        List<OxCardData> next = new ArrayList<>(cardData);
+        if (on) {
+            // Agent 视图：把设定文件、记忆、终端提到前面。
+            next.sort((a, b) -> Integer.compare(agentRank(a.id), agentRank(b.id)));
+        } else {
+            // 家视图：恢复默认顺序（按 defaultCards 的原始次序）。
+            List<OxCardData> base = defaultCards();
+            List<String> order = new ArrayList<>();
+            for (OxCardData d : base) order.add(d.id);
+            next.sort((a, b) -> Integer.compare(order.indexOf(a.id), order.indexOf(b.id)));
+        }
+        cardData.clear();
+        cardData.addAll(next);
+        cards.setOrder(cardData);
+        // 顺序落盘：用户切过去再切回来，不该丢。
+        persistOrder();
+    }
+
+    /** Agent 视图里的优先级：数字小的排前面。未知卡片排最后。 */
+    private static int agentRank(@NonNull String id) {
+        switch (id) {
+            case "files": return 0;
+            case "memory": return 1;
+            case "terminal": return 2;
+            case "messages": return 3;
+            case "todo": return 4;
+            case "notes": return 5;
+            case "diary": return 6;
+            default: return 99;
+        }
+    }
+
+    /** 当前是否 Agent 视图。 */
+    public boolean isAgentView() {
+        return agentView;
+    }
+
     private List<OxCardData> defaultCards() {
         List<OxCardData> out = new ArrayList<>();
         android.content.Context ctx = getContext();
