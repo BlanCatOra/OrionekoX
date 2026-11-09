@@ -57,6 +57,39 @@ public class OxConversationTest {
         JSONObject recovery=first.getJSONObject(2);assertEquals("tool",recovery.getString("role"));assertEquals("call-a",recovery.getString("tool_call_id"));
         assertTrue(recovery.getString("content").contains("Execution outcome is unknown"));assertEquals(3,source.size());
     }
+    /**
+     * A tool-produced image is appended as a user message with image_url parts,
+     * because OpenAI tool messages can only carry text. That message must be
+     * replayable: rejecting it used to kill the whole conversation on the next
+     * turn with "历史模型消息类型无效".
+     */
+    @Test public void toolProducedImageMessageSurvivesHistoryReplay()throws Exception{
+        JSONObject callMsg=call();
+        JSONObject result=new JSONObject().put("role","tool").put("tool_call_id","call-a")
+                .put("content","image a.png (10x10, 200 bytes, image/jpeg)");
+        JSONArray parts=new JSONArray()
+                .put(new JSONObject().put("type","text").put("text","（工具返回的图片，供你查看。）"))
+                .put(new JSONObject().put("type","image_url")
+                        .put("image_url",new JSONObject().put("url","data:image/jpeg;base64,AQID")));
+        OxChatEntry image=new OxChatEntry("user","",3);
+        image.id="img";image.turnId="a";image.kind="tool_image";
+        image.contextMessage=new JSONObject().put("role","user").put("content",parts).toString();
+
+        List<OxChatEntry> source=Arrays.asList(user("a","看这张图"),wire("call","a",callMsg),
+                wire("result","a",result),image,answer("reply","a","看到了"),user("b","下一句"));
+
+        // Must not throw.
+        JSONArray messages=prepare(source,"b",0);
+        StringBuilder dump=new StringBuilder();
+        for(int i=0;i<messages.length();i++)dump.append(i).append(':').append(messages.getJSONObject(i).getString("role")).append(' ');
+        assertEquals(dump.toString(),6,messages.length());
+        // Order: user, assistant(tool_calls), tool(result), assistant(reply), user(image), user(next)
+        JSONObject replayed=messages.getJSONObject(4);
+        assertEquals(dump.toString(),"user",replayed.getString("role"));
+        assertEquals("image_url",replayed.getJSONArray("content").getJSONObject(1).getString("type"));
+        assertEquals("下一句",messages.getJSONObject(5).getString("content"));
+    }
+
     @Test public void orphanToolResultsFailInsteadOfProducingInvalidProtocol()throws Exception{
         JSONObject result=new JSONObject().put("role","tool").put("tool_call_id","orphan").put("content","value");
         try{prepare(Arrays.asList(user("a","one"),wire("result","a",result)),"a",0);fail();}catch(IOException expected){}

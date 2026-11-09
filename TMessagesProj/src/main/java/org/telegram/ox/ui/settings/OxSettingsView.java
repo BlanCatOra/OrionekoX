@@ -200,6 +200,7 @@ public class OxSettingsView extends FrameLayout {
         {   // 隐私（折叠组）
             {"privacy", "privmode", "check", "\u672c\u5730\u6a21\u5f0f"},
             {"privacy", "log", "file", "\u65e5\u5fd7"},
+            {"privacy", "diagnostics", "share", "\u8bca\u65ad\u62a5\u544a"},
         },
         {   // 关于（折叠组）
             {"about", "version", "file", "\u7248\u672c\u53f7"},
@@ -847,6 +848,8 @@ public class OxSettingsView extends FrameLayout {
             }
             case "log":
                 return "\u4ec5\u9519\u8bef";
+            case "diagnostics":
+                return "\u9884\u89c8\u540e\u5bfc\u51fa";
             case "version":
                 return org.telegram.ox.OxMode.versionName();
             case "license":

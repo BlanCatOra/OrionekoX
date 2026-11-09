@@ -302,6 +302,10 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 startActivity(new android.content.Intent(this,
                         org.telegram.ox.ui.settings.OxBackupPage.class));
                 break;
+            // ---------- 隐私 ----------
+            case "diagnostics":
+                showDiagnostics();
+                break;
             // ---------- 关于 ----------
             case "version":
                 showVersionInfo();
@@ -318,6 +322,89 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             default:
                 org.telegram.ox.ui.component.OxDialog.toast(this, label + "\uff1a\u8fd9\u4e00\u9879\u8fd8\u5728\u5f00\u53d1\u4e2d");
                 break;
+        }
+    }
+
+    /**
+     * 诊断报告：先预览，再由用户决定导出还是取消。
+     *
+     * <p>NX08 要求「用户预览/导出/取消/清理；不自动上传」。所以这里不直接
+     * 写文件，也不发任何请求——只把脱敏后的文本摆出来，导出是用户按的。
+     */
+    private void showDiagnostics() {
+        String report = org.telegram.ox.OxDiagnostics.build(readLogTail());
+        org.telegram.ox.ui.component.OxDialog.form(this,
+                "\u8bca\u65ad\u62a5\u544a",
+                buildDiagnosticsBody(report),
+                "\u5bfc\u51fa",
+                () -> exportDiagnostics(report));
+    }
+
+    /** 预览正文：说明 + 前若干行，够看清内容又不至于把对话框撑爆。 */
+    @NonNull
+    private android.view.View buildDiagnosticsBody(@NonNull String report) {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = Math.round(4 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+
+        android.widget.TextView note = new android.widget.TextView(this);
+        note.setText("\u4e0b\u9762\u662f\u5373\u5c06\u5bfc\u51fa\u7684\u5168\u90e8\u5185\u5bb9\uff0c"
+                + "\u5df2\u8131\u654f\u3002\u4e0d\u4f1a\u81ea\u52a8\u4e0a\u4f20\uff0c"
+                + "\u4e5f\u4e0d\u4f1a\u53d1\u9001\u5230\u4efb\u4f55\u670d\u52a1\u5668\u3002");
+        note.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        note.setAlpha(0.72f);
+        box.addView(note);
+
+        android.widget.TextView body = new android.widget.TextView(this);
+        body.setText(report);
+        body.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
+        body.setTypeface(android.graphics.Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(body);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, Math.round(320 * getResources().getDisplayMetrics().density));
+        lp.topMargin = pad;
+        box.addView(scroll, lp);
+        return box;
+    }
+
+    /** 导出：写进应用私有目录，给出真实路径；失败如实报错。 */
+    private void exportDiagnostics(@NonNull String report) {
+        try {
+            java.io.File dir = new java.io.File(getFilesDir(), "oxdiagnostics");
+            if (!dir.exists() && !dir.mkdirs()) throw new java.io.IOException("\u65e0\u6cd5\u521b\u5efa\u76ee\u5f55");
+            String name = "diagnostics-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                    .format(new java.util.Date()) + ".md";
+            java.io.File out = new java.io.File(dir, name);
+            try (java.io.FileOutputStream stream = new java.io.FileOutputStream(out)) {
+                stream.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            org.telegram.ox.ui.component.OxDialog.alert(this,
+                    "\u5df2\u5bfc\u51fa",
+                    "\u5199\u5165 " + out.getAbsolutePath() + "\uff08" + out.length() + " \u5b57\u8282\uff09\u3002");
+        } catch (Exception failure) {
+            org.telegram.ox.ui.component.OxDialog.alert(this,
+                    "\u5bfc\u51fa\u5931\u8d25", String.valueOf(failure.getMessage()));
+        }
+    }
+
+    /** 取日志尾巴；取不到就返回空串，报告里会写明没有日志。 */
+    @NonNull
+    private String readLogTail() {
+        try {
+            Process process = new ProcessBuilder("logcat", "-d", "-t", "400")
+                    .redirectErrorStream(true).start();
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) sb.append(line).append('\n');
+            process.waitFor();
+            return sb.toString();
+        } catch (Exception unavailable) {
+            return "";
         }
     }
 

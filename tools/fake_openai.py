@@ -25,6 +25,21 @@ TOOL_REPLY = "我来查一下容器的系统信息。"
 
 LOG = []
 
+# Pipe-form argument order for TOOL:<name>:a|b|c on devices where `adb shell
+# input text` cannot type quotes or braces.
+PIPE_KEYS = {
+    "edit_file": ["path", "oldText", "newText"],
+    "read_file": ["path"],
+    "write_file": ["path", "content"],
+    "list_dir": ["path"],
+    "glob": ["pattern", "path"],
+    "grep": ["query", "path"],
+    "view_image": ["path"],
+    "memory_search": ["query"],
+    "open_url": ["url"],
+    "http_get": ["url"],
+}
+
 
 def sse(handler, chunks):
     # Connection: close 是必须的。
@@ -61,7 +76,15 @@ def text_stream(text):
     return out
 
 
-def tool_stream():
+def tool_stream(name="container_status", args="{}"):
+    """Ask for one tool call.
+
+    The name and arguments are driven by the user message so a single fake
+    backend can exercise every registered tool (NX01-NX08 verification).
+    Arguments are streamed in two halves on purpose: the app must accumulate
+    partial argument deltas, and a single-chunk argument would not prove that.
+    """
+    half = len(args) // 2
     return [
         {"id": "cmpl-fake", "object": "chat.completion.chunk", "model": "fake-model",
          "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]},
@@ -70,10 +93,10 @@ def tool_stream():
         {"id": "cmpl-fake", "object": "chat.completion.chunk", "model": "fake-model",
          "choices": [{"index": 0, "delta": {"tool_calls": [
              {"index": 0, "id": "call-1", "type": "function",
-              "function": {"name": "container_status", "arguments": ""}}]}}]},
+              "function": {"name": name, "arguments": args[:half]}}]}}]},
         {"id": "cmpl-fake", "object": "chat.completion.chunk", "model": "fake-model",
          "choices": [{"index": 0, "delta": {"tool_calls": [
-             {"index": 0, "function": {"arguments": "{}"}}]}}]},
+             {"index": 0, "function": {"arguments": args[half:]}}]}}]},
         {"id": "cmpl-fake", "object": "chat.completion.chunk", "model": "fake-model",
          "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
     ]
@@ -121,9 +144,25 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     last = str(c)
                 break
-        has_tool_result = any(m.get("role") == "tool" for m in msgs)
+        # Only the LAST message matters.
+        #
+        # Checking "any tool message exists" was wrong: once a conversation has
+        # run one tool call, every later turn still contains that old tool row,
+        # so the fake backend answered as if the new call had already returned
+        # and never emitted a tool_calls chunk. The app then showed the canned
+        # "工具回来了" reply without ever invoking the tool.
+        has_tool_result = bool(msgs) and msgs[-1].get("role") == "tool"
+        tool_names = [((t.get("function") or {}).get("name")) for t in (req.get("tools") or [])]
         LOG.append({"path": self.path, "user": last, "hasToolResult": has_tool_result,
-                    "tools": len(req.get("tools") or [])})
+                    "roles": [m.get("role") for m in msgs],
+                    "lastMsg": str(msgs[-1])[:300] if msgs else None,
+                    "tools": len(req.get("tools") or []),
+                    "toolNames": tool_names,
+                    # The LAST tool message is the one this turn produced; the
+                    # first one belongs to an older turn and would misreport.
+                    "toolResultPreview": next((str(m.get("content"))[:300]
+                                               for m in reversed(msgs)
+                                               if m.get("role") == "tool"), None)})
 
         if not req.get("stream"):
             self._json({"id": "cmpl-fake", "object": "chat.completion", "model": "fake-model",
@@ -131,9 +170,35 @@ class Handler(BaseHTTPRequestHandler):
                                      "finish_reason": "stop"}]})
             return
 
-        # First turn asks for a tool; the turn after the tool result answers in sentences.
-        if "TOOLTEST" in last and not has_tool_result:
-            sse(self, tool_stream())
+        # First turn asks for a tool; the turn after the tool result answers.
+        #
+        # Two ways to ask for a tool call:
+        #   TOOLTEST                      -> container_status {} (legacy smoke test)
+        #   TOOL:<name>:<json-arguments>  -> that exact tool, so one backend can
+        #                                    drive every registered tool.
+        name, args = None, "{}"
+        if not has_tool_result:
+            if last.startswith("TOOL:"):
+                rest = last[5:]
+                sep = rest.find(":")
+                if sep > 0:
+                    name, args = rest[:sep], rest[sep + 1:]
+                else:
+                    name = rest
+                # Tilde form: TOOL:<name>:a~b~c
+                #
+                # `adb shell input text` cannot type quotes or braces reliably, so
+                # the tilde form lets a device test drive any tool without them.
+                # The fake backend turns it into the real JSON arguments.
+                if "~" in args:
+                    parts = args.split("~")
+                    args = json.dumps(dict(zip(PIPE_KEYS.get(name, []), parts)), ensure_ascii=False)
+                elif args and not args.startswith("{"):
+                    args = json.dumps({PIPE_KEYS.get(name, ["path"])[0]: args}, ensure_ascii=False)
+            elif "TOOLTEST" in last:
+                name = "container_status"
+        if name and not has_tool_result:
+            sse(self, tool_stream(name, args))
         elif has_tool_result:
             sse(self, text_stream("工具回来了。容器是就绪的。"))
         else:

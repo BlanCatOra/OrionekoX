@@ -54,7 +54,12 @@ public final class OxConversation {
                 if(entry.contextMessage!=null){
                     JSONObject wire=new JSONObject(entry.contextMessage);
                     copy.role=wire.getString("role");
-                    if(!"assistant".equals(copy.role)&&!"tool".equals(copy.role))throw new IOException("历史模型消息类型无效");
+                    // user is legal here: a tool-produced image is appended as a
+                    // user message with image_url parts, because OpenAI tool
+                    // messages can only carry text. Rejecting it killed the whole
+                    // conversation on the next turn ("历史模型消息类型无效").
+                    if(!"assistant".equals(copy.role)&&!"tool".equals(copy.role)&&!"user".equals(copy.role))
+                        throw new IOException("历史模型消息类型无效");
                     copy.content=wire.has("tool_calls")?wire.toString():wire.optString("content","");
                 }
                 result.add(copy);
