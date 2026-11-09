@@ -53,6 +53,8 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     public static final String KIND_DIARY = "diary";
     public static final String KIND_ANNIVERSARY = "anniversary";
     public static final String KIND_WEEK = "week";
+    /** 记录：生活时间线。 */
+    public static final String KIND_RECORD = "record";
     /** 信件：长文编辑，复用列表页。 */
     public static final String KIND_LETTER = "letter";
 
@@ -75,14 +77,63 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     private LinearLayout content;
 
     /** 条目：标题 + 副标题 + 是否完成。 */
+    /**
+     * 一条生活记录。
+     *
+     * <p>各模块共用一个结构，但字段按模块语义使用：
+     * <ul>
+     *   <li>便签：title 正文、sub 摘要、color 颜色、pinned 置顶、archived 归档</li>
+     *   <li>记录：title 标题、sub 正文、at 发生时间、tags 标签</li>
+     *   <li>纪念日：title 名称、at 目标日期、repeat 重复规则</li>
+     *   <li>这周：title 目标、at 计划日、done 完成</li>
+     *   <li>信件：title 标题、sub 正文、status 草稿/待寄/已寄、at 定时送达</li>
+     *   <li>日记：title 标题、sub 正文、at 创建时间、edited 编辑时间</li>
+     * </ul>
+     *
+     * <p>不用「一个模块一个类」是因为它们都是「一条带时间的有序文本」，
+     * 拆开会让存储、排序、搜索各写一遍。字段语义由 kind 决定。
+     */
     private static final class Item {
+        String id = "";
         String title = "";
         String sub = "";
         boolean done = false;
+        /** 发生/计划/目标时间，毫秒；0 表示未设置。 */
+        long at = 0;
+        /** 创建时间，毫秒。 */
+        long created = 0;
+        /** 最后编辑时间，毫秒。 */
+        long edited = 0;
+        /** 便签颜色索引；其他模块忽略。 */
+        int color = 0;
+        /** 便签置顶。 */
+        boolean pinned = false;
+        /** 便签归档。 */
+        boolean archived = false;
+        /** 标签，逗号分隔。 */
+        String tags = "";
+        /** 信件状态：draft / queued / sent / received。 */
+        String status = "";
+        /** 重复规则：none / daily / weekly / monthly / yearly。 */
+        String repeat = "none";
 
         JSONObject toJson() {
             try {
-                return new JSONObject().put("t", title).put("s", sub).put("d", done);
+                JSONObject o = new JSONObject()
+                        .put("id", id)
+                        .put("t", title)
+                        .put("s", sub)
+                        .put("d", done)
+                        .put("at", at)
+                        .put("c", created)
+                        .put("e", edited)
+                        .put("col", color)
+                        .put("p", pinned)
+                        .put("ar", archived);
+                if (!tags.isEmpty()) o.put("tg", tags);
+                if (!status.isEmpty()) o.put("st", status);
+                if (!"none".equals(repeat)) o.put("rp", repeat);
+                return o;
             } catch (Exception e) {
                 return new JSONObject();
             }
@@ -90,10 +141,30 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
 
         static Item fromJson(@NonNull JSONObject o) {
             Item i = new Item();
+            i.id = o.optString("id", "");
             i.title = o.optString("t", "");
             i.sub = o.optString("s", "");
             i.done = o.optBoolean("d", false);
+            i.at = o.optLong("at", 0);
+            i.created = o.optLong("c", 0);
+            i.edited = o.optLong("e", 0);
+            i.color = o.optInt("col", 0);
+            i.pinned = o.optBoolean("p", false);
+            i.archived = o.optBoolean("ar", false);
+            i.tags = o.optString("tg", "");
+            i.status = o.optString("st", "");
+            i.repeat = o.optString("rp", "none");
             return i;
+        }
+
+        /** 稳定 ID：没有就按创建时间生成，不随改名变化。 */
+        @NonNull
+        String stableId() {
+            if (id == null || id.isEmpty()) {
+                id = "i" + (created > 0 ? created : System.currentTimeMillis())
+                        + Integer.toHexString(title.hashCode() & 0xFFFF);
+            }
+            return id;
         }
     }
 
@@ -209,6 +280,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             case KIND_DIARY: return "\u65e5\u8bb0";
             case KIND_ANNIVERSARY: return "\u7eaa\u5ff5\u65e5";
             case KIND_WEEK: return "\u8fd9\u5468";
+            case KIND_RECORD: return "\u8bb0\u5f55";
             case KIND_LETTER: return "\u4fe1\u4ef6";
             default: return "\u5f85\u529e";
         }
@@ -366,6 +438,22 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         col.addView(t, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 模块专属副标题：纪念日给倒计时、记录给时间、信件给状态。
+        // 这些不是装饰——用户扫一眼列表就要知道「还有几天」「什么时候」。
+        String meta = moduleMeta(item);
+        if (!meta.isEmpty()) {
+            TextView m = new TextView(this);
+            m.setText(meta);
+            m.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_SUB_SP);
+            m.setTypeface(OxFonts.medium(this));
+            m.setIncludeFontPadding(false);
+            m.setTextColor(color("accentText", 0xFF567500));
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = dp(3);
+            col.addView(m, mlp);
+        }
+
         if (!item.sub.isEmpty()) {
             TextView s = new TextView(this);
             s.setText(item.sub);
@@ -382,21 +470,201 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         row.addView(col, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 点行编辑，长按删除
+        // 点行编辑，长按给模块专属操作
         row.setOnClickListener(v -> editItem(idx));
         row.setOnLongClickListener(v -> {
-            OxDialog.confirm(this, "\u5220\u9664",
-                    "\u5220\u9664\u300c" + item.title + "\u300d\uff1f",
-                    "\u5220\u9664", () -> {
-                        items.remove(idx);
-                        save();
-                        render();
-                    }, true);
+            showItemActions(item, idx);
             return true;
         });
         OxMotion.press(row);
 
         return row;
+    }
+
+    /**
+     * 模块专属的一行元信息。
+     *
+     * <p>只显示真实计算出来的东西：倒计时按当前时间算，不写死；没有
+     * 日期就不显示，不编一个「今天」。
+     */
+    @NonNull
+    private String moduleMeta(@NonNull Item item) {
+        if (KIND_ANNIVERSARY.equals(kind)) {
+            if (item.at <= 0) return "";
+            long days = daysFromToday(item.at);
+            String base = formatDate(item.at);
+            if (days > 0) return base + " · 还有 " + days + " 天";
+            if (days == 0) return base + " · 就是今天";
+            return base + " · 已过 " + (-days) + " 天";
+        }
+        if (KIND_RECORD.equals(kind) || KIND_DIARY.equals(kind)) {
+            if (item.at <= 0) return "";
+            return formatDate(item.at);
+        }
+        if (KIND_LETTER.equals(kind)) {
+            String label = letterStatusLabel(item.status);
+            if (item.at > 0) return label + " · " + formatDate(item.at);
+            return label;
+        }
+        if (KIND_TODO.equals(kind) || KIND_WEEK.equals(kind)) {
+            if (item.at <= 0) return "";
+            return formatDate(item.at);
+        }
+        if (KIND_NOTES.equals(kind)) {
+            if (item.pinned) return "置顶";
+            if (item.archived) return "已归档";
+            return "";
+        }
+        return "";
+    }
+
+    /** 目标日期距今天几天；正数是未来。 */
+    private static long daysFromToday(long target) {
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        today.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        today.set(java.util.Calendar.MINUTE, 0);
+        today.set(java.util.Calendar.SECOND, 0);
+        today.set(java.util.Calendar.MILLISECOND, 0);
+        java.util.Calendar t = java.util.Calendar.getInstance();
+        t.setTimeInMillis(target);
+        t.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        t.set(java.util.Calendar.MINUTE, 0);
+        t.set(java.util.Calendar.SECOND, 0);
+        t.set(java.util.Calendar.MILLISECOND, 0);
+        long diff = t.getTimeInMillis() - today.getTimeInMillis();
+        return Math.round(diff / 86400000.0);
+    }
+
+    @NonNull
+    private static String formatDate(long at) {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+                .format(new java.util.Date(at));
+    }
+
+    @NonNull
+    private static String letterStatusLabel(@NonNull String status) {
+        switch (status) {
+            case "draft": return "草稿";
+            case "queued": return "待寄";
+            case "sent": return "已寄";
+            case "received": return "已收到";
+            default: return "";
+        }
+    }
+
+    /**
+     * 长按操作菜单。
+     *
+     * <p>不同模块的操作不一样：便签要置顶/颜色/归档，纪念日要改日期/重复，
+     * 信件要改状态。给同一套「删除」会漏掉各模块真正的业务动作。
+     */
+    private void showItemActions(@NonNull Item item, int idx) {
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        java.util.List<Runnable> actions = new java.util.ArrayList<>();
+
+        if (KIND_NOTES.equals(kind)) {
+            labels.add(item.pinned ? "取消置顶" : "置顶");
+            actions.add(() -> {
+                item.pinned = !item.pinned;
+                item.edited = System.currentTimeMillis();
+                sortItems();
+                save();
+                render();
+            });
+            labels.add("换颜色");
+            actions.add(() -> pickNoteColor(item));
+            labels.add(item.archived ? "取消归档" : "归档");
+            actions.add(() -> {
+                item.archived = !item.archived;
+                item.edited = System.currentTimeMillis();
+                sortItems();
+                save();
+                render();
+            });
+        } else if (KIND_ANNIVERSARY.equals(kind)) {
+            labels.add("改日期");
+            actions.add(() -> pickDate(item));
+            labels.add("改重复");
+            actions.add(() -> pickRepeat(item));
+        } else if (KIND_LETTER.equals(kind)) {
+            labels.add("改状态");
+            actions.add(() -> pickLetterStatus(item));
+        } else if (KIND_RECORD.equals(kind) || KIND_DIARY.equals(kind)
+                || KIND_TODO.equals(kind) || KIND_WEEK.equals(kind)) {
+            labels.add("改时间");
+            actions.add(() -> pickDate(item));
+        }
+
+        labels.add("删除");
+        actions.add(() -> OxDialog.confirm(this, "删除",
+                "删除「" + item.title + "」？",
+                "删除", () -> {
+                    items.remove(idx);
+                    save();
+                    render();
+                }, true));
+
+        String[] items = labels.toArray(new String[0]);
+        OxDialog.list(this, items, which -> {
+            if (which >= 0 && which < actions.size()) actions.get(which).run();
+        });
+    }
+
+    /** 便签颜色：六档，跟随皮肤强调色的深浅变体。 */
+    private void pickNoteColor(@NonNull Item item) {
+        String[] names = {"默认", "米黄", "浅绿", "浅蓝", "浅粉", "浅灰"};
+        OxDialog.list(this, names, which -> {
+            item.color = Math.max(0, which);
+            item.edited = System.currentTimeMillis();
+            save();
+            render();
+        });
+    }
+
+    /** 改日期：用系统日期选择器，选完写回 at。 */
+    private void pickDate(@NonNull Item item) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        if (item.at > 0) c.setTimeInMillis(item.at);
+        new android.app.DatePickerDialog(this, (view, year, month, day) -> {
+            java.util.Calendar picked = java.util.Calendar.getInstance();
+            picked.set(year, month, day, 0, 0, 0);
+            picked.set(java.util.Calendar.MILLISECOND, 0);
+            item.at = picked.getTimeInMillis();
+            item.edited = System.currentTimeMillis();
+            sortItems();
+            save();
+            render();
+        }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH),
+                c.get(java.util.Calendar.DAY_OF_MONTH)).show();
+    }
+
+    /** 改重复规则。 */
+    private void pickRepeat(@NonNull Item item) {
+        String[] keys = {"none", "daily", "weekly", "monthly", "yearly"};
+        String[] names = {"不重复", "每天", "每周", "每月", "每年"};
+        int current = 0;
+        for (int i = 0; i < keys.length; i++) if (keys[i].equals(item.repeat)) current = i;
+        OxDialog.list(this, names, which -> {
+            if (which < 0 || which >= keys.length) return;
+            item.repeat = keys[which];
+            item.edited = System.currentTimeMillis();
+            save();
+            render();
+        });
+    }
+
+    /** 改信件状态。 */
+    private void pickLetterStatus(@NonNull Item item) {
+        String[] keys = {"draft", "queued", "sent", "received"};
+        String[] names = {"草稿", "待寄", "已寄", "已收到"};
+        OxDialog.list(this, names, which -> {
+            if (which < 0 || which >= keys.length) return;
+            item.status = keys[which];
+            item.edited = System.currentTimeMillis();
+            sortItems();
+            save();
+            render();
+        });
     }
 
     @NonNull
@@ -415,12 +683,31 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     // 增删改
     // ══════════════════════════════════════════════════════
 
+    /**
+     * 新建一条。
+     *
+     * <p>按模块语义填字段，不是所有模块都只写一个标题：
+     * 便签要颜色、记录要发生时间、纪念日要日期和重复、信件要状态。
+     */
     private void addItem() {
-        OxDialog.prompt(this, "\u65b0\u5efa", "", text -> {
+        OxDialog.prompt(this, "新建", "", text -> {
             if (text == null || text.trim().isEmpty()) return;
             Item i = new Item();
             i.title = text.trim();
+            i.created = System.currentTimeMillis();
+            i.edited = i.created;
+            // 各模块的默认值：不填就是「现在」，用户可以再改。
+            if (KIND_RECORD.equals(kind) || KIND_DIARY.equals(kind)) {
+                i.at = i.created;
+            } else if (KIND_ANNIVERSARY.equals(kind)) {
+                i.at = i.created;
+                i.repeat = "yearly";
+            } else if (KIND_LETTER.equals(kind)) {
+                i.status = "draft";
+            }
+            i.stableId();
             items.add(0, i);
+            sortItems();
             save();
             render();
         });
@@ -429,11 +716,50 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     private void editItem(int idx) {
         if (idx < 0 || idx >= items.size()) return;
         Item item = items.get(idx);
-        OxDialog.prompt(this, "\u7f16\u8f91", item.title, text -> {
+        OxDialog.prompt(this, "编辑", item.title, text -> {
             if (text == null) return;
             item.title = text.trim();
+            item.edited = System.currentTimeMillis();
             save();
             render();
+        });
+    }
+
+    /**
+     * 排序规则按模块分：
+     * <ul>
+     *   <li>便签：置顶优先，然后按编辑时间倒序；归档的排最后</li>
+     *   <li>记录/日记：按发生时间倒序</li>
+     *   <li>纪念日：按目标日期升序（最近的在前）</li>
+     *   <li>待办/这周：未完成在前，然后按计划时间</li>
+     *   <li>信件：草稿在前，然后按送达时间</li>
+     * </ul>
+     *
+     * <p>排序必须稳定：同一批数据每次渲染顺序一致，否则用户会觉得列表在跳。
+     */
+    private void sortItems() {
+        java.util.Collections.sort(items, (a, b) -> {
+            if (KIND_NOTES.equals(kind)) {
+                if (a.archived != b.archived) return a.archived ? 1 : -1;
+                if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+                return Long.compare(b.edited > 0 ? b.edited : b.created,
+                        a.edited > 0 ? a.edited : a.created);
+            }
+            if (KIND_RECORD.equals(kind) || KIND_DIARY.equals(kind)) {
+                return Long.compare(b.at, a.at);
+            }
+            if (KIND_ANNIVERSARY.equals(kind)) {
+                return Long.compare(a.at, b.at);
+            }
+            if (KIND_LETTER.equals(kind)) {
+                int ra = "draft".equals(a.status) ? 0 : 1;
+                int rb = "draft".equals(b.status) ? 0 : 1;
+                if (ra != rb) return ra - rb;
+                return Long.compare(a.at, b.at);
+            }
+            // 待办 / 这周
+            if (a.done != b.done) return a.done ? 1 : -1;
+            return Long.compare(a.at, b.at);
         });
     }
 
