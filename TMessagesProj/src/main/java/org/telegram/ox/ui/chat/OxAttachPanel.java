@@ -81,6 +81,13 @@ public class OxAttachPanel {
     public void show(@NonNull View anchor, @NonNull OnPick listener) {
         if(popup!=null && popup.isShowing()){popup.dismiss();return;}
 
+        // 先收键盘再开面板（D03）。
+        //
+        // 原来不收：键盘弹出时点「+」，面板和键盘同时占屏——面板吃掉上半屏、
+        // 键盘吃掉下半屏，输入胶囊被夹在中间，两边都挤。用户还得手动收键盘。
+        // 实测 mInputShown 一直是 true。
+        hideIme(anchor);
+
         ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
         int text = page.color("foreground", 0xFF000000);
         int secondary = page.color("secondary", 0xFF888888);
@@ -111,6 +118,36 @@ public class OxAttachPanel {
 
         // A single live lens grows out of the attachment capsule. Scroll on short/large-font viewports.
         popup=new OxMorphMenu(anchor,body,340);popup.show();
+    }
+
+    /**
+     * 收起输入法。
+     *
+     * <p>面板要占下半屏，键盘也在下半屏——两者只能留一个。收键盘用
+     * WindowInsetsController，拿不到就退回 InputMethodManager。
+     */
+    private void hideIme(@NonNull View anchor) {
+        try {
+            android.view.WindowInsetsController c = null;
+            android.view.Window window = null;
+            if (context instanceof android.app.Activity) {
+                window = ((android.app.Activity) context).getWindow();
+            }
+            if (window != null) c = window.getInsetsController();
+            if (c != null) {
+                c.hide(android.view.WindowInsets.Type.ime());
+                return;
+            }
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) context
+                            .getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                android.os.IBinder token = anchor.getWindowToken();
+                if (token != null) imm.hideSoftInputFromWindow(token, 0);
+            }
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxAttachPanel", "收键盘失败", t);
+        }
     }
 
     @NonNull
