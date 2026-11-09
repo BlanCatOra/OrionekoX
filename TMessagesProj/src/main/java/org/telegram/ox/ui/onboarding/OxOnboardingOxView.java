@@ -308,6 +308,46 @@ public class OxOnboardingOxView extends FrameLayout {
         }
     }
 
+    /**
+     * 就地更新一行的勾选标记。
+     *
+     * <p>勾选框是行尾的一个圆形 View。这里只改它的背景和图标，不重建行。
+     */
+    private void setRowChecked(@NonNull View rowView, boolean checked) {
+        try {
+            View mark = rowView.findViewWithTag("rowCheck");
+            if (mark == null) return;
+            android.graphics.drawable.GradientDrawable d =
+                    new android.graphics.drawable.GradientDrawable();
+            d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            d.setColor(checked ? color("accent", 0xFFC8EF6A)
+                    : color("surfaceSunken", 0xFFF1EEE5));
+            if (!checked) d.setStroke(dp(1), color("borderColor", 0xFFDAD9CD));
+            mark.setBackground(d);
+            mark.setContentDescription(checked ? "已勾选" : "未勾选");
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxOnboarding", "更新勾选标记失败", t);
+        }
+    }
+
+    /**
+     * 把 fg 按比例混进 bg。
+     *
+     * @param ratio 0 = 全 bg，1 = 全 fg
+     */
+    private static int blend(int fg, int bg, float ratio) {
+        float r = Math.max(0f, Math.min(1f, ratio));
+        int a = Math.round(android.graphics.Color.alpha(fg) * r
+                + android.graphics.Color.alpha(bg) * (1 - r));
+        int rr = Math.round(android.graphics.Color.red(fg) * r
+                + android.graphics.Color.red(bg) * (1 - r));
+        int gg = Math.round(android.graphics.Color.green(fg) * r
+                + android.graphics.Color.green(bg) * (1 - r));
+        int bb = Math.round(android.graphics.Color.blue(fg) * r
+                + android.graphics.Color.blue(bg) * (1 - r));
+        return android.graphics.Color.argb(a, rr, gg, bb);
+    }
+
     private void updateBottom() {
         switch (page) {
             case 0:
@@ -335,7 +375,17 @@ public class OxOnboardingOxView extends FrameLayout {
         }
         boolean enabled = !(page == 1 && !legalAccepted);
         primaryBtn.setEnabled(enabled);
-        primaryBtn.setAlpha(enabled ? 1f : 0.4f);
+        // 背景色跟着状态走，不靠 alpha。
+        GradientDrawable pb = new GradientDrawable();
+        pb.setShape(GradientDrawable.RECTANGLE);
+        pb.setColor(enabled ? color("accent", 0xFFC8EF6A)
+                : blend(color("accent", 0xFFC8EF6A),
+                color("background", 0xFFF6F2E9), 0.18f));
+        pb.setCornerRadius(dp(PRIMARY_RADIUS));
+        primaryBtn.setBackground(pb);
+        primaryBtn.setTextColor(enabled ? color("accentOn", 0xFF141210)
+                : blend(color("accentOn", 0xFF141210),
+                color("background", 0xFFF6F2E9), 0.45f));
         balanceBottomActions();
     }
     private void balanceBottomActions(){
@@ -409,12 +459,19 @@ public class OxOnboardingOxView extends FrameLayout {
         setBackgroundColor(bg);
         scroll.setBackgroundColor(bg);
 
+        // 主按钮：禁用时用低饱和底色 + 淡字，不只靠 alpha。
+        //
+        // 原来无条件设成 accent 色，禁用态只靠 setAlpha(0.4) 压暗——
+        // 但 applyStyle 在 updateBottom 之后跑，setBackground 会把
+        // drawable 状态重置，alpha 看着还是满亮度（R01 实测：未勾选时
+        // 「下一步」仍是鲜绿色，像能点）。
         GradientDrawable primary = new GradientDrawable();
         primary.setShape(GradientDrawable.RECTANGLE);
-        primary.setColor(accent);
+        boolean primaryOn = primaryBtn.isEnabled();
+        primary.setColor(primaryOn ? accent : blend(accent, bg, 0.18f));
         primary.setCornerRadius(dp(PRIMARY_RADIUS));
         primaryBtn.setBackground(primary);
-        primaryBtn.setTextColor(accentOn);
+        primaryBtn.setTextColor(primaryOn ? accentOn : blend(accentOn, bg, 0.45f));
 
         GradientDrawable secondary = new GradientDrawable();
         secondary.setShape(GradientDrawable.RECTANGLE);
@@ -568,6 +625,8 @@ public class OxOnboardingOxView extends FrameLayout {
 
         if (checked != null) {
             FrameLayout check = new FrameLayout(getContext());
+            // 打 tag，供 setRowChecked 就地更新勾选标记，不用重建整行。
+            check.setTag("rowCheck");
             GradientDrawable cd = new GradientDrawable();
             cd.setShape(GradientDrawable.OVAL);
             if (checked) {
@@ -666,9 +725,6 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(repoCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(24));
-
-
     }
 
     // ==================================================================
@@ -682,18 +738,17 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(gap(16));
 
         LinearLayout legalCard = card();
+        // 第 0 页已经讲过 GPL 授权和再分发要求，这页不重复。
+        // 这里只说第 0 页没说的：许可全文在哪、离线可读、第三方组件。
         TextView legalBody = body(
-                "OrionekoX \u91c7\u7528 GNU GPL \u7b2c 3 \u7248"
-                        + "\uff08\u6216\u4efb\u4f55\u66f4\u65b0\u7248\u672c\uff09"
-                        + "\u6388\u6743\u3002\u4f60\u53ef\u4ee5\u81ea\u7531"
-                        + "\u4f7f\u7528\u3001\u4fee\u6539\u3001\u518d\u5206\u53d1\uff0c"
-                        + "\u518d\u5206\u53d1\u65f6\u9700\u540c\u6837\u5f00\u6e90"
-                        + "\u5e76\u4fdd\u7559\u7248\u6743\u4e0e\u8bb8\u53ef\u58f0\u660e\u3002"
-                        + "\n\n"
-                        + "\u5b8c\u6574\u6e90\u7801\u4e0e\u5404\u7ec4\u4ef6\u7684"
+                "\u5b8c\u6574\u6e90\u7801\u4e0e\u5404\u7ec4\u4ef6\u7684"
                         + "\u8bb8\u53ef\u5168\u6587\u5728\u300c\u8bbe\u5b9a \u203a "
                         + "\u5f00\u6e90\u534f\u8bae\u300d\u91cc\uff0c"
-                        + "\u79bb\u7ebf\u53ef\u8bfb\u3002");
+                        + "\u79bb\u7ebf\u53ef\u8bfb\uff0c\u4e0d\u9700\u8981\u8054\u7f51\u3002"
+                        + "\n\n"
+                        + "\u7b2c\u4e09\u65b9\u7ec4\u4ef6\uff08PRoot\u3001talloc\u3001"
+                        + "libandroid-shmem\u3001libvterm\u3001AndroidX\uff09\u7684"
+                        + "\u5f52\u56e0\u4e0e\u8bb8\u53ef\u539f\u6587\u4e5f\u5728\u540c\u4e00\u9875\u3002");
         legalBody.setPadding(dp(16), dp(16), dp(16), dp(16));
         legalCard.addView(legalBody, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -702,12 +757,22 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(gap(16));
 
         LinearLayout consentCard = card();
-        consentCard.addView(row("\u6211\u5df2\u9605\u8bfb\u5e76\u540c\u610f\u4e0a\u8ff0\u58f0\u660e",
+        // 勾选只更新勾选框和底部按钮，不重建整页。
+        //
+        // 原来调 goTo(1, false)，那会把 content 全部 removeAllViews 再重建，
+        // 整页闪一下（R01 实测）。勾选是个局部状态变化，不该动整页。
+        final View[] consentRow = new View[1];
+        consentRow[0] = row("我已阅读并同意上述声明",
                 null, null, legalAccepted, () -> {
                     legalAccepted = !legalAccepted;
                     OxMode.setLegalAccepted(legalAccepted);
-                    goTo(1, false);
-                }), new LinearLayout.LayoutParams(
+                    // 就地更新勾选标记，不重建。
+                    if (consentRow[0] != null) {
+                        setRowChecked(consentRow[0], legalAccepted);
+                    }
+                    updateBottom();
+                });
+        consentCard.addView(consentRow[0], new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(consentCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
