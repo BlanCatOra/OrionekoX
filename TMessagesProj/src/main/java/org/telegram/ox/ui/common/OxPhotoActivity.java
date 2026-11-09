@@ -167,6 +167,7 @@ public class OxPhotoActivity extends OxCardPageActivity {
         wrap.setOrientation(LinearLayout.VERTICAL);
 
         LinearLayout row = null;
+        final java.util.Map<String, String> captions = loadCaptions();
         for (int i = 0; i < photos.size(); i++) {
             if (i % GRID_COLS == 0) {
                 row = new LinearLayout(this);
@@ -178,13 +179,14 @@ public class OxPhotoActivity extends OxCardPageActivity {
                 wrap.addView(row, rlp);
             }
             final File f = photos.get(i);
-            // L05：相纸呈现——白边 + 底部日期注释，不是裸图。
+            final String paperText = paperCaption(f, captions);
+            // L05：相纸呈现——白边 + 底部注释（留言优先，没留言用日期）。
             // 拍立得的样子就是「照片压在一张白纸上、下面手写日期」，
             // 直接铺一张 ImageView 是相册，不是拍立得。
             LinearLayout paper = new LinearLayout(this);
             paper.setOrientation(LinearLayout.VERTICAL);
             paper.setBackground(paperBackground());
-            paper.setContentDescription("照片 " + (i + 1) + "，" + photoDate(f));
+            paper.setContentDescription("照片 " + (i + 1) + "，" + paperText);
             paper.setClickable(true);
             paper.setFocusable(true);
             paper.setOnClickListener(v -> viewPhoto(f));
@@ -205,7 +207,7 @@ public class OxPhotoActivity extends OxCardPageActivity {
 
             // 日期注释：手写感的衬线小字，居中。
             TextView caption = new TextView(this);
-            caption.setText(photoDate(f));
+            caption.setText(paperText);
             caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10.5f);
             caption.setTypeface(org.telegram.ox.ui.font.OxFonts.serif(this));
             caption.setIncludeFontPadding(false);
@@ -256,6 +258,63 @@ public class OxPhotoActivity extends OxCardPageActivity {
         return d;
     }
 
+    /**
+     * 照片留言（L05.2）。
+     *
+     * <p>存 {@code files/oxphotos/captions.json}，键是文件名，值是用户写的话。
+     * 不存进 EXIF——那是原图数据，不该被应用改写；也不存 prefs——照片删了
+     * 留言要跟着走，同目录文件最省心。
+     */
+    @NonNull
+    private java.util.Map<String, String> loadCaptions() {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        File f = new File(new File(getFilesDir(), "oxphotos"), "captions.json");
+        if (!f.exists()) return out;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.InputStreamReader(new java.io.FileInputStream(f),
+                        java.nio.charset.StandardCharsets.UTF_8))) {
+            org.json.JSONObject o = new org.json.JSONObject(r.readLine());
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                out.put(k, o.optString(k, ""));
+            }
+        } catch (Throwable unreadable) {
+            // 坏文件就当没有留言，不让它挡住照片列表。
+        }
+        return out;
+    }
+
+    /** 写一条留言。空串表示删除。 */
+    private void saveCaption(@NonNull String name, @NonNull String text) {
+        java.util.Map<String, String> all = loadCaptions();
+        if (text.trim().isEmpty()) all.remove(name);
+        else all.put(name, text.trim());
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            for (java.util.Map.Entry<String, String> e : all.entrySet()) {
+                o.put(e.getKey(), e.getValue());
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        File dir = new File(getFilesDir(), "oxphotos");
+        if (!dir.exists() && !dir.mkdirs()) return;
+        File f = new File(dir, "captions.json");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+            out.write(o.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Throwable cannotWrite) {
+            toast("留言没保存上");
+        }
+    }
+
+    /** 拍立得底部那行字：有留言用留言，没有才用日期。 */
+    @NonNull
+    private String paperCaption(@NonNull File f, @NonNull java.util.Map<String, String> captions) {
+        String note = captions.get(f.getName());
+        return note == null || note.isEmpty() ? photoDate(f) : note;
+    }
+
     /** 照片日期注释：yyyy.MM.dd。 */
     @NonNull
     private static String photoDate(@NonNull File f) {
@@ -265,15 +324,17 @@ public class OxPhotoActivity extends OxCardPageActivity {
 
     /** 长按照片：查看 / 分享 / 裁切 / 删除。 */
     private void showPhotoActions(@NonNull File f) {
-        String[] labels = {"查看", "分享", "裁切", "删除"};
+        String[] labels = {"查看", "分享", "写留言", "裁切", "删除"};
         org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
             if (which == 0) {
                 viewPhoto(f);
             } else if (which == 1) {
                 sharePhoto(f);
             } else if (which == 2) {
-                cropPhoto(f);
+                editCaption(f);
             } else if (which == 3) {
+                cropPhoto(f);
+            } else if (which == 4) {
                 deletePhoto(f);
             }
         });
@@ -288,6 +349,27 @@ public class OxPhotoActivity extends OxCardPageActivity {
      * <p>同时驱动 share_sheet 的收拢动画：面板从展开收到收起，表示
      * 「分享面板已经弹出去」。动画是反馈，不是功能本身。
      */
+    /**
+     * 写/改照片留言（L05.2）。
+     *
+     * <p>预填已有留言，方便改。清空保存等于删除留言，回到显示日期。
+     */
+    private void editCaption(@NonNull File f) {
+        String current = loadCaptions().get(f.getName());
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setText(current == null ? "" : current);
+        input.setSelection(input.getText().length());
+        input.setHint("写点什么，留空则显示日期");
+        org.telegram.ox.ui.component.OxDialog.editText(this, "写留言",
+                input, "保存", text -> {
+                    saveCaption(f.getName(), text == null ? "" : text);
+                    // loadPhotos 只重读文件列表，不重建视图——留言写进去了
+                    // 但卡片还是旧文字（实测 captions.json 有值、卡片仍显示日期）。
+                    // recreate 才会重新走一遍渲染。
+                    recreate();
+                });
+    }
+
     private void sharePhoto(@NonNull File f) {
         if (!f.exists()) {
             toast("文件不在了");
