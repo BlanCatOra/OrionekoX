@@ -70,9 +70,20 @@ public final class OxAttachmentController {
     private File directory() { return new File(activity.getFilesDir(), "ox-attachment-drafts"); }
 
     public void pick(OxAttachPanel.Kind selected) {
+        // 支持范围：照片 / 文件 / 贴纸 / 动态图。
+        //
+        // 其余五项（视频、位置、联系人、音乐、语音）明确说不支持，而不是
+        // 静默什么都不做——用户点了要有回应（D04「未支持的类型明确显示，
+        // 不能空点成功」）。
+        //
+        // 提示文案按实际面板列出：原来写「视频、音乐、语音、位置与联系人」，
+        // 顺序和分组都跟面板对不上，也没说清到底支持哪几类。
         if (!("file".equals(selected.id) || "photo".equals(selected.id)
                 || "sticker".equals(selected.id) || "animation".equals(selected.id))) {
-            OxDialog.alert(activity,"这一类还不支持","当前支持图片和普通文件。视频、音乐、语音、位置与联系人暂不支持发送。"); return;
+            OxDialog.alert(activity, selected.label + "还不支持",
+                    "当前能发送：照片、文件、贴纸、动态图。\n\n"
+                            + "视频、位置、联系人、音乐、语音这五类还没做，"
+                            + "点了不会发出任何东西。"); return;
         }
         kind=selected.id; caption=chat.draftText();
         messageId=java.util.UUID.randomUUID().toString();timestamp=0;
