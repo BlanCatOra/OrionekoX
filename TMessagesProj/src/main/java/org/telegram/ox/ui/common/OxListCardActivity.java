@@ -228,6 +228,20 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         FrameLayout wrap = new FrameLayout(this);
+        // 列表页的可选特效层（LeiBox）。
+        //
+        // 挂在 wrap 的 index 0（root 之下）：装饰在卡片背后，不挡点击、
+        // 不进无障碍树、开关关着时 GONE。列表正文和卡片必须始终清晰。
+        attachListEffect(wrap, "fold_open", "ox.effect.fold_open",
+                () -> new org.telegram.ox.ui.shell.OxFoldOpenView(this));
+        attachListEffect(wrap, "mist_transition", "ox.effect.mist_transition",
+                () -> new org.telegram.ox.ui.shell.OxMistTransitionView(this));
+        attachListEffect(wrap, "orbit_dots", "ox.effect.orbit_dots",
+                () -> new org.telegram.ox.ui.shell.OxOrbitDotsView(this));
+        attachListEffect(wrap, "selection_bloom", "ox.effect.selection_bloom",
+                () -> new org.telegram.ox.ui.shell.OxSelectionBloomView(this));
+        attachListEffect(wrap, "floating_palette", "ox.effect.floating_palette",
+                () -> new org.telegram.ox.ui.shell.OxSelectionPaletteView(this));
         wrap.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1511,5 +1525,33 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         Intent i = new Intent(ctx, OxListCardActivity.class);
         i.putExtra(EXTRA_KIND, kind);
         return i;
+    }
+
+    /**
+     * 挂一层列表页特效（LeiBox）。
+     *
+     * <p>跟其他页面同一套规则：复用、不接收触摸、不进无障碍树、
+     * 开关关着时 GONE。列表页额外一条：特效只做背景，卡片和正文必须
+     * 始终清晰可读、可点。
+     */
+    private void attachListEffect(@NonNull android.view.ViewGroup wrap,
+                                  @NonNull String effectId,
+                                  @NonNull String tag,
+                                  @NonNull java.util.function.Supplier<android.view.View> factory) {
+        android.view.View layer = wrap.findViewWithTag(tag);
+        if (layer == null) {
+            layer = factory.get();
+            layer.setTag(tag);
+            layer.setClickable(false);
+            layer.setFocusable(false);
+            layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            wrap.addView(layer, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        // Activity 没有 isShown()，用「页面还活着」判断可见性。
+        boolean visible = !isFinishing() && !isDestroyed();
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, visible);
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 }

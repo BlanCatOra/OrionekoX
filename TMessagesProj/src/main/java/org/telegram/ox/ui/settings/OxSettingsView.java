@@ -510,6 +510,21 @@ public class OxSettingsView extends FrameLayout {
         addView(root, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // 设置页的可选特效层（LeiBox）。
+        //
+        // 挂在最外层 FrameLayout 的 index 0（root 之下）：装饰在内容背后，
+        // 不挡点击、不进无障碍树、开关关着时 GONE。设置项文字必须始终清晰。
+        attachSettingsEffect("spatial_ring", "ox.effect.spatial_ring",
+                () -> new org.telegram.ox.ui.shell.OxSpatialRingView(getContext()));
+        attachSettingsEffect("liquid_select", "ox.effect.liquid_select",
+                () -> new org.telegram.ox.ui.shell.OxLiquidSelectView(getContext()));
+        attachSettingsEffect("particle_texture", "ox.effect.particle_texture",
+                () -> new org.telegram.ox.ui.shell.OxParticleTextureView(getContext()));
+        attachSettingsEffect("frost_layers", "ox.effect.frost_layers",
+                () -> new org.telegram.ox.ui.shell.OxFrostLayerView(getContext()));
+        attachSettingsEffect("glass_optics", "ox.effect.glass_optics",
+                () -> new org.telegram.ox.ui.shell.OxGlassOpticsView(getContext()));
+
         back.setOnClickListener(v -> {
             if (onBack != null) onBack.onBack();
         });
@@ -1102,5 +1117,30 @@ public class OxSettingsView extends FrameLayout {
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * 挂一层设置页特效（LeiBox）。
+     *
+     * <p>跟其他页面同一套规则：复用、不接收触摸、不进无障碍树、
+     * 开关关着时 GONE。设置页额外一条：特效只做背景，所有设置项文字
+     * 和开关必须始终清晰可读、可点。
+     */
+    private void attachSettingsEffect(@NonNull String effectId,
+                                      @NonNull String tag,
+                                      @NonNull java.util.function.Supplier<android.view.View> factory) {
+        android.view.View layer = findViewWithTag(tag);
+        if (layer == null) {
+            layer = factory.get();
+            layer.setTag(tag);
+            layer.setClickable(false);
+            layer.setFocusable(false);
+            layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(layer, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 }
