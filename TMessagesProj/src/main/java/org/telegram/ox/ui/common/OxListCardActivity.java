@@ -123,6 +123,16 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
          * 重启后读不到。空串表示没有附件。
          */
         String attachments = "";
+        /**
+         * 文字选区颜色标记（LB22）。
+         *
+         * <p>格式：{@code start:end:color} 用逗号分隔，例如
+         * {@code 0:5:-3585,12:20:-16711681}。存偏移和颜色值，不存
+         * Spannable——Spannable 不能序列化，重启就丢。
+         *
+         * <p>空串表示没有上色。
+         */
+        String spans = "";
 
         JSONObject toJson() {
             try {
@@ -141,6 +151,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 if (!status.isEmpty()) o.put("st", status);
                 if (!"none".equals(repeat)) o.put("rp", repeat);
                 if (!attachments.isEmpty()) o.put("att", attachments);
+                if (!spans.isEmpty()) o.put("sp", spans);
                 return o;
             } catch (Exception e) {
                 return new JSONObject();
@@ -163,6 +174,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             i.status = o.optString("st", "");
             i.repeat = o.optString("rp", "none");
             i.attachments = o.optString("att", "");
+            i.spans = o.optString("sp", "");
             return i;
         }
 
@@ -1220,6 +1232,75 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         }, 950);
     }
 
+    /**
+     * 把 span 列表编码成 {@code start:end:color} 逗号串（LB22）。
+     *
+     * <p>纯字符串运算，不碰 Spannable——Android 的 Spannable 在 JVM 单测里
+     * 是 stub，一碰就挂。这样这段逻辑可以用单测钉死。
+     */
+    @NonNull
+    static String encodeSpanTriples(@NonNull int[][] triples) {
+        StringBuilder out = new StringBuilder();
+        for (int[] t : triples) {
+            if (t == null || t.length != 3) continue;
+            if (t[1] <= t[0]) continue;
+            if (out.length() > 0) out.append(',');
+            out.append(t[0]).append(':').append(t[1]).append(':').append(t[2]);
+        }
+        return out.toString();
+    }
+
+    /**
+     * 把 {@code start:end:color} 串解析成三元组（LB22）。
+     *
+     * <p>坏数据、越界偏移都跳过——正文可能被改短过，旧偏移不能硬套。
+     * 返回的每个元素都是 {start, end, color}。
+     */
+    @NonNull
+    static java.util.List<int[]> decodeSpanTriples(@Nullable String encoded, int textLength) {
+        java.util.List<int[]> out = new java.util.ArrayList<>();
+        if (encoded == null || encoded.isEmpty()) return out;
+        for (String part : encoded.split(",")) {
+            String[] bits = part.split(":");
+            if (bits.length != 3) continue;
+            try {
+                int start = Integer.parseInt(bits[0]);
+                int end = Integer.parseInt(bits[1]);
+                int color = Integer.parseInt(bits[2]);
+                if (start < 0 || end <= start || end > textLength) continue;
+                out.add(new int[]{start, end, color});
+            } catch (NumberFormatException ignored) {
+                // 坏数据跳过，不让一条脏记录毁掉整段正文。
+            }
+        }
+        return out;
+    }
+
+    /** 从文本里取出颜色 span，编码成串。 */
+    @NonNull
+    private static String encodeSpans(@Nullable CharSequence text) {
+        if (!(text instanceof android.text.Spanned)) return "";
+        android.text.Spanned sp = (android.text.Spanned) text;
+        android.text.style.ForegroundColorSpan[] spans =
+                sp.getSpans(0, sp.length(), android.text.style.ForegroundColorSpan.class);
+        int[][] triples = new int[spans.length][];
+        for (int i = 0; i < spans.length; i++) {
+            triples[i] = new int[]{sp.getSpanStart(spans[i]), sp.getSpanEnd(spans[i]),
+                    spans[i].getForegroundColor()};
+        }
+        return encodeSpanTriples(triples);
+    }
+
+    /** 把串还原成文本上的颜色 span。 */
+    private static void decodeSpans(@Nullable CharSequence text, @Nullable String encoded) {
+        if (!(text instanceof android.text.Spannable)) return;
+        android.text.Spannable sp = (android.text.Spannable) text;
+        for (int[] t : decodeSpanTriples(encoded, sp.length())) {
+            sp.setSpan(new android.text.style.ForegroundColorSpan(t[2]),
+                    t[0], t[1], android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+
     private void editItem(int idx) {
         if (idx < 0 || idx >= items.size()) return;
         Item item = items.get(idx);
@@ -1261,7 +1342,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         titleField.setText(item.title);
         titleField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         titleField.setTypeface(OxFonts.regular(this));
-        titleField.setTextColor(color("foreground", 0xFF0A251F));
+        titleField.setTextColor(org.telegram.ox.ui.component.OxDialog.cardForeground(this));
         titleField.setHint("给这一天起个名字");
         titleField.setHintTextColor(color("muted", 0xFF666D60));
         titleField.setPadding(0, dp(6), 0, dp(6));
@@ -1298,11 +1379,21 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         // 画在 Dialog 底下，用户看不到（实测截图里只有原生选区高亮）。
         // 现在用 FrameLayout 把正文和花朵叠在一起，花朵在正文之上。
         final org.telegram.ox.ui.shell.OxSelectionBloomView[] bloomHolder = {null};
+        // 调色器引用要在 listener 之前声明——listener 里要用。
+        final org.telegram.ox.ui.shell.OxSelectionPaletteView[] paletteHolder = {null};
         bodyField.setSelectionListener((int selStart, int selEnd) -> {
-            org.telegram.ox.ui.shell.OxSelectionBloomView view = bloomHolder[0];
-            if (view == null) return;
+            // 花朵和调色器各自独立。
+            //
+            // 原来这里首行是 if (bloomHolder[0] == null) return——花朵开关
+            // 关着时整段跳过，调色器的 showAt 永远执行不到（实测只有选区
+            // 高亮，没有调色器）。两个效果互不依赖，谁开着谁工作。
+            org.telegram.ox.ui.shell.OxSelectionBloomView bloom = bloomHolder[0];
+            org.telegram.ox.ui.shell.OxSelectionPaletteView palette = paletteHolder[0];
+            if (bloom == null && palette == null) return;
+
             if (selStart == selEnd) {
-                view.clearSelection();
+                if (bloom != null) bloom.clearSelection();
+                if (palette != null) palette.hide();
                 return;
             }
             android.text.Layout layout = bodyField.getLayout();
@@ -1315,13 +1406,50 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             float top = layout.getLineTop(startLine);
             float bottom = layout.getLineBottom(endLine);
             if (right < left) { float swap = left; left = right; right = swap; }
-            view.setSelection(left, top, right, bottom);
+            if (bloom != null) bloom.setSelection(left, top, right, bottom);
+            // 调色器浮在选区上方（锚点是选区左上角）。
+            if (palette != null) {
+                // 锚点钳制在正文区内，不让调色器跑出边界。
+                android.view.ViewParent parent = palette.getParent();
+                android.view.View host = parent instanceof android.view.View
+                        ? (android.view.View) parent : bodyField;
+                int hostW = host.getWidth(), hostH = host.getHeight();
+                int pw = palette.getMeasuredWidth(), ph = palette.getMeasuredHeight();
+                float px = Math.max(0, Math.min(left, hostW - pw));
+                // 上方放不下就放选区下方——不然会盖住正文。
+                float above = top - ph - dp(4);
+                float py = above >= 0 ? above : bottom + dp(4);
+                // 钳制在宿主范围内：超出会被父容器裁掉（实测只剩一条细线）。
+                py = Math.max(0, Math.min(py, hostH - ph));
+                // 用 margin 定位，不用 setX/setY。
+                //
+                // setX/setY 只改绘制偏移，布局位置还在原处——View 变 GONE
+                // 时父容器按布局位置清，绘制偏移那块区域没人擦，于是留下
+                // 一条青色残影（实测反复出现）。margin 改的是布局位置，
+                // 绘制和清除用同一套坐标，不会有残影。
+                android.view.ViewGroup.LayoutParams raw = palette.getLayoutParams();
+                if (raw instanceof android.view.ViewGroup.MarginLayoutParams) {
+                    android.view.ViewGroup.MarginLayoutParams mlp =
+                            (android.view.ViewGroup.MarginLayoutParams) raw;
+                    mlp.leftMargin = Math.round(px);
+                    mlp.topMargin = Math.round(py);
+                    palette.setLayoutParams(mlp);
+                }
+                palette.showAt(px, py);
+            }
         });
         bodyField.setMaxLines(10);
         bodyField.setText(item.sub);
+        // LB22：恢复上次存的选区颜色。
+        decodeSpans(bodyField.getText(), item.spans);
         bodyField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         bodyField.setTypeface(OxFonts.regular(this));
-        bodyField.setTextColor(color("foreground", 0xFF0A251F));
+        // 用对话框卡片的正文色，不是页面 foreground。
+        //
+        // 编辑器是 OxDialog.form 的卡片（浅色 raised），而 color("foreground")
+        // 走 SkinEngine 的页面色（深色主题下是 ffe7ecef 浅灰白）——两者撞色，
+        // 正文几乎看不见（实测截图里正文是白底白字）。
+        bodyField.setTextColor(org.telegram.ox.ui.component.OxDialog.cardForeground(this));
         bodyField.setHint("写点什么");
         bodyField.setHintTextColor(color("muted", 0xFF666D60));
         bodyField.setPadding(0, dp(6), 0, dp(6));
@@ -1344,6 +1472,40 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             bodyStack.addView(bloom, new android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             bloomHolder[0] = bloom;
+        }
+        // LB22：选区浮动调色器。
+        //
+        // 和花朵同一层：选区出现时浮在选区上方，选色后给选中文字上色。
+        // 调色器不接触摸背景（只有色块本身可点），不挡输入。
+        // 用 enabled() 不用 shouldDraw()：后者还看减动效和 isShown()，
+        // 而调色器是功能（选区上色），不是动效装饰——减动效用户也要能上色。
+        if (org.telegram.ox.ui.shell.OxEffect.enabled("floating_palette")) {
+            org.telegram.ox.ui.shell.OxSelectionPaletteView palette =
+                    new org.telegram.ox.ui.shell.OxSelectionPaletteView(this);
+            palette.setImportantForAccessibility(
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // WRAP_CONTENT：让 onMeasure 的调色器尺寸生效，再用 setX/setY
+            // 定位。MATCH_PARENT 会把它撑满正文区，画在框内又被裁。
+            bodyStack.addView(palette, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            paletteHolder[0] = palette;
+            palette.setOnColor(color -> {
+                int start = Math.min(bodyField.getSelectionStart(), bodyField.getSelectionEnd());
+                int end = Math.max(bodyField.getSelectionStart(), bodyField.getSelectionEnd());
+                if (start < 0 || end <= start) return;
+                android.text.Editable text = bodyField.getText();
+                if (text == null) return;
+                // 先清掉这段已有的颜色 span，避免叠加。
+                android.text.style.ForegroundColorSpan[] old =
+                        text.getSpans(start, end, android.text.style.ForegroundColorSpan.class);
+                for (android.text.style.ForegroundColorSpan span : old) text.removeSpan(span);
+                text.setSpan(new android.text.style.ForegroundColorSpan(color),
+                        start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                // 设完 span 要让 EditText 重绘，否则颜色不显示。
+                bodyField.invalidate();
+                palette.hide();
+            });
         }
         box.addView(bodyStack, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1403,6 +1565,9 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             item.title = t;
             item.sub = b;
             item.attachments = attachHolder[0];
+            // LB22：把选区颜色 span 存成可序列化的偏移+颜色串。
+            // Spannable 本身不能序列化，重启就丢——所以存偏移。
+            item.spans = encodeSpans(bodyField.getText());
             item.edited = System.currentTimeMillis();
             save();
             render();

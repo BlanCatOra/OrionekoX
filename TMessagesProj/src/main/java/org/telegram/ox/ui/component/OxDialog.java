@@ -338,6 +338,52 @@ public class OxDialog {
 
     /** 取一组颜色。 */
     @NonNull
+    /**
+     * 对话框卡片的正文色。
+     *
+     * <p>给宿主用：弹窗里的输入框要和卡片背景同源取色，否则会出现
+     * 「浅背景 + 浅文字」看不见的情况（实测日记编辑器的正文几乎不可读——
+     * 页面 foreground 是深色主题的 ffe7ecef，卡片 raised 是浅色 FFFCF3）。
+     */
+    public static int cardForeground(@Nullable android.content.Context ctx) {
+        Palette p = palette(ctx);
+        // 按卡片背景亮度选文字色。
+        //
+        // 皮肤数据可能不一致：深色主题的 foreground 是浅灰（E7ECEF），
+        // 但 raised 回退成浅米白（FFFCF3）——两者撞色，卡片里的文字
+        // 几乎看不见（实测日记编辑器白底白字）。这里按背景亮度兜底：
+        // 浅背景用深字，深背景用浅字，不管皮肤怎么配都不会不可读。
+        return readableOn(p.raised, p.fg);
+    }
+
+    /** 在给定背景上可读的文字色。 */
+    private static int readableOn(int background, int preferred) {
+        double bgLum = luminance(background);
+        double fgLum = luminance(preferred);
+        // 对比度低于 3:1 就换深/浅兜底色。
+        double contrast = (Math.max(bgLum, fgLum) + 0.05) / (Math.min(bgLum, fgLum) + 0.05);
+        if (contrast >= 3.0) return preferred;
+        return bgLum > 0.5 ? 0xFF141210 : 0xFFF2F4F5;
+    }
+
+    /** WCAG 相对亮度。 */
+    private static double luminance(int color) {
+        double r = ((color >> 16) & 0xFF) / 255.0;
+        double g = ((color >> 8) & 0xFF) / 255.0;
+        double b = (color & 0xFF) / 255.0;
+        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    }
+
+    private static double channel(double c) {
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    /** 对话框卡片的次要文字色。 */
+    public static int cardSecondary(@Nullable android.content.Context ctx) {
+        Palette p = palette(ctx);
+        return readableOn(p.raised, p.text2);
+    }
+
     private static Palette palette() {
         return palette(null);
     }
@@ -365,6 +411,12 @@ public class OxDialog {
         p.onDanger = org.telegram.ox.ui.shell.OxMaterial.enabled() && (shouldForceDark(ctx)||SkinEngine.isDark())
                 ? 0xFF3B0A08 : 0xFFFFFCF3;
         p.scrim = 0xFF0A251F;
+        // 兜底：皮肤数据可能不一致（深色 foreground 配浅色 raised），
+        // 直接在源头修正，所有对话框一起受益——不然每个用 c.fg 的地方
+        // 都要单独兜一次，漏一处就白底白字（实测标题「编辑」就是浅灰）。
+        p.fg = readableOn(p.raised, p.fg);
+        p.text2 = readableOn(p.raised, p.text2);
+        p.text3 = readableOn(p.raised, p.text3);
         return p;
     }
 
