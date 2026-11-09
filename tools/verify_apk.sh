@@ -5,6 +5,14 @@
 # 用法：tools/verify_apk.sh [apk路径] [设备序列号]
 #
 # 输出可直接贴进交付记录。任何一项对不上就退出码非 0。
+#
+# 交付包用哪个任务构建：
+#   debug    → :TMessagesProj_AppStandalone:assembleAfatDebug
+#   release  → :TMessagesProj_AppStandalone:assembleAfatStandalone
+#
+# 不要用 assembleAfatRelease——buildTypes 里没有 release，那个任务走默认
+# release buildType，没有 signingConfig，产出的包 apksigner 报
+# 「DOES NOT VERIFY: Missing META-INF/MANIFEST.MF」。实测踩过。
 
 set -u
 APK="${1:-TMessagesProj_AppStandalone/build/outputs/apk/afat/debug/app.apk}"
