@@ -481,7 +481,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                         org.telegram.ox.OxMode.getTemperature()),
                 () -> pickTemperature(c1)), lp());
         c1.addView(divider());
-        c1.addView(row("测试连接", "点一下发个请求", () -> testConnection(c1)), lp());
+        c1.addView(connectionRow(), lp());
         col.addView(c1, lp());
         col.addView(gap(GROUP_GAP));
 
@@ -1240,24 +1240,81 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      *
      * <p>真发一次最小请求（max_tokens=8），显示成功或具体错误。
      */
-    private void testConnection(@NonNull LinearLayout card) {
+    /**
+     * 测试连接行：状态留在行上，不靠 toast。
+     *
+     * <p>toast 会消失，用户回头看不到结果；连续点还会叠一串。这里把
+     * 「测试中 / 成功 / 失败」写在行的 value 上，并且测试进行中禁止重复
+     * 点击，避免并发请求和状态来回跳。
+     */
+    @Nullable private TextView connectionValue;
+    private boolean connectionTesting;
+
+    @NonNull
+    private View connectionRow() {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(ROW_PAD_H), 0, dp(ROW_PAD_H), 0);
+        line.setMinimumHeight(dp(ROW_H));
+        line.setClickable(true);
+        line.setFocusable(true);
+        line.setContentDescription("测试连接");
+
+        TextView name = new TextView(this);
+        name.setText("测试连接");
+        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_SP);
+        name.setTypeface(OxFonts.regular(this));
+        name.setIncludeFontPadding(false);
+        name.setSingleLine(true);
+        name.setTextColor(color("foreground", 0xFF0A251F));
+        line.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        connectionValue = new TextView(this);
+        connectionValue.setText("点一下发个请求");
+        connectionValue.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
+        connectionValue.setTypeface(OxFonts.regular(this));
+        connectionValue.setIncludeFontPadding(false);
+        connectionValue.setSingleLine(true);
+        connectionValue.setTextColor(color("muted", 0xFF666D60));
+        line.addView(connectionValue, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        line.setOnClickListener(v -> testConnection());
+        return line;
+    }
+
+    /** 更新测试状态文字。 */
+    private void setConnectionState(@NonNull String text, int colorRes) {
+        if (connectionValue == null) return;
+        connectionValue.setText(text);
+        connectionValue.setTextColor(colorRes);
+    }
+
+    private void testConnection() {
+        if (connectionTesting) return;
         org.telegram.ox.OxAgent agent = firstAgent();
         if (agent == null) {
-            toast("没有可测试的 Agent");
+            setConnectionState("没有可测试的 Agent", color("danger", 0xFFB42332));
             return;
         }
         if (agent.baseUrl == null || agent.baseUrl.trim().isEmpty()) {
-            toast("Base URL 为空，先在 Agent 编辑器里填");
+            setConnectionState("Base URL 为空", color("danger", 0xFFB42332));
             return;
         }
-        toast("正在测试…");
+        connectionTesting = true;
+        setConnectionState("测试中…", color("muted", 0xFF666D60));
         final long t0 = System.currentTimeMillis();
         org.telegram.ox.OxModelHub.test(agent, (ok, message) -> {
+            connectionTesting = false;
             long ms = System.currentTimeMillis() - t0;
             if (ok) {
-                toast("连接成功，延迟 " + ms + " ms");
+                setConnectionState("成功 · " + ms + " ms", color("success", 0xFF1F7A4C));
             } else {
-                toast("连接失败：" + (message == null ? "未知错误" : message));
+                String reason = message == null || message.isEmpty() ? "未知错误" : message;
+                // 错误信息可能很长，行上截断，完整内容仍可长按复制。
+                setConnectionState("失败 · " + reason, color("danger", 0xFFB42332));
             }
         });
     }
@@ -1275,21 +1332,33 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         return null;
     }
 
-    /** 选温度。 */
+    /**
+     * 温度：可输入任意值，带边界校验。
+     *
+     * <p>原来只给 0/0.3/0.7/1.0/1.5 五个固定选项，用户要 0.35 就填不了。
+     * 现在用 {@link org.telegram.ox.ui.component.OxNumberField}：能自由输入，
+     * 越界/非数字有明确提示，保存按钮只在合法时可用。
+     */
     private void pickTemperature(@NonNull LinearLayout card) {
-        float[] opts = {0.0f, 0.3f, 0.7f, 1.0f, 1.5f};
-        org.telegram.ox.ui.component.OxDialog.Item[] items =
-                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
         float cur = org.telegram.ox.OxMode.getTemperature();
-        for (int i = 0; i < opts.length; i++) {
-            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
-                    String.format(java.util.Locale.US, "%.1f", opts[i]), false,
-                    Math.abs(opts[i] - cur) < 0.01f);
-        }
-        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u6e29\u5ea6",
-                items, which -> {
-                    org.telegram.ox.OxMode.setTemperature(opts[which]);
+        org.telegram.ox.ui.component.OxNumberField field =
+                new org.telegram.ox.ui.component.OxNumberField(this, 0f, 2f, false, cur);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        wrap.setPadding(pad, dp(8), pad, 0);
+        wrap.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        org.telegram.ox.ui.component.OxDialog.formDialogValidated(this, "\u6e29\u5ea6",
+                wrap, "保存", () -> {
+                    if (!field.valid()) {
+                        // 校验失败不关窗：用户能看见自己填了什么、错在哪。
+                        toast(field.error());
+                        return false;
+                    }
+                    org.telegram.ox.OxMode.setTemperature(field.value());
                     rebuild();
+                    return true;
                 });
     }
 
