@@ -1232,7 +1232,28 @@ public class OxChatView extends FrameLayout {
      */
     private void installComposerFocus(@NonNull EditText field) {
         field.setOnFocusChangeListener((v, hasFocus) -> {
-            if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) return;
+            // 胶囊形态：整条胶囊换边框色（D01）。
+            //
+            // 原来这里直接 return，胶囊形态下聚焦完全没有反馈——输入框
+            // 自己没有背景（由外层胶囊统一处理），所以什么都不变。
+            // 用户点了输入框，界面没有任何反应，不知道焦点在不在。
+            if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) {
+                ResolvedStyle cp = SkinEngine.resolve("composer", null,
+                        SkinEngine.STATE_DEFAULT, null);
+                ResolvedStyle page = SkinEngine.resolve("page", null,
+                        SkinEngine.STATE_DEFAULT, null);
+                GradientDrawable cd = new GradientDrawable();
+                cd.setShape(GradientDrawable.RECTANGLE);
+                cd.setColor(cp.color("background", 0xFFFFFCF3));
+                cd.setCornerRadius(dp(OxChatSpec.COMPOSER_RADIUS));
+                if (hasFocus) {
+                    cd.setStroke(dp(1.5f), page.color("accent", 0xFFC8EF6A));
+                } else {
+                    cd.setStroke(dp(1), cp.color("borderColor", 0xFFDAD9CD));
+                }
+                composer.setBackground(cd);
+                return;
+            }
             ResolvedStyle cp = SkinEngine.resolve("composer", null,
                     SkinEngine.STATE_DEFAULT, null);
             ResolvedStyle page = SkinEngine.resolve("page", null,
