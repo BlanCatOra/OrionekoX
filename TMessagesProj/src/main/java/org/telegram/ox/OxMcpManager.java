@@ -93,6 +93,9 @@ public class OxMcpManager {
         @Override public String execute(JSONObject args) throws Exception {
             return callTool(server, toolName, args == null ? new JSONObject() : args);
         }
+        @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+            return callToolResult(server, toolName, args == null ? new JSONObject() : args);
+        }
     }
 
     private static final Object IO_LOCK = new Object();
@@ -382,34 +385,103 @@ public class OxMcpManager {
     // ---------------- tool call ----------------
 
     static String callTool(McpServer s, String tool, JSONObject args) throws Exception {
-        JSONObject params = new JSONObject();
-        params.put("name", tool);
-        params.put("arguments", args);
-        JSONObject res = rpc(s, "tools/call", params, 15_000, 120_000);
-        if (res.has("isError") && res.optBoolean("isError")) {
-            throw new IllegalStateException("server reports tool error: " + contentToText(res));
-        }
-        String text = contentToText(res);
-        if (text.isEmpty() && res.has("structuredContent")) {
-            return res.getJSONObject("structuredContent").toString();
-        }
-        return text.isEmpty() ? "(empty result)" : text;
+        OxToolResult result = callToolResult(s, tool, args);
+        if (result.failed()) throw new IllegalStateException(result.output);
+        return result.output;
     }
 
+    /**
+     * 按 MCP 规范执行工具，保留协议事实。
+     *
+     * <p>三件事以前是错的：
+     * <ul>
+     *   <li>{@code isError} 被转成异常，状态和结构化内容一起丢了。现在它是
+     *       FAILED，正文保留服务端原文。</li>
+     *   <li>{@code contentToText} 只取 {@code type=text}，image/resource
+     *       被静默丢掉。现在非文本内容保留成可读占位，并记下类型。</li>
+     *   <li>{@code structuredContent} 只在文本为空时才用。现在它总是保留，
+     *       文本和结构化并列，不互相覆盖。</li>
+     * </ul>
+     *
+     * <p>客户端的 {@code _meta} 不发给模型：那是客户端与服务端之间的
+     * 元数据，不是模型该看到的内容。
+     */
+    static OxToolResult callToolResult(McpServer s, String tool, JSONObject args) {
+        JSONObject params = new JSONObject();
+        try {
+            params.put("name", tool);
+            params.put("arguments", args == null ? new JSONObject() : args);
+            JSONObject res = rpc(s, "tools/call", params, 15_000, 120_000);
+            String text = contentToText(res);
+            String structured = structuredToText(res);
+            String body = text;
+            if (!structured.isEmpty()) {
+                body = body.isEmpty() ? structured : body + "\n" + structured;
+            }
+            if (body.isEmpty()) body = "(empty result)";
+            boolean isError = res.has("isError") && res.optBoolean("isError");
+            if (isError) {
+                // 服务端明确说这是错误：状态是 FAILED，正文保留原文，
+                // 不能因为正文看起来正常就当成成功。
+                return OxToolResult.failed(body, "mcp_isError");
+            }
+            return OxToolResult.succeeded(body);
+        } catch (Throwable failure) {
+            // 传输/协议层失败与「服务端说这是错误」是两回事，来源分开记。
+            return OxToolResult.failed("error: MCP 调用失败: " + failure, "mcp_transport");
+        }
+    }
+
+    /**
+     * 把 content 数组转成文本。
+     *
+     * <p>文本原样保留；图片、音频、资源这类非文本内容写成带类型的占位，
+     * 让模型知道「这里有一张图」而不是以为什么都没有。占位里带上 MIME
+     * 和大小，不塞原始 base64（会撑爆上下文）。
+     */
     private static String contentToText(JSONObject result) {
         StringBuilder sb = new StringBuilder();
         JSONArray content = result.optJSONArray("content");
-        if (content != null) {
-            for (int i = 0; i < content.length(); i++) {
-                JSONObject c = content.optJSONObject(i);
-                if (c == null) continue;
-                if ("text".equals(c.optString("type"))) {
-                    if (sb.length() > 0) sb.append('\n');
-                    sb.append(c.optString("text", ""));
+        if (content == null) return "";
+        for (int i = 0; i < content.length(); i++) {
+            JSONObject c = content.optJSONObject(i);
+            if (c == null) continue;
+            String type = c.optString("type", "");
+            if (sb.length() > 0) sb.append('\n');
+            if ("text".equals(type)) {
+                sb.append(c.optString("text", ""));
+            } else if ("image".equals(type)) {
+                sb.append("[image ").append(c.optString("mimeType", "unknown"));
+                String data = c.optString("data", "");
+                if (!data.isEmpty()) sb.append(", base64 ").append(data.length()).append(" chars");
+                sb.append(']');
+            } else if ("audio".equals(type)) {
+                sb.append("[audio ").append(c.optString("mimeType", "unknown")).append(']');
+            } else if ("resource".equals(type)) {
+                JSONObject resource = c.optJSONObject("resource");
+                sb.append("[resource ");
+                if (resource != null) {
+                    sb.append(resource.optString("uri", ""));
+                    String mime = resource.optString("mimeType", "");
+                    if (!mime.isEmpty()) sb.append(", ").append(mime);
                 }
+                sb.append(']');
+            } else if ("resource_link".equals(type)) {
+                sb.append("[resource_link ").append(c.optString("uri", "")).append(']');
+            } else {
+                // 未知类型不丢：把类型名和原始 JSON 保留下来。
+                sb.append('[').append(type.isEmpty() ? "unknown" : type).append("] ");
+                sb.append(c.toString());
             }
         }
         return sb.toString();
+    }
+
+    /** structuredContent 总是保留，不与文本互相覆盖。 */
+    private static String structuredToText(JSONObject result) {
+        JSONObject structured = result.optJSONObject("structuredContent");
+        if (structured == null) return "";
+        return "structuredContent: " + structured.toString();
     }
 
     // ---------------- JSON-RPC over Streamable HTTP ----------------
