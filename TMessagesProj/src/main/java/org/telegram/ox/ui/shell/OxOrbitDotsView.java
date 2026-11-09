@@ -68,4 +68,25 @@ public final class OxOrbitDotsView extends View {
         }
         postInvalidateOnAnimation();
     }
+
+    /**
+     * 离窗即停（LeiBox 共性约束）。
+     *
+     * <p>这些绘制层用 postInvalidateOnAnimation 自循环——只要 running 为 true
+     * 就一直重绘。View 从窗口移除后（切页、页面销毁、特效层被 GONE），
+     * 如果不在这里停，动画会在后台继续跑，白耗电。
+     *
+     * <p>原来 41 个绘制层没有一个有 onDetachedFromWindow，这是共性缺陷。
+     */
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        stopLoop();
+    }
+
+    /** 停掉自循环：走本类自己的公开启停方法，不用反射。 */
+    private void stopLoop() {
+        try { setWaiting(false); } catch (Throwable ignored) { }
+        invalidate();
+    }
 }
