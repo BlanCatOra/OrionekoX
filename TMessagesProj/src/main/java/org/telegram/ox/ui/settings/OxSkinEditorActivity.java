@@ -67,9 +67,6 @@ public class OxSkinEditorActivity extends org.telegram.ox.ui.shell.OxMaterialAct
         org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
         });
 
-        // 微调：进微调页
-        view.setOnTune(() -> startActivity(new android.content.Intent(this,
-                org.telegram.ox.ui.settings.OxTuneActivity.class)));
 
         // 备份：导出当前皮肤到 backups 目录
         view.setOnBackup(() -> {

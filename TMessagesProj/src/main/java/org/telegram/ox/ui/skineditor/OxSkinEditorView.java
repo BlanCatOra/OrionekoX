@@ -201,11 +201,6 @@ public class OxSkinEditorView extends FrameLayout {
         void onPreset(@NonNull String name);
     }
 
-    /** 微调入口回调。 */
-    public interface OnTune {
-        void onTune();
-    }
-
     /** 备份回调。 */
     public interface OnBackup {
         void onBackup();
@@ -219,19 +214,16 @@ public class OxSkinEditorView extends FrameLayout {
     @Nullable private OnBack onBack;
     @Nullable private OnSave onSave;
     @Nullable private OnPreset onPreset;
-    @Nullable private OnTune onTune;
     @Nullable private OnBackup onBackup;
     @Nullable private OnRestore onRestore;
 
     @NonNull private final LinearLayout root;
     @NonNull private final LinearLayout presetGrid;
     @NonNull private final LinearLayout previewCard;
-    @NonNull private final LinearLayout tuneRow;
     @NonNull private final LinearLayout currentCard;
     @NonNull private final TextView titleView;
     @NonNull private final TextView saveView;
     @NonNull private final TextView sectionView;
-    @NonNull private final TextView tuneLabel;
     @NonNull private final TextView curTitle;
     @NonNull private final TextView curCount;
     @NonNull private final TextView backupBtn;
@@ -370,52 +362,14 @@ public class OxSkinEditorView extends FrameLayout {
         content.addView(presetWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 微调入口
-        LinearLayout tuneWrap = new LinearLayout(context);
-        tuneWrap.setOrientation(LinearLayout.VERTICAL);
-        tuneWrap.setPadding(dp(PAD_H), dp(TUNE_GAP), dp(PAD_H), 0);
-
-        tuneRow = new LinearLayout(context);
-        tuneRow.setOrientation(LinearLayout.HORIZONTAL);
-        tuneRow.setGravity(Gravity.CENTER_VERTICAL);
-        tuneRow.setPadding(dp(PAD_H), 0, dp(PAD_H), 0);
-        tuneRow.setClickable(true);
-        tuneRow.setContentDescription("列表项");
-        tuneRow.setFocusable(true);
-        tuneRow.setTag("tune");
-
-        FrameLayout tuneIcon = new FrameLayout(context);
-        tuneIcon.setTag("tuneIcon");
-        ImageView glyph = new ImageView(context);
-        glyph.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        glyph.setImageDrawable(new OxIconDrawable(OxIcons.get("radius")));
-        glyph.setTag("tuneGlyph");
-        tuneIcon.addView(glyph, new FrameLayout.LayoutParams(
-                dp(TUNE_GLYPH), dp(TUNE_GLYPH), Gravity.CENTER));
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
-                dp(TUNE_ICON), dp(TUNE_ICON));
-        iconLp.rightMargin = dp(TUNE_ICON_GAP);
-        tuneRow.addView(tuneIcon, iconLp);
-
-        tuneLabel = new TextView(context);
-        tuneLabel.setText("\u5fae\u8c03");
-        tuneLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, TUNE_SP);
-        tuneLabel.setTypeface(OxFonts.medium(context));
-        tuneLabel.setIncludeFontPadding(false);
-        tuneRow.addView(tuneLabel, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        ImageView arrow = new ImageView(context);
-        arrow.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        arrow.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
-        arrow.setTag("tuneArrow");
-        tuneRow.addView(arrow, new LinearLayout.LayoutParams(
-                dp(TUNE_ARROW), dp(TUNE_ARROW)));
-
-        tuneWrap.addView(tuneRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(TUNE_H)));
-        content.addView(tuneWrap, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 微调入口已移除（O04）。
+        //
+        // 编辑器本职是「选一个预设」，微调是另一件事——设置 › 皮肤 › 微调
+        // 已经是独立入口。这里再放一个 70dp 的大卡，等于在选预设的页面上
+        // 插了一个去别处的按钮，既重复又打断浏览。
+        //
+        // 「当前微调」卡保留：它不是入口，是状态展示（当前皮肤改过什么），
+        // 跟预设并列放在一起是合理的。
 
         // 当前微调卡
         LinearLayout curWrap = new LinearLayout(context);
@@ -523,10 +477,6 @@ public class OxSkinEditorView extends FrameLayout {
             if (onSave != null) onSave.onSave();
         });
         org.telegram.ox.ui.motion.OxMotion.press(saveView);
-        tuneRow.setOnClickListener(v -> {
-            if (onTune != null) onTune.onTune();
-        });
-        org.telegram.ox.ui.motion.OxMotion.press(tuneRow);
         backupBtn.setOnClickListener(v -> {
             if (onBackup != null) onBackup.onBackup();
         });
@@ -552,10 +502,6 @@ public class OxSkinEditorView extends FrameLayout {
 
     public void setOnPreset(@Nullable OnPreset l) {
         this.onPreset = l;
-    }
-
-    public void setOnTune(@Nullable OnTune l) {
-        this.onTune = l;
     }
 
     public void setOnBackup(@Nullable OnBackup l) {
@@ -794,24 +740,6 @@ public class OxSkinEditorView extends FrameLayout {
             if (name != null) ((TextView) name).setTextColor(fg);
         }
         refreshPresetSelection();
-
-        // 微调入口
-        GradientDrawable tuneDraw = new GradientDrawable();
-        tuneDraw.setShape(GradientDrawable.RECTANGLE);
-        tuneDraw.setColor(surface);
-        tuneDraw.setCornerRadius(dp(TUNE_RADIUS));
-        tuneRow.setBackground(tuneDraw);
-
-        View tuneIcon = tuneRow.findViewWithTag("tuneIcon");
-        if (tuneIcon != null) {
-            GradientDrawable d = new GradientDrawable();
-            d.setShape(GradientDrawable.OVAL);
-            d.setColor(warm);
-            tuneIcon.setBackground(d);
-        }
-        tuneLabel.setTextColor(fg);
-        View tuneArrow = tuneRow.findViewWithTag("tuneArrow");
-        if (tuneArrow != null) ((ImageView) tuneArrow).setColorFilter(muted);
 
         // 当前微调卡
         GradientDrawable curDraw = new GradientDrawable();
