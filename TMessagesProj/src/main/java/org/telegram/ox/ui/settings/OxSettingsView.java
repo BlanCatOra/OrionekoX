@@ -261,12 +261,10 @@ public class OxSettingsView extends FrameLayout {
         onFooterClick = l;
     }
 
-    /** 底部三个声明。 */
     @NonNull
     private static final String[] FOOTER = {
             "AI Coding \u58f0\u660e",
             "\u6cd5\u5f8b\u4fe1\u606f",
-            "\u514d\u8d23\u58f0\u660e",
     };
 
     /** 返回回调。 */

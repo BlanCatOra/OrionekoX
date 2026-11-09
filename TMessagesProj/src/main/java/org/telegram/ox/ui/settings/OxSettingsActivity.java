@@ -178,16 +178,8 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                         + "\u8bc4\u4f30\u98ce\u9669\u3002";
                 break;
             case 1:
-                body = licenseText();
-                break;
             default:
-                body = "\u672c\u8f6f\u4ef6\u6309\u300c\u73b0\u72b6\u300d\u63d0\u4f9b\uff0c"
-                        + "\u4e0d\u63d0\u4f9b\u4efb\u4f55\u5f62\u5f0f\u7684\u62c5\u4fdd\u3002\n\n"
-                        + "\u4f7f\u7528\u672c\u8f6f\u4ef6\u4ea7\u751f\u7684\u4efb\u4f55\u540e\u679c"
-                        + "\uff0c\u5305\u62ec\u4f46\u4e0d\u9650\u4e8e\u6570\u636e\u4e22\u5931\u3001"
-                        + "\u8bbe\u5907\u635f\u574f\u3001\u4e1a\u52a1\u4e2d\u65ad\uff0c"
-                        + "\u7531\u4f7f\u7528\u8005\u81ea\u884c\u627f\u62c5\u3002\n\n"
-                        + "\u4f7f\u7528\u524d\u8bf7\u5148\u5907\u4efd\u91cd\u8981\u6570\u636e\u3002";
+                body = licenseText();
                 break;
         }
         // 法律声明是长文本，用 L3 全屏覆盖，可滚动。
