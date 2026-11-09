@@ -10,6 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.ox.OxAgent;
 import org.telegram.ox.OxHarnessAdapter;
+import org.telegram.ox.OxImageBudget;
 import org.telegram.ox.OxHarnessTransport;
 import org.telegram.ox.OxMcpManager;
 import org.telegram.ox.OxModelHub;
@@ -407,11 +408,64 @@ public class OxAgentRuntime {
                     .put("tool_call_id", call.id)
                     .put("content", result.modelContent()),result,call.name,()->{
                         sink.onToolResult(call.name,result.output,result.failed());
-                        executeToolAt(calls,i+1);
+                        attachToolImage(result,()->executeToolAt(calls,i+1));
                     });
         } catch (Exception e) {
             OxRuntime.e(TAG, e);
             cancel();sink.onError("工具可能已执行，但无法保存执行结果："+e.getMessage());
+        }
+    }
+
+    /**
+     * 工具产出的图片要在下一轮让模型看到。
+     *
+     * <p>OpenAI 的 tool 消息 content 只能是字符串，放不了图片。所以图片
+     * 单独作为一条 user 消息追加，用 image_url 传。这条消息不是用户说的
+     * 话，正文里明确写清来源，避免模型把它当成用户的新指令。
+     *
+     * <p>读图失败不影响工具结果：图片读不到就只保留文字，并说明原因。
+     */
+    private void attachToolImage(@NonNull OxToolResult result, @NonNull Runnable next) {
+        String path = result.imagePath;
+        if (path == null || path.isEmpty()) {
+            next.run();
+            return;
+        }
+        try {
+            String data = encodeImage(path);
+            if (data == null) {
+                next.run();
+                return;
+            }
+            JSONArray parts = new JSONArray()
+                    .put(new JSONObject().put("type", "text")
+                            .put("text", "（工具 " + result.source + " 返回的图片，供你查看；这不是用户的新消息。）"))
+                    .put(new JSONObject().put("type", "image_url")
+                            .put("image_url", new JSONObject().put("url", data)));
+            record(new JSONObject().put("role", "user").put("content", parts), next);
+        } catch (Exception e) {
+            OxRuntime.w("工具图片注入失败，仅保留文字结果", e);
+            next.run();
+        }
+    }
+
+    /** 把图片读成 data URL；读不到返回 null。 */
+    @Nullable
+    private static String encodeImage(@NonNull String path) {
+        try {
+            java.io.File file = new java.io.File(path);
+            if (!file.isFile() || file.length() <= 0) return null;
+            if (file.length() > OxImageBudget.MAX_BYTES) return null;
+            byte[] bytes = new byte[(int) file.length()];
+            try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+                int off = 0, n;
+                while (off < bytes.length && (n = in.read(bytes, off, bytes.length - off)) > 0) off += n;
+                if (off != bytes.length) return null;
+            }
+            return "data:image/jpeg;base64,"
+                    + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP);
+        } catch (Throwable t) {
+            return null;
         }
     }
 

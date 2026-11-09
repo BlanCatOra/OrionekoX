@@ -446,6 +446,42 @@ public class OxBuiltinTools {
         });
 
         register(new OxTool() {
+            @Override public String name() { return "view_image"; }
+            @Override public String description() { return "Show an image from this agent's workspace to the model. Returns a reference; the image itself is attached to the next turn."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"path"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String path = args.optString("path", "").trim();
+                if (path.isEmpty()) return OxToolResult.failed("error: path is required", "argument");
+                try {
+                    File source = OxAgentStore.resolveWorkspace(agent.id, path);
+                    if (!source.exists() || !source.isFile()) {
+                        return OxToolResult.failed("error: not found: " + path, "file_missing");
+                    }
+                    if (OxImageBudget.mimeOf(source.getName()) == null) {
+                        return OxToolResult.failed("error: unsupported image type: " + path,
+                                "unsupported_type");
+                    }
+                    // 压到模型能接收的尺寸，写到工作区的 .oxcache 下。
+                    File cache = new File(OxAgentStore.resolveWorkspace(agent.id, "."), ".oxcache");
+                    String base = source.getName().replaceAll("[^A-Za-z0-9._-]", "_");
+                    File target = new File(cache, base + ".jpg");
+                    OxImageBudget.Result prepared = OxImageBudget.prepare(source, target);
+                    String summary = "image " + path + " (" + prepared.width + "x" + prepared.height
+                            + ", " + prepared.bytes + " bytes, " + prepared.mime + ")";
+                    // 图片路径单独带出去，不塞进 modelContent：tool 消息的
+                    // content 只能是字符串，图片由运行时在下一轮注入。
+                    return OxToolResult.succeededWithImage(summary, prepared.file.getAbsolutePath());
+                } catch (java.io.IOException failure) {
+                    return OxToolResult.failed("error: " + failure.getMessage(), "view_image");
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: 读取图片失败: " + failure, "view_image");
+                }
+            }
+        });
+
+        register(new OxTool() {
             @Override public String name() { return "glob"; }
             @Override public String description() { return "Find files in this agent's workspace by glob pattern (*, ?, **). Results are sorted and capped."; }
             @Override public String defaultPolicy() { return POLICY_AUTO; }

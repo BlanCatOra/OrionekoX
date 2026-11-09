@@ -14,13 +14,30 @@ public final class OxToolResult {
     public final Integer exitCode;
     public final boolean outputTruncated;
     public final String diagnostic;
+    /**
+     * 工具产出的图片路径，没有就是 null。
+     *
+     * <p>OpenAI 的 tool 消息 content 只能是字符串，放不了图片。所以图片
+     * 不塞进 modelContent，而是记在这里，由运行时在下一轮把它作为
+     * user 消息的 image_url 注入。这样协议合法，模型也真能看到图。
+     */
+    public final String imagePath;
 
     private OxToolResult(State state,String output,String source,Integer exitCode,boolean truncated,String diagnostic){
+        this(state,output,source,exitCode,truncated,diagnostic,null);
+    }
+
+    private OxToolResult(State state,String output,String source,Integer exitCode,boolean truncated,String diagnostic,String imagePath){
         if(state==null||output==null||source==null||source.isEmpty())throw new IllegalArgumentException("tool result");
-        this.state=state;this.output=output;this.source=source;this.exitCode=exitCode;this.outputTruncated=truncated;this.diagnostic=diagnostic;
+        this.state=state;this.output=output;this.source=source;this.exitCode=exitCode;this.outputTruncated=truncated;this.diagnostic=diagnostic;this.imagePath=imagePath;
+    }
+
+    /** 带图片引用的结果；图片不进 modelContent。 */
+    public static OxToolResult succeededWithImage(String output,String imagePath){
+        return new OxToolResult(State.SUCCEEDED,output,"tool_contract",null,false,null,imagePath);
     }
     public static OxToolResult of(State state,String output,String source){return new OxToolResult(state,output,source,null,false,null);}
-    public OxToolResult processDetails(Integer code,boolean truncated,String diagnostic){return new OxToolResult(state,output,source,code,truncated,diagnostic);}
+    public OxToolResult processDetails(Integer code,boolean truncated,String diagnostic){return new OxToolResult(state,output,source,code,truncated,diagnostic,imagePath);}
     public static OxToolResult succeeded(String output){return of(State.SUCCEEDED,output,"tool_contract");}
     public static OxToolResult unknown(String output){return of(State.UNKNOWN,output,"legacy_return");}
     public static OxToolResult failed(String output,String source){return of(State.FAILED,output,source);}
