@@ -17,6 +17,7 @@ public class OxEffectDrawingTest {
 
     private static final String[] DRAWING_VIEWS = {
             "OxCharRainView", "OxDotRippleView", "OxDotLoadingView",
+            "OxParticleFieldView", "OxInkSpreadView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -36,17 +37,22 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("char_rain"));
         assertNotNull(OxEffect.get("dot_ripple"));
         assertNotNull(OxEffect.get("dot_loading"));
+        assertNotNull(OxEffect.get("ox_particles"));
+        assertNotNull(OxEffect.get("ink_spread"));
     }
 
     @Test public void continuousEffectsAreMarked() {
         assertTrue(OxEffect.get("char_rain").continuous);
         assertTrue(OxEffect.get("dot_ripple").continuous);
         assertTrue(OxEffect.get("dot_loading").continuous);
+        assertTrue(OxEffect.get("ox_particles").continuous);
+        assertTrue(OxEffect.get("ink_spread").continuous);
     }
 
     @Test public void drawingViewsAreNotContentLayers() {
         // 三个绘制层都只画装饰。
-        for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading"}) {
+        for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading",
+                "ox_particles", "ink_spread"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -54,7 +60,8 @@ public class OxEffectDrawingTest {
     @Test public void reducedMotionBlocksAllDrawing() {
         // shouldDraw 在减少动态时必须返回 false；JVM 里读不到设置，
         // 但 enabled 默认 false 已经保证不画。
-        for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading"}) {
+        for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading",
+                "ox_particles", "ink_spread"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }
