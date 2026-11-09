@@ -1991,11 +1991,22 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     org.telegram.ox.ui.component.OxDialog.confirm(this,
                             "切换到 Ubuntu " + target, body, "切换", () -> {
                                 org.telegram.ox.OxMode.setContainerVersion(target);
-                                if (installed) {
-                                    // 已装的容器版本对不上，标记为需要重装。
-                                    toast("版本已切换。下次使用容器时会重新安装。");
+                                if (!installed) {
+                                    // 还没装过：只记版本，下次安装生效。这不是
+                                    // 「切换」，是「设置下次装哪个版本」。
+                                    toast("版本已记为 Ubuntu " + target + "，下次安装时生效。");
+                                    rebuild();
+                                    return;
                                 }
-                                rebuild();
+                                // 已装过：真的执行重装（J04）。
+                                //
+                                // 原来这里只 setContainerVersion + toast
+                                // 「下次使用容器时会重新安装」——用户点了
+                                // 「切换」，什么都没发生，也没有进度和错误。
+                                // J04 要求「确认后实际执行安装 / 切换并展示
+                                // 进度与错误」，所以直接走 doInstallContainer
+                                // 的进度对话框 + 成功诊断 + 失败提示。
+                                doInstallContainer(true);
                             }, true);
                 });
     }
