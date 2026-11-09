@@ -64,6 +64,13 @@ public class OxPhotoActivity extends OxCardPageActivity {
             addNotice(col, "还没有照片",
                     "点下面的「选照片」，从相册挑几张存进来。");
         } else {
+            // LB03 纵深浏览：手势入口。
+            //
+            // 只在效果开着时出现，且和普通网格并列——用户想回到列表随时
+            // 能切回来。真实图片路径直接喂给绘制层，不是画色块。
+            if (org.telegram.ox.ui.shell.OxEffect.shouldDraw("depth_browse", alive)) {
+                col.addView(buildDepthBrowse());
+            }
             col.addView(buildGrid());
         }
 
@@ -100,7 +107,61 @@ public class OxPhotoActivity extends OxCardPageActivity {
     }
 
     /** 网格。 */
+    /**
+     * 纵深浏览区（LB03）。
+     *
+     * <p>真实照片按 Z 轴排开，拖动推进/后退。下面的普通网格仍在——这就是
+     * 「手势/普通列表双入口」：手势是这里，列表是网格。
+     */
     @NonNull
+    private android.view.View buildDepthBrowse() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        org.telegram.ox.ui.shell.OxDepthBrowseView browse =
+                new org.telegram.ox.ui.shell.OxDepthBrowseView(this);
+        java.util.List<String> paths = new ArrayList<>();
+        for (File photo : photos) paths.add(photo.getAbsolutePath());
+        browse.setImages(paths);
+        browse.setIndex(0);
+        browse.setRunning(true);
+        browse.setContentDescription("纵深浏览，" + photos.size() + " 张照片，拖动切换");
+        int h = Math.round(260 * getResources().getDisplayMetrics().density);
+        box.addView(browse, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, h));
+
+        // 拖动推进：横向滑动按控件宽度的一半换算成一张。
+        final float[] downX = {0f};
+        final int[] startIndex = {0};
+        browse.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    downX[0] = event.getX();
+                    startIndex[0] = currentDepthIndex;
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    float span = Math.max(1f, v.getWidth() * 0.5f);
+                    int delta = Math.round((downX[0] - event.getX()) / span);
+                    int next = Math.max(0, Math.min(photos.size() - 1, startIndex[0] + delta));
+                    if (next != currentDepthIndex) {
+                        currentDepthIndex = next;
+                        browse.setIndex(next);
+                    }
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        return box;
+    }
+
+    /** 纵深浏览当前停在第几张；拖动时更新。 */
+    private int currentDepthIndex;
+
     private android.view.View buildGrid() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
