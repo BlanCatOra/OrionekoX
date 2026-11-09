@@ -211,10 +211,31 @@ public final class OxAdbLevel {
      * <p>返回 false 时调用方应提示「本机不支持」，而不是「配对失败」。
      */
     public static boolean supportsWirelessPairing(@NonNull Context ctx) {
-        if (android.os.Build.VERSION.SDK_INT < 30) return false;
-        if ("1".equals(readProp("ro.kernel.qemu"))) return false;
-        // 读得到这个键说明系统有无线调试设置项。
-        return adbWifiEnabled(ctx) != -1;
+        return supportsWirelessPairing(
+                android.os.Build.VERSION.SDK_INT,
+                readProp("ro.kernel.qemu"),
+                adbWifiEnabled(ctx));
+    }
+
+    /**
+     * 能力判据的纯函数版本（可单测）。
+     *
+     * <p>三条，缺一不可：
+     * <ul>
+     *   <li>Android 11（SDK 30）起才有无线调试</li>
+     *   <li>模拟器（{@code ro.kernel.qemu=1}）没有无线调试能力</li>
+     *   <li>{@code adb_wifi_enabled} 必须读得到（-1 表示系统没这个键）</li>
+     * </ul>
+     *
+     * <p>抽成纯函数是因为 {@code Build.VERSION} 和 {@code Context} 在 JVM
+     * 单测里是 stub，直接测 {@link #supportsWirelessPairing(Context)} 测不了。
+     */
+    public static boolean supportsWirelessPairing(int sdkInt,
+                                                  @NonNull String qemuProp,
+                                                  int wifiEnabled) {
+        if (sdkInt < 30) return false;
+        if ("1".equals(qemuProp)) return false;
+        return wifiEnabled != -1;
     }
 
     /** 读系统属性（读不到返回空串）。 */
