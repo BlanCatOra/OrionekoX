@@ -42,6 +42,11 @@ public final class OxLog {
     private OxLog() {
     }
 
+    /** 当前是不是 debug 构建。诊断报告要写明，避免把 release 日志当 debug 读。 */
+    public static boolean isDebug() {
+        return DEBUG;
+    }
+
     /** 错误。必须记录。 */
     public static void e(@NonNull String tag, @NonNull String msg, @Nullable Throwable t) {
         if (t == null) {
