@@ -24,6 +24,8 @@ public class OxEffectDrawingTest {
             "OxParticleTextureView", "OxSpatialRingView",
             "OxGlassOpticsView", "OxFrostLayerView",
             "OxLiquidObjectView", "OxLineSenseView",
+            "OxFishSchoolView", "OxRibFluidView",
+            "OxAsciiPreviewView", "OxAsciiLensView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -57,6 +59,10 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("frost_layers"));
         assertNotNull(OxEffect.get("liquid_object"));
         assertNotNull(OxEffect.get("ox_line"));
+        assertNotNull(OxEffect.get("fish_school"));
+        assertNotNull(OxEffect.get("rib_fluid"));
+        assertNotNull(OxEffect.get("ox_ascii"));
+        assertNotNull(OxEffect.get("ascii_lens"));
     }
 
     @Test public void continuousEffectsAreMarked() {
@@ -80,6 +86,11 @@ public class OxEffectDrawingTest {
         // 玻璃光学与线条感应是静态样本，不需要逐帧常驻。
         assertFalse(OxEffect.get("glass_optics").continuous);
         assertFalse(OxEffect.get("ox_line").continuous);
+        assertTrue(OxEffect.get("fish_school").continuous);
+        assertTrue(OxEffect.get("rib_fluid").continuous);
+        // ASCII 预览与镜片是静态样本，不需要逐帧。
+        assertFalse(OxEffect.get("ox_ascii").continuous);
+        assertFalse(OxEffect.get("ascii_lens").continuous);
     }
 
     @Test public void drawingViewsAreNotContentLayers() {
@@ -88,7 +99,8 @@ public class OxEffectDrawingTest {
                 "ox_particles", "ink_spread", "edge_glow", "orbit_dots",
                 "scroll_indicator", "mist_transition", "fold_open", "liquid_select",
                 "particle_texture", "spatial_ring", "glass_optics", "frost_layers",
-                "liquid_object", "ox_line"}) {
+                "liquid_object", "ox_line", "fish_school", "rib_fluid",
+                "ox_ascii", "ascii_lens"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -100,7 +112,8 @@ public class OxEffectDrawingTest {
                 "ox_particles", "ink_spread", "edge_glow", "orbit_dots",
                 "scroll_indicator", "mist_transition", "fold_open", "liquid_select",
                 "particle_texture", "spatial_ring", "glass_optics", "frost_layers",
-                "liquid_object", "ox_line"}) {
+                "liquid_object", "ox_line", "fish_school", "rib_fluid",
+                "ox_ascii", "ascii_lens"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }
