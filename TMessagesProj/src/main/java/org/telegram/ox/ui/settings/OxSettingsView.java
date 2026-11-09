@@ -845,6 +845,22 @@ public class OxSettingsView extends FrameLayout {
                 }
             }
         }
+        // 昵称改了，头像首字母和名字要跟着变（O01）。
+        //
+        // 原来这里只刷行值，头像首字母和名字在 applyStyle() 里才更新——
+        // 而 applyStyle 只在换皮肤时调。实测把昵称从 Cheng 改成 Zoe，
+        // 名字变了但头像还显示 C。
+        View avatarText = root.findViewWithTag("avatarText");
+        if (avatarText instanceof TextView) {
+            String nick = org.telegram.ox.OxMode.getNickname();
+            String initial = (nick == null || nick.isEmpty())
+                    ? "?" : nick.substring(0, 1).toUpperCase();
+            ((TextView) avatarText).setText(initial);
+        }
+        View nameView = root.findViewWithTag("profileName");
+        if (nameView instanceof TextView) {
+            ((TextView) nameView).setText(org.telegram.ox.OxMode.getNickname());
+        }
     }
 
     @Nullable
