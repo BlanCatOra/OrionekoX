@@ -399,6 +399,51 @@ public class RichTextTest {
         }
     }
 
+    /**
+     * 取消后残留的半截正文必须还能无损渲染。
+     *
+     * <p>流式被取消时，磁盘上留下的是当时那一截原文，可能停在围栏中间、
+     * 表格中间或链接中间。这些都必须按字面渲染，不能丢字、不能补全、
+     * 不能把半截结构当成完整结构。
+     */
+    @Test public void cancelledPartialRepliesStayLossless() {
+        String full = MIXED;
+        for (int cut = 1; cut <= full.length(); cut += 3) {
+            String partial = full.substring(0, cut);
+            List<RichText.Block> blocks = RichText.parse(partial);
+            assertEquals("截断在 " + cut + " 时不能丢字", partial, rebuild(partial, blocks));
+            // 每个块的显示文本必须能从块文本推出来，不抛异常。
+            for (RichText.Block block : blocks) {
+                RichText.Display shown = RichText.display(block);
+                assertNotNull(shown.text);
+                for (RichText.Span span : shown.spans) {
+                    assertTrue(span.start >= 0);
+                    assertTrue(span.end <= shown.text.length());
+                    assertTrue(span.end > span.start);
+                }
+            }
+        }
+    }
+
+    /**
+     * 重试：同一条原文重新解析两次，块结构必须完全一致。
+     *
+     * <p>重试会重建整条消息；如果解析有隐藏状态，第二次就会不一样。
+     */
+    @Test public void reparsingTheSameSourceIsStable() {
+        List<RichText.Block> a = RichText.parse(MIXED);
+        List<RichText.Block> b = RichText.parse(MIXED);
+        assertEquals(a.size(), b.size());
+        for (int i = 0; i < a.size(); i++) {
+            assertEquals(a.get(i).kind, b.get(i).kind);
+            assertEquals(a.get(i).start, b.get(i).start);
+            assertEquals(a.get(i).end, b.get(i).end);
+            assertEquals(a.get(i).text, b.get(i).text);
+            assertEquals(a.get(i).closed, b.get(i).closed);
+            assertEquals(a.get(i).spans.size(), b.get(i).spans.size());
+        }
+    }
+
     @Test public void randomMarkdownishInputRoundTrips() {
         java.util.Random random = new java.util.Random(4711);
         String[] parts = {"# ", "- ", "> ", "```", "| ", "|", "$$", "$5", "**", "_", "`", "[", "](",
