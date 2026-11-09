@@ -32,7 +32,15 @@ public final class OxNowPlaying {
         /** 有权限，但当前没有应用在播。 */
         IDLE,
         /** 有在播的内容。 */
-        PLAYING
+        PLAYING,
+        /**
+         * 有权限但读失败（服务未绑定、系统拒绝查询等）。
+         *
+         * <p>跟 {@link #IDLE} 分开：IDLE 是「查到了，确实没在播」，
+         * UNAVAILABLE 是「没查到」。混在一起会让用户以为没在播，
+         * 实际是读不到（N04 要求三种状态分开）。
+         */
+        UNAVAILABLE
     }
 
     /** 一首正在播放的内容。 */
@@ -89,8 +97,10 @@ public final class OxNowPlaying {
             OxLog.ignorable("OxNowPlaying", "读媒体会话无权限", e);
             return new Result(State.NO_PERMISSION, null);
         } catch (Throwable t) {
+            // 读失败 ≠ 没在播（N04）。原来这里返回 IDLE，界面就显示
+            // 「现在没有在播的内容」——把「读不到」说成了「没在播」。
             OxLog.w("OxNowPlaying", "读媒体会话失败", t);
-            return new Result(State.IDLE, null);
+            return new Result(State.UNAVAILABLE, null);
         }
     }
 
