@@ -69,6 +69,11 @@ public final class OxPermissionPillView extends View {
     }
 
     /** 展开/收起。 */
+    /** 是否展开（LB29 点击切换用）。 */
+    public boolean isExpanded() {
+        return expanded;
+    }
+
     public void setExpanded(boolean on) {
         expanded = on;
         requestLayout();
@@ -98,7 +103,10 @@ public final class OxPermissionPillView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        if (!OxEffect.shouldDraw("permission_pill", isShown())) return;
+        // 用 enabled() 不用 shouldDraw()：后者看 isShown()，而胶囊在
+        // setPermissionEntries 时刚 addView，isShown() 还是 false——
+        // 状态喂进去了但一帧都不画（实测 pill=true n=2 但屏幕上看不到）。
+        if (!OxEffect.enabled("permission_pill")) return;
 
         int w = getWidth();
         if (!expanded) {

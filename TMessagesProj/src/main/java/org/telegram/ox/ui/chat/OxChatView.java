@@ -125,6 +125,9 @@ public class OxChatView extends FrameLayout {
     @NonNull private FrameLayout emojiBtn;
     /** 面板是否展开。 */
     private boolean emojiOpen;
+
+    /** LB29：权限胶囊（顶栏右侧，点开展开真实授权状态）。 */
+    @Nullable private org.telegram.ox.ui.shell.OxPermissionPillView permissionPill;
     public void setOnAttach(@Nullable Runnable action){onAttach=action;}
     public View attachmentAnchor(){return attachBtn;}
     public String draftText(){return input.getText().toString();}
@@ -252,6 +255,18 @@ public class OxChatView extends FrameLayout {
         });
         headerPill.addView(moreIcon, new LinearLayout.LayoutParams(
                 dp(OxChatSpec.HEADER_ICON_BTN), dp(OxChatSpec.HEADER_ICON_BTN)));
+
+        // LB29：权限胶囊。顶栏放不下第四个按钮，做成叠在顶栏下方的窄条。
+        //
+        // 只在有真实授权项时显示——读不到状态就不显示，不写「已授权」冒充。
+        if (org.telegram.ox.ui.shell.OxEffect.enabled("permission_pill")) {
+            permissionPill = new org.telegram.ox.ui.shell.OxPermissionPillView(context);
+            permissionPill.setVisibility(View.GONE);
+            permissionPill.setClickable(true);
+            permissionPill.setFocusable(true);
+            permissionPill.setOnClickListener(v -> permissionPill.setExpanded(
+                    !permissionPill.isExpanded()));
+        }
 
         // B01：两个按钮视觉 44dp，M3 触摸目标下限 48dp。扩到 48dp，
         // 视觉不变、手指更容易命中。父容器只能挂一个 delegate，所以用
@@ -673,6 +688,19 @@ public class OxChatView extends FrameLayout {
         root.addView(topFade, topFadeLp);
         root.addView(bottomFade, bottomFadeLp);
         root.addView(headerWrap, headerLp);
+        // 权限胶囊挂 root，不挂 headerWrap。
+        //
+        // headerWrap 高度是固定的 dp(HEADER_H)，胶囊的 topMargin 超出这个
+        // 高度就被裁掉——实测 bounds 高度只有 4px，胶囊在无障碍树里但
+        // 屏幕上看不见。挂 root 就没有这个限制。
+        if (permissionPill != null) {
+            FrameLayout.LayoutParams permLp = new FrameLayout.LayoutParams(
+                    dp(180), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+            permLp.topMargin = dp(OxChatSpec.HEADER_TOP)
+                    + dp(OxChatSpec.HEADER_PILL_H) + dp(4);
+            permLp.rightMargin = dp(OxChatSpec.HEADER_MARGIN_H);
+            root.addView(permissionPill, permLp);
+        }
         root.addView(bottomStack, bottomLp);
 
         addView(root, new LayoutParams(
@@ -932,6 +960,35 @@ public class OxChatView extends FrameLayout {
                             getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
         }
+    }
+
+    /**
+     * 喂真实权限状态（LB29）。
+     *
+     * <p>ADB 与 Shizuku 各自回读，读不到标 false——不写「已授权」冒充。
+     * 两项都没有就不显示胶囊。
+     */
+    public void setPermissionEntries(
+            @Nullable org.telegram.ox.ui.shell.OxPermissionPillView.Entry[] entries) {
+        if (permissionPill == null) return;
+        if (entries == null || entries.length == 0) {
+            permissionPill.setVisibility(View.GONE);
+            return;
+        }
+        permissionPill.setEntries(entries);
+        permissionPill.setVisibility(View.VISIBLE);
+        permissionPill.setContentDescription("权限：" + describePermissions(entries));
+    }
+
+    @NonNull
+    private static String describePermissions(
+            @NonNull org.telegram.ox.ui.shell.OxPermissionPillView.Entry[] entries) {
+        StringBuilder out = new StringBuilder();
+        for (org.telegram.ox.ui.shell.OxPermissionPillView.Entry e : entries) {
+            if (out.length() > 0) out.append("，");
+            out.append(e.name).append(e.granted ? "已授权" : "未授权");
+        }
+        return out.toString();
     }
 
     /** 开表情面板前的回调（用来收附件面板）。 */

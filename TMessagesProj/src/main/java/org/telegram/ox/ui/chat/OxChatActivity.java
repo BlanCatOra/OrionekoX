@@ -194,6 +194,8 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         attachments=new OxAttachPanel(this);
         attachmentDraft=new OxAttachmentController(this,chat,currentAgent.id,this::acceptAttachment);
         if(savedInstanceState!=null)attachmentDraft.restore(savedInstanceState);
+        // LB29：权限胶囊喂真实授权状态。
+        chat.setPermissionEntries(readPermissionEntries());
         chat.setOnBeforeEmoji(() -> { if (attachments.isShowing()) attachments.dismiss(); });
         chat.setOnAttach(() -> {
             // 附件面板和表情面板不能同时开——都是下半屏的共用面板。
@@ -545,6 +547,32 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 chat.setModelLabel(picked);
             });
         });
+    }
+
+    /**
+     * 读真实权限状态（LB29）。
+     *
+     * <p>ADB 与 Shizuku 各自回读，读不到标 false——不写「已授权」冒充。
+     */
+    @NonNull
+    private org.telegram.ox.ui.shell.OxPermissionPillView.Entry[] readPermissionEntries() {
+        java.util.List<org.telegram.ox.ui.shell.OxPermissionPillView.Entry> out =
+                new java.util.ArrayList<>();
+        try {
+            out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry("ADB",
+                    org.telegram.ox.OxAdbLevel.wireless(this)
+                            == org.telegram.ox.OxAdbLevel.Wireless.CONNECTED));
+        } catch (Throwable unavailable) {
+            out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry("ADB", false));
+        }
+        try {
+            out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry("Shizuku",
+                    org.telegram.ox.OxAdbLevel.shizuku(this)
+                            == org.telegram.ox.OxAdbLevel.Shizuku.RUNNING));
+        } catch (Throwable unavailable) {
+            out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry("Shizuku", false));
+        }
+        return out.toArray(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry[0]);
     }
 
     private void setupRuntime() {
