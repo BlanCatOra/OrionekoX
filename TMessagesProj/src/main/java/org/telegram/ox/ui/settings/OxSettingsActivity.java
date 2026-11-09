@@ -41,6 +41,8 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         view.setOnFooterClick((index, title) -> showFooter(index, title));
         // 子页组：终端 / 记忆 / 对话 / 外观，点标题进独立子页。
         view.setOnGroupClick((index, title) -> openSubPage(index));
+        // LB13：点环上的点切皮肤。
+        view.setOnPickSkin(style -> applyStyleFromRing(view, style));
 
         FrameLayout wrap = new org.telegram.ox.ui.shell.OxMaterialScene(this, "settings");
         wrap.addView(view, new FrameLayout.LayoutParams(
@@ -69,6 +71,18 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      *
      * <p>选完立刻生效，刷新设置页和系统栏配色。
      */
+    /** LB13：点环切皮肤。走和选择器同一条 SkinSwitcher 路径。 */
+    private void applyStyleFromRing(@NonNull OxSettingsView view,
+                                    @NonNull org.telegram.ox.ui.skin.DarkStyle style) {
+        boolean ok = org.telegram.ox.ui.skin.SkinSwitcher.applyStyle(this, style);
+        if (!ok) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "\u5207\u6362\u5931\u8d25");
+            return;
+        }
+        view.onSkinChanged();
+        applySystemBars();
+    }
+
     private void showDarkStylePicker(@NonNull OxSettingsView view) {
         org.telegram.ox.ui.skin.DarkStyle current =
                 org.telegram.ox.ui.skin.SkinSwitcher.getStyle(this);

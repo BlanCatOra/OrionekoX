@@ -7,6 +7,7 @@ import android.os.SystemClock;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 /**
  * 皮肤预览的空间环形切换（LB13）。
@@ -64,6 +65,64 @@ public final class OxSpatialRingView extends View {
         while (want - angle < -180f) want += 360f;
         target = want;
         postInvalidateOnAnimation();
+    }
+
+    /** 点选回调：用户点了环上某个点。 */
+    public interface OnPick {
+        void onPick(int index);
+    }
+
+    @Nullable private OnPick onPick;
+
+    /** 设置点选回调。传 null 取消。 */
+    public void setOnPick(@Nullable OnPick next) {
+        onPick = next;
+    }
+
+    /**
+     * 点环上的点切过去（LB13 手动操作）。
+     *
+     * <p>原来只有 setIndex 一条被动路径——皮肤选择器改完才转，用户不能
+     * 直接点环。这里加命中测试：找离触点最近的那个点，距离在阈值内就切。
+     *
+     * <p>坐标和 onDraw 用同一套（cx/cy/rx/ry/angle），不会「看得见点不到」。
+     */
+    /**
+     * 处理一次触摸（公开，供宿主 OnTouchListener 调用）。
+     *
+     * <p>onTouchEvent 是 protected，宿主从外部调不到；抽成公开方法，
+     * 宿主在 OnTouchListener 里显式调，不依赖 View 自己的分发。
+     */
+    public boolean handleTouch(@NonNull android.view.MotionEvent e) {
+        if (count <= 0) return false;
+        if (e.getActionMasked() != android.view.MotionEvent.ACTION_UP) {
+            return e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN;
+        }
+        float cx = getWidth() / 2f, cy = getHeight() / 2f;
+        float rx = getWidth() * 0.34f, ry = getHeight() * 0.22f;
+        float step = 360f / count;
+        float d = getResources().getDisplayMetrics().density;
+        float hit = 16f * d;
+        int best = -1;
+        float bestDist = Float.MAX_VALUE;
+        for (int i = 0; i < count; i++) {
+            double a = Math.toRadians(angle + i * step);
+            float x = cx + (float) Math.cos(a) * rx;
+            float y = cy + (float) Math.sin(a) * ry;
+            float dist = (float) Math.hypot(e.getX() - x, e.getY() - y);
+            if (dist < bestDist) { bestDist = dist; best = i; }
+        }
+        if (best >= 0 && bestDist <= hit) {
+            setIndex(best);
+            if (onPick != null) onPick.onPick(best);
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean onTouchEvent(@NonNull android.view.MotionEvent e) {
+        return handleTouch(e);
     }
 
     @Override

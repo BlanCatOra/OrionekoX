@@ -1145,6 +1145,8 @@ public class OxSettingsView extends FrameLayout {
      */
     /** 样本条里下一个空位（LB45：各占一格，不重叠）。 */
     private int effectStripIndex;
+    /** 交互层占用的格子序号（从最后一行往前分）。 */
+    private int interactiveSlot;
 
     private void attachSettingsEffect(@NonNull String effectId,
                                       @NonNull String tag,
@@ -1157,7 +1159,12 @@ public class OxSettingsView extends FrameLayout {
             //
             // 统一 setClickable(false) 会让滑块收不到触摸（实测拖不动，
             // effort 一直是 auto）。滑块自己处理触摸，其余层保持不挡操作。
-            boolean interactive = layer instanceof org.telegram.ox.ui.shell.OxLevelSliderView;
+            // 滑块和空间环形都是交互控件——其余层不接触摸。
+            //
+            // LB13 要求「手动操作」：点环上的点切皮肤。统一 setClickable(false)
+            // 会让它收不到触摸。
+            boolean interactive = layer instanceof org.telegram.ox.ui.shell.OxLevelSliderView
+                    || layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView;
             layer.setClickable(interactive);
             layer.setFocusable(interactive);
             layer.setImportantForAccessibility(interactive
@@ -1180,13 +1187,33 @@ public class OxSettingsView extends FrameLayout {
             int cols = 2, rows = 2;
             int cellW = getResources().getDisplayMetrics().widthPixels / cols;
             int cellH = Math.round(stripH / (float) rows);
-            int slot = effectStripIndex++ % (cols * rows);
+            // 可交互的层排到最后，避免被后加的装饰层盖住。
+            //
+            // 原来按 attach 顺序排格子，8 个层 % 4 复用——frost_layers
+            // （第 5 个）叠回第 1 格，正好盖住空间环形，触摸全被它吃掉
+            // （实测点环无任何日志）。交互层放最后加，就在最上层。
+            // 交互层各占最后一行的格子，装饰层用剩下的。
+            //
+            // 原来所有交互层都塞进最后一格，滑块盖住环形（实测点环无日志）。
+            // 现在按 interactiveSlot 依次分配最后一行：cols*rows-2、cols*rows-1。
+            int slot;
+            if (interactive) {
+                slot = Math.max(0, cols * rows - 1 - interactiveSlot++);
+            } else {
+                slot = effectStripIndex++ % Math.max(1, cols * rows - 2);
+            }
             int row = slot / cols, col = slot % cols;
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cellW, cellH);
             lp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
             lp.leftMargin = col * cellW;
             lp.bottomMargin = (rows - 1 - row) * cellH;
             addView(layer, lp);
+            // 交互层提到最上层：ScrollView 铺满整页，会先吃掉触摸。
+            //
+            // 实测点环无任何日志——uiautomator 显示 ScrollView
+            // [0,423][1080,2337] 盖住了环的位置。bringToFront 让它排在
+            // 滚动内容之后，触摸先到环。
+            if (interactive) layer.bringToFront();
         }
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -1262,6 +1289,32 @@ public class OxSettingsView extends FrameLayout {
             out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry("Shizuku", false));
         }
         return out.toArray(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry[0]);
+    }
+
+    /**
+     * 点环切皮肤（LB13）。
+     *
+     * <p>环上的序号对应 DarkStyle 列表里的位置。切过去要真的生效——
+     * 只转环不改皮肤就是假交互。
+     */
+    private void pickSkin(int index) {
+        org.telegram.ox.ui.skin.DarkStyle[] all = org.telegram.ox.ui.skin.DarkStyle.values();
+        if (index < 0 || index >= all.length) return;
+        // 真正切皮肤要走 Activity 的 SkinSwitcher（要重建主题、刷系统栏）。
+        // View 层只负责把「用户点了第几格」报上去——不自己造一套切换。
+        if (onPickSkin != null) onPickSkin.onPick(all[index]);
+    }
+
+    /** 点环切皮肤的回调（LB13）。由 Activity 接。 */
+    public interface OnPickSkin {
+        void onPick(@NonNull org.telegram.ox.ui.skin.DarkStyle style);
+    }
+
+    @Nullable private OnPickSkin onPickSkin;
+
+    /** 设置点环切皮肤回调。 */
+    public void setOnPickSkin(@Nullable OnPickSkin next) {
+        onPickSkin = next;
     }
 
     /** 当前全局思考强度。 */
@@ -1342,6 +1395,11 @@ public class OxSettingsView extends FrameLayout {
             if (layer == null) continue;
             boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(pair[0], isShown());
             layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+            // 交互层每次刷新都提到最上层。
+            //
+            // 构造期 bringToFront 不够——后面还有层在加，会把它压下去。
+            // 刷新时再提一次，保证触摸先到它。
+            if (layer.isClickable()) layer.bringToFront();
             // 这些层靠 setRunning(true) 才自循环——只设可见性它们画一帧就停。
             //
             // 不用 startPreview：那个会置 previewing 标志、跳过开关检查，
@@ -1352,7 +1410,30 @@ public class OxSettingsView extends FrameLayout {
             // OxSpatialRingView.onDraw 首行是 count <= 0 就 return，
             // 而 setCount 原来零调用方——开了效果一片空白。这里喂真实皮肤数。
             if (layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView) {
-                ((org.telegram.ox.ui.shell.OxSpatialRingView) layer).setCount(skinCount());
+                org.telegram.ox.ui.shell.OxSpatialRingView ring =
+                        (org.telegram.ox.ui.shell.OxSpatialRingView) layer;
+                ring.setCount(skinCount());
+                // 点环上的点 → 真的切皮肤。不是只转一下。
+                ring.setOnPick(this::pickSkin);
+                // 触摸要抢在 ScrollView 之前。
+                //
+                // 环画在滚动内容之上，但 ScrollView 铺满整页，触摸先被它
+                // 吃掉（实测点环无任何日志）。OnTouchListener 里返回 true
+                // 并禁止父容器拦截，事件才会到环自己。
+                ring.setOnTouchListener((v, ev) -> {
+                    switch (ev.getActionMasked()) {
+                        case android.view.MotionEvent.ACTION_DOWN:
+                            v.getParent().requestDisallowInterceptTouchEvent(true);
+                            break;
+                        case android.view.MotionEvent.ACTION_UP:
+                        case android.view.MotionEvent.ACTION_CANCEL:
+                            v.getParent().requestDisallowInterceptTouchEvent(false);
+                            break;
+                        default:
+                            break;
+                    }
+                    return ring.handleTouch(ev);
+                });
             }
             // LB41：权限胶囊喂真实授权状态。
             //
