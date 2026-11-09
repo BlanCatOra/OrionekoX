@@ -416,9 +416,9 @@ public class OxTuneView extends FrameLayout {
         // ---------- 颜色组 ----------
         // 每行绑一个令牌名，点行把它设成当前编辑目标。
         LinearLayout colorCard = groupCard("color", "\u989c\u8272", 6, true);
-        colorCard.addView(colorRow("\u80cc\u666f", "#F6F2E9", 0xFFF6F2E9, "background"));
-        colorCard.addView(colorRow("\u8868\u9762", "#FFFCF3", 0xFFFFFCF3, "surface"));
-        colorCard.addView(colorRow("\u5f3a\u8c03", "#C8EF6A", 0xFFC8EF6A, "accent"));
+        groupBody(colorCard).addView(colorRow("\u80cc\u666f", "#F6F2E9", 0xFFF6F2E9, "background"));
+        groupBody(colorCard).addView(colorRow("\u8868\u9762", "#FFFCF3", 0xFFFFFCF3, "surface"));
+        groupBody(colorCard).addView(colorRow("\u5f3a\u8c03", "#C8EF6A", 0xFFC8EF6A, "accent"));
         content.addView(colorCard, cardLp(-1f, CARD_GAP));
 
         // ---------- 文本组 ----------
@@ -448,7 +448,7 @@ public class OxTuneView extends FrameLayout {
         tiLp.leftMargin = dp(CARD_PAD);
         tiLp.rightMargin = dp(CARD_PAD);
         tiLp.bottomMargin = dp(CARD_PAD);
-        textCard.addView(textInput, tiLp);
+        groupBody(textCard).addView(textInput, tiLp);
         content.addView(textCard, cardLp(-1f, CARD_GAP));
 
         // ---------- 强调色取色器 ----------
@@ -577,11 +577,11 @@ public class OxTuneView extends FrameLayout {
         // ---------- 排版组 ----------
         // 正文字号 12..22sp，行高 1.2..2.2x
         LinearLayout typeCard = groupCard("type", "\u6392\u7248", 4, true);
-        typeCard.addView(sliderRow("\u6b63\u6587\u5b57\u53f7",
+        groupBody(typeCard).addView(sliderRow("\u6b63\u6587\u5b57\u53f7",
                 "16sp", "12sp", "22sp", 0.4f,
                 p -> Math.round(12 + p * 10) + "sp",
                 p -> setToken("bodySize", Math.round(12 + p * 10))));
-        typeCard.addView(sliderRow("\u884c\u9ad8",
+        groupBody(typeCard).addView(sliderRow("\u884c\u9ad8",
                 "1.7x", "1.2x", "2.2x", 0.5f,
                 p -> String.format(java.util.Locale.US, "%.1fx", 1.2f + p),
                 p -> setToken("lineHeight", Math.round((1.2f + p) * 10) / 10f)));
@@ -590,11 +590,11 @@ public class OxTuneView extends FrameLayout {
         // ---------- 形状组 ----------
         // 圆角 0..32dp，边框 0..4dp
         LinearLayout shapeCard = groupCard("shape", "\u5f62\u72b6", 3, false);
-        shapeCard.addView(sliderRow("\u5706\u89d2",
+        groupBody(shapeCard).addView(sliderRow("\u5706\u89d2",
                 "23dp", "0dp", "32dp", 0.72f,
                 p -> Math.round(p * 32) + "dp",
                 p -> setToken("radius", Math.round(p * 32))));
-        shapeCard.addView(sliderRow("\u8fb9\u6846",
+        groupBody(shapeCard).addView(sliderRow("\u8fb9\u6846",
                 "1dp", "0dp", "4dp", 0.25f,
                 p -> String.format(java.util.Locale.US, "%.1fdp", p * 4),
                 p -> setToken("borderWidth", Math.round(p * 40) / 10f)));
@@ -603,11 +603,11 @@ public class OxTuneView extends FrameLayout {
         // ---------- 动效组 ----------
         // 时长 0..600ms，缓动 0..1
         LinearLayout motionCard = groupCard("motion", "\u52a8\u6548", 2, false);
-        motionCard.addView(sliderRow("\u65f6\u957f",
+        groupBody(motionCard).addView(sliderRow("\u65f6\u957f",
                 "240ms", "0ms", "600ms", 0.4f,
                 p -> Math.round(p * 600) + "ms",
                 p -> setToken("duration", Math.round(p * 600))));
-        motionCard.addView(sliderRow("\u7f13\u52a8",
+        groupBody(motionCard).addView(sliderRow("\u7f13\u52a8",
                 "0.3", "0", "1", 0.3f,
                 p -> String.format(java.util.Locale.US, "%.2f", p),
                 p -> setToken("easing", Math.round(p * 100) / 100f)));
@@ -840,6 +840,53 @@ public class OxTuneView extends FrameLayout {
         card.addView(head, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(GROUP_HEAD_H)));
 
+        // 内容容器：折叠时整块隐藏。
+        //
+        // Q01 要求「重做折叠和控件功能」。原来 groupCard 只画了箭头，
+        // 没有任何点击逻辑——箭头是装饰，点了不会折叠。这里给标题行绑
+        // 点击，把内容行装进独立容器，折叠时隐藏容器、箭头转 90 度。
+        LinearLayout body = new LinearLayout(getContext());
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setTag("groupBody");
+        body.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        card.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 箭头初始方向：展开时朝下，收起时朝右。
+        arrow.setRotation(expanded ? 0f : -90f);
+
+        final boolean[] open = {expanded};
+        head.setClickable(true);
+        head.setFocusable(true);
+        head.setContentDescription(title + "，点击" + (expanded ? "收起" : "展开"));
+        head.setOnClickListener(v -> {
+            open[0] = !open[0];
+            body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
+            arrow.animate().rotation(open[0] ? 0f : -90f).setDuration(160).start();
+            head.setContentDescription(title + "，点击" + (open[0] ? "收起" : "展开"));
+            org.telegram.ox.ui.motion.OxHaptic.play(head,
+                    org.telegram.ox.ui.motion.OxHaptic.Kind.TAP);
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(head);
+
+        return card;
+    }
+
+    /**
+     * 取一个组的内容容器。
+     *
+     * <p>调用方把内容行加到这里，而不是直接加到 card 上——否则折叠时
+     * 内容不会跟着隐藏。
+     */
+    @NonNull
+    private LinearLayout groupBody(@NonNull LinearLayout card) {
+        for (int i = 0; i < card.getChildCount(); i++) {
+            View c = card.getChildAt(i);
+            if ("groupBody".equals(c.getTag()) && c instanceof LinearLayout) {
+                return (LinearLayout) c;
+            }
+        }
+        // 理论上不会走到这里；返回 card 本身至少不会崩。
         return card;
     }
 
