@@ -194,13 +194,19 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         attachments=new OxAttachPanel(this);
         attachmentDraft=new OxAttachmentController(this,chat,currentAgent.id,this::acceptAttachment);
         if(savedInstanceState!=null)attachmentDraft.restore(savedInstanceState);
-        chat.setOnAttach(() -> attachments.show(chat.attachmentAnchor(),new OxAttachPanel.OnPick(){
+        chat.setOnBeforeEmoji(() -> { if (attachments.isShowing()) attachments.dismiss(); });
+        chat.setOnAttach(() -> {
+            // 附件面板和表情面板不能同时开——都是下半屏的共用面板。
+            // 实测两个同时开着，表情网格从附件面板右边露出来，两边都挤。
+            if (chat.isEmojiOpen()) chat.setEmojiOpen(false);
+            attachments.show(chat.attachmentAnchor(),new OxAttachPanel.OnPick(){
             @Override public void onPick(@NonNull OxAttachPanel.Kind kind){attachmentDraft.pick(kind);}
             @Override public void onPickNoFile(@NonNull String kind){
                 org.telegram.ox.ui.component.OxDialog.alert(OxChatActivity.this,"这一类还不支持",
                         "视频、音乐、语音、位置与联系人暂不支持发送。可以选择图片或普通文件。");
             }
-        }));
+            });
+        });
 
         // 长按菜单的动作。原来回调没人接，点「复制」「删除」什么都不发生。
         //

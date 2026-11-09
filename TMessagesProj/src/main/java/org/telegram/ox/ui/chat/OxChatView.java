@@ -437,7 +437,11 @@ public class OxChatView extends FrameLayout {
         // 原来只提供 setOnEmoji(Runnable)，没人调它——按钮没有监听，
         // 点了什么都不发生（实测截图里面板不出现）。默认行为写在这里，
         // 宿主想接管再覆盖。
-        emojiBtn.setOnClickListener(v -> setEmojiOpen(!emojiOpen));
+        emojiBtn.setOnClickListener(v -> {
+            // 开表情前先收附件面板——两个共用下半屏。
+            if (!emojiOpen && onBeforeEmoji != null) onBeforeEmoji.run();
+            setEmojiOpen(!emojiOpen);
+        });
 
         // 输入框
         input = new EditText(context);
@@ -930,6 +934,10 @@ public class OxChatView extends FrameLayout {
         }
     }
 
+    /** 开表情面板前的回调（用来收附件面板）。 */
+    @Nullable private Runnable onBeforeEmoji;
+    public void setOnBeforeEmoji(@Nullable Runnable action) { onBeforeEmoji = action; }
+
     /** 表情面板是否展开。 */
     public boolean isEmojiOpen() {
         return emojiOpen;
@@ -1019,7 +1027,9 @@ public class OxChatView extends FrameLayout {
                 {"tool_particles", "ox.effect.tool_particles"},
                 {"dot_loading", "ox.effect.dot_loading"},
                 {"inline_pill", "ox.effect.inline_pill"},
-                {"emoji_panel", "ox.effect.emoji_panel"},
+                // emoji_panel 不在这里：它是交互面板，可见性由 emojiOpen
+                // 决定（setEmojiOpen）。放进 pairs 会被统一设成 VISIBLE——
+                // 实测没点表情按钮，面板自己从屏幕右侧露出来。
                 {"chat_pill_expand", "ox.effect.chat_pill_expand"},
                 {"particle_field", "ox.effect.particle_field"},
         };

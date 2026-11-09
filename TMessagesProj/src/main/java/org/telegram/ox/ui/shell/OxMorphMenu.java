@@ -85,6 +85,18 @@ public final class OxMorphMenu {
     }
 
     public void show() {
+        // 快速反转：正在收起时再点开，从当前进度往回走，不闪回。
+        //
+        // 原来 closing=true 后 show() 直接返回——用户手快点两下，第二下
+        // 被吞掉，面板继续收完才要再点一次。现在打断收起动画，从当前
+        // progress 反向展开。
+        if (closing && window.isShowing()) {
+            closing = false;
+            pendingAction = null;
+            commitAction = false;
+            animateTo(1);
+            return;
+        }
         if (closed || window.isShowing() || !anchor.isAttachedToWindow() || !anchor.isShown()) return;
         java.lang.ref.WeakReference<OxMorphMenu> ref=OPEN.get(source);
         OxMorphMenu prior=ref==null?null:ref.get();if(prior!=null && prior!=this)prior.dispose();
@@ -104,6 +116,9 @@ public final class OxMorphMenu {
     }
 
     public boolean isShowing(){return !closed && window.isShowing();}
+
+    /** 是否正在收起（LB26 快速反转用）。 */
+    public boolean isClosing(){return closing && window.isShowing();}
     public void dismiss(){if(!closed && !closing){closing=true;animateTo(0);}}
     /** The selected action runs once, after the native popup has relinquished its window. */
     public void dismissThen(Runnable action){

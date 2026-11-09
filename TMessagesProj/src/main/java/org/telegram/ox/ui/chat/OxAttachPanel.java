@@ -79,7 +79,16 @@ public class OxAttachPanel {
 
     /** 显示面板。 */
     public void show(@NonNull View anchor, @NonNull OnPick listener) {
-        if(popup!=null && popup.isShowing()){popup.dismiss();return;}
+        // 收起动画期间再点：反转，不是再 dismiss 一次。
+        //
+        // 原来只要 isShowing() 就 dismiss——用户手快点两下，第二下被
+        // 当成「再关一次」，面板继续收完，得点第三下才开。现在收起中
+        // 再点走 show() 的反转分支，从当前进度往回展开。
+        if(popup!=null && popup.isShowing()){
+            if (popup.isClosing()) popup.show();
+            else popup.dismiss();
+            return;
+        }
 
         // 先收键盘再开面板（D03）。
         //
