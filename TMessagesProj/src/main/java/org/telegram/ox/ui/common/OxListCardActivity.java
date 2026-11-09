@@ -749,6 +749,23 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      * 便签要颜色、记录要发生时间、纪念日要日期和重复、信件要状态。
      */
     private void addItem() {
+        // 日记和记录要标题 + 正文，走双字段；其余模块一行字就够。
+        if (KIND_DIARY.equals(kind) || KIND_RECORD.equals(kind)) {
+            Item fresh = new Item();
+            fresh.created = System.currentTimeMillis();
+            fresh.edited = fresh.created;
+            fresh.at = fresh.created;
+            fresh.stableId();
+            // 只有真的保存了才进列表。先加再弹窗会在用户取消时留下空条目
+            // （实测：列表里多出一行只有日期的空日记）。
+            editWithBody(fresh, () -> {
+                items.add(0, fresh);
+                sortItems();
+                save();
+                render();
+            });
+            return;
+        }
         OxDialog.prompt(this, "新建", "", text -> {
             if (text == null || text.trim().isEmpty()) return;
             Item i = new Item();
@@ -772,15 +789,104 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         });
     }
 
+    /**
+     * 编辑一条。
+     *
+     * <p>日记和记录有正文，必须给两个字段——只有一个标题的「日记」不是日记。
+     * 其余模块只有一行文字，用单字段对话框就够。
+     */
     private void editItem(int idx) {
         if (idx < 0 || idx >= items.size()) return;
         Item item = items.get(idx);
+        if (KIND_DIARY.equals(kind) || KIND_RECORD.equals(kind)) {
+            editWithBody(item, null);
+            return;
+        }
         OxDialog.prompt(this, "编辑", item.title, text -> {
             if (text == null) return;
             item.title = text.trim();
             item.edited = System.currentTimeMillis();
             save();
             render();
+        });
+    }
+
+    /**
+     * 标题 + 正文双字段编辑。
+     *
+     * <p>正文是多行输入框，高度按内容长；标题单行。保存时两个字段一起写，
+     * 编辑时间同步更新。
+     */
+    private void editWithBody(@NonNull Item item, @Nullable Runnable onSaved) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+
+        TextView titleLabel = new TextView(this);
+        titleLabel.setText("标题");
+        titleLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        titleLabel.setTypeface(OxFonts.medium(this));
+        titleLabel.setIncludeFontPadding(false);
+        titleLabel.setTextColor(color("muted", 0xFF666D60));
+        box.addView(titleLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final android.widget.EditText titleField = new android.widget.EditText(this);
+        titleField.setSingleLine(true);
+        titleField.setText(item.title);
+        titleField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        titleField.setTypeface(OxFonts.regular(this));
+        titleField.setTextColor(color("foreground", 0xFF0A251F));
+        titleField.setHint("给这一天起个名字");
+        titleField.setHintTextColor(color("muted", 0xFF666D60));
+        titleField.setPadding(0, dp(6), 0, dp(6));
+        box.addView(titleField, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView bodyLabel = new TextView(this);
+        bodyLabel.setText("正文");
+        bodyLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        bodyLabel.setTypeface(OxFonts.medium(this));
+        bodyLabel.setIncludeFontPadding(false);
+        bodyLabel.setTextColor(color("muted", 0xFF666D60));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(14);
+        box.addView(bodyLabel, blp);
+
+        final android.widget.EditText bodyField = new android.widget.EditText(this);
+        bodyField.setSingleLine(false);
+        bodyField.setGravity(Gravity.TOP | Gravity.START);
+        bodyField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        bodyField.setMinLines(4);
+        bodyField.setMaxLines(10);
+        bodyField.setText(item.sub);
+        bodyField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        bodyField.setTypeface(OxFonts.regular(this));
+        bodyField.setTextColor(color("foreground", 0xFF0A251F));
+        bodyField.setHint("写点什么");
+        bodyField.setHintTextColor(color("muted", 0xFF666D60));
+        bodyField.setPadding(0, dp(6), 0, dp(6));
+        box.addView(bodyField, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        box.setPadding(pad, dp(4), pad, 0);
+
+        OxDialog.form(this, "编辑", box, "保存", () -> {
+            String t = titleField.getText().toString().trim();
+            String b = bodyField.getText().toString();
+            // 标题空但正文有内容时，用正文首行当标题——不让用户白写。
+            if (t.isEmpty() && !b.trim().isEmpty()) {
+                String first = b.trim().split("\n", 2)[0];
+                t = first.length() > 24 ? first.substring(0, 24) : first;
+            }
+            item.title = t;
+            item.sub = b;
+            item.edited = System.currentTimeMillis();
+            save();
+            render();
+            if (onSaved != null) onSaved.run();
         });
     }
 

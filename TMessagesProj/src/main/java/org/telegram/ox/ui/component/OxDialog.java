@@ -603,6 +603,9 @@ public class OxDialog {
             @NonNull String okLabel,@NonNull FormSubmit onOk,@Nullable Runnable onCancel){
         Palette c = palette(activity);
         Dialog dialog = newDialog(activity);
+        // 表单里有输入框，点外部不能关——用户点输入框边缘时会把整个表单
+        // 连同已填内容一起关掉（实测：填完标题点正文框，对话框消失）。
+        dialog.setCanceledOnTouchOutside(false);
         LinearLayout col = card(activity, c);
 
         col.addView(titleView(activity, title, c.fg), titleLp(activity));
