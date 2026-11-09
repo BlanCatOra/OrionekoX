@@ -395,11 +395,22 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         card.setBackground(bg);
         // 便签色：卡片底色换成便签色。
         //
-        // 已知缺陷：这条链路上颜色会被压暗（实测浅绿显示成灰绿），
-        // 原因未定位到具体图层。数据与选择逻辑正确，只是视觉未达预期。
+        // 必须打 ox.content.* 标记：OxMaterialStyler 遍历视图树时会把
+        // 中性色背景替换成材质层，浅绿 #E8F5E0 正好被判成中性色，
+        // 颜色就被吃掉了（实测像素从 (232,245,224) 变成 (85,86,88)）。
         if (KIND_NOTES.equals(kind) && items.size() == 1
                 && items.get(0).color > 0 && items.get(0).color < NOTE_COLORS.length) {
-            card.setBackgroundColor(NOTE_COLORS[items.get(0).color]);
+            // 用 GradientDrawable 而不是 setBackgroundColor：后者会把
+            // 圆角一起丢掉，卡片变成直角（实测）。
+            android.graphics.drawable.GradientDrawable paper =
+                    new android.graphics.drawable.GradientDrawable();
+            paper.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            paper.setColor(NOTE_COLORS[items.get(0).color]);
+            paper.setCornerRadius(dp(CARD_RADIUS));
+            card.setBackground(paper);
+            // 打标记：OxMaterialStyler 会把中性色背景换成材质层，
+            // 用户选的便签色不能被它改掉。
+            card.setTag("ox.content.note");
         }
 
         for (int i = 0; i < items.size(); i++) {
@@ -462,12 +473,23 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
 
+        // 便签选了浅色纸底时，文字必须换成深色。
+        //
+        // 皮肤 foreground 在深色主题下是白的，压在 #E8F5E0 上几乎看不见
+        // （实测：白字在浅绿底上对比度约 1.1:1）。纸是浅色，字就得是深色，
+        // 这跟皮肤深浅无关。
+        boolean lightPaper = KIND_NOTES.equals(kind) && item.color > 0
+                && item.color < NOTE_COLORS.length;
+        int titleInk = lightPaper ? 0xFF1A1C19 : color("foreground", 0xFF0A251F);
+        int metaInk = lightPaper ? 0xFF3F5A28 : color("accentText", 0xFF567500);
+        int subInk = lightPaper ? 0xFF4A5147 : color("muted", 0xFF666D60);
+
         TextView t = new TextView(this);
         t.setText(item.title);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_SP);
         t.setTypeface(OxFonts.regular(this));
         t.setIncludeFontPadding(false);
-        t.setTextColor(color("foreground", 0xFF0A251F));
+        t.setTextColor(titleInk);
         if (item.done) {
             t.setPaintFlags(t.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
             t.setAlpha(0.5f);
@@ -484,7 +506,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             m.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_SUB_SP);
             m.setTypeface(OxFonts.medium(this));
             m.setIncludeFontPadding(false);
-            m.setTextColor(color("accentText", 0xFF567500));
+            m.setTextColor(metaInk);
             LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             mlp.topMargin = dp(3);
@@ -497,7 +519,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             s.setTextSize(TypedValue.COMPLEX_UNIT_SP, ROW_SUB_SP);
             s.setTypeface(OxFonts.regular(this));
             s.setIncludeFontPadding(false);
-            s.setTextColor(color("muted", 0xFF666D60));
+            s.setTextColor(subInk);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             slp.topMargin = dp(3);

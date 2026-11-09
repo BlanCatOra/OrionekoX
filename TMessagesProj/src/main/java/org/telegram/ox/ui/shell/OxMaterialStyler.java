@@ -36,6 +36,9 @@ final class OxMaterialStyler {
     private void walk(View view, boolean preview) {
         if (view.getVisibility() == View.GONE || view.getWidth() == 0 || view.getHeight() == 0) return;
         String tag = String.valueOf(view.getTag());
+        // 用户自选颜色的内容（便签纸色等）不是页面装饰，styler 不能改它。
+        // 原来浅绿 #E8F5E0 被判成中性色，整块被换成材质层，颜色就没了。
+        if (tag.startsWith("ox.content.")) return;
         Object component = view.getTag(org.telegram.ox.R.id.ox_component);
         if (component instanceof String && ((String)component).startsWith("button.")) return;
         // A skin editor's color samples and embedded previews are content, not page chrome.
