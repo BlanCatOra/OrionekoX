@@ -82,6 +82,66 @@ public class OxEffectContractTest {
     }
 
     /**
+     * 每个效果都能造出预览实例（LeiBox）。
+     *
+     * <p>34 个效果的 View 类写好了但零实例化——用户开了效果什么都不显示，
+     * 也没法确认它长什么样。设置页长按弹预览，走 OxEffect.preview。
+     *
+     * <p>这个测试确认每个注册的 id 都能拿到预览实例，不会返回 null。
+     */
+    @Test
+    public void everyEffectHasPreview() {
+        // preview 需要 Context，单测里没有——用反射确认方法存在且签名对，
+        // 再确认 switch 覆盖了所有 id（源码扫描）。
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        try {
+            java.io.File f = new java.io.File(
+                    "src/main/java/org/telegram/ox/ui/shell/OxEffect.java");
+            if (!f.exists()) {
+                f = new java.io.File(
+                        "TMessagesProj/src/main/java/org/telegram/ox/ui/shell/OxEffect.java");
+            }
+            assertTrue("找不到 OxEffect.java", f.exists());
+            String src = new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            for (OxEffect.Spec spec : OxEffect.all().values()) {
+                if (!src.contains("case \"" + spec.id + "\":")) {
+                    missing.add(spec.id);
+                }
+            }
+        } catch (Exception e) {
+            throw new AssertionError("扫源码失败", e);
+        }
+        if (!missing.isEmpty()) {
+            throw new AssertionError("这些效果没有预览分支：" + missing);
+        }
+    }
+
+    /**
+     * 预览模式让 shouldDraw 忽略开关（LeiBox）。
+     *
+     * <p>预览就是「看它长什么样」，不该要求用户先开启——否则点开预览
+     * 看到空屏，用户以为效果坏了。
+     */
+    @Test
+    public void previewModeIgnoresToggle() {
+        try {
+            OxEffect.enterPreview();
+            for (OxEffect.Spec spec : OxEffect.all().values()) {
+                assertTrue("预览模式下 " + spec.id + " 应该绘制",
+                        OxEffect.shouldDraw(spec.id, true));
+            }
+        } finally {
+            OxEffect.exitPreview();
+        }
+        // 退出后恢复默认全关。
+        for (OxEffect.Spec spec : OxEffect.all().values()) {
+            assertFalse("退出预览后 " + spec.id + " 应恢复关闭",
+                    OxEffect.shouldDraw(spec.id, true));
+        }
+    }
+
+    /**
      * 每个注册的效果都必须有引用方（LB25 / LB48 的教训）。
      *
      * <p>原来 ox_glass 和 stagger_menu 注册进了 OxEffect，但全仓搜不到

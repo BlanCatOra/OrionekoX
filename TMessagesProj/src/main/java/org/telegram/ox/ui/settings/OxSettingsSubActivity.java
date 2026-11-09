@@ -949,6 +949,57 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      *   <li>只作用于装饰层，正文永不参与</li>
      * </ul>
      */
+    /**
+     * 预览一个效果（LeiBox）。
+     *
+     * <p>拿 {@link org.telegram.ox.ui.shell.OxEffect#preview} 造实例，
+     * 铺在一个深色底上，点任意处关闭。没有独立绘制层的效果给出说明，
+     * 不假装能预览。
+     */
+    private void showEffectPreview(@NonNull org.telegram.ox.ui.shell.OxEffect.Spec spec) {
+        android.view.View preview;
+        try {
+            preview = org.telegram.ox.ui.shell.OxEffect.preview(this, spec.id);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxSettings", "造预览失败", t);
+            preview = null;
+        }
+        if (preview == null) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, spec.label,
+                    "这个效果没有独立绘制层——它作用在已有控件上（比如按钮按下、"
+                            + "选区、滚动条），在对应页面操作时才能看到。\n\n"
+                            + spec.note, "知道了");
+            return;
+        }
+
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundColor(0xFF111315);
+        root.addView(preview, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        // 预览期间让 shouldDraw 忽略开关，否则关着的效果预览是空屏。
+        org.telegram.ox.ui.shell.OxEffect.enterPreview();
+        org.telegram.ox.ui.shell.OxEffect.startPreview(preview, spec.id);
+
+        // 顶部说明条，别挡住效果本身。
+        android.widget.TextView tip = new android.widget.TextView(this);
+        tip.setText(spec.label + "\n" + spec.note + "\n\n点任意处关闭");
+        tip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        tip.setTextColor(0xFFE8EAED);
+        tip.setBackgroundColor(0xCC000000);
+        tip.setPadding(dp(20), dp(16), dp(20), dp(16));
+        android.widget.FrameLayout.LayoutParams tipLp =
+                new android.widget.FrameLayout.LayoutParams(-1, -2,
+                        android.view.Gravity.TOP);
+        root.addView(tip, tipLp);
+
+        android.app.Dialog d = new android.app.Dialog(this,
+                android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        org.telegram.ox.ui.shell.OxPresentation.own(d, this);
+        root.setOnClickListener(v -> d.dismiss());
+        d.setOnDismissListener(x -> org.telegram.ox.ui.shell.OxEffect.exitPreview());
+        d.setContentView(root);
+        d.show();
+    }
+
     private void buildEffects(@NonNull LinearLayout col) {
         boolean reduced = org.telegram.ox.OxMode.isReducedMotion();
 
@@ -974,7 +1025,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             org.telegram.ox.ui.shell.OxEffect.Spec spec = e.getValue();
             boolean on = org.telegram.ox.ui.shell.OxEffect.enabled(spec.id);
             String value = reduced ? "已停用" : (on ? "开启" : "关闭");
-            list.addView(row(spec.label, value, () -> {
+            android.view.View rowView = row(spec.label, value, () -> {
                 if (reduced) {
                     toast("减少动态开启时特效不可用。");
                     return;
@@ -982,7 +1033,18 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 org.telegram.ox.ui.shell.OxEffect.setEnabled(spec.id,
                         !org.telegram.ox.ui.shell.OxEffect.enabled(spec.id));
                 rebuild();
-            }), lp());
+            });
+            // 长按预览（LeiBox）。
+            //
+            // 34 个效果的 View 类写好了但没有任何页面实例化——用户开了
+            // 效果什么都不显示，也没法确认它长什么样。长按这一行弹一个
+            // 预览，直接看效果本身。
+            rowView.setOnLongClickListener(v -> {
+                showEffectPreview(spec);
+                return true;
+            });
+            rowView.setContentDescription(spec.label + "，" + value + "，长按预览");
+            list.addView(rowView, lp());
         }
         col.addView(list, lp());
         col.addView(gap(GROUP_GAP));

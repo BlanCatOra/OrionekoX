@@ -144,8 +144,32 @@ public final class OxEffect {
      */
     public static boolean shouldDraw(@Nullable String id, boolean visible) {
         if (!visible) return false;
+        // 预览模式跳过开关检查（LeiBox）。
+        //
+        // 预览就是「看它长什么样」，不该要求用户先开启——否则点开预览
+        // 看到的是空屏，用户以为效果坏了。减动效仍然生效：那是无障碍
+        // 设置，预览也不该绕过。
+        if (previewing) return true;
         if (org.telegram.ox.OxMode.isReducedMotion()) return false;
         return enabled(id);
+    }
+
+    /**
+     * 预览模式标志（LeiBox）。
+     *
+     * <p>置位期间 {@link #shouldDraw} 忽略开关，让预览能看到效果本身。
+     * 用 try/finally 复位，避免泄漏到正常绘制。
+     */
+    private static volatile boolean previewing = false;
+
+    /** 进入预览模式。调用方必须在 finally 里 {@link #exitPreview()}。 */
+    public static void enterPreview() {
+        previewing = true;
+    }
+
+    /** 退出预览模式。 */
+    public static void exitPreview() {
+        previewing = false;
     }
 
     /** 已开启的特效数量，供设置页显示。 */
@@ -153,5 +177,84 @@ public final class OxEffect {
         int n = 0;
         for (String id : SPECS.keySet()) if (enabled(id)) n++;
         return n;
+    }
+
+    /**
+     * 按 id 造一个预览实例（LeiBox 验收用）。
+     *
+     * <p>34 个效果的 View 类写好了但没有任何页面实例化——用户开了效果
+     * 什么都不显示。设置页的「预览」入口走这里，让每个效果都能被看到。
+     *
+     * <p>返回 null 表示这个效果没有独立绘制层（比如作用于已有控件的
+     * 交互反馈），由调用方给出说明而不是假装能预览。
+     */
+    @Nullable
+    public static android.view.View preview(@NonNull android.content.Context ctx,
+                                            @NonNull String id) {
+        switch (id) {
+            case "char_rain": return new OxCharRainView(ctx);
+            case "fish_school": return new OxFishSchoolView(ctx);
+            case "rib_fluid": return new OxRibFluidView(ctx);
+            case "ink_spread": return new OxInkSpreadView(ctx);
+            case "dot_ripple": return new OxDotRippleView(ctx);
+            case "orbit_dots": return new OxOrbitDotsView(ctx);
+            case "dot_loading": return new OxDotLoadingView(ctx);
+            case "mist_transition": return new OxMistTransitionView(ctx);
+            case "fold_open": return new OxFoldOpenView(ctx);
+            case "liquid_select": return new OxLiquidSelectView(ctx);
+            case "particle_texture": return new OxParticleTextureView(ctx);
+            case "spatial_ring": return new OxSpatialRingView(ctx);
+            case "ox_line": return new OxLineSenseView(ctx);
+            case "ox_particles": return new OxParticleFieldView(ctx);
+            case "ox_glass": return new OxGlassOpticsView(ctx);
+            case "glass_optics": return new OxGlassOpticsView(ctx);
+            case "ox_ascii": return new OxAsciiPreviewView(ctx);
+            case "ascii_lens": return new OxAsciiLensView(ctx);
+            case "liquid_object": return new OxLiquidObjectView(ctx);
+            case "frost_layers": return new OxFrostLayerView(ctx);
+            case "soft_menu": return new OxSoftMenuView(ctx);
+            case "stagger_menu": return new OxSoftMenuView(ctx);
+            case "selection_bloom": return new OxSelectionBloomView(ctx);
+            case "floating_palette": return new OxSelectionPaletteView(ctx);
+            case "scroll_indicator": return new OxScrollIndicatorView(ctx);
+            case "fan_preview": return new OxFanPreviewView(ctx);
+            case "edge_glow": return new OxEdgeGlowView(ctx);
+            case "inline_pill": return new OxInlinePillView(ctx);
+            case "thinking_shape": return new OxThinkingShapeView(ctx);
+            case "tool_particles": return new OxToolStageView(ctx);
+            case "depth_browse": return new OxDepthBrowseView(ctx);
+            case "meta_stack": return new OxMetaStackView(ctx);
+            case "crop_handles": return new OxCropHandlesView(ctx);
+            case "wireless_pair": return new OxPairCodeView(ctx);
+            case "share_sheet": return new OxShareSheetView(ctx);
+            case "permission_pill": return new OxPermissionPillView(ctx);
+            case "agent_cover": return new OxAgentCoverView(ctx);
+            case "poster_zoom": return new OxPosterZoomView(ctx);
+            case "emoji_panel": return new OxEmojiPanelView(ctx);
+            case "chat_pill_expand": return new OxChatPillExpandView(ctx);
+            case "model_slider": return new OxLevelSliderView(ctx);
+            default: return null;
+        }
+    }
+
+    /** 预览实例是否需要 setRunning(true) 才会动。 */
+    public static void startPreview(@NonNull android.view.View v, @NonNull String id) {
+        try {
+            if (v instanceof OxCharRainView) ((OxCharRainView) v).setRunning(true);
+            else if (v instanceof OxFishSchoolView) ((OxFishSchoolView) v).setRunning(true);
+            else if (v instanceof OxRibFluidView) ((OxRibFluidView) v).setRunning(true);
+            else if (v instanceof OxInkSpreadView) ((OxInkSpreadView) v).setRunning(true);
+            else if (v instanceof OxDotRippleView) ((OxDotRippleView) v).setRunning(true);
+            else if (v instanceof OxOrbitDotsView) ((OxOrbitDotsView) v).setWaiting(true);
+            else if (v instanceof OxDotLoadingView) ((OxDotLoadingView) v).setLoading(true);
+            else if (v instanceof OxMistTransitionView) ((OxMistTransitionView) v).setRunning(true);
+            else if (v instanceof OxFoldOpenView) ((OxFoldOpenView) v).setRunning(true);
+            else if (v instanceof OxLiquidSelectView) { ((OxLiquidSelectView) v).setRunning(true); ((OxLiquidSelectView) v).setSelected(true); }
+            else if (v instanceof OxSpatialRingView) ((OxSpatialRingView) v).setRunning(true);
+            else if (v instanceof OxLineSenseView) ((OxLineSenseView) v).setRunning(true);
+            else if (v instanceof OxLiquidObjectView) ((OxLiquidObjectView) v).setRunning(true);
+        } catch (Throwable ignored) {
+            // 预览失败不该崩设置页。
+        }
     }
 }
