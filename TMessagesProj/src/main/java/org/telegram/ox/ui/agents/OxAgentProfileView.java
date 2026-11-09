@@ -367,6 +367,18 @@ public class OxAgentProfileView extends FrameLayout {
         addView(root, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // 资料页的可选特效层（LeiBox）。
+        //
+        // 挂在最外层 FrameLayout 上、root 之上：装饰在内容背后，不挡点击、
+        // 不进无障碍树、开关关着时 GONE。agent_cover 画大图封面氛围，
+        // poster_zoom 画海报式缓缩放，meta_stack 画元数据叠放的装饰。
+        attachProfileEffect("agent_cover", "ox.effect.agent_cover",
+                () -> new org.telegram.ox.ui.shell.OxAgentCoverView(getContext()));
+        attachProfileEffect("poster_zoom", "ox.effect.poster_zoom",
+                () -> new org.telegram.ox.ui.shell.OxPosterZoomView(getContext()));
+        attachProfileEffect("meta_stack", "ox.effect.meta_stack",
+                () -> new org.telegram.ox.ui.shell.OxMetaStackView(getContext()));
+
         back.setOnClickListener(v -> {
             if (onBack != null) onBack.onBack();
         });
@@ -527,5 +539,29 @@ public class OxAgentProfileView extends FrameLayout {
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * 挂一层资料页特效（LeiBox）。
+     *
+     * <p>跟其他页面同一套规则：复用、不接收触摸、不进无障碍树、
+     * 开关关着时 GONE。资料页的头像和名字必须始终清晰——特效只做背景氛围。
+     */
+    private void attachProfileEffect(@NonNull String effectId,
+                                     @NonNull String tag,
+                                     @NonNull java.util.function.Supplier<android.view.View> factory) {
+        android.view.View layer = findViewWithTag(tag);
+        if (layer == null) {
+            layer = factory.get();
+            layer.setTag(tag);
+            layer.setClickable(false);
+            layer.setFocusable(false);
+            layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(layer, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 }

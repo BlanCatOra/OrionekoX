@@ -500,6 +500,16 @@ public class OxTerminalView extends FrameLayout {
         addView(root, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // 终端页的可选特效层（LeiBox）。
+        //
+        // 这些 View 写好了但从来没有页面实例化——用户开了效果什么都不显示。
+        // 挂在 root 之上：装饰在终端文字背后，不挡点击、不进无障碍树、
+        // 开关关着时 GONE。终端正文永远清晰可读——这是硬约束。
+        attachTerminalEffect("scroll_indicator", "ox.effect.scroll_indicator",
+                () -> new org.telegram.ox.ui.shell.OxScrollIndicatorView(getContext()));
+        attachTerminalEffect("edge_glow", "ox.effect.edge_glow",
+                () -> new org.telegram.ox.ui.shell.OxEdgeGlowView(getContext()));
+
         // IME needs an attached, visible View to own an InputConnection. A receiver
         // inside the detached GONE inputRow can never summon the keyboard.
         inputRow.removeView(inputField);
@@ -1143,5 +1153,30 @@ public class OxTerminalView extends FrameLayout {
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * 挂一层终端页特效（LeiBox）。
+     *
+     * <p>跟首页壁纸层同一套规则：复用、不接收触摸、不进无障碍树、
+     * 开关关着时 GONE。终端页额外一条：特效只画在边缘或滚动条位置，
+     * 绝不覆盖正文——终端文字必须清晰可读。
+     */
+    private void attachTerminalEffect(@NonNull String effectId,
+                                      @NonNull String tag,
+                                      @NonNull java.util.function.Supplier<android.view.View> factory) {
+        android.view.View layer = findViewWithTag(tag);
+        if (layer == null) {
+            layer = factory.get();
+            layer.setTag(tag);
+            layer.setClickable(false);
+            layer.setFocusable(false);
+            layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(layer, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 }
