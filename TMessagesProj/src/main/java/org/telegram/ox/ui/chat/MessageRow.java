@@ -675,12 +675,16 @@ final class MessageRow extends FrameLayout {
                     ?org.telegram.ox.ui.shell.OxAction.ink(org.telegram.ox.ui.shell.OxAction.Role.DANGER,SkinEngine.isDark())
                     :toolPresentation!=null&&toolPresentation.state==ToolPresentation.State.CALL
                     ?org.telegram.ox.ui.shell.OxAction.ink(org.telegram.ox.ui.shell.OxAction.Role.PRIMARY,SkinEngine.isDark()):secondary;
+            // 标签画在卡片底上，不是画在 surface 上。OxAction.ink 按 surface
+            // 算的对比度在这里不够：浅色皮肤的卡片底比 surface 暗，实测有
+            // 26 项低于 4.5。这里按真实卡片底再提一次。
+            barColor = legibleOnCard(barColor, SkinEngine.isDark());
             flatMark.setTextColor(barColor);
             flatLabel.setTextColor(barColor);
         } else if (bound.kind == ChatMessage.Kind.WORKING) {
-            barColor = page.color("warning", 0xFF8A5A00);
+            barColor = legibleOnCard(page.color("warning", 0xFF8A5A00), SkinEngine.isDark());
             flatMark.setTextColor(barColor);
-            flatLabel.setTextColor(0xFF8A7385);
+            flatLabel.setTextColor(barColor);
         } else {
             barColor = page.color("accentText", 0xFF567500);
         }
@@ -725,6 +729,36 @@ final class MessageRow extends FrameLayout {
         delivery.setTextColor(failed ? (SkinEngine.isDark() ? 0xFFFFB4AB : 0xFFA32B22) : muted);
         flatChevron.setColorFilter(muted);
         attachment.restyle();
+    }
+
+    /**
+     * 把标签色提到在工具卡片底上也能读。
+     *
+     * <p>卡片底是 barColor 的 0x14(深)/0x0A(浅) 叠在页面底上，比
+     * {@code OxMaterial.surface} 更接近页面底。{@code OxAction.ink}
+     * 按 surface 算出来的颜色在这里会差一截，所以按真实卡片底再提。
+     */
+    private static int legibleOnCard(int color, boolean dark) {
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int bg = page.color("background", dark ? 0xFF101318 : 0xFFFFFFFF);
+        int alpha = dark ? 0x14 : 0x0A;
+        int card = blendOver(color, alpha, bg);
+        int out = color;
+        int target = dark ? 0xFFFFFF : 0x000000;
+        for (int i = 0; i < 16; i++) {
+            if (org.telegram.ox.ui.skin.Contrast.ratio(out, card) >= 4.5) break;
+            out = org.telegram.ox.ui.skin.Contrast.blend(out, target, 0.10f);
+        }
+        return out | 0xFF000000;
+    }
+
+    /** 把 {@code fg} 按 {@code alpha} 叠到 {@code bg} 上。 */
+    private static int blendOver(int fg, int alpha, int bg) {
+        float a = (alpha & 0xFF) / 255f;
+        int r = Math.round(((fg >> 16) & 0xFF) * a + ((bg >> 16) & 0xFF) * (1 - a));
+        int g = Math.round(((fg >> 8) & 0xFF) * a + ((bg >> 8) & 0xFF) * (1 - a));
+        int b = Math.round((fg & 0xFF) * a + (bg & 0xFF) * (1 - a));
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
     private static String deliveryLabel(String delivery) {
