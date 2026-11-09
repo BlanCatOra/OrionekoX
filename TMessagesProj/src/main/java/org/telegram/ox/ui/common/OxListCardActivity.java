@@ -116,6 +116,13 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         String status = "";
         /** 重复规则：none / daily / weekly / monthly / yearly。 */
         String repeat = "none";
+        /**
+         * 附件路径列表，逗号分隔（L03）。
+         *
+         * <p>存的是应用私有目录下的绝对路径——外部 URI 是临时的，
+         * 重启后读不到。空串表示没有附件。
+         */
+        String attachments = "";
 
         JSONObject toJson() {
             try {
@@ -133,6 +140,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 if (!tags.isEmpty()) o.put("tg", tags);
                 if (!status.isEmpty()) o.put("st", status);
                 if (!"none".equals(repeat)) o.put("rp", repeat);
+                if (!attachments.isEmpty()) o.put("att", attachments);
                 return o;
             } catch (Exception e) {
                 return new JSONObject();
@@ -154,6 +162,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             i.tags = o.optString("tg", "");
             i.status = o.optString("st", "");
             i.repeat = o.optString("rp", "none");
+            i.attachments = o.optString("att", "");
             return i;
         }
 
@@ -187,6 +196,12 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     private final List<Item> items = new ArrayList<>();
     /** 当前搜索关键词，空串表示不过滤（L03）。 */
     @NonNull private String query = "";
+    /** 附件选择的请求码（L03）。 */
+    private static final int REQ_ATTACH = 0x0A11;
+    /** 附件选择待回填的目标（L03）。 */
+    @Nullable private Item pendingAttachItem;
+    @Nullable private String[] pendingAttachHolder;
+    @Nullable private TextView pendingAttachLabel;
 
     @Override
     protected void onCreate(@Nullable Bundle b) {
@@ -869,8 +884,16 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             return sb.toString();
         }
         if (KIND_RECORD.equals(kind)) {
-            if (item.at <= 0) return "";
-            return formatDate(item.at);
+            // 记录副标题带上附件数（L03）——时间线上一眼看到哪条有配图。
+            String base = formatDate(item.at);
+            if (item.attachments != null && !item.attachments.trim().isEmpty()) {
+                int n = 0;
+                for (String part : item.attachments.split(",")) {
+                    if (!part.trim().isEmpty()) n++;
+                }
+                if (n > 0) return base + " · " + n + " 个附件";
+            }
+            return base;
         }
         if (KIND_LETTER.equals(kind)) {
             String label = letterStatusLabel(item.status);
@@ -1217,6 +1240,48 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         box.addView(bodyField, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 附件（L03）。
+        //
+        // L03 要求「记录形成可检索的生活时间线，有发生时间、正文与附件」。
+        // 原来只有标题和正文，没有附件——记录只能写字，配不了图。
+        //
+        // 附件存应用私有目录：外部 URI 是临时的，重启后读不到。
+        TextView attachLabel = new TextView(this);
+        attachLabel.setText("附件");
+        attachLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        attachLabel.setTypeface(OxFonts.medium(this));
+        attachLabel.setIncludeFontPadding(false);
+        attachLabel.setTextColor(color("muted", 0xFF666D60));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = dp(14);
+        box.addView(attachLabel, alp);
+
+        final TextView attachList = new TextView(this);
+        attachList.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        attachList.setTypeface(OxFonts.regular(this));
+        attachList.setIncludeFontPadding(false);
+        attachList.setTextColor(color("muted", 0xFF666D60));
+        attachList.setPadding(0, dp(6), 0, dp(6));
+        final String[] attachHolder = {item.attachments};
+        attachList.setText(describeAttachments(attachHolder[0]));
+        box.addView(attachList, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView addAttach = new TextView(this);
+        addAttach.setText("添加图片");
+        addAttach.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        addAttach.setTypeface(OxFonts.medium(this));
+        addAttach.setIncludeFontPadding(false);
+        addAttach.setTextColor(color("accent", 0xFF1F7A4C));
+        addAttach.setPadding(0, dp(6), 0, dp(6));
+        addAttach.setClickable(true);
+        addAttach.setFocusable(true);
+        addAttach.setContentDescription("添加图片附件");
+        addAttach.setOnClickListener(v -> pickAttachment(item, attachHolder, attachList));
+        box.addView(addAttach, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         box.setPadding(pad, dp(4), pad, 0);
 
         OxDialog.form(this, "编辑", box, "保存", () -> {
@@ -1229,11 +1294,80 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             }
             item.title = t;
             item.sub = b;
+            item.attachments = attachHolder[0];
             item.edited = System.currentTimeMillis();
             save();
             render();
             if (onSaved != null) onSaved.run();
         });
+    }
+
+    /** 附件描述文字（L03）。空表示没有附件。 */
+    @NonNull
+    private static String describeAttachments(@NonNull String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "还没有附件。";
+        int n = 0;
+        for (String part : raw.split(",")) {
+            if (!part.trim().isEmpty()) n++;
+        }
+        return n == 0 ? "还没有附件。" : n + " 个附件";
+    }
+
+    /** 选图片作为附件（L03）。 */
+    private void pickAttachment(@NonNull Item item, @NonNull String[] holder,
+                                @NonNull TextView label) {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            startActivityForResult(i, REQ_ATTACH);
+            pendingAttachItem = item;
+            pendingAttachHolder = holder;
+            pendingAttachLabel = label;
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxListCard", "打开相册失败", t);
+            org.telegram.ox.ui.component.OxDialog.toast(this, "打不开相册");
+        }
+    }
+
+    /** 附件选择结果：复制到私有目录再记路径。 */
+    @Override
+    protected void onActivityResult(int req, int res, @Nullable android.content.Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_ATTACH) return;
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        if (pendingAttachHolder == null) return;
+        android.net.Uri uri = data.getData();
+        try {
+            java.io.File dir = new java.io.File(getFilesDir(), "oxattach");
+            if (!dir.exists() && !dir.mkdirs()) {
+                org.telegram.ox.ui.component.OxDialog.toast(this, "建不了附件目录");
+                return;
+            }
+            String name = "a" + System.currentTimeMillis() + ".jpg";
+            java.io.File out = new java.io.File(dir, name);
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                 java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                if (in == null) {
+                    org.telegram.ox.ui.component.OxDialog.toast(this, "读不到这张图");
+                    return;
+                }
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+            }
+            String cur = pendingAttachHolder[0] == null ? "" : pendingAttachHolder[0];
+            pendingAttachHolder[0] = cur.isEmpty()
+                    ? out.getAbsolutePath() : cur + "," + out.getAbsolutePath();
+            if (pendingAttachLabel != null) {
+                pendingAttachLabel.setText(describeAttachments(pendingAttachHolder[0]));
+            }
+            org.telegram.ox.ui.component.OxDialog.toast(this, "已添加附件");
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxListCard", "保存附件失败", t);
+            org.telegram.ox.ui.component.OxDialog.toast(this, "保存失败：" + t.getMessage());
+        }
     }
 
     /**
