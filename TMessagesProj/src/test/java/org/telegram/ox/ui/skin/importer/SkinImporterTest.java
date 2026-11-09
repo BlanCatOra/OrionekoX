@@ -90,6 +90,32 @@ public class SkinImporterTest {
     }
 
     /**
+     * 损坏的 JSON：抛异常，不留半份状态（P04）。
+     *
+     * <p>导入流程是「先解析、再确认、最后写入」三段式。解析阶段抛异常时
+     * 什么都没写——调用方拿到异常就只弹提示，不碰已保存的皮肤。
+     * 这个测试固定「解析失败必须抛」这个契约。
+     */
+    @Test(expected = org.json.JSONException.class)
+    public void brokenJsonThrows() throws Exception {
+        SkinImporter.importJson("{ this is not valid json");
+    }
+
+    /**
+     * 空对象：零映射，不抛。
+     *
+     * <p>跟损坏 JSON 区分：空对象是合法 JSON，只是没有可识别字段。
+     * 这种情况导入会成功但皮肤不变——界面要明确告诉用户（P02）。
+     */
+    @Test
+    public void emptyObjectHasZeroMappings() throws Exception {
+        SkinImporter.Result r = SkinImporter.importJson("{}");
+        assertEquals(0, r.exactCount());
+        assertEquals(0, r.approxCount());
+        assertEquals(0, r.unmappedCount());
+    }
+
+    /**
      * 完全无法识别的文件：零映射。
      *
      * <p>导入后皮肤不会有变化——界面要明确告诉用户这一点（P02 的
