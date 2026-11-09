@@ -23,6 +23,8 @@ import org.telegram.ox.OxWeather;
 public class OxWeatherActivity extends OxCardPageActivity {
 
     private static final String PREF = "ox_weather";
+    /** 用户自备的 OpenWeather key，空表示走免 Key 的 Open-Meteo。 */
+    private static final String KEY_API_KEY = "weather_api_key";
     private static final String KEY_CITY = "city";
     /** 上次成功读到的数据，用于「过期天气」提示。 */
     private static final String KEY_LAST_AT = "last_at";
@@ -43,9 +45,13 @@ public class OxWeatherActivity extends OxCardPageActivity {
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.TIGHT));
         addNotice(col, "正在读取…", "正在向 Open-Meteo 请求当前天气。");
         org.telegram.ox.OxRuntime.io().execute(() -> {
+            // 走 custom：填了自备 key 就用 OpenWeather，没填就退回
+            // 免 Key 的 Open-Meteo（N01「保留自定义接入」）。
+            String apiKey = getSharedPreferences(PREF, MODE_PRIVATE)
+                    .getString(KEY_API_KEY, "");
             OxWeather.Reading r = city == null || city.trim().isEmpty()
                     ? OxWeather.byLocation(this)
-                    : OxWeather.byCity(this, city.trim());
+                    : OxWeather.custom(this, city.trim(), apiKey);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 render(r, city == null ? "" : city.trim());

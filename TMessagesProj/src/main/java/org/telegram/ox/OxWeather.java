@@ -133,6 +133,67 @@ public final class OxWeather {
         }
     }
 
+    /**
+     * 自定义数据源：用户填自己的 OpenWeather key（N01）。
+     *
+     * <p>注释里一直写着「自定义接入保留」，但代码里根本没有这个方法——
+     * 只有 byCity 和 byLocation 两个走 Open-Meteo 的入口。用户想用自己
+     * 的 key 走 OpenWeather 无路可走。
+     *
+     * <p>这里补上：{@code apiKey} 为空时退回 Open-Meteo（不因为没填 key
+     * 就报错）；填了就按 OpenWeather 的 current weather 接口取。
+     *
+     * @param city   城市名
+     * @param apiKey 用户自己的 OpenWeather key，可空
+     */
+    @NonNull
+    public static Reading custom(@NonNull Context ctx, @NonNull String city,
+                                 @Nullable String apiKey) {
+        String key = apiKey == null ? "" : apiKey.trim();
+        if (key.isEmpty()) {
+            // 没填 key 就走免 Key 的 Open-Meteo，不报错。
+            return byCity(ctx, city);
+        }
+        String name = city.trim();
+        if (name.isEmpty()) return Reading.fail(State.CITY_NOT_FOUND, "");
+        try {
+            String q = URLEncoder.encode(name, StandardCharsets.UTF_8.name());
+            String url = "https://api.openweathermap.org/data/2.5/weather?q=" + q
+                    + "&appid=" + URLEncoder.encode(key, StandardCharsets.UTF_8.name())
+                    + "&units=metric&lang=zh_cn";
+            JSONObject o = getJson(url);
+            if (o == null) return Reading.fail(State.SOURCE_UNAVAILABLE, name);
+            // OpenWeather 用 cod 表示结果：200 成功，404 城市查不到，401 key 无效。
+            int cod = o.optInt("cod", 0);
+            if (cod == 404) return Reading.fail(State.CITY_NOT_FOUND, name);
+            if (cod != 200) return Reading.fail(State.SOURCE_UNAVAILABLE, name);
+            JSONObject main = o.optJSONObject("main");
+            JSONObject wind = o.optJSONObject("wind");
+            JSONArray wx = o.optJSONArray("weather");
+            String desc = "";
+            int code = -1;
+            if (wx != null && wx.length() > 0) {
+                JSONObject w0 = wx.optJSONObject(0);
+                if (w0 != null) {
+                    desc = w0.optString("description", "");
+                    code = w0.optInt("id", -1);
+                }
+            }
+            double windKmh = wind == null ? Double.NaN : wind.optDouble("speed", Double.NaN) * 3.6;
+            return new Reading(State.OK,
+                    o.optString("name", name),
+                    main == null ? Double.NaN : main.optDouble("temp", Double.NaN),
+                    main == null ? -1 : main.optInt("humidity", -1),
+                    windKmh,
+                    code,
+                    "",
+                    "OpenWeather（用户自备 key）" + (desc.isEmpty() ? "" : " · " + desc));
+        } catch (Throwable t) {
+            OxLog.w("OxWeather", "自定义源取天气失败", t);
+            return Reading.fail(State.SOURCE_UNAVAILABLE, name);
+        }
+    }
+
     /** 城市名转坐标；查不到返回 null。 */
     @Nullable
     private static double[] geocode(@NonNull String name) {
