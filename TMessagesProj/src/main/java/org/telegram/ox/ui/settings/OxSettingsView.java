@@ -1149,11 +1149,102 @@ public class OxSettingsView extends FrameLayout {
             layer.setClickable(false);
             layer.setFocusable(false);
             layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            addView(layer, 0, new FrameLayout.LayoutParams(
+            // 加在最上层，不是 index 0。
+            //
+            // index 0 是最底层，会被设置页的滚动内容完全盖住——层在画，
+            // 但用户看不到（实测 0 像素变化）。装饰层要在内容之上才可见。
+            // 它不接触摸（setClickable(false)），所以不会挡操作。
+            addView(layer, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
         }
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        // 静帧：减动效时停绘但保留最后一帧（LB09/LB18/LB27 的「静帧版本」）。
+        org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
+                org.telegram.ox.OxMode.isReducedMotion());
+    }
+
+    /**
+     * attach 之后重新校正设置页的效果层。
+     *
+     * <p>构建期 {@code isShown()} 还是 false，{@code attachSettingsEffect} 会把
+     * 层设成 GONE。attach 之后才知道真的可见，这时再校正一次——否则用户
+     * 开了效果什么也看不到（LB04 / LB50 踩过同一个坑）。
+     */
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        post(this::refreshSettingsEffects);
+    }
+
+    /**
+     * 环形要展示的皮肤数。
+     *
+     * <p>用内置深色风格的数量，不是用户预设数——LB13 要的是「皮肤预览的
+     * 空间环形切换」，环上每一格对应一个可选皮肤。用户预设通常只有 1 个，
+     * 环形会退化成单点（实测 count=1 时只有一个圆点，看不出是环）。
+     */
+    private int skinCount() {
+        try {
+            return Math.max(2, org.telegram.ox.ui.skin.DarkStyle.values().length);
+        } catch (Throwable unavailable) {
+            return 6;
+        }
+    }
+
+    /**
+     * 皮肤切换时转一下环形（LB13 的手动操作）。
+     *
+     * <p>由 Activity 在用户选中皮肤后调。环上的位置对应皮肤在列表里的
+     * 序号，转过去就是「切到那个皮肤」的视觉反馈。
+     */
+    public void spinRingTo(int skinIndex) {
+        android.view.View layer = findViewWithTag("ox.effect.spatial_ring");
+        if (layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView) {
+            ((org.telegram.ox.ui.shell.OxSpatialRingView) layer).setIndex(skinIndex);
+        }
+    }
+
+    /** 按类型调对应的 setRunning。设置页的效果层各自类型不同。 */
+    private static void setLayerRunning(@NonNull android.view.View layer, boolean on) {
+        if (layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView) {
+            ((org.telegram.ox.ui.shell.OxSpatialRingView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxFrostLayerView) {
+            ((org.telegram.ox.ui.shell.OxFrostLayerView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxLiquidSelectView) {
+            ((org.telegram.ox.ui.shell.OxLiquidSelectView) layer).setRunning(on);
+        }
+    }
+
+    private void refreshSettingsEffects() {
+        String[][] pairs = {
+                {"spatial_ring", "ox.effect.spatial_ring"},
+                {"liquid_select", "ox.effect.liquid_select"},
+                {"particle_texture", "ox.effect.particle_texture"},
+                {"frost_layers", "ox.effect.frost_layers"},
+                {"glass_optics", "ox.effect.glass_optics"},
+                {"ox_glass", "ox.effect.ox_glass"},
+        };
+        for (String[] pair : pairs) {
+            android.view.View layer = findViewWithTag(pair[1]);
+            if (layer == null) continue;
+            boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(pair[0], isShown());
+            layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+            // 这些层靠 setRunning(true) 才自循环——只设可见性它们画一帧就停。
+            //
+            // 不用 startPreview：那个会置 previewing 标志、跳过开关检查，
+            // 是给「长按预览」用的。真实页面要走正常开关。
+            setLayerRunning(layer, on);
+            // 环形要真实数量才画得出来。
+            //
+            // OxSpatialRingView.onDraw 首行是 count <= 0 就 return，
+            // 而 setCount 原来零调用方——开了效果一片空白。这里喂真实皮肤数。
+            if (layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView) {
+                ((org.telegram.ox.ui.shell.OxSpatialRingView) layer).setCount(skinCount());
+            }
+            org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
+                    org.telegram.ox.OxMode.isReducedMotion());
+        }
     }
 }

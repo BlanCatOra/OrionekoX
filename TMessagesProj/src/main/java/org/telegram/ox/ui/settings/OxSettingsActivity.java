@@ -79,6 +79,11 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 return;
             }
             view.onSkinChanged();
+            // LB13：环形跟着转到新皮肤的位置。
+            //
+            // 环上每一格对应一个内置皮肤，转过去就是「切到那个」的视觉
+            // 反馈。用 ordinal 当索引，跟 DarkStyle 的顺序一致。
+            view.spinRingTo(style.ordinal());
             applySystemBars();
         });
     }
