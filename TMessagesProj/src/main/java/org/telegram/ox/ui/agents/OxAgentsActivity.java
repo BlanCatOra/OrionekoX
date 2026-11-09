@@ -383,23 +383,11 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
      * @return {x, y, w, h}，已钳制在原图范围内
      */
     @NonNull
+    /** 裁切框映射：实现移到 OxCropHandlesView，两处共用。 */
     static int[] mapCropToImage(@NonNull float[] box,
                                 float viewW, float viewH, int imgW, int imgH) {
-        if (viewW <= 0 || viewH <= 0 || imgW <= 0 || imgH <= 0) {
-            return new int[]{0, 0, 1, 1};
-        }
-        float scale = Math.min(viewW / imgW, viewH / imgH);
-        float drawW = imgW * scale, drawH = imgH * scale;
-        float offX = (viewW - drawW) / 2f, offY = (viewH - drawH) / 2f;
-        int x = Math.round((box[0] - offX) / scale);
-        int y = Math.round((box[1] - offY) / scale);
-        int w = Math.round((box[2] - box[0]) / scale);
-        int h = Math.round((box[3] - box[1]) / scale);
-        x = Math.max(0, Math.min(x, imgW - 1));
-        y = Math.max(0, Math.min(y, imgH - 1));
-        w = Math.max(1, Math.min(w, imgW - x));
-        h = Math.max(1, Math.min(h, imgH - y));
-        return new int[]{x, y, w, h};
+        return org.telegram.ox.ui.shell.OxCropHandlesView.mapCropToImage(
+                box, viewW, viewH, imgW, imgH);
     }
 
     /** dp 转像素。 */

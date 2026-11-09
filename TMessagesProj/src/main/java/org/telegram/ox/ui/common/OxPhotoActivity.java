@@ -355,42 +355,138 @@ public class OxPhotoActivity extends OxCardPageActivity {
      * <p>拍立得是方片，裁成 1:1 才像相纸。裁切后写回同一路径，日期
      * 注释跟着原文件的修改时间走，所以先记下再恢复。
      */
+    /**
+     * 裁切：交互式把手 + 实时尺寸提示 + 取消（LB23）。
+     *
+     * <p>原来固定居中裁成 1:1——用户没法调范围，脸偏一点就只能重选。
+     * 现在用 OxCropHandlesView：四角可拖、底部实时显示裁切尺寸、取消
+     * 直接退出不动原图。
+     *
+     * <p>裁切框是相对 View 的坐标，原图有 FIT_CENTER 留的黑边，所以
+     * 要减掉偏移再除缩放，才是原图上的像素位置。这段映射抽成静态
+     * mapCropToImage，E01 那轮已有单测钉住。
+     */
     private void cropPhoto(@NonNull File f) {
+        android.graphics.Bitmap src;
         try {
-            long stamp = f.lastModified();
-            android.graphics.Bitmap src = android.graphics.BitmapFactory.decodeFile(f.getPath());
-            if (src == null) {
-                toast("读不到这张照片");
-                return;
-            }
-            int side = Math.min(src.getWidth(), src.getHeight());
-            int x = (src.getWidth() - side) / 2;
-            int y = (src.getHeight() - side) / 2;
-            android.graphics.Bitmap square =
-                    android.graphics.Bitmap.createBitmap(src, x, y, side, side);
-            File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
-            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
-                square.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out);
-            }
-            if (square != src) src.recycle();
-            square.recycle();
-            if (!tmp.renameTo(f)) {
-                // rename 失败就退回复制，不让用户以为裁好了。
-                try (java.io.FileInputStream in = new java.io.FileInputStream(tmp);
-                     java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            src = android.graphics.BitmapFactory.decodeFile(f.getPath());
+        } catch (Throwable unreadable) {
+            src = null;
+        }
+        if (src == null) {
+            toast("读不到这张照片");
+            return;
+        }
+        final android.graphics.Bitmap raw = src;
+        final android.app.Dialog dialog = new android.app.Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundColor(0xFF0A0C0E);
+
+        android.widget.ImageView preview = new android.widget.ImageView(this);
+        preview.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        preview.setImageBitmap(raw);
+        root.addView(preview, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        final org.telegram.ox.ui.shell.OxCropHandlesView crop =
+                new org.telegram.ox.ui.shell.OxCropHandlesView(this);
+        root.addView(crop, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
+        bar.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xCC15181A);
+        bar.setPadding(dp(16), dp(10), dp(16), dp(10));
+
+        final android.widget.TextView hint = new android.widget.TextView(this);
+        hint.setText("拖四角调整裁切范围");
+        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        hint.setTextColor(0xFFB8BDC4);
+        bar.addView(hint, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+
+        // 实时尺寸提示：拖把手时跟着变。
+        crop.setOnSize((w, h) -> hint.setText(w + " × " + h));
+
+        android.widget.TextView cancel = new android.widget.TextView(this);
+        cancel.setText("取消");
+        cancel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+        cancel.setTextColor(0xFFD0D2D6);
+        cancel.setPadding(dp(16), dp(8), dp(16), dp(8));
+        cancel.setClickable(true);
+        cancel.setOnClickListener(v -> {
+            // 取消：回到初始框，再关掉。原图一点不动。
+            crop.cancel();
+            dialog.dismiss();
+        });
+        bar.addView(cancel, new android.widget.LinearLayout.LayoutParams(-2, -2));
+
+        android.widget.TextView save = new android.widget.TextView(this);
+        save.setText("保存");
+        save.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+        save.setTextColor(0xFF141210);
+        save.setBackgroundColor(0xFFC8EF6A);
+        save.setPadding(dp(20), dp(8), dp(20), dp(8));
+        save.setClickable(true);
+        save.setOnClickListener(v -> {
+            try {
+                android.graphics.RectF box = crop.currentBox();
+                int[] mapped = org.telegram.ox.ui.shell.OxCropHandlesView.mapCropToImage(
+                        new float[]{box.left, box.top, box.right, box.bottom},
+                        crop.getWidth(), crop.getHeight(),
+                        raw.getWidth(), raw.getHeight());
+                android.graphics.Rect srcRect = new android.graphics.Rect(
+                        mapped[0], mapped[1], mapped[0] + mapped[2], mapped[1] + mapped[3]);
+                android.graphics.Bitmap piece = android.graphics.Bitmap.createBitmap(
+                        raw, srcRect.left, srcRect.top,
+                        Math.max(1, srcRect.width()), Math.max(1, srcRect.height()));
+                File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                    piece.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out);
                 }
-                tmp.delete();
+                if (piece != raw) piece.recycle();
+                if (!tmp.renameTo(f)) {
+                    // rename 失败就退回复制，不让用户以为裁好了。
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(tmp);
+                         java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                }
+                dialog.dismiss();
+                loadPhotos();
+                toast("已裁切");
+            } catch (Throwable failure) {
+                toast("裁切失败：" + (failure.getMessage() == null
+                        ? failure.getClass().getSimpleName() : failure.getMessage()));
             }
-            f.setLastModified(stamp);
-            toast("已裁成方片");
-            rebuild();
-        } catch (Throwable t) {
-            toast("裁切失败：" + t.getMessage());
+        });
+        bar.addView(save, new android.widget.LinearLayout.LayoutParams(-2, -2));
+
+        android.widget.FrameLayout.LayoutParams barLp = new android.widget.FrameLayout.LayoutParams(
+                -1, -2, android.view.Gravity.BOTTOM);
+        root.addView(bar, barLp);
+
+        dialog.setContentView(root);
+        // 全屏：裁切页要盖住整个屏幕，不然背后还能看到照片列表。
+        android.view.Window win = dialog.getWindow();
+        if (win != null) {
+            win.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+            win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF0A0C0E));
+        }
+        dialog.setOnDismissListener(d -> raw.recycle());
+        dialog.show();
+        // show() 之后再设一次：部分 ROM 在 show 时会重置窗口尺寸。
+        if (win != null) {
+            win.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT);
         }
     }
+
 
     /** 选照片。 */
     private void pickPhoto() {

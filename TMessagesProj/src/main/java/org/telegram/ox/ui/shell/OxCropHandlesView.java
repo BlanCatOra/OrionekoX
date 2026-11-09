@@ -84,6 +84,40 @@ public final class OxCropHandlesView extends View {
         return new RectF(box);
     }
 
+    /**
+     * 把裁切框（View 坐标）映射到原图像素。
+     *
+     * <p>FIT_CENTER 会留黑边：先减掉黑边偏移，再除以缩放比例，才是原图
+     * 上的像素位置。这段最容易出错（偏移方向、缩放比例、越界钳制），
+     * 所以抽成静态方法，两处（头像裁切、照片裁切）共用，也有单测钉住。
+     *
+     * @param box   View 坐标下的裁切框 {left, top, right, bottom}
+     * @param viewW 承载 View 的宽
+     * @param viewH 承载 View 的高
+     * @param imgW  原图宽
+     * @param imgH  原图高
+     * @return {x, y, w, h}，已钳制在原图范围内
+     */
+    @NonNull
+    public static int[] mapCropToImage(@NonNull float[] box,
+                                       float viewW, float viewH, int imgW, int imgH) {
+        if (viewW <= 0 || viewH <= 0 || imgW <= 0 || imgH <= 0) {
+            return new int[]{0, 0, 1, 1};
+        }
+        float scale = Math.min(viewW / imgW, viewH / imgH);
+        float drawW = imgW * scale, drawH = imgH * scale;
+        float offX = (viewW - drawW) / 2f, offY = (viewH - drawH) / 2f;
+        int x = Math.round((box[0] - offX) / scale);
+        int y = Math.round((box[1] - offY) / scale);
+        int w = Math.round((box[2] - box[0]) / scale);
+        int h = Math.round((box[3] - box[1]) / scale);
+        x = Math.max(0, Math.min(x, imgW - 1));
+        y = Math.max(0, Math.min(y, imgH - 1));
+        w = Math.max(1, Math.min(w, imgW - x));
+        h = Math.max(1, Math.min(h, imgH - y));
+        return new int[]{x, y, w, h};
+    }
+
     /** 取消：回到初始框。 */
     public void cancel() {
         box.set(initial);
@@ -152,7 +186,12 @@ public final class OxCropHandlesView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        if (!OxEffect.shouldDraw("crop_handles", isShown())) return;
+        // 裁切把手不是「可选装饰」，是功能本身。
+        //
+        // 原来走 OxEffect.shouldDraw——开关关着、或者构建期 isShown() 还是
+        // false 时整层不画，用户看到一张没有框的图，根本没法裁。裁切框
+        // 必须始终可见；效果开关只控制「是否用把手式裁切」，不是「画不画框」。
+        if (!isShown()) return;
 
         int w = getWidth(), h = getHeight();
         // 框外压暗：四块矩形，不覆盖框内。
