@@ -44,7 +44,21 @@ public final class OxGlassOpticsView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        if (!OxEffect.shouldDraw("glass_optics", isShown())) return;
+
+        // 两个效果共用这个绘制层，但语义不同（LB47 / LB48）：
+        // - glass_optics：法线、深度、菲涅耳、色散（光学分层）
+        // - ox_glass：厚度、粗糙度、背景采样（玻璃物体样本）
+        // 原来只认 glass_optics，ox_glass 注册了却没有任何引用方——
+        // 用户开了「Ox 玻璃样本」什么都不发生。
+        boolean optics = OxEffect.shouldDraw("glass_optics", isShown());
+        boolean sample = OxEffect.shouldDraw("ox_glass", isShown());
+        if (!optics && !sample) return;
+
+        if (sample) {
+            drawGlassSample(canvas);
+            if (!optics) return;
+        }
+        if (!optics) return;
 
         int w = getWidth(), h = getHeight();
         float r = radius * getResources().getDisplayMetrics().density;
@@ -84,6 +98,49 @@ public final class OxGlassOpticsView extends View {
                     new float[]{0f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawRoundRect(0, 0, w, h, r, r, paint);
             paint.setShader(null);
+        }
+    }
+
+    /**
+     * Ox 玻璃样本的绘制（LB48）。
+     *
+     * <p>跟光学分层不是一回事：这里画的是「一块玻璃物体」的三件事——
+     * 厚度（上下渐变越靠边越厚）、粗糙度（细密噪点）、背景采样（把
+     * 背后的颜色按比例透上来）。
+     *
+     * <p>静态绘制，不跑动画：LB48 要求「静态回退」，减动效时也应该能看。
+     */
+    private void drawGlassSample(@NonNull Canvas canvas) {
+        int w = getWidth(), h = getHeight();
+        float r = radius * getResources().getDisplayMetrics().density;
+        float d = getResources().getDisplayMetrics().density;
+
+        // 背景采样：极淡的冷色透上来，模拟玻璃把背后环境色带上来。
+        paint.setShader(new LinearGradient(0, 0, 0, h,
+                new int[]{0x0A9FD8E8, 0x06C8EF6A, 0x0A9FD8E8},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(0, 0, w, h, r, r, paint);
+        paint.setShader(null);
+
+        // 厚度：四边内收一圈，越靠边越暗，像玻璃边缘的厚度。
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.4f * d);
+        paint.setShader(new LinearGradient(0, 0, w, h,
+                new int[]{0x1CFFFFFF, 0x08000000, 0x1CFFFFFF},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(1.2f * d, 1.2f * d,
+                w - 1.2f * d, h - 1.2f * d, r, r, paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+
+        // 粗糙度：细密噪点，固定种子保证每次画一样（静态回退）。
+        java.util.Random rng = new java.util.Random(0x1A5L);
+        paint.setColor(0x0CFFFFFF);
+        int dots = Math.max(24, (w * h) / 5200);
+        for (int i = 0; i < dots; i++) {
+            float x = rng.nextFloat() * w;
+            float y = rng.nextFloat() * h;
+            canvas.drawCircle(x, y, 0.7f * d, paint);
         }
     }
 }

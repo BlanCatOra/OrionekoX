@@ -95,6 +95,22 @@ public final class OxSoftMenuView extends View {
         invalidate();
     }
 
+    /**
+     * 菜单效果是否开启（LB24 / LB25）。
+     *
+     * <p>两个效果共用这个绘制层：
+     * - soft_menu：柔光快捷菜单（LB24）
+     * - stagger_menu：交错展开菜单（LB25）
+     *
+     * <p>原来只认 soft_menu，stagger_menu 注册了却没有任何引用方——
+     * 用户开了「交错展开菜单」什么都不发生。交错逻辑本来就在这个类里
+     * （STAGGER_MS 每项晚 40ms），只是没接上 id。
+     */
+    private boolean menuEffectOn() {
+        return OxEffect.shouldDraw("soft_menu", isShown())
+                || OxEffect.shouldDraw("stagger_menu", isShown());
+    }
+
     /** 展开方向：靠右往左，靠底往上。 */
     private float dirX() {
         return anchorX > getWidth() * 0.6f ? -1f : 1f;
@@ -107,7 +123,7 @@ public final class OxSoftMenuView extends View {
     @Override
     public boolean onTouchEvent(@NonNull android.view.MotionEvent e) {
         if (e.getActionMasked() != android.view.MotionEvent.ACTION_UP) return true;
-        if (!open || !OxEffect.shouldDraw("soft_menu", isShown())) return false;
+        if (!open || !menuEffectOn()) return false;
         for (int i = 0; i < labels.length; i++) {
             float[] p = itemPos(i);
             if (Math.hypot(e.getX() - p[0], e.getY() - p[1]) <= itemR * 1.3f) {
@@ -127,7 +143,7 @@ public final class OxSoftMenuView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        if (!OxEffect.shouldDraw("soft_menu", isShown() && running)) return;
+        if (!menuEffectOn() || !isShown() || !running) return;
         if (!open || labels.length == 0) return;
 
         long now = SystemClock.uptimeMillis();

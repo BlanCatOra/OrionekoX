@@ -82,6 +82,56 @@ public class OxEffectContractTest {
     }
 
     /**
+     * 每个注册的效果都必须有引用方（LB25 / LB48 的教训）。
+     *
+     * <p>原来 ox_glass 和 stagger_menu 注册进了 OxEffect，但全仓搜不到
+     * 任何引用——用户在设置里打开它们，什么都不发生。这种「死效果」
+     * 比没有更糟：UI 上看着能用，实际是空的。
+     *
+     * <p>这个测试扫源码，确认每个 id 至少被一个非 OxEffect 的文件引用。
+     */
+    @Test
+    public void everyEffectHasAReference() throws Exception {
+        java.io.File src = new java.io.File(
+                "src/main/java/org/telegram/ox");
+        if (!src.isDirectory()) {
+            // 从模块根跑测试时路径不同，退一级再找。
+            src = new java.io.File("TMessagesProj/src/main/java/org/telegram/ox");
+        }
+        assertTrue("找不到源码目录，测试无法定位引用方", src.isDirectory());
+
+        java.util.List<java.io.File> files = new java.util.ArrayList<>();
+        collect(src, files);
+        assertFalse("没扫到任何 java 文件", files.isEmpty());
+
+        java.util.List<String> orphans = new java.util.ArrayList<>();
+        for (OxEffect.Spec spec : OxEffect.all().values()) {
+            String needle = "\"" + spec.id + "\"";
+            boolean referenced = false;
+            for (java.io.File f : files) {
+                if (f.getName().equals("OxEffect.java")) continue;
+                String text = new String(
+                        java.nio.file.Files.readAllBytes(f.toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                if (text.contains(needle)) { referenced = true; break; }
+            }
+            if (!referenced) orphans.add(spec.id);
+        }
+        if (!orphans.isEmpty()) {
+            throw new AssertionError("这些效果注册了但没有任何引用方（开了不生效）：" + orphans);
+        }
+    }
+
+    private static void collect(java.io.File dir, java.util.List<java.io.File> out) {
+        java.io.File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (java.io.File k : kids) {
+            if (k.isDirectory()) collect(k, out);
+            else if (k.getName().endsWith(".java")) out.add(k);
+        }
+    }
+
+    /**
      * 效果总数与设置页显示一致。
      *
      * <p>设置页写「0 / N」，N 就是 all().size()。如果两者不一致，
