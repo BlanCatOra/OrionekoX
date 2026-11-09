@@ -25,6 +25,8 @@ public final class OxFoldOpenView extends View {
     private long start;
     private long lastFrame;
     private boolean running;
+    /** 撕封形态：从中间向两侧撕开，不是从上往下折。 */
+    private boolean tear = false;
 
     public OxFoldOpenView(@NonNull Context context) {
         super(context);
@@ -45,6 +47,17 @@ public final class OxFoldOpenView extends View {
         start = SystemClock.uptimeMillis();
         lastFrame = 0;
         postInvalidateOnAnimation();
+    }
+
+    /**
+     * 切到撕封形态（LB10）。
+     *
+     * <p>信件用撕封：封口从中间裂开向两侧退。折纸形态留给拍立得（LB32）。
+     * 两种形态共用同一套时长和 skip 语义，只是画法不同。
+     */
+    public void setTear(boolean on) {
+        tear = on;
+        invalidate();
     }
 
     /** 立即结束。用户点「跳过」或普通打开时调。 */
@@ -72,12 +85,38 @@ public final class OxFoldOpenView extends View {
             return;
         }
         int w = getWidth(), h = getHeight();
-        // 折痕从上往下走。
-        float y = t * h;
-        canvas.drawLine(0, y, w, y, crease);
-        // 折过的部分留一层淡纸色，越往下越淡。
-        paper.setAlpha((int) (26 * (1f - t)));
-        canvas.drawRect(0, 0, w, y, paper);
+        if (tear) {
+            // 撕封：封口从中间裂开，向两侧退。
+            //
+            // 裂口是一条锯齿线，不是直线——直线看起来像折痕，不像撕开。
+            float mid = h / 2f;
+            float gap = t * w * 0.5f;
+            float left = w / 2f - gap, right = w / 2f + gap;
+            // 锯齿：每 12dp 一个折点，幅度 3dp。
+            float step = 12f * getResources().getDisplayMetrics().density;
+            float amp = 3f * getResources().getDisplayMetrics().density;
+            android.graphics.Path zigzag = new android.graphics.Path();
+            zigzag.moveTo(left, mid);
+            boolean up = true;
+            for (float x = left; x <= right; x += step) {
+                zigzag.lineTo(x, mid + (up ? -amp : amp));
+                up = !up;
+            }
+            crease.setStyle(android.graphics.Paint.Style.STROKE);
+            canvas.drawPath(zigzag, crease);
+            // 撕开的两侧留淡纸色，越往外越淡。
+            paper.setAlpha((int) (26 * (1f - t)));
+            canvas.drawRect(0, mid - h * 0.12f, left, mid + h * 0.12f, paper);
+            canvas.drawRect(right, mid - h * 0.12f, w, mid + h * 0.12f, paper);
+        } else {
+            // 折痕从上往下走。
+            float y = t * h;
+            crease.setStyle(android.graphics.Paint.Style.STROKE);
+            canvas.drawLine(0, y, w, y, crease);
+            // 折过的部分留一层淡纸色，越往下越淡。
+            paper.setAlpha((int) (26 * (1f - t)));
+            canvas.drawRect(0, 0, w, y, paper);
+        }
         postInvalidateOnAnimation();
     }
 

@@ -1209,6 +1209,8 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         host.addView(fold, new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        // 信件用撕封形态（LB10），拍立得用折纸（LB32）。
+        fold.setTear(true);
         fold.setRunning(true);
         fold.play();
         fold.postDelayed(() -> {
