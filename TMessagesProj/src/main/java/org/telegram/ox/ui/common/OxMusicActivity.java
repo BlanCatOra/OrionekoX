@@ -6,6 +6,7 @@ import android.provider.Settings;
 import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 /**
  * 「最近在听」卡片页。
@@ -48,29 +49,65 @@ public class OxMusicActivity extends OxCardPageActivity {
 
     /** 是否已授权通知使用权。 */
     private boolean hasNotificationAccess() {
-        try {
-            String flat = Settings.Secure.getString(getContentResolver(),
-                    "enabled_notification_listeners");
-            if (flat == null) return false;
-            return flat.contains(getPackageName());
-        } catch (Throwable t) {
-            org.telegram.ox.OxLog.w("OxMusic", "读通知授权状态失败", t);
-            return false;
-        }
+        // 用组件名精确比对，不用 contains(包名)。
+        // contains 太宽松：列表里出现包名任何位置都算授权，可能误判。
+        return org.telegram.ox.OxMusicAccess.granted(this);
     }
 
     /** 打开通知使用权设置。 */
+    /**
+     * 打开系统的通知使用权设置。
+     *
+     * <p>原来写的是 {@code "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"}——
+     * 那是 Java 常量的名字，不是动作字符串。系统找不到匹配的 Activity，
+     * 静默失败，用户点「去授权」毫无反应（G02 实测）。
+     *
+     * <p>正确动作值是 {@code "android.settings.NOTIFICATION_LISTENER_SETTINGS"}。
+     * 优先带上本包名直达应用条目，跳不过去再退回列表页。
+     */
     private void openNotificationSettings() {
+        // 用 resolveActivity 先判断能不能跳，再决定跳还是提示。
+        //
+        // 光靠 try/catch 不够：有些系统对未注册的动作不抛异常，只是静默
+        // 什么也不做，用户点了毫无反应（实测）。
+        if (tryOpen("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS",
+                "android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME",
+                org.telegram.ox.OxMusicAccess.componentName(this))) {
+            return;
+        }
+        if (tryOpen("android.settings.NOTIFICATION_LISTENER_SETTINGS", null, null)) {
+            return;
+        }
+        if (tryOpen(Settings.ACTION_SETTINGS, null, null)) {
+            return;
+        }
+        // 都跳不过去就明确告诉用户手动路径，不假装打开过。
+        org.telegram.ox.ui.component.OxDialog.alert(this,
+                "\u8df3\u4e0d\u5230\u7cfb\u7edf\u8bbe\u7f6e",
+                "\u8fd9\u53f0\u8bbe\u5907\u6ca1\u6709\u53ef\u7528\u7684\u901a\u77e5"
+                        + "\u4f7f\u7528\u6743\u8bbe\u7f6e\u9875\u3002\n\n"
+                        + "\u8bf7\u624b\u52a8\u6253\u5f00\uff1a\u7cfb\u7edf\u8bbe\u7f6e \u203a "
+                        + "\u5e94\u7528 \u203a \u7279\u6b8a\u6743\u9650 \u203a "
+                        + "\u901a\u77e5\u4f7f\u7528\u6743\uff0c\u627e\u5230 OrionekoX "
+                        + "\u5e76\u6253\u5f00\u3002");
+    }
+
+    /**
+     * 尝试打开一个设置页。
+     *
+     * @return 真的打开了返回 true；系统没有匹配页面返回 false
+     */
+    private boolean tryOpen(@NonNull String action, @Nullable String extraKey,
+                            @Nullable String extraValue) {
         try {
-            startActivity(new Intent(
-                    "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+            Intent i = new Intent(action);
+            if (extraKey != null && extraValue != null) i.putExtra(extraKey, extraValue);
+            if (i.resolveActivity(getPackageManager()) == null) return false;
+            startActivity(i);
+            return true;
         } catch (Throwable t) {
-            org.telegram.ox.OxLog.w("OxMusic", "打开通知设置失败", t);
-            try {
-                startActivity(new Intent(Settings.ACTION_SETTINGS));
-            } catch (Throwable t2) {
-                org.telegram.ox.OxLog.w("OxMusic", "打开系统设置也失败", t2);
-            }
+            org.telegram.ox.OxLog.ignorable("OxMusic", "打开设置页失败：" + action, t);
+            return false;
         }
     }
 
