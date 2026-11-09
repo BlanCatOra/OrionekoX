@@ -6,6 +6,9 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -1682,4 +1685,122 @@ public class OxMemoryStore {
             OxRuntime.e("OxMemoryStore", t);
         }
     }
+
+    // ══════════════════════════════════════════════════════
+    // 迁移（M05）
+    // ══════════════════════════════════════════════════════
+
+    /**
+     * 把全部记忆导出成 JSON 数组（M05 迁移用）。
+     *
+     * <p>M05 要求「存储位置改为本地目录选择，并检查权限、迁移与失败保留」。
+     * 原来存储位置只是个存起来的字符串——记忆实际写在固定的
+     * databases/oxmemory.db 里，用户换目录后数据没动。这里提供导出/导入，
+     * 让换目录真的能搬数据。
+     *
+     * @return JSON 字符串；读失败返回 null（调用方据此保留原数据）
+     */
+    @Nullable
+    public static synchronized String exportJson() {
+        try {
+            JSONArray out = new JSONArray();
+            Cursor c = db().query("memories", null, null, null, null, null, "id ASC");
+            try {
+                while (c.moveToNext()) {
+                    JSONObject o = new JSONObject();
+                    for (int i = 0; i < c.getColumnCount(); i++) {
+                        String name = c.getColumnName(i);
+                        switch (c.getType(i)) {
+                            case Cursor.FIELD_TYPE_NULL:
+                                o.put(name, JSONObject.NULL);
+                                break;
+                            case Cursor.FIELD_TYPE_INTEGER:
+                                o.put(name, c.getLong(i));
+                                break;
+                            case Cursor.FIELD_TYPE_FLOAT:
+                                o.put(name, c.getDouble(i));
+                                break;
+                            case Cursor.FIELD_TYPE_BLOB:
+                                o.put(name, android.util.Base64.encodeToString(
+                                        c.getBlob(i), android.util.Base64.NO_WRAP));
+                                break;
+                            default:
+                                o.put(name, c.getString(i));
+                                break;
+                        }
+                    }
+                    out.put(o);
+                }
+            } finally {
+                c.close();
+            }
+            return out.toString();
+        } catch (Throwable t) {
+            OxLog.w("OxMemoryStore", "导出记忆失败", t);
+            return null;
+        }
+    }
+
+    /**
+     * 把导出的 JSON 写回当前库（M05 迁移用）。
+     *
+     * <p>整表替换：先删再插，包在一个事务里。任何一步失败就回滚，
+     * 不留半份数据——这是 M05「失败保留」的要求。
+     *
+     * @return 写入的条数；失败返回 -1
+     */
+    public static synchronized int importJson(@NonNull String json) {
+        SQLiteDatabase d = null;
+        try {
+            JSONArray arr = new JSONArray(json);
+            d = db();
+            d.beginTransaction();
+            try {
+                d.delete("memories", null, null);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    ContentValues v = new ContentValues();
+                    java.util.Iterator<String> keys = o.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        Object val = o.get(k);
+                        if (val == JSONObject.NULL) {
+                            v.putNull(k);
+                        } else if (val instanceof Number) {
+                            v.put(k, ((Number) val).doubleValue());
+                        } else if ("vec".equals(k)) {
+                            v.put(k, android.util.Base64.decode(
+                                    String.valueOf(val), android.util.Base64.NO_WRAP));
+                        } else {
+                            v.put(k, String.valueOf(val));
+                        }
+                    }
+                    d.insertOrThrow("memories", null, v);
+                }
+                d.setTransactionSuccessful();
+                return arr.length();
+            } finally {
+                d.endTransaction();
+            }
+        } catch (Throwable t) {
+            OxLog.w("OxMemoryStore", "导入记忆失败", t);
+            return -1;
+        }
+    }
+
+    /** 当前记忆条数（M05 迁移前后对账用）。 */
+    public static synchronized int count() {
+        try {
+            Cursor c = db().rawQuery("SELECT COUNT(*) FROM memories", null);
+            try {
+                return c.moveToFirst() ? c.getInt(0) : 0;
+            } finally {
+                c.close();
+            }
+        } catch (Throwable t) {
+            OxLog.w("OxMemoryStore", "读记忆条数失败", t);
+            return -1;
+        }
+    }
+
 }

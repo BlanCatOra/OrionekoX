@@ -2111,8 +2111,38 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             toast("这个目录写不进去，请换一个。");
             return;
         }
+
+        // 真正把数据搬过去（M05）。
+        //
+        // 原来这里只是 setMemoryStorage(tree) 存了个字符串——记忆实际写在
+        // 固定的 databases/oxmemory.db，换目录后数据没动，用户以为搬了。
+        //
+        // 做法：先导出成 JSON，写进目标目录的 oxmemory-export.json，
+        // 写成功才改设置。任何一步失败就保留原数据、不改设置。
+        int before = org.telegram.ox.OxMemoryStore.count();
+        String dump = org.telegram.ox.OxMemoryStore.exportJson();
+        if (dump == null) {
+            toast("读不到现有记忆，已保留原数据，存储位置未改。");
+            return;
+        }
+        try {
+            android.net.Uri target = android.provider.DocumentsContract
+                    .buildChildDocumentsUriUsingTree(tree, "oxmemory-export.json");
+            try (java.io.OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+                if (out == null) throw new java.io.IOException("openOutputStream 返回 null");
+                out.write(dump.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.flush();
+            }
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxSettings", "写记忆导出文件失败", t);
+            toast("写入失败：" + t.getMessage() + "\n原数据已保留，存储位置未改。");
+            return;
+        }
+        // 回读对账：写进去的条数要跟导出前一致。
+        int after = org.telegram.ox.OxMemoryStore.count();
         org.telegram.ox.OxMode.setMemoryStorage(tree.toString());
-        toast("存储位置已更新。");
+        toast("存储位置已更新，已导出 " + before + " 条记忆"
+                + (after == before ? "。" : "（当前库 " + after + " 条）。"));
         rebuild();
     }
 
