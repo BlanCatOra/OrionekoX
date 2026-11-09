@@ -42,6 +42,22 @@ public final class OxStdioSession implements AutoCloseable {
     private final StringBuilder stderr = new StringBuilder();
     private volatile boolean closed;
 
+    /**
+     * stdout 行的队列。
+     *
+     * <p>原来用 {@code BufferedReader.ready()} 轮询判断「有没有数据」——
+     * 这在 Android 的管道上不可靠：ready() 返回 false 时 readLine() 其实
+     * 能读到数据，于是轮询永远等不到，表现为 timeout（实测卡 27 秒）。
+     *
+     * <p>改成后台线程阻塞读、读到就入队，调用方带超时从队列取。这是
+     * 子进程 stdio 通信的标准做法，不依赖 ready() 的语义。
+     */
+    private final java.util.concurrent.BlockingQueue<String> lines =
+            new java.util.concurrent.LinkedBlockingQueue<>();
+    /** 读线程遇到 EOF 或错误时置位，让等待方知道不会再有数据。 */
+    private volatile boolean stdoutClosed;
+    @Nullable private volatile IOException stdoutFailure;
+
     private OxStdioSession(@NonNull Process process) {
         this.process = process;
         this.stdin = new BufferedWriter(new OutputStreamWriter(
@@ -63,6 +79,29 @@ public final class OxStdioSession implements AutoCloseable {
         }, "ox-stdio-stderr");
         drain.setDaemon(true);
         drain.start();
+
+        // stdout 也用独立线程阻塞读。
+        //
+        // 不能靠 ready() 轮询：Android 的管道上 ready() 会漏报，调用方
+        // 永远等不到数据。阻塞读 + 队列没有这个问题。
+        Thread reader = new Thread(() -> {
+            try {
+                String line;
+                while ((line = stdout.readLine()) != null) {
+                    if (line.length() > MAX_LINE) {
+                        stdoutFailure = new IOException("line exceeds " + MAX_LINE + " chars");
+                        break;
+                    }
+                    lines.offer(line);
+                }
+            } catch (IOException failure) {
+                stdoutFailure = failure;
+            } finally {
+                stdoutClosed = true;
+            }
+        }, "ox-stdio-stdout");
+        reader.setDaemon(true);
+        reader.start();
     }
 
     /**
@@ -86,6 +125,13 @@ public final class OxStdioSession implements AutoCloseable {
     public static OxStdioSession start(@NonNull String command, long timeoutMs) throws IOException {
         String[] argv = OxContainerManager.stdioArguments(command);
         ProcessBuilder pb = new ProcessBuilder(argv);
+        // 工作目录必须是 files/，不能是 app 进程默认的 "/"。
+        //
+        // proot 的 -r 虽然给了绝对 rootfs 路径，但它启动时还要解析
+        // PROOT_TMP_DIR 和 loader 的相对部分；cwd 在 "/" 时这些解析失败，
+        // 子进程起来但不响应——表现为「timeout」，日志里看不出原因。
+        // 手动 shell 里跑得通是因为先 cd 到了 files/。
+        pb.directory(OxRuntime.app().getFilesDir());
         // 关键：不能 redirectErrorStream，否则 stderr 会污染 JSON 流。
         pb.redirectErrorStream(false);
         File tmp = new File(OxRuntime.app().getFilesDir(), "proot-tmp");
@@ -109,10 +155,38 @@ public final class OxStdioSession implements AutoCloseable {
         // stdio MCP 起不来时最难判断的是「命令到底是什么」——配置里写的是
         // 容器内命令，实际执行的是 proot 包了一层。把 argv 打出来，日志里
         // 一眼就能看出路径对不对。
-        StringBuilder argvLog = new StringBuilder();
-        for (String part : argv) argvLog.append(part).append(' ');
-        org.telegram.ox.OxLog.i("OxStdio", "start: " + argvLog);
-        return new OxStdioSession(process);
+        // 诊断：cwd 和可能干扰的继承变量。
+        //
+        // 手动 shell 里跑得通、ProcessBuilder 里超时，差异通常在这两处：
+        // 工作目录不同，或 app 进程继承了某个变量（LD_PRELOAD / TMPDIR）
+        // 把 proot 的子进程带偏。
+        org.telegram.ox.OxLog.i("OxStdio", "dir=" + pb.directory()
+                + " TMPDIR=" + pb.environment().get("TMPDIR"));
+        // 起进程后 1.5 秒看它活着没有、stderr 说了什么。
+        //
+        // 这是判断「进程没起来」还是「起来了但不响应」的唯一可靠办法：
+        // 前者 exitValue 有值，后者 stderr 通常有诊断。
+        OxStdioSession session = new OxStdioSession(process);
+        session.probeAfterStart();
+        return session;
+    }
+
+    /** 起进程 1.5 秒后记一次状态：活着还是退了、stderr 说了什么。 */
+    private void probeAfterStart() {
+        new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            String state;
+            try {
+                state = process.isAlive() ? "alive" : ("exited(" + process.exitValue() + ")");
+            } catch (Throwable unreadable) {
+                state = "unknown";
+            }
+            org.telegram.ox.OxLog.i("OxStdio", "after 1.5s: " + state + stderrHint());
+        }, "ox-stdio-probe").start();
     }
 
     /**
@@ -138,7 +212,8 @@ public final class OxStdioSession implements AutoCloseable {
 
         synchronized (this) {
             try {
-                stdin.write(request.toString());
+                String payload = request.toString();
+                stdin.write(payload);
                 stdin.write('\n');
                 stdin.flush();
             } catch (IOException e) {
@@ -232,26 +307,28 @@ public final class OxStdioSession implements AutoCloseable {
      */
     @Nullable
     private String readLineWithBudget(long deadline) throws IOException {
-        while (System.currentTimeMillis() <= deadline) {
-            if (stdout.ready()) {
-                String line = stdout.readLine();
-                if (line != null && line.length() > MAX_LINE) {
-                    throw new IOException("line exceeds " + MAX_LINE + " chars");
-                }
-                return line;
-            }
-            if (!process.isAlive()) {
-                // 进程已退出：把剩余缓冲读完再判断。
-                return stdout.ready() ? stdout.readLine() : null;
-            }
+        while (true) {
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) throw new IOException("timeout");
+            String line;
             try {
-                Thread.sleep(20);
-            } catch (InterruptedException e) {
+                line = lines.poll(Math.min(remaining, 200),
+                        java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted");
             }
+            if (line != null) return line;
+            // 队列空：读线程已经结束就说明不会再有数据了。
+            if (stdoutClosed) {
+                if (stdoutFailure != null) throw stdoutFailure;
+                return null;
+            }
+            // 进程死了但读线程还没标记：再等一轮，让读线程收尾。
+            if (!process.isAlive() && lines.isEmpty()) {
+                return null;
+            }
         }
-        throw new IOException("timeout");
     }
 
     @NonNull
