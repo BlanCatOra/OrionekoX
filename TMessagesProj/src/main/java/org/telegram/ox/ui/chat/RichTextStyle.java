@@ -14,7 +14,15 @@ final class RichTextStyle {
     // ---------- 字号 ----------
 
     /** 正文字号，跟普通消息一致。 */
-    static final float BODY_SP = OxChatSpec.BODY_SP;
+    /**
+     * 正文字号。
+     *
+     * <p>改成方法而不是常量：字号要跟用户设置走（Q03），常量在类加载时
+     * 就定死了，改设置不会生效。
+     */
+    static float BODY_SP() {
+        return OxChatSpec.bodySp();
+    }
 
     /** 正文行高倍数。 */
     static final float BODY_LINE_MULT = OxChatSpec.BODY_LINE_MULT;

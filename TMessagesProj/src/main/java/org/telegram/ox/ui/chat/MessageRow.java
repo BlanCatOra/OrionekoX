@@ -164,8 +164,10 @@ final class MessageRow extends FrameLayout {
 
         // ---------- 正文 ----------
         body = new TextView(context);
-        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.BODY_SP);
-        body.setTypeface(OxFonts.regular(context));
+        // 字号跟用户设置走（Q03）。原来写死 BODY_SP，排版页改字号
+        // 聊天正文看不到任何变化。
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.bodySp());
+        body.setTypeface(OxFonts.body(context));
         body.setIncludeFontPadding(false);
         body.setLineSpacing(0, OxChatSpec.BODY_LINE_MULT);
         content.addView(body, new LinearLayout.LayoutParams(
@@ -705,6 +707,14 @@ final class MessageRow extends FrameLayout {
             secondary = org.telegram.ox.ui.shell.OxMaterial.muted(dark);
             muted = dark ? 0xFF9A9EA6 : 0xFF72767F;
         }
+
+        // 字号和字体在每次 bind 时重设。
+        //
+        // MessageRow 是复用的：setTextSize 只在构造时调一次，用户改了
+        // 字号后旧行不会跟着变（Q03 实测：改成「特大」聊天正文行高不变）。
+        // reapplyStyle 每次 bind 都跑，把字号和字体放这里才对。
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.bodySp());
+        body.setTypeface(OxFonts.body(getContext()));
 
         name.setTextColor(secondary);
         time.setTextColor(muted);

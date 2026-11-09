@@ -191,7 +191,7 @@ final class RichTextView extends LinearLayout {
             return;
         }
         if (block.kind == RichText.Kind.PARAGRAPH && tail instanceof TextView) {
-            ((TextView) tail).setText(styled(shown, RichTextStyle.BODY_SP));
+            ((TextView) tail).setText(styled(shown, RichTextStyle.BODY_SP()));
             return;
         }
         if (block.kind == RichText.Kind.CODE) {
@@ -323,8 +323,8 @@ final class RichTextView extends LinearLayout {
 
     @NonNull
     private TextView paragraph(@NonNull RichText.Display shown) {
-        TextView view = textView(RichTextStyle.BODY_SP, RichTextStyle.BODY_LINE_MULT);
-        view.setText(styled(shown, RichTextStyle.BODY_SP));
+        TextView view = textView(RichTextStyle.BODY_SP(), RichTextStyle.BODY_LINE_MULT);
+        view.setText(styled(shown, RichTextStyle.BODY_SP()));
         return view;
     }
 
@@ -354,7 +354,7 @@ final class RichTextView extends LinearLayout {
 
         TextView bullet = new TextView(getContext());
         bullet.setText(marker);
-        bullet.setTextSize(TypedValue.COMPLEX_UNIT_SP, RichTextStyle.BODY_SP);
+        bullet.setTextSize(TypedValue.COMPLEX_UNIT_SP, RichTextStyle.BODY_SP());
         bullet.setTypeface(OxFonts.regular(getContext()));
         bullet.setIncludeFontPadding(false);
         bullet.setLineSpacing(0, RichTextStyle.BODY_LINE_MULT);
@@ -365,8 +365,8 @@ final class RichTextView extends LinearLayout {
         bulletLp.rightMargin = dp(RichTextStyle.LIST_MARKER_GAP);
         row.addView(bullet, bulletLp);
 
-        TextView body = textView(RichTextStyle.BODY_SP, RichTextStyle.BODY_LINE_MULT);
-        body.setText(styled(shown, RichTextStyle.BODY_SP));
+        TextView body = textView(RichTextStyle.BODY_SP(), RichTextStyle.BODY_LINE_MULT);
+        body.setText(styled(shown, RichTextStyle.BODY_SP()));
         row.addView(body, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -387,8 +387,8 @@ final class RichTextView extends LinearLayout {
         barLp.rightMargin = dp(RichTextStyle.QUOTE_GAP);
         row.addView(bar, barLp);
 
-        TextView body = textView(RichTextStyle.BODY_SP, RichTextStyle.BODY_LINE_MULT);
-        body.setText(styled(shown, RichTextStyle.BODY_SP));
+        TextView body = textView(RichTextStyle.BODY_SP(), RichTextStyle.BODY_LINE_MULT);
+        body.setText(styled(shown, RichTextStyle.BODY_SP()));
         body.setTextColor(secondaryColor);
         row.addView(body, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

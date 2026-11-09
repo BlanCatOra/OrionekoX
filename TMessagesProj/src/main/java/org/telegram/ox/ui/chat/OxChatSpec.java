@@ -138,6 +138,22 @@ public final class OxChatSpec {
     /** 正文字号。 */
     public static final float BODY_SP = 17f;
 
+    /**
+     * 按用户设置缩放后的正文字号。
+     *
+     * <p>Q03 的字号设置原来只改了排版页的预览，聊天正文仍用写死的
+     * {@link #BODY_SP}——设置改了看不到任何变化。这里统一走
+     * {@code OxMode.getBodyScale()}，纯文本与结构化两条路径都用它。
+     */
+    public static float bodySp() {
+        return BODY_SP * org.telegram.ox.OxMode.getBodyScale();
+    }
+
+    /** 按用户设置缩放后的扁平正文（工具卡等）字号。 */
+    public static float flatBodySp() {
+        return FLAT_BODY_SP * org.telegram.ox.OxMode.getBodyScale();
+    }
+
     /** 正文行高倍数。 */
     public static final float BODY_LINE_MULT = 1.5f;
 

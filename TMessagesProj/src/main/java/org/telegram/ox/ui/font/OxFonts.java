@@ -52,6 +52,26 @@ public final class OxFonts {
 
     /** 等宽，用于时间戳和代码。 */
     @NonNull
+    /**
+     * 按用户设置的正文字体族取 Typeface。
+     *
+     * <p>Q03 的字体族设置原来只改了排版页预览，聊天正文仍固定用
+     * {@link #regular}。这里统一入口，正文两条路径都调它。
+     */
+    public static Typeface body(@NonNull Context c) {
+        switch (org.telegram.ox.OxMode.getBodyFont()) {
+            case "medium":
+                return medium(c);
+            case "serif":
+                return serif(c);
+            case "mono":
+                return mono();
+            case "regular":
+            default:
+                return regular(c);
+        }
+    }
+
     public static Typeface mono() {
         return Typeface.MONOSPACE;
     }
