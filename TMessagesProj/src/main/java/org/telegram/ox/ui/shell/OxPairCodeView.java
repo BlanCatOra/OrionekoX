@@ -61,6 +61,13 @@ public final class OxPairCodeView extends View {
         hint.setTextSize(11f * getResources().getDisplayMetrics().scaledDensity);
         hint.setTextAlign(Paint.Align.CENTER);
         setLayerType(LAYER_TYPE_SOFTWARE, null);
+        // 自绘 View 默认不可点击，onTouchEvent 收不到事件——实测点格子
+        // 没有任何日志。必须显式设 clickable。
+        setClickable(true);
+        setFocusable(true);
+        // 进无障碍树：读屏要能念出六位码和结果。
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        setContentDescription("配对码，六位数字");
     }
 
     public void setOnComplete(OnComplete l) {
@@ -167,12 +174,36 @@ public final class OxPairCodeView extends View {
      *
      * <p>返回 true 表示消费了事件，避免穿透到对话框。
      */
+    /** 输入回调：宿主接系统数字键盘。 */
+    public interface OnRequestInput {
+        void onRequestInput();
+    }
+
+    @Nullable private OnRequestInput onRequestInput;
+
+    /** 设置输入请求回调（点格子时调，宿主弹数字键盘）。 */
+    public void setOnRequestInput(@Nullable OnRequestInput next) {
+        onRequestInput = next;
+    }
+
     @Override
     public boolean onTouchEvent(@NonNull android.view.MotionEvent e) {
         if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+            // 父容器是 ScrollView，会拦截触摸做滚动——实测点格子没有任何
+            // 日志。这里禁止父容器拦截，事件才会到本 View。
+            android.view.ViewParent parent = getParent();
+            if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
             return true;
         }
         if (e.getActionMasked() != android.view.MotionEvent.ACTION_UP) return true;
+        // 短按：请求宿主弹数字键盘（LB38 展开输入）。
+        //
+        // 自绘 View 没有输入焦点，input text 进不来。点一下让宿主弹
+        // 系统数字键盘，用户才能真正输入——这是「展开输入」的应有之义。
+        if (e.getEventTime() - e.getDownTime() <= 500) {
+            if (onRequestInput != null) onRequestInput.onRequestInput();
+            return true;
+        }
         // 长按（>500ms）粘贴。
         if (e.getEventTime() - e.getDownTime() > 500) {
             try {

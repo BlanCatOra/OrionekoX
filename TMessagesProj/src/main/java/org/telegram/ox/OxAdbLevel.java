@@ -162,6 +162,40 @@ public final class OxAdbLevel {
      * 不一定准。这里如实说明检测的局限，不让用户以为应用知道得比实际多。
      */
     @NonNull
+    /**
+     * 无线调试开关的真实值（LB38 探测）。
+     *
+     * <p>读 {@code Settings.Global.ADB_WIFI_ENABLED}。
+     * 返回 1 = 开，0 = 关，-1 = 读不到（普通应用缺
+     * INTERACT_ACROSS_USERS，实测抛 SecurityException）。
+     *
+     * <p>不返回枚举：这里要的是「读到了什么」，不是推断出来的状态。
+     */
+    public static int adbWifiEnabled(@NonNull Context ctx) {
+        try {
+            return android.provider.Settings.Global.getInt(
+                    ctx.getContentResolver(),
+                    "adb_wifi_enabled", -1);
+        } catch (Throwable denied) {
+            return -1;
+        }
+    }
+
+    /**
+     * 无线调试端口（LB38 探测）。
+     *
+     * <p>读 {@code Settings.Global.ADB_WIFI_PORT}。读不到返回 -1。
+     */
+    public static int adbWifiPort(@NonNull Context ctx) {
+        try {
+            return android.provider.Settings.Global.getInt(
+                    ctx.getContentResolver(),
+                    "adb_wifi_port", -1);
+        } catch (Throwable denied) {
+            return -1;
+        }
+    }
+
     public static String shizukuNote(@NonNull Context ctx) {
         Shizuku s = shizuku(ctx);
         switch (s) {

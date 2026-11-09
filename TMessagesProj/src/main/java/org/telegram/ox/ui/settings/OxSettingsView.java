@@ -1169,6 +1169,11 @@ public class OxSettingsView extends FrameLayout {
             // 会让它收不到触摸。
             boolean interactive = layer instanceof org.telegram.ox.ui.shell.OxLevelSliderView
                     || layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView;
+            // 权限胶囊在设置页是「状态显示」，不是按钮——它盖住了
+            // 「无线调试配对」行的左半边（实测 pill [0,2192][540,2271]
+            // 压住 row [42,2146][1038,2267]），点击被它吃掉。
+            // 它本来就不在 interactive 列表里，setClickable(false) 已经
+            // 生效；这里只补一条注释说明为什么不能把它加进去。
             layer.setClickable(interactive);
             layer.setFocusable(interactive);
             layer.setImportantForAccessibility(interactive
@@ -1187,7 +1192,9 @@ public class OxSettingsView extends FrameLayout {
             // 原来按 slot 一直往下排，第 3 行 bottomMargin 变负数、跑出屏幕
             // （实测 8 个层只有前 4 个可能可见，后面全在屏幕外）。
             // 4 格够放当前这批；多出来的复用格子，至少不会跑出边界。
-            int stripH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.26f);
+            // 只占最底部 12%：26% 会压住「工具与权限」「无线调试配对」两行
+            // 的值（实测「35 个工具」「—」被 ASCII 字符盖住）。
+            int stripH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.12f);
             int cols = 2, rows = 2;
             int cellW = getResources().getDisplayMetrics().widthPixels / cols;
             int cellH = Math.round(stripH / (float) rows);
@@ -1211,6 +1218,10 @@ public class OxSettingsView extends FrameLayout {
             lp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
             lp.leftMargin = col * cellW;
             lp.bottomMargin = (rows - 1 - row) * cellH;
+            // 装饰样本半透明：它压在设置项上，全不透明会把右边的值盖住
+            // （实测「35 个工具」「—」被 ASCII 字符图案压得看不清）。
+            // 交互层保持不透明——它们要看得清才点得准。
+            if (!interactive) layer.setAlpha(0.15f);
             addView(layer, lp);
             // 交互层提到最上层：ScrollView 铺满整页，会先吃掉触摸。
             //
@@ -1336,13 +1347,18 @@ public class OxSettingsView extends FrameLayout {
         android.app.Activity activity = (android.app.Activity) ctx;
         final org.telegram.ox.ui.shell.OxPairCodeView view =
                 new org.telegram.ox.ui.shell.OxPairCodeView(activity);
+        // 点格子弹系统数字键盘（LB38 展开输入）。
+        //
+        // 自绘 View 没有输入焦点，input text 进不来。用一个隐藏的
+        // EditText 接键盘，逐位 append 到配对码——用户看到的是格子
+        // 在填，不是一行文本框。
+        view.setOnRequestInput(() -> showPairKeypad(activity, view));
         view.setOnComplete(code -> {
             // 真实校验不可用——如实说，不写「配对成功」。
+            // 文案带真实探测结果（无线调试开关、端口），不是写死一句话。
             view.setResult(org.telegram.ox.ui.shell.OxPairCodeView.Result.FAILED);
             org.telegram.ox.ui.component.OxDialog.alert(activity, "无法校验配对码",
-                    "本机没有系统配对服务（AdbPairingClient 是 @hide API），"
-                            + "也没有 adb 可执行文件。请在系统「开发者选项 → 无线调试」"
-                            + "里完成配对。已输入的码保留，可以改一位重试。");
+                    pairBlockerReason(activity));
         });
         // 用 formDialogValidated 不用 form：后者点按钮无条件关闭对话框，
         // 失败时用户输的码就丢了。LB38 要求「失败保留」——返回 false
@@ -1354,11 +1370,91 @@ public class OxSettingsView extends FrameLayout {
                         return false;
                     }
                     // 真实校验不可用——如实标失败，保留已输入的码。
+                    // 提示里带上真实探测结果，不是写死一句话。
                     view.setResult(org.telegram.ox.ui.shell.OxPairCodeView.Result.FAILED);
-                    org.telegram.ox.ui.component.OxDialog.toast(activity,
-                            "本机没有系统配对服务，无法校验。请在系统无线调试里配对。");
+                    org.telegram.ox.ui.component.OxDialog.alert(activity,
+                            "无法校验配对码", pairBlockerReason(activity));
                     return false;
                 });
+    }
+
+    /**
+     * 弹系统数字键盘填配对码（LB38）。
+     *
+     * <p>用一个隐藏 EditText 接键盘输入，逐位 append 到 OxPairCodeView。
+     * 用户看到的是六个格子在填，不是一行文本框。
+     */
+    private void showPairKeypad(@NonNull android.app.Activity activity,
+                                @NonNull org.telegram.ox.ui.shell.OxPairCodeView view) {
+        final android.widget.EditText sink = new android.widget.EditText(activity);
+        sink.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        // 不能用 INVISIBLE + 1×1：系统不给不可见的输入框弹键盘
+        // （实测 mInputShown=false）。改成正常尺寸 + 全透明。
+        sink.setAlpha(0f);
+        sink.setBackground(null);
+        android.widget.FrameLayout host = new android.widget.FrameLayout(activity);
+        host.setAlpha(0f);
+        host.addView(sink, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        android.app.Dialog dialog = new android.app.Dialog(activity);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dialog.setContentView(host);
+        android.view.Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            win.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+            win.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        sink.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (s.length() == 0) return;
+                char c = s.charAt(s.length() - 1);
+                s.clear();
+                if (c >= '0' && c <= '9') view.append(c);
+            }
+        });
+        dialog.setOnDismissListener(d -> { });
+        dialog.show();
+        sink.requestFocus();
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager)
+                        activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(sink, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    /**
+     * 为什么本机校验不了（LB38）。
+     *
+     * <p>三条都实测过，按真实读数组织文案：
+     * <ul>
+     *   <li>{@code cmd adb} 在 app 进程里报 Can't find service: adb</li>
+     *   <li>{@code Settings.Global.adb_wifi_enabled} 抛 SecurityException
+     *       （缺 INTERACT_ACROSS_USERS）</li>
+     *   <li>公开 SDK 没有 AdbPairingClient（@hide）</li>
+     * </ul>
+     *
+     * <p>不写「配对失败请重试」——那会让人以为是自己输错了。
+     */
+    @NonNull
+    private static String pairBlockerReason(@NonNull android.content.Context ctx) {
+        int enabled = org.telegram.ox.OxAdbLevel.adbWifiEnabled(ctx);
+        int port = org.telegram.ox.OxAdbLevel.adbWifiPort(ctx);
+        StringBuilder sb = new StringBuilder();
+        sb.append("配对码已收下，但本机无法校验：\n\n");
+        sb.append("· 系统配对服务（AdbPairingClient）是 @hide API，")
+                .append("公开 SDK 里没有\n");
+        sb.append("· app 进程访问 adb 服务被拒（Can't find service: adb）\n");
+        if (enabled == -1) {
+            sb.append("· 读不到无线调试开关（缺 INTERACT_ACROSS_USERS）\n");
+        } else {
+            sb.append("· 无线调试开关 = ").append(enabled == 1 ? "开" : "关").append('\n');
+        }
+        if (port > 0) sb.append("· 无线调试端口 = ").append(port).append('\n');
+        sb.append("\n请在系统「开发者选项 → 无线调试」里完成配对。")
+                .append("已输入的码保留，可以改一位重试。");
+        return sb.toString();
     }
 
     /** 当前全局思考强度。 */
@@ -1439,10 +1535,17 @@ public class OxSettingsView extends FrameLayout {
             if (layer == null) continue;
             boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(pair[0], isShown());
             layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
-            // 交互层每次刷新都提到最上层。
+            // 权限胶囊是状态显示，不是按钮——它盖住「无线调试配对」行的
+            // 左半边（实测 pill [0,2192][540,2271] 压住 row
+            // [42,2146][1038,2267]），点击被它吃掉。
             //
-            // 构造期 bringToFront 不够——后面还有层在加，会把它压下去。
-            // 刷新时再提一次，保证触摸先到它。
+            // attachSettingsEffect 只在首次创建时设 clickable，复用已有层
+            // 时不会重设——所以这里每次刷新都强制关掉。
+            if (layer instanceof org.telegram.ox.ui.shell.OxPermissionPillView) {
+                layer.setClickable(false);
+                layer.setFocusable(false);
+            }
+            // 交互层每次刷新都提到最上层。
             if (layer.isClickable()) layer.bringToFront();
             // 这些层靠 setRunning(true) 才自循环——只设可见性它们画一帧就停。
             //
