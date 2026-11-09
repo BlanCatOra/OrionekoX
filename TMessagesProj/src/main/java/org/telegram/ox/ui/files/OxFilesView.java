@@ -251,6 +251,24 @@ public class OxFilesView extends FrameLayout {
         for(int i=0;i<names.size();i++)if(!org.telegram.ox.OxWaifuStore.NAME.equals(names.get(i))){data.add(names.get(i));data.add(sizes.get(i));}
         String[] rules={"回复与切句","waifu.md",waifuStatus};
         renderGroups(data.size()==1?new String[][]{rules}:new String[][]{rules,data.toArray(new String[0])});
+        // LB35：扇形预览喂真实文件数。
+        //
+        // 扇开的张数就是工作区里的文件数（不含 waifu.md 那一行）——
+        // 不是写死的装饰。文件多了扇面自然变密，少了就稀疏。
+        int fileCount = Math.max(0, (data.size() - 1) / 2);
+        android.view.View fan = findViewWithTag("ox.effect.fan_preview");
+        if (fan instanceof org.telegram.ox.ui.shell.OxFanPreviewView) {
+            org.telegram.ox.ui.shell.OxFanPreviewView preview =
+                    (org.telegram.ox.ui.shell.OxFanPreviewView) fan;
+            preview.setCount(fileCount);
+            preview.setOpen(true);
+            // 扇形预览显示的是真实文件数，读屏用户也要能拿到。
+            preview.setImportantForAccessibility(
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            preview.setClickable(true);
+            preview.setFocusable(true);
+            preview.setContentDescription("扇形预览，" + fileCount + " 个文件");
+        }
     }
 
     @NonNull private final LinearLayout root;
@@ -702,9 +720,35 @@ public class OxFilesView extends FrameLayout {
             layer.setClickable(false);
             layer.setFocusable(false);
             layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            addView(layer, 0, new FrameLayout.LayoutParams(-1, -1));
+            // 加在最上层，不是 index 0——index 0 被滚动内容完全盖住，
+            // 层在画但用户看不见（设置页/聊天页踩过同一个坑）。
+            addView(layer, new FrameLayout.LayoutParams(-1, -1));
         }
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+    }
+
+    /**
+     * attach 之后重新校正文件页效果层。
+     *
+     * <p>构建期 {@code isShown()} 还是 false，{@code attachFilesEffect} 会把层
+     * 设成 GONE。attach 之后才知道真的可见。
+     */
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        post(() -> {
+            refreshFilesEffect("fan_preview", "ox.effect.fan_preview");
+            refreshFilesEffect("depth_browse", "ox.effect.depth_browse");
+        });
+    }
+
+    private void refreshFilesEffect(@NonNull String effectId, @NonNull String tag) {
+        android.view.View layer = findViewWithTag(tag);
+        if (layer == null) return;
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
+                org.telegram.ox.OxMode.isReducedMotion());
     }
 }
