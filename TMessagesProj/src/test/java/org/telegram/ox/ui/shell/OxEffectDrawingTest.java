@@ -32,6 +32,8 @@ public class OxEffectDrawingTest {
             "OxToolStageView", "OxPermissionPillView",
             "OxAgentCoverView", "OxPosterZoomView",
             "OxInlinePillView", "OxLevelSliderView",
+            "OxSelectionBloomView", "OxSelectionPaletteView",
+            "OxEmojiPanelView", "OxPairCodeView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -81,6 +83,10 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("poster_zoom"));
         assertNotNull(OxEffect.get("inline_pill"));
         assertNotNull(OxEffect.get("model_slider"));
+        assertNotNull(OxEffect.get("selection_bloom"));
+        assertNotNull(OxEffect.get("floating_palette"));
+        assertNotNull(OxEffect.get("emoji_panel"));
+        assertNotNull(OxEffect.get("wireless_pair"));
     }
 
     @Test public void continuousEffectsAreMarked() {
@@ -136,7 +142,8 @@ public class OxEffectDrawingTest {
                 "ox_ascii", "ascii_lens", "depth_browse", "meta_stack",
                 "crop_handles", "fan_preview", "soft_menu", "thinking_shape",
                 "tool_particles", "permission_pill", "agent_cover", "poster_zoom",
-                "inline_pill", "model_slider"}) {
+                "inline_pill", "model_slider", "selection_bloom", "floating_palette",
+                "emoji_panel", "wireless_pair"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -152,7 +159,8 @@ public class OxEffectDrawingTest {
                 "ox_ascii", "ascii_lens", "depth_browse", "meta_stack",
                 "crop_handles", "fan_preview", "soft_menu", "thinking_shape",
                 "tool_particles", "permission_pill", "agent_cover", "poster_zoom",
-                "inline_pill", "model_slider"}) {
+                "inline_pill", "model_slider", "selection_bloom", "floating_palette",
+                "emoji_panel", "wireless_pair"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }

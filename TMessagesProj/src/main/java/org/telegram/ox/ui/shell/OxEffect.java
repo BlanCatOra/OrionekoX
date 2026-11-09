@@ -79,7 +79,7 @@ public final class OxEffect {
         // 交互
         add(m, "soft_menu", "柔光快捷菜单", "单手可达、边缘避让、可回退普通网格", false, true);
         add(m, "stagger_menu", "交错展开菜单", "中断接续、立即可取消", false, true);
-        add(m, "selection_bloom", "选区花朵", "保留原生选区、复制与手柄", false, false);
+        add(m, "selection_bloom", "选区花朵", "保留原生选区、复制与手柄", false, true);
         add(m, "floating_palette", "选区调色器", "范围锚点、撤销、存储一致", false, false);
         add(m, "scroll_indicator", "章节滚动指示", "真实章节、定位与无障碍焦点", false, false);
         add(m, "fan_preview", "扇形预览", "工作区/附件文件夹，真实文件", false, true);
