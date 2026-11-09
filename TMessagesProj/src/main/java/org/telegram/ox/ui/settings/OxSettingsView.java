@@ -1143,6 +1143,9 @@ public class OxSettingsView extends FrameLayout {
      * 开关关着时 GONE。设置页额外一条：特效只做背景，所有设置项文字
      * 和开关必须始终清晰可读、可点。
      */
+    /** 样本条里下一个空位（LB45：各占一格，不重叠）。 */
+    private int effectStripIndex;
+
     private void attachSettingsEffect(@NonNull String effectId,
                                       @NonNull String tag,
                                       @NonNull java.util.function.Supplier<android.view.View> factory) {
@@ -1160,18 +1163,29 @@ public class OxSettingsView extends FrameLayout {
             layer.setImportantForAccessibility(interactive
                     ? android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
                     : android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            // 底部样本区，不是全屏。
+            // 底部样本区，按格排布——不是全部叠在同一块。
             //
-            // 这些是「外观画廊的样本」——铺满全屏会压在正文上：实测截图里
-            // 配对码的六个格子盖住标题「设置」，环形点散在「账户/外观/对话」
-            // 之间。样本要有个自己的位置，不能当滤镜用。
+            // 原来每个层都是 MATCH_PARENT × stripH + Gravity.BOTTOM，八个层
+            // 完全重叠，只有最后添加的那个可见（实测截图里只有滑块，ASCII
+            // 预览和镜片被盖住）。样本要各占一格才叫画廊。
             //
-            // 做法：底部 26% 高度的一条，不压任何正文。层不接触摸
-            // （setClickable(false)），也不挡操作。
+            // 做法：底部 26% 高度切成 2 列 × N 行，按 effectStripIndex 排。
+            // 不压任何正文；层不接触摸，也不挡操作。
+            // 底部 26% 切成 2 列 × 2 行的 4 格；超过 4 个就叠回第一格。
+            //
+            // 原来按 slot 一直往下排，第 3 行 bottomMargin 变负数、跑出屏幕
+            // （实测 8 个层只有前 4 个可能可见，后面全在屏幕外）。
+            // 4 格够放当前这批；多出来的复用格子，至少不会跑出边界。
             int stripH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.26f);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, stripH);
-            lp.gravity = android.view.Gravity.BOTTOM;
+            int cols = 2, rows = 2;
+            int cellW = getResources().getDisplayMetrics().widthPixels / cols;
+            int cellH = Math.round(stripH / (float) rows);
+            int slot = effectStripIndex++ % (cols * rows);
+            int row = slot / cols, col = slot % cols;
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cellW, cellH);
+            lp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
+            lp.leftMargin = col * cellW;
+            lp.bottomMargin = (rows - 1 - row) * cellH;
             addView(layer, lp);
         }
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
@@ -1320,6 +1334,8 @@ public class OxSettingsView extends FrameLayout {
                 {"ox_glass", "ox.effect.ox_glass"},
                 {"permission_pill", "ox.effect.permission_pill"},
                 {"model_slider", "ox.effect.model_slider"},
+                {"ox_ascii", "ox.effect.ox_ascii"},
+                {"ascii_lens", "ox.effect.ascii_lens"},
         };
         for (String[] pair : pairs) {
             android.view.View layer = findViewWithTag(pair[1]);
