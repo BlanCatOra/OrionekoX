@@ -253,9 +253,13 @@ final class RichTextView extends LinearLayout {
             mutedColor = dark ? 0xFF9A9EA6 : 0xFF72767F;
             surfaceColor = OxMaterial.background(dark);
         }
-        codeBackground = (SkinEngine.isDark() ? 0x1A : 0x0A) << 24 | textColor & 0xFFFFFF;
-        borderColor = (SkinEngine.isDark() ? 0x24 : 0x14) << 24 | textColor & 0xFFFFFF;
-        ruleColor = (SkinEngine.isDark() ? 0x3D : 0x29) << 24 | textColor & 0xFFFFFF;
+        // 半透明底叠在页面底上。浅色皮肤的 0x0A/0x14 太淡：代码块边框
+        // 只有 1.15:1，语言标签 2.8:1，都在门槛以下。这里按实测调高，
+        // 深色皮肤本来够，保持不变。
+        boolean dark = SkinEngine.isDark();
+        codeBackground = (dark ? 0x1A : 0x12) << 24 | textColor & 0xFFFFFF;
+        borderColor = (dark ? 0x24 : 0x2E) << 24 | textColor & 0xFFFFFF;
+        ruleColor = (dark ? 0x3D : 0x38) << 24 | textColor & 0xFFFFFF;
     }
 
     private void clear() {
@@ -408,7 +412,9 @@ final class RichTextView extends LinearLayout {
             tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
             tag.setTypeface(OxFonts.mono());
             tag.setIncludeFontPadding(false);
-            tag.setTextColor(mutedColor);
+            // 用 secondary 而不是 muted：muted 在浅色皮肤的代码块底上
+            // 只有 2.8:1，低于 3:1 门槛。
+            tag.setTextColor(secondaryColor);
             tag.setLetterSpacing(0.06f);
             LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -444,7 +450,7 @@ final class RichTextView extends LinearLayout {
             pending.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
             pending.setTypeface(OxFonts.regular(getContext()));
             pending.setIncludeFontPadding(false);
-            pending.setTextColor(mutedColor);
+            pending.setTextColor(secondaryColor);
             LinearLayout.LayoutParams pendingLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             pendingLp.topMargin = dp(6);
