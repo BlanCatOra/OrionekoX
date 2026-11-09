@@ -96,6 +96,11 @@ public final class OxAgentConfig {
         // ── 接入形态 ──
         col.addView(label(activity, "接入方式", muted));
         final String[] harness = { agent.harness == null ? OxHarnessAdapter.API : agent.harness };
+        // 局域网字段容器提前声明：接入方式切换的回调要引用它。
+        final LinearLayout lanBox = new LinearLayout(activity);
+        lanBox.setOrientation(LinearLayout.VERTICAL);
+        lanBox.setVisibility(OxHarnessAdapter.LAN.equals(harness[0])
+                ? View.VISIBLE : View.GONE);
         TextView harnessBtn = button(activity, OxHarnessAdapter.label(harness[0]), surface, fg);
         org.telegram.ox.ui.shell.OxAction.apply(harnessBtn,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
         harnessBtn.setOnClickListener(v -> {
@@ -112,6 +117,9 @@ public final class OxAgentConfig {
             OxDialog.sheet(activity, "接入方式", items, which -> {
                 harness[0] = ids[which];
                 harnessBtn.setText(labels[which]);
+                // 局域网字段跟着接入方式显隐，不让用户填用不到的框。
+                lanBox.setVisibility(OxHarnessAdapter.LAN.equals(harness[0])
+                        ? View.VISIBLE : View.GONE);
             });
         });
         col.addView(harnessBtn, fieldLp(activity));
@@ -152,6 +160,58 @@ public final class OxAgentConfig {
         });
         col.addView(providerBtn, fieldLp(activity));
 
+
+        // ── 局域网接入字段（R02）──
+        // 只在选了「局域网服务」时显示：别的接入方式用不到内网地址，
+        // 一直摆着会让用户以为必须填。
+        lanBox.addView(label(activity, "内网地址", muted));
+        EditText lanUrl = field(activity,
+                agent.harnessEndpoint == null ? "" : agent.harnessEndpoint,
+                "http://<内网IP>:11434/v1", surface, fg, muted);
+        lanBox.addView(lanUrl, fieldLp(activity));
+
+        lanBox.addView(label(activity, "访问凭证（可留空）", muted));
+        EditText lanToken = field(activity,
+                agent.harnessToken == null ? "" : agent.harnessToken,
+                "多数本地服务不需要", surface, fg, muted);
+        lanToken.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        lanBox.addView(lanToken, fieldLp(activity));
+
+        // 测试：真的发一次请求，成功显示模型数，失败显示具体原因。
+        TextView lanTest = button(activity, "测试局域网连接", surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(lanTest,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        lanTest.setOnClickListener(v -> {
+            String url = lanUrl.getText().toString().trim();
+            if (url.isEmpty()) {
+                OxDialog.toast(activity, "先填内网地址");
+                return;
+            }
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                OxDialog.toast(activity, "地址要以 http:// 或 https:// 开头");
+                return;
+            }
+            lanTest.setEnabled(false);
+            lanTest.setText("测试中…");
+            String token = lanToken.getText().toString().trim();
+            org.telegram.ox.OxModelHub.fetchModels(url, token, (list, error) -> {
+                activity.runOnUiThread(() -> {
+                    lanTest.setEnabled(true);
+                    if (error != null) {
+                        lanTest.setText("测试失败：" + error);
+                        return;
+                    }
+                    lanTest.setText("连接成功 · " + list.size() + " 个模型");
+                });
+            });
+        });
+        lanBox.addView(lanTest, fieldLp(activity));
+        // lanBox 是容器，用 WRAP_CONTENT——fieldLp 是给单个输入框的固定高度，
+        // 套在容器上会把里面的字段压扁（实测「内网地址」输入框被截断）。
+        col.addView(lanBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         col.addView(label(activity, "API Key", muted));
         EditText apiKey = field(activity, agent.apiKey, "sk-...", surface, fg, muted);
@@ -258,6 +318,15 @@ public final class OxAgentConfig {
             agent.providerId = providerId[0];
             agent.baseUrl = baseUrl.getText().toString().trim();
             agent.apiKey = apiKey.getText().toString().trim();
+            // 局域网接入的地址与凭证（R02）。
+            // 选了局域网时用内网地址当 baseUrl——模型请求走的是同一个
+            // OpenAI 兼容端点，没必要维护两份地址。
+            if (OxHarnessAdapter.LAN.equals(harness[0])) {
+                String lan = lanUrl.getText().toString().trim();
+                if (!lan.isEmpty()) agent.baseUrl = lan;
+                agent.harnessEndpoint = lan;
+                agent.harnessToken = lanToken.getText().toString().trim();
+            }
             agent.model = model.getText().toString().trim();
             agent.harnessEndpoint = endpoint.getText().toString().trim();
             agent.harnessToken = token.getText().toString().trim();

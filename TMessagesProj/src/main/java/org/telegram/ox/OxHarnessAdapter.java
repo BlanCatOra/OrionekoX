@@ -29,6 +29,16 @@ public class OxHarnessAdapter {
     public static final String DEVICE = "device";
     public static final String GENERIC = "generic";
 
+    /**
+     * 局域网接入。
+     *
+     * <p>R02 要求「LAN 接入有真实地址与凭证配置、测试和失败反馈」。
+     * 与 API 直连的区别：LAN 是同一网络里的自建服务（Ollama、LM Studio、
+     * vLLM 之类），通常没有公网域名、可能不需要 key，但需要一个能连通的
+     * 内网地址。凭证走 {@code harnessToken}，地址走 {@code harnessEndpoint}。
+     */
+    public static final String LAN = "lan";
+
     private static final Map<String, Capabilities> CAPS = new LinkedHashMap<>();
     private static final Map<String, Integer> LAST_COMPACT = new ConcurrentHashMap<>();
 
@@ -83,6 +93,9 @@ public class OxHarnessAdapter {
                 "SSH/自定义", true, true, "需要设备传输层；当前只保留命令模板"));
         add(new Capabilities(GENERIC, "通用 Harness", false, false, false,
                 "自定义", false, true, "用户提供 compact 命令"));
+        add(new Capabilities(LAN, "局域网服务", true, false, false,
+                "OpenAI 兼容", true, false,
+                "同一网络里的自建服务（Ollama / LM Studio / vLLM）；地址填内网 IP:端口"));
     }
 
     private static void add(Capabilities c) {

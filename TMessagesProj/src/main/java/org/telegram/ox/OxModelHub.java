@@ -1,6 +1,7 @@
 package org.telegram.ox;
 
 
+import androidx.annotation.NonNull;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -317,6 +318,22 @@ public class OxModelHub {
     }
 
     /** GET /models with the agent's auth and custom headers. */
+    /**
+     * 按地址和凭证拉模型列表。
+     *
+     * <p>给「测试局域网连接」用（R02）：用户还没保存 Agent，只有两个输入框
+     * 的值。内部构造一个临时 OxAgent 复用同一套请求逻辑，不另写一份——
+     * 两份实现迟早会走偏。
+     */
+    public static void fetchModels(@NonNull final String baseUrl,
+                                   @NonNull final String token,
+                                   @NonNull final ModelsCallback cb) {
+        OxAgent probe = new OxAgent();
+        probe.baseUrl = baseUrl;
+        probe.apiKey = token;
+        fetchModels(probe, cb);
+    }
+
     public static void fetchModels(final OxAgent agent, final ModelsCallback cb) {
         if (agent == null || agent.baseUrl == null || agent.baseUrl.trim().isEmpty()) {
             OxRuntime.runOnUi(() -> cb.onResult(new ArrayList<>(), "Base URL is empty"));

@@ -24,6 +24,7 @@ public class OxHarnessAdapterTest {
     /** 12 种 harness 的 id，顺序与 OxHarnessAdapter 的常量声明一致。 */
     private static final String[] ALL = {
             OxHarnessAdapter.API,
+            OxHarnessAdapter.LAN,
             OxHarnessAdapter.OXLINUX,
             OxHarnessAdapter.CLAUDE,
             OxHarnessAdapter.OPENCODE,
@@ -38,9 +39,9 @@ public class OxHarnessAdapterTest {
     };
 
     @Test
-    public void tableHasExactlyTwelveEntries() {
+    public void tableHasExactlyThirteenEntries() {
         Set<String> ids = OxHarnessAdapter.ids();
-        assertEquals("CAPS 表应有 12 条", 12, ids.size());
+        assertEquals("CAPS 表应有 13 条", 13, ids.size());
         for (String id : ALL) {
             assertTrue("缺少 harness：" + id, ids.contains(id));
         }
@@ -144,12 +145,17 @@ public class OxHarnessAdapterTest {
 
     /** API 直连必须是唯一「本地 compact」的形态；harness 形态不能同时占两边的语义。 */
     @Test
-    public void apiIsTheOnlyLocallyCompactingHarness() {
+    public void onlyDirectApiAndLanUseLocalCompact() {
+        // 局域网服务跟 API 直连一样：请求走 OpenAI 兼容端点，没有自己的
+        // compact 命令，所以压缩也只能在本地做。
+        java.util.Set<String> allowed = new java.util.HashSet<>();
+        allowed.add(OxHarnessAdapter.API);
+        allowed.add(OxHarnessAdapter.LAN);
         for (String id : ALL) {
             OxHarnessAdapter.Capabilities c = OxHarnessAdapter.capabilities(id);
             if (c.localCompact) {
-                assertEquals("只有 API 直连该走本地 compact，实际还有：" + id,
-                        OxHarnessAdapter.API, id);
+                assertTrue("只有 API 直连与局域网服务该走本地 compact，实际还有：" + id,
+                        allowed.contains(id));
             }
         }
     }
