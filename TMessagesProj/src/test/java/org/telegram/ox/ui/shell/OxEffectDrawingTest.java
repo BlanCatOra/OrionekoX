@@ -30,6 +30,8 @@ public class OxEffectDrawingTest {
             "OxCropHandlesView", "OxFanPreviewView",
             "OxSoftMenuView", "OxThinkingShapeView",
             "OxToolStageView", "OxPermissionPillView",
+            "OxAgentCoverView", "OxPosterZoomView",
+            "OxInlinePillView", "OxLevelSliderView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -75,6 +77,10 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("thinking_shape"));
         assertNotNull(OxEffect.get("tool_particles"));
         assertNotNull(OxEffect.get("permission_pill"));
+        assertNotNull(OxEffect.get("agent_cover"));
+        assertNotNull(OxEffect.get("poster_zoom"));
+        assertNotNull(OxEffect.get("inline_pill"));
+        assertNotNull(OxEffect.get("model_slider"));
     }
 
     @Test public void continuousEffectsAreMarked() {
@@ -113,6 +119,11 @@ public class OxEffectDrawingTest {
         assertTrue(OxEffect.get("tool_particles").continuous);
         // 权限胶囊是静态状态展示，不需要逐帧。
         assertFalse(OxEffect.get("permission_pill").continuous);
+        assertTrue(OxEffect.get("poster_zoom").continuous);
+        assertTrue(OxEffect.get("inline_pill").continuous);
+        // Agent 封面与档位滑块是静态/交互式，不需要逐帧常驻。
+        assertFalse(OxEffect.get("agent_cover").continuous);
+        assertFalse(OxEffect.get("model_slider").continuous);
     }
 
     @Test public void drawingViewsAreNotContentLayers() {
@@ -124,7 +135,8 @@ public class OxEffectDrawingTest {
                 "liquid_object", "ox_line", "fish_school", "rib_fluid",
                 "ox_ascii", "ascii_lens", "depth_browse", "meta_stack",
                 "crop_handles", "fan_preview", "soft_menu", "thinking_shape",
-                "tool_particles", "permission_pill"}) {
+                "tool_particles", "permission_pill", "agent_cover", "poster_zoom",
+                "inline_pill", "model_slider"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -139,7 +151,8 @@ public class OxEffectDrawingTest {
                 "liquid_object", "ox_line", "fish_school", "rib_fluid",
                 "ox_ascii", "ascii_lens", "depth_browse", "meta_stack",
                 "crop_handles", "fan_preview", "soft_menu", "thinking_shape",
-                "tool_particles", "permission_pill"}) {
+                "tool_particles", "permission_pill", "agent_cover", "poster_zoom",
+                "inline_pill", "model_slider"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }
