@@ -552,6 +552,11 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         }
         currentAgent = agent;
         chat.setTitle(agent.name == null || agent.name.trim().isEmpty() ? "对话" : agent.name);
+        // LB21：思考强度的图形复杂度跟这个 Agent 的真实档位走。
+        //
+        // reasoningEffort 是后端参数（auto/low/medium/high），不是界面自己
+        // 编的进度。auto 显示最简——后端会自己决定，界面不该假装知道。
+        chat.setThinkingEffort(agent.reasoningEffort);
 
         session=OxChatSession.open(agent);
         sessionObserver=this::renderSession;

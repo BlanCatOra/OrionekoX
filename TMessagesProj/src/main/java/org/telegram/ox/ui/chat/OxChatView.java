@@ -831,6 +831,63 @@ public class OxChatView extends FrameLayout {
 
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();getViewTreeObserver().addOnGlobalLayoutListener(viewportListener);postViewportAdjustment();
+        // attach 之后重新校正效果层可见性。
+        //
+        // 构建期 isShown() 还是 false，attachChatEffect 会把层设成 GONE。
+        // attach 之后才知道真的可见——不校正的话用户开了效果看不到
+        // （LB04 / LB50 / 设置页踩过同一个坑）。
+        post(this::refreshChatEffects);
+    }
+
+    /** 按当前可见性重新设置聊天页效果层。 */
+    private void refreshChatEffects() {
+        String[][] pairs = {
+                {"thinking_shape", "ox.effect.thinking_shape"},
+                {"tool_particles", "ox.effect.tool_particles"},
+                {"dot_loading", "ox.effect.dot_loading"},
+                {"inline_pill", "ox.effect.inline_pill"},
+                {"emoji_panel", "ox.effect.emoji_panel"},
+                {"chat_pill_expand", "ox.effect.chat_pill_expand"},
+                {"particle_field", "ox.effect.particle_field"},
+        };
+        for (String[] pair : pairs) {
+            android.view.View layer = findViewWithTag(pair[1]);
+            if (layer == null) continue;
+            boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(pair[0], isShown());
+            layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+            org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
+                    org.telegram.ox.OxMode.isReducedMotion());
+            // LB21：思考强度的图形复杂度跟真实档位走。
+            //
+            // 档位来自 agent.reasoningEffort（auto/low/medium/high），不是
+            // 自己编的进度。auto 显示最简——后端会自己决定，界面不该假装
+            // 知道它选了哪档。
+            if (layer instanceof org.telegram.ox.ui.shell.OxThinkingShapeView) {
+                org.telegram.ox.ui.shell.OxThinkingShapeView shape =
+                        (org.telegram.ox.ui.shell.OxThinkingShapeView) layer;
+                shape.setLevel(thinkingLevelFor(thinkingEffort));
+                shape.setDecorated(on);
+            }
+        }
+    }
+
+    /** 当前 Agent 的思考强度；由 Activity 在打开会话时设。 */
+    @NonNull private String thinkingEffort = "auto";
+
+    /** 把后端档位映射成图形复杂度 1..5。auto 给 1——不假装知道后端选了哪档。 */
+    private static int thinkingLevelFor(@NonNull String effort) {
+        switch (effort) {
+            case "low": return 2;
+            case "medium": return 3;
+            case "high": return 5;
+            default: return 1;
+        }
+    }
+
+    /** 设置思考强度档位（LB21）。Activity 在打开会话时调。 */
+    public void setThinkingEffort(@NonNull String effort) {
+        thinkingEffort = effort == null || effort.isEmpty() ? "auto" : effort;
+        refreshChatEffects();
     }
     @Override protected void onDetachedFromWindow(){
         if(getViewTreeObserver().isAlive())getViewTreeObserver().removeOnGlobalLayoutListener(viewportListener);
