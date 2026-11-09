@@ -683,7 +683,7 @@ public class OxHomeView extends FrameLayout {
 
         // ── 记录 ──
         int annCount = OxHomeData.listCount(ctx, "anniversary");
-        out.add(new OxCardData("anniversary", "\u7eaa\u5f55",
+        out.add(new OxCardData("anniversary", "\u8bb0\u5f55",
                 annCount > 0 ? annCount + " \u6761" : "\u8fd8\u6ca1\u6709\u8bb0\u5f55",
                 null, null, "cardWarm", true, OxCardSize.S1x1));
 
