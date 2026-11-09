@@ -250,6 +250,10 @@ public final class OxEffect {
         else if (v instanceof OxParticleFieldView) ((OxParticleFieldView) v).setTouch(x, y);
         else if (v instanceof OxLineSenseView) ((OxLineSenseView) v).sense();
         else if (v instanceof OxEdgeGlowView) ((OxEdgeGlowView) v).setLight(x, y);
+        else if (v instanceof OxDotRippleView) {
+            // 点阵波纹：触点处起一圈。负坐标是抬手，不起波。
+            if (x >= 0 && y >= 0) ((OxDotRippleView) v).rippleAt(x, y);
+        }
     }
 
     /**
@@ -262,7 +266,17 @@ public final class OxEffect {
         if (v instanceof OxOxParticlesView) {
             if (frozen) ((OxOxParticlesView) v).freeze();
             else ((OxOxParticlesView) v).resume();
+            return;
         }
+        // 其余自循环层用 setRunning(false) 表达静帧：
+        // 停止推进、保留最后一帧。它们没有独立的 frozen 字段，
+        // 但 setRunning 的语义就是「停绘」——画布上已有的内容不会被清掉。
+        if (v instanceof OxCharRainView) ((OxCharRainView) v).setRunning(!frozen);
+        else if (v instanceof OxFishSchoolView) ((OxFishSchoolView) v).setRunning(!frozen);
+        else if (v instanceof OxRibFluidView) ((OxRibFluidView) v).setRunning(!frozen);
+        else if (v instanceof OxDotRippleView) ((OxDotRippleView) v).setRunning(!frozen);
+        else if (v instanceof OxLiquidObjectView) ((OxLiquidObjectView) v).setRunning(!frozen);
+        else if (v instanceof OxLineSenseView) ((OxLineSenseView) v).setRunning(!frozen);
     }
 
     /**

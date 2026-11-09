@@ -1289,9 +1289,6 @@ public class OxHomeView extends FrameLayout {
 
     /** 按当前可见性重新设置每个效果层的可见性和运行状态。 */
     private void refreshEffectLayers() {
-        org.telegram.ox.OxLog.i("OxHomeFx", "refresh isShown=" + isShown()
-                + " attached=" + isAttachedToWindow()
-                + " particlesTag=" + (findViewWithTag(EFFECT_TAG_PARTICLES) != null));
         refreshEffectLayer("char_rain", EFFECT_TAG_RAIN);
         refreshEffectLayer("fish_school", EFFECT_TAG_FISH);
         refreshEffectLayer("rib_fluid", EFFECT_TAG_RIB);
@@ -2125,23 +2122,32 @@ public class OxHomeView extends FrameLayout {
         org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
                 org.telegram.ox.OxMode.isReducedMotion());
 
-        // 触点扰动：手指在首页移动时把坐标转给效果层。
-        //
-        // 用 setOnTouchListener 但返回 false——装饰层不能吃掉卡片的点击。
-        if (on) {
-            layer.setOnTouchListener((v, event) -> {
-                switch (event.getActionMasked()) {
-                    case android.view.MotionEvent.ACTION_DOWN:
-                    case android.view.MotionEvent.ACTION_MOVE:
-                        org.telegram.ox.ui.shell.OxEffect.touch(v, event.getX(), event.getY());
-                        break;
-                    case android.view.MotionEvent.ACTION_UP:
-                    case android.view.MotionEvent.ACTION_CANCEL:
-                        org.telegram.ox.ui.shell.OxEffect.touch(v, -1, -1);
-                        break;
-                }
-                return false;
-            });
+    }
+
+    /**
+     * 把触点转给效果层。
+     *
+     * <p>不能在装饰层上挂 OnTouchListener：装饰层在内容之下，触摸事件先被
+     * 卡片消费，装饰层根本收不到（实测 rippleAt 零调用）。在 View 的
+     * dispatchTouchEvent 里转发，这里能看到所有事件，且返回 false 不影响
+     * 正常分发。
+     */
+    @Override
+    public boolean dispatchTouchEvent(@NonNull android.view.MotionEvent event) {
+        forwardTouchToEffects(event);
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void forwardTouchToEffects(@NonNull android.view.MotionEvent event) {
+        float x = event.getX(), y = event.getY();
+        boolean lifting = event.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                || event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL;
+        String[] tags = {EFFECT_TAG_PARTICLES, EFFECT_TAG_FISH, EFFECT_TAG_RIPPLE,
+                EFFECT_TAG_LINE, EFFECT_TAG_RAIN, EFFECT_TAG_LIQUID};
+        for (String tag : tags) {
+            android.view.View layer = findViewWithTag(tag);
+            if (layer == null || layer.getVisibility() != android.view.View.VISIBLE) continue;
+            org.telegram.ox.ui.shell.OxEffect.touch(layer, lifting ? -1 : x, lifting ? -1 : y);
         }
     }
 
