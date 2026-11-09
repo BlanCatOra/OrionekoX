@@ -281,8 +281,12 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case org.telegram.ox.OxContainerManager.STATE_INSTALLING:
                 return "安装中…";
             case org.telegram.ox.OxContainerManager.STATE_ERROR:
+                // 出错要带上具体原因（J02「出错分别显示」）。
+                //
+                // 原来两个分支都返回「安装失败」，getErrorText() 取了却没用——
+                // 用户只看到「安装失败」，不知道是网络断了还是磁盘满了。
                 String e = org.telegram.ox.OxContainerManager.getErrorText();
-                return e == null || e.isEmpty() ? "安装失败" : "安装失败";
+                return e == null || e.isEmpty() ? "安装失败" : "安装失败：" + e;
             default:
                 // state 是进程内 volatile，杀进程后会回到 STATE_NONE。
                 // 所以这里要靠磁盘上的实物判断，不能只看 state ——
