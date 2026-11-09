@@ -99,8 +99,11 @@ public class OxGroupStore {
 
     /** 存群名。P6 前群名在 Telegram 的 chat.title 里，现在自己存。 */
     public static synchronized void setGroupName(long chatId, @Nullable String name) {
+        // commit 不用 apply：建群后立刻 build() 会读 chatIds()，
+        // apply 是异步落盘，读到的可能还是旧快照（实测建群后 prefs
+        // 文件根本没生成）。
         prefs().edit().putString("name_" + key(chatId),
-                name == null ? "" : name).apply();
+                name == null ? "" : name).commit();
     }
 
     public static synchronized boolean isLocalGroup(long chatId) {

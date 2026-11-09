@@ -241,7 +241,10 @@ public class OxGroupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
     }
 
     private void createGroup() {
-        OxDialog.prompt(this, "新建群组", "群名", name -> {
+        // 第三个参数是「初始文本」不是提示语——原来传 "群名"，输入框里
+        // 预填了「群名」两个字，用户不清掉就会建出叫「群名」的群
+        // （实测输入框内容 = "群名testgroup"）。
+        OxDialog.prompt(this, "新建群组", "", name -> {
             String n = name == null ? "" : name.trim();
             if (n.isEmpty()) {
                 OxDialog.toast(this, "群名不能为空");
