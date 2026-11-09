@@ -1235,6 +1235,25 @@ public class OxOnboardingOxView extends FrameLayout {
                 () -> onRootTapped()), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // ADB 级：两条并列路径（S03）。各自显示真实状态，不分主次。
+        permList.addView(divider());
+        org.telegram.ox.OxAdbLevel.Wireless w =
+                org.telegram.ox.OxAdbLevel.wireless(getContext());
+        permList.addView(row("应用内无线调试",
+                org.telegram.ox.OxWirelessPairing.note(getContext()),
+                org.telegram.ox.OxAdbLevel.label(w), w == org.telegram.ox.OxAdbLevel.Wireless.CONNECTED,
+                () -> onWirelessTapped()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        permList.addView(divider());
+        org.telegram.ox.OxAdbLevel.Shizuku sh =
+                org.telegram.ox.OxAdbLevel.shizuku(getContext());
+        permList.addView(row("Shizuku",
+                org.telegram.ox.OxAdbLevel.shizukuNote(getContext()),
+                org.telegram.ox.OxAdbLevel.label(sh), sh == org.telegram.ox.OxAdbLevel.Shizuku.RUNNING,
+                () -> onShizukuTapped()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         if (permSummary != null) {
             int granted = org.telegram.ox.OxPermissions.grantedCount(getContext(), act);
             int applicable = org.telegram.ox.OxPermissions.applicableCount(getContext());
@@ -1242,6 +1261,49 @@ public class OxOnboardingOxView extends FrameLayout {
                     org.telegram.ox.OxPrivilege.level(getContext()));
             permSummary.setText("已授权 " + granted + " / 可申请 " + applicable
                     + " · 特权等级：" + lvl + "。点条目查看或申请。");
+        }
+    }
+
+    /**
+     * 点无线调试。
+     *
+     * <p>两条路：系统没开就引导去开发者选项；开了就说明配对怎么走。
+     * 配对码的输入在终端页的配对视图里，这里只做状态与引导。
+     */
+    private void onWirelessTapped() {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        org.telegram.ox.OxAdbLevel.Wireless w =
+                org.telegram.ox.OxAdbLevel.wireless(act);
+        if (w == org.telegram.ox.OxAdbLevel.Wireless.UNSUPPORTED) {
+            toast("无线调试需要 Android 11 或更高版本。");
+            return;
+        }
+        if (w == org.telegram.ox.OxAdbLevel.Wireless.OFF) {
+            if (!org.telegram.ox.OxAdbLevel.openWirelessDebugging(act)) {
+                toast("打不开开发者选项。请手动打开：系统设置 › 开发者选项 › 无线调试");
+            }
+            return;
+        }
+        org.telegram.ox.ui.component.OxDialog.alert(act, "应用内无线调试",
+                org.telegram.ox.OxWirelessPairing.note(act)
+                        + "\n\n配对码输入在终端页的「无线调试配对」里。");
+    }
+
+    /** 点 Shizuku：已装就打开它，没装就说明去哪装。 */
+    private void onShizukuTapped() {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        org.telegram.ox.OxAdbLevel.Shizuku sh = org.telegram.ox.OxAdbLevel.shizuku(act);
+        if (sh == org.telegram.ox.OxAdbLevel.Shizuku.NOT_INSTALLED) {
+            org.telegram.ox.ui.component.OxDialog.alert(act, "Shizuku 未安装",
+                    "Shizuku 是一个独立的开源应用，需要你从应用商店或它的"
+                            + "官网安装。装好并启动服务后，在 Shizuku 里授权本应用。\n\n"
+                            + "不想装也可以用上面那条「应用内无线调试」。");
+            return;
+        }
+        if (!org.telegram.ox.OxAdbLevel.openShizuku(act)) {
+            toast("打不开 Shizuku。");
         }
     }
 
