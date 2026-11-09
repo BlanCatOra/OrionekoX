@@ -240,6 +240,8 @@ public class OxFilesView extends FrameLayout {
     @Nullable private OnNewFile onNewFile;
     @Nullable private OnDeleteFile onDeleteFile;
     @Nullable private OnImportFile onImportFile;
+    /** 导入按钮。跟新建并排浮在右下角。 */
+    @NonNull private LinearLayout importRow;
     @Nullable private Runnable onChooseAgent;
     public void setOnChooseAgent(Runnable action){onChooseAgent=action;}
     public void setAgentTitle(String name){titleView.setText("设定文件 · "+name);}
@@ -351,14 +353,59 @@ public class OxFilesView extends FrameLayout {
         newRow.addView(newButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 导入按钮（G01）。
+        //
+        // 原来只有「新建文件」，没有导入入口——onImportFile 回调定义了、
+        // Activity 也接了，但界面上没有任何地方触发它，等于死代码。
+        // 用户没法把外部文件导进 Agent 的设定文件里。
+        importRow = new LinearLayout(context);
+        importRow.setPadding(dp(18), dp(10), dp(18), dp(10));
+        importRow.setMinimumHeight(dp(44));
+        importRow.setOrientation(LinearLayout.HORIZONTAL);
+        importRow.setGravity(Gravity.CENTER);
+        importRow.setClickable(true);
+        importRow.setFocusable(true);
+        importRow.setContentDescription("导入文件");
+        importRow.setTag("importFile");
+
+        ImageView importIcon = new ImageView(context);
+        importIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        importIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("file")));
+        importIcon.setTag("importFileIcon");
+        LinearLayout.LayoutParams iiLp = new LinearLayout.LayoutParams(
+                dp(NEW_ICON), dp(NEW_ICON));
+        iiLp.rightMargin = dp(NEW_ICON_GAP);
+        importRow.addView(importIcon, iiLp);
+
+        TextView importLabel = new TextView(context);
+        importLabel.setText("\u5bfc\u5165\u6587\u4ef6");
+        importLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, NEW_SP);
+        importLabel.setTypeface(OxFonts.regular(context));
+        importLabel.setIncludeFontPadding(false);
+        importLabel.setGravity(Gravity.CENTER);
+        importLabel.setTag("importFileLabel");
+        importRow.addView(importLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         scroll.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         addView(root,new LayoutParams(-1,-1));
+        // 两个按钮并排浮在右下角。
+        //
+        // 不用 translationX 硬推——新建按钮的文字宽度随字号变，硬推会错位。
+        // 包一个横向容器，让布局自己算。
+        LinearLayout fabRow = new LinearLayout(context);
+        fabRow.setOrientation(LinearLayout.HORIZONTAL);
+        fabRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams importInRow = new LinearLayout.LayoutParams(-2, -2);
+        importInRow.rightMargin = dp(8);
+        fabRow.addView(importRow, importInRow);
+        fabRow.addView(newRow, new LinearLayout.LayoutParams(-2, -2));
         FrameLayout.LayoutParams floating=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
-        floating.rightMargin=dp(16);floating.bottomMargin=dp(16);addView(newRow,floating);
+        floating.rightMargin=dp(16);floating.bottomMargin=dp(16);addView(fabRow,floating);
         org.telegram.ox.ui.shell.OxAction.apply(back,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
 
         back.setOnClickListener(v -> {
@@ -369,6 +416,10 @@ public class OxFilesView extends FrameLayout {
             if (onNewFile != null) onNewFile.onNewFile();
         });
         org.telegram.ox.ui.motion.OxMotion.press(newButton);
+        importRow.setOnClickListener(v -> {
+            if (onImportFile != null) onImportFile.onImportFile();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(importRow);
 
         applyStyle();
     }
