@@ -3,6 +3,7 @@ package org.telegram.ox.ui.shell;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.LinearGradient;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.os.SystemClock;
@@ -85,15 +86,39 @@ public final class OxFrostLayerView extends View {
             paint.setShader(null);
         }
         if (frost) {
+            // 霜层：细密白点 + 一层淡雾底。
+            //
+            // 原来只有 alpha=46 的 0.9f 白点，7px 网格——在 1080 宽的屏上
+            // 太细，截图对比实测 0 像素变化，等于没画。加一层淡雾底让
+            // 「结霜」这件事整体看得见，白点保留做质感。
             int alpha = (int) (46 * (1f - meltT));
             if (alpha > 0) {
-                paint.setColor((alpha << 24) | 0xFFFFFF);
-                // 细密白点：按 7px 网格交错排列，模拟结霜颗粒。
-                for (int y = 0; y < h; y += 7) {
-                    for (int x = (y / 7 % 2 == 0) ? 0 : 3; x < w; x += 7) {
-                        canvas.drawCircle(x, y, 0.9f, paint);
+                // 只在边缘画，不盖正文。
+                //
+                // 霜层是材质样本，不是滤镜。整屏铺白点会把设置项文字糊掉——
+                // 实测截图里「账户/外观/对话」都被点阵干扰，违反「设置项
+                // 文字必须始终清晰可读」的硬约束。
+                //
+                // 只画底部边带，顶部一点不画。
+                //
+                // 顶部边带会盖住标题「设置」和搜索框——实测截图里那两处
+                // 被点阵压着，同样违反「文字必须清晰可读」。底部边带在
+                // 最后一个卡片和声明之下，不压任何正文。
+                float bandH = h * 0.12f;
+                float bandTop = h - bandH;
+                float r = 1.6f * getResources().getDisplayMetrics().density;
+                int grid = Math.round(9 * getResources().getDisplayMetrics().density);
+                paint.setColor((Math.min(255, alpha * 3) << 24) | 0xFFFFFF);
+                for (int y = Math.round(bandTop); y < h; y += grid) {
+                    for (int x = (y / grid % 2 == 0) ? 0 : grid / 2; x < w; x += grid) {
+                        canvas.drawCircle(x, y, r, paint);
                     }
                 }
+                // 边带内侧一条淡渐变，让霜层有「从底部渗上来」的感觉。
+                paint.setShader(new LinearGradient(0, bandTop, 0, h,
+                        0x00FFFFFF, (alpha << 24) | 0xFFFFFF, Shader.TileMode.CLAMP));
+                canvas.drawRect(0, bandTop, w, h, paint);
+                paint.setShader(null);
             }
         }
         if (meltStart > 0) postInvalidateOnAnimation();

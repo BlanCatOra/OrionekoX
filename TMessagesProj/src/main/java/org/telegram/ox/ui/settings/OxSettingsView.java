@@ -529,8 +529,12 @@ public class OxSettingsView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxLevelSliderView(getContext()));
         attachSettingsEffect("permission_pill", "ox.effect.permission_pill",
                 () -> new org.telegram.ox.ui.shell.OxPermissionPillView(getContext()));
-        attachSettingsEffect("wireless_pair", "ox.effect.wireless_pair",
-                () -> new org.telegram.ox.ui.shell.OxPairCodeView(getContext()));
+        // wireless_pair 不挂在设置页。
+        //
+        // 配对码是输入控件（六个格子 + 粘贴 + 校验），不是装饰样本。
+        // 铺在设置页底部会被裁掉一半，看起来像坏了——实测截图里六个格子
+        // 只露出上半截。它该出现在真正的配对流程里，不是当背景。
+        // LB38 因此仍记为未完成（需要 AdbPairingClient 真实校验）。
         attachSettingsEffect("ox_ascii", "ox.effect.ox_ascii",
                 () -> new org.telegram.ox.ui.shell.OxAsciiPreviewView(getContext()));
         attachSettingsEffect("ascii_lens", "ox.effect.ascii_lens",
@@ -1149,14 +1153,19 @@ public class OxSettingsView extends FrameLayout {
             layer.setClickable(false);
             layer.setFocusable(false);
             layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            // 加在最上层，不是 index 0。
+            // 底部样本区，不是全屏。
             //
-            // index 0 是最底层，会被设置页的滚动内容完全盖住——层在画，
-            // 但用户看不到（实测 0 像素变化）。装饰层要在内容之上才可见。
-            // 它不接触摸（setClickable(false)），所以不会挡操作。
-            addView(layer, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
+            // 这些是「外观画廊的样本」——铺满全屏会压在正文上：实测截图里
+            // 配对码的六个格子盖住标题「设置」，环形点散在「账户/外观/对话」
+            // 之间。样本要有个自己的位置，不能当滤镜用。
+            //
+            // 做法：底部 26% 高度的一条，不压任何正文。层不接触摸
+            // （setClickable(false)），也不挡操作。
+            int stripH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.26f);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, stripH);
+            lp.gravity = android.view.Gravity.BOTTOM;
+            addView(layer, lp);
         }
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -1254,7 +1263,6 @@ public class OxSettingsView extends FrameLayout {
                 {"glass_optics", "ox.effect.glass_optics"},
                 {"ox_glass", "ox.effect.ox_glass"},
                 {"permission_pill", "ox.effect.permission_pill"},
-                {"wireless_pair", "ox.effect.wireless_pair"},
         };
         for (String[] pair : pairs) {
             android.view.View layer = findViewWithTag(pair[1]);
@@ -1281,6 +1289,10 @@ public class OxSettingsView extends FrameLayout {
                 org.telegram.ox.ui.shell.OxPermissionPillView pill =
                         (org.telegram.ox.ui.shell.OxPermissionPillView) layer;
                 pill.setEntries(permissionEntries());
+                // 胶囊层是全屏的，onDraw 从 y=0 开始——不设偏移会贴在屏幕
+                // 最顶压住标题「设置」和搜索框。标题 52dp + 搜索框 56dp。
+                float d = getResources().getDisplayMetrics().density;
+                pill.setTopOffset(52f * d + 56f * d);
                 // 权限胶囊不是纯装饰——它显示的是用户要读的真实授权状态，
                 // 必须进无障碍树，否则读屏用户拿不到。
                 pill.setImportantForAccessibility(

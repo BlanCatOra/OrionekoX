@@ -36,6 +36,13 @@ public final class OxPermissionPillView extends View {
     private Entry[] entries = new Entry[0];
     private boolean expanded;
     private float pad, pillH;
+    /**
+     * 顶部偏移。
+     *
+     * <p>层是全屏 MATCH_PARENT，onDraw 从 y=0 开始画——胶囊会贴在屏幕
+     * 最顶，压住标题「设置」和搜索框。这个偏移把它推到标题下方。
+     */
+    private float topOffset;
 
     public OxPermissionPillView(@NonNull Context context) {
         super(context);
@@ -52,6 +59,12 @@ public final class OxPermissionPillView extends View {
     public void setEntries(@NonNull Entry[] next) {
         entries = next.clone();
         requestLayout();
+        invalidate();
+    }
+
+    /** 设置顶部偏移（px）。宿主按标题栏高度算。 */
+    public void setTopOffset(float px) {
+        topOffset = Math.max(0f, px);
         invalidate();
     }
 
@@ -90,12 +103,13 @@ public final class OxPermissionPillView extends View {
         int w = getWidth();
         if (!expanded) {
             // 收起：一行摘要。
-            canvas.drawRoundRect(0, 0, w, pillH, pillH / 2f, pillH / 2f, bg);
-            canvas.drawText(summary(), pad, pillH / 2f + text.getTextSize() * 0.35f, text);
+            canvas.drawRoundRect(0, topOffset, w, topOffset + pillH, pillH / 2f, pillH / 2f, bg);
+            canvas.drawText(summary(), pad,
+                    topOffset + pillH / 2f + text.getTextSize() * 0.35f, text);
             return;
         }
         // 展开：每项一行。
-        float y = 0;
+        float y = topOffset;
         for (Entry e : entries) {
             canvas.drawRoundRect(0, y, w, y + pillH * 0.9f, pillH * 0.45f, pillH * 0.45f, bg);
             canvas.drawText(e.name + (e.granted ? " · 已授权" : " · 未授权"),
