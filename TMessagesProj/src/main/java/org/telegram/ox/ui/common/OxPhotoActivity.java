@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -100,24 +101,48 @@ public class OxPhotoActivity extends OxCardPageActivity {
                 wrap.addView(row, rlp);
             }
             final File f = photos.get(i);
+            // L05：相纸呈现——白边 + 底部日期注释，不是裸图。
+            // 拍立得的样子就是「照片压在一张白纸上、下面手写日期」，
+            // 直接铺一张 ImageView 是相册，不是拍立得。
+            LinearLayout paper = new LinearLayout(this);
+            paper.setOrientation(LinearLayout.VERTICAL);
+            paper.setBackground(paperBackground());
+            paper.setContentDescription("照片 " + (i + 1) + "，" + photoDate(f));
+            paper.setClickable(true);
+            paper.setFocusable(true);
+            paper.setOnClickListener(v -> viewPhoto(f));
+            paper.setOnLongClickListener(v -> {
+                showPhotoActions(f);
+                return true;
+            });
+
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             iv.setBackgroundColor(color("surfaceSunken", 0xFFF1EEE5));
-            iv.setContentDescription("照片 " + (i + 1));
-            iv.setClickable(true);
-            iv.setFocusable(true);
-            iv.setOnClickListener(v -> viewPhoto(f));
-            iv.setOnLongClickListener(v -> {
-                deletePhoto(f);
-                return true;
-            });
-            Bitmap bmp = decodePhoto(f,dp(160),dp(160));
+            Bitmap bmp = decodePhoto(f, dp(160), dp(160));
             if (bmp != null) iv.setImageBitmap(bmp);
-            org.telegram.ox.ui.motion.OxMotion.press(iv);
+            int pad = dp(6);
+            paper.setPadding(pad, pad, pad, 0);
+            paper.addView(iv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
 
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(110), 1f);
+            // 日期注释：手写感的衬线小字，居中。
+            TextView caption = new TextView(this);
+            caption.setText(photoDate(f));
+            caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            caption.setTypeface(org.telegram.ox.ui.font.OxFonts.serif(this));
+            caption.setIncludeFontPadding(false);
+            caption.setGravity(android.view.Gravity.CENTER);
+            caption.setTextColor(0xFF3A3A38);
+            LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(22));
+            paper.addView(caption, capLp);
+
+            org.telegram.ox.ui.motion.OxMotion.press(paper);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(124), 1f);
             if (i % GRID_COLS > 0) lp.leftMargin = dp(8);
-            row.addView(iv, lp);
+            row.addView(paper, lp);
         }
         // 补齐空位
         if (row != null) {
@@ -126,7 +151,7 @@ public class OxPhotoActivity extends OxCardPageActivity {
                 for (int i = filled; i < GRID_COLS; i++) {
                     android.view.View sp = new android.view.View(this);
                     LinearLayout.LayoutParams lp =
-                            new LinearLayout.LayoutParams(0, dp(110), 1f);
+                            new LinearLayout.LayoutParams(0, dp(124), 1f);
                     lp.leftMargin = dp(8);
                     row.addView(sp, lp);
                 }
@@ -139,6 +164,83 @@ public class OxPhotoActivity extends OxCardPageActivity {
         wlp.rightMargin = dp(GROUP_MARGIN_H);
         wrap.setLayoutParams(wlp);
         return wrap;
+    }
+
+    /** 相纸底：暖白 + 轻投影感的描边。 */
+    @NonNull
+    private android.graphics.drawable.GradientDrawable paperBackground() {
+        android.graphics.drawable.GradientDrawable d =
+                new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        // 相纸是暖白，不跟随深色皮肤变黑——这是实物照片的质感。
+        d.setColor(0xFFFDFCF8);
+        d.setCornerRadius(dp(3));
+        d.setStroke(Math.max(1, dp(0.5f)), 0x1A000000);
+        return d;
+    }
+
+    /** 照片日期注释：yyyy.MM.dd。 */
+    @NonNull
+    private static String photoDate(@NonNull File f) {
+        return new java.text.SimpleDateFormat("yyyy.MM.dd", java.util.Locale.getDefault())
+                .format(new java.util.Date(f.lastModified()));
+    }
+
+    /** 长按照片：查看 / 裁切 / 删除。 */
+    private void showPhotoActions(@NonNull File f) {
+        String[] labels = {"查看", "裁切", "删除"};
+        org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
+            if (which == 0) {
+                viewPhoto(f);
+            } else if (which == 1) {
+                cropPhoto(f);
+            } else if (which == 2) {
+                deletePhoto(f);
+            }
+        });
+    }
+
+    /**
+     * 裁切：按正方形居中裁切并覆盖原文件。
+     *
+     * <p>拍立得是方片，裁成 1:1 才像相纸。裁切后写回同一路径，日期
+     * 注释跟着原文件的修改时间走，所以先记下再恢复。
+     */
+    private void cropPhoto(@NonNull File f) {
+        try {
+            long stamp = f.lastModified();
+            android.graphics.Bitmap src = android.graphics.BitmapFactory.decodeFile(f.getPath());
+            if (src == null) {
+                toast("读不到这张照片");
+                return;
+            }
+            int side = Math.min(src.getWidth(), src.getHeight());
+            int x = (src.getWidth() - side) / 2;
+            int y = (src.getHeight() - side) / 2;
+            android.graphics.Bitmap square =
+                    android.graphics.Bitmap.createBitmap(src, x, y, side, side);
+            File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                square.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out);
+            }
+            if (square != src) src.recycle();
+            square.recycle();
+            if (!tmp.renameTo(f)) {
+                // rename 失败就退回复制，不让用户以为裁好了。
+                try (java.io.FileInputStream in = new java.io.FileInputStream(tmp);
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                tmp.delete();
+            }
+            f.setLastModified(stamp);
+            toast("已裁成方片");
+            rebuild();
+        } catch (Throwable t) {
+            toast("裁切失败：" + t.getMessage());
+        }
     }
 
     /** 选照片。 */
