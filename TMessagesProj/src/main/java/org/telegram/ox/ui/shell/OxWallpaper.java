@@ -348,6 +348,60 @@ public final class OxWallpaper {
      *
      * @return ARGB，读不到返回浅灰
      */
+    /**
+     * 按归一化坐标采样壁纸颜色。
+     *
+     * <p>B02 要求「对照同一壁纸、同一材质设置检查四种卡片尺寸，定位并消除
+     * 1×2 异常偏色」。
+     *
+     * <p>原来所有卡片都用 {@link #sampleBright()}——壁纸中央 50% 区域里
+     * 最亮的那个像素。壁纸明暗不均时，左侧的卡片（比如改成 1×2 的记忆卡）
+     * 实际背景比那个最亮值暗得多，算出来的卡片底色就偏亮，视觉上卡片
+     * 比背景还暗，看起来像「偏色」。
+     *
+     * <p>这里按卡片在屏幕上的实际位置取一小块区域的平均色，卡片色跟它
+     * 混合才是它真正叠在什么上面。
+     *
+     * @param fx 横向位置，0 = 最左，1 = 最右
+     * @param fy 纵向位置，0 = 最上，1 = 最下
+     */
+    public static int sampleAt(float fx, float fy) {
+        Bitmap bmp = sCache;
+        if (bmp == null) return 0xFFB0B8B4;
+        try {
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            // 取卡片中心附近 1/8 宽高的区域，避开边缘
+            int cx = Math.round(Math.max(0f, Math.min(1f, fx)) * w);
+            int cy = Math.round(Math.max(0f, Math.min(1f, fy)) * h);
+            int rw = Math.max(1, w / 8);
+            int rh = Math.max(1, h / 8);
+            int x0 = Math.max(0, cx - rw / 2);
+            int x1 = Math.min(w, cx + rw / 2);
+            int y0 = Math.max(0, cy - rh / 2);
+            int y1 = Math.min(h, cy + rh / 2);
+            long sr = 0, sg = 0, sb = 0;
+            int n = 0;
+            for (int y = y0; y < y1; y += 3) {
+                for (int x = x0; x < x1; x += 3) {
+                    int c = bmp.getPixel(x, y);
+                    sr += (c >> 16) & 0xFF;
+                    sg += (c >> 8) & 0xFF;
+                    sb += c & 0xFF;
+                    n++;
+                }
+            }
+            if (n == 0) return sampleBright();
+            return 0xFF000000
+                    | ((int) (sr / n) << 16)
+                    | ((int) (sg / n) << 8)
+                    | (int) (sb / n);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxWallpaper", "按位置采样失败", t);
+            return sampleBright();
+        }
+    }
+
     public static int sampleBright() {
         Bitmap bmp = sCache;
         if (bmp == null) return 0xFFB0B8B4;

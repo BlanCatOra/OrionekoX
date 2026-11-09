@@ -1688,10 +1688,27 @@ public class OxHomeView extends FrameLayout {
                             org.telegram.ox.ui.shell.OxMaterial.Layer.CONTENT, study, -1);
             // 壁纸在深色下压到 42%，浅色 86%
             float wallDim = org.telegram.ox.ui.skin.SkinEngine.isDark() ? 0.42f : 0.86f;
-            // 按最亮区域算，不用平均值 —— 壁纸明暗不均，
-            // 平均值会让亮区上的卡片文字不够对比（实测右侧「设定文件」
-            // 「待办」「日记」三张卡文字偏淡）。
-            int wallSample = org.telegram.ox.ui.shell.OxWallpaper.sampleBright();
+            // 按卡片自己的位置采样壁纸（B02）。
+            //
+            // 原来所有卡片都用壁纸「最亮区」的采样。壁纸明暗不均时，
+            // 左侧卡片（比如改成 1×2 的记忆卡）实际背景比那个最亮值
+            // 暗得多，算出来的卡片底色偏亮，视觉上卡片比背景还暗，
+            // 看起来像「1×2 异常偏色」（实测记忆 1×2 亮度 0.024，
+            // 同类 1×1 卡在 0.065-0.100）。
+            //
+            // 改成按卡片在屏幕上的实际位置取壁纸色。拿不到位置时
+            // （还没布局完）退回最亮区采样。
+            int wallSample;
+            int[] loc = new int[2];
+            v.getLocationOnScreen(loc);
+            android.util.DisplayMetrics dm = v.getResources().getDisplayMetrics();
+            if (loc[0] > 0 || loc[1] > 0) {
+                float fx = dm.widthPixels > 0 ? (float) loc[0] / dm.widthPixels : 0.5f;
+                float fy = dm.heightPixels > 0 ? (float) loc[1] / dm.heightPixels : 0.5f;
+                wallSample = org.telegram.ox.ui.shell.OxWallpaper.sampleAt(fx, fy);
+            } else {
+                wallSample = org.telegram.ox.ui.shell.OxWallpaper.sampleBright();
+            }
             int dimmed = Contrast.blend(wallSample, 0xFF000000, 1f - wallDim);
             cardBg = Contrast.blend(cardBg, dimmed, 1f - spec.alpha);
         }
