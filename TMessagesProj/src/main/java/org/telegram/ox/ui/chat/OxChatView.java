@@ -399,6 +399,11 @@ public class OxChatView extends FrameLayout {
                 dp(OxChatSpec.COMPOSER_FIELD_PAD_H), 0);
         input.setSingleLine(true);
         input.setIncludeFontPadding(false);
+        // 长按输入框弹粘贴（H03）。
+        //
+        // 原来输入框没有任何长按处理——剪贴板只在「复制消息」时被写，
+        // 从来没被读过。用户复制了一段文字，想粘到输入框里，做不到。
+        installPaste(input);
         LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
                 0, dp(OxChatSpec.COMPOSER_FIELD_H), 1f);
         inLp.leftMargin = dp(9);
@@ -1242,6 +1247,71 @@ public class OxChatView extends FrameLayout {
      * 底色，避免聚焦时整块变亮打断阅读。CAPSULE 形态下输入框自己没有
      * 背景，这时跳过，由外层胶囊统一处理。
      */
+    /**
+     * 长按输入框弹粘贴（H03）。
+     *
+     * <p>H03 要求「粘贴确实读取并输入剪贴板，区分读取受限、内容为空与
+     * 执行失败」。
+     *
+     * <p>三种情况分别给不同提示，不混成一句「粘贴失败」。
+     */
+    private void installPaste(@NonNull EditText field) {
+        field.setOnLongClickListener(v -> {
+            android.content.Context ctx = getContext();
+            android.app.Activity act = null;
+            android.content.Context c = ctx;
+            while (c instanceof android.content.ContextWrapper) {
+                if (c instanceof android.app.Activity) { act = (android.app.Activity) c; break; }
+                c = ((android.content.ContextWrapper) c).getBaseContext();
+            }
+            if (act == null) return false;
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) act.getSystemService(
+                            android.content.Context.CLIPBOARD_SERVICE);
+            if (cm == null) {
+                org.telegram.ox.ui.component.OxDialog.alert(act, "粘贴不可用",
+                        "这台设备没有剪贴板服务。");
+                return true;
+            }
+            boolean has;
+            try {
+                has = cm.hasPrimaryClip();
+            } catch (Throwable t) {
+                org.telegram.ox.ui.component.OxDialog.alert(act, "读取剪贴板失败",
+                        t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+                return true;
+            }
+            if (!has) {
+                org.telegram.ox.ui.component.OxDialog.alert(act, "剪贴板是空的",
+                        "先复制一段文字，再长按这里粘贴。");
+                return true;
+            }
+            CharSequence text = null;
+            try {
+                android.content.ClipData clip = cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    text = clip.getItemAt(0).coerceToText(act);
+                }
+            } catch (Throwable t) {
+                // Android 12+ 在某些场景会拦读取，如实说是受限，不假装是空。
+                org.telegram.ox.ui.component.OxDialog.alert(act, "读不到剪贴板内容",
+                        "系统限制了剪贴板访问。切回应用再试一次，或手动输入。");
+                return true;
+            }
+            if (text == null || text.length() == 0) {
+                org.telegram.ox.ui.component.OxDialog.alert(act, "剪贴板里没有文字",
+                        "复制的是图片或其他非文本内容，粘贴不了。");
+                return true;
+            }
+            // 插到光标处，不是覆盖全文。
+            int start = Math.max(0, field.getSelectionStart());
+            int end = Math.max(0, field.getSelectionEnd());
+            if (start > end) { int t2 = start; start = end; end = t2; }
+            field.getText().replace(start, end, text);
+            return true;
+        });
+    }
+
     private void installComposerFocus(@NonNull EditText field) {
         field.setOnFocusChangeListener((v, hasFocus) -> {
             // 胶囊形态：整条胶囊换边框色（D01）。
