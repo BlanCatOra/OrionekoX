@@ -16,6 +16,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.shell.OxCharRainView;
 import org.telegram.ox.ui.icon.OxIconDrawable;
 import org.telegram.ox.ui.icon.OxIcons;
 import org.telegram.ox.R;
@@ -1504,6 +1505,9 @@ public class OxHomeView extends FrameLayout {
             } else {
                 root.setBackgroundColor(bg);
             }
+            // 可选特效层：字符雨叠在壁纸上，永远在内容之下。
+            // 开关关着时这层不占位、不绘制、不耗电。
+            attachEffectLayer(outer);
         } else {
             root.setBackgroundColor(bg);
             android.view.ViewParent vp = root.getParent();
@@ -1900,4 +1904,34 @@ public class OxHomeView extends FrameLayout {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
+
+    /**
+     * 挂可选特效层。
+     *
+     * <p>特效层是壁纸之上的独立 View，永远在内容之下：它只画装饰，
+     * 不参与布局、不接收触摸、不影响正文。开关关着时整层 GONE。
+     */
+    private void attachEffectLayer(@NonNull android.view.View outer) {
+        if (!(outer instanceof android.view.ViewGroup)) return;
+        android.view.ViewGroup group = (android.view.ViewGroup) outer;
+        // 已有就复用，避免每次 applyStyle 叠一层。
+        OxCharRainView rain = group.findViewWithTag(EFFECT_TAG_RAIN) instanceof OxCharRainView
+                ? (OxCharRainView) group.findViewWithTag(EFFECT_TAG_RAIN) : null;
+        if (rain == null) {
+            rain = new OxCharRainView(getContext());
+            rain.setTag(EFFECT_TAG_RAIN);
+            rain.setClickable(false);
+            rain.setFocusable(false);
+            rain.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            group.addView(rain, new android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw("char_rain", isShown());
+        rain.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        rain.setRunning(on);
+    }
+
+    /** 特效层标签，避免重复添加。 */
+    private static final String EFFECT_TAG_RAIN = "ox.effect.char_rain";
 }
