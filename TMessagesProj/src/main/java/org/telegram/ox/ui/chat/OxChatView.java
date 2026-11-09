@@ -225,6 +225,11 @@ public class OxChatView extends FrameLayout {
         headerPill.addView(moreIcon, new LinearLayout.LayoutParams(
                 dp(OxChatSpec.HEADER_ICON_BTN), dp(OxChatSpec.HEADER_ICON_BTN)));
 
+        // B01：两个按钮视觉 44dp，M3 触摸目标下限 48dp。扩到 48dp，
+        // 视觉不变、手指更容易命中。父容器只能挂一个 delegate，所以用
+        // 一个复合 delegate 同时覆盖两个按钮。
+        expandHeaderTouchTargets();
+
         // 顶栏浮在列表上方，顶部对齐。它只占自己的高度，不挤压列表。
         // 加入顺序在构造末尾统一处理，保证叠层正确。
         FrameLayout.LayoutParams headerLp = new FrameLayout.LayoutParams(
@@ -585,6 +590,32 @@ public class OxChatView extends FrameLayout {
         });
 
         applyStyle();
+    }
+
+    /**
+     * 把顶栏两个按钮的触摸范围扩到 48dp。
+     *
+     * <p>视觉尺寸保持 44dp（设计稿），只扩命中区。必须在布局完成后做，
+     * 因为 {@code getHitRect} 依赖已测量的位置。
+     */
+    private void expandHeaderTouchTargets() {
+        headerPill.post(() -> {
+            int target = dp(48);
+            android.graphics.Rect back = new android.graphics.Rect();
+            backIcon.getHitRect(back);
+            int extra = Math.max(0, target - back.width());
+            if (extra > 0) back.inset(-extra / 2, -extra / 2);
+            android.graphics.Rect more = new android.graphics.Rect();
+            moreIcon.getHitRect(more);
+            if (extra > 0) more.inset(-extra / 2, -extra / 2);
+            headerPill.setTouchDelegate(new android.view.TouchDelegate(back, backIcon) {
+                @Override public boolean onTouchEvent(@NonNull android.view.MotionEvent event) {
+                    if (super.onTouchEvent(event)) return true;
+                    return more.contains((int) event.getX(), (int) event.getY())
+                            && moreIcon.dispatchTouchEvent(event);
+                }
+            });
+        });
     }
 
     /** 打开会话内搜索。 */
