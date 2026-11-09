@@ -18,6 +18,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -408,6 +409,81 @@ public class OxBuiltinTools {
                     out.write(data);
                 }
                 return "wrote " + data.length + " bytes to " + args.optString("path", "");
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "edit_file"; }
+            @Override public String description() { return "Replace one exact occurrence of oldText with newText in a workspace file. Fails if oldText is missing or appears more than once."; }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"path", "oldText", "newText"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String path = args.optString("path", "").trim();
+                String oldText = args.optString("oldText", "");
+                if (path.isEmpty()) return OxToolResult.failed("error: path is required", "argument");
+                if (oldText.isEmpty()) return OxToolResult.failed("error: oldText is empty", "argument");
+                try {
+                    File f = OxAgentStore.resolveWorkspace(agent.id, path);
+                    if (!f.exists() || !f.isFile()) {
+                        return OxToolResult.failed("error: not found: " + path, "file_missing");
+                    }
+                    String source = OxWorkspaceFiles.read(f);
+                    OxWorkspaceFiles.Edit edit =
+                            OxWorkspaceFiles.edit(source, oldText, args.optString("newText", ""));
+                    byte[] data = edit.content.getBytes(StandardCharsets.UTF_8);
+                    try (FileOutputStream out = new FileOutputStream(f)) {
+                        out.write(data);
+                    }
+                    return OxToolResult.succeeded("edited " + path + " (" + data.length + " bytes)");
+                } catch (java.io.IOException failure) {
+                    // 唯一匹配失败、越界、超大都走这里，消息本身就是诊断。
+                    return OxToolResult.failed("error: " + failure.getMessage(), "edit_file");
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: 编辑失败: " + failure, "edit_file");
+                }
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "glob"; }
+            @Override public String description() { return "Find files in this agent's workspace by glob pattern (*, ?, **). Results are sorted and capped."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[]{"pattern"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                try {
+                    File root = OxAgentStore.resolveWorkspace(agent.id, ".");
+                    List<String> hits = OxWorkspaceFiles.glob(root, args.optString("pattern", ""));
+                    if (hits.isEmpty()) return OxToolResult.succeeded("no matches");
+                    StringBuilder sb = new StringBuilder();
+                    for (String hit : hits) sb.append(hit).append('\n');
+                    return OxToolResult.succeeded(sb.toString().trim());
+                } catch (java.io.IOException failure) {
+                    return OxToolResult.failed("error: " + failure.getMessage(), "glob");
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: 查找失败: " + failure, "glob");
+                }
+            }
+        });
+
+        register(new OxTool() {
+            @Override public String name() { return "grep"; }
+            @Override public String description() { return "Search text files in this agent's workspace by regex. Skips binary and oversized files; results are sorted and capped."; }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[]{"query", "include"}); }
+            @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                try {
+                    File root = OxAgentStore.resolveWorkspace(agent.id, ".");
+                    List<OxWorkspaceFiles.Hit> hits = OxWorkspaceFiles.grep(
+                            root, args.optString("query", ""), args.optString("include", ""));
+                    return OxToolResult.succeeded(OxWorkspaceFiles.format(hits));
+                } catch (java.io.IOException failure) {
+                    return OxToolResult.failed("error: " + failure.getMessage(), "grep");
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: 搜索失败: " + failure, "grep");
+                }
             }
         });
 
