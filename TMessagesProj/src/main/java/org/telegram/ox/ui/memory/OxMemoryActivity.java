@@ -37,6 +37,14 @@ public class OxMemoryActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                     + "\u8bb0\u5fc6\u4f1a\u5728\u5bf9\u8bdd\u4e2d\u81ea\u52a8\u79ef\u7d2f\uff0c"
                     + "\u4e5f\u53ef\u4ee5\u5728\u8bbe\u7f6e\u2192\u8bb0\u5fc6\u91cc\u624b\u52a8\u6dfb\u52a0\u3002";
 
+    /**
+     * 卡片里的空态。
+     *
+     * <p>卡片正文只有两行、固定 52dp，塞不下带空行的长句——实测第二行
+     * 只剩一个省略号。卡片里用短句，完整说明留给展开面板。
+     */
+    private static final String EMPTY_CARD = "\u8fd8\u6ca1\u6709\u5185\u5bb9\u3002";
+
     private static final String ASSET = "oxskin/all-skins.json";
 
     @Override
@@ -57,7 +65,7 @@ public class OxMemoryActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 view.setSummary("主摘要", "", body == null || body.trim().isEmpty()
-                        ? EMPTY_SECTION : body, "", "查看完整 ›");
+                        ? EMPTY_CARD : body, "", "查看完整 ›");
             });
         });
         view.setOnSection(this::showSection);

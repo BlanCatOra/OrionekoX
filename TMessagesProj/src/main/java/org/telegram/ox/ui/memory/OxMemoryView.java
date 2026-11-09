@@ -311,8 +311,14 @@ public class OxMemoryView extends FrameLayout {
         // 设计稿行高 25.9dp = 14sp × 1.85。Android 的 multiplier 是相对
         // 字体自身行高（DM Sans 约 1.17 × 字号），换算后是 1.85 / 1.17 ≈ 1.58。
         summaryBody.setLineSpacing(0, 1.58f);
+        // 正文高度完全按内容走。
+        //
+        // 原来固定 52dp：只有一行字时下面留一大片空白。改成 wrap_content
+        // 后仍留空，因为 setMinLines(2) 强制两行。去掉最小行数，一行就
+        // 占一行——卡片高度跟着内容走，不留无意义的空白。
+        summaryBody.setMinLines(1);
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bodyLp.topMargin = dp(9);
         summaryInner.addView(summaryBody, bodyLp);
 
@@ -629,16 +635,12 @@ public class OxMemoryView extends FrameLayout {
         for (View v : findAll(rootView, "rowTitle")) ((TextView) v).setTextColor(fg);
         for (View v : findAll(rootView, "rowSub")) ((TextView) v).setTextColor(muted);
 
-        // 「查看全部」行：暖底 + 底部圆角
+        // 「查看全部」行：透明底 + 强调色居中（M03）。
+        //
+        // 原来是暖色底 + 底部圆角，整行像一块按钮压在卡片上，跟卡片本身
+        // 的边框和按压不一致。按要求改成透明底，只留强调色文字。
         for (View v : findAll(rootView, "sectionMore")) {
-            GradientDrawable d = new GradientDrawable();
-            d.setShape(GradientDrawable.RECTANGLE);
-            d.setColor(warm);
-            d.setCornerRadii(new float[]{
-                    0, 0, 0, 0,
-                    dp(LIST_RADIUS), dp(LIST_RADIUS),
-                    dp(LIST_RADIUS), dp(LIST_RADIUS)});
-            v.setBackground(d);
+            v.setBackground(null);
             ((TextView) v).setTextColor(accentText);
         }
     }
