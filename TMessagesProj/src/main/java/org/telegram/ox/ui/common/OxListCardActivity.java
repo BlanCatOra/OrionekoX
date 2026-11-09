@@ -583,7 +583,14 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         }
         if (KIND_TODO.equals(kind) || KIND_WEEK.equals(kind)) {
             if (item.at <= 0) return "";
-            return formatDate(item.at);
+            // 待办带时间（K03）：设了 15:30 就显示 15:30，不是只显示日期。
+            // 整点 00:00 的只显示日期——那是「只设了哪天」的常见情况，
+            // 补个 00:00 反而啰嗦。
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.setTimeInMillis(item.at);
+            boolean midnight = c.get(java.util.Calendar.HOUR_OF_DAY) == 0
+                    && c.get(java.util.Calendar.MINUTE) == 0;
+            return midnight ? formatDate(item.at) : formatDateTime(item.at);
         }
         if (KIND_NOTES.equals(kind)) {
             if (item.pinned) return "置顶";
@@ -703,19 +710,31 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         });
     }
 
-    /** 改日期：用系统日期选择器，选完写回 at。 */
+    /**
+     * 改日期：先选日期，再选时间。
+     *
+     * <p>K03 要求「待办可设计划日期 / 时间」。原来只弹日期选择器，
+     * 时间被写死成 00:00——用户想设「下午三点」做不到，只能设到天。
+     * 现在日期选完接着弹时间选择器，两步都走完才写回。
+     *
+     * <p>取消时间选择时保留原时间（只改日期），不把用户已经选好的日期丢掉。
+     */
     private void pickDate(@NonNull Item item) {
         java.util.Calendar c = java.util.Calendar.getInstance();
         if (item.at > 0) c.setTimeInMillis(item.at);
+        final int oldHour = c.get(java.util.Calendar.HOUR_OF_DAY);
+        final int oldMinute = c.get(java.util.Calendar.MINUTE);
         new android.app.DatePickerDialog(this, (view, year, month, day) -> {
-            java.util.Calendar picked = java.util.Calendar.getInstance();
-            picked.set(year, month, day, 0, 0, 0);
-            picked.set(java.util.Calendar.MILLISECOND, 0);
-            item.at = picked.getTimeInMillis();
-            item.edited = System.currentTimeMillis();
-            sortItems();
-            save();
-            render();
+            new android.app.TimePickerDialog(this, (tv, hour, minute) -> {
+                java.util.Calendar picked = java.util.Calendar.getInstance();
+                picked.set(year, month, day, hour, minute, 0);
+                picked.set(java.util.Calendar.MILLISECOND, 0);
+                item.at = picked.getTimeInMillis();
+                item.edited = System.currentTimeMillis();
+                sortItems();
+                save();
+                render();
+            }, oldHour, oldMinute, true).show();
         }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH),
                 c.get(java.util.Calendar.DAY_OF_MONTH)).show();
     }
