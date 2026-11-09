@@ -462,6 +462,10 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             box.setContentDescription("勾选框");
             box.setOnClickListener(v -> {
                 item.done = !item.done;
+                item.edited = System.currentTimeMillis();
+                // 勾选后要重排：已完成的必须置后（K04）。
+                // 原来只 save + render，顺序不变，已完成的还留在原位。
+                sortItems();
                 save();
                 render();
             });
