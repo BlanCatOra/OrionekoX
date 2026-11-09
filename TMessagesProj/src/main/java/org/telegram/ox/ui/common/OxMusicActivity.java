@@ -41,10 +41,34 @@ public class OxMusicActivity extends OxCardPageActivity {
             return;
         }
 
-        // 已授权：显示说明（实际读取要接 NotificationListenerService）
-        addNotice(col, "已授权",
-                "通知使用权已开启。媒体通知的读取需要接入 "
-                        + "NotificationListenerService，当前版本先记录授权状态。");
+        // 已授权：读真实播放信息（N04）。
+        // 三种状态分开显示：有在播 / 没在播 / 读不到。
+        // 原来只说「已授权，当前版本先记录授权状态」——那是没做，不是状态。
+        org.telegram.ox.OxNowPlaying.Result now = org.telegram.ox.OxNowPlaying.read(this);
+        if (now.state == org.telegram.ox.OxNowPlaying.State.PLAYING && now.track != null) {
+            LinearLayout c = card();
+            c.addView(row("正在播放", now.track.title));
+            if (!now.track.artist.isEmpty()) {
+                c.addView(divider());
+                c.addView(row("艺人", now.track.artist));
+            }
+            c.addView(divider());
+            c.addView(row("来源", now.track.app));
+            c.addView(divider());
+            c.addView(row("状态", now.track.playing ? "播放中" : "已暂停"));
+            col.addView(c, cardLp());
+            return;
+        }
+        if (now.state == org.telegram.ox.OxNowPlaying.State.IDLE) {
+            addNotice(col, "现在没有在播的内容",
+                    "通知使用权已开启，但系统里没有活跃的媒体会话。"
+                            + "在任意音乐或播客应用里播放一段，这里会显示曲目。");
+            return;
+        }
+        // 走到这里说明授权记录在、但实际读不到（权限被系统撤销等）。
+        addNotice(col, "读不到播放信息",
+                "通知使用权记录存在，但系统拒绝了媒体会话查询。"
+                        + "请到系统设置里重新关闭再打开 OrionekoX 的通知使用权。");
     }
 
     /** 是否已授权通知使用权。 */
