@@ -74,17 +74,22 @@ public class OxBuiltinTools {
             @Override public JSONObject parameters() {
                 return schema(new String[0]);
             }
-            @Override public String execute(JSONObject args) {
+            @Override public String execute(JSONObject args) throws Exception {
                 JSONObject o = new JSONObject();
-                try {
-                    o.put("model", Build.MANUFACTURER + " " + Build.MODEL);
-                    o.put("android", Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")");
-                    o.put("perf_class", perfClass());
-                    o.put("locale", java.util.Locale.getDefault().toString());
-                } catch (Exception t) {
-                    org.telegram.ox.OxLog.e("OxBuiltinTools", "解析 JSON 失败", t);
-                }
+                o.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+                o.put("android", Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")");
+                o.put("perf_class", perfClass());
+                o.put("locale", java.util.Locale.getDefault().toString());
                 return o.toString();
+            }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                // 字段都是本地常量，唯一可能失败的是 JSON 组装本身。
+                // 以前 catch 之后照样返回 "{}"，等于把失败报成成功。
+                try {
+                    return OxToolResult.succeeded(execute(args));
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: device_info 组装失败: " + failure, "device_info_build");
+                }
             }
         });
 
@@ -95,9 +100,23 @@ public class OxBuiltinTools {
             @Override public JSONObject parameters() {
                 return schema(new String[0]);
             }
-            @Override public String execute(JSONObject args) {
+            @Override public String execute(JSONObject args) throws Exception {
                 // 原来读 Telegram 账号名。L3 之后没有 Telegram 会话，
                 // 改成读本地昵称 + Agent 清单 —— 这才是这个 app 的「我」。
+                String nick = org.telegram.ox.OxMode.getNickname();
+                StringBuilder sb = new StringBuilder();
+                sb.append("name: ").append(nick == null || nick.isEmpty() ? "(未设置)" : nick);
+                java.util.List<org.telegram.ox.OxAgent> agents =
+                        org.telegram.ox.OxAgentStore.listAgents();
+                sb.append("\nagents: ").append(agents.size());
+                for (org.telegram.ox.OxAgent a : agents) {
+                    if (a == null) continue;
+                    sb.append("\n- ").append(a.name == null || a.name.isEmpty() ? a.id : a.name);
+                }
+                return sb.toString();
+            }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                // 昵称读不到是正常空值；Agent 清单读失败是真失败，要分开。
                 String nick = org.telegram.ox.OxMode.getNickname();
                 StringBuilder sb = new StringBuilder();
                 sb.append("name: ").append(nick == null || nick.isEmpty() ? "(未设置)" : nick);
@@ -109,10 +128,11 @@ public class OxBuiltinTools {
                         if (a == null) continue;
                         sb.append("\n- ").append(a.name == null || a.name.isEmpty() ? a.id : a.name);
                     }
-                } catch (Throwable t) {
-                    sb.append("\nagents: error ").append(t);
+                    return OxToolResult.succeeded(sb.toString());
+                } catch (Throwable failure) {
+                    return OxToolResult.failed(sb + "\nerror: 读取 Agent 清单失败: " + failure,
+                            "agent_list");
                 }
-                return sb.toString();
             }
         });
 
@@ -149,23 +169,27 @@ public class OxBuiltinTools {
             @Override public JSONObject parameters() {
                 return schema(new String[0]);
             }
-            @Override public String execute(JSONObject args) {
+            @Override public String execute(JSONObject args) throws Exception {
                 org.json.JSONObject o = new org.json.JSONObject();
-                try {
-                    // 看磁盘，不看 getState()：那个是进程内 volatile，
-                    // 杀进程就回到 STATE_NONE，但 rootfs / proot 还在。
-                    int st = org.telegram.ox.OxContainerManager.getStateOnDisk();
-                    o.put("state", st == org.telegram.ox.OxContainerManager.STATE_READY ? "ready"
-                            : st == org.telegram.ox.OxContainerManager.STATE_INSTALLING ? "installing"
-                            : st == org.telegram.ox.OxContainerManager.STATE_ERROR ? "error: " + org.telegram.ox.OxContainerManager.getErrorText()
-                            : "not installed");
-                    o.put("prootBinary", org.telegram.ox.OxContainerManager.isProotAvailable());
-                    o.put("rootfs", org.telegram.ox.OxContainerManager.isRootfsReady());
-                    o.put("rootfsDiag", org.telegram.ox.OxContainerManager.rootfsDiagnostics());
-                } catch (Exception t) {
-                    org.telegram.ox.OxLog.w("OxBuiltinTools", "操作失败", t);
-                }
+                // 看磁盘，不看 getState()：那个是进程内 volatile，
+                // 杀进程就回到 STATE_NONE，但 rootfs / proot 还在。
+                int st = org.telegram.ox.OxContainerManager.getStateOnDisk();
+                o.put("state", st == org.telegram.ox.OxContainerManager.STATE_READY ? "ready"
+                        : st == org.telegram.ox.OxContainerManager.STATE_INSTALLING ? "installing"
+                        : st == org.telegram.ox.OxContainerManager.STATE_ERROR ? "error: " + org.telegram.ox.OxContainerManager.getErrorText()
+                        : "not installed");
+                o.put("prootBinary", org.telegram.ox.OxContainerManager.isProotAvailable());
+                o.put("rootfs", org.telegram.ox.OxContainerManager.isRootfsReady());
+                o.put("rootfsDiag", org.telegram.ox.OxContainerManager.rootfsDiagnostics());
                 return o.toString();
+            }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                try {
+                    return OxToolResult.succeeded(execute(args));
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: container_status 读取失败: " + failure,
+                            "container_state");
+                }
             }
         });
 
@@ -218,6 +242,27 @@ public class OxBuiltinTools {
                 OxAgentStore.appendMemory(agent.id, text);
                 return "remembered (long-term): " + text;
             }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String text = args.optString("text", "").trim();
+                if (text.isEmpty()) {
+                    return OxToolResult.failed("error: text is empty", "argument");
+                }
+                // rememberFact 在 agentId/text 为空时返回空串而不是抛异常，
+                // 所以不能用「没抛就是成功」判断。这里看它的实际返回值。
+                String stored = OxMemoryStore.rememberFact(agent.id, text);
+                if (stored == null || stored.isEmpty()) {
+                    return OxToolResult.failed("error: 记忆库拒绝了这条内容（agent 或文本为空）",
+                            "memory_store");
+                }
+                try {
+                    OxAgentStore.appendMemory(agent.id, text);
+                } catch (Throwable failure) {
+                    // 索引写失败但事实源已写：明确说清楚哪一半成功。
+                    return OxToolResult.failed("error: 已写入记忆库，但追加到会话记忆失败: " + failure,
+                            "agent_memory_append");
+                }
+                return OxToolResult.succeeded("remembered (long-term): " + text);
+            }
         });
 
         register(new OxTool() {
@@ -245,6 +290,15 @@ public class OxBuiltinTools {
                 }
                 return sb.length() == 0 ? "no matching memory" : sb.toString().trim();
             }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                // 「没找到」是正常结果，不是失败；只有读取抛异常才算失败。
+                try {
+                    String out = executeWithAgent(args, agent);
+                    return OxToolResult.succeeded(out);
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: 记忆检索失败: " + failure, "memory_recall");
+                }
+            }
         });
 
         register(new OxTool() {
@@ -261,6 +315,13 @@ public class OxBuiltinTools {
                         OxMemoryStore.MODE_OFF.equals(mode) ? OxMemoryStore.MODE_NORMAL : mode);
                 return r.isEmpty() ? "no matching memory for: " + q : r;
             }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                try {
+                    return OxToolResult.succeeded(executeWithAgent(args, agent));
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: 记忆检索失败: " + failure, "memory_search");
+                }
+            }
         });
 
         register(new OxTool() {
@@ -273,6 +334,19 @@ public class OxBuiltinTools {
                 String q = args.optString("query", "").trim();
                 if (q.isEmpty()) return "query is empty";
                 return OxMemoryStore.verify(agent.id, q);
+            }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String q = args.optString("query", "").trim();
+                if (q.isEmpty()) {
+                    return OxToolResult.failed("error: query is empty", "argument");
+                }
+                try {
+                    // verify 的「未找到」是它自己写明的结论，属于正常返回，
+                    // 不能因为正文里有「未找到」就判失败。
+                    return OxToolResult.succeeded(OxMemoryStore.verify(agent.id, q));
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: 记忆校验失败: " + failure, "memory_verify");
+                }
             }
         });
 
@@ -364,6 +438,22 @@ public class OxBuiltinTools {
                 OxRuntime.app().startActivity(i);
                 return "opened " + url;
             }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String url = args.optString("url", "").trim();
+                if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                    return OxToolResult.failed("error: only http(s)", "argument");
+                }
+                try {
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    OxRuntime.app().startActivity(i);
+                } catch (Throwable failure) {
+                    // 没有可处理 http(s) 的应用时会抛 ActivityNotFoundException。
+                    return OxToolResult.failed("error: 无法打开链接: " + failure, "intent_dispatch");
+                }
+                // 系统接受了 Intent 只代表已派发，不代表浏览器真的加载成功。
+                return OxToolResult.of(OxToolResult.State.ACCEPTED, "opened " + url, "intent_dispatch");
+            }
         });
 
         register(new OxTool() {
@@ -372,6 +462,14 @@ public class OxBuiltinTools {
             @Override public String defaultPolicy() { return POLICY_AUTO; }
             @Override public JSONObject parameters() { return schema(new String[0]); }
             @Override public String execute(JSONObject args) { return OxSkillStore.listJson(); }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                try {
+                    // 空数组是正常结果：没装技能不等于读取失败。
+                    return OxToolResult.succeeded(OxSkillStore.listJson());
+                } catch (Throwable failure) {
+                    return OxToolResult.failed("error: 读取技能列表失败: " + failure, "skill_list");
+                }
+            }
         });
 
         register(new OxTool() {
@@ -380,6 +478,20 @@ public class OxBuiltinTools {
             @Override public String defaultPolicy() { return POLICY_ASK; }
             @Override public JSONObject parameters() { return schema(new String[]{"name"}); }
             @Override public String execute(JSONObject args) { return OxSkillStore.read(args.optString("name", "")); }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
+                String name = args.optString("name", "").trim();
+                if (name.isEmpty()) {
+                    return OxToolResult.failed("error: name is required", "argument");
+                }
+                // OxSkillStore.read 用 "error: " 前缀表示失败。这是它自己的
+                // 契约，不是靠标点猜：技能正文由 SKILL.md 提供，开头不会
+                // 被这个前缀占用（read 只在参数缺失/找不到/读异常时返回它）。
+                String out = OxSkillStore.read(name);
+                if (out != null && out.startsWith("error: ")) {
+                    return OxToolResult.failed(out, "skill_read");
+                }
+                return OxToolResult.succeeded(out == null ? "" : out);
+            }
         });
 
         register(new OxTool() {
