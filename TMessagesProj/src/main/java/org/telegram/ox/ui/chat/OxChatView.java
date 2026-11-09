@@ -118,6 +118,13 @@ public class OxChatView extends FrameLayout {
 
     @Nullable private OnMore onMore;
     @Nullable private Runnable onAttach;
+
+    /** LB12：表情面板。点表情按钮展开，选一个插进输入框。 */
+    @Nullable private org.telegram.ox.ui.shell.OxEmojiPanelView emojiPanel;
+    /** 表情按钮（输入区最右）。 */
+    @NonNull private FrameLayout emojiBtn;
+    /** 面板是否展开。 */
+    private boolean emojiOpen;
     public void setOnAttach(@Nullable Runnable action){onAttach=action;}
     public View attachmentAnchor(){return attachBtn;}
     public String draftText(){return input.getText().toString();}
@@ -406,6 +413,32 @@ public class OxChatView extends FrameLayout {
         composer.addView(attachBtn, new LinearLayout.LayoutParams(
                 dp(OxChatSpec.COMPOSER_BTN), dp(OxChatSpec.COMPOSER_BTN)));
 
+        // 表情按钮 34dp（LB12）。
+        //
+        // 原来输入区只有「加号（附件）」，没有表情入口——表情面板写了但
+        // 用户打不开。这里补一个真实入口：点开面板，选一个插进输入框。
+        emojiBtn = new FrameLayout(context);
+        emojiBtn.setTag(org.telegram.ox.R.id.ox_component, "emoji");
+        emojiBtn.setContentDescription("表情");
+        emojiBtn.setFocusable(true);
+        emojiBtn.setClickable(true);
+        ImageView emojiIcon = new ImageView(context);
+        emojiIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        // 图标要设色：OxIconDrawable 默认 tint 是纯黑，深色背景上看不见
+        // （实测表情按钮区域 0 个亮像素）。用皮肤前景色。
+        emojiIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("emoji"))
+                .tint(0xFFE7ECEF));
+        emojiBtn.addView(emojiIcon, new FrameLayout.LayoutParams(
+                dp(OxChatSpec.COMPOSER_ICON), dp(OxChatSpec.COMPOSER_ICON), Gravity.CENTER));
+        composer.addView(emojiBtn, new LinearLayout.LayoutParams(
+                dp(OxChatSpec.COMPOSER_BTN), dp(OxChatSpec.COMPOSER_BTN)));
+        // 默认点击行为：切面板。
+        //
+        // 原来只提供 setOnEmoji(Runnable)，没人调它——按钮没有监听，
+        // 点了什么都不发生（实测截图里面板不出现）。默认行为写在这里，
+        // 宿主想接管再覆盖。
+        emojiBtn.setOnClickListener(v -> setEmojiOpen(!emojiOpen));
+
         // 输入框
         input = new EditText(context);
         input.addTextChangedListener(new android.text.TextWatcher(){
@@ -594,8 +627,43 @@ public class OxChatView extends FrameLayout {
                 ? (org.telegram.ox.ui.shell.OxDotLoadingView) dots : null;
         attachChatEffect(root, "inline_pill", "ox.effect.inline_pill",
                 () -> new org.telegram.ox.ui.shell.OxInlinePillView(getContext()));
-        attachChatEffect(root, "emoji_panel", "ox.effect.emoji_panel",
-                () -> new org.telegram.ox.ui.shell.OxEmojiPanelView(getContext()));
+        // 表情面板不用 attachChatEffect：那个是 MATCH_PARENT 全屏，
+        // 面板会盖住整个聊天页。面板只占底部一块，高度按行数算。
+        android.view.View emojiExisting = root.findViewWithTag("ox.effect.emoji_panel");
+        if (emojiExisting == null) {
+            org.telegram.ox.ui.shell.OxEmojiPanelView panel =
+                    new org.telegram.ox.ui.shell.OxEmojiPanelView(getContext());
+            panel.setTag("ox.effect.emoji_panel");
+            panel.setVisibility(View.GONE);
+            panel.setClickable(true);
+            panel.setFocusable(true);
+            // 4 行表情 + 搜索框。
+            int panelH = dp(40 * 4 + 36 + 24);
+            FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, panelH, Gravity.BOTTOM);
+            // 让开输入区。
+            panelLp.bottomMargin = dp(OxChatSpec.COMPOSER_H)
+                    + dp(OxChatSpec.COMPOSER_MARGIN_B);
+            root.addView(panel, panelLp);
+        }
+        // 面板喂真实表情数，选中插进输入框（LB12）。
+        //
+        // 原来 setCount/setOnPick 零调用方——面板是空的、点不了。表情是
+        // 真实字符，选中就插到光标处，不是只高亮一下。
+        // 面板加在 root 上，不是 this——findViewWithTag 要在 root 上找。
+        android.view.View emojiLayer = root.findViewWithTag("ox.effect.emoji_panel");
+        if (emojiLayer instanceof org.telegram.ox.ui.shell.OxEmojiPanelView) {
+            emojiPanel = (org.telegram.ox.ui.shell.OxEmojiPanelView) emojiLayer;
+            emojiPanel.setLabels(EMOJI);
+            emojiPanel.setOnPick(index -> {
+                if (index < 0 || index >= EMOJI.length) return;
+                int at = Math.max(0, input.getSelectionStart());
+                input.getText().insert(at, EMOJI[index]);
+                // 插入后收起面板，回到输入状态。
+                setEmojiOpen(false);
+                input.requestFocus();
+            });
+        }
         attachChatEffect(root, "chat_pill_expand", "ox.effect.chat_pill_expand",
                 () -> new org.telegram.ox.ui.shell.OxChatPillExpandView(getContext()));
         root.addView(topFade, topFadeLp);
@@ -828,6 +896,51 @@ public class OxChatView extends FrameLayout {
     public void setTitle(@Nullable CharSequence t) {
         title.setText(t);
         input.setHint(hintFor(t == null ? "" : t.toString()));
+    }
+
+    /** 面板里的表情。真实字符，不是占位。 */
+    private static final String[] EMOJI = {
+            "\uD83D\uDE00", "\uD83D\uDE02", "\uD83D\uDE0D", "\uD83D\uDE0E",
+            "\uD83D\uDE12", "\uD83D\uDE14", "\uD83D\uDE18", "\uD83D\uDE22",
+            "\uD83D\uDE2D", "\uD83D\uDE31", "\uD83D\uDE36", "\uD83D\uDE3C",
+            "\uD83D\uDE44", "\uD83D\uDE48", "\uD83D\uDE4B", "\uD83D\uDE50",
+            "\uD83D\uDC4D", "\uD83D\uDC4E", "\uD83D\uDC4F", "\uD83D\uDC50",
+            "\uD83D\uDC9A", "\uD83D\uDC9B", "\uD83D\uDC9C", "\uD83D\uDC9D",
+            "\uD83D\uDC9E", "\uD83D\uDC9F", "\uD83D\uDCA0", "\uD83D\uDCA1",
+            "\u2764\uFE0F", "\uD83D\uDD25", "\u2B50", "\uD83C\uDF08",
+    };
+
+    /**
+     * 展开/收起表情面板（LB12）。
+     *
+     * <p>面板是叠在列表上的层，展开时盖住下半屏；收起时让回给列表。
+     * 键盘同时收起——面板和键盘不该同时占着屏幕。
+     */
+    public void setEmojiOpen(boolean open) {
+        if (emojiPanel == null || emojiOpen == open) return;
+        emojiOpen = open;
+        android.view.View layer = emojiPanel;
+        layer.setVisibility(open ? View.VISIBLE : View.GONE);
+        if (open) {
+            // 关键盘：面板和键盘同时出现会挤成一团。
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
+        }
+    }
+
+    /** 表情面板是否展开。 */
+    public boolean isEmojiOpen() {
+        return emojiOpen;
+    }
+
+    /** 点表情按钮时的回调（由 Activity 接，或内部直接切）。 */
+    public void setOnEmoji(@Nullable Runnable action) {
+        emojiBtn.setOnClickListener(v -> {
+            if (action != null) action.run();
+            else setEmojiOpen(!emojiOpen);
+        });
     }
 
     /**

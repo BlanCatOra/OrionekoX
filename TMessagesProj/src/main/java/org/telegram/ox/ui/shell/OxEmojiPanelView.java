@@ -8,6 +8,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 /**
  * 聊天表情面板的固定搜索与折边滚动（LB12）。
@@ -35,7 +36,11 @@ public final class OxEmojiPanelView extends View {
     private final Paint cell = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint search = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fold = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 画表情字符。 */
+    private final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int count;
+    /** 表情字符表；宿主喂进来，面板只负责画。 */
+    @Nullable private String[] labels;
     private float scroll;      // 已滚动像素
     private float maxScroll;
     private float downY, downScroll;
@@ -48,10 +53,14 @@ public final class OxEmojiPanelView extends View {
         float d = getResources().getDisplayMetrics().density;
         cellPx = CELL_DP * d;
         searchH = SEARCH_H_DP * d;
-        bg.setColor(0xE61A1D1B);
+        // 不透明：半透明会让聊天内容透出来，面板看起来是「脏」的。
+        bg.setColor(0xFF14171A);
         cell.setColor(0x33C8EF6A);
         search.setColor(0x1AFFFFFF);
         fold.setColor(0x55C8EF6A);
+        glyph.setColor(0xFFFFFFFF);
+        glyph.setTextSize(CELL_DP * d * 0.62f);
+        glyph.setTextAlign(Paint.Align.CENTER);
         setLayerType(LAYER_TYPE_SOFTWARE, null);
     }
 
@@ -60,6 +69,14 @@ public final class OxEmojiPanelView extends View {
     }
 
     /** 表情总数。 */
+    /** 设置表情字符表（LB12）。 */
+    public void setLabels(@Nullable String[] next) {
+        labels = next == null ? null : next.clone();
+        count = labels == null ? 0 : labels.length;
+        updateScrollBounds();
+        invalidate();
+    }
+
     public void setCount(int n) {
         count = Math.max(0, n);
         updateScrollBounds();
@@ -145,6 +162,15 @@ public final class OxEmojiPanelView extends View {
                 float bottom = top + cellPx - 4f;
                 if (bottom < searchH || top > h) continue;
                 canvas.drawRoundRect(new RectF(left, top, right, bottom), 8f, 8f, cell);
+                // 表情字符：格子中心。
+                //
+                // 原来只画格子不画字符——面板打开是一片空绿方块，用户不知道
+                // 点哪个是什么。字符来自宿主喂的真实表情表。
+                if (labels != null && idx < labels.length) {
+                    float cx = (left + right) / 2f;
+                    float cy = (top + bottom) / 2f - (glyph.descent() + glyph.ascent()) / 2f;
+                    canvas.drawText(labels[idx], cx, cy, glyph);
+                }
             }
         }
         canvas.restore();
