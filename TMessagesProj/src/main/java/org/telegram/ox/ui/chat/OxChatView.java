@@ -74,6 +74,8 @@ public class OxChatView extends FrameLayout {
     private final String streamId="stream:"+java.util.UUID.randomUUID();
     private long streamStarted;
     private String streamingSender="Agent";
+    /** 加载点阵层（LeiBox dot_loading）。由真实流式状态驱动，不无条件转。 */
+    @Nullable private org.telegram.ox.ui.shell.OxDotLoadingView loadingDots;
     public void setStreamingSender(String name){streamingSender=name==null||name.isEmpty()?"Agent":name;}
     @NonNull private final LinearLayout jumpWrap;
     @NonNull private final LinearLayout jumpPill;
@@ -536,6 +538,22 @@ public class OxChatView extends FrameLayout {
         root.removeAllViews();
         root.addView(listWrap, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // 聊天页的可选特效层（LeiBox）。
+        //
+        // 这些 View 早就写好了，但从来没有页面实例化——用户开了效果
+        // 什么都不显示。挂在 listWrap 之上、渐隐层之下：装饰在消息背后，
+        // 不挡点击、不进无障碍树、开关关着时 GONE。
+        attachChatEffect(root, "thinking_shape", "ox.effect.thinking_shape",
+                () -> new org.telegram.ox.ui.shell.OxThinkingShapeView(getContext()));
+        attachChatEffect(root, "tool_particles", "ox.effect.tool_particles",
+                () -> new org.telegram.ox.ui.shell.OxToolStageView(getContext()));
+        attachChatEffect(root, "dot_loading", "ox.effect.dot_loading",
+                () -> new org.telegram.ox.ui.shell.OxDotLoadingView(getContext()));
+        android.view.View dots = root.findViewWithTag("ox.effect.dot_loading");
+        loadingDots = dots instanceof org.telegram.ox.ui.shell.OxDotLoadingView
+                ? (org.telegram.ox.ui.shell.OxDotLoadingView) dots : null;
+        attachChatEffect(root, "inline_pill", "ox.effect.inline_pill",
+                () -> new org.telegram.ox.ui.shell.OxInlinePillView(getContext()));
         root.addView(topFade, topFadeLp);
         root.addView(bottomFade, bottomFadeLp);
         root.addView(headerWrap, headerLp);
@@ -544,7 +562,6 @@ public class OxChatView extends FrameLayout {
         addView(root, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ---------- 事件 ----------
         backIcon.setOnClickListener(v -> {
             if (onBack != null) onBack.onBack();
         });
@@ -700,6 +717,8 @@ public class OxChatView extends FrameLayout {
      * 消息量不大（一屏几十条），重建比增量刷新简单可靠。
      */
     public void setStreamingText(@NonNull String text) {
+        // 真的在等回复时才转（LeiBox dot_loading）。
+        if (loadingDots != null) loadingDots.setLoading(true);
         rememberReadingAnchor();
         boolean existing=streamIndex>=0&&streamIndex<adapter.count()&&streamId.equals(adapter.items().get(streamIndex).id);
         if(!existing)streamStarted=System.currentTimeMillis();
@@ -719,6 +738,8 @@ public class OxChatView extends FrameLayout {
         streamIndex = -1;
         adapter.submit(next);
         postViewportAdjustment();
+        // 回复结束就停转（LeiBox dot_loading）——转完了还在转是伪造进度。
+        if (loadingDots != null) loadingDots.setLoading(false);
     }
     public void replaceConversation(List<ChatMessage> rows,String streaming){
         rememberReadingAnchor();List<ChatMessage> next=new ArrayList<>(rows);streamIndex=-1;
@@ -1440,5 +1461,35 @@ public class OxChatView extends FrameLayout {
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * 挂一层聊天页特效（LeiBox）。
+     *
+     * <p>四件事跟首页壁纸层一致：复用、不接收触摸、不进无障碍树、
+     * 开关关着时 GONE。区别是聊天页的特效不铺满全屏——它们只占消息区，
+     * 所以高度用 MATCH_PARENT 但挂在 listWrap 之上，输入区仍然可点。
+     */
+    private void attachChatEffect(@NonNull android.view.ViewGroup root,
+                                  @NonNull String effectId,
+                                  @NonNull String tag,
+                                  @NonNull java.util.function.Supplier<android.view.View> factory) {
+        android.view.View layer = root.findViewWithTag(tag);
+        if (layer == null) {
+            layer = factory.get();
+            layer.setTag(tag);
+            layer.setClickable(false);
+            layer.setFocusable(false);
+            layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            root.addView(layer, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        // 不调 startPreview：那是预览专用，会无条件把效果设成「运行中」。
+        // 真实页面里效果必须由真实状态驱动——比如 dot_loading 只在真的
+        // 在等回复时才转，转完了就停。无条件 startPreview 会让它一直转，
+        // 那是在伪造进度。
     }
 }
