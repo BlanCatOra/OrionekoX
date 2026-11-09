@@ -491,6 +491,40 @@ public class OxAgentProfileView extends FrameLayout {
         }
         nameView.setText(name);
         subView.setText(subtitle);
+
+        // LB11 / LB17：封面和海报喂真实头像与文字。
+        //
+        // 两个层都是装饰，但内容必须是真的——用写死的占位图等于骗人。
+        // 头像没有就传 null，层自己回退到首字母，不画假图。
+        android.view.View cover = findViewWithTag("ox.effect.agent_cover");
+        if (cover instanceof org.telegram.ox.ui.shell.OxAgentCoverView) {
+            org.telegram.ox.ui.shell.OxAgentCoverView c =
+                    (org.telegram.ox.ui.shell.OxAgentCoverView) cover;
+            c.setAvatar(bmp);
+        }
+        android.view.View poster = findViewWithTag("ox.effect.poster_zoom");
+        if (poster instanceof org.telegram.ox.ui.shell.OxPosterZoomView) {
+            org.telegram.ox.ui.shell.OxPosterZoomView p =
+                    (org.telegram.ox.ui.shell.OxPosterZoomView) poster;
+            p.setImage(bmp);
+            // 固定文字用名字——不随缩放变化，这是 LB17 的要求。
+            p.setCaption(name);
+        }
+    }
+
+    /**
+     * 设置封面的模型/Provider 文字（LB11）。
+     *
+     * <p>由 Activity 传真实配置。空字符串表示「这一项没有」——层会跳过，
+     * 不画占位。
+     */
+    public void setCoverInfo(@NonNull String name, @NonNull String model,
+                             @NonNull String provider) {
+        android.view.View cover = findViewWithTag("ox.effect.agent_cover");
+        if (cover instanceof org.telegram.ox.ui.shell.OxAgentCoverView) {
+            ((org.telegram.ox.ui.shell.OxAgentCoverView) cover)
+                    .setInfo(name, model, provider);
+        }
     }
 
     /**
@@ -544,7 +578,13 @@ public class OxAgentProfileView extends FrameLayout {
         int surface = page.color("surface", 0xFFFFFCF3);
         int border = page.color("borderColor", 0xFFDAD9CD);
 
-        root.setBackgroundColor(bg);
+        // 背景设在 FrameLayout 自己身上，root 保持透明。
+        //
+        // 原来 root.setBackgroundColor(bg) 是不透明背景，把 index 0 的
+        // 封面/海报层完全盖住——实测开了效果什么都看不到。背景上移一层，
+        // 层级变成「视图背景 → 封面 → 文字」，封面可见且文字仍在最上。
+        setBackgroundColor(bg);
+        root.setBackgroundColor(0x00000000);
 
         // 头像：圆形，surface 底 + 1dp 描边
         GradientDrawable avDraw = new GradientDrawable();
@@ -648,9 +688,18 @@ public class OxAgentProfileView extends FrameLayout {
             layer.setClickable(false);
             layer.setFocusable(false);
             layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // WRAP_CONTENT 让 onMeasure 生效，但放回 index 0（内容之下）。
+            //
+            // 封面高度 = min(280dp, 宽*0.56) + 66dp，MATCH_PARENT 会让它
+            // 撑满全屏、onMeasure 白写。但放最上层又会盖住资料页自己的
+            // 名字——实测截图里「翻译助手」被渐暗层压到几乎看不见，
+            // 违反 LB17「保留完整文字」。
+            //
+            // 正解：WRAP_CONTENT 定尺寸 + index 0 当背景。封面在内容之下，
+            // 文字永远清晰；它自己的渐暗层只压自己的封面区，不影响上层。
             addView(layer, 0, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);

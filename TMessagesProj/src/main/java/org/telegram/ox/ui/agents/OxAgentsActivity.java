@@ -117,6 +117,18 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         profile.setBlocked(agent.archived);
         // LB04：元数据标签用真实配置，不是占位。
         profile.setMetaTags(metaTagsFor(agent.id));
+        // LB11：封面显示真实模型和 Provider。
+        org.telegram.ox.OxAgent coverConfig = null;
+        for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
+            if (x.id.equals(agent.id)) { coverConfig = x; break; }
+        }
+        if (coverConfig != null) {
+            profile.setCoverInfo(
+                    coverConfig.name == null ? "" : coverConfig.name,
+                    coverConfig.model == null ? "" : coverConfig.model,
+                    org.telegram.ox.OxHarnessAdapter.label(coverConfig.harness) == null
+                            ? "" : org.telegram.ox.OxHarnessAdapter.label(coverConfig.harness));
+        }
         profile.setOnBack(this::handleNavigationBack);
         // 更多：底部面板
         profile.setOnMore(() -> {

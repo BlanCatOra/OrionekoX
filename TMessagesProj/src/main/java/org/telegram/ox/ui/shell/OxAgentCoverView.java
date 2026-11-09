@@ -92,18 +92,24 @@ public final class OxAgentCoverView extends View {
                 android.graphics.Shader.TileMode.CLAMP));
         canvas.drawRect(cover, fade);
 
-        // 名字：封面左下角，压在渐暗层上。
-        float pad = 16f * d;
-        canvas.drawText(name, pad, coverH - 14f * d, title);
-        // 元信息：模型 + Provider，一行。
-        StringBuilder sb = new StringBuilder();
-        if (!model.isEmpty()) sb.append(model);
-        if (!provider.isEmpty()) {
-            if (sb.length() > 0) sb.append(" · ");
-            sb.append(provider);
-        }
-        if (sb.length() > 0) {
-            canvas.drawText(sb.toString(), pad, coverH + 22f * d, meta);
+        // 封面只画背景氛围，不画文字。
+        //
+        // 原来这里画了名字和「模型 · Provider」，跟资料页自己的名字和
+        // 副标题完全重复——实测截图里出现两个「翻译助手」、两行
+        // 「fake-model · API 直连」。LB11 要的是「大图封面与元信息层级」，
+        // 层级由资料页本身提供（头像 → 名字 → 副标题 → 元数据标签），
+        // 封面是它背后的氛围层，不该再写一遍。
+        //
+        // 名字和模型仍然保留在字段里：setInfo 是宿主告知「这个 Agent 是谁」，
+        // 封面用它决定色调（有模型时偏冷、无模型时偏中性），不写字。
+        if (!name.isEmpty() || !model.isEmpty()) {
+            // 有真实身份信息时，封面底部再压一层更深的渐暗，保证
+            // 资料页自己的文字在封面上也读得清。
+            Paint deeper = new Paint(Paint.ANTI_ALIAS_FLAG);
+            deeper.setShader(new android.graphics.LinearGradient(0, coverH * 0.4f, 0, coverH,
+                    new int[]{0x00000000, 0xCC000000}, new float[]{0f, 1f},
+                    android.graphics.Shader.TileMode.CLAMP));
+            canvas.drawRect(cover, deeper);
         }
     }
 }
