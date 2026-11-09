@@ -304,7 +304,12 @@ public class OxTuneView extends FrameLayout {
         header.addView(back, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
 
         titleView = new TextView(context);
-        titleView.setText("\u76ae\u80a4\u7f16\u8f91\u5668");
+        // 标题是「微调」，不是「皮肤编辑器」。
+        //
+        // 这个 View 被 OxTuneActivity 用，标题原来照抄了皮肤编辑器的
+        // 「皮肤编辑器」——用户点「设置 › 皮肤 › 微调」进来，看到的是
+        // 「皮肤编辑器」，会以为自己进错了地方。
+        titleView.setText("\u5fae\u8c03");
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, HEADER_SP);
         titleView.setTypeface(OxFonts.medium(context));
         titleView.setIncludeFontPadding(false);
@@ -861,8 +866,14 @@ public class OxTuneView extends FrameLayout {
         head.setContentDescription(title + "，点击" + (expanded ? "收起" : "展开"));
         head.setOnClickListener(v -> {
             open[0] = !open[0];
-            body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
-            arrow.animate().rotation(open[0] ? 0f : -90f).setDuration(160).start();
+            // 内容用 unfold 展开/收起，跟箭头动画同步（B06）。
+            //
+            // 原来是 setVisibility 硬切：箭头转 160ms，内容瞬间出现/消失，
+            // 两者节奏对不上。unfold 会做高度动画，减少动态时直接 settle。
+            org.telegram.ox.ui.motion.OxMotion.unfold(body, open[0]);
+            arrow.animate().rotation(open[0] ? 0f : -90f)
+                    .setDuration(org.telegram.ox.ui.motion.OxMotion.duration("fast"))
+                    .start();
             head.setContentDescription(title + "，点击" + (open[0] ? "收起" : "展开"));
             org.telegram.ox.ui.motion.OxHaptic.play(head,
                     org.telegram.ox.ui.motion.OxHaptic.Kind.TAP);

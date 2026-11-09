@@ -335,8 +335,18 @@ final class MessageRow extends FrameLayout {
         // The full content height comes from the next real layout, including large
         // fonts and action padding; do not freeze an early measured height.
         flatBody.getLayoutParams().height=ViewGroup.LayoutParams.WRAP_CONTENT;
-        flatBody.setVisibility(expanded?VISIBLE:GONE);
-        if(expanded)org.telegram.ox.ui.motion.OxMotion.fadeSlideIn(flatBody,0);
+        // 展开和收起都要有动效（B06）。
+        //
+        // 原来只有展开走 fadeSlideIn，收起是 setVisibility(GONE) 硬切——
+        // 同一个开关两个方向，一个渐变一个瞬消，手感不对称。
+        // 收起用 fadeSlideOut，减少动态时两个方向都直接到位。
+        if(expanded){
+            flatBody.setVisibility(VISIBLE);
+            org.telegram.ox.ui.motion.OxMotion.fadeSlideIn(flatBody,0);
+        }else{
+            org.telegram.ox.ui.motion.OxMotion.fadeSlideOut(flatBody,0);
+            flatBody.setVisibility(GONE);
+        }
         rotateChevron();
         updateExpandDescription();
         if (expandChanged != null) expandChanged.onExpandChanged();
