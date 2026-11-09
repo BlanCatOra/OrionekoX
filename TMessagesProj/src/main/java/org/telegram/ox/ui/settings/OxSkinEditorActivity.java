@@ -61,6 +61,23 @@ public class OxSkinEditorActivity extends org.telegram.ox.ui.shell.OxMaterialAct
             org.telegram.ox.ui.skin.SkinDocument doc = loadPreset(key);
             if (doc == null) return;
             org.telegram.ox.ui.skin.SkinEngine.setDocument(doc, doc.tokens, doc.isDark());
+            // 必须落盘。
+            //
+            // 原来只调 setDocument（内存）+ onSkinChanged（编辑器重绘），
+            // 没写盘——切完皮肤退出编辑器，首页/设置页读到的还是旧皮肤。
+            // 实测九套皮肤截出来的图在相同坐标上颜色完全一致（O05）。
+            try {
+                org.telegram.ox.ui.skin.SkinStore store =
+                        new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+                if (!store.saveCurrent(doc)) {
+                    org.telegram.ox.ui.component.OxDialog.toast(this,
+                            "皮肤已切换，但写入失败——重启后会恢复");
+                }
+            } catch (Throwable t) {
+                org.telegram.ox.OxLog.w("OxSkinEditor", "保存预设失败", t);
+                org.telegram.ox.ui.component.OxDialog.toast(this,
+                        "皮肤已切换，但写入失败：" + t.getMessage());
+            }
             view.onSkinChanged();
             applySystemBars();
         // 统一页面切换动画（M3 forward/backward）
