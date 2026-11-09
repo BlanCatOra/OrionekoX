@@ -933,6 +933,10 @@ public class OxChatView extends FrameLayout {
 
         input.setTextColor(fg);
         input.setHintTextColor(muted);
+        // 焦点反馈：三个控件用同一套规则——聚焦时描边换成强调色，
+        // 失焦恢复。原来输入框没有任何焦点提示，键盘弹出后看不出
+        // 光标在哪个控件上。
+        installComposerFocus(input);
 
         // 发送按钮：强调色。两种形态都用强调色实心圆。
         GradientDrawable sendDraw = new GradientDrawable();
@@ -1186,6 +1190,34 @@ public class OxChatView extends FrameLayout {
         d.setStroke(dp(OxChatSpec.COMPOSER_FIELD_STROKE),
                 cp.color("borderColor", 0xFFDAD9CD));
         return d;
+    }
+
+    /**
+     * 输入框焦点反馈。
+     *
+     * <p>聚焦时把描边换成强调色，失焦恢复原来的边框。只改 stroke 不改
+     * 底色，避免聚焦时整块变亮打断阅读。CAPSULE 形态下输入框自己没有
+     * 背景，这时跳过，由外层胶囊统一处理。
+     */
+    private void installComposerFocus(@NonNull EditText field) {
+        field.setOnFocusChangeListener((v, hasFocus) -> {
+            if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) return;
+            ResolvedStyle cp = SkinEngine.resolve("composer", null,
+                    SkinEngine.STATE_DEFAULT, null);
+            ResolvedStyle page = SkinEngine.resolve("page", null,
+                    SkinEngine.STATE_DEFAULT, null);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.RECTANGLE);
+            d.setColor(cp.color("fieldBackground", 0xFFFFFCF3));
+            d.setCornerRadius(dp(OxChatSpec.COMPOSER_FIELD_RADIUS_FLOAT));
+            if (hasFocus) {
+                d.setStroke(dp(1.5f), page.color("accent", 0xFFC8EF6A));
+            } else {
+                d.setStroke(dp(OxChatSpec.COMPOSER_FIELD_STROKE),
+                        cp.color("borderColor", 0xFFDAD9CD));
+            }
+            field.setBackground(d);
+        });
     }
 
     /** 独立悬浮的输入框底。 */

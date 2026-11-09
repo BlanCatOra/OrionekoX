@@ -183,11 +183,62 @@ public class OxMode {
     }
 
     public static void setNickname(@Nullable String value) {
+        String next = value == null ? "" : value.trim();
+        String before = getNickname();
         try {
-            prefs().edit().putString("nickname",
-                    value == null ? "" : value.trim()).apply();
+            prefs().edit().putString("nickname", next).apply();
         } catch (Exception t) {
-        org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+            org.telegram.ox.OxLog.e("OxMode", "读写配置失败", t);
+            return;
+        }
+        // 改名要通知所有正在显示的页面：首页卡片、聊天页标题、设置页
+        // 账户栏都读同一个值，只刷设置页会让其它地方停在旧名字上。
+        if (!before.equals(next)) notifyNicknameChanged();
+    }
+
+    /** 昵称变化监听。 */
+    public interface NicknameListener {
+        void onNicknameChanged(@NonNull String nickname);
+    }
+
+    private static final java.util.List<java.lang.ref.WeakReference<NicknameListener>>
+            nicknameListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** 注册监听；调用方负责在销毁时 {@link #removeNicknameListener}。 */
+    public static void addNicknameListener(@NonNull NicknameListener listener) {
+        nicknameListeners.add(new java.lang.ref.WeakReference<>(listener));
+    }
+
+    /** 注销监听。 */
+    public static void removeNicknameListener(@NonNull NicknameListener listener) {
+        nicknameListeners.removeIf(ref -> ref.get() == null || ref.get() == listener);
+    }
+
+    private static void notifyNicknameChanged() {
+        // getNickname 在 Context 未就绪时会抛。通知本身不该因此失败：
+        // 拿不到值就传空串，让监听者自己再读。
+        String current;
+        try {
+            current = getNickname();
+        } catch (Throwable t) {
+            current = "";
+        }
+        for (java.lang.ref.WeakReference<NicknameListener> ref : nicknameListeners) {
+            NicknameListener listener = ref.get();
+            if (listener == null) {
+                nicknameListeners.remove(ref);
+                continue;
+            }
+            try {
+                listener.onNicknameChanged(current);
+            } catch (Throwable t) {
+                // 日志本身也可能失败（例如 Context 未就绪），不能再抛出去，
+                // 否则一个监听者的异常会打断其余监听者。
+                try {
+                    org.telegram.ox.OxLog.w("OxMode", "昵称监听回调失败", t);
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
