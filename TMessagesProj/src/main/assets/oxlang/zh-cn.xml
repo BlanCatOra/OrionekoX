@@ -6872,7 +6872,7 @@
     <string name="OxObAgentLinuxTitle">在 OxLinux 容器中运行 Agent</string>
     <string name="OxObAgentSubtitle">先选一种接入方式，之后可以随时增加。</string>
     <string name="OxObAgentTitle">配置你的 Agent</string>
-    <string name="OxObAiNote">本项目含大量 AI Coding 代码，开发者不对 AI 代码负责。</string>
+    <string name="OxObAiNote">本项目含大量 AI Coding 代码，采用 GPL-3.0-or-later 授权，完整源码公开。</string>
     <string name="OxObContainerComponents">勾选要安装的组件</string>
     <string name="OxObContainerEnable">启用 OxLinux 容器</string>
     <string name="OxObContainerEnableSub">可选，为智能体准备一个离线 Ubuntu 环境。</string>
@@ -6886,7 +6886,9 @@
     <string name="OxObExitText">将以 Ox 模式启动。之后可在 Ox 设置中重新运行本引导。</string>
     <string name="OxObExitTitle">退出引导？</string>
     <string name="OxObLegalAgree">我已阅读并同意上述声明</string>
-    <string name="OxObLegalBody">本应用仅面向非中国大陆地区用户提供第三方 Telegram 客户端相关服务。你需要自行遵守所在地区的法律法规以及 Telegram 的服务条款。\n\n开发者不对 Agent、工具、容器、VPN 或任何第三方服务可能造成的资料丢失、数据损坏、隐私信息泄露及其他损害承担责任，请自行评估风险后使用。</string>
+    <string name="OxObLegalBody">OrionekoX 采用 GNU GPL 第 3 版（或任何更新版本）授权。你可以自由使用、修改、再分发，再分发时需同样开源并保留版权与许可声明。
+
+完整源码与各组件许可全文在「设定 › 开源协议」里，离线可读。</string>
     <string name="OxObLegalRequired">请先勾选同意上述法律声明。</string>
     <string name="OxObLegalTitle">开源与许可</string>
     <string name="OxObLoginGo">前往登录</string>

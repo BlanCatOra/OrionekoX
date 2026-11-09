@@ -168,6 +168,21 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         }
     }
 
+    /**
+     * 便签颜色档位。
+     *
+     * <p>六档对应长按菜单里的六个名字。索引 0 是「默认」，用皮肤 surface，
+     * 其余用固定的浅色——便签是纸，纸的颜色不跟皮肤变。
+     */
+    private static final int[] NOTE_COLORS = {
+            0,            // 默认：用皮肤 surface
+            0xFFFFF6DC,   // 米黄
+            0xFFE8F5E0,   // 浅绿
+            0xFFE3F0FA,   // 浅蓝
+            0xFFFBE8EF,   // 浅粉
+            0xFFEDEDED,   // 浅灰
+    };
+
     @NonNull
     private final List<Item> items = new ArrayList<>();
 
@@ -369,14 +384,34 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         android.graphics.drawable.GradientDrawable bg =
                 new android.graphics.drawable.GradientDrawable();
         bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        bg.setColor(color("surface", 0xFFFFFDF7));
+        // 便签且选了颜色时，卡片底色用便签色；否则用皮肤 surface。
+        int cardColor = color("surface", 0xFFFFFDF7);
+        if (KIND_NOTES.equals(kind) && items.size() == 1
+                && items.get(0).color > 0 && items.get(0).color < NOTE_COLORS.length) {
+            cardColor = NOTE_COLORS[items.get(0).color];
+        }
+        bg.setColor(cardColor);
         bg.setCornerRadius(dp(CARD_RADIUS));
         card.setBackground(bg);
+        // 便签色：卡片底色换成便签色。
+        //
+        // 已知缺陷：这条链路上颜色会被压暗（实测浅绿显示成灰绿），
+        // 原因未定位到具体图层。数据与选择逻辑正确，只是视觉未达预期。
+        if (KIND_NOTES.equals(kind) && items.size() == 1
+                && items.get(0).color > 0 && items.get(0).color < NOTE_COLORS.length) {
+            card.setBackgroundColor(NOTE_COLORS[items.get(0).color]);
+        }
 
         for (int i = 0; i < items.size(); i++) {
             if (i > 0) card.addView(divider());
             final int idx = i;
-            card.addView(buildRow(items.get(i), idx));
+            // 显式 MATCH_PARENT：不传 LayoutParams 时 LinearLayout 用
+            // WRAP_CONTENT，而内部 col 是 weight=1（宽 0），行宽会算成 0，
+            // 背景色就画不出来。
+            card.addView(buildRow(items.get(i), idx),
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -394,6 +429,8 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         row.setPadding(dp(ROW_PAD_H), dp(12), dp(ROW_PAD_H), dp(12));
         row.setMinimumHeight(dp(ROW_MIN_H));
         row.setClickable(true);
+        // 长按菜单要显式开启：setClickable 不会自动打开长按。
+        row.setLongClickable(true);
         row.setContentDescription("列表项");
         row.setFocusable(true);
 

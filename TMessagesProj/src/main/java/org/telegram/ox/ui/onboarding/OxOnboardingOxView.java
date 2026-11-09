@@ -668,9 +668,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(24));
 
-        col.addView(body("\u4f7f\u7528 OrionekoX \u5373\u4ee3\u8868\u4f60\u5df2\u77e5\u6653\u672c\u9879\u76ee\u542b\u5927\u91cf AI Coding \u4ee3\u7801\uff0c\u7406\u89e3 AI Coding \u4ee3\u7801\u53ef\u80fd\u5b58\u5728\u975e\u6076\u610f\u7559\u5b58\u7684 BUG \u6216\u540e\u95e8\uff0c\u5f00\u53d1\u8005\u4e0d\u5bf9 AI \u4ee3\u7801\u8d1f\u8d23\uff0c\u4e00\u5207\u53ef\u80fd\u9020\u6210\u7684\u540e\u679c\u4e0e\u635f\u5931\u90fd\u7531\u60a8\u81ea\u884c\u627f\u62c5"),
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
     }
 
     // ==================================================================
