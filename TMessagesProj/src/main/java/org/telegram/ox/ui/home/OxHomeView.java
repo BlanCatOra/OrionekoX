@@ -1951,8 +1951,76 @@ public class OxHomeView extends FrameLayout {
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw("char_rain", isShown());
         rain.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
         rain.setRunning(on);
+
+        // 其余壁纸类效果（LeiBox）。
+        //
+        // 这些 View 早就写好了，但从来没有页面实例化它们——用户开了效果
+        // 什么都不显示。这里按 char_rain 同一套模式接上：复用/新建、
+        // 不接收触摸、不参与无障碍、开关关着时 GONE。
+        attachWallpaperLayer(group,
+                "fish_school", EFFECT_TAG_FISH,
+                () -> new org.telegram.ox.ui.shell.OxFishSchoolView(getContext()),
+                v -> ((org.telegram.ox.ui.shell.OxFishSchoolView) v).setRunning(
+                        org.telegram.ox.ui.shell.OxEffect.shouldDraw("fish_school", isShown())));
+        attachWallpaperLayer(group,
+                "rib_fluid", EFFECT_TAG_RIB,
+                () -> new org.telegram.ox.ui.shell.OxRibFluidView(getContext()),
+                v -> ((org.telegram.ox.ui.shell.OxRibFluidView) v).setRunning(
+                        org.telegram.ox.ui.shell.OxEffect.shouldDraw("rib_fluid", isShown())));
+        attachWallpaperLayer(group,
+                "ink_spread", EFFECT_TAG_INK,
+                () -> new org.telegram.ox.ui.shell.OxInkSpreadView(getContext()),
+                v -> ((org.telegram.ox.ui.shell.OxInkSpreadView) v).setRunning(
+                        org.telegram.ox.ui.shell.OxEffect.shouldDraw("ink_spread", isShown())));
+        attachWallpaperLayer(group,
+                "dot_ripple", EFFECT_TAG_RIPPLE,
+                () -> new org.telegram.ox.ui.shell.OxDotRippleView(getContext()),
+                v -> ((org.telegram.ox.ui.shell.OxDotRippleView) v).setRunning(
+                        org.telegram.ox.ui.shell.OxEffect.shouldDraw("dot_ripple", isShown())));
+        attachWallpaperLayer(group,
+                "liquid_object", EFFECT_TAG_LIQUID,
+                () -> new org.telegram.ox.ui.shell.OxLiquidObjectView(getContext()),
+                v -> ((org.telegram.ox.ui.shell.OxLiquidObjectView) v).setRunning(
+                        org.telegram.ox.ui.shell.OxEffect.shouldDraw("liquid_object", isShown())));
+    }
+
+    /**
+     * 按统一规则挂一层壁纸特效（LeiBox）。
+     *
+     * <p>四件事必须一致，否则会出问题：
+     * <ul>
+     *   <li>复用已有层——每次 applyStyle 都 new 会叠出几十层</li>
+     *   <li>不接收触摸——特效是装饰，不能挡住卡片点击</li>
+     *   <li>不进无障碍树——读屏不该念装饰层</li>
+     *   <li>开关关着时 GONE——不画也不占资源</li>
+     * </ul>
+     */
+    private void attachWallpaperLayer(@NonNull android.view.ViewGroup group,
+                                      @NonNull String effectId,
+                                      @NonNull String tag,
+                                      @NonNull java.util.function.Supplier<android.view.View> factory,
+                                      @NonNull java.util.function.Consumer<android.view.View> apply) {
+        android.view.View layer = group.findViewWithTag(tag);
+        if (layer == null) {
+            layer = factory.get();
+            layer.setTag(tag);
+            layer.setClickable(false);
+            layer.setFocusable(false);
+            layer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            group.addView(layer, new android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        apply.accept(layer);
     }
 
     /** 特效层标签，避免重复添加。 */
     private static final String EFFECT_TAG_RAIN = "ox.effect.char_rain";
+    private static final String EFFECT_TAG_FISH = "ox.effect.fish_school";
+    private static final String EFFECT_TAG_RIB = "ox.effect.rib_fluid";
+    private static final String EFFECT_TAG_INK = "ox.effect.ink_spread";
+    private static final String EFFECT_TAG_RIPPLE = "ox.effect.dot_ripple";
+    private static final String EFFECT_TAG_LIQUID = "ox.effect.liquid_object";
 }
