@@ -65,7 +65,7 @@ public final class OxEffect {
         add(m, "mist_transition", "柔雾转场", "导入/安装的确认、处理中、结果", false, true);
         add(m, "fold_open", "折纸展开", "信件/拍立得的可选开场", false, true);
         add(m, "liquid_select", "液体注入选中", "皮肤样本的选中反馈，独立开关", false, true);
-        add(m, "particle_texture", "粒子纹理", "外观画廊样本，按可见性绘制", false, true);
+        add(m, "particle_texture", "粒子纹理", "外观画廊样本，按可见性绘制", false, false);
         add(m, "spatial_ring", "空间环形切换", "皮肤预览，可回退静态列表", false, true);
         // 装饰样本
         add(m, "ox_line", "Ox 线条感应", "自有图标的触摸与静态版本", false, false);

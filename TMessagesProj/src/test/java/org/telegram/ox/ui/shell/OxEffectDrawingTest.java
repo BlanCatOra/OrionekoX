@@ -20,6 +20,8 @@ public class OxEffectDrawingTest {
             "OxParticleFieldView", "OxInkSpreadView",
             "OxEdgeGlowView", "OxOrbitDotsView",
             "OxScrollIndicatorView", "OxMistTransitionView",
+            "OxFoldOpenView", "OxLiquidSelectView",
+            "OxParticleTextureView", "OxSpatialRingView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -45,6 +47,10 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("orbit_dots"));
         assertNotNull(OxEffect.get("scroll_indicator"));
         assertNotNull(OxEffect.get("mist_transition"));
+        assertNotNull(OxEffect.get("fold_open"));
+        assertNotNull(OxEffect.get("liquid_select"));
+        assertNotNull(OxEffect.get("particle_texture"));
+        assertNotNull(OxEffect.get("spatial_ring"));
     }
 
     @Test public void continuousEffectsAreMarked() {
@@ -58,13 +64,19 @@ public class OxEffectDrawingTest {
         assertTrue(OxEffect.get("mist_transition").continuous);
         // 章节指示是静态绘制，不需要逐帧重绘。
         assertFalse(OxEffect.get("scroll_indicator").continuous);
+        assertTrue(OxEffect.get("fold_open").continuous);
+        assertTrue(OxEffect.get("liquid_select").continuous);
+        assertTrue(OxEffect.get("spatial_ring").continuous);
+        // 粒子纹理是静态样本，不需要逐帧。
+        assertFalse(OxEffect.get("particle_texture").continuous);
     }
 
     @Test public void drawingViewsAreNotContentLayers() {
         // 三个绘制层都只画装饰。
         for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading",
                 "ox_particles", "ink_spread", "edge_glow", "orbit_dots",
-                "scroll_indicator", "mist_transition"}) {
+                "scroll_indicator", "mist_transition", "fold_open", "liquid_select",
+                "particle_texture", "spatial_ring"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -74,7 +86,8 @@ public class OxEffectDrawingTest {
         // 但 enabled 默认 false 已经保证不画。
         for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading",
                 "ox_particles", "ink_spread", "edge_glow", "orbit_dots",
-                "scroll_indicator", "mist_transition"}) {
+                "scroll_indicator", "mist_transition", "fold_open", "liquid_select",
+                "particle_texture", "spatial_ring"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }
