@@ -238,6 +238,42 @@ public final class OxEffect {
     }
 
     /** 预览实例是否需要 setRunning(true) 才会动。 */
+    /**
+     * 把触点位置转给支持扰动的效果层（LB50 / LB27 / LB39 等）。
+     *
+     * <p>负坐标表示手指抬起，效果层据此停止扰动。不是所有层都响应触点——
+     * 不响应的直接忽略，不报错。
+     */
+    public static void touch(@NonNull android.view.View v, float x, float y) {
+        if (v instanceof OxOxParticlesView) ((OxOxParticlesView) v).setTouch(x, y);
+        else if (v instanceof OxFishSchoolView) ((OxFishSchoolView) v).setTouch(x, y);
+        else if (v instanceof OxParticleFieldView) ((OxParticleFieldView) v).setTouch(x, y);
+        else if (v instanceof OxLineSenseView) ((OxLineSenseView) v).sense();
+        else if (v instanceof OxEdgeGlowView) ((OxEdgeGlowView) v).setLight(x, y);
+    }
+
+    /**
+     * 静帧开关（LB09 / LB18 / LB27 / LB50）。
+     *
+     * <p>减动效、页面不可见、低功耗时调 true：停止推进但保留最后一帧，
+     * 不是清空。恢复时从当前帧继续，不重头播。
+     */
+    public static void setFrozen(@NonNull android.view.View v, boolean frozen) {
+        if (v instanceof OxOxParticlesView) {
+            if (frozen) ((OxOxParticlesView) v).freeze();
+            else ((OxOxParticlesView) v).resume();
+        }
+    }
+
+    /**
+     * 释放效果层持有的数组（LB50 资源释放）。
+     *
+     * <p>离页时调。只释放大数组，不销毁 View——View 复用时不至于每次重建。
+     */
+    public static void release(@NonNull android.view.View v) {
+        if (v instanceof OxOxParticlesView) ((OxOxParticlesView) v).release();
+    }
+
     public static void startPreview(@NonNull android.view.View v, @NonNull String id) {
         try {
             if (v instanceof OxCharRainView) ((OxCharRainView) v).setRunning(true);

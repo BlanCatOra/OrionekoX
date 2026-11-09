@@ -110,7 +110,15 @@ public final class OxOxParticlesView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        if (!OxEffect.shouldDraw("ox_particles", isShown() && running)) return;
+        // 静帧时不受 shouldDraw 的减动效拦截。
+        //
+        // shouldDraw 在减动效下返回 false（「不画」），但 LB50 要的是
+        // 「静帧」——停住但看得见。两者不冲突：动效关掉的是推进，不是画面。
+        // 所以这里用 enabled() 判断开关，减动效只影响是否推进。
+        boolean draw = frozen
+                ? (isShown() && OxEffect.enabled("ox_particles"))
+                : OxEffect.shouldDraw("ox_particles", isShown() && running);
+        if (!draw) return;
         if (px == null) return;
         if (frozen) {
             drawAll(canvas);

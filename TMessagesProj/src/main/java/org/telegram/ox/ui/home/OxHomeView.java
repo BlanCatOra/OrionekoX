@@ -1274,11 +1274,85 @@ public class OxHomeView extends FrameLayout {
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);if(!focused && dragId!=null)cancelDrag(true);
     }
+    /**
+     * attach 之后重新校正效果层。
+     *
+     * <p>构建期 {@code isShown()} 还是 false，{@code attachWallpaperLayer} 会把
+     * 层设成 GONE、{@code setRunning(false)}。attach 之后才知道真的可见，
+     * 这时再校正一次——否则用户开了效果什么也看不到（LB04 踩过同一个坑）。
+     */
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        post(this::refreshEffectLayers);
+    }
+
+    /** 按当前可见性重新设置每个效果层的可见性和运行状态。 */
+    private void refreshEffectLayers() {
+        org.telegram.ox.OxLog.i("OxHomeFx", "refresh isShown=" + isShown()
+                + " attached=" + isAttachedToWindow()
+                + " particlesTag=" + (findViewWithTag(EFFECT_TAG_PARTICLES) != null));
+        refreshEffectLayer("char_rain", EFFECT_TAG_RAIN);
+        refreshEffectLayer("fish_school", EFFECT_TAG_FISH);
+        refreshEffectLayer("rib_fluid", EFFECT_TAG_RIB);
+        refreshEffectLayer("ink_spread", EFFECT_TAG_INK);
+        refreshEffectLayer("dot_ripple", EFFECT_TAG_RIPPLE);
+        refreshEffectLayer("liquid_object", EFFECT_TAG_LIQUID);
+        refreshEffectLayer("ox_particles", EFFECT_TAG_PARTICLES);
+        refreshEffectLayer("ox_line", EFFECT_TAG_LINE);
+        refreshEffectLayer("soft_menu", EFFECT_TAG_SOFTMENU);
+    }
+
+    private void refreshEffectLayer(@NonNull String effectId, @NonNull String tag) {
+        android.view.View layer = findViewWithTag(tag);
+        if (layer == null) return;
+        boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
+        layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (layer instanceof org.telegram.ox.ui.shell.OxOxParticlesView) {
+            org.telegram.ox.ui.shell.OxOxParticlesView particles =
+                    (org.telegram.ox.ui.shell.OxOxParticlesView) layer;
+            particles.setRunning(on);
+            org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
+                    org.telegram.ox.OxMode.isReducedMotion());
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxCharRainView) {
+            ((org.telegram.ox.ui.shell.OxCharRainView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxFishSchoolView) {
+            ((org.telegram.ox.ui.shell.OxFishSchoolView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxRibFluidView) {
+            ((org.telegram.ox.ui.shell.OxRibFluidView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxInkSpreadView) {
+            ((org.telegram.ox.ui.shell.OxInkSpreadView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxDotRippleView) {
+            ((org.telegram.ox.ui.shell.OxDotRippleView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxLiquidObjectView) {
+            ((org.telegram.ox.ui.shell.OxLiquidObjectView) layer).setRunning(on);
+        } else if (layer instanceof org.telegram.ox.ui.shell.OxLineSenseView) {
+            ((org.telegram.ox.ui.shell.OxLineSenseView) layer).setRunning(on);
+        }
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         // 页面销毁时停掉动画，不然动画持有 View 引用，泄漏。
         cancelDrag(true);stopJiggle();if(editExpansion!=null)editExpansion.cancel();
+        // LB50：释放效果层持有的大数组。
+        //
+        // 粒子层各持 4 个 float[80]，看着不大，但首页会被反复创建销毁；
+        // 不释放的话每次重建都留一份等 GC。只释放数组，不销毁 View。
+        releaseEffectLayers();
         super.onDetachedFromWindow();
+    }
+
+    /** 释放所有已挂效果层的数组资源。 */
+    private void releaseEffectLayers() {
+        String[] tags = {EFFECT_TAG_RAIN, EFFECT_TAG_FISH, EFFECT_TAG_RIB,
+                EFFECT_TAG_INK, EFFECT_TAG_RIPPLE, EFFECT_TAG_LIQUID,
+                EFFECT_TAG_PARTICLES, EFFECT_TAG_LINE, EFFECT_TAG_SOFTMENU,
+                EFFECT_TAG_INKSWITCH};
+        for (String tag : tags) {
+            android.view.View layer = findViewWithTag(tag);
+            if (layer != null) org.telegram.ox.ui.shell.OxEffect.release(layer);
+        }
     }
 
     // Drag uses live native content above a stable grid; no bitmap ghost or mid-gesture rebuild.
@@ -1509,9 +1583,6 @@ public class OxHomeView extends FrameLayout {
             } else {
                 root.setBackgroundColor(bg);
             }
-            // 可选特效层：字符雨叠在壁纸上，永远在内容之下。
-            // 开关关着时这层不占位、不绘制、不耗电。
-            attachEffectLayer(outer);
         } else {
             root.setBackgroundColor(bg);
             android.view.ViewParent vp = root.getParent();
@@ -1519,6 +1590,15 @@ public class OxHomeView extends FrameLayout {
                 ((android.view.View) vp).setBackgroundColor(bg);
             }
         }
+        // 可选特效层：叠在壁纸/背景之上、内容之下。
+        //
+        // 原来这行只在「壁纸开启」分支里——壁纸关着时所有效果层都不建，
+        // 用户开了 ox_particles 也什么都看不到。效果不依赖壁纸，两个分支
+        // 都要挂。
+        android.view.ViewParent outerParent = root.getParent();
+        android.view.View effectHost = outerParent instanceof android.view.View
+                ? (android.view.View) outerParent : root;
+        attachEffectLayer(effectHost);
         // 标题和顶栏图标：材质开启时压在壁纸上，按壁纸亮度选色。
         //
         // 深色雨天壁纸下用深色字，标题「家」几乎看不见（实测）。
@@ -2037,6 +2117,32 @@ public class OxHomeView extends FrameLayout {
         boolean on = org.telegram.ox.ui.shell.OxEffect.shouldDraw(effectId, isShown());
         layer.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
         apply.accept(layer);
+
+        // 静帧：减动效开着就停在最后一帧，不推进。
+        //
+        // LB09/LB18/LB27/LB50 都要求「静帧版本」——减动效用户看到的是
+        // 一张静止的画面，不是空白，也不是照常动。
+        org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
+                org.telegram.ox.OxMode.isReducedMotion());
+
+        // 触点扰动：手指在首页移动时把坐标转给效果层。
+        //
+        // 用 setOnTouchListener 但返回 false——装饰层不能吃掉卡片的点击。
+        if (on) {
+            layer.setOnTouchListener((v, event) -> {
+                switch (event.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        org.telegram.ox.ui.shell.OxEffect.touch(v, event.getX(), event.getY());
+                        break;
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        org.telegram.ox.ui.shell.OxEffect.touch(v, -1, -1);
+                        break;
+                }
+                return false;
+            });
+        }
     }
 
     /** 特效层标签，避免重复添加。 */
