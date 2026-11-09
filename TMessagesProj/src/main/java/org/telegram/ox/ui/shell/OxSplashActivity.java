@@ -187,8 +187,12 @@ public class OxSplashActivity extends OxMaterialActivity {
         };
         skipRow = row;
         row.setGravity(Gravity.CENTER_VERTICAL);
-        // The check and label sit inside the same 16dp content inset as the capsule label.
-        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        // 勾选框跟下方「进入主页」按钮的左边缘对齐（A02）。
+        //
+        // 原来这里是 16dp 内边距：勾选框从 16dp 处开始，而按钮外框从 0 处
+        // 开始——视觉上勾选框比按钮更靠右，两者左边缘差一个内边距。
+        // 改成 0 左内边距，勾选框直接贴行左边缘，跟按钮外框对齐。
+        row.setPadding(0, dp(12), dp(16), dp(12));
         row.setMinimumHeight(dp(48));
         row.setClickable(true);
         row.setFocusable(true);
