@@ -253,6 +253,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         }});
 
         setContentView(wrap);
+        listHost = wrap;
         OxInsets.edgeToEdge(this);
         OxInsets.applyTop(wrap);
         OxMotion.fadeSlideInX(wrap, OxMotion.PAGE_ENTER_DX);
@@ -859,7 +860,14 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 点行编辑，长按给模块专属操作
-        row.setOnClickListener(v -> editItem(idx));
+        row.setOnClickListener(v -> {
+            // LB32：信件可选折纸展开。
+            //
+            // 只在信件上播，而且只播一次——用户点开是为了读信，不是为了
+            // 看动画。播完照常进编辑器；中途点跳过就立刻进。
+            if (KIND_LETTER.equals(kind)) playFoldOpen();
+            editItem(idx);
+        });
         row.setOnLongClickListener(v -> {
             showItemActions(item, idx);
             return true;
@@ -1178,6 +1186,38 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      * <p>日记和记录有正文，必须给两个字段——只有一个标题的「日记」不是日记。
      * 其余模块只有一行文字，用单字段对话框就够。
      */
+    /**
+     * 播一次折纸展开（LB32）。
+     *
+     * <p>层是临时的：加进去、播完移除。不常驻——列表页滚动频繁，多一层
+     * 全屏 View 白耗性能。
+     */
+    /** 列表页根容器；折纸展开层挂这里。 */
+    @Nullable private FrameLayout listHost;
+
+    private void playFoldOpen() {
+        if (isFinishing() || isDestroyed()) return;
+        if (!org.telegram.ox.ui.shell.OxEffect.shouldDraw("fold_open", true)) return;
+        if (listHost == null) return;
+        android.view.ViewGroup host = listHost;
+        final org.telegram.ox.ui.shell.OxFoldOpenView fold =
+                new org.telegram.ox.ui.shell.OxFoldOpenView(this);
+        fold.setClickable(false);
+        fold.setFocusable(false);
+        fold.setImportantForAccessibility(
+                android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        host.addView(fold, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        fold.setRunning(true);
+        fold.play();
+        fold.postDelayed(() -> {
+            fold.skip();
+            fold.setRunning(false);
+            host.removeView(fold);
+        }, 950);
+    }
+
     private void editItem(int idx) {
         if (idx < 0 || idx >= items.size()) return;
         Item item = items.get(idx);
