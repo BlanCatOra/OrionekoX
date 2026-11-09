@@ -18,6 +18,8 @@ public class OxEffectDrawingTest {
     private static final String[] DRAWING_VIEWS = {
             "OxCharRainView", "OxDotRippleView", "OxDotLoadingView",
             "OxParticleFieldView", "OxInkSpreadView",
+            "OxEdgeGlowView", "OxOrbitDotsView",
+            "OxScrollIndicatorView", "OxMistTransitionView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -39,6 +41,10 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("dot_loading"));
         assertNotNull(OxEffect.get("ox_particles"));
         assertNotNull(OxEffect.get("ink_spread"));
+        assertNotNull(OxEffect.get("edge_glow"));
+        assertNotNull(OxEffect.get("orbit_dots"));
+        assertNotNull(OxEffect.get("scroll_indicator"));
+        assertNotNull(OxEffect.get("mist_transition"));
     }
 
     @Test public void continuousEffectsAreMarked() {
@@ -47,12 +53,18 @@ public class OxEffectDrawingTest {
         assertTrue(OxEffect.get("dot_loading").continuous);
         assertTrue(OxEffect.get("ox_particles").continuous);
         assertTrue(OxEffect.get("ink_spread").continuous);
+        assertTrue(OxEffect.get("edge_glow").continuous);
+        assertTrue(OxEffect.get("orbit_dots").continuous);
+        assertTrue(OxEffect.get("mist_transition").continuous);
+        // 章节指示是静态绘制，不需要逐帧重绘。
+        assertFalse(OxEffect.get("scroll_indicator").continuous);
     }
 
     @Test public void drawingViewsAreNotContentLayers() {
         // 三个绘制层都只画装饰。
         for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading",
-                "ox_particles", "ink_spread"}) {
+                "ox_particles", "ink_spread", "edge_glow", "orbit_dots",
+                "scroll_indicator", "mist_transition"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -61,7 +73,8 @@ public class OxEffectDrawingTest {
         // shouldDraw 在减少动态时必须返回 false；JVM 里读不到设置，
         // 但 enabled 默认 false 已经保证不画。
         for (String id : new String[]{"char_rain", "dot_ripple", "dot_loading",
-                "ox_particles", "ink_spread"}) {
+                "ox_particles", "ink_spread", "edge_glow", "orbit_dots",
+                "scroll_indicator", "mist_transition"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }
