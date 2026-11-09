@@ -34,6 +34,8 @@ public class OxEffectDrawingTest {
             "OxInlinePillView", "OxLevelSliderView",
             "OxSelectionBloomView", "OxSelectionPaletteView",
             "OxEmojiPanelView", "OxPairCodeView",
+            "OxInkSwitchView", "OxChatPillExpandView",
+            "OxShareSheetView", "OxOxParticlesView",
     };
 
     @Test public void everyDrawingViewDeclaresAnEffectId() throws Exception {
@@ -87,6 +89,10 @@ public class OxEffectDrawingTest {
         assertNotNull(OxEffect.get("floating_palette"));
         assertNotNull(OxEffect.get("emoji_panel"));
         assertNotNull(OxEffect.get("wireless_pair"));
+        assertNotNull(OxEffect.get("ink_spread"));
+        assertNotNull(OxEffect.get("chat_pill_expand"));
+        assertNotNull(OxEffect.get("share_sheet"));
+        assertNotNull(OxEffect.get("ox_particles"));
     }
 
     @Test public void continuousEffectsAreMarked() {
@@ -143,7 +149,8 @@ public class OxEffectDrawingTest {
                 "crop_handles", "fan_preview", "soft_menu", "thinking_shape",
                 "tool_particles", "permission_pill", "agent_cover", "poster_zoom",
                 "inline_pill", "model_slider", "selection_bloom", "floating_palette",
-                "emoji_panel", "wireless_pair"}) {
+                "emoji_panel", "wireless_pair", "ink_spread", "chat_pill_expand",
+                "share_sheet", "ox_particles"}) {
             assertFalse(OxEffect.get(id).touchesContent);
         }
     }
@@ -160,7 +167,8 @@ public class OxEffectDrawingTest {
                 "crop_handles", "fan_preview", "soft_menu", "thinking_shape",
                 "tool_particles", "permission_pill", "agent_cover", "poster_zoom",
                 "inline_pill", "model_slider", "selection_bloom", "floating_palette",
-                "emoji_panel", "wireless_pair"}) {
+                "emoji_panel", "wireless_pair", "ink_spread", "chat_pill_expand",
+                "share_sheet", "ox_particles"}) {
             assertFalse(OxEffect.shouldDraw(id, true));
         }
     }
