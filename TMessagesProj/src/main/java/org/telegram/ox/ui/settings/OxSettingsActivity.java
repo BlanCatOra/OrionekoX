@@ -313,6 +313,9 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 startActivity(new android.content.Intent(this,
                         org.telegram.ox.ui.agents.OxGroupPage.class));
                 break;
+            case "wirelesspair":
+                view.showWirelessPair();
+                break;
             case "toolpolicy":
                 startActivity(new android.content.Intent(this,
                         org.telegram.ox.ui.settings.OxToolsPage.class));

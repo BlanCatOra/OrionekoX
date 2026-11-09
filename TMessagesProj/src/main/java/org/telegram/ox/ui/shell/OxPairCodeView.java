@@ -47,14 +47,17 @@ public final class OxPairCodeView extends View {
         cw = CELL_W_DP * d;
         ch = CELL_H_DP * d;
         gap = GAP_DP * d;
-        box.setColor(0x1AFFFFFF);
-        border.setColor(0x55C8EF6A);
+        // 深色底 + 深色字：对话框卡片是浅色（FFFCF3），原来用
+        // 0x1AFFFFFF 白格 + 0xFFF2F0E8 白字，在浅底上完全看不见
+        // （实测对话框打开后中间一片空白，onDraw 却在跑）。
+        box.setColor(0x14000000);
+        border.setColor(0xFF7BA83A);
         border.setStyle(Paint.Style.STROKE);
         border.setStrokeWidth(1.5f * d);
-        digit.setColor(0xFFF2F0E8);
+        digit.setColor(0xFF141210);
         digit.setTextSize(20f * getResources().getDisplayMetrics().scaledDensity);
         digit.setTextAlign(Paint.Align.CENTER);
-        hint.setColor(0xB3F2F0E8);
+        hint.setColor(0xB3141210);
         hint.setTextSize(11f * getResources().getDisplayMetrics().scaledDensity);
         hint.setTextAlign(Paint.Align.CENTER);
         setLayerType(LAYER_TYPE_SOFTWARE, null);
@@ -132,7 +135,10 @@ public final class OxPairCodeView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        if (!OxEffect.shouldDraw("wireless_pair", isShown())) return;
+        // 用 enabled() 不用 shouldDraw()：后者看 isShown()，而配对码控件
+        // 在对话框里 addView 时 isShown() 还是 false——六个格子一帧都不画
+        // （实测对话框打开后只有标题和按钮，中间一片空白）。
+        if (!OxEffect.enabled("wireless_pair")) return;
 
         for (int i = 0; i < DIGITS; i++) {
             float left = i * (cw + gap);
@@ -151,6 +157,40 @@ public final class OxPairCodeView extends View {
         if (!text.isEmpty()) {
             canvas.drawText(text, getWidth() / 2f, ch + hint.getTextSize() * 1.6f, hint);
         }
+    }
+
+    /**
+     * 触摸输入（LB38 展开输入）。
+     *
+     * <p>点格子本身不弹键盘——配对码是六位数字，用系统数字键盘输入
+     * 更顺手。这里只处理长按粘贴：长按任意位置从剪贴板取六位数字。
+     *
+     * <p>返回 true 表示消费了事件，避免穿透到对话框。
+     */
+    @Override
+    public boolean onTouchEvent(@NonNull android.view.MotionEvent e) {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+            return true;
+        }
+        if (e.getActionMasked() != android.view.MotionEvent.ACTION_UP) return true;
+        // 长按（>500ms）粘贴。
+        if (e.getEventTime() - e.getDownTime() > 500) {
+            try {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getContext()
+                                .getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip()) {
+                    android.content.ClipData clip = cm.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence text = clip.getItemAt(0).coerceToText(getContext());
+                        if (text != null) paste(text.toString());
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 剪贴板读不到就什么都不做，不弹假提示。
+            }
+        }
+        return true;
     }
 
     /** 结果文案。空串表示不显示。 */

@@ -196,6 +196,7 @@ public class OxSettingsView extends FrameLayout {
             {"tools", "workspace", "file", "\u5de5\u4f5c\u533a"},
             {"tools", "group", "contact", "\u7fa4\u7ec4"},
             {"tools", "toolpolicy", "check", "\u5de5\u5177\u4e0e\u6743\u9650"},
+            {"tools", "wirelesspair", "key", "\u65e0\u7ebf\u8c03\u8bd5\u914d\u5bf9"},
         },
         {   // 隐私（折叠组）
             {"privacy", "privmode", "check", "\u672c\u5730\u6a21\u5f0f"},
@@ -529,12 +530,15 @@ public class OxSettingsView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxLevelSliderView(getContext()));
         attachSettingsEffect("permission_pill", "ox.effect.permission_pill",
                 () -> new org.telegram.ox.ui.shell.OxPermissionPillView(getContext()));
-        // wireless_pair 不挂在设置页。
+        // wireless_pair 不挂在设置页底部样本条里。
         //
         // 配对码是输入控件（六个格子 + 粘贴 + 校验），不是装饰样本。
-        // 铺在设置页底部会被裁掉一半，看起来像坏了——实测截图里六个格子
-        // 只露出上半截。它该出现在真正的配对流程里，不是当背景。
-        // LB38 因此仍记为未完成（需要 AdbPairingClient 真实校验）。
+        // 铺在底部会被裁掉一半，看起来像坏了。它走真正的配对流程：
+        // showWirelessPair() 弹一个对话框，里面放 OxPairCodeView。
+        //
+        // LB38 的「真实校验」需要 @hide 的 AdbPairingClient——公开 SDK
+        // 里没有（只有 Wi-Fi Aware/P2P 的配对类），app 内也没有 adb
+        // 可执行文件。所以校验这一步如实报「本机不可用」，不假装成功。
         attachSettingsEffect("ox_ascii", "ox.effect.ox_ascii",
                 () -> new org.telegram.ox.ui.shell.OxAsciiPreviewView(getContext()));
         attachSettingsEffect("ascii_lens", "ox.effect.ascii_lens",
@@ -1315,6 +1319,46 @@ public class OxSettingsView extends FrameLayout {
     /** 设置点环切皮肤回调。 */
     public void setOnPickSkin(@Nullable OnPickSkin next) {
         onPickSkin = next;
+    }
+
+    /**
+     * 无线调试配对（LB38）。
+     *
+     * <p>展开输入六个数字、支持粘贴、失败保留已输入的码、可取消。
+     *
+     * <p>校验这一步需要 {@code AdbPairingClient}（@hide），公开 SDK 里
+     * 没有，app 内也没有 adb 可执行文件——所以点「配对」后如实提示
+     * 「本机不可用」，不假装配对成功。
+     */
+    public void showWirelessPair() {
+        android.content.Context ctx = getContext();
+        if (!(ctx instanceof android.app.Activity)) return;
+        android.app.Activity activity = (android.app.Activity) ctx;
+        final org.telegram.ox.ui.shell.OxPairCodeView view =
+                new org.telegram.ox.ui.shell.OxPairCodeView(activity);
+        view.setOnComplete(code -> {
+            // 真实校验不可用——如实说，不写「配对成功」。
+            view.setResult(org.telegram.ox.ui.shell.OxPairCodeView.Result.FAILED);
+            org.telegram.ox.ui.component.OxDialog.alert(activity, "无法校验配对码",
+                    "本机没有系统配对服务（AdbPairingClient 是 @hide API），"
+                            + "也没有 adb 可执行文件。请在系统「开发者选项 → 无线调试」"
+                            + "里完成配对。已输入的码保留，可以改一位重试。");
+        });
+        // 用 formDialogValidated 不用 form：后者点按钮无条件关闭对话框，
+        // 失败时用户输的码就丢了。LB38 要求「失败保留」——返回 false
+        // 让对话框留在原地，已输入的码还在。
+        org.telegram.ox.ui.component.OxDialog.formDialogValidated(
+                activity, "无线调试配对", view, "配对", () -> {
+                    if (view.code().length() != 6) {
+                        org.telegram.ox.ui.component.OxDialog.toast(activity, "请输入六位配对码");
+                        return false;
+                    }
+                    // 真实校验不可用——如实标失败，保留已输入的码。
+                    view.setResult(org.telegram.ox.ui.shell.OxPairCodeView.Result.FAILED);
+                    org.telegram.ox.ui.component.OxDialog.toast(activity,
+                            "本机没有系统配对服务，无法校验。请在系统无线调试里配对。");
+                    return false;
+                });
     }
 
     /** 当前全局思考强度。 */
