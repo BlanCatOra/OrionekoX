@@ -25,6 +25,9 @@ import java.io.InputStream;
  */
 public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
+    /** 选头像的请求码。 */
+    private static final int REQ_AVATAR = 0x0A71;
+
     private static final String ASSET = "oxskin/all-skins.json";
 
     @Override
@@ -243,7 +246,9 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                             @NonNull String rowId, @NonNull String label) {
         switch (rowId) {
             case "nickname":
-                editNickname(view);
+                // 「昵称与头像」要真的能改两样。原来只弹昵称输入框，
+                // 头像根本没有入口（O01 实测）。
+                pickProfileAction(view);
                 break;
             case "skin":
                 startActivity(new android.content.Intent(this,
@@ -312,6 +317,67 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 org.telegram.ox.ui.component.OxDialog.toast(this, label + "\uff1a\u8fd9\u4e00\u9879\u8fd8\u5728\u5f00\u53d1\u4e2d");
                 break;
         }
+    }
+
+    /**
+     * 「昵称与头像」的入口：先问改哪个。
+     *
+     * <p>两项都能改，所以不能直接弹昵称框——用户点进来想换头像会找不到。
+     */
+    private void pickProfileAction(@NonNull OxSettingsView view) {
+        String[] labels = {"改昵称", "换头像", "清除头像"};
+        org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
+            if (which == 0) {
+                editNickname(view);
+            } else if (which == 1) {
+                pickAvatar();
+            } else if (which == 2) {
+                org.telegram.ox.OxMode.setAvatarPath("");
+                view.refreshValues();
+            }
+        });
+    }
+
+    /** 打开系统相册选头像。 */
+    private void pickAvatar() {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_PICK);
+            i.setType("image/*");
+            startActivityForResult(i, REQ_AVATAR);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxSettings", "打开相册失败", t);
+            org.telegram.ox.ui.component.OxDialog.toast(this, "打不开相册");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int result, @Nullable android.content.Intent data) {
+        super.onActivityResult(req, result, data);
+        if (req != REQ_AVATAR || result != RESULT_OK || data == null) return;
+        android.net.Uri uri = data.getData();
+        if (uri == null) return;
+        // 复制到应用私有目录：相册给的 URI 是临时的，重启后就读不到了。
+        java.io.File dir = new java.io.File(getFilesDir(), "oxavatar");
+        if (!dir.exists() && !dir.mkdirs()) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "建不了头像目录");
+            return;
+        }
+        java.io.File out = new java.io.File(dir, "avatar.jpg");
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+             java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+            if (in == null) return;
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxSettings", "保存头像失败", t);
+            org.telegram.ox.ui.component.OxDialog.toast(this, "保存失败：" + t.getMessage());
+            return;
+        }
+        org.telegram.ox.OxMode.setAvatarPath(out.getAbsolutePath());
+        org.telegram.ox.ui.component.OxDialog.toast(this, "头像已更新");
+        recreate();
     }
 
     /**

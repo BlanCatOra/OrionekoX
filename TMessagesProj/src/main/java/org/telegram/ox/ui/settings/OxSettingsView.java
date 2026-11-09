@@ -924,6 +924,47 @@ public class OxSettingsView extends FrameLayout {
             ((TextView) avatarText).setText(initial);
             ((TextView) avatarText).setTextColor(fg);
         }
+        // 设过头像图片就显示图片，没设才用昵称首字（O01）。
+        // 图片解码失败时静默回到首字——头像坏了不该让整页崩。
+        View avatarBox = root.findViewWithTag("avatar");
+        if (avatarBox instanceof FrameLayout) {
+            FrameLayout box = (FrameLayout) avatarBox;
+            String path = org.telegram.ox.OxMode.getAvatarPath();
+            View existing = box.findViewWithTag("avatarImage");
+            if (!path.isEmpty()) {
+                if (existing == null) {
+                    android.widget.ImageView img = new android.widget.ImageView(getContext());
+                    img.setTag("avatarImage");
+                    img.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                    // 圆形裁切：用 OutlineProvider，API 21+ 都支持。
+                    img.setClipToOutline(true);
+                    img.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                        @Override
+                        public void getOutline(@NonNull android.view.View v,
+                                               @NonNull android.graphics.Outline o) {
+                            o.setOval(0, 0, v.getWidth(), v.getHeight());
+                        }
+                    });
+                    box.addView(img, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+                    existing = img;
+                }
+                android.graphics.Bitmap bmp =
+                        android.graphics.BitmapFactory.decodeFile(path);
+                if (bmp != null) {
+                    ((android.widget.ImageView) existing).setImageBitmap(bmp);
+                    existing.setVisibility(View.VISIBLE);
+                    if (avatarText != null) avatarText.setVisibility(View.GONE);
+                } else {
+                    existing.setVisibility(View.GONE);
+                    if (avatarText != null) avatarText.setVisibility(View.VISIBLE);
+                }
+            } else {
+                if (existing != null) existing.setVisibility(View.GONE);
+                if (avatarText != null) avatarText.setVisibility(View.VISIBLE);
+            }
+        }
         View profileName = root.findViewWithTag("profileName");
         if (profileName instanceof TextView) {
             ((TextView) profileName).setTextColor(fg);

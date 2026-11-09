@@ -196,6 +196,38 @@ public class OxMode {
         if (!before.equals(next)) notifyNicknameChanged();
     }
 
+    /**
+     * 头像图片路径。
+     *
+     * <p>空串表示没设过，界面用昵称首字当头像。设过就返回本地文件绝对路径，
+     * 由调用方自己解码——这里不缓存 bitmap，避免内存里留一份大图。
+     */
+    @NonNull
+    public static String getAvatarPath() {
+        try {
+            String p = prefs().getString("avatar_path", "");
+            return p == null ? "" : p;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * 设置头像路径。
+     *
+     * <p>传空串表示清除头像，回到昵称首字。文件本身由调用方负责复制到
+     * 应用私有目录——这里只存路径，不做 IO。
+     */
+    public static void setAvatarPath(@Nullable String path) {
+        try {
+            prefs().edit().putString("avatar_path", path == null ? "" : path).apply();
+        } catch (Exception t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写头像路径失败", t);
+            return;
+        }
+        notifyNicknameChanged();
+    }
+
     /** 昵称变化监听。 */
     public interface NicknameListener {
         void onNicknameChanged(@NonNull String nickname);
