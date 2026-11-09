@@ -988,6 +988,13 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         c1.addView(row("导入皮肤", ".oxtheme / theme.json", this::pickSkinToImport), lp());
         c1.addView(divider());
         c1.addView(row("导出皮肤", ".oxtheme 包", () -> confirmSkinExport(c1)), lp());
+        c1.addView(divider());
+        // P03：原皮肤可保留和恢复。导入前会自动备份，这里给恢复入口。
+        int backupCount = new org.telegram.ox.ui.skin.SkinStore(getFilesDir())
+                .listBackups().size();
+        c1.addView(row("恢复备份",
+                backupCount == 0 ? "还没有备份" : backupCount + " 个备份",
+                () -> pickBackup()), lp());
         col.addView(c1, lp());
         col.addView(gap(GROUP_GAP));
 
@@ -1059,53 +1066,210 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      *       能对上多少算多少，对不上的记进 extensions 并在结果里报数</li>
      * </ol>
      */
+    /**
+     * 导入皮肤。
+     *
+     * <p>P02–P04 要求：导入后展示变化预览与未映射说明，确认前不覆盖已保存
+     * 版本；取消导入可恢复，不能留半份状态；原皮肤可保留和恢复。
+     *
+     * <p>原来直接 {@code setDocument} + {@code saveCurrent}——用户点完文件
+     * 选择器，皮肤已经被换掉了，没有任何确认，也没有备份。
+     *
+     * <p>现在的流程：解析 → 展示预览与映射统计 → 用户确认 → 备份当前 →
+     * 应用。任何一步失败都不动已保存的版本。
+     */
     private void importSkin(@NonNull android.net.Uri uri) {
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            // ── 阶段一：只解析，不写入 ──
+            ParsedSkin parsed;
+            try {
+                parsed = parseSkin(uri);
+            } catch (Throwable t) {
+                String detail = t.getMessage();
+                final String msg = "导入失败：" + (detail == null || detail.isEmpty()
+                        ? t.getClass().getSimpleName() : detail);
+                org.telegram.ox.OxRuntime.runOnUi(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    // P04：解析失败什么都不写，已保存的版本原样保留。
+                    org.telegram.ox.ui.component.OxDialog.alert(this, "导入皮肤", msg, "好");
+                });
+                return;
+            }
+
+            // ── 阶段二：展示预览，等用户确认 ──
+            final ParsedSkin p = parsed;
+            org.telegram.ox.OxRuntime.runOnUi(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                showImportPreview(p);
+            });
+        });
+    }
+
+    /** 解析结果：还没写入任何地方。 */
+    private static final class ParsedSkin {
+        /** 我们自己的包格式（zip / oxskin）。 */
+        final boolean own;
+        /** 原始字节，own 为真时用。 */
+        final byte[] bytes;
+        /** 竞品格式的解析结果，own 为假时用。 */
+        final org.telegram.ox.ui.skin.importer.SkinImporter.Result result;
+        /** 预览文字。 */
+        final String preview;
+
+        ParsedSkin(boolean own, byte[] bytes,
+                   org.telegram.ox.ui.skin.importer.SkinImporter.Result result,
+                   String preview) {
+            this.own = own;
+            this.bytes = bytes;
+            this.result = result;
+            this.preview = preview;
+        }
+    }
+
+    /** 读文件并解析，不写入。 */
+    @NonNull
+    private ParsedSkin parseSkin(@NonNull android.net.Uri uri) throws Exception {
+        byte[] data;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IllegalStateException("无法打开文件");
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 32L * 1024 * 1024) {
+                    throw new IllegalStateException("文件超过 32 MB");
+                }
+                bos.write(buf, 0, n);
+            }
+            data = bos.toByteArray();
+        }
+        if (data.length == 0) throw new IllegalStateException("文件是空的");
+
+        boolean zip = data.length > 4 && data[0] == 'P' && data[1] == 'K';
+        String head = new String(data, 0, Math.min(400, data.length), "UTF-8");
+        boolean ours = zip || head.contains("oxskin/");
+
+        if (ours) {
+            String preview = org.telegram.ox.OxChatTheme.previewBytes(data);
+            return new ParsedSkin(true, data, null, preview);
+        }
+        org.telegram.ox.ui.skin.importer.SkinImporter.Result r =
+                org.telegram.ox.ui.skin.importer.SkinImporter.importJson(
+                        new String(data, "UTF-8"));
+        return new ParsedSkin(false, null, r, "");
+    }
+
+    /**
+     * 展示导入预览。
+     *
+     * <p>P02：展示变化预览与未映射说明，确认前不覆盖已保存版本。
+     * 用户点「取消」就什么都不发生——文件已经读进内存，但没有写入任何地方。
+     */
+    private void showImportPreview(@NonNull ParsedSkin p) {
+        StringBuilder body = new StringBuilder();
+
+        if (p.own) {
+            body.append("这是 OrionekoX 自己的皮肤包，全部字段精确映射。\n\n");
+            if (!p.preview.isEmpty()) {
+                body.append("预览：\n").append(p.preview).append("\n\n");
+            }
+        } else {
+            org.telegram.ox.ui.skin.importer.SkinImporter.Result r = p.result;
+            body.append("来源格式：").append(r.sourceFormat).append("\n\n");
+            body.append("精确映射 ").append(r.exactCount())
+                    .append(" 项 · 近似 ").append(r.approxCount())
+                    .append(" 项 · 未映射 ").append(r.unmappedCount()).append(" 项\n\n");
+
+            // 未映射的字段逐条列出——用户要知道哪些东西没进来。
+            java.util.List<String> unmapped = new java.util.ArrayList<>();
+            for (org.telegram.ox.ui.skin.importer.SkinImporter.Mapping m : r.mappings) {
+                if (m.kind == org.telegram.ox.ui.skin.importer.SkinImporter.Mapping.UNMAPPED) {
+                    unmapped.add(m.source);
+                }
+            }
+            if (!unmapped.isEmpty()) {
+                body.append("未映射的字段（会保留在扩展区，不参与渲染）：\n");
+                int shown = 0;
+                for (String u : unmapped) {
+                    if (shown >= 12) {
+                        body.append("…还有 ").append(unmapped.size() - shown).append(" 项\n");
+                        break;
+                    }
+                    body.append("· ").append(u).append("\n");
+                    shown++;
+                }
+                body.append("\n");
+            }
+            if (r.exactCount() == 0 && r.approxCount() == 0) {
+                body.append("这个文件里没有能识别的颜色字段。"
+                        + "导入后皮肤不会有变化——建议先确认文件格式。\n\n");
+            }
+        }
+
+        body.append("确认后会先备份当前皮肤，再应用新皮肤。");
+
+        org.telegram.ox.ui.component.OxDialog.confirm(this, "导入皮肤",
+                body.toString(), "应用", () -> applyImported(p));
+    }
+
+    /**
+     * 用户确认后才写入。
+     *
+     * <p>P03：原皮肤可保留和恢复——应用前先备份当前文档到 backups/。
+     * P04：写入失败时把备份恢复回去，不留半份状态。
+     */
+    private void applyImported(@NonNull ParsedSkin p) {
         org.telegram.ox.OxRuntime.io().execute(() -> {
             String message;
             boolean ok = false;
+            org.telegram.ox.ui.skin.SkinStore store =
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+            java.io.File backup = null;
             try {
-                byte[] data;
-                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
-                    if (in == null) throw new IllegalStateException("无法打开文件");
-                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                    byte[] buf = new byte[16384];
-                    int n;
-                    long total = 0;
-                    while ((n = in.read(buf)) > 0) {
-                        total += n;
-                        if (total > 32L * 1024 * 1024) {
-                            throw new IllegalStateException("文件超过 32 MB");
-                        }
-                        bos.write(buf, 0, n);
-                    }
-                    data = bos.toByteArray();
+                // 先备份当前，再动任何东西。
+                org.telegram.ox.ui.skin.SkinDocument current = SkinEngine.document();
+                if (current != null) {
+                    backup = store.backup(current, System.currentTimeMillis());
                 }
-                if (data.length == 0) throw new IllegalStateException("文件是空的");
 
-                boolean zip = data.length > 4 && data[0] == 'P' && data[1] == 'K';
-                String head = new String(data, 0, Math.min(400, data.length), "UTF-8");
-                boolean ours = zip || head.contains("oxskin/");
-
-                if (ours) {
-                    String preview = org.telegram.ox.OxChatTheme.previewBytes(data);
-                    org.telegram.ox.OxChatTheme.importBytes(data);
-                    message = "已导入并应用\n" + preview;
+                if (p.own) {
+                    org.telegram.ox.OxChatTheme.importBytes(p.bytes);
+                    message = "已导入并应用\n" + p.preview;
                 } else {
-                    org.telegram.ox.ui.skin.importer.SkinImporter.Result r =
-                            org.telegram.ox.ui.skin.importer.SkinImporter.importJson(
-                                    new String(data, "UTF-8"));
+                    org.telegram.ox.ui.skin.importer.SkinImporter.Result r = p.result;
                     SkinEngine.setDocument(r.patch, r.patch.tokens, r.patch.isDark());
-                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir()).saveCurrent(r.patch);
+                    if (!store.saveCurrent(r.patch)) {
+                        throw new IllegalStateException("写入皮肤文件失败");
+                    }
                     message = "已导入（" + r.sourceFormat + "）\n"
                             + "精确映射 " + r.exactCount()
                             + " · 近似 " + r.approxCount()
                             + " · 未映射 " + r.unmappedCount();
+                }
+                if (backup != null) {
+                    message = message + "\n\n原皮肤已备份：" + backup.getName();
                 }
                 ok = true;
             } catch (Throwable t) {
                 String detail = t.getMessage();
                 message = "导入失败：" + (detail == null || detail.isEmpty()
                         ? t.getClass().getSimpleName() : detail);
+                // P04：写入失败就把备份恢复回去，不留半份状态。
+                if (backup != null) {
+                    try {
+                        org.telegram.ox.ui.skin.SkinDocument old =
+                                org.telegram.ox.ui.skin.SkinDocument.fromJson(
+                                        new org.json.JSONObject(readText(backup)));
+                        SkinEngine.setDocument(old, old.tokens, old.isDark());
+                        store.saveCurrent(old);
+                        message = message + "\n\n已恢复到导入前的皮肤。";
+                    } catch (Throwable t2) {
+                        message = message + "\n\n恢复备份也失败了：" + t2.getMessage()
+                                + "\n备份文件在 backups/" + backup.getName();
+                    }
+                }
             }
             final String text = message;
             final boolean applied = ok;
@@ -1120,6 +1284,104 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 }
             });
         });
+    }
+
+    /**
+     * 选一个备份恢复。
+     *
+     * <p>P03：原皮肤可保留和恢复。备份是导入前自动做的，这里让用户挑一个
+     * 恢复回去。恢复前同样先备份当前——恢复本身也可能选错。
+     */
+    private void pickBackup() {
+        org.telegram.ox.ui.skin.SkinStore store =
+                new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+        java.util.List<java.io.File> list = store.listBackups();
+        if (list.isEmpty()) {
+            toast("还没有备份。导入皮肤时会自动备份当前皮肤。");
+            return;
+        }
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            java.io.File f = list.get(i);
+            labels[i] = new java.text.SimpleDateFormat("MM-dd HH:mm",
+                    java.util.Locale.getDefault()).format(new java.util.Date(f.lastModified()))
+                    + " · " + f.getName();
+        }
+        org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
+            if (which < 0 || which >= list.size()) return;
+            restoreBackup(list.get(which));
+        });
+    }
+
+    /**
+     * 恢复指定备份。
+     *
+     * <p>先备份当前（恢复也可能选错），再写入选中的那份。
+     * 写入失败就退回刚做的备份，不留半份状态。
+     */
+    private void restoreBackup(@NonNull java.io.File file) {
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            String message;
+            boolean ok = false;
+            org.telegram.ox.ui.skin.SkinStore store =
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+            java.io.File safety = null;
+            try {
+                org.telegram.ox.ui.skin.SkinDocument current = SkinEngine.document();
+                if (current != null) {
+                    safety = store.backup(current, System.currentTimeMillis());
+                }
+                org.telegram.ox.ui.skin.SkinDocument old =
+                        org.telegram.ox.ui.skin.SkinDocument.fromJson(
+                                new org.json.JSONObject(readText(file)));
+                SkinEngine.setDocument(old, old.tokens, old.isDark());
+                if (!store.saveCurrent(old)) {
+                    throw new IllegalStateException("写入皮肤文件失败");
+                }
+                message = "已恢复：" + file.getName();
+                ok = true;
+            } catch (Throwable t) {
+                String detail = t.getMessage();
+                message = "恢复失败：" + (detail == null || detail.isEmpty()
+                        ? t.getClass().getSimpleName() : detail);
+                if (safety != null) {
+                    try {
+                        org.telegram.ox.ui.skin.SkinDocument cur =
+                                org.telegram.ox.ui.skin.SkinDocument.fromJson(
+                                        new org.json.JSONObject(readText(safety)));
+                        SkinEngine.setDocument(cur, cur.tokens, cur.isDark());
+                        store.saveCurrent(cur);
+                        message = message + "\n\n已退回恢复前的状态。";
+                    } catch (Throwable t2) {
+                        message = message + "\n\n退回也失败了：" + t2.getMessage();
+                    }
+                }
+            }
+            final String text = message;
+            final boolean applied = ok;
+            org.telegram.ox.OxRuntime.runOnUi(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                org.telegram.ox.ui.component.OxDialog.alert(this, "恢复备份", text, "好");
+                if (applied) {
+                    try {
+                        recreate();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        });
+    }
+
+    /** 读文本文件。 */
+    @NonNull
+    private static String readText(@NonNull java.io.File f) throws java.io.IOException {
+        StringBuilder sb = new StringBuilder();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"))) {
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line).append('\n');
+        }
+        return sb.toString();
     }
 
     @Override

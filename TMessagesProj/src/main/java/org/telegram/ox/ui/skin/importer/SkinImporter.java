@@ -176,6 +176,12 @@ public final class SkinImporter {
                 } catch (Exception t) {
                 org.telegram.ox.OxLog.w("SkinImporter", "操作失败", t);
                 }
+                // 记一条 UNMAPPED 映射。
+                //
+                // 原来只把值塞进 extensions，不记映射——于是 unmappedCount()
+                // 永远返回 0，界面上的「未映射 N 项」永远是 0，用户看不到
+                // 哪些字段没进来（P02 的「未映射说明」因此失效）。
+                mappings.add(new Mapping(k, null, Mapping.UNMAPPED, null));
             }
         }
         doc.extensions = extensions;
