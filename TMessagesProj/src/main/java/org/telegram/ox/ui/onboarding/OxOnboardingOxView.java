@@ -1322,7 +1322,81 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(16));
 
+        // 安装入口（R03）：现在装 / 稍后到设置装。
+        //
+        // 原来这一页只有状态、镜像源、版本、组件勾选，没有任何安装入口——
+        // 用户勾完组件不知道下一步做什么，状态文案还写着「回到第 5 步」，
+        // 而第 5 步根本没有安装动作。
+        col.addView(groupTitle("安装"), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout installCard = card();
+        installCard.addView(row("现在安装", "下载并解包，约 30 MB", null, null,
+                () -> installNow()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        installCard.addView(divider());
+        installCard.addView(row("稍后到设置安装", "设置 › 终端 › 安装 OxLinux 容器", null, null,
+                () -> skipInstall()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(installCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(16));
 
+        updateContainerStatus();
+    }
+
+    /**
+     * 现在安装容器。
+     *
+     * <p>跟设置页走同一个入口 {@code OxContainerManager.ensureInstalled()}，
+     * 不另写一套——两条路径必须是同一件事，否则装出来的东西可能不一样。
+     */
+    private void installNow() {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        if (org.telegram.ox.OxContainerManager.getState()
+                == org.telegram.ox.OxContainerManager.STATE_INSTALLING) {
+            OxDialog.toast(act, "正在安装，请稍候");
+            return;
+        }
+        if (org.telegram.ox.OxContainerManager.isRootfsReady()) {
+            OxDialog.toast(act, "容器已经装好了");
+            updateContainerStatus();
+            return;
+        }
+        OxMode.setContainerEnabled(true);
+        final Runnable closer = OxDialog.progress(act, "正在安装容器…（约 30 MB）");
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            String message;
+            try {
+                String r = org.telegram.ox.OxContainerManager.ensureInstalled();
+                message = "ready".equals(r)
+                        ? "安装完成。\n\n" + org.telegram.ox.OxContainerManager.rootfsDiagnostics()
+                        : "安装失败：" + r;
+            } catch (Throwable t) {
+                message = "安装失败：" + (t.getMessage() == null
+                        ? t.getClass().getSimpleName() : t.getMessage());
+            }
+            final String text = message;
+            org.telegram.ox.OxRuntime.runOnUi(() -> {
+                closer.run();
+                if (act.isFinishing() || act.isDestroyed()) return;
+                OxDialog.alert(act, "OxLinux 容器", text);
+                updateContainerStatus();
+            });
+        });
+    }
+
+    /**
+     * 稍后到设置安装。
+     *
+     * <p>不假装装过：只记下「用户选择稍后」，并在状态里写清去哪装。
+     * 容器保持未启用，用户到设置里点安装时才真正开始。
+     */
+    private void skipInstall() {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        OxMode.setContainerEnabled(false);
+        OxDialog.toast(act, "已跳过。随时可在 设置 › 终端 里安装。");
         updateContainerStatus();
     }
 
@@ -1337,11 +1411,13 @@ public class OxOnboardingOxView extends FrameLayout {
                 ? color("foreground", 0xFF0A251F)
                 : color("muted", 0xFF666D60));
         if (containerStatusSub != null) {
+            // 状态文案指向真实存在的操作。
+            // 原来写「回到第 5 步选择…以启用」，但第 5 步没有安装动作，
+            // 用户照着做只会迷路（R03）。
             containerStatusSub.setText(on
-                    ? "\u4f60\u53ef\u4ee5\u5728\u8bbe\u7f6e\u4e2d\u5173\u95ed"
-                    : "\u56de\u5230\u7b2c 5 \u6b65\u9009\u62e9\u300c API Key \u300d"
-                        + "\u6216\u300c\u5728 OxLinux \u4e2d\u8fd0\u884c Agent\u300d"
-                        + "\u4ee5\u542f\u7528");
+                    ? "\u5df2\u5b89\u88c5\u5e76\u542f\u7528\uff0c\u53ef\u4ee5\u5728\u8bbe\u7f6e\u91cc\u5173\u95ed"
+                    : "\u70b9\u4e0a\u9762\u7684\u300c\u73b0\u5728\u5b89\u88c5\u300d\u5f00\u59cb\uff0c"
+                        + "\u6216\u7a0d\u540e\u5230 \u8bbe\u7f6e \u203a \u7ec8\u7aef \u91cc\u5b89\u88c5");
             containerStatusSub.setTextColor(color("muted", 0xFF666D60));
         }
     }
