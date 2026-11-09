@@ -266,8 +266,15 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 view.refreshValues();
                 break;
             case "localmode":
+                // 纯本地应用没有可切的云端，这一行只做说明，不跳转。
+                // 原来跳到界面调节页，跟「本地模式」毫无关系（O02）。
+                org.telegram.ox.ui.component.OxDialog.alert(this,
+                        "\u672c\u5730\u8fd0\u884c",
+                        "\u6240\u6709 Agent\u3001\u5bf9\u8bdd\u3001\u5de5\u4f5c\u533a\u4e0e"
+                                + "\u8bb0\u5fc6\u90fd\u5b58\u5728\u8fd9\u53f0\u8bbe\u5907\u4e0a\uff0c"
+                                + "\u4e0d\u4f1a\u4e0a\u4f20\u5230\u4efb\u4f55\u670d\u52a1\u5668\u3002");
+                break;
             case "privmode":
-                // 本地模式跟 UI 选择绑在一起，跳过去让用户自己选
                 startActivity(new android.content.Intent(this,
                         org.telegram.ox.ui.settings.OxTuneActivity.class));
                 break;

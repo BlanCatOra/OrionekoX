@@ -163,7 +163,7 @@ public class OxSettingsView extends FrameLayout {
     private static final String[][][] GROUPS = {
         {   // 账户（折叠组）
             {"account", "nickname", "edit", "\u6635\u79f0\u4e0e\u5934\u50cf"},
-            {"account", "localmode", "check", "\u672c\u5730\u6a21\u5f0f"},
+            {"account", "localmode", "check", "\u672c\u5730\u8fd0\u884c"},
             {"account", "backup", "file", "\u6570\u636e\u4e0e\u5907\u4efd"},
         },
         {   // 外观（子页组）
@@ -747,6 +747,11 @@ public class OxSettingsView extends FrameLayout {
             case "nickname":
                 return org.telegram.ox.OxMode.getNickname();
             case "localmode":
+                // 这一行原来显示 isOxUi()——那是「界面是不是 OxUI」，
+                // 跟「本地模式」不是一回事；点它还跳到界面调节页。
+                // 名称、值、行为三者对不上（O02）。改成如实说明：
+                // 这个应用本来就纯本地运行，没有云端可切。
+                return "\u5168\u90e8\u6570\u636e\u5728\u672c\u673a";
             case "privmode":
                 return org.telegram.ox.OxMode.isOxUi() ? "\u5f00\u542f" : "\u5173\u95ed";
             case "group": {
