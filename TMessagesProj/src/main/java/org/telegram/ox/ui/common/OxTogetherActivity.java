@@ -7,7 +7,9 @@ import android.os.Bundle;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
@@ -76,15 +78,33 @@ public class OxTogetherActivity extends OxCardPageActivity {
 
         col.addView(gap(16));
 
-        // 改起始日
-        LinearLayout edit = card();
-        edit.addView(row("修改起始日", "点一下"));
-        edit.setOnClickListener(v -> editStartDate());
+        // 改起始日：居中独立长条（G03）。
+        //
+        // 原来是普通卡片行「修改起始日 / 点一下」，跟上面的信息行长得一样，
+        // 看不出这是个操作。改成独立长条、文字居中、强调色。
+        TextView edit = new TextView(this);
+        edit.setText("修改起始日");
+        edit.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+        edit.setTypeface(org.telegram.ox.ui.font.OxFonts.medium(this));
+        edit.setIncludeFontPadding(false);
+        edit.setGravity(android.view.Gravity.CENTER);
+        edit.setTextColor(color("accentText", 0xFF567500));
+        android.graphics.drawable.GradientDrawable bar =
+                new android.graphics.drawable.GradientDrawable();
+        bar.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        bar.setColor(color("surface", 0xFFFFFDF7));
+        bar.setCornerRadius(dp(14));
+        edit.setBackground(bar);
         edit.setClickable(true);
         edit.setFocusable(true);
         edit.setContentDescription("修改起始日");
+        edit.setOnClickListener(v -> editStartDate());
         org.telegram.ox.ui.motion.OxMotion.press(edit);
-        col.addView(edit, cardLp());
+        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        editLp.leftMargin = dp(16);
+        editLp.rightMargin = dp(16);
+        col.addView(edit, editLp);
     }
 
     /** 起始日。 */
@@ -94,15 +114,30 @@ public class OxTogetherActivity extends OxCardPageActivity {
                 .getString(KEY_START, today());
     }
 
-    /** 改起始日。 */
+    /**
+     * 改起始日。
+     *
+     * <p>用系统日期选择器（可滚动选年月日），不是让用户手打字符串——
+     * 手打要记格式、打错了还不报错（G03）。
+     */
     private void editStartDate() {
-        org.telegram.ox.ui.component.OxDialog.prompt(this, "起始日",
-                startDate(), text -> {
-                    if (text == null || text.trim().isEmpty()) return;
-                    getSharedPreferences(PREF, MODE_PRIVATE).edit()
-                            .putString(KEY_START, text.trim()).apply();
-                    rebuild();
-                });
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        try {
+            java.text.SimpleDateFormat f =
+                    new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault());
+            java.util.Date parsed = f.parse(startDate());
+            if (parsed != null) c.setTime(parsed);
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxTogether", "起始日解析失败用今天", t);
+        }
+        new android.app.DatePickerDialog(this, (view, year, month, day) -> {
+            String picked = String.format(java.util.Locale.US, "%04d-%02d-%02d",
+                    year, month + 1, day);
+            getSharedPreferences(PREF, MODE_PRIVATE).edit()
+                    .putString(KEY_START, picked).apply();
+            rebuild();
+        }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH),
+                c.get(java.util.Calendar.DAY_OF_MONTH)).show();
     }
 
     /** 从起始日到今天的天数。 */
