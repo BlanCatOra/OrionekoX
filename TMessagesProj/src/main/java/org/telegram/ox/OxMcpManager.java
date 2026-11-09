@@ -36,6 +36,13 @@ public class OxMcpManager {
         public String url;
         public boolean enabled = true;
         public String headersJson = "";   // optional extra headers, e.g. {"Authorization":"Bearer x"}
+        /**
+         * 传输方式：{@code http}（默认，Streamable HTTP）或 {@code stdio}
+         * （容器内常驻子进程）。
+         */
+        public String transport = "http";
+        /** stdio 传输要执行的容器内命令；http 传输忽略。 */
+        public String command = "";
         // runtime state
         public volatile String sessionId;
         public volatile int toolCount = -1;      // -1 = never refreshed
@@ -101,6 +108,8 @@ public class OxMcpManager {
     private static final Object IO_LOCK = new Object();
     private static final List<McpServer> servers = new ArrayList<>();
     private static final Map<String, OxTool> mcpTools = new ConcurrentHashMap<>();
+    /** stdio 传输的常驻会话，按 server id 复用。 */
+    private static final Map<String, OxStdioSession> stdioSessions = new ConcurrentHashMap<>();
     private static volatile boolean loaded;
 
     // ---------------- store ----------------
@@ -484,9 +493,53 @@ public class OxMcpManager {
         return "structuredContent: " + structured.toString();
     }
 
+    /**
+     * stdio 传输的 JSON-RPC。
+     *
+     * <p>会话按 server id 复用：同一个 MCP 服务不该每次调用都重启进程。
+     * 进程死了就丢掉重建一次，重建还失败就明确报错。
+     */
+    private static JSONObject rpcStdio(McpServer s, String method, JSONObject params, int readTimeout)
+            throws Exception {
+        if (s.command == null || s.command.trim().isEmpty()) {
+            throw new IllegalStateException("stdio MCP 服务没有配置命令");
+        }
+        OxStdioSession session = stdioSessions.get(s.id);
+        if (session == null || !session.alive()) {
+            if (session != null) {
+                session.close();
+                stdioSessions.remove(s.id);
+            }
+            session = OxStdioSession.start(s.command, OxStdioSession.DEFAULT_TIMEOUT_MS);
+            stdioSessions.put(s.id, session);
+        }
+        try {
+            return session.call(method, params, readTimeout > 0 ? readTimeout : OxStdioSession.DEFAULT_TIMEOUT_MS);
+        } catch (java.io.IOException failure) {
+            // 会话坏了：关掉，下次调用重建。本次如实报错。
+            session.close();
+            stdioSessions.remove(s.id);
+            throw failure;
+        }
+    }
+
+    /** 关掉所有 stdio 会话。进程退出或用户停用服务时调用。 */
+    public static void closeStdioSessions() {
+        for (OxStdioSession session : stdioSessions.values()) {
+            try {
+                session.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        stdioSessions.clear();
+    }
+
     // ---------------- JSON-RPC over Streamable HTTP ----------------
 
     private static JSONObject rpc(McpServer s, String method, JSONObject params, int connectTimeout, int readTimeout) throws Exception {
+        if ("stdio".equals(s.transport)) {
+            return rpcStdio(s, method, params, readTimeout);
+        }
         int id = nextId();
         JSONObject req = new JSONObject();
         req.put("jsonrpc", "2.0");

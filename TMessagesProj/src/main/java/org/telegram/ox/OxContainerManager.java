@@ -194,6 +194,34 @@ public class OxContainerManager {
                 "-w",cwd,shell,"-i"};
     }
 
+    /**
+     * 容器内跑一条非交互命令的 argv，供 stdio 会话使用。
+     *
+     * <p>与 {@link #terminalArguments} 的区别：那个给交互式 PTY 用（带 -i，
+     * 要 shell 提示符）；这个给「启动一个常驻子进程、stdin/stdout 走协议」
+     * 用，所以是 {@code dash -lc <command>}，不带 -i。
+     *
+     * <p>绑定项与 run() / terminalArguments() 保持同一套最小集：只绑
+     * /dev/urandom 和 /proc/self/fd。多绑 /dev 或 /proc 会在 untrusted_app
+     * 域下被 SELinux 拒，proot 直接 signal 11。
+     */
+    public static String[] stdioArguments(@NonNull String command) throws java.io.IOException {
+        if (command == null || command.trim().isEmpty()) {
+            throw new java.io.IOException("命令为空。");
+        }
+        if (!isRootfsReady()) throw new java.io.IOException("容器尚未安装，请先到终端设置安装。");
+        File proot = prootBinary();
+        if (!proot.canExecute()) throw new java.io.IOException("当前设备没有可执行的容器后端。");
+        File tmp = new File(filesDir(), "proot-tmp");
+        if (!tmp.isDirectory() && !tmp.mkdirs()) throw new java.io.IOException("无法创建容器临时目录。");
+        String shell = new File(rootfsDir(), "usr/bin/dash").exists() ? "/usr/bin/dash" : shellPath();
+        return new String[]{proot.getAbsolutePath(), "--kill-on-exit", "-r",
+                rootfsDir().getAbsolutePath(),
+                "-b", "/dev/urandom:/dev/urandom",
+                "-b", "/proc/self/fd:/proc/self/fd",
+                "-w", "/root", shell, "-lc", command};
+    }
+
     /** Diagnostics: file counts + key binaries in the extracted rootfs (no proot involved). */
     public static String rootfsDiagnostics() {
         try {
