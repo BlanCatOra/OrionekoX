@@ -161,6 +161,18 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             String saved = org.telegram.ox.OxDrafts.load(this, currentAgent.id);
             if (saved != null && !saved.isEmpty()) chat.setDraftText(saved);
         }
+        // 外部带进来的草稿（L04「请 Agent 回信」）。
+        //
+        // 优先级高于本地草稿：用户从信件页点「请 Agent 回信」是明确
+        // 要发这封信的内容，被上次没发完的旧草稿盖掉就错了。
+        if (getIntent() != null) {
+            String incoming = getIntent().getStringExtra("draft");
+            if (incoming != null && !incoming.trim().isEmpty()) {
+                chat.setDraftText(incoming);
+                // 用掉就清掉，避免旋转屏幕后又盖回来。
+                getIntent().removeExtra("draft");
+            }
+        }
 
         long t0 = System.currentTimeMillis();
         List<ChatMessage> msgs = buildMessages(count);

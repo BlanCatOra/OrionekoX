@@ -376,6 +376,41 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     // ══════════════════════════════════════════════════════
 
     /**
+     * 请 Agent 回信（L04）。
+     *
+     * <p>把信件正文作为草稿带到聊天页——用户在那边确认后发出，Agent 的
+     * 回复就是回信。不在这里直接调 Agent：那要管流式、工具轮次、取消，
+     * 等于把聊天页的整套逻辑搬过来，两份实现迟早走偏。
+     *
+     * <p>没有可用的 Agent 时明确说，不静默失败。
+     */
+    private void askAgentToReply(@NonNull Item item) {
+        java.util.List<org.telegram.ox.OxAgent> agents = null;
+        try {
+            agents = org.telegram.ox.OxAgentStore.listAgents();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.w("OxListCard", "读 agent 失败", t);
+        }
+        if (agents == null || agents.isEmpty()) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "还没有 Agent，先去建一个");
+            return;
+        }
+        // 优先选配了 baseUrl 的——没配的走离线回显，回信没有意义。
+        org.telegram.ox.OxAgent pick = null;
+        for (org.telegram.ox.OxAgent a : agents) {
+            if (a.baseUrl != null && !a.baseUrl.trim().isEmpty()) { pick = a; break; }
+        }
+        if (pick == null) pick = agents.get(0);
+
+        String body = item.sub == null || item.sub.trim().isEmpty() ? item.title : item.sub;
+        android.content.Intent i = new android.content.Intent(this,
+                org.telegram.ox.ui.chat.OxChatActivity.class);
+        i.putExtra("agent_id", pick.id);
+        i.putExtra("draft", body);
+        startActivity(i);
+    }
+
+    /**
      * 周概览卡（L02）。
      *
      * <p>四块内容：
@@ -554,6 +589,30 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
 
     private void render() {
         content.removeAllViews();
+
+        // 定时送达（L04）。
+        //
+        // 信件原来只有「改状态」手动切换——用户设了送达时间，到点了
+        // 也不会自己寄出，得手动点。这里在每次渲染前检查一遍：状态是
+        // queued 且 at 已过，就自动转 sent。
+        //
+        // 放在 render 开头而不是定时器里：列表页不是常驻的，用定时器
+        // 会漏掉「应用没开时到点」的情况；渲染时补算反而不会漏。
+        if (KIND_LETTER.equals(kind)) {
+            long now = System.currentTimeMillis();
+            boolean changed = false;
+            for (Item it : items) {
+                if ("queued".equals(it.status) && it.at > 0 && it.at <= now) {
+                    it.status = "sent";
+                    it.edited = now;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                sortItems();
+                save();
+            }
+        }
 
         // 「这周」的周概览（L02）。
         //
@@ -915,6 +974,14 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         } else if (KIND_LETTER.equals(kind)) {
             labels.add("改状态");
             actions.add(() -> pickLetterStatus(item));
+            // 请 Agent 回信（L04）。
+            //
+            // 信件原来只有「改状态」手动切换——没有 Agent 回信这条路。
+            // 这里把信件正文作为草稿带到聊天页，用户在那边发出去，
+            // Agent 的回复就是回信。不在列表页直接调 Agent：那要管
+            // 流式、工具轮次、取消，等于把聊天页的整套逻辑搬过来。
+            labels.add("请 Agent 回信");
+            actions.add(() -> askAgentToReply(item));
         } else if (KIND_RECORD.equals(kind) || KIND_DIARY.equals(kind)
                 || KIND_TODO.equals(kind) || KIND_WEEK.equals(kind)) {
             labels.add("改时间");
