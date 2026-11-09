@@ -1,0 +1,605 @@
+package org.telegram.ox.ui.chat;
+
+import android.content.Context;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.method.LinkMovementMethod;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.text.style.ClickableSpan;
+import android.text.style.ReplacementSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StrikethroughSpan;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.shell.OxMaterial;
+import org.telegram.ox.ui.shell.OxPresentation;
+import org.telegram.ox.ui.skin.ResolvedStyle;
+import org.telegram.ox.ui.skin.SkinEngine;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 消息正文的原生结构化阅读视图。
+ *
+ * <p>把 {@link RichText} 解析出的块画成真正的排版：标题按级别、列表带缩进、
+ * 代码块等宽带底、表格按列对齐、公式居中、引用带竖线。全部用原生 View 和
+ * Spannable，一条消息不开 WebView。
+ *
+ * <p>原文不改写：{@link RichText.Block#text} 和源码区间保持原样，复制和模型
+ * 历史继续拿 {@code msg.text()}。这里只决定同一批字符怎么排。
+ *
+ * <p>流式尾部按字面处理：没闭合的围栏仍画成代码块但没有收尾边距，半截表格
+ * 退回段落，不做任何补全。
+ */
+final class RichTextView extends LinearLayout {
+
+    /** 点击链接的回调。 */
+    interface OnLink {
+        void onLink(@NonNull String target);
+    }
+
+    /** 超过这个长度就退回单 TextView，避免一屏几百个块拖慢布局。 */
+    static final int MAX_BLOCKS = 400;
+
+    @NonNull private final List<TextView> textViews = new ArrayList<>();
+    @NonNull private final List<View> decorations = new ArrayList<>();
+    @Nullable private OnLink onLink;
+    @Nullable private RichText.Display[] displays;
+    @Nullable private RichText.Block[] blocks;
+
+    private int textColor = 0xFF1D1D1F;
+    private int secondaryColor = 0xFF51545B;
+    private int mutedColor = 0xFF72767F;
+    private int accentColor = 0xFF486A24;
+    private int codeBackground = 0x0F000000;
+    private int surfaceColor = 0xFFFFFFFF;
+    private int borderColor = 0x1A000000;
+    private int ruleColor = 0x33000000;
+
+    RichTextView(@NonNull Context context) {
+        super(context);
+        setOrientation(VERTICAL);
+        setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    void setOnLink(@Nullable OnLink l) {
+        onLink = l;
+    }
+
+    /**
+     * 绑定正文。
+     *
+     * @param source 原始正文，逐字不改
+     * @return 是否走了结构化排版
+     */
+    boolean bind(@Nullable String source) {
+        String text = source == null ? "" : source;
+        List<RichText.Block> parsed = RichText.parse(text);
+        if (!RichText.structured(parsed) || parsed.size() > MAX_BLOCKS) {
+            clear();
+            return false;
+        }
+        blocks = parsed.toArray(new RichText.Block[0]);
+        displays = new RichText.Display[blocks.length];
+        for (int i = 0; i < blocks.length; i++) displays[i] = RichText.display(blocks[i]);
+        rebuild();
+        return true;
+    }
+
+    /** 皮肤或字号变了，重取颜色，不重建结构。 */
+    void restyle() {
+        resolveColors();
+        for (TextView view : textViews) view.setTextColor(textColor);
+        rebuild();
+    }
+
+    private void resolveColors() {
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        textColor = page.color("foreground", 0xFF0A251F);
+        secondaryColor = page.color("secondary", 0xFF4C5C4F);
+        mutedColor = page.color("muted", 0xFF666D60);
+        accentColor = page.color("accentText", 0xFF567500);
+        surfaceColor = page.color("background", SkinEngine.isDark() ? 0xFF101318 : 0xFFFFFFFF);
+        if (OxMaterial.enabled()) {
+            boolean dark = SkinEngine.isDark();
+            textColor = OxMaterial.foreground(dark);
+            secondaryColor = OxMaterial.muted(dark);
+            mutedColor = dark ? 0xFF9A9EA6 : 0xFF72767F;
+            surfaceColor = OxMaterial.background(dark);
+        }
+        codeBackground = (SkinEngine.isDark() ? 0x1A : 0x0A) << 24 | textColor & 0xFFFFFF;
+        borderColor = (SkinEngine.isDark() ? 0x24 : 0x14) << 24 | textColor & 0xFFFFFF;
+        ruleColor = (SkinEngine.isDark() ? 0x3D : 0x29) << 24 | textColor & 0xFFFFFF;
+    }
+
+    private void clear() {
+        removeAllViews();
+        textViews.clear();
+        decorations.clear();
+        displays = null;
+        blocks = null;
+    }
+
+    // ---------- 构建 ----------
+
+    private void rebuild() {
+        removeAllViews();
+        textViews.clear();
+        decorations.clear();
+        if (blocks == null || displays == null) return;
+        boolean first = true;
+        for (int i = 0; i < blocks.length; i++) {
+            RichText.Block block = blocks[i];
+            if (block.kind == RichText.Kind.BLANK) continue;
+            View view = build(block, displays[i]);
+            if (view == null) continue;
+            // 复用块自己给的布局参数：分隔线这类没有内容的 View 一旦被
+            // 改成 WRAP_CONTENT 就会量成 0 高，等于没画。
+            LinearLayout.LayoutParams lp = view.getLayoutParams() instanceof LinearLayout.LayoutParams
+                    ? (LinearLayout.LayoutParams) view.getLayoutParams()
+                    : new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (!first) lp.topMargin = dp(block.kind == RichText.Kind.HEADING
+                    ? RichTextStyle.BLOCK_GAP + RichTextStyle.HEADING_GAP_TOP
+                    : RichTextStyle.BLOCK_GAP);
+            addView(view, lp);
+            first = false;
+        }
+    }
+
+    @Nullable
+    private View build(@NonNull RichText.Block block, @NonNull RichText.Display shown) {
+        switch (block.kind) {
+            case HEADING:
+                return heading(block, shown);
+            case LIST_ITEM:
+                return listItem(block, shown);
+            case QUOTE:
+                return quote(block, shown);
+            case CODE:
+                return code(block);
+            case TABLE:
+                return table(block);
+            case FORMULA:
+                return formula(block, shown);
+            case RULE:
+                return rule();
+            case PARAGRAPH:
+            default:
+                return paragraph(shown);
+        }
+    }
+
+    @NonNull
+    private TextView paragraph(@NonNull RichText.Display shown) {
+        TextView view = textView(RichTextStyle.BODY_SP, RichTextStyle.BODY_LINE_MULT);
+        view.setText(styled(shown, RichTextStyle.BODY_SP));
+        return view;
+    }
+
+    @NonNull
+    private TextView heading(@NonNull RichText.Block block, @NonNull RichText.Display shown) {
+        int level = Math.max(1, Math.min(6, block.level));
+        float size = RichTextStyle.HEADING_SP[level - 1];
+        TextView view = textView(size, RichTextStyle.HEADING_LINE_MULT);
+        view.setTypeface(OxFonts.medium(getContext()));
+        SpannableStringBuilder builder = styled(shown, size);
+        // 标题整体加粗，但保留里面的行内代码等样式。
+        builder.setSpan(new StyleSpan(Typeface.BOLD), 0, builder.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        view.setText(builder);
+        view.setAccessibilityHeading(true);
+        return view;
+    }
+
+    @NonNull
+    private View listItem(@NonNull RichText.Block block, @NonNull RichText.Display shown) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(HORIZONTAL);
+        row.setGravity(Gravity.TOP);
+
+        int level = Math.max(0, Math.min(8, block.level));
+        String marker = block.marker == null || block.marker.isEmpty() ? "•" : block.marker;
+
+        TextView bullet = new TextView(getContext());
+        bullet.setText(marker);
+        bullet.setTextSize(TypedValue.COMPLEX_UNIT_SP, RichTextStyle.BODY_SP);
+        bullet.setTypeface(OxFonts.regular(getContext()));
+        bullet.setIncludeFontPadding(false);
+        bullet.setLineSpacing(0, RichTextStyle.BODY_LINE_MULT);
+        bullet.setTextColor(secondaryColor);
+        LinearLayout.LayoutParams bulletLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bulletLp.leftMargin = dp(RichTextStyle.LIST_INDENT * level);
+        bulletLp.rightMargin = dp(RichTextStyle.LIST_MARKER_GAP);
+        row.addView(bullet, bulletLp);
+
+        TextView body = textView(RichTextStyle.BODY_SP, RichTextStyle.BODY_LINE_MULT);
+        body.setText(styled(shown, RichTextStyle.BODY_SP));
+        row.addView(body, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 列表项不再单独参与块间距计算，外层统一加。
+        return row;
+    }
+
+    @NonNull
+    private View quote(@NonNull RichText.Block block, @NonNull RichText.Display shown) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(HORIZONTAL);
+
+        View bar = new View(getContext());
+        bar.setBackground(OxPresentation.rounded(accentColor, 0,
+                dp(RichTextStyle.QUOTE_BAR_W), 0));
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                dp(RichTextStyle.QUOTE_BAR_W), ViewGroup.LayoutParams.MATCH_PARENT);
+        barLp.rightMargin = dp(RichTextStyle.QUOTE_GAP);
+        row.addView(bar, barLp);
+
+        TextView body = textView(RichTextStyle.BODY_SP, RichTextStyle.BODY_LINE_MULT);
+        body.setText(styled(shown, RichTextStyle.BODY_SP));
+        body.setTextColor(secondaryColor);
+        row.addView(body, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    @NonNull
+    private View code(@NonNull RichText.Block block) {
+        LinearLayout wrap = new LinearLayout(getContext());
+        wrap.setOrientation(VERTICAL);
+        wrap.setBackground(OxPresentation.rounded(codeBackground, borderColor,
+                dp(RichTextStyle.CODE_RADIUS), dp(0.7f)));
+        int pad = dp(RichTextStyle.CODE_PAD);
+        wrap.setPadding(pad, pad, pad, pad);
+
+        // 语言标签：只有写了围栏语言才显示，不猜。
+        String language = block.marker == null ? "" : block.marker.trim();
+        if (!language.isEmpty()) {
+            TextView tag = new TextView(getContext());
+            tag.setText(language);
+            tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            tag.setTypeface(OxFonts.mono());
+            tag.setIncludeFontPadding(false);
+            tag.setTextColor(mutedColor);
+            tag.setLetterSpacing(0.06f);
+            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tagLp.bottomMargin = dp(6);
+            wrap.addView(tag, tagLp);
+        }
+
+        // 代码横向滚动，不折行：折行会破坏缩进和列对齐。
+        HorizontalScrollView scroll = new HorizontalScrollView(getContext());
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+
+        TextView code = new TextView(getContext());
+        code.setText(block.text == null ? "" : block.text);
+        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, RichTextStyle.CODE_SP);
+        code.setTypeface(OxFonts.mono());
+        code.setIncludeFontPadding(false);
+        code.setLineSpacing(0, RichTextStyle.CODE_LINE_MULT);
+        code.setTextColor(textColor);
+        code.setHorizontallyScrolling(true);
+        code.setSingleLine(false);
+        // 代码要能精确选中复制，保留原生选择行为。
+        code.setTextIsSelectable(true);
+        scroll.addView(code, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wrap.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (!block.closed) {
+            // 流式尾部：明确标出还没收尾，不假装代码已经完整。
+            TextView pending = new TextView(getContext());
+            pending.setText("仍在输出");
+            pending.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            pending.setTypeface(OxFonts.regular(getContext()));
+            pending.setIncludeFontPadding(false);
+            pending.setTextColor(mutedColor);
+            LinearLayout.LayoutParams pendingLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pendingLp.topMargin = dp(6);
+            wrap.addView(pending, pendingLp);
+        }
+        return wrap;
+    }
+
+    @NonNull
+    private View table(@NonNull RichText.Block block) {
+        List<List<String>> rows = block.rows;
+        if (rows == null || rows.isEmpty()) return paragraph(RichText.displayOf(block.text));
+
+        int columns = 0;
+        for (List<String> row : rows) columns = Math.max(columns, row.size());
+        if (columns == 0) return paragraph(RichText.displayOf(block.text));
+
+        // 每列按内容量宽度：等分会让「Name」被压成「Nam/e」。
+        // 先量出每列最宽的那个单元格，再按比例分配可用宽度。
+        int padH = dp(RichTextStyle.CELL_PAD_H);
+        int padV = dp(RichTextStyle.CELL_PAD_V);
+        // 测量必须用真正渲染的那个字体：DM Sans 比默认字体宽，
+        // 用默认字体量出来的宽度会让「Value」在真机上断成「Valu/e」。
+        TextPaint measure = new TextPaint();
+        measure.setAntiAlias(true);
+        measure.setTextSize(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, RichTextStyle.TABLE_SP,
+                getResources().getDisplayMetrics()));
+        int[] widths = new int[columns];
+        for (int r = 0; r < rows.size(); r++) {
+            List<String> row = rows.get(r);
+            measure.setTypeface(r == 0 ? OxFonts.medium(getContext()) : OxFonts.regular(getContext()));
+            for (int c = 0; c < columns; c++) {
+                String cell = c < row.size() ? row.get(c) : "";
+                RichText.Display shown = RichText.displayOf(cell);
+                widths[c] = Math.max(widths[c], (int) Math.ceil(measure.measureText(shown.text)));
+            }
+        }
+
+        LinearLayout grid = new LinearLayout(getContext());
+        grid.setOrientation(VERTICAL);
+        grid.setBackground(OxPresentation.rounded(0x00000000, borderColor,
+                dp(RichTextStyle.TABLE_RADIUS), dp(0.7f)));
+        grid.setClipToOutline(true);
+
+        for (int r = 0; r < rows.size(); r++) {
+            List<String> row = rows.get(r);
+            LinearLayout line = new LinearLayout(getContext());
+            line.setOrientation(HORIZONTAL);
+            line.setBaselineAligned(false);
+            if (r > 0) {
+                View divider = new View(getContext());
+                divider.setBackgroundColor(borderColor);
+                grid.addView(divider, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.7f))));
+            }
+            for (int c = 0; c < columns; c++) {
+                String cell = c < row.size() ? row.get(c) : "";
+                RichText.Display shown = RichText.displayOf(cell);
+                TextView view = new TextView(getContext());
+                view.setTextSize(TypedValue.COMPLEX_UNIT_SP, RichTextStyle.TABLE_SP);
+                view.setIncludeFontPadding(false);
+                view.setLineSpacing(0, RichTextStyle.TABLE_LINE_MULT);
+                view.setTextColor(r == 0 ? textColor : secondaryColor);
+                if (r == 0) view.setTypeface(OxFonts.medium(getContext()));
+                else view.setTypeface(OxFonts.regular(getContext()));
+                view.setText(styled(shown, RichTextStyle.TABLE_SP));
+                view.setPadding(padH, padV, padH, padV);
+                // 宽度按内容给，至少留一个字的余量；文字仍可换行，
+                // 但不会因为等分被压成两行。
+                // 多留 2dp：字体度量取整后差一像素就会换行。
+                LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
+                        Math.max(widths[c] + padH * 2 + dp(2), dp(28)),
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                line.addView(view, cellLp);
+                if (c < columns - 1) {
+                    View edge = new View(getContext());
+                    edge.setBackgroundColor(borderColor);
+                    line.addView(edge, new LinearLayout.LayoutParams(
+                            Math.max(1, dp(0.7f)), ViewGroup.LayoutParams.MATCH_PARENT));
+                }
+            }
+            grid.addView(line, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        // 列多的时候横向滚动，不把字压成一条。
+        HorizontalScrollView scroll = new HorizontalScrollView(getContext());
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(grid, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    @NonNull
+    private View formula(@NonNull RichText.Block block, @NonNull RichText.Display shown) {
+        LinearLayout wrap = new LinearLayout(getContext());
+        wrap.setOrientation(VERTICAL);
+        wrap.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        TextView view = new TextView(getContext());
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, RichTextStyle.FORMULA_SP);
+        view.setTypeface(OxFonts.serif(getContext()));
+        view.setIncludeFontPadding(false);
+        view.setGravity(Gravity.CENTER);
+        view.setTextColor(textColor);
+        // 公式排版引擎尚未接入：这里明确按原文显示，不假装已经渲染成数学式。
+        view.setText(shown.text);
+        wrap.addView(view, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (!block.closed) {
+            TextView pending = new TextView(getContext());
+            pending.setText("仍在输出");
+            pending.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            pending.setIncludeFontPadding(false);
+            pending.setTextColor(mutedColor);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(4);
+            wrap.addView(pending, lp);
+        }
+        return wrap;
+    }
+
+    @NonNull
+    private View rule() {
+        View line = new View(getContext());
+        // 分隔线用比边框更实的颜色：0.7dp 加 14% 透明度在深色底上等于没有。
+        line.setBackgroundColor(ruleColor);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        lp.topMargin = dp(RichTextStyle.RULE_GAP - RichTextStyle.BLOCK_GAP);
+        lp.bottomMargin = dp(RichTextStyle.RULE_GAP - RichTextStyle.BLOCK_GAP);
+        line.setLayoutParams(lp);
+        return line;
+    }
+
+    // ---------- 行内 ----------
+
+    @NonNull
+    private TextView textView(float size, float lineMult) {
+        TextView view = new TextView(getContext());
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+        view.setTypeface(OxFonts.regular(getContext()));
+        view.setIncludeFontPadding(false);
+        view.setLineSpacing(0, lineMult);
+        view.setTextColor(textColor);
+        view.setMovementMethod(LinkMovementMethod.getInstance());
+        view.setHighlightColor(0x00000000);
+        textViews.add(view);
+        return view;
+    }
+
+    /**
+     * 把显示文本和行内片段拼成 Spannable。
+     *
+     * <p>偏移来自 {@link RichText.Display}，已经对 {@code shown.text} 有效，
+     * 所以这里不再做任何位置修正。
+     */
+    @NonNull
+    private SpannableStringBuilder styled(@NonNull RichText.Display shown, float size) {
+        SpannableStringBuilder builder = new SpannableStringBuilder(shown.text);
+        for (RichText.Span span : shown.spans) {
+            if (span.start < 0 || span.end > builder.length() || span.end <= span.start) continue;
+            switch (span.style) {
+                case STRONG:
+                    builder.setSpan(new StyleSpan(Typeface.BOLD), span.start, span.end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    break;
+                case EMPHASIS:
+                    builder.setSpan(new StyleSpan(Typeface.ITALIC), span.start, span.end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    break;
+                case STRIKE:
+                    builder.setSpan(new StrikethroughSpan(), span.start, span.end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    break;
+                case CODE:
+                    // 用自绘圆角底而不是 BackgroundColorSpan：后者铺满整行高，
+                    // 在 1.5 倍行高下变成一块灰砖，看不出是行内代码。
+                    builder.setSpan(new InlineCodeSpan(codeBackground, textColor), span.start, span.end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    break;
+                case MATH:
+                    builder.setSpan(new TypefaceSpan("serif"), span.start, span.end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    builder.setSpan(new StyleSpan(Typeface.ITALIC), span.start, span.end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    break;
+                case LINK:
+                    builder.setSpan(new LinkSpan(span.target), span.start, span.end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    break;
+                default:
+                    break;
+            }
+        }
+        return builder;
+    }
+
+    /**
+     * 行内代码：等宽 + 贴合字形的圆角底色。
+     *
+     * <p>{@code ReplacementSpan} 能拿到这一段的实际宽度和字体度量，
+     * 所以底色只包住文字本身，不会铺满整行高度。
+     */
+    private static final class InlineCodeSpan extends ReplacementSpan {
+        private final int background;
+        private final int foreground;
+        private final float padH;
+        private final float radius;
+
+        InlineCodeSpan(int background, int foreground) {
+            this.background = background;
+            this.foreground = foreground;
+            this.padH = 3f;
+            this.radius = 4f;
+        }
+
+        @Override
+        public int getSize(@NonNull Paint paint, CharSequence text, int start, int end,
+                           @Nullable Paint.FontMetricsInt metrics) {
+            Paint old = new Paint(paint);
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextSize(paint.getTextSize() * 0.92f);
+            int width = Math.round(paint.measureText(text, start, end) + padH * 2);
+            if (metrics != null) {
+                Paint.FontMetricsInt fm = paint.getFontMetricsInt();
+                metrics.ascent = fm.ascent;
+                metrics.descent = fm.descent;
+                metrics.top = fm.top;
+                metrics.bottom = fm.bottom;
+            }
+            paint.set(old);
+            return width;
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end,
+                         float x, int top, int y, int bottom, @NonNull Paint paint) {
+            Paint old = new Paint(paint);
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextSize(paint.getTextSize() * 0.92f);
+            Paint.FontMetricsInt fm = paint.getFontMetricsInt();
+            // 底色只包住字形上下沿，不占满行高。
+            float ascent = y + fm.ascent;
+            float descent = y + fm.descent;
+            float inset = (descent - ascent) * 0.12f;
+            RectF box = new RectF(x, ascent - inset, x + getSize(paint, text, start, end, null),
+                    descent + inset);
+            Paint fill = new Paint();
+            fill.setAntiAlias(true);
+            fill.setColor(background);
+            canvas.drawRoundRect(box, radius, radius, fill);
+            paint.setColor(foreground);
+            canvas.drawText(text, start, end, x + padH, y, paint);
+            paint.set(old);
+        }
+    }
+
+    /** 链接：用强调色 + 下划线，点击交给宿主处理，不直接开浏览器。 */
+    private final class LinkSpan extends ClickableSpan {
+        @Nullable private final String target;
+
+        LinkSpan(@Nullable String target) {
+            this.target = target;
+        }
+
+        @Override
+        public void updateDrawState(@NonNull TextPaint paint) {
+            paint.setColor(accentColor);
+            paint.setUnderlineText(true);
+        }
+
+        @Override
+        public void onClick(@NonNull View widget) {
+            if (target != null && onLink != null) onLink.onLink(target);
+        }
+    }
+
+    private int dp(float value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+}

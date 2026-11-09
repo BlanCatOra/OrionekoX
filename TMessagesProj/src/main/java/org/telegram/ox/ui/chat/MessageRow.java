@@ -63,6 +63,8 @@ final class MessageRow extends FrameLayout {
     @NonNull private final TextView name;
     @NonNull private final TextView time;
     @NonNull private final TextView body;
+    /** 结构化阅读视图。只有正文需要排版时才占位，纯文本仍走 body。 */
+    @NonNull private final RichTextView rich;
     @NonNull private final OxAttachmentView attachment;
     @NonNull private final TextView plainTime;
     @NonNull private final TextView delivery;
@@ -167,6 +169,12 @@ final class MessageRow extends FrameLayout {
         body.setIncludeFontPadding(false);
         body.setLineSpacing(0, OxChatSpec.BODY_LINE_MULT);
         content.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 结构化阅读：跟 body 同一个位置，二选一显示。
+        rich = new RichTextView(context);
+        rich.setVisibility(GONE);
+        content.addView(rich, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         attachment=new OxAttachmentView(context);
@@ -431,6 +439,30 @@ final class MessageRow extends FrameLayout {
         }
     }
 
+    /**
+     * 绑定正文：能结构化就结构化，否则回退到原来的单 TextView。
+     *
+     * <p>回退不是降级：纯文本、超长正文和解析预算用完的情况都走 body，
+     * 显示的字跟原来完全一样。结构化只改变同一批字符怎么排。
+     */
+    private void bindBody(@NonNull ChatMessage msg, boolean attachmentOnly) {
+        boolean shown = !attachmentOnly;
+        if (!shown) {
+            body.setVisibility(GONE);
+            rich.setVisibility(GONE);
+            return;
+        }
+        boolean structured = rich.bind(msg.text());
+        if (structured) {
+            body.setVisibility(GONE);
+            rich.setVisibility(VISIBLE);
+        } else {
+            rich.setVisibility(GONE);
+            body.setVisibility(VISIBLE);
+            body.setText(msg.text());
+        }
+    }
+
     void bind(@NonNull ChatMessage msg,@Nullable Boolean savedExpanded) {
         bound = msg;
         String status = deliveryLabel(msg.entry.delivery);
@@ -447,6 +479,7 @@ final class MessageRow extends FrameLayout {
         };
         setOnLongClickListener(lp);
         body.setOnLongClickListener(lp);
+        rich.setOnLongClickListener(lp);
         attachment.bind(msg.kind==ChatMessage.Kind.IMAGE||msg.kind==ChatMessage.Kind.FILE?msg.entry:null,lp);
 
         boolean out = msg.isOut();
@@ -459,10 +492,9 @@ final class MessageRow extends FrameLayout {
         if (plainMode&&!flat) {
             bar.setVisibility(GONE);
             headRow.setVisibility(GONE);
-            body.setVisibility(attachmentOnly ? GONE : VISIBLE);
+            bindBody(msg, attachmentOnly);
             flatRow.setVisibility(GONE);
             flatBody.setVisibility(GONE);
-            body.setText(msg.text());
             body.setGravity(Gravity.START);
             root.setPadding(dp(20), 0, dp(20), dp(12));
             // 时间单独一行放在正文下面（headRow 隐藏了，时间不能放那里）
@@ -527,10 +559,9 @@ final class MessageRow extends FrameLayout {
             flatRow.setVisibility(VISIBLE);
             bindFlat(msg,savedExpanded);
         } else {
-            body.setVisibility(attachmentOnly ? GONE : VISIBLE);
+            bindBody(msg, attachmentOnly);
             flatRow.setVisibility(GONE);
             flatBody.setVisibility(GONE);
-            body.setText(msg.text());
             body.setGravity(out ? Gravity.END : Gravity.START);
         }
 
@@ -631,6 +662,7 @@ final class MessageRow extends FrameLayout {
         name.setTextColor(secondary);
         time.setTextColor(muted);
         body.setTextColor(text);
+        rich.restyle();
         flatMeta.setTextColor(muted);
         flatBodyText.setTextColor(secondary);
         previewStatus.setTextColor(secondary);
@@ -710,6 +742,7 @@ final class MessageRow extends FrameLayout {
 
     void release() {
         if(outputDialog!=null){outputDialog.dismiss();outputDialog=null;}
+        rich.bind(null);
         attachment.release();
         toolPresentation=null;
         bound = null;
