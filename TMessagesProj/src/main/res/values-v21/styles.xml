@@ -11,22 +11,6 @@
 
     <!--THEMES-->
 
-    <style name="Theme.TMessages.Start" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowActionBar">false</item>
-        <item name="android:windowNoTitle">true</item>
-        <item name="android:actionBarStyle">@style/ActionBar.Transparent.TMessages.Start</item>
-        <item name="android:colorBackground">@color/ox_startup_background</item>
-        <item name="android:windowBackground">@drawable/ox_startup_window</item>
-        <item name="android:windowContentOverlay">@null</item>
-        <item name="android:colorPrimaryDark">@color/ox_startup_background</item>
-        <item name="android:colorPrimary">@color/ox_startup_background</item>
-        <item name="android:navigationBarColor">@color/ox_startup_background</item>
-        <item name="android:textViewStyle">@style/MyTextViewStyle</item>
-        <item name="android:forceDarkAllowed">false</item>
-        <item name="android:statusBarColor">@color/ox_startup_background</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
-    </style>
 
     <style name="Theme.TMessages" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowActionBar">false</item>
