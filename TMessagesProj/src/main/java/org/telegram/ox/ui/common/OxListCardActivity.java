@@ -185,6 +185,8 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
 
     @NonNull
     private final List<Item> items = new ArrayList<>();
+    /** 当前搜索关键词，空串表示不过滤（L03）。 */
+    @NonNull private String query = "";
 
     @Override
     protected void onCreate(@Nullable Bundle b) {
@@ -258,8 +260,19 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        View spacer = new View(this);
-        header.addView(spacer, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
+        // 搜索按钮（L03）。
+        //
+        // 原来这里是空占位——列表页没有任何检索入口，记录攒多了只能
+        // 一条条往下翻。L03 要求「可检索的生活时间线」。
+        ImageView search = new ImageView(this);
+        search.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        search.setImageDrawable(new OxIconDrawable(OxIcons.get("search")));
+        search.setTag("search");
+        search.setBackground(null);
+        search.setContentDescription("搜索");
+        search.setOnClickListener(v -> showSearch());
+        OxMotion.press(search);
+        header.addView(search, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
 
         return header;
     }
@@ -362,8 +375,51 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     // 渲染
     // ══════════════════════════════════════════════════════
 
+    /**
+     * 弹搜索框（L03）。
+     *
+     * <p>空词等于清除过滤。搜标题、正文、标签三处，不区分大小写。
+     */
+    private void showSearch() {
+        org.telegram.ox.ui.component.OxDialog.prompt(this, "搜索", query, "搜索", text -> {
+            query = text == null ? "" : text.trim();
+            render();
+        });
+    }
+
     private void render() {
         content.removeAllViews();
+
+        // 按搜索词过滤（L03）。空词不过滤。
+        final List<Item> shown = new ArrayList<>();
+        if (query.isEmpty()) {
+            shown.addAll(items);
+        } else {
+            String q = query.toLowerCase(java.util.Locale.getDefault());
+            for (Item it : items) {
+                if (it.title != null && it.title.toLowerCase(java.util.Locale.getDefault()).contains(q)) {
+                    shown.add(it);
+                } else if (it.sub != null && it.sub.toLowerCase(java.util.Locale.getDefault()).contains(q)) {
+                    shown.add(it);
+                } else if (it.tags != null && it.tags.toLowerCase(java.util.Locale.getDefault()).contains(q)) {
+                    shown.add(it);
+                }
+            }
+        }
+
+        if (shown.isEmpty() && !query.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setText("没有匹配「" + query + "」的内容。");
+            none.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            none.setTypeface(OxFonts.regular(this));
+            none.setIncludeFontPadding(false);
+            none.setGravity(Gravity.CENTER);
+            none.setTextColor(color("muted", 0xFF666D60));
+            none.setPadding(0, dp(80), 0, 0);
+            content.addView(none, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return;
+        }
 
         if (items.isEmpty()) {
             TextView empty = new TextView(this);
@@ -386,9 +442,9 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         // 便签且选了颜色时，卡片底色用便签色；否则用皮肤 surface。
         int cardColor = color("surface", 0xFFFFFDF7);
-        if (KIND_NOTES.equals(kind) && items.size() == 1
-                && items.get(0).color > 0 && items.get(0).color < NOTE_COLORS.length) {
-            cardColor = NOTE_COLORS[items.get(0).color];
+        if (KIND_NOTES.equals(kind) && shown.size() == 1
+                && shown.get(0).color > 0 && shown.get(0).color < NOTE_COLORS.length) {
+            cardColor = NOTE_COLORS[shown.get(0).color];
         }
         bg.setColor(cardColor);
         bg.setCornerRadius(dp(CARD_RADIUS));
@@ -398,14 +454,14 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         // 必须打 ox.content.* 标记：OxMaterialStyler 遍历视图树时会把
         // 中性色背景替换成材质层，浅绿 #E8F5E0 正好被判成中性色，
         // 颜色就被吃掉了（实测像素从 (232,245,224) 变成 (85,86,88)）。
-        if (KIND_NOTES.equals(kind) && items.size() == 1
-                && items.get(0).color > 0 && items.get(0).color < NOTE_COLORS.length) {
+        if (KIND_NOTES.equals(kind) && shown.size() == 1
+                && shown.get(0).color > 0 && shown.get(0).color < NOTE_COLORS.length) {
             // 用 GradientDrawable 而不是 setBackgroundColor：后者会把
             // 圆角一起丢掉，卡片变成直角（实测）。
             android.graphics.drawable.GradientDrawable paper =
                     new android.graphics.drawable.GradientDrawable();
             paper.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-            paper.setColor(NOTE_COLORS[items.get(0).color]);
+            paper.setColor(NOTE_COLORS[shown.get(0).color]);
             paper.setCornerRadius(dp(CARD_RADIUS));
             card.setBackground(paper);
             // 打标记：OxMaterialStyler 会把中性色背景换成材质层，
@@ -413,13 +469,16 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
             card.setTag("ox.content.note");
         }
 
-        for (int i = 0; i < items.size(); i++) {
+        for (int i = 0; i < shown.size(); i++) {
             if (i > 0) card.addView(divider());
-            final int idx = i;
+            Item row = shown.get(i);
+            // 索引必须是 items 里的原始位置，不是过滤后的位置。
+            // 搜索状态下用过滤索引会让 editItem/删除命中错误的条目。
+            final int idx = items.indexOf(row);
             // 显式 MATCH_PARENT：不传 LayoutParams 时 LinearLayout 用
             // WRAP_CONTENT，而内部 col 是 weight=1（宽 0），行宽会算成 0，
             // 背景色就画不出来。
-            card.addView(buildRow(items.get(i), idx),
+            card.addView(buildRow(row, idx),
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT));

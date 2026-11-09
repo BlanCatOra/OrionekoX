@@ -490,6 +490,20 @@ public class OxDialog {
                               @NonNull String title,
                               @NonNull String initial,
                               @NonNull OnAction onSave) {
+        prompt(activity, title, initial, "\u4fdd\u5b58", onSave);
+    }
+
+    /**
+     * 带输入框的窗，可指定确认按钮文案。
+     *
+     * <p>搜索用「搜索」而不是「保存」——按钮写「保存」会让人以为在改
+     * 什么东西，实际只是过滤列表。
+     */
+    public static void prompt(@NonNull Activity activity,
+                              @NonNull String title,
+                              @NonNull String initial,
+                              @NonNull String okLabel,
+                              @NonNull OnAction onSave) {
         Palette c = palette(activity);
         Dialog dialog = newDialog(activity);
         LinearLayout col = card(activity, c);
@@ -506,7 +520,7 @@ public class OxDialog {
         TextView cancel = button(activity, "\u53d6\u6d88", 0, c.accent, false);
         cancel.setBackground(null);
         row.addView(cancel, btnLp(activity, false));
-        TextView ok = button(activity, "\u4fdd\u5b58", c.accent, c.onAccent, true);
+        TextView ok = button(activity, okLabel, c.accent, c.onAccent, true);
         row.addView(ok, btnLp(activity, false));
         col.addView(row, actionRowLp(activity));
 
