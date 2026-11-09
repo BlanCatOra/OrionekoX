@@ -886,10 +886,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             recreate();
         }), lp());
         accessibility.addView(divider());
-        accessibility.addView(row("减少动态", org.telegram.ox.OxMode.isReducedMotion() ? "开启" : "关闭", () -> {
-            org.telegram.ox.OxMode.setReducedMotion(!org.telegram.ox.OxMode.isReducedMotion());
-            recreate();
-        }), lp());
+        // 动效模式走两档 + 预览（Q04）。
+        //
+        // 原来这里是直接切换开关，而 buildLook 排版组里的「动效」是弹两档
+        // 选择器 + 播一次预览——同一件事两个入口两种交互，用户不知道
+        // 哪个才是「完整/减少」的正式设置。统一到 pickMotionMode。
+        accessibility.addView(row("动效模式",
+                org.telegram.ox.OxMode.isReducedMotion() ? "减少动态" : "完整",
+                this::pickMotionMode), lp());
         accessibility.addView(divider());
         // 无障碍服务授权（S02）。
         // 状态每次都读系统设置的实际启用列表，不缓存——跳转不等于授权，
