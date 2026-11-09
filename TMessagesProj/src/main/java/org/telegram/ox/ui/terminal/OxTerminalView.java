@@ -81,7 +81,20 @@ public class OxTerminalView extends FrameLayout {
     /** 输出行高。 */
     private static final float OUT_LINE_H = 25.9f;
     /** 输出字号。 */
-    private static final float OUT_SP = 14f;
+    /** 输出字号下限，避免用户设得过小看不清。 */
+    private static final float OUT_SP_MIN = 9f;
+
+    /**
+     * 当前输出字号。
+     *
+     * <p>原来写死 14sp，设置页里的「字号」只改了 OxTerminalScreen 的
+     * 画布，文本视图这条路完全不受影响——用户改了字号看不到变化。
+     * 现在统一读 {@code OxMode.getTermFontSize()}，并夹到合理范围。
+     */
+    private float outSp() {
+        int configured = org.telegram.ox.OxMode.getTermFontSize();
+        return Math.max(OUT_SP_MIN, Math.min(28f, configured));
+    }
 
     /** 键盘区高度。 */
     private static final float KEYPAD_H = 104f;
@@ -566,7 +579,7 @@ public class OxTerminalView extends FrameLayout {
         }
         TextView tv = new TextView(getContext());
         tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, OUT_SP);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, outSp());
         tv.setTypeface(OxFonts.mono());
         tv.setIncludeFontPadding(false);
         tv.setTextColor(color);
@@ -661,7 +674,7 @@ public class OxTerminalView extends FrameLayout {
         if (transcript == null) {
             clearOutput();
             transcript = new TextView(getContext());
-            transcript.setTextSize(TypedValue.COMPLEX_UNIT_SP, OUT_SP);
+            transcript.setTextSize(TypedValue.COMPLEX_UNIT_SP, outSp());
             transcript.setTypeface(OxFonts.mono());
             transcript.setIncludeFontPadding(false);
             transcript.setTextColor(0xFFF5F5F7);
@@ -688,7 +701,7 @@ public class OxTerminalView extends FrameLayout {
     private void updateEchoLine(@NonNull String text) {
         if (echoLine == null) {
             echoLine = new TextView(getContext());
-            echoLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, OUT_SP);
+            echoLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, outSp());
             echoLine.setTypeface(OxFonts.mono());
             echoLine.setIncludeFontPadding(false);
             echoLine.setTextColor(0xFF45F08C);

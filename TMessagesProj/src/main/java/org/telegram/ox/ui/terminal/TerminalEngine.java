@@ -43,7 +43,21 @@ public final class TerminalEngine {
         void onOutput(int sessionIndex,@NonNull String line);
         void onSessionChanged(int sessionIndex);
     }
-    private static final int MAX_LINES=20000,MAX_LINE_CHARS=16384,MAX_SESSIONS=64;
+    private static final int MAX_LINE_CHARS=16384,MAX_SESSIONS=64;
+    /** 硬上限：设置再大也不超过这个，防止一份记录撑爆内存。 */
+    private static final int MAX_LINES_CAP=50000;
+
+    /**
+     * 当前滚动缓冲行数。
+     *
+     * <p>原来写死 20000，设置页的「滚动缓冲行数」只改了 PTY 和 HISTSIZE，
+     * 引擎自己的裁剪阈值没变——用户设 1000 行，内存里仍留 20000 行。
+     * 现在读同一个设置，并夹到 [200, 50000]。
+     */
+    private static int maxLines(){
+        int configured=org.telegram.ox.OxMode.getTermBuffer();
+        return Math.max(200,Math.min(MAX_LINES_CAP,configured));
+    }
     private final List<Session> sessions=new ArrayList<>();
     private final CopyOnWriteArrayList<Listener> listeners=new CopyOnWriteArrayList<>();
     private int current,nextNumber;
@@ -171,7 +185,7 @@ public final class TerminalEngine {
     public synchronized void history(Session s, int generation, String text) {
         if (!isGeneration(s,generation)) return;
         s.lines.clear();String[] lines=text.split("\\n",-1);
-        for(int i=Math.max(0,lines.length-MAX_LINES);i<lines.length;i++)
+        int cap=maxLines();for(int i=Math.max(0,lines.length-cap);i<lines.length;i++)
             s.lines.add(lines[i].length()>MAX_LINE_CHARS?lines[i].substring(0,MAX_LINE_CHARS)+"…":lines[i]);
     }
     public synchronized void workingDirectory(Session s, int generation, String directory) {
@@ -191,7 +205,7 @@ public final class TerminalEngine {
     public synchronized void append(Session s,@NonNull String line){
         if(!sessions.contains(s))return;
         s.lines.add(line.length()>MAX_LINE_CHARS?line.substring(0,MAX_LINE_CHARS)+"…":line);
-        while(s.lines.size()>MAX_LINES)s.lines.remove(0);
+        int cap=maxLines();while(s.lines.size()>cap)s.lines.remove(0);
         for(Listener l:listeners)l.onOutput(s.index,line);
     }
     @NonNull public synchronized String dump(int index){
@@ -228,7 +242,7 @@ public final class TerminalEngine {
             s.shell=item.optString("shell","");s.directory=item.optString("directory","");
             s.finished=item.optBoolean("finished",false);s.stoppedByUser=item.optBoolean("stoppedByUser",false);
             s.interrupted=item.optBoolean("wasRunning",false);JSONArray lines=item.getJSONArray("lines");
-            for(int j=Math.max(0,lines.length()-MAX_LINES);j<lines.length();j++){
+            int cap=maxLines();for(int j=Math.max(0,lines.length()-cap);j<lines.length();j++){
                 String line=lines.getString(j);s.lines.add(line.length()>MAX_LINE_CHARS?line.substring(0,MAX_LINE_CHARS)+"…":line);}
             engine.sessions.add(s);if(id.equals(root.optString("current")))engine.current=i;
         }
