@@ -1206,6 +1206,34 @@ public class OxSettingsView extends FrameLayout {
         }
     }
 
+    /**
+     * 真实权限状态（LB41）。
+     *
+     * <p>ADB 与 Shizuku 并列，各自回读。读不到的项标 false——不写「已授权」
+     * 冒充。
+     */
+    @NonNull
+    private org.telegram.ox.ui.shell.OxPermissionPillView.Entry[] permissionEntries() {
+        android.content.Context ctx = getContext();
+        java.util.List<org.telegram.ox.ui.shell.OxPermissionPillView.Entry> out =
+                new java.util.ArrayList<>();
+        try {
+            org.telegram.ox.OxAdbLevel.Wireless wireless = org.telegram.ox.OxAdbLevel.wireless(ctx);
+            out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry(
+                    "ADB", wireless == org.telegram.ox.OxAdbLevel.Wireless.CONNECTED));
+        } catch (Throwable unavailable) {
+            out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry("ADB", false));
+        }
+        try {
+            org.telegram.ox.OxAdbLevel.Shizuku shizuku = org.telegram.ox.OxAdbLevel.shizuku(ctx);
+            out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry(
+                    "Shizuku", shizuku == org.telegram.ox.OxAdbLevel.Shizuku.RUNNING));
+        } catch (Throwable unavailable) {
+            out.add(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry("Shizuku", false));
+        }
+        return out.toArray(new org.telegram.ox.ui.shell.OxPermissionPillView.Entry[0]);
+    }
+
     /** 按类型调对应的 setRunning。设置页的效果层各自类型不同。 */
     private static void setLayerRunning(@NonNull android.view.View layer, boolean on) {
         if (layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView) {
@@ -1225,6 +1253,8 @@ public class OxSettingsView extends FrameLayout {
                 {"frost_layers", "ox.effect.frost_layers"},
                 {"glass_optics", "ox.effect.glass_optics"},
                 {"ox_glass", "ox.effect.ox_glass"},
+                {"permission_pill", "ox.effect.permission_pill"},
+                {"wireless_pair", "ox.effect.wireless_pair"},
         };
         for (String[] pair : pairs) {
             android.view.View layer = findViewWithTag(pair[1]);
@@ -1242,6 +1272,31 @@ public class OxSettingsView extends FrameLayout {
             // 而 setCount 原来零调用方——开了效果一片空白。这里喂真实皮肤数。
             if (layer instanceof org.telegram.ox.ui.shell.OxSpatialRingView) {
                 ((org.telegram.ox.ui.shell.OxSpatialRingView) layer).setCount(skinCount());
+            }
+            // LB41：权限胶囊喂真实授权状态。
+            //
+            // ADB 与 Shizuku 并列，各自回读真实状态——不是写死的「已授权」。
+            // 拿不到就如实显示未授权，不猜。
+            if (layer instanceof org.telegram.ox.ui.shell.OxPermissionPillView) {
+                org.telegram.ox.ui.shell.OxPermissionPillView pill =
+                        (org.telegram.ox.ui.shell.OxPermissionPillView) layer;
+                pill.setEntries(permissionEntries());
+                // 权限胶囊不是纯装饰——它显示的是用户要读的真实授权状态，
+                // 必须进无障碍树，否则读屏用户拿不到。
+                pill.setImportantForAccessibility(
+                        android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                pill.setClickable(true);
+                pill.setFocusable(true);
+                // 显式构造描述，不调 pill.getContentDescription()——
+                // setContentDescription 会覆盖它，自己读自己等于把值转一圈。
+                org.telegram.ox.ui.shell.OxPermissionPillView.Entry[] entries =
+                        permissionEntries();
+                StringBuilder desc = new StringBuilder("权限：");
+                for (int i = 0; i < entries.length; i++) {
+                    if (i > 0) desc.append("，");
+                    desc.append(entries[i].name).append(entries[i].granted ? "已授权" : "未授权");
+                }
+                pill.setContentDescription(desc.toString());
             }
             org.telegram.ox.ui.shell.OxEffect.setFrozen(layer,
                     org.telegram.ox.OxMode.isReducedMotion());
