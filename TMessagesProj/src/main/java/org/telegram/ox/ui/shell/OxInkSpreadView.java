@@ -40,6 +40,8 @@ public final class OxInkSpreadView extends View {
 
     /** 从某点扩散。连续调用会接续，不叠加。 */
     public void spreadFrom(float x, float y) {
+        org.telegram.ox.OxLog.i("OxInk", "spreadFrom " + x + "," + y
+                + " shown=" + isShown() + " running=" + running);
         cx = x;
         cy = y;
         start = SystemClock.uptimeMillis();

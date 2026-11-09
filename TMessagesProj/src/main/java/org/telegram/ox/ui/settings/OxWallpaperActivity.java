@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.settings;
 
+import androidx.annotation.Nullable;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -27,10 +28,28 @@ public final class OxWallpaperActivity extends OxMaterialActivity {
     private LinearLayout column;
     private TextView importButton;
     private boolean importing;
+    /** LB08 墨水扩散层；null 表示还没建或效果关着。 */
+    @Nullable
+    private org.telegram.ox.ui.shell.OxInkSpreadView inkLayer;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         scene = new OxMaterialScene(this, "settings");
+        // LB08：墨水扩散层。
+        //
+        // 挂在场景最上层、不接触摸——它只是切换时的视觉反馈。开关关着时
+        // 不创建，省一层全屏 View。
+        if (org.telegram.ox.ui.shell.OxEffect.shouldDraw("ink_spread", true)) {
+            inkLayer = new org.telegram.ox.ui.shell.OxInkSpreadView(this);
+            inkLayer.setClickable(false);
+            inkLayer.setFocusable(false);
+            inkLayer.setImportantForAccessibility(
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            inkLayer.setRunning(true);
+            scene.addView(inkLayer, new android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), 0, dp(12), 0);
@@ -92,7 +111,29 @@ public final class OxWallpaperActivity extends OxMaterialActivity {
             label.setBackground(new android.graphics.drawable.GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{0x00111315,0xE0111315}));
             FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,dp(56),Gravity.BOTTOM); tile.addView(label,lp);
-            tile.setOnClickListener(v->{if(importing)return;OxWallpaper.select(id);render();scene.refreshBackdrop();});
+            tile.setOnClickListener(v->{
+                if(importing)return;
+                // LB08：从触点扩散一圈墨。
+                //
+                // 快速重选时新的一圈接续旧的（spreadFrom 内部重置 start，
+                // 不叠加成一片糊）。触点坐标用点击位置，不是控件中心——
+                // 用户手指在哪，墨就从哪散开。
+                if (inkLayer != null) {
+                    // 触点要换算到 inkLayer 的坐标系。
+                    //
+                    // v.getX() 已经是相对父容器的坐标，再加 getLeft() 会
+                    // 重复累加（实测算出 (1000,0)，墨从右上角散开）。
+                    // 用两个 View 的屏幕坐标相减才准。
+                    int[] tilePos = new int[2];
+                    int[] layerPos = new int[2];
+                    v.getLocationOnScreen(tilePos);
+                    inkLayer.getLocationOnScreen(layerPos);
+                    inkLayer.spreadFrom(
+                            tilePos[0] - layerPos[0] + v.getWidth() / 2f,
+                            tilePos[1] - layerPos[1] + v.getHeight() / 2f);
+                }
+                OxWallpaper.select(id);render();scene.refreshBackdrop();
+            });
             LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,dp(208),1);if(i%2==0)tp.rightMargin=dp(10);
             row.addView(tile,tp);
             if(i==ids.length-2 && !new java.io.File(getFilesDir(),"ox-wallpaper.jpg").exists())
