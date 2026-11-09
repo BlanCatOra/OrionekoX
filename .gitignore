@@ -39,3 +39,14 @@ signing.local.properties
 .worktree/
 *.hprof
 *.log
+
+# 内部工作文档：不进仓库
+# QA 报告、执行计划、交接文档、整改清单属于内部过程记录，
+# 不是产品的一部分，也不该出现在公开历史里。
+docs/qa-*.md
+docs/plan/
+docs/bar-rice*
+docs/REPOSITORY-MIGRATION.md
+OxUI-重写/
+02-GitHub规范.md
+*-构建报告.md
