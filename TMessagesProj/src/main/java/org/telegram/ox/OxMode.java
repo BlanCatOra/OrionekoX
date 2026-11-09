@@ -653,6 +653,28 @@ public class OxMode {
     public static void setReducedTransparency(boolean value){prefs().edit().putBoolean("material_reduce_transparency",value).apply();}
     public static boolean isIncreasedContrast(){return visualFlag("material_increase_contrast");}
     public static void setIncreasedContrast(boolean value){prefs().edit().putBoolean("material_increase_contrast",value).apply();}
+    /**
+     * 某个可选特效是否开启。
+     *
+     * <p>默认关闭：装饰不是默认体验。键名带前缀，避免和普通设置撞名。
+     */
+    public static boolean isEffectEnabled(@NonNull String id) {
+        try {
+            return prefs().getBoolean("effect." + id, false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 设置某个可选特效的开关。 */
+    public static void setEffectEnabled(@NonNull String id, boolean on) {
+        try {
+            prefs().edit().putBoolean("effect." + id, on).apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写特效开关失败", t);
+        }
+    }
+
     public static boolean isReducedMotion(){return visualFlag("material_reduce_motion");}
     public static void setReducedMotion(boolean value){prefs().edit().putBoolean("material_reduce_motion",value).apply();}
 

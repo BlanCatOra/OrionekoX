@@ -51,6 +51,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     public static final String PAGE_LOOK = "look";
     /** 现代材质子页：材质、可读性、光学。 */
     public static final String PAGE_MATERIAL = "material";
+    /** 可选特效子页：LeiBox 那批装饰的统一开关。 */
+    public static final String PAGE_EFFECTS = "effects";
     public static final String PAGE_BACKGROUND = "background";
 
     private static final float HEADER_H = 52f;
@@ -173,6 +175,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case PAGE_CHAT: return "对话";
             case PAGE_LOOK: return "外观";
             case PAGE_MATERIAL: return "现代材质";
+            case PAGE_EFFECTS: return "可选特效";
             case PAGE_BACKGROUND: return "页面背景";
             default: return "终端";
         }
@@ -186,6 +189,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case PAGE_CHAT: buildChat(col); break;
             case PAGE_LOOK: buildLook(col); break;
             case PAGE_MATERIAL: buildMaterial(col); break;
+            case PAGE_EFFECTS: buildEffects(col); break;
             case PAGE_BACKGROUND: buildBackground(col); break;
             default: buildTerminal(col); break;
         }
@@ -551,6 +555,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         col.addView(material, lp());
         col.addView(gap(GROUP_GAP));
 
+        col.addView(groupTitle("可选特效"), titleLp());
+        LinearLayout effects = card();
+        effects.addView(row("可选特效", org.telegram.ox.ui.shell.OxEffect.enabledCount() + " 项已开启",
+                () -> startActivity(new Intent(this, OxSettingsSubActivity.class)
+                        .putExtra(EXTRA_PAGE, PAGE_EFFECTS))), lp());
+        col.addView(effects, lp());
+        col.addView(gap(GROUP_GAP));
+
         col.addView(groupTitle("可读性与光学"), titleLp());
         LinearLayout accessibility = card();
         accessibility.addView(row("高精度折射", org.telegram.ox.OxMode.isHighQualityOptics() ? "开启" : "关闭", () -> {
@@ -573,6 +585,70 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             recreate();
         }), lp());
         col.addView(accessibility, lp());
+        col.addView(gap(GROUP_GAP));
+    }
+
+    // ══════════════════════════════════════════════════════
+    // 可选特效（LeiBox）
+    // ══════════════════════════════════════════════════════
+    /**
+     * 可选特效的统一开关页。
+     *
+     * <p>这批装饰必须满足同一组约束，所以开关也集中在一处，而不是散落
+     * 在各功能页里各写一套：
+     * <ul>
+     *   <li>默认关闭，用户主动开才出现</li>
+     *   <li>减少动态开启时全部强制关闭（这里显示「已停用」并禁用）</li>
+     *   <li>离页/后台停绘，由各特效自己调 shouldDraw</li>
+     *   <li>只作用于装饰层，正文永不参与</li>
+     * </ul>
+     */
+    private void buildEffects(@NonNull LinearLayout col) {
+        boolean reduced = org.telegram.ox.OxMode.isReducedMotion();
+
+        col.addView(groupTitle("状态"), titleLp());
+        LinearLayout status = card();
+        status.addView(row("已开启", org.telegram.ox.ui.shell.OxEffect.enabledCount()
+                + " / " + org.telegram.ox.ui.shell.OxEffect.all().size(), () -> {}), lp());
+        if (reduced) {
+            status.addView(divider());
+            status.addView(row("减少动态已开启", "全部特效停用",
+                    () -> toast("关闭「减少动态」后才能开启特效。")), lp());
+        }
+        col.addView(status, lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("特效"), titleLp());
+        LinearLayout list = card();
+        boolean first = true;
+        for (java.util.Map.Entry<String, org.telegram.ox.ui.shell.OxEffect.Spec> e
+                : org.telegram.ox.ui.shell.OxEffect.all().entrySet()) {
+            if (!first) list.addView(divider());
+            first = false;
+            org.telegram.ox.ui.shell.OxEffect.Spec spec = e.getValue();
+            boolean on = org.telegram.ox.ui.shell.OxEffect.enabled(spec.id);
+            String value = reduced ? "已停用" : (on ? "开启" : "关闭");
+            list.addView(row(spec.label, value, () -> {
+                if (reduced) {
+                    toast("减少动态开启时特效不可用。");
+                    return;
+                }
+                org.telegram.ox.ui.shell.OxEffect.setEnabled(spec.id,
+                        !org.telegram.ox.ui.shell.OxEffect.enabled(spec.id));
+                rebuild();
+            }), lp());
+        }
+        col.addView(list, lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("说明"), titleLp());
+        LinearLayout note = card();
+        note.addView(row("作用范围", "只改装饰层", () -> {}), lp());
+        note.addView(divider());
+        note.addView(row("正文与终端", "永不参与", () -> {}), lp());
+        note.addView(divider());
+        note.addView(row("离页与后台", "停止绘制", () -> {}), lp());
+        col.addView(note, lp());
         col.addView(gap(GROUP_GAP));
     }
 
