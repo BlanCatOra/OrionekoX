@@ -792,8 +792,21 @@ public class OxOnboardingOxView extends FrameLayout {
     // 第 1 页：开源与许可
     // ==================================================================
 
+    /** A-09：读字符串资源，取不到用兜底值。 */
+    @NonNull
+    private String getStringResource(int resId, @NonNull String fallback) {
+        try {
+            String s = getContext().getString(resId);
+            return s == null || s.isEmpty() ? fallback : s;
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
     private void buildLegalPage(@NonNull LinearLayout col) {
-        col.addView(title("\u5f00\u6e90\u4e0e\u8bb8\u53ef"),
+        // A-09：标题也读资源，和正文同一套。
+        col.addView(title(getStringResource(
+                        org.telegram.ox.R.string.OxObLegalTitle, "\u5f00\u6e90\u4e0e\u8bb8\u53ef")),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
@@ -810,10 +823,16 @@ public class OxOnboardingOxView extends FrameLayout {
         // 第三方组件清单降级成副行（小一号字、次要色），
         // 想看的能看，不想看的不会被它挡住。
         // 标题「开源与许可」4 字，不用改。
-        TextView legalBody = body(
+        // A-09：正文改成读 OxObLegalBody（五段式），不再硬编码。
+        //
+        // 原来这段文案写死在代码里，strings.xml 里的 OxObLegalBody
+        // 改了也不生效——中英两版各写一套的根源就在这里。
+        TextView legalBody = body(getStringResource(
+                org.telegram.ox.R.string.OxObLegalBody,
                 "\u8bb8\u53ef\u5168\u6587\u5728\u300c\u8bbe\u5b9a \u203a "
-                        + "\u5f00\u6e90\u534f\u8bae\u300d\uff0c\u79bb\u7ebf\u53ef\u8bfb\u3002");
+                        + "\u5f00\u6e90\u534f\u8bae\u300d\uff0c\u79bb\u7ebf\u53ef\u8bfb\u3002"));
         legalBody.setPadding(dp(16), dp(16), dp(16), dp(4));
+        legalBody.setLineSpacing(dp(4), 1f);
         legalCard.addView(legalBody, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
