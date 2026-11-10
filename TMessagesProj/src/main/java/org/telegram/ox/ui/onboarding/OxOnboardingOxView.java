@@ -163,6 +163,10 @@ public class OxOnboardingOxView extends FrameLayout {
     @Nullable private EditText lanTokenField;
     /** 第 5 页的权限列表容器。 */
     @Nullable private LinearLayout permList;
+    /** C-03：批量授权勾选集合（存 permission 字符串）。 */
+    @NonNull private final java.util.LinkedHashSet<String> permChecked = new java.util.LinkedHashSet<>();
+    /** C-03：底部「授权选中项 (N)」按钮。 */
+    @Nullable private TextView permBatchBtn;
     /** C-01：等级选择列表。 */
     @Nullable private LinearLayout permLevelList;
     /** 第 5 页的权限计数。 */
@@ -1421,6 +1425,143 @@ public class OxOnboardingOxView extends FrameLayout {
      * <p>原来六项全是写死的 checked=false，摘要写「当前权限级别：6」——
      * 那是数组长度，不是任何权限状态。
      */
+    /**
+     * C-03：带勾选框的权限行。
+     *
+     * <p>照 DSH Go 的「勾选多个能力 → 一次性请求全部」：左侧勾选框只负责
+     * 选中，点右侧文字区才触发单项授权。两者互不干扰。
+     */
+    @NonNull
+    private LinearLayout permRow(@NonNull String permission,
+                                 @NonNull String label,
+                                 @Nullable String note,
+                                 @NonNull String badge,
+                                 boolean granted) {
+        int fg = color("foreground", 0xFF0A251F);
+        int muted = color("muted", 0xFF666D60);
+        int accent = color("accent", 0xFFC8EF6A);
+        int accentOn = color("accentOn", 0xFF141210);
+
+        LinearLayout r = new LinearLayout(getContext());
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(ROW_PAD_H), dp(ROW_PAD_V), dp(ROW_PAD_H), dp(ROW_PAD_V));
+        r.setMinimumHeight(dp(ROW_H));
+
+        // 左侧勾选框：已授权的不给勾（没意义）。
+        if (!granted) {
+            OxCheckView box = new OxCheckView(getContext());
+            box.setChecked(permChecked.contains(permission), false);
+            box.setClickable(false);
+            box.setFocusable(false);
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            bLp.rightMargin = dp(12);
+            r.addView(box, bLp);
+            // 点勾选框区域切换选中。
+            box.setOnClickListener(v -> {});
+            r.setTag("permRow:" + permission);
+            r.setOnClickListener(v -> {
+                if (permChecked.contains(permission)) permChecked.remove(permission);
+                else permChecked.add(permission);
+                box.setChecked(permChecked.contains(permission), true);
+                updatePermBatchButton();
+            });
+        } else {
+            // 已授权：留占位保持对齐。
+            View spacer = new View(getContext());
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            sLp.rightMargin = dp(12);
+            r.addView(spacer, sLp);
+        }
+
+        // 文字区：能力名 + 权限说明
+        LinearLayout textCol = new LinearLayout(getContext());
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        TextView name = new TextView(getContext());
+        name.setText(label);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        name.setTypeface(OxFonts.medium(getContext()));
+        name.setTextColor(fg);
+        name.setIncludeFontPadding(false);
+        textCol.addView(name);
+        if (note != null && !note.isEmpty()) {
+            TextView sub = new TextView(getContext());
+            sub.setText(note);
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            sub.setTextColor(muted);
+            sub.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nLp.topMargin = dp(4);
+            textCol.addView(sub, nLp);
+        }
+        r.addView(textCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 右侧状态徽章
+        TextView badgeView = new TextView(getContext());
+        badgeView.setText(badge);
+        badgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        badgeView.setTypeface(OxFonts.medium(getContext()));
+        badgeView.setIncludeFontPadding(false);
+        badgeView.setTextColor(granted ? accentOn : muted);
+        badgeView.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable bd = new GradientDrawable();
+        bd.setCornerRadius(dp(999));
+        bd.setColor(granted ? accent : 0x00000000);
+        if (!granted) bd.setStroke(dp(1), muted);
+        badgeView.setBackground(bd);
+        r.addView(badgeView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return r;
+    }
+
+    /** C-03：刷新底部「授权选中项 (N)」按钮。 */
+    private void updatePermBatchButton() {
+        if (permBatchBtn == null) return;
+        int n = permChecked.size();
+        if (n == 0) {
+            permBatchBtn.setVisibility(View.GONE);
+        } else {
+            permBatchBtn.setVisibility(View.VISIBLE);
+            permBatchBtn.setText("\u6388\u6743\u9009\u4e2d\u9879\uff08" + n + "\uff09");
+        }
+    }
+
+    /**
+     * C-03：批量授权。
+     *
+     * <p>Android 一次只能弹一个权限框，所以按顺序串行请求——但用户只点一次。
+     * 已授权 / 不适用的项直接跳过。
+     */
+    private void requestBatchPermissions() {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        java.util.List<String> pending = new java.util.ArrayList<>();
+        for (String perm : permChecked) {
+            org.telegram.ox.OxPermissions.Item target = null;
+            for (org.telegram.ox.OxPermissions.Item it : org.telegram.ox.OxPermissions.items()) {
+                if (it.permission.equals(perm)) { target = it; break; }
+            }
+            if (target == null) continue;
+            org.telegram.ox.OxPermissions.State st =
+                    org.telegram.ox.OxPermissions.state(act, target, act);
+            if (st == org.telegram.ox.OxPermissions.State.GRANTED) continue;
+            if (st == org.telegram.ox.OxPermissions.State.NOT_APPLICABLE) continue;
+            org.telegram.ox.OxPermissions.markAsked(act, perm);
+            pending.add(perm);
+        }
+        if (pending.isEmpty()) {
+            toast("\u9009\u4e2d\u7684\u90fd\u5df2\u6388\u6743\u6216\u4e0d\u9002\u7528\u3002");
+            permChecked.clear();
+            updatePermBatchButton();
+            rebuildPermissions();
+            return;
+        }
+        act.requestPermissions(pending.toArray(new String[0]), REQ_PERMISSION);
+    }
+
     private void rebuildPermissions() {
         if (permList == null) return;
         permList.removeAllViews();
@@ -1457,11 +1598,44 @@ public class OxOnboardingOxView extends FrameLayout {
                     org.telegram.ox.OxPermissions.state(getContext(), item, act);
             boolean granted = st == org.telegram.ox.OxPermissions.State.GRANTED;
             final String perm = item.permission;
-            permList.addView(row(item.label, item.note,
-                    org.telegram.ox.OxPermissions.label(st), granted,
-                    () -> onPermissionTapped(perm)), new LinearLayout.LayoutParams(
+            // C-03：换成带勾选框的行。点勾选框=选中批量，点文字区=单项授权。
+            LinearLayout pr = permRow(perm, item.label, item.note,
+                    org.telegram.ox.OxPermissions.label(st), granted);
+            // 文字区单独挂单项授权（勾选框区域已占用整行点击）。
+            if (!granted) {
+                // 整行点击已用于切换选中，单项授权挪到状态徽章上。
+                View badge = pr.getChildAt(pr.getChildCount() - 1);
+                if (badge != null) {
+                    badge.setClickable(true);
+                    badge.setFocusable(true);
+                    badge.setContentDescription("\u6388\u6743 " + item.label);
+                    badge.setOnClickListener(v -> onPermissionTapped(perm));
+                }
+            }
+            permList.addView(pr, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+
+        // C-03：底部「授权选中项 (N)」按钮。
+        permBatchBtn = new TextView(getContext());
+        permBatchBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        permBatchBtn.setTypeface(OxFonts.medium(getContext()));
+        permBatchBtn.setIncludeFontPadding(false);
+        permBatchBtn.setGravity(Gravity.CENTER);
+        permBatchBtn.setPadding(dp(16), dp(11), dp(16), dp(11));
+        permBatchBtn.setClickable(true);
+        permBatchBtn.setFocusable(true);
+        GradientDrawable bd = new GradientDrawable();
+        bd.setCornerRadius(dp(999));
+        bd.setColor(color("accent", 0xFFC8EF6A));
+        permBatchBtn.setBackground(bd);
+        permBatchBtn.setTextColor(color("accentOn", 0xFF141210));
+        permBatchBtn.setOnClickListener(v -> requestBatchPermissions());
+        LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bbLp.topMargin = dp(12);
+        permList.addView(permBatchBtn, bbLp);
+        updatePermBatchButton();
 
         // 非运行时权限的入口单独放：它们走系统设置，不在 requestPermissions 范围。
         permList.addView(divider());
