@@ -71,7 +71,7 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                     if(profile.equals(candidate.name)){if(found!=null){found=null;break;}found=candidate;}
                 }
             }
-            if(found!=null)showProfile(new OxAgentListView.Agent(found.id,found.name,found.archived?"已加入黑名单":"本地 Agent"));
+            if(found!=null)showProfile(new OxAgentListView.Agent(found.id,found.name,found.archived?"已加入黑名单":""));
             else{showList();org.telegram.ox.ui.component.OxDialog.toast(this,"请选择要查看的 Agent");}
         } else {
             showList();

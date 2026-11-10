@@ -490,7 +490,17 @@ public class OxAgentProfileView extends FrameLayout {
             avatarInitial.setVisibility(android.view.View.VISIBLE);
         }
         nameView.setText(name);
-        subView.setText(subtitle);
+        // F-07：副标题为空时不显示。
+        //
+        // 原来「本地 Agent」这种只是重复标题（用户已经知道这是本地 Agent），
+        // 按 F-07 的判断标准删掉。保留的副标题只有两类：开关的后果说明、
+        // 硬限制（如「最多 5MB」）。
+        if (subtitle == null || subtitle.isEmpty()) {
+            subView.setVisibility(android.view.View.GONE);
+        } else {
+            subView.setVisibility(android.view.View.VISIBLE);
+            subView.setText(subtitle);
+        }
 
         // LB11 / LB17：封面和海报喂真实头像与文字。
         //

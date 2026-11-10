@@ -98,7 +98,7 @@ public class OxAgentListView extends FrameLayout {
         callbacks();updateLayoutDescription();style();
     }
     private void style(){boolean dark=SkinEngine.isDark();setBackgroundColor(OxMaterial.enabled()?android.graphics.Color.TRANSPARENT:OxMaterial.background(dark));title.setTextColor(OxMaterial.foreground(dark));filter.setTextColor(OxAction.ink(OxAction.Role.PRIMARY,dark));empty.setTextColor(OxMaterial.muted(dark));OxAction.apply(back,OxAction.Role.SECONDARY);OxAction.apply(layout,OxAction.Role.SECONDARY);OxAction.apply(plus,OxAction.Role.PRIMARY);OxAction.apply(add,OxAction.Role.PRIMARY);}
-    private void loadAgents(){agents.clear();try{for(org.telegram.ox.OxAgent data:org.telegram.ox.OxAgentStore.listAgents()){Agent item=new Agent(data.id,data.name==null?data.id:data.name,data.archived?"已加入黑名单":"本地 Agent");item.archived=data.archived;agents.add(item);}}catch(Exception e){org.telegram.ox.OxLog.w("OxAgents","Agent列表读取失败",e);}}
+    private void loadAgents(){agents.clear();try{for(org.telegram.ox.OxAgent data:org.telegram.ox.OxAgentStore.listAgents()){Agent item=new Agent(data.id,data.name==null?data.id:data.name,data.archived?"已加入黑名单":"");item.archived=data.archived;agents.add(item);}}catch(Exception e){org.telegram.ox.OxLog.w("OxAgents","Agent列表读取失败",e);}}
     private void createAgent(){
         if(createAction!=null){createAction.run();return;}
         android.app.Activity owner=activity();if(owner==null)return;
