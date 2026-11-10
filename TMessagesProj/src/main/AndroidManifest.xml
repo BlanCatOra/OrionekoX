@@ -83,13 +83,14 @@
 
     <application
         android:name="org.telegram.ox.OxApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:restoreAnyVersion="true"
         android:hardwareAccelerated="true"
         android:largeHeap="true"
         android:theme="@style/Theme.Ox.Launch"
         android:supportsRtl="false"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/ox_network_security"
         android:enableOnBackInvokedCallback="true"
     >
 
@@ -180,56 +181,56 @@
         <!-- 入口 -->
         <activity
             android:name="org.telegram.ox.ui.shell.OxEntryActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <!-- 引导与开屏 -->
         <activity
             android:name="org.telegram.ox.ui.onboarding.OxOnboardingOxActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.shell.OxSplashActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <!-- 主界面 -->
         <activity
             android:name="org.telegram.ox.ui.home.OxHomeActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.chat.OxChatActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="org.telegram.ox.ui.agents.OxAgentsActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.message.OxCardActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.common.OxWipActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <!-- 设置 -->
         <activity
             android:name="org.telegram.ox.ui.settings.OxSettingsActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.settings.OxSettingsSubActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
@@ -238,62 +239,62 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity android:name="org.telegram.ox.ui.settings.OxWallpaperActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.settings.OxTuneActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.settings.OxFlowPreviewActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.settings.OxSkinEditorActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <!-- L3-P2 OxUI 原生功能页（替代 Telegram 侧同名页面） -->
         <activity
             android:name="org.telegram.ox.ui.settings.OxMcpPage"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.settings.OxWorkflowPage"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
         <activity
             android:name="org.telegram.ox.ui.settings.OxBackupPage"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
         <activity
             android:name="org.telegram.ox.ui.agents.OxGroupPage"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="org.telegram.ox.ui.settings.OxSkillsPage"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.settings.OxWorkspacePage"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.settings.OxToolsPage"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <!-- 记忆 / 文件 / 终端 -->
         <activity
             android:name="org.telegram.ox.ui.memory.OxMemoryActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity android:name="org.telegram.ox.ui.files.OxWaifuActivity"
@@ -301,7 +302,7 @@
 
         <activity
             android:name="org.telegram.ox.ui.files.OxFilesActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <service
@@ -326,51 +327,51 @@
 
         <activity
             android:name="org.telegram.ox.ui.terminal.OxTerminalActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- 卡片类页面 -->
         <activity
             android:name="org.telegram.ox.ui.common.OxTogetherActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.common.OxWeatherActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.common.OxMusicActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.common.OxPhotoActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.common.OxListCardActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <!-- 验收 / 调试页（exported，可用 adb 直接起） -->
         <activity
             android:name="org.telegram.ox.ui.shell.OxShellActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <activity
             android:name="org.telegram.ox.ui.component.gallery.OxGalleryActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="org.telegram.ox.ui.icon.OxIconGalleryActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
         <!-- 服务 -->
