@@ -780,7 +780,8 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         row.setClickable(true);
         // 长按菜单要显式开启：setClickable 不会自动打开长按。
         row.setLongClickable(true);
-        row.setContentDescription("列表项");
+        // F-09：列表行。
+        row.setContentDescription("\u5217\u8868\u884c");
         row.setFocusable(true);
 
         // 勾选圈（只有待办显示）

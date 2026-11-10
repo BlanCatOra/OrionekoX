@@ -39,7 +39,8 @@ public class OxListItem extends OxComponent {
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setGravity(Gravity.CENTER_VERTICAL);
         root.setClickable(true);
-        root.setContentDescription("列表项");
+        // F-09：「列表项」是无意义占位，TalkBack 读出来没信息。
+        // 由调用方通过 setContentDescription 设置真实语义。
         root.setFocusable(true);
 
         LinearLayout col = new LinearLayout(context);

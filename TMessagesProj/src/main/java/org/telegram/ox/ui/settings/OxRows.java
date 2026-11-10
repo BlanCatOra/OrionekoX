@@ -155,7 +155,8 @@ public final class OxRows {
     public static View row(@NonNull Context c, @NonNull String label,
                            @NonNull String value, @NonNull Runnable onClick) {
         LinearLayout line = shell(c);
-        line.setContentDescription("列表项");
+        // F-09：设置行。
+        line.setContentDescription("\u8bbe\u7f6e\u884c");
 
         line.addView(nameView(c, label), new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

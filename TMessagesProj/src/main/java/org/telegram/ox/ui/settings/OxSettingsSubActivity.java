@@ -1846,7 +1846,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         line.setPadding(dp(ROW_PAD_H), 0, dp(ROW_PAD_H), 0);
         line.setMinimumHeight(dp(ROW_H));
         line.setClickable(true);
-        line.setContentDescription("列表项");
+        // F-09：设置行。
+        line.setContentDescription("\u8bbe\u7f6e\u884c");
         line.setFocusable(true);
 
         TextView name = new TextView(this);

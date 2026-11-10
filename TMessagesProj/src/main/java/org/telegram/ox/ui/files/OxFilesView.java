@@ -575,7 +575,8 @@ public class OxFilesView extends FrameLayout {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(ROW_PAD_H), 0, dp(ROW_PAD_H), 0);
         row.setClickable(true);
-        row.setContentDescription("列表项");
+        // F-09：文件行。
+        row.setContentDescription("\u6587\u4ef6");
         row.setFocusable(true);
         row.setTag("file:" + name);
         row.setOnLongClickListener(v -> {

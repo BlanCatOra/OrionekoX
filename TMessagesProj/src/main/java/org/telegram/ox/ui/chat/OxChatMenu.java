@@ -226,7 +226,8 @@ public class OxChatMenu {
         row.setPadding(dp(ITEM_PAD_H), 0, dp(ITEM_PAD_H), 0);
         row.setMinimumHeight(dp(ITEM_H));
         row.setClickable(true);
-        row.setContentDescription("列表项");
+        // F-09：菜单项，语义由调用方设置。
+        row.setContentDescription("\u83dc\u5355\u9879");
         row.setFocusable(true);
 
         GradientDrawable rowBg = new GradientDrawable();

@@ -152,7 +152,8 @@ public class OxGroupView extends FrameLayout {
             row.setPadding(0, dp(10), 0, dp(10));
             row.setMinimumHeight(dp(56));
             row.setClickable(true);
-            row.setContentDescription("列表项");
+            // F-09：群组行。
+            row.setContentDescription("\u7fa4\u7ec4");
             row.setTag(org.telegram.ox.R.id.ox_component, "member." + m.id);
 
             // 头像

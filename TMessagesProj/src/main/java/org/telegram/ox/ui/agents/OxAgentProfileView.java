@@ -327,13 +327,14 @@ public class OxAgentProfileView extends FrameLayout {
 
         // 描边按钮：surface 底 + 描边
         outlineBtn = new TextView(context);
-        outlineBtn.setText("\u7f16\u8f91");
+        // F-09：动作类用「动词 + 名词」，不用光秃秃的「编辑」。
+        outlineBtn.setText("\u4fee\u6539\u6635\u79f0");
         outlineBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, BTN_SP);
         outlineBtn.setTypeface(OxFonts.medium(context));
         outlineBtn.setIncludeFontPadding(false);
         outlineBtn.setGravity(Gravity.CENTER);
         outlineBtn.setClickable(true);
-        outlineBtn.setContentDescription("列表项");
+        outlineBtn.setContentDescription("\u4fee\u6539\u6635\u79f0");
         outlineBtn.setFocusable(true);
         outlineBtn.setTag("outline");
         LinearLayout.LayoutParams outlineLp = new LinearLayout.LayoutParams(
@@ -368,7 +369,7 @@ public class OxAgentProfileView extends FrameLayout {
         filesRow.setGravity(Gravity.CENTER_VERTICAL);
         filesRow.setPadding(dp(FILES_PAD_H), 0, dp(FILES_PAD_H), 0);
         filesRow.setClickable(true);
-        filesRow.setContentDescription("列表项");
+        filesRow.setContentDescription("\u8bbe\u5b9a\u6587\u4ef6");
         filesRow.setFocusable(true);
         filesRow.setTag("files");
 

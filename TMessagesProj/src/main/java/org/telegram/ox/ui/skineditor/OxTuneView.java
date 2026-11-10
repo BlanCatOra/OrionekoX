@@ -971,7 +971,8 @@ public class OxTuneView extends FrameLayout {
         if (token != null) {
             row.setTag("colorRow:" + token);
             row.setClickable(true);
-            row.setContentDescription("列表项");
+            // F-09：微调行。
+            row.setContentDescription("\u5fae\u8c03\u884c");
             row.setFocusable(true);
             row.setOnClickListener(v -> {
                 editingToken = token;
