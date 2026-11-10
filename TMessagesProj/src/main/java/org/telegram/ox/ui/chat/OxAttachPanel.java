@@ -78,6 +78,68 @@ public class OxAttachPanel {
     }
 
     /** 显示面板。 */
+    /**
+     * F-01：构建面板内容，交给 {@code OxChatView.showPanel()} 挂到输入法位置。
+     *
+     * <p>和 {@link #show} 的区别：show() 走 OxMorphMenu 从锚点展开的浮动卡片，
+     * 会盖在输入框上方；buildContent() 返回一个普通 View，由宿主放进
+     * panelHost，占住输入法原来的位置——和微信/Telegram 一致。
+     */
+    @NonNull
+    public View buildContent(@NonNull OnPick listener) {
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        int text = page.color("foreground", 0xFF000000);
+        int secondary = page.color("secondary", 0xFF888888);
+
+        LinearLayout grid = new LinearLayout(context);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setPadding(dp(12), dp(8), dp(12), dp(12));
+
+        LinearLayout header = new LinearLayout(context);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), 0, 0, dp(4));
+        TextView title = new TextView(context);
+        title.setText("添加附件");
+        title.setTextSize(17);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setTextColor(text);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView close = org.telegram.ox.ui.shell.OxAction.icon(
+                context, "close", "关闭附件菜单", org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        header.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        close.setOnClickListener(v -> {
+            if (onRequestClose != null) onRequestClose.run();
+        });
+        grid.addView(header);
+
+        List<Kind> all = kinds();
+        for (int i = 0; i < all.size(); i += 3) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int j = i; j < Math.min(i + 3, all.size()); j++) {
+                row.addView(buildCell(all.get(j), text, secondary, listener),
+                        new LinearLayout.LayoutParams(0,
+                                dp(64 + Math.max(1f, context.getResources()
+                                        .getConfiguration().fontScale) * 22), 1f));
+            }
+            grid.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(false);
+        scroll.addView(grid);
+        return scroll;
+    }
+
+    /** F-01：面板里的关闭按钮要通知宿主收面板。 */
+    @Nullable private Runnable onRequestClose;
+
+    /** 设置关闭回调。 */
+    public void setOnRequestClose(@Nullable Runnable action) {
+        onRequestClose = action;
+    }
+
     public void show(@NonNull View anchor, @NonNull OnPick listener) {
         // 收起动画期间再点：反转，不是再 dismiss 一次。
         //

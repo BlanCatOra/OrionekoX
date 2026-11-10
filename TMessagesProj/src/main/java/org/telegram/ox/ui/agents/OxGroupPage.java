@@ -116,10 +116,23 @@ public class OxGroupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             });
             groupAttachment.restore(drafts.get(chatId));
             org.telegram.ox.ui.chat.OxAttachPanel attachmentMenu=new org.telegram.ox.ui.chat.OxAttachPanel(this);
-            groupChat.setOnAttach(()->attachmentMenu.show(groupChat.attachmentAnchor(),new org.telegram.ox.ui.chat.OxAttachPanel.OnPick(){
-                public void onPick(org.telegram.ox.ui.chat.OxAttachPanel.Kind kind){groupAttachment.pick(kind);}
-                public void onPickNoFile(String kind){OxDialog.alert(OxGroupPage.this,"这一类还不支持","当前群聊支持图片和普通文件。");}
-            }));
+            // F-01：群聊也走「面板占输入法位置」，和单聊一致。
+            groupChat.setOnAttach(()->{
+                if (groupChat.isPanelOpen()) { groupChat.hidePanel(); return; }
+                org.telegram.ox.ui.chat.OxAttachPanel.OnPick picker =
+                        new org.telegram.ox.ui.chat.OxAttachPanel.OnPick(){
+                    public void onPick(org.telegram.ox.ui.chat.OxAttachPanel.Kind kind){
+                        groupChat.hidePanel();
+                        groupAttachment.pick(kind);
+                    }
+                    public void onPickNoFile(String kind){
+                        OxDialog.alert(OxGroupPage.this,"这一类还不支持","当前群聊支持图片和普通文件。");
+                    }
+                };
+                attachmentMenu.setOnRequestClose(() -> groupChat.hidePanel());
+                groupChat.postDelayed(
+                        () -> groupChat.showPanel(attachmentMenu.buildContent(picker)), 150);
+            });
             groupChat.setOnMessageAction((action,message)->{
                 switch(action){
                     case "copy":MessageActions.copy(this,message.entry);OxDialog.toast(this,"已复制");break;

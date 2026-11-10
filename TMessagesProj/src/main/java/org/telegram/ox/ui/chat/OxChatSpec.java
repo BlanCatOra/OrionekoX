@@ -380,4 +380,16 @@ public final class OxChatSpec {
 
     /** 顶栏标题。用户在微调里选中标题后可以改，改完存本地。 */
     public static String headerTitle = "";
+
+    /**
+     * F-01：附件/表情面板占的高度。
+     *
+     * <p>微信/Telegram 的做法是面板高度等于输入法高度，两者无缝切换。
+     * 拿不到真实 IME 高度时（首帧、部分 ROM）退回这个默认值——约等于
+     * 常见输入法在 1080p 上的高度。
+     */
+    public static final float PANEL_H_FALLBACK = 260f;
+
+    /** F-01：面板顶部圆角。 */
+    public static final float PANEL_RADIUS = 16f;
 }

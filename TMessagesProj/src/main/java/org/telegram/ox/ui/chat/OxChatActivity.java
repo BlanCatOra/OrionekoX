@@ -198,16 +198,29 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         chat.setPermissionEntries(readPermissionEntries());
         chat.setOnBeforeEmoji(() -> { if (attachments.isShowing()) attachments.dismiss(); });
         chat.setOnAttach(() -> {
-            // 附件面板和表情面板不能同时开——都是下半屏的共用面板。
-            // 实测两个同时开着，表情网格从附件面板右边露出来，两边都挤。
+            // F-01：附件面板占输入法位置，不再是浮在输入框上方的卡片。
+            //
+            // 微信/Telegram 的做法：点「+」→ 收键盘 → 输入胶囊上移 →
+            // 面板占住原来输入法的位置。这里用 OxChatView.showPanel()，
+            // 高度由 WindowInsetsAnimationCompat 测到的 IME 高度决定。
             if (chat.isEmojiOpen()) chat.setEmojiOpen(false);
-            attachments.show(chat.attachmentAnchor(),new OxAttachPanel.OnPick(){
-            @Override public void onPick(@NonNull OxAttachPanel.Kind kind){attachmentDraft.pick(kind);}
-            @Override public void onPickNoFile(@NonNull String kind){
-                org.telegram.ox.ui.component.OxDialog.alert(OxChatActivity.this,"这一类还不支持",
-                        "视频、音乐、语音、位置与联系人暂不支持发送。可以选择图片或普通文件。");
-            }
-            });
+            if (chat.isPanelOpen()) { chat.hidePanel(); return; }
+            // 先收键盘——面板和输入法互斥。
+            hideImeForPanel();
+            OxAttachPanel.OnPick picker = new OxAttachPanel.OnPick() {
+                @Override public void onPick(@NonNull OxAttachPanel.Kind kind) {
+                    chat.hidePanel();
+                    attachmentDraft.pick(kind);
+                }
+                @Override public void onPickNoFile(@NonNull String kind) {
+                    org.telegram.ox.ui.component.OxDialog.alert(OxChatActivity.this,
+                            "这一类还不支持",
+                            "视频、音乐、语音、位置与联系人暂不支持发送。可以选择图片或普通文件。");
+                }
+            };
+            attachments.setOnRequestClose(() -> chat.hidePanel());
+            // 等键盘收完再展开，否则面板按「键盘还占着」的尺寸算位置。
+            chat.postDelayed(() -> chat.showPanel(attachments.buildContent(picker)), 150);
         });
 
         // 长按菜单的动作。原来回调没人接，点「复制」「删除」什么都不发生。
@@ -809,4 +822,33 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         org.telegram.ox.OxLog.e("OxChatActivity", "解析 JSON 失败", t);
         }
     }
+
+    /**
+     * F-01：收键盘，给附件面板让位置。
+     *
+     * <p>面板和输入法互斥——两个都占下半屏。收键盘是异步的，调用方要
+     * 等 150ms 再展开面板，否则面板会按「键盘还占着」的尺寸算位置。
+     */
+    private void hideImeForPanel() {
+        try {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.hide(android.view.WindowInsets.Type.ime());
+                return;
+            }
+        } catch (Throwable ignored) {
+            // 老系统没有 WindowInsetsController，走下面的 IMM。
+        }
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && chat.getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(chat.getWindowToken(), 0);
+            }
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.ignorable("OxChatActivity", "收键盘失败", t);
+        }
+    }
+
 }

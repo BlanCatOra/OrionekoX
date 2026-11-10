@@ -95,6 +95,12 @@ public class OxChatView extends FrameLayout {
     @NonNull private final EditText input;
     @NonNull private final FrameLayout sendBtn;
     @NonNull private final FrameLayout bottomStack;
+    /** F-01：附件/表情面板容器。挂在 bottomStack 里，占输入法位置。 */
+    @NonNull private final FrameLayout panelHost;
+    /** F-01：当前测到的输入法高度（px）。0 表示没测到。 */
+    private int imeHeightPx;
+    /** F-01：面板是否展开。展开时 bottomStack 抬高 imeHeightPx。 */
+    private boolean panelOpen;
     @Nullable private View topFade;
     @Nullable private View bottomFade;
 
@@ -510,6 +516,17 @@ public class OxChatView extends FrameLayout {
         applyComposerForm();
 
         bottomStack = new FrameLayout(context);
+
+        // F-01：面板容器。挂在 bottomStack 底部，高度 = 输入法高度。
+        // 默认 GONE；展开时 bottomStack 整体抬高，输入胶囊跟着上移，
+        // 面板正好占住原来输入法的位置——和微信/Telegram 一样。
+        panelHost = new FrameLayout(context);
+        panelHost.setVisibility(GONE);
+        panelHost.setTag(org.telegram.ox.R.id.ox_component, "panel-host");
+        FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM);
+        bottomStack.addView(panelHost, hostLp);
+
         FrameLayout.LayoutParams composerLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(OxChatSpec.COMPOSER_H),
                 Gravity.BOTTOM);
@@ -710,6 +727,17 @@ public class OxChatView extends FrameLayout {
 
         addView(root, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // F-01：开始追踪输入法高度。面板展开时按这个高度占位。
+        trackImeHeight();
+
+        // F-01：点输入框 → 面板收起、键盘出来。两者互斥。
+        //
+        // 实测：面板开着时点输入框，键盘弹出来了但面板还在，两个同时占
+        // 下半屏。这里在输入框拿到焦点时主动收面板。
+        input.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus && panelOpen) hidePanel();
+        });
 
         backIcon.setOnClickListener(v -> {
             if (onBack != null) onBack.onBack();
@@ -1824,4 +1852,123 @@ public class OxChatView extends FrameLayout {
         // 在等回复时才转，转完了就停。无条件 startPreview 会让它一直转，
         // 那是在伪造进度。
     }
+
+    // ══════════════════════════════════════════════════════
+    // F-01：附件 / 表情面板占输入法位置
+    // ══════════════════════════════════════════════════════
+
+    /**
+     * 开始追踪输入法高度。
+     *
+     * <p>用 {@code WindowInsetsAnimationCompat} 拿 IME 的实时高度——这是
+     * 唯一可靠的来源。{@code getWindowVisibleDisplayFrame} 在聊天页拿不到
+     * 正确值（实测键盘开着判成 false），所以不用它。
+     *
+     * <p>拿到高度后存进 {@link #imeHeightPx}，面板展开时按这个值设高度。
+     */
+    private void trackImeHeight() {
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this, (v, insets) -> {
+            int ime = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom;
+            if (ime > 0 && ime != imeHeightPx) {
+                imeHeightPx = ime;
+                if (panelOpen) applyPanelHeight();
+            }
+            return insets;
+        });
+        androidx.core.view.ViewCompat.setWindowInsetsAnimationCallback(this,
+                new androidx.core.view.WindowInsetsAnimationCompat.Callback(
+                        androidx.core.view.WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    @Override
+                    public androidx.core.view.WindowInsetsCompat onProgress(
+                            @NonNull androidx.core.view.WindowInsetsCompat insets,
+                            @NonNull java.util.List<androidx.core.view.WindowInsetsAnimationCompat> running) {
+                        int ime = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom;
+                        if (ime > 0) imeHeightPx = ime;
+                        return insets;
+                    }
+                });
+    }
+
+    /**
+     * 按当前 IME 高度设置面板高度，并让 bottomStack 容纳面板。
+     *
+     * <p>关键：bottomStack 原来是 WRAP_CONTENT + Gravity.BOTTOM，高度只等于
+     * 输入胶囊那一行。面板挂在它里面会溢出到容器外——实测面板内容直接叠在
+     * 消息列表上，输入胶囊也没上移。
+     *
+     * <p>所以面板展开时要把 bottomStack 的高度改成「输入胶囊高度 + 面板高度」，
+     * 收起时改回 WRAP_CONTENT。这样面板在容器内，容器整体贴底，胶囊自然
+     * 被顶到面板上方——和微信一致。
+     */
+    private void applyPanelHeight() {
+        int h = imeHeightPx > 0 ? imeHeightPx : dp(OxChatSpec.PANEL_H_FALLBACK);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panelHost.getLayoutParams();
+        if (lp.height != h) {
+            lp.height = h;
+            panelHost.setLayoutParams(lp);
+        }
+        // 关键：composer 和 panelHost 都是 Gravity.BOTTOM，padding 只会把
+        // 两者的锚点一起上移，它们仍然重叠（实测面板内容压在输入胶囊上）。
+        // 正确做法：面板贴底占 h，胶囊的 bottomMargin 加上 h，胶囊就浮在
+        // 面板上方。bottomStack 是 WRAP_CONTENT，高度自动跟着长。
+        int want = panelOpen ? h : 0;
+        FrameLayout.LayoutParams composerLp =
+                (FrameLayout.LayoutParams) composer.getLayoutParams();
+        int targetMargin = dp(OxChatSpec.COMPOSER_MARGIN_B) + want;
+        if (composerLp.bottomMargin != targetMargin) {
+            composerLp.bottomMargin = targetMargin;
+            composer.setLayoutParams(composerLp);
+        }
+        // modelPill 也跟着上移（它挂在 composer 上方 4dp）。
+        if (modelPill != null) {
+            FrameLayout.LayoutParams modelLp =
+                    (FrameLayout.LayoutParams) modelPill.getLayoutParams();
+            int modelTarget = dp(OxChatSpec.COMPOSER_H) + targetMargin + dp(4);
+            if (modelLp.bottomMargin != modelTarget) {
+                modelLp.bottomMargin = modelTarget;
+                modelPill.setLayoutParams(modelLp);
+            }
+        }
+        // 面板背景：不设的话消息列表会从面板后面透出来。
+        if (panelOpen && panelHost.getBackground() == null) {
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable();
+            bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            bg.setColor(org.telegram.ox.ui.shell.OxMaterial.surface(SkinEngine.isDark()));
+            float[] radii = {dp(OxChatSpec.PANEL_RADIUS), dp(OxChatSpec.PANEL_RADIUS),
+                    dp(OxChatSpec.PANEL_RADIUS), dp(OxChatSpec.PANEL_RADIUS), 0, 0, 0, 0};
+            bg.setCornerRadii(radii);
+            panelHost.setBackground(bg);
+        }
+    }
+
+    /**
+     * 展开面板。{@code content} 会被放进 {@link #panelHost}，高度由 IME 决定。
+     *
+     * <p>调用方负责先收键盘——面板和输入法互斥，不能同时出现。
+     */
+    public void showPanel(@NonNull View content) {
+        panelHost.removeAllViews();
+        panelHost.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        panelHost.setVisibility(VISIBLE);
+        panelOpen = true;
+        applyPanelHeight();
+    }
+
+    /** 收起面板，bottomStack 落回原位。 */
+    public void hidePanel() {
+        if (!panelOpen) return;
+        panelOpen = false;
+        panelHost.removeAllViews();
+        panelHost.setVisibility(GONE);
+        applyPanelHeight();
+    }
+
+    /** 面板是否展开。 */
+    public boolean isPanelOpen() { return panelOpen; }
+
+    /** 面板内容容器，宿主往里塞自己的 View。 */
+    @NonNull public FrameLayout panelHost() { return panelHost; }
+
 }
