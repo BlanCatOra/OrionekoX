@@ -177,8 +177,12 @@ public final class OxAgentConfig {
         EditText lanToken = field(activity,
                 agent.harnessToken == null ? "" : agent.harnessToken,
                 "多数本地服务不需要", surface, fg, muted);
+        // B-02：不要用 TYPE_TEXT_VARIATION_PASSWORD——那会触发系统安全键盘
+        // （部分 ROM 上是全屏数字键盘，粘贴按钮消失，用户只能手打 40 位 key）。
+        // VISIBLE_PASSWORD 保持掩码显示但用普通键盘，配 Show 切换看明文。
         lanToken.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         lanBox.addView(lanToken, fieldLp(activity));
 
         // 测试：真的发一次请求，成功显示模型数，失败显示具体原因。
@@ -219,8 +223,35 @@ public final class OxAgentConfig {
 
         col.addView(label(activity, "API Key", muted));
         EditText apiKey = field(activity, agent.apiKey, "sk-...", surface, fg, muted);
-        apiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        col.addView(apiKey, fieldLp(activity));
+        // B-02：同上，用普通键盘 + VISIBLE_PASSWORD 掩码。
+        apiKey.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        // B-02：配一个 Show/Hide 切换。用户要核对 key 末尾几位时不用重新粘贴。
+        LinearLayout keyRow = new LinearLayout(activity);
+        keyRow.setOrientation(LinearLayout.HORIZONTAL);
+        keyRow.addView(apiKey, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        TextView reveal = button(activity, "显示", surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(reveal,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        LinearLayout.LayoutParams revealLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        revealLp.leftMargin = dp(activity, 8);
+        keyRow.addView(reveal, revealLp);
+        // 初始状态：掩码。点一次切明文，再点切回。
+        apiKey.setTransformationMethod(
+                new android.text.method.PasswordTransformationMethod());
+        reveal.setOnClickListener(v -> {
+            boolean masked = apiKey.getTransformationMethod()
+                    instanceof android.text.method.PasswordTransformationMethod;
+            apiKey.setTransformationMethod(masked
+                    ? null
+                    : new android.text.method.PasswordTransformationMethod());
+            apiKey.setSelection(apiKey.getText().length());
+            reveal.setText(masked ? "隐藏" : "显示");
+        });
+        col.addView(keyRow, fieldLp(activity));
 
         col.addView(label(activity, "模型名", muted));
         EditText model = field(activity, agent.model, "deepseek-chat", surface, fg, muted);
@@ -344,7 +375,10 @@ public final class OxAgentConfig {
 
         col.addView(label(activity, "Harness Token", muted));
         EditText token = field(activity, agent.harnessToken, "可选", surface, fg, muted);
-        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        // B-02：同上。
+        token.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         col.addView(token, fieldLp(activity));
 
         // 探测桥接能力：NX07 要求「连接/鉴权/恢复/能力协商逐项有真实状态」。
