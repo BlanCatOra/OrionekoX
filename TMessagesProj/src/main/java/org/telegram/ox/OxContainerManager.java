@@ -52,9 +52,16 @@ public class OxContainerManager {
             new java.util.HashMap<>();
 
     static {
-        PATCH_OF.put("20.04", "20.04.6");
+        // I-07：patch 号必须是 cdimage.ubuntu.com 上真实存在的。
+        //
+        // 原来 20.04 → 20.04.6、24.04 → 24.04.1 都返回 404——那两个
+        // patch 号在官方目录里根本没有。实测目录列表：
+        //   20.04/release/ 最新 20.04.5
+        //   22.04/release/ 最新 22.04.5
+        //   24.04/release/ 最新 24.04.5
+        PATCH_OF.put("20.04", "20.04.5");
         PATCH_OF.put("22.04", "22.04.5");
-        PATCH_OF.put("24.04", "24.04.1");
+        PATCH_OF.put("24.04", "24.04.5");
     }
 
     /**
@@ -495,7 +502,11 @@ public class OxContainerManager {
             conn.setReadTimeout(60_000);
             int code = conn.getResponseCode();
             if (code != 200) {
-                throw new IllegalStateException("HTTP " + code + " for rootfs");
+                // I-07：错误信息要能直接定位问题——带状态码和完整 URL。
+                // 原来只有「HTTP 404 for rootfs」，用户不知道是哪个源挂了。
+                throw new IllegalStateException(
+                        "\u955c\u50cf\u4e0b\u8f7d\u5931\u8d25\uff08" + code + "\uff09"
+                                + "\n\u5f53\u524d\u6e90\uff1a" + url);
             }
             try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(dst)) {
                 byte[] buf = new byte[32768];
