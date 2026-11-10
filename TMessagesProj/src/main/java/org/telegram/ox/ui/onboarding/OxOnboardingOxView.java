@@ -939,25 +939,28 @@ public class OxOnboardingOxView extends FrameLayout {
 
     /** 点了某个接入方式：先弹提示，点「我知道了」再切内容。 */
     private void pickAgent(int mode) {
-        String title;
-        String body;
-        switch (mode) {
-            case 0:
-                title = "API Key \u63a5\u5165";
-                body = "\u9700\u8981\u4e00\u4e2a OpenAI \u517c\u5bb9\u7684 Base URL "
-                        + "\u548c API Key\u3002\u4e0b\u4e00\u9875\u586b\u5b8c\u5c31\u80fd\u7528\uff0c"
-                        + "\u4e4b\u540e\u4e5f\u53ef\u4ee5\u5728\u8bbe\u7f6e\u91cc\u6539\u3002";
-                break;
-            case 1:
-                title = "OxLinux \u63a5\u5165";
-                body = "OxLinux \u63a5\u5165\u65b9\u5f0f\u95e8\u69db\u8f83\u9ad8\uff0c\u53ef\u80fd\u5e76\u4e0d\u9002\u5408\u6bcf\u4e00\u4f4d\u7528\u6237\uff1b\u4f60\u53ef\u4ee5\u5728\u540e\u7eed\u9875\u9762\u5feb\u901f\u914d\u7f6e OxLinux\uff0c\u4f46\u4ecd\u9700\u8981\u4f60\u5728\u7ec8\u7aef\u624b\u52a8\u5b89\u88c5 Harness";
-                break;
-            default:
-                title = "\u5c40\u57df\u7f51\u8bbe\u5907\u63a5\u5165";
-                body = "\u5c40\u57df\u7f51\u8bbe\u5907\u63a5\u5165\u65b9\u5f0f\u53ef\u80fd\u56e0\u4e3a\u8ddd\u79bb\u7b49\u9650\u5236\u5f71\u54cd\u4f60\u7684\u5b9e\u9645\u4f53\u9a8c\uff0c\u6211\u4eec\u5efa\u8bae\u4f60\u540e\u7eed\u914d\u7f6e\u5185\u7f51\u7a7f\u900f\u6216\u8fc1\u79fb\u81f3\u4e91\u670d\u52a1\u5668";
-                break;
+        // A-04：选 API Key 直接进输入页，不弹确认框。
+        //
+        // 原来三种模式都先弹一个「API Key 接入 / 需要 Base URL 和 Key…」的确认框，
+        // 用户点「我知道了」才进下一页。这一步没有任何决策价值——用户已经点了
+        // 这个选项，弹窗只是把同一句话再说一遍。竞品（DSH Go 的 Use API key、
+        // Chatbox 的 provider 选择）都是点了就进。
+        //
+        // 只有 OxLinux 和局域网保留提示：这两个门槛高，用户需要知道代价。
+        if (mode == 0) {
+            applyAgent(0);
+            return;
         }
         if (!(getContext() instanceof Activity)) return;
+        String title;
+        String body;
+        if (mode == 1) {
+            title = "OxLinux \u63a5\u5165";
+            body = "OxLinux \u63a5\u5165\u65b9\u5f0f\u95e8\u69db\u8f83\u9ad8\uff0c\u53ef\u80fd\u5e76\u4e0d\u9002\u5408\u6bcf\u4e00\u4f4d\u7528\u6237\uff1b\u4f60\u53ef\u4ee5\u5728\u540e\u7eed\u9875\u9762\u5feb\u901f\u914d\u7f6e OxLinux\uff0c\u4f46\u4ecd\u9700\u8981\u4f60\u5728\u7ec8\u7aef\u624b\u52a8\u5b89\u88c5 Harness";
+        } else {
+            title = "\u5c40\u57df\u7f51\u8bbe\u5907\u63a5\u5165";
+            body = "\u5c40\u57df\u7f51\u8bbe\u5907\u63a5\u5165\u65b9\u5f0f\u53ef\u80fd\u56e0\u4e3a\u8ddd\u79bb\u7b49\u9650\u5236\u5f71\u54cd\u4f60\u7684\u5b9e\u9645\u4f53\u9a8c\uff0c\u6211\u4eec\u5efa\u8bae\u4f60\u540e\u7eed\u914d\u7f6e\u5185\u7f51\u7a7f\u900f\u6216\u8fc1\u79fb\u81f3\u4e91\u670d\u52a1\u5668";
+        }
         OxDialog.confirm((Activity) getContext(), title, body,
                 "\u6211\u77e5\u9053\u4e86", () -> applyAgent(mode));
     }

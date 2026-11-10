@@ -33,7 +33,7 @@ import java.util.List;
  *
  * <p>顶栏 52dp（「家」+ 更多），下面是一列卡片：全宽大卡、两列小卡、全宽卡。
  * 卡片统一 118dp 高、16dp 圆角，两列之间 10dp，行间 10dp。
- * 右下角浮一个「编辑」胶囊，88×48，圆角 24。
+ * 右下角浮一个「编辑」胶囊，84×44，圆角 22（与顶栏设置按钮同为 44dp 高）。
  */
 public class OxHomeView extends FrameLayout {
 
@@ -440,7 +440,7 @@ public class OxHomeView extends FrameLayout {
         editActions.measure(MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
         int width=editActions.getMeasuredWidth();ViewGroup.LayoutParams lp=editActions.getLayoutParams();
         addButton.setAlpha(0);doneButton.setAlpha(0);
-        editExpansion=android.animation.ValueAnimator.ofInt(dp(44),width);editExpansion.setDuration(OxMotion.duration("base"));
+        editExpansion=android.animation.ValueAnimator.ofInt(dp(EDIT_W),width);editExpansion.setDuration(OxMotion.duration("base"));
         editExpansion.setInterpolator(new android.view.animation.DecelerateInterpolator());
         editExpansion.addUpdateListener(animation->{lp.width=(int)animation.getAnimatedValue();editActions.setLayoutParams(lp);
             float progress=animation.getAnimatedFraction();addButton.setAlpha(Math.min(1,progress*1.5f));doneButton.setAlpha(Math.max(0,(progress-.25f)/.75f));});
