@@ -6,6 +6,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -15,6 +16,9 @@ import org.telegram.ox.OxAgentStore;
 import org.telegram.ox.OxTool;
 import org.telegram.ox.ui.component.OxDialog;
 import org.telegram.ox.ui.motion.OxMotion;
+import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.shell.OxMaterial;
+import org.telegram.ox.ui.skin.SkinEngine;
 import org.telegram.ox.ui.shell.OxInsets;
 import org.telegram.ox.ui.shell.OxMaterialScene;
 
@@ -123,9 +127,11 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
         col.addView(OxRows.groupTitle(this, "概览"), OxRows.lp(this));
         LinearLayout sum = OxRows.card(this);
+        // G-09：点开要能看到「有哪些工具」，不是只说一句「共 N 个」。
+        // 没有任何清单。现在按策略分组列出全部工具名 + 一句说明。
         sum.addView(OxRows.row(this, "内置工具", String.valueOf(builtin.size()),
-                () -> OxDialog.alert(this, "内置工具",
-                        "共 " + builtin.size() + " 个，全部在 app 进程内执行，不联网。")));
+                () -> OxDialog.form(this, "内置工具",
+                        buildToolList(builtin), "知道了", () -> {})));
         sum.addView(OxRows.divider(this));
         sum.addView(OxRows.row(this, "远端 MCP 工具",
                 mcpCount < 0 ? "未知" : String.valueOf(mcpCount),
@@ -257,4 +263,73 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             return "（读说明失败）";
         }
     }
+
+    /**
+     * G-09：列出全部内置工具，按策略分组。
+     *
+     * <p>每组一个标题（直接跑 / 每次问 / 已禁止），下面每行是
+     * 「工具名 — 一句说明」。可滚动，工具再多也看得完。
+     */
+    @NonNull
+    private View buildToolList(@NonNull Map<String, OxTool> tools) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout summary = OxRows.card(this);
+        summary.addView(OxRows.note(this,
+                "共 " + tools.size() + " 个，全部在 app 进程内执行，不联网。"
+                        + "策略在下面每个 Agent 的卡片里改。"), OxRows.lp(this));
+        col.addView(summary, OxRows.lp(this));
+
+        // 按策略分组：auto（直接跑）/ ask（每次问）/ deny（已禁止）
+        String[][] groups = {
+                {org.telegram.ox.OxTool.POLICY_AUTO, "直接跑"},
+                {org.telegram.ox.OxTool.POLICY_ASK, "每次问"},
+                {org.telegram.ox.OxTool.POLICY_DENY, "已禁止"},
+        };
+        for (String[] group : groups) {
+            List<OxTool> bucket = new ArrayList<>();
+            for (OxTool tool : tools.values()) {
+                String policy = tool.defaultPolicy();
+                if (group[0].equals(policy)) bucket.add(tool);
+            }
+            if (bucket.isEmpty()) continue;
+            col.addView(OxRows.gap(this, 8));
+            col.addView(OxRows.groupTitle(this, group[1] + "（" + bucket.size() + "）"),
+                    OxRows.lp(this));
+            LinearLayout card = OxRows.card(this);
+            boolean first = true;
+            for (OxTool tool : bucket) {
+                if (!first) card.addView(OxRows.divider(this));
+                first = false;
+                LinearLayout line = new LinearLayout(this);
+                line.setOrientation(LinearLayout.VERTICAL);
+                line.setPadding(OxRows.dp(this, 14), OxRows.dp(this, 10),
+                        OxRows.dp(this, 14), OxRows.dp(this, 10));
+                TextView name = new TextView(this);
+                name.setText(tool.name());
+                name.setTextSize(14);
+                name.setTypeface(OxFonts.medium(this));
+                name.setTextColor(OxMaterial.foreground(SkinEngine.isDark()));
+                line.addView(name);
+                String desc = tool.description();
+                if (desc != null && !desc.isEmpty()) {
+                    TextView sub = new TextView(this);
+                    sub.setText(desc);
+                    sub.setTextSize(12);
+                    sub.setTextColor(OxMaterial.muted(SkinEngine.isDark()));
+                    sub.setMaxLines(3);
+                    line.addView(sub);
+                }
+                card.addView(line);
+            }
+            col.addView(card, OxRows.lp(this));
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.addView(col);
+        return scroll;
+    }
+
 }
