@@ -299,6 +299,8 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             boolean shown = view.showSoftMenu(softLabels, ax, ay, index -> {
                 if (index == 0) {
                     // 切深色是换整套皮肤文档，不是只改标志位。
+                    // E-12：用户手动切过就标记，之后不再跟随系统。
+                    org.telegram.ox.ui.skin.SkinSwitcher.markUserChose(this);
                     org.telegram.ox.ui.skin.SkinSwitcher.setDark(this, !dark);
                     view.onSkinChanged();
                     applySystemBars();

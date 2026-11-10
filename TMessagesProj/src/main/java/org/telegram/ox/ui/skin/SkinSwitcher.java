@@ -86,6 +86,48 @@ public final class SkinSwitcher {
     }
 
     /**
+     * E-12：跟随系统深浅色。
+     *
+     * <p>原来 app 只认「用户手动切过的皮肤」，系统切到浅色后 app 仍是深色——
+     * 用户说「做了，也没什么感觉不好的地方」，但实际根本没跟随系统。
+     *
+     * <p>规则：用户手动切过（存盘里有记录）就以存盘为准；没切过就跟系统。
+     *
+     * @return 切换成功返回 true
+     */
+    public static boolean followSystem(@NonNull Context ctx) {
+        // 用户手动切过就不覆盖。
+        if (userChoseExplicitly(ctx)) return false;
+        boolean systemDark = isSystemDark(ctx);
+        SkinDocument cur = SkinEngine.document();
+        if (cur != null && cur.isDark() == systemDark) return false;
+        return setDark(ctx, systemDark);
+    }
+
+    /** 用户是否手动切过深浅。 */
+    private static boolean userChoseExplicitly(@NonNull Context ctx) {
+        return ctx.getSharedPreferences("ox_skin", Context.MODE_PRIVATE)
+                .getBoolean("user_chose_dark", false);
+    }
+
+    /** 标记用户手动切过。 */
+    public static void markUserChose(@NonNull Context ctx) {
+        ctx.getSharedPreferences("ox_skin", Context.MODE_PRIVATE)
+                .edit().putBoolean("user_chose_dark", true).apply();
+    }
+
+    /** 系统当前是否深色。 */
+    private static boolean isSystemDark(@NonNull Context ctx) {
+        try {
+            int mode = ctx.getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /**
      * 切换明暗。
      *
      * @param ctx  上下文，用来读 assets

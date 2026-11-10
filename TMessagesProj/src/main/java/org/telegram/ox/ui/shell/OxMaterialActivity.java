@@ -15,6 +15,8 @@ public abstract class OxMaterialActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         org.telegram.ox.ui.settings.OxSettingsActivity.loadSkinIfNeeded(this);
+        // E-12：跟随系统深浅色（用户手动切过就不覆盖）。
+        org.telegram.ox.ui.skin.SkinSwitcher.followSystem(this);
     }
 
     @Override public void setContentView(View view) {
