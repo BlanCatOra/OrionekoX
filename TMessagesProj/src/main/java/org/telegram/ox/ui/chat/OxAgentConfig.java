@@ -178,10 +178,14 @@ public final class OxAgentConfig {
                 "http://<内网IP>:11434/v1", surface, fg, muted);
         lanBox.addView(lanUrl, fieldLp(activity));
 
-        // B-08：访问凭证控件先建出来（鉴权选择器的 lambda 要控制它的可见性）。
+        // B-08 / A-08：访问凭证和 key 池控件先建出来
+        //（鉴权选择器的 lambda 要控制它们的可见性）。
         EditText lanToken = field(activity,
                 agent.harnessToken == null ? "" : agent.harnessToken,
                 "多数本地服务不需要", surface, fg, muted);
+        EditText lanKeyPool = field(activity,
+                agent.harnessKeyPool == null ? "" : agent.harnessKeyPool,
+                "key1, key2, key3", surface, fg, muted);
 
         // B-08：鉴权方式选择器。四种：Bearer / 自定义头 / 自定义请求头 / 不鉴权。
         lanBox.addView(label(activity, "鉴权方式", muted));
@@ -225,8 +229,16 @@ public final class OxAgentConfig {
                         ? View.VISIBLE : View.GONE);
                 lanToken.setVisibility("none".equals(authType[0])
                         ? View.GONE : View.VISIBLE);
+                lanKeyPool.setVisibility("none".equals(authType[0])
+                        ? View.GONE : View.VISIBLE);
             });
         });
+
+        // A-08：多 key 池。照 Operit 的「API key pool」和 Kelivo 的「Multi-Key Mode」。
+        // 非空时按轮询用池里的 key，上面的访问凭证被忽略。
+        lanBox.addView(label(activity, "API Key 池（可选，逗号或换行分隔）", muted));
+        lanKeyPool.setVisibility("none".equals(authType[0]) ? View.GONE : View.VISIBLE);
+        lanBox.addView(lanKeyPool, fieldLp(activity));
 
         lanBox.addView(label(activity, "访问凭证（可留空）", muted));
         lanToken.setVisibility("none".equals(authType[0]) ? View.GONE : View.VISIBLE);
@@ -519,6 +531,7 @@ public final class OxAgentConfig {
                 agent.harnessAuthType = authType[0];
                 agent.harnessHeaderName = lanHeaderName.getText().toString().trim();
                 agent.harnessCustomHeaders = lanCustom.getText().toString().trim();
+                agent.harnessKeyPool = lanKeyPool.getText().toString().trim();
             }
             agent.model = model.getText().toString().trim();
             agent.harnessEndpoint = endpoint.getText().toString().trim();

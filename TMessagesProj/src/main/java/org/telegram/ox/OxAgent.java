@@ -89,6 +89,13 @@ public class OxAgent {
     public String harnessHeaderName = "";
     /** B-08：CUSTOM 模式下的自定义头，JSON 对象字符串。 */
     public String harnessCustomHeaders = "";
+    /**
+     * A-08：多 key 池，逗号或换行分隔。
+     *
+     * <p>照 Operit 的「API key pool」和 Kelivo 的「Multi-Key Mode」：
+     * 非空时按轮询用池里的 key，{@link #harnessToken} 被忽略。
+     */
+    public String harnessKeyPool = "";
     /** Working directory the harness should run in on the bridge host. */
     public String harnessCwd = "";
     /** Optional provider/model override interpreted by the harness itself. */
@@ -157,6 +164,7 @@ public class OxAgent {
         a.harnessAuthType = o.optString("harness_auth_type", "bearer");
         a.harnessHeaderName = o.optString("harness_header_name", "");
         a.harnessCustomHeaders = o.optString("harness_custom_headers", "");
+        a.harnessKeyPool = o.optString("harness_key_pool", "");
         a.harnessCwd = o.optString("harness_cwd", "");
         a.harnessModel = o.optString("harness_model", "");
         a.harnessAgent = o.optString("harness_agent", "");
@@ -217,6 +225,7 @@ public class OxAgent {
         o.put("harness_auth_type", harnessAuthType == null ? "bearer" : harnessAuthType);
         o.put("harness_header_name", harnessHeaderName == null ? "" : harnessHeaderName);
         o.put("harness_custom_headers", harnessCustomHeaders == null ? "" : harnessCustomHeaders);
+        o.put("harness_key_pool", harnessKeyPool == null ? "" : harnessKeyPool);
         o.put("harness_cwd", harnessCwd == null ? "" : harnessCwd);
         o.put("harness_model", harnessModel == null ? "" : harnessModel);
         o.put("harness_agent", harnessAgent == null ? "" : harnessAgent);

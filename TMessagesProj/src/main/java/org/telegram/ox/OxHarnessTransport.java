@@ -114,6 +114,13 @@ public class OxHarnessTransport {
         }
         c.token = agent.harnessToken == null ? "" : agent.harnessToken.trim();
         c.headerName = agent.harnessHeaderName;
+        // A-08：key 池。逗号或换行分隔，非空时轮询用池里的 key。
+        if (agent.harnessKeyPool != null && !agent.harnessKeyPool.trim().isEmpty()) {
+            for (String part : agent.harnessKeyPool.split("[,\n\r]+")) {
+                String k = part.trim();
+                if (!k.isEmpty()) c.keyPool.add(k);
+            }
+        }
         // custom headers 存的是 JSON 对象字符串。
         if (agent.harnessCustomHeaders != null && !agent.harnessCustomHeaders.trim().isEmpty()) {
             try {
