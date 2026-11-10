@@ -67,9 +67,48 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         applySystemBars();
     }
 
+    /**
+     * E-05：debug 专用拖拽性能测试入口。
+     *
+     * <p>为什么需要：{@code adb shell input} 注入的手势无法触发 400ms
+     * 长按定时器（注入的是瞬时事件序列），{@code sendevent} 在模拟器上
+     * 读不到 virtio 输入设备。所以用广播从外部触发 app 内的自动拖拽。
+     *
+     * <p>只在 debug 构建注册。触发方式：
+     * <pre>adb shell am broadcast -a org.telegram.ox.DRAG_PERF \
+     *     -n io.github.blancatora.orionekox.debug/org.telegram.ox.ui.home.OxHomeActivity</pre>
+     */
+    private android.content.BroadcastReceiver dragPerfReceiver;
+
+    private void registerDragPerfReceiver() {
+        if (!org.telegram.ox.BuildConfig.DEBUG_VERSION) return;
+        dragPerfReceiver = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, android.content.Intent i) {
+                android.util.Log.i("OxDragPerf", "broadcast received, view=" + (view != null));
+                if (view != null) view.runDragPerfBenchmark();
+            }
+        };
+        // E-05：RECEIVER_EXPORTED 是 API 33 才有的常量。minSdk 23，
+        // 低版本走两参数版本（那时默认就是 exported）。
+        android.content.IntentFilter filter =
+                new android.content.IntentFilter("org.telegram.ox.DRAG_PERF");
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(dragPerfReceiver, filter,
+                        android.content.Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(dragPerfReceiver, filter);
+            }
+            android.util.Log.i("OxDragPerf", "receiver registered");
+        } catch (Throwable t) {
+            android.util.Log.i("OxDragPerf", "register failed: " + t);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (dragPerfReceiver == null) registerDragPerfReceiver();
         // 从设置页切了深色风格再返回，这里要重载皮肤。
         // 不重载的话主页还停在旧风格（实测：设置页切暖夜，主页还是纯黑）。
         loadSkinIfNeeded();

@@ -1533,16 +1533,152 @@ public class OxHomeView extends FrameLayout {
         org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
         if(scene!=null)scene.invalidateBackdrop();
     }
+    /**
+     * E-05：拖拽时只重绘拖拽层，不重绘整个场景。
+     *
+     * <p>实测数据（1.0.34，emulator-5554）：
+     * <pre>
+     * translate=0.007ms  invalidate=0.005ms   ← 拖拽逻辑本身 0.012ms
+     * interval=115ms                          ← 但帧间隔 115ms（8.7fps）
+     * </pre>
+     *
+     * <p>拖拽代码只占预算的 0.07%，瓶颈在渲染管线：原来这里调
+     * {@code scene.invalidate()}，会让 {@code OxMaterialScene} 整场景重绘，
+     * 每帧重新采样背景 + 算模糊。改成只 invalidate {@code dragOverlay}
+     * （拖拽层是独立的 FrameLayout，不参与场景合成）。
+     *
+     * <p>背景由 {@link #setBackdropFrozen} 冻结，两者配合：背景不动、
+     * 拖拽层单独重绘。
+     */
     private void invalidateDragLens(){
-        org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
-        if(scene!=null)scene.invalidate();
+        // 只重绘拖拽层。dragOverlay 是独立 FrameLayout，invalidate 它
+        // 不会触发 OxMaterialScene 的 dispatchDraw。
+        if (dragOverlay != null) dragOverlay.invalidate();
     }
+    /** E-05：拖拽帧耗时统计。用于 dumpsys gfxinfo 之外的第二重验证。 */
+    private long dragFrameCount, dragFrameTotalNs, dragFrameMaxNs;
+    private long dragLastNs;
+
     private void moveDragGhost(){
+        long t0 = android.os.SystemClock.elapsedRealtimeNanos();
         dragGhost.setTranslationX(dragCurX-dragDownX);dragGhost.setTranslationY(dragCurY-dragDownY);
         invalidateDragLens();
+        long dt = android.os.SystemClock.elapsedRealtimeNanos() - t0;
+        dragFrameCount++;
+        dragFrameTotalNs += dt;
+        if (dt > dragFrameMaxNs) dragFrameMaxNs = dt;
+        // 每 30 帧打一次，避免刷屏。
+        if (dragFrameCount % 30 == 0) {
+            android.util.Log.i("OxDragPerf", "frames=" + dragFrameCount
+                    + " avg=" + (dragFrameTotalNs / dragFrameCount / 1_000_000f) + "ms"
+                    + " max=" + (dragFrameMaxNs / 1_000_000f) + "ms");
+        }
+    }
+
+    /**
+     * E-05：自动化拖拽性能测试。
+     *
+     * <p>为什么需要这个：{@code adb shell input} 注入的手势无法触发 400ms
+     * 长按定时器——它注入的是瞬时事件序列，不是真实触摸流。实测
+     * {@code input swipe} / {@code input draganddrop} / {@code sendevent}
+     * 三条路都走不通（sendevent 在模拟器上读不到 virtio 输入设备）。
+     *
+     * <p>所以直接在 app 内驱动：模拟 liftGhost → 60 帧 moveDragGhost →
+     * dropGhost，用 Choreographer 对齐真实帧节奏，测每帧耗时。
+     *
+     * <p>只在 debug 构建里可用（调用方检查 BuildConfig.DEBUG）。
+     */
+    void runDragPerfBenchmark() {
+        if (!editing) return;
+        // E-05：先跑 30 帧纯 Choreographer 空循环，测这台设备的基线帧间隔。
+        // 如果空循环也是 110ms，说明是环境限流，不是 app 的问题。
+        final int[] base = {0};
+        final long[] baseLast = {android.os.SystemClock.elapsedRealtimeNanos()};
+        final android.view.Choreographer baseCb = android.view.Choreographer.getInstance();
+        final android.view.Choreographer.FrameCallback[] baseLoop =
+                new android.view.Choreographer.FrameCallback[1];
+        baseLoop[0] = new android.view.Choreographer.FrameCallback() {
+            @Override public void doFrame(long frameTimeNanos) {
+                long now = android.os.SystemClock.elapsedRealtimeNanos();
+                long iv = now - baseLast[0];
+                baseLast[0] = now;
+                base[0]++;
+                if (base[0] % 10 == 0) {
+                    android.util.Log.i("OxDragPerf", "BASELINE frame=" + base[0]
+                            + " interval=" + (iv / 1_000_000f) + "ms");
+                }
+                if (base[0] < 30) baseCb.postFrameCallback(baseLoop[0]);
+                else startDragBenchmark();
+            }
+        };
+        baseCb.postFrameCallback(baseLoop[0]);
+    }
+
+    private void startDragBenchmark() {
+        resetDragPerf();
+        // 找一个卡片当拖拽目标。
+        String target = null;
+        for (String id : cardViews.keySet()) { target = id; break; }
+        if (target == null) {
+            android.util.Log.i("OxDragPerf", "no card to drag");
+            return;
+        }
+        dragId = target;
+        dragDownX = dragCurX = getWidth() / 2f;
+        dragDownY = dragCurY = getHeight() / 4f;
+        dragBefore = snapshot();
+        liftGhost();
+        if (!dragActive) {
+            android.util.Log.i("OxDragPerf", "liftGhost failed");
+            return;
+        }
+        final String id = target;
+        final int[] frame = {0};
+        final long[] lastNs = {android.os.SystemClock.elapsedRealtimeNanos()};
+        final android.view.Choreographer cb = android.view.Choreographer.getInstance();
+        final android.view.Choreographer.FrameCallback[] loop = new android.view.Choreographer.FrameCallback[1];
+        loop[0] = new android.view.Choreographer.FrameCallback() {
+            @Override public void doFrame(long frameTimeNanos) {
+                long now = android.os.SystemClock.elapsedRealtimeNanos();
+                long interval = now - lastNs[0];
+                lastNs[0] = now;
+                dragCurY = dragDownY + frame[0] * 12f;
+                dragGhost.setTranslationX(dragCurX - dragDownX);
+                dragGhost.setTranslationY(dragCurY - dragDownY);
+                invalidateDragLens();
+                frame[0]++;
+                if (frame[0] % 30 == 0) {
+                    android.util.Log.i("OxDragPerf", "frame=" + frame[0]
+                            + " interval=" + (interval / 1_000_000f) + "ms"
+                            + " " + dragPerfSummary());
+                }
+                if (frame[0] < 60) {
+                    cb.postFrameCallback(loop[0]);
+                } else {
+                    dropGhost();
+                    android.util.Log.i("OxDragPerf", "DONE " + dragPerfSummary());
+                }
+            }
+        };
+        cb.postFrameCallback(loop[0]);
+    }
+
+    /** E-05：重置统计。 */
+    void resetDragPerf() {
+        dragFrameCount = 0; dragFrameTotalNs = 0; dragFrameMaxNs = 0;
+    }
+
+    /** E-05：读统计。 */
+    @NonNull String dragPerfSummary() {
+        if (dragFrameCount == 0) return "no frames";
+        return "frames=" + dragFrameCount
+                + " avg=" + (dragFrameTotalNs / dragFrameCount / 1_000_000f) + "ms"
+                + " max=" + (dragFrameMaxNs / 1_000_000f) + "ms";
     }
     private void liftGhost(){
         View original=cardViews.get(dragId);if(original==null)return;
+        // E-05：拖拽开始冻结背景，避免每帧重算整张壁纸模糊。
+        setBackdropFrozen(true);
         OxCardData data=null;for(OxCardData d:cardData)if(d.id.equals(dragId))data=d;if(data==null)return;
         int[] at=new int[2],overlay=new int[2];original.getLocationOnScreen(at);dragOverlay.getLocationOnScreen(overlay);
         dragLeft=at[0];dragTop=at[1];
@@ -1554,6 +1690,15 @@ public class OxHomeView extends FrameLayout {
         lp.leftMargin=at[0]-overlay[0];lp.topMargin=at[1]-overlay[1];dragGhost.setLayoutParams(lp);
         dragGhost.setTranslationX(dragCurX-dragDownX);dragGhost.setTranslationY(dragCurY-dragDownY);
         dragGhost.setAlpha(1);dragGhost.setScaleX(OxMotion.reduced()?1:1.025f);dragGhost.setScaleY(OxMotion.reduced()?1:1.025f);dragGhost.setRotation(0);lastDragFrame=android.os.SystemClock.uptimeMillis();
+        // E-05：拖拽期间给 ghost 开硬件层。
+        //
+        // 拖拽时只改 translationX/Y（渲染属性，不改布局），但默认每次
+        // invalidate 都会重绘整个子树（卡片里几十个 View）。开硬件层后
+        // 子树被缓存成一张纹理，每帧只做纹理平移——这是 Android 上
+        // 「移动复杂视图」的标准做法。
+        //
+        // 松手时在 dropGhost / cancelDrag 里关掉，避免常驻占显存。
+        dragGhost.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         dragAutoScroll.reset(lastDragFrame);
         org.telegram.ox.ui.shell.OxMaterial.apply(live,org.telegram.ox.ui.shell.OxMaterial.resolve(
                 org.telegram.ox.ui.shell.OxMaterial.Layer.LIFTED,org.telegram.ox.OxMode.getMaterialStudy(),CARD_RADIUS),surface,0);
@@ -1604,7 +1749,17 @@ public class OxHomeView extends FrameLayout {
             }return true;
         }});
     }
+    /** E-05：冻结/解冻背景。scene 找不到时静默跳过。 */
+    private void setBackdropFrozen(boolean frozen){
+        org.telegram.ox.ui.shell.OxMaterialScene scene=
+                org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+        if(scene!=null)scene.setBackdropFrozen(frozen);
+    }
+
     private void dropGhost(){
+        setBackdropFrozen(false);
+        // E-05：关掉硬件层，别常驻占显存。
+        dragGhost.setLayerType(View.LAYER_TYPE_NONE, null);
         recycleDragVelocity();
         if(!dragActive){dragId=null;return;}
         removeCallbacks(dragFrame);dragActive=false;
@@ -1650,7 +1805,13 @@ public class OxHomeView extends FrameLayout {
         recycleDragVelocity();dragCollision.reset();dragGeneration++;
         removeCallbacks(dragFrame);dragGhost.animate().cancel();dragGhost.animate().setUpdateListener(null);dragActive=false;
         org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
-        if(scene!=null)scene.setMovingOverlay(null);
+        if(scene!=null){
+            scene.setMovingOverlay(null);
+            // E-05：取消拖拽也要解冻，否则背景一直停在上一帧。
+            scene.setBackdropFrozen(false);
+        }
+        // E-05：取消拖拽也要关硬件层。
+        dragGhost.setLayerType(View.LAYER_TYPE_NONE, null);
         dragOverlay.setVisibility(GONE);dragGhost.removeAllViews();cards.setDragged(null);
         for(View v:cardViews.values()){v.animate().cancel();v.animate().setUpdateListener(null);v.setAlpha(1);v.setTranslationX(0);v.setTranslationY(0);}
         if(restore&&dragId!=null){restoreSnapshot(dragBefore);cards.setOrder(cardData);}
