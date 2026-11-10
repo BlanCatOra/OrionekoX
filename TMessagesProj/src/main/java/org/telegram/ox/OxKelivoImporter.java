@@ -206,26 +206,26 @@ public class OxKelivoImporter {
         p.preferences = preferenceAgents.size();
         p.themes = themeAgents.size();
         p.globalThemes = archive.globalTheme != null ? 1 : 0;
-        p.notes.add("仅导入 Kelivo / Chatbox 备份中的助手、人设、技能、助手偏好、外观主题、HTTP MCP 与对话；不含 Provider 密钥。");
+        p.notes.add("仅导入 Kelivo / Chatbox 备份中的 Agent、人设、技能、Agent 偏好、外观主题、HTTP MCP 与对话；不含 Provider 密钥。");
         if (p.memories > 0) {
-            p.notes.add("将恢复 " + p.memories + " 个智能体的长期记忆（覆盖现有记忆）。");
+            p.notes.add("将恢复 " + p.memories + " 个 Agent的长期记忆（覆盖现有记忆）。");
         }
         if (p.skillLinks > 0) {
-            p.notes.add("将恢复 " + p.skillLinks + " 个智能体的技能关联（覆盖现有）。");
+            p.notes.add("将恢复 " + p.skillLinks + " 个 Agent的技能关联（覆盖现有）。");
         }
         if (p.preferences > 0) {
             p.notes.add("将恢复 " + p.preferences
-                    + " 个智能体的偏好设置（工具权限、置顶、备注、开场白与推理参数）。");
+                    + " 个 Agent的偏好设置（工具权限、置顶、备注、开场白与推理参数）。");
         }
         if (p.themes > 0) {
             p.notes.add("将恢复 " + p.themes
-                    + " 个智能体的外观主题（颜色、气泡、字体与背景；已有主题则保留）。");
+                    + " 个 Agent的外观主题（颜色、气泡、字体与背景；已有主题则保留）。");
         }
         if (p.globalThemes > 0) {
             p.notes.add("将恢复全局外观主题（颜色、气泡、字体与背景；已有自定义全局外观则保留）。");
         }
         if (!archive.providers.isEmpty()) {
-            p.notes.add("将使用备份中的 " + archive.providers.size() + " 个 Provider 配置为助手接线。");
+            p.notes.add("将使用备份中的 " + archive.providers.size() + " 个 Provider 配置为 Agent 接线。");
         }
         for (String id : archiveSkillIds) {
             p.skills++;
@@ -248,7 +248,7 @@ public class OxKelivoImporter {
         }
         p.avatars = archive.avatarCount;
         if (p.avatars > 0) {
-            p.notes.add("备份含 " + p.avatars + " 个头像资源；匹配到的助手/对话会更新头像。");
+            p.notes.add("备份含 " + p.avatars + " 个头像资源；匹配到的 Agent/对话会更新头像。");
         }
         for (Conversation c : archive.conversations) {
             for (String ref : c.imageRefs) {
@@ -269,7 +269,7 @@ public class OxKelivoImporter {
         }
         p.backgrounds = archive.backgroundCount;
         if (p.backgrounds > 0) {
-            p.notes.add("备份含 " + p.backgrounds + " 个聊天背景；将套用到全局或对应智能体。");
+            p.notes.add("备份含 " + p.backgrounds + " 个聊天背景；将套用到全局或对应 Agent。");
         }
         for (Map<String, byte[]> files : archive.workspace.values()) {
             p.workspaceFiles += files.size();
@@ -474,7 +474,7 @@ public class OxKelivoImporter {
         }
         r.memories = memoriesRestored.size();
         if (r.memories > 0) {
-            r.notes.add("已恢复 " + r.memories + " 个智能体的长期记忆");
+            r.notes.add("已恢复 " + r.memories + " 个 Agent的长期记忆");
         }
         r.workspaceFiles = restoreWorkspace(archive.workspace);
         if (r.workspaceFiles > 0) {
@@ -482,17 +482,17 @@ public class OxKelivoImporter {
         }
         r.skillLinks = skillLinked.size();
         if (r.skillLinks > 0) {
-            r.notes.add("已恢复 " + r.skillLinks + " 个智能体的技能关联");
+            r.notes.add("已恢复 " + r.skillLinks + " 个 Agent的技能关联");
         }
         r.preferences = preferenceAgents.size();
         if (r.preferences > 0) {
-            r.notes.add("已恢复 " + r.preferences + " 个智能体的偏好设置");
+            r.notes.add("已恢复 " + r.preferences + " 个 Agent的偏好设置");
         }
         if (!providersUsed.isEmpty()) {
             r.notes.add("使用备份中的 " + providersUsed.size() + " 个 Provider 配置接线");
         }
         if (providersUsed.isEmpty() && fallback == null) {
-            r.notes.add("没有找到可继承的 Provider，导入的助手与对话将按离线模式运行");
+            r.notes.add("没有找到可继承的 Provider，导入的 Agent 与对话将按离线模式运行");
         }
         if (r.convUpdated > 0) {
             r.notes.add("已存在的 " + r.convUpdated + " 段对话历史已替换");

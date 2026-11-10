@@ -154,13 +154,13 @@ public class OxRikkaImporter {
         }
         if (archive.characterCard) {
             p.notes.add(p.avatars > 0
-                    ? "角色卡将导入为本地智能体；头像（已有则保留）、人设与开场白一并保存，Provider 可在编辑器中接线。"
-                    : "角色卡将导入为本地智能体；人设与开场白一并保存，Provider 可在编辑器中接线。");
+                    ? "角色卡将导入为本地 Agent；头像（已有则保留）、人设与开场白一并保存，Provider 可在编辑器中接线。"
+                    : "角色卡将导入为本地 Agent；人设与开场白一并保存，Provider 可在编辑器中接线。");
         } else {
-            p.notes.add("仅导入 settings.json、skills/ 技能、助手图像头像、聊天历史与匹配的图片/文件/视频/音频附件；不含 OAuth token。");
+            p.notes.add("仅导入 settings.json、skills/ 技能、Agent 图像头像、聊天历史与匹配的图片/文件/视频/音频附件；不含 OAuth token。");
         }
         if (p.avatars > 0) {
-            p.notes.add("检测到 " + p.avatars + " 个助手图像头像（已有则保留）。");
+            p.notes.add("检测到 " + p.avatars + " 个Agent 图像头像（已有则保留）。");
         }
         if (archive.database != null && archive.database.length > 0) {
             p.notes.add("历史中的多附件会按顺序拆成多条气泡；视频/音频按文件气泡导入。");
@@ -253,7 +253,7 @@ public class OxRikkaImporter {
                 a.baseUrl = "";
                 a.apiKey = "";
                 a.model = "";
-                r.notes.add("助手「" + name + "」没有可用的 Provider，按离线模式导入");
+                r.notes.add("Agent「" + name + "」没有可用的 Provider，按离线模式导入");
             }
             JSONArray enabledSkills = src.optJSONArray("enabledSkills");
             if (enabledSkills != null && enabledSkills.length() > 0) {
@@ -305,8 +305,8 @@ public class OxRikkaImporter {
         if (r.files > 0) r.notes.add("导入附件 " + r.files + " 个");
         if (archive.characterCard) {
             r.notes.add(archive.uploads.containsKey("card.png")
-                    ? "角色卡已导入为本地智能体，头像与开场白随卡片保存"
-                    : "角色卡已导入为本地智能体，人设与开场白随卡片保存");
+                    ? "角色卡已导入为本地 Agent，头像与开场白随卡片保存"
+                    : "角色卡已导入为本地 Agent，人设与开场白随卡片保存");
         }
         return r;
     }
