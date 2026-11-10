@@ -210,6 +210,8 @@ public class OxSettingsView extends FrameLayout {
             {"tools", "workspace", "file", "\u5de5\u4f5c\u533a"},
             {"tools", "toolpolicy", "check", "\u5de5\u5177\u4e0e\u6743\u9650"},
             {"tools", "wirelesspair", "key", "\u65e0\u7ebf\u8c03\u8bd5\u914d\u5bf9"},
+            // I-05：执行记录改成独立页面，入口放工具组。
+            {"tools", "planlog", "list", "\u6267\u884c\u8bb0\u5f55"},
         },
         {   // 隐私（折叠组）
             {"privacy", "log", "file", "\u65e5\u5fd7\u7ea7\u522b"},

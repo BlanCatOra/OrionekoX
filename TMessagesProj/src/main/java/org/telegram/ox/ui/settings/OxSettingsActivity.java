@@ -314,6 +314,13 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 startActivity(new android.content.Intent(this,
                         org.telegram.ox.ui.settings.OxToolsPage.class));
                 break;
+            case "planlog":
+                // I-05：执行记录独立页面。
+                startActivity(new android.content.Intent(this,
+                        org.telegram.ox.ui.settings.OxSettingsSubActivity.class)
+                        .putExtra(org.telegram.ox.ui.settings.OxSettingsSubActivity.EXTRA_PAGE,
+                                org.telegram.ox.ui.settings.OxSettingsSubActivity.PAGE_PLANLOG));
+                break;
             case "backup":
                 startActivity(new android.content.Intent(this,
                         org.telegram.ox.ui.settings.OxBackupPage.class));

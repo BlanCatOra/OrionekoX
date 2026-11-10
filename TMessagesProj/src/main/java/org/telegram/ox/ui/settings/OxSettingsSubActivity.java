@@ -57,6 +57,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     /** 可选特效子页：LeiBox 那批装饰的统一开关。 */
     public static final String PAGE_EFFECTS = "effects";
     public static final String PAGE_BACKGROUND = "background";
+    /** I-05：执行记录改成独立页面，不再弹窗。 */
+    public static final String PAGE_PLANLOG = "planlog";
 
     private static final float HEADER_H = 52f;
     private static final float HEADER_PAD_H = 8f;
@@ -269,6 +271,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     private static String titleOf(@NonNull String page) {
         switch (page) {
             case PAGE_MEMORY: return "记忆";
+            case PAGE_PLANLOG: return "\u6267\u884c\u8bb0\u5f55";
             case PAGE_CHAT: return "对话";
             case PAGE_LOOK: return "外观";
             case PAGE_MATERIAL: return "现代材质";
@@ -283,6 +286,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         switch (page) {
             case PAGE_TERMINAL: buildTerminal(col); break;
             case PAGE_MEMORY: buildMemory(col); break;
+            case PAGE_PLANLOG: buildPlanLog(col); break;
             case PAGE_CHAT: buildChat(col); break;
             case PAGE_LOOK: buildLook(col); break;
             case PAGE_MATERIAL: buildMaterial(col); break;
@@ -882,36 +886,114 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
     /**
-     * 显示计划执行记录。
+     * I-05：执行记录页。
      *
-     * <p>R04：结束后可回看真实结果。按时间倒序列出，每条写清类型、对象、
-     * 结果、细节、时间。
+     * <p>原来是 {@code OxDialog.alert} 弹窗——记录一多就撑满屏幕，还滚不动。
+     * 现在改成独立页面：每条一行，成功绿 / 失败红 / 其他 muted。
      */
-    private void showPlanLog() {
+    private void buildPlanLog(@NonNull LinearLayout col) {
         java.util.List<org.telegram.ox.OxPlanLog.Entry> list =
                 org.telegram.ox.OxPlanLog.read(this);
         if (list.isEmpty()) {
-            org.telegram.ox.ui.component.OxDialog.alert(this, "执行记录",
-                    "还没有记录。\n\n装组件、申请权限、装容器之后，"
-                            + "真实结果会记在这里，关掉弹窗也能回看。", "好");
+            TextView empty = new TextView(this);
+            empty.setText("\u8fd8\u6ca1\u6709\u8bb0\u5f55");
+            empty.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+            empty.setIncludeFontPadding(false);
+            empty.setPadding(dp(4), dp(24), dp(4), dp(8));
+            col.addView(empty, lp());
+            TextView hint = new TextView(this);
+            hint.setText("\u88c5\u7ec4\u4ef6\u3001\u7533\u8bf7\u6743\u9650\u3001"
+                    + "\u88c5\u5bb9\u5668\u4e4b\u540e\uff0c\u771f\u5b9e\u7ed3\u679c\u4f1a\u8bb0\u5728\u8fd9\u91cc\u3002");
+            hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+            hint.setIncludeFontPadding(false);
+            hint.setLineSpacing(dp(3), 1f);
+            hint.setPadding(dp(4), 0, dp(4), 0);
+            col.addView(hint, lp());
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        int shown = 0;
+
+        // 按时间倒序，每条一张卡。
         for (org.telegram.ox.OxPlanLog.Entry e : list) {
-            if (shown >= 20) {
-                sb.append("…还有 ").append(list.size() - shown).append(" 条\n");
-                break;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+            // 第一行：时间 + 类型 + 状态
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+            TextView time = new TextView(this);
+            time.setText(org.telegram.ox.OxPlanLog.formatTime(e.at));
+            time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+            time.setIncludeFontPadding(false);
+            time.setTag("planTime");
+            head.addView(time, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView kind = new TextView(this);
+            kind.setText(org.telegram.ox.OxPlanLog.label(e.kind));
+            kind.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+            kind.setIncludeFontPadding(false);
+            kind.setTag("planKind");
+            head.addView(kind, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            card.addView(head, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            // 第二行：对象 → 结果
+            TextView body = new TextView(this);
+            body.setText(e.subject + " \u2192 " + e.result);
+            body.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+            body.setIncludeFontPadding(false);
+            body.setLineSpacing(dp(3), 1f);
+            body.setTag("planBody");
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bLp.topMargin = dp(6);
+            card.addView(body, bLp);
+
+            // 第三行：细节（有才显示）
+            if (!e.detail.isEmpty()) {
+                TextView detail = new TextView(this);
+                detail.setText(e.detail);
+                detail.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+                detail.setIncludeFontPadding(false);
+                detail.setLineSpacing(dp(3), 1f);
+                detail.setTag("planDetail");
+                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dLp.topMargin = dp(4);
+                card.addView(detail, dLp);
             }
-            sb.append(org.telegram.ox.OxPlanLog.formatTime(e.at))
-                    .append(" · ").append(org.telegram.ox.OxPlanLog.label(e.kind))
-                    .append(" · ").append(e.subject)
-                    .append(" → ").append(e.result);
-            if (!e.detail.isEmpty()) sb.append("（").append(e.detail).append("）");
-            sb.append("\n");
-            shown++;
+
+            // I-05：状态配色——成功绿 / 失败红 / 其他 muted。
+            boolean ok = e.result != null && (e.result.contains("\u6210\u529f")
+                    || e.result.contains("\u5df2") || e.result.contains("OK"));
+            boolean fail = e.result != null && (e.result.contains("\u5931\u8d25")
+                    || e.result.contains("\u9519\u8bef") || e.result.contains("\u4e0d\u884c"));
+            int statusColor = fail ? 0xFFD9534F : (ok ? 0xFF5A9E3A : 0xFF8A8F98);
+            kind.setTextColor(statusColor);
+
+            // 卡片底：surface + border。
+            android.graphics.drawable.GradientDrawable d =
+                    new android.graphics.drawable.GradientDrawable();
+            d.setColor(0xFF2A2E31);
+            d.setCornerRadius(dp(16));
+            d.setStroke(dp(1), 0x33FFFFFF);
+            card.setBackground(d);
+
+            card.setTag("planCard");
+            col.addView(card, lp());
+            col.addView(gap(8));
         }
-        org.telegram.ox.ui.component.OxDialog.alert(this, "执行记录", sb.toString(), "好");
+    }
+
+    /** 显示计划执行记录（保留给旧调用方，跳页面）。 */
+    private void showPlanLog() {
+        startActivity(new Intent(this, OxSettingsSubActivity.class)
+                .putExtra(EXTRA_PAGE, PAGE_PLANLOG));
     }
 
     /** 排版设置摘要。 */
