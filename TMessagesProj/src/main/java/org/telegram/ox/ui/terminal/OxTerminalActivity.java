@@ -248,6 +248,31 @@ public class OxTerminalActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         LinearLayout.LayoutParams restartLp=new LinearLayout.LayoutParams(-1,-2);restartLp.topMargin=dp(12);content.addView(restart,restartLp);
         org.telegram.ox.ui.shell.OxAction.apply(restart,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
         final android.app.Dialog[] dialog = new android.app.Dialog[1];
+        // Agent 占用（I02.2）。
+        //
+        // assignToAgent 一直有 API 但零调用方——用户没法把终端标签
+        // 关联到某个 Agent。加在这里：编辑会话对话框里一行当前归属 +
+        // 点击选 Agent 或解除。
+        TextView owner = new TextView(this);
+        owner.setText(session.assignedAgent == null || session.assignedAgent.isEmpty()
+                ? "关联 Agent：本地" : "关联 Agent：" + session.ownerLabel());
+        owner.setTextSize(15); owner.setTextColor(0xFFD0D2D6);
+        owner.setPadding(0, dp(14), 0, dp(4));
+        content.addView(owner, new LinearLayout.LayoutParams(-1, -2));
+        owner.setOnClickListener(v -> {
+            dialog[0].dismiss();
+            java.util.List<org.telegram.ox.OxAgent> agents = org.telegram.ox.OxAgentStore.listAgents();
+            java.util.List<String> labels = new java.util.ArrayList<>();
+            labels.add("本地（不关联）");
+            for (org.telegram.ox.OxAgent a : agents) labels.add(a.name);
+            OxDialog.withDark(() -> OxDialog.list(this, labels.toArray(new String[0]), which -> {
+                if (!engine.contains(session)) return;
+                engine.assignToAgent(session.index, which == 0 ? null
+                        : agents.get(which - 1).id);
+                refresh();
+            }));
+        });
+
         restart.setOnClickListener(v->{dialog[0].dismiss();OxDialog.withDark(()->OxDialog.confirm(this,"重新打开终端？",
                 "当前终端及其任务将停止，新终端使用当前 Shell 和容器设置。输出记录保留。","重新打开",()->{
                     if(runtime.restartSession(session,true)){refresh();}
