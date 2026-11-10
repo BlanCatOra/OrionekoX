@@ -24,13 +24,16 @@ public class OxMaterialSpecTest {
         assertEquals(100, OxMaterial.defaultWallpaperStrength("home"));
     }
 
-    @Test public void contentStaysUnrefractedAndTranslucentInEveryStudy() {
+    @Test public void contentIsGlassButUnrefractedInEveryStudy() {
         for (OxMaterial.Study study : OxMaterial.Study.values()) {
             OxMaterial.Spec content = OxMaterial.resolve(OxMaterial.Layer.CONTENT, study, 18);
-            assertEquals(OxMaterial.Kind.STANDARD, content.kind);
-            assertEquals(0f, content.strength, 0f);
-            assertTrue(content.blur > 0);
-            assertTrue(content.alpha > 0 && content.alpha < .2f);
+            assertEquals("E-01：内容层必须是玻璃，不是 STANDARD",
+                    OxMaterial.Kind.GLASS, content.kind);
+            assertEquals("内容层不做折射（大面积折射会晕）", 0f, content.strength, 0f);
+            assertTrue("E-01：模糊要 > 0", content.blur > 0);
+            assertTrue("E-01：填充要在 8-15% 之间，不能像透明框框",
+                    content.alpha >= .08f && content.alpha <= .15f);
+            assertTrue("E-01：要有边缘高光", content.rim > 0f);
             assertEquals(18f, content.radius, 0f);
             assertTrue(OxMaterial.readingAlpha(study) >= .8f);
         }

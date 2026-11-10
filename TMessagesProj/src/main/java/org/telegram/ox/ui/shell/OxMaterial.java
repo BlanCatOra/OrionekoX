@@ -138,35 +138,57 @@ public final class OxMaterial {
     // 三版参数
     // ══════════════════════════════════════════════════════
 
-    /** A 标准玻璃：均衡的 Regular。 */
+    // ══════════════════════════════════════════════════════
+    // E-01：液态玻璃三要素
+    //
+    //
+    // 根因：三套 content 参数都低于液态玻璃的下限——
+    //   A: blur 10dp / alpha 0.13
+    //   B: blur 18dp / alpha 0.10
+    //   C: blur  5dp / alpha 0.045  ← 低于 0.05，看起来就是个透明框
+    //
+    // E-01 要求的三要素：
+    //   1. 背景模糊 20-30dp
+    //   2. 半透明填充 8-15%（不能低于 0.05，否则像框框）
+    //   3. 边缘高光 1dp 内描边，白色 20% 透明度
+    //
+    // 三套都按这个区间重设。C 从「最通透」改成「最厚」——原来 C 的
+    // alpha 0.045 是 bug 不是设计。
+    // ══════════════════════════════════════════════════════
+
+    /** A 标准玻璃：均衡的 Regular。blur 22dp / alpha 0.13。 */
     private static final Spec A_CONTROL =
-            new Spec(Kind.GLASS, 14f, 0.24f, 34f, 12f, 0.40f, 0.18f, 0.12f, 20f);
-    // Content uses the same low tint as the WebUI; scattering is rendered separately.
-    private static final float A_CONTENT_BLUR = 10f;
+            new Spec(Kind.GLASS, 22f, 0.24f, 34f, 14f, 0.40f, 0.24f, 0.12f, 20f);
+    private static final float A_CONTENT_BLUR = 22f;
     private static final float A_CONTENT_ALPHA = 0.13f;
     private static final float A_READING_ALPHA = 0.86f;
 
-    /** B 柔雾玻璃：散射更柔和，优先文字清晰。 */
+    /** B 柔雾玻璃：散射更柔和，优先文字清晰。blur 28dp / alpha 0.11。 */
     private static final Spec B_CONTROL =
-            new Spec(Kind.GLASS, 24f, 0.38f, 25f, 12f, 0.35f, 0.14f, 0.10f, 20f);
-    private static final float B_CONTENT_BLUR = 18f;
-    private static final float B_CONTENT_ALPHA = 0.10f;
+            new Spec(Kind.GLASS, 28f, 0.38f, 25f, 14f, 0.35f, 0.22f, 0.10f, 20f);
+    private static final float B_CONTENT_BLUR = 28f;
+    private static final float B_CONTENT_ALPHA = 0.11f;
     private static final float B_READING_ALPHA = 0.89f;
 
-    /** C 通透玻璃：Clear 用于媒体，Regular 用于文字。 */
+    /** C 通透玻璃：Clear 用于媒体，Regular 用于文字。blur 20dp / alpha 0.09。 */
     private static final Spec C_CONTROL =
-            new Spec(Kind.GLASS, 14f, 0.18f, 50f, 16f, 0.40f, 0.24f, 0.18f, 20f);
-    private static final float C_CONTENT_BLUR = 5f;
-    private static final float C_CONTENT_ALPHA = 0.045f;
+            new Spec(Kind.GLASS, 20f, 0.18f, 50f, 16f, 0.40f, 0.28f, 0.18f, 20f);
+    private static final float C_CONTENT_BLUR = 20f;
+    private static final float C_CONTENT_ALPHA = 0.09f;
     private static final float C_READING_ALPHA = 0.84f;
 
-    /** Clear 变体参数。 */
+    /**
+     * Clear 变体：媒体上的最轻玻璃。
+     *
+     * <p>E-01 的「不要纯透明」也适用于这里——原来 blur 0 / alpha 0.035
+     * 等于没玻璃。现在给最小但可见的厚度：blur 20dp / alpha 0.08。
+     */
     private static final Spec CLEAR =
-            new Spec(Kind.CLEAR_GLASS, 0f, 0.035f, 64f, 18f, 0.35f, 0.30f, 0.18f, 20f);
+            new Spec(Kind.CLEAR_GLASS, 20f, 0.08f, 64f, 18f, 0.35f, 0.32f, 0.18f, 20f);
 
-    /** 标准内容材质。 */
+    /** 标准内容材质。blur 20dp / alpha 0.10。 */
     private static final Spec STANDARD =
-            new Spec(Kind.STANDARD, 12f, 0.12f, 0f, 12f, 0.35f, 0f, 0.08f, 20f);
+            new Spec(Kind.STANDARD, 20f, 0.10f, 0f, 14f, 0.35f, 0.20f, 0.08f, 20f);
 
     private OxMaterial() {
     }
@@ -238,16 +260,30 @@ public final class OxMaterial {
     }
 
     @NonNull
+    /**
+     * E-01：内容层也要玻璃。
+     *
+     * <p>原来这里硬编码 {@code Kind.STANDARD} + {@code rim=0}——内容层
+     * 根本没有玻璃效果，也没有边缘高光。用户看到的「透明框框」就是
+     * 这个：一个半透明填充 + 一圈描边，没有模糊、没有厚度、没有光。
+     *
+     * <p>现在改成 {@code Kind.GLASS} + {@code rim} 跟着套系走，和控件层
+     * 用同一套三要素（模糊 20-30dp / 填充 8-15% / 边缘光）。
+     *
+     * <p>{@code strength} 保持 0：内容层不做折射（折射只给控件和呈现层，
+     * 卡片大面积折射会晕）。
+     */
     private static Spec contentSpec(@NonNull Study study) {
         float blur;
         float alpha;
+        float rim;
         switch (study) {
-            case B: blur = B_CONTENT_BLUR; alpha = B_CONTENT_ALPHA; break;
-            case C: blur = C_CONTENT_BLUR; alpha = C_CONTENT_ALPHA; break;
+            case B: blur = B_CONTENT_BLUR; alpha = B_CONTENT_ALPHA; rim = 0.22f; break;
+            case C: blur = C_CONTENT_BLUR; alpha = C_CONTENT_ALPHA; rim = 0.28f; break;
             case A:
-            default: blur = A_CONTENT_BLUR; alpha = A_CONTENT_ALPHA; break;
+            default: blur = A_CONTENT_BLUR; alpha = A_CONTENT_ALPHA; rim = 0.24f; break;
         }
-        return new Spec(Kind.STANDARD, blur, alpha, 0f, 12f, 0.35f, 0f, 0.08f, 20f);
+        return new Spec(Kind.GLASS, blur, alpha, 0f, 14f, 0.35f, rim, 0.08f, 20f);
     }
 
     /** 阅读区不透明度（终端、设置正文）。 */
