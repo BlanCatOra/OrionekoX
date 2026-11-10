@@ -164,6 +164,8 @@ public class OxHomeView extends FrameLayout {
     @NonNull private final OxCardGrid cards;
     private final ScrollView cardScroll;
     private final TextView addButton;
+    /** G-06：点标题回顶部要用。 */
+    @Nullable private ScrollView scrollView;
     private final LinearLayout editActions;
     private List<OxCardStore.Entry> editBefore;
     private List<OxCardStore.Entry> dragBefore;
@@ -205,13 +207,19 @@ public class OxHomeView extends FrameLayout {
         titleView.setTypeface(OxFonts.medium(context));
         titleView.setIncludeFontPadding(false);
         titleView.setTag("home-title");
-        // 点标题切换视图（LB16）。
+        // G-06：点标题 = 回到列表最顶部（iOS 惯例）。
         //
-        // 首页只有「家」一个标题位，塞不下第二个按钮；点标题切换是最省事
-        // 也最容易发现的落点。切换时同一批卡片重排，不是换一套列表。
+        // 原来点标题会切成 Agent 视图——用户以为「点一下回去看看」，
+        // 结果整个布局变了。现在点标题只滚动，不改布局。
+        // Agent 视图切换挪到「⋯」菜单里。
         titleView.setClickable(true);
         titleView.setFocusable(true);
-        titleView.setOnClickListener(v -> setAgentView(!agentView));
+        titleView.setContentDescription("\u56de\u5230\u9876\u90e8");
+        titleView.setOnClickListener(v -> {
+            if (scrollView != null) {
+                scrollView.smoothScrollTo(0, 0);
+            }
+        });
         titleView.setGravity(Gravity.CENTER);
         titleView.setMinHeight(dp(44));
         // E-07：titleView 现在只放视图名（家 / Agent），左移让位给汉堡图标。
@@ -287,6 +295,7 @@ public class OxHomeView extends FrameLayout {
 
         // ---------- 滚动区 ----------
         ScrollView scroll = new ScrollView(context);
+        scrollView = scroll;
         cardScroll=scroll;
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(true);

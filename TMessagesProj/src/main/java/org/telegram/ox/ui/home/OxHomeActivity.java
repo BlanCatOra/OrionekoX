@@ -293,7 +293,9 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             moreAnchor.getLocationInWindow(loc);
             float ax = loc[0] + moreAnchor.getWidth() / 2f;
             float ay = loc[1] + moreAnchor.getHeight() / 2f;
-            String[] softLabels = {"\u6d45\u8272\u6a21\u5f0f", "\u8bbe\u7f6e", "\u5b9e\u9a8c\u6027\u529f\u80fd"};
+            // G-06：Agent 视图切换从「点标题」挪到这里。
+            String[] softLabels = {"\u6d45\u8272\u6a21\u5f0f", "\u8bbe\u7f6e",
+                    "\u5207\u6362 Agent \u89c6\u56fe", "\u5b9e\u9a8c\u6027\u529f\u80fd"};
             boolean shown = view.showSoftMenu(softLabels, ax, ay, index -> {
                 if (index == 0) {
                     // 切深色是换整套皮肤文档，不是只改标志位。
@@ -304,6 +306,8 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                     startActivity(new android.content.Intent(this,
                             org.telegram.ox.ui.settings.OxSettingsActivity.class));
                 } else if (index == 2) {
+                    view.setAgentView(!view.isAgentView());
+                } else if (index == 3) {
                     showExperimental(moreAnchor);
                 }
             });
