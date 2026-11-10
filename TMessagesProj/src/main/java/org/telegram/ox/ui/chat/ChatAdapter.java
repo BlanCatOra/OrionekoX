@@ -43,6 +43,7 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
     @Nullable private String dialogId;
     @Nullable private OnMessageClick clickListener;
     @Nullable private OnMessageLongClick longClickListener;
+    @Nullable private MessageRow.OnNameClick nameClickListener;
 
     /** 头像是否独立成列（3-3 模式）。默认 false，走 3-7。 */
     private boolean avatarInColumn;
@@ -70,6 +71,11 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
 
     public void setOnMessageLongClick(@Nullable OnMessageLongClick l) {
         this.longClickListener = l;
+    }
+
+    /** F-04：点助手名。 */
+    public void setOnNameClick(@Nullable MessageRow.OnNameClick l) {
+        this.nameClickListener = l;
     }
 
     /** 切换成 3-3 的布局：头像独立成列。 */
@@ -157,6 +163,9 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         row.setPlainMode(plainMode);
         row.setLongPress((msg, anchor) -> {
             if (longClickListener != null) longClickListener.onLongClick(msg, anchor);
+        });
+        row.setNameClick((msg, anchor) -> {
+            if (nameClickListener != null) nameClickListener.onNameClick(msg, anchor);
         });
         row.setOnExpandChanged(() -> {
             String id=row.boundId();

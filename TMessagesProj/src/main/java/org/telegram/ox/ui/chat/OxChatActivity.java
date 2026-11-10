@@ -149,6 +149,13 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         businessUi=count==DEFAULT_COUNT;
         setupRuntime();
 
+        // F-04：把 agent 名字注入 ChatMessage，入向气泡用它当发送者名。
+        // 必须在 setupRuntime 之后（currentAgent 在那里才解析出来），
+        // 且要在 loadHistory 之前——否则首次打开还是显示 "Agent"。
+        if (currentAgent != null) {
+            ChatMessage.setInboundName(currentAgent.name);
+        }
+
         // 磁盘草稿优先于 Bundle（D02）。
         //
         // Bundle 只在配置变更/进程被杀时有效；用户按返回退出 Activity
@@ -230,6 +237,28 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         //   delete → MessageActions.confirmDelete（确认后从 chat.json 删掉）
         //   reply / quote → 把引用挂到输入框，下一条消息带着它发出去
         //   label  → 现在只是给消息打 tags，先提示「已标记」并把 tags 写进条目
+        // F-04：点助手名 → 弹改昵称的输入框（OxDialog.editText，和「编辑消息」
+        // 用同一个组件，视觉一致）。改完写回 agent 并刷新消息列表的发送者名。
+        chat.setOnNameClick((msg, anchor) -> {
+            if (currentAgent == null) return;
+            android.widget.EditText input = new android.widget.EditText(this);
+            input.setText(currentAgent.name);
+            input.setSingleLine(true);
+            input.setSelection(input.getText().length());
+            org.telegram.ox.ui.component.OxDialog.editText(this,
+                    "\u4fee\u6539\u540d\u5b57", input, "\u4fdd\u5b58",
+                    text -> {
+                        String next = text.trim();
+                        if (next.isEmpty() || next.equals(currentAgent.name)) return;
+                        currentAgent.name = next;
+                        org.telegram.ox.OxAgentStore.saveAgent(currentAgent);
+                        // F-04：把新名字注入 ChatMessage，再重绘——否则
+                        // 历史气泡上的旧名字不会变（sender() 原来写死 "Agent"）。
+                        ChatMessage.setInboundName(next);
+                        chat.reloadNames();
+                    });
+        });
+
         chat.setOnMessageAction((action, msg) -> {
             if (currentAgent == null) return;
             switch (action) {

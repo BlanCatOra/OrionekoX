@@ -134,11 +134,28 @@ public final class ChatMessage {
         return entry.ts;
     }
 
+    /**
+     * 入向消息的默认显示名。宿主（OxChatView / OxChatActivity）在加载会话时
+     * 注入当前 agent 的名字，这样改名后重绘就能反映到所有历史气泡上。
+     *
+     * <p>F-04：原来写死 "Agent"，改 agent.name 完全不影响消息——用户改完
+     * 名字看着没变。改成可注入的静态字段，宿主在 setAgentName 时更新。
+     */
+    @Nullable private static volatile String inboundName;
+
+    /** F-04：设置入向消息的显示名（当前 agent 的名字）。 */
+    public static void setInboundName(@Nullable String name) {
+        inboundName = (name == null || name.trim().isEmpty()) ? null : name.trim();
+    }
+
     /** 发送者名字。 */
     @NonNull
     public String sender() {
         if (entry.sender != null && !entry.sender.isEmpty()) return entry.sender;
-        return isOut() ? "我" : "Agent";
+        if (isOut()) return "我";
+        // F-04：用宿主注入的 agent 名，没注入才退回 "Agent"。
+        String injected = inboundName;
+        return injected != null ? injected : "Agent";
     }
 
     @Override

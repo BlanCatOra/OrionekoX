@@ -868,6 +868,15 @@ public class OxChatView extends FrameLayout {
         this.onMessageAction = l;
     }
 
+    /**
+     * F-04：点助手名。宿主拿这个弹改昵称的输入框。
+     *
+     * <p>只对入向消息触发——出向是用户自己，改名字该去账户设置。
+     */
+    public void setOnNameClick(@Nullable MessageRow.OnNameClick l) {
+        adapter.setOnNameClick(l);
+    }
+
     public void dismissMenu() {
         menu.dismiss();
     }
@@ -928,6 +937,18 @@ public class OxChatView extends FrameLayout {
         // 伪造状态，只是方向相反：用户以为回复结束了。
         if (loadingDots != null) loadingDots.setLoading(!streaming.isEmpty());
         adapter.submit(next);postViewportAdjustment();
+    }
+
+    /**
+     * F-04：助手改名后重绘消息列表。
+     *
+     * <p>消息的 sender 是绑定时写进气泡的，改了 agent.name 不会自动更新——
+     * 不重绘的话旧名字还挂在所有历史气泡上。这里把当前 items 重新 submit
+     * 一次，触发全量 rebind。
+     */
+    public void reloadNames() {
+        List<ChatMessage> next = new ArrayList<>(adapter.items());
+        adapter.submit(next);
     }
 
     public ChatAdapter adapter() {

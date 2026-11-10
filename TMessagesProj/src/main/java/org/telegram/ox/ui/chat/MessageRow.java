@@ -46,12 +46,23 @@ final class MessageRow extends FrameLayout {
         void onLongPress(@NonNull ChatMessage msg, @NonNull View anchor);
     }
 
+    /**
+     * F-04：点助手名。入向消息（助手说的）名字可点，点了弹改昵称的输入框。
+     *
+     * <p>出向消息（用户自己说的）不触发——改自己的名字应该去账户设置，
+     * 不是点消息。
+     */
+    interface OnNameClick {
+        void onNameClick(@NonNull ChatMessage msg, @NonNull View anchor);
+    }
+
     /** 展开状态变化回调，用来让 RecyclerView 重新量高度。 */
     interface OnExpandChanged {
         void onExpandChanged();
     }
 
     @Nullable private OnLongPress longPress;
+    @Nullable private OnNameClick nameClick;
     @Nullable private OnExpandChanged expandChanged;
     @Nullable private ChatMessage bound;
 
@@ -322,6 +333,11 @@ final class MessageRow extends FrameLayout {
         plainMode = plain;
     }
 
+    /** F-04：设置名字点击回调。 */
+    void setNameClick(@Nullable OnNameClick l) {
+        nameClick = l;
+    }
+
     void setLongPress(@Nullable OnLongPress l) {
         this.longPress = l;
     }
@@ -571,6 +587,23 @@ final class MessageRow extends FrameLayout {
         avatar.setText(sender.isEmpty() ? "?" : sender.substring(0, 1));
         name.setText(sender);
         time.setText(formatTime(msg.ts()));
+
+        // F-04：入向消息的名字可点，点了弹改昵称的输入框。
+        //
+        // 只给入向（助手说的）挂——出向是用户自己，改名字该去账户设置，
+        // 不该点消息。点击目标加下划线提示可点（Material 的做法）。
+        if (!out && nameClick != null) {
+            final ChatMessage bound = msg;
+            name.setOnClickListener(v -> nameClick.onNameClick(bound, v));
+            name.setPaintFlags(name.getPaintFlags()
+                    | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            name.setClickable(true);
+        } else {
+            name.setOnClickListener(null);
+            name.setPaintFlags(name.getPaintFlags()
+                    & ~android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            name.setClickable(false);
+        }
 
         // 3-3 模式下头像独立成列，不参与内容行的重排
         if (avatarInColumn) {
