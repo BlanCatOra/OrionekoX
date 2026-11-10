@@ -2,6 +2,7 @@ package org.telegram.ox;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -89,12 +90,30 @@ public class OxWorkflowStore {
         }catch(Exception failure){OxRuntime.e(TAG+" beginRunChecked",failure);}
         return false;
     }
+    /**
+     * 运行归属判定（F06.7）。
+     *
+     * <p>{@code finishRunChecked} 的核心：只有当回调带的 runId 等于当前
+     * {@code activeRunId} 时才允许写入结果。否则说明这条回调属于已经被
+     * 取代或删除的那次运行——写进去会把旧结果盖到新运行上。
+     *
+     * <p>null 和空串等价（都表示「没有活动运行」）。
+     *
+     * <p>抽成纯函数是因为 {@link OxWorkflowStore} 依赖 SharedPreferences，
+     * 纯 JVM 测不了；归属判定本身不依赖 Android。
+     */
+    static boolean ownsRun(@Nullable String expectedRun, @Nullable String activeRunId) {
+        return java.util.Objects.equals(
+                expectedRun == null ? "" : expectedRun,
+                activeRunId == null ? "" : activeRunId);
+    }
+
     /** Null means deleted or superseded, so an old completion can never recreate a definition. */
     public static synchronized OxWorkflow finishRunChecked(String id,String expectedRun,String text,boolean ok,long at)throws Exception{
         JSONArray stored=records();
         for(int i=0;i<stored.length();i++)if(id.equals(stored.getJSONObject(i).getString("id"))){
             OxWorkflow w=OxWorkflow.fromJson(stored.getJSONObject(i));
-            if(!java.util.Objects.equals(expectedRun==null?"":expectedRun,w.activeRunId))return null;
+            if(!ownsRun(expectedRun, w.activeRunId))return null;
             w.activeRunId="";w.activeAgentId="";w.lastResult=OxWorkflow.previewResult(text,300);
             w.addRun(at,ok,text);w.lastRunMs=at;w.nextRunMs=w.isScheduled()?OxWorkflowScheduler.computeNextRun(w,at):0;
             stored.put(i,w.toJson());if(!commit(stored))throw new java.io.IOException("workflow completion not persisted");return w;
