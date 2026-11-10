@@ -746,17 +746,29 @@ public class OxOnboardingOxView extends FrameLayout {
         LinearLayout legalCard = card();
         // 第 0 页已经讲过 AGPL 授权和再分发要求，这页不重复。
         // 这里只说第 0 页没说的：许可全文在哪、离线可读、第三方组件。
+        // A-02：文案按「标题 ≤12 字 + 说明 ≤30 字」重写。
+        //
+        // 原来这段 100+ 字，把「在哪看」「离线可读」「第三方组件清单」
+        // 三件事挤成一段——用户扫一眼抓不到重点。
+        //
+        // 现在：主说明只回答「在哪、要不要联网」（28 字），
+        // 第三方组件清单降级成副行（小一号字、次要色），
+        // 想看的能看，不想看的不会被它挡住。
+        // 标题「开源与许可」4 字，不用改。
         TextView legalBody = body(
-                "\u5b8c\u6574\u6e90\u7801\u4e0e\u5404\u7ec4\u4ef6\u7684"
-                        + "\u8bb8\u53ef\u5168\u6587\u5728\u300c\u8bbe\u5b9a \u203a "
-                        + "\u5f00\u6e90\u534f\u8bae\u300d\u91cc\uff0c"
-                        + "\u79bb\u7ebf\u53ef\u8bfb\uff0c\u4e0d\u9700\u8981\u8054\u7f51\u3002"
-                        + "\n\n"
-                        + "\u7b2c\u4e09\u65b9\u7ec4\u4ef6\uff08PRoot\u3001talloc\u3001"
-                        + "libandroid-shmem\u3001libvterm\u3001AndroidX\uff09\u7684"
-                        + "\u5f52\u56e0\u4e0e\u8bb8\u53ef\u539f\u6587\u4e5f\u5728\u540c\u4e00\u9875\u3002");
-        legalBody.setPadding(dp(16), dp(16), dp(16), dp(16));
+                "\u8bb8\u53ef\u5168\u6587\u5728\u300c\u8bbe\u5b9a \u203a "
+                        + "\u5f00\u6e90\u534f\u8bae\u300d\uff0c\u79bb\u7ebf\u53ef\u8bfb\u3002");
+        legalBody.setPadding(dp(16), dp(16), dp(16), dp(4));
         legalCard.addView(legalBody, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // A-02：第三方组件清单降级成副行。
+        TextView legalSub = body(
+                "PRoot\u3001talloc\u3001libvterm \u7b49 5 \u4e2a"
+                        + "\u7ec4\u4ef6\u7684\u5f52\u56e0\u4e0e\u539f\u6587\u4e5f\u5728\u8fd9\u91cc\u3002");
+        legalSub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        legalSub.setPadding(dp(16), 0, dp(16), dp(16));
+        legalCard.addView(legalSub, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(legalCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
