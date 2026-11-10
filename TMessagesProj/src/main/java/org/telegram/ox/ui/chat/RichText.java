@@ -497,8 +497,12 @@ final class RichText {
         StringBuilder body = new StringBuilder();
         int j = i;
         while (j < lines.size()) {
-            String line = content(text, lines.get(j));
-            if (line.trim().isEmpty()) break;
+            // K-03：每行都 trim。原来直接用 content() 的原始切片，行首缩进和
+            // 行尾空格会原样进段落块——渲染出来就是「正文里多出空白」。
+            // 中文正文不需要保留行首缩进（markdown 里两个空格是硬换行，
+            // 三个以上是代码块，都已经在别的分支处理掉了）。
+            String line = content(text, lines.get(j)).trim();
+            if (line.isEmpty()) break;
             if (j > i && interrupts(text, lines, j)) break;
             if (body.length() > 0) body.append('\n');
             body.append(line);

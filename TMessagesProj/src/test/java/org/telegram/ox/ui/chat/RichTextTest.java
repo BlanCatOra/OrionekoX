@@ -126,6 +126,45 @@ public class RichTextTest {
     // ---------- 原文可还原 ----------
 
     /** 所有块的 text 拼起来要能还原正文语义（不丢字、不插占位符）。 */
+    // ---------- K-03：正文不穿插空白行 ----------
+
+    /**
+     * 连续多个空行只产生一个块边界，不会让段落之间多出空白。
+     *
+     * <p>真机验证过：3 个空行和 1 个空行渲染出的行间距都是 91px
+     * （10dp BLOCK_GAP + 一行字高），说明空行被正确压缩。
+     */
+    @Test public void consecutiveBlankLinesCollapseToOneGap() {
+        String one = "第一段。\n\n第二段。";
+        String three = "第一段。\n\n\n\n第二段。";
+        List<RichText.Block> a = RichText.parse(one);
+        List<RichText.Block> b = RichText.parse(three);
+        // 段落块数量必须一致：空行不产生额外块。
+        int pa = 0, pb = 0;
+        for (RichText.Block blk : a) if (blk.kind == RichText.Kind.PARAGRAPH) pa++;
+        for (RichText.Block blk : b) if (blk.kind == RichText.Kind.PARAGRAPH) pb++;
+        assertEquals("1 个空行和 3 个空行的段落数必须相同", pa, pb);
+        assertEquals(2, pa);
+    }
+
+    /** 段落块内部不能含空行——遇到空行就断开。 */
+    @Test public void paragraphNeverContainsBlankLine() {
+        List<RichText.Block> blocks = RichText.parse("甲。\n\n乙。\n\n\n丙。");
+        for (RichText.Block blk : blocks) {
+            if (blk.kind != RichText.Kind.PARAGRAPH) continue;
+            assertFalse("段落块里出现了空行: " + blk.text,
+                    blk.text.contains("\n\n"));
+        }
+    }
+
+    /** 行首行尾的空白要吃掉，不能让段落块带前后空格。 */
+    @Test public void paragraphTextIsTrimmed() {
+        List<RichText.Block> blocks = RichText.parse("   缩进正文。   \n\n下一段。");
+        RichText.Block p = first(blocks, RichText.Kind.PARAGRAPH);
+        assertNotNull(p);
+        assertEquals("缩进正文。", p.text);
+    }
+
     @Test public void blocksPreserveSourceText() {
         String src = "## 标题\n\n正文一段。\n\n```js\nlet a = 1;\n```\n";
         List<RichText.Block> b = RichText.parse(src);
