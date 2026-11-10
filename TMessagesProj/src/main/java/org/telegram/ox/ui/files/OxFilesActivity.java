@@ -142,9 +142,18 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
                 sizes.add(humanSize(f.length()));
             }
         }
-        String status="未创建 · 沿用全局";
-        try{org.telegram.ox.OxWaifuStore.Snapshot rules=org.telegram.ox.OxWaifuStore.read(agentId);if(rules.exists){rules.rules();status=humanSize(rules.raw.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);}}
-        catch(Exception invalid){status="规则有误 · 点开修正";}
+        // H-09：状态文案要明确，不含糊。
+        //
+        // 原来「未创建 · 沿用全局」把两件事塞一起——文件在不在、用谁的设置。
+        // 现在只留一个词：「未创建」/ 文件大小 / 「规则有误」。
+        String status="\u672a\u521b\u5efa";
+        try{
+            org.telegram.ox.OxWaifuStore.Snapshot rules=org.telegram.ox.OxWaifuStore.read(agentId);
+            if(rules.exists){
+                rules.rules();
+                status=humanSize(rules.raw.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            }
+        }catch(Exception invalid){status="\u89c4\u5219\u6709\u8bef \u00b7 \u70b9\u5f00\u4fee\u6b63";}
         filesView.setAgentFiles(names,sizes,status);
     }
 

@@ -751,8 +751,22 @@ public class OxFilesView extends FrameLayout {
 
 
         // 文件名和大小
+        //
+        // H-09：状态是「未创建」的行，文件名也变灰——一眼看出这个文件还不存在。
         for (View v : findAll(content, "fileName")) ((TextView) v).setTextColor(fg);
-        for (View v : findAll(content, "fileSize")) ((TextView) v).setTextColor(muted);
+        for (View v : findAll(content, "fileSize")) {
+            TextView tv = (TextView) v;
+            tv.setTextColor(muted);
+            // 同一行里找文件名，看状态是不是「未创建」。
+            View row = (View) tv.getParent();
+            View name = row == null ? null : row.findViewWithTag("fileName");
+            if (name instanceof TextView) {
+                String status = tv.getText() == null ? "" : tv.getText().toString();
+                if (status.startsWith("\u672a\u521b\u5efa")) {
+                    ((TextView) name).setTextColor(muted);
+                }
+            }
+        }
 
         newButton.setBackground(null);
         org.telegram.ox.ui.shell.OxAction.apply(newRow,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
