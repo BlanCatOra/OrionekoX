@@ -118,8 +118,30 @@ public final class OxPermissionLevel {
             });
             reader.setDaemon(true);
             reader.start();
-            if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                p.destroyForcibly();
+            // N-01 lint：waitFor(long, TimeUnit) 和 destroyForcibly() 都是
+            // API 26 才有的。minSdk 是 23，改用轮询 + destroy()。
+            //
+            // 轮询间隔 50ms、最多 2 秒——su 弹授权框时不会卡死。
+            final long deadline = android.os.SystemClock.uptimeMillis() + 2000;
+            while (android.os.SystemClock.uptimeMillis() < deadline) {
+                try {
+                    // exitValue() 不阻塞，抛 IllegalThreadStateException 说明还在跑。
+                    p.exitValue();
+                    break;
+                } catch (IllegalThreadStateException stillRunning) {
+                    try {
+                        Thread.sleep(50);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            // 到点还没退出就强杀（destroy() 在 API 1 就有）。
+            try {
+                p.exitValue();
+            } catch (IllegalThreadStateException stillRunning) {
+                p.destroy();
                 return false;
             }
             reader.join(500);

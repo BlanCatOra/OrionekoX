@@ -93,10 +93,18 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         android.content.IntentFilter filter =
                 new android.content.IntentFilter("org.telegram.ox.DRAG_PERF");
         try {
+            // N-01 lint 要求显式声明 flag。这里是 debug 专用 receiver，
+            // 必须 EXPORTED 才能被 adb 的 `am broadcast` 触发——这是它
+            // 唯一的存在理由。低版本（<33）没有 flag 参数，两参数版本
+            // 默认就是 exported，行为一致。
+            //
+            // 安全边界：只在 DEBUG_VERSION 构建注册，release 包里这段
+            // 代码不会执行（registerDragPerfReceiver 开头就 return）。
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(dragPerfReceiver, filter,
                         android.content.Context.RECEIVER_EXPORTED);
             } else {
+                //noinspection UnspecifiedRegisterReceiverFlag
                 registerReceiver(dragPerfReceiver, filter);
             }
             android.util.Log.i("OxDragPerf", "receiver registered");

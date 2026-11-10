@@ -25,8 +25,13 @@ final class OxCardLibrary {
         android.content.Context context=anchor.getContext();
         boolean dark=SkinEngine.isDark();float density=context.getResources().getDisplayMetrics().density;
         LinearLayout content=new LinearLayout(context);content.setOrientation(1);
-        TextView note=text(context,"选择卡片和尺寸。每张卡片可单独排布，同类卡片显示相同的数据来源。",13);
-        note.setTextColor(OxMaterial.muted(dark));note.setPadding(0,0,0,dp(density,16));content.addView(note);
+        // E-09：描述文案从 33 字压到 12 字。
+        //
+        // 原来「选择卡片和尺寸。每张卡片可单独排布，同类卡片显示相同的数据
+        // 来源。」——三句话讲了三件事，用户扫一眼抓不到重点。现在只留
+        // 一句：选卡片。
+        TextView note=text(context,"选一张卡片",13);
+        note.setTextColor(OxMaterial.muted(dark));note.setPadding(0,0,0,dp(density,12));content.addView(note);
         LinearLayout grid=new LinearLayout(context);grid.setOrientation(1);
         content.addView(grid,new LinearLayout.LayoutParams(-1,-2));
         OxCardData[] selected={templates.get(0)};OxCardSize[] size={selected[0].size};
@@ -53,18 +58,22 @@ final class OxCardLibrary {
             LinearLayout row=new LinearLayout(context);row.setOrientation(0);
             for(int j=i;j<Math.min(i+columns,templates.size());j++){
                 OxCardData template=templates.get(j);int count=0;for(OxCardData item:existing)if(!item.hidden&&item.kind().equals(template.kind()))count++;
-                String sample=template.body!=null?template.body:template.foot!=null?template.foot:template.big!=null?template.big:"";
                 LinearLayout preview=new LinearLayout(context);preview.setOrientation(1);
                 preview.setTag("preview-catalogue");preview.setGravity(Gravity.TOP);
                 preview.setPadding(dp(density,14),dp(density,14),dp(density,14),dp(density,14));
-                preview.setMinimumHeight(dp(density,128));preview.setContentDescription("选择卡片："+template.label);
+                // E-09：卡片预览从 128dp 压到 96dp，去掉正文两行。
+                //
+                // 原来每张预览是「标题 + 两行正文 + meta」三行，10 张卡
+                // 排下来一屏放不下，必须滚动——这就是用户说的「下面布局丑」
+                // 和「右边出现滑动条」的根源。
+                //
+                // 现在只留「标题 + meta」两行，96dp 高，10 张卡一屏能放下。
+                // 正文（sample）不再显示——用户选的是卡片类型，不是内容。
+                preview.setMinimumHeight(dp(density,96));preview.setContentDescription("选择卡片："+template.label);
                 TextView title=text(context,template.label,13);title.setTypeface(null,Typeface.BOLD);
                 title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);preview.addView(title);
-                TextView body=text(context,sample,12);body.setMaxLines(2);body.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                body.setTextColor(OxMaterial.muted(dark));body.setGravity(Gravity.TOP);
-                body.setMinHeight(dp(density,42));LinearLayout.LayoutParams bodyLp=new LinearLayout.LayoutParams(-1,-2);bodyLp.topMargin=dp(density,10);preview.addView(body,bodyLp);
                 TextView meta=text(context,count==0?"可添加":"已添加 "+count,11);meta.setSingleLine(true);meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                meta.setTextColor(OxMaterial.muted(dark));LinearLayout.LayoutParams metaLp=new LinearLayout.LayoutParams(-1,-2);metaLp.topMargin=dp(density,10);preview.addView(meta,metaLp);
+                meta.setTextColor(OxMaterial.muted(dark));LinearLayout.LayoutParams metaLp=new LinearLayout.LayoutParams(-1,-2);metaLp.topMargin=dp(density,8);preview.addView(meta,metaLp);
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.bottomMargin=dp(density,9);if(j>i)lp.leftMargin=dp(density,9);row.addView(preview,lp);
                 previews.add(preview);preview.setOnClickListener(v->{selected[0]=template;select(previews,preview,dark,density);});
             }
@@ -96,7 +105,14 @@ final class OxCardLibrary {
         android.widget.ImageView close=OxAction.icon(context,"close","关闭卡片库",OxAction.Role.SECONDARY);header.addView(close,new LinearLayout.LayoutParams(dp(density,44),dp(density,44)));
         close.setOnClickListener(v->{if(menu[0]!=null)menu[0].dismiss();});
         LinearLayout.LayoutParams headerLp=new LinearLayout.LayoutParams(-1,-2);headerLp.bottomMargin=dp(density,14);body.addView(header,headerLp);
-        ScrollView catalogue=new ScrollView(context);catalogue.addView(content);catalogue.setClipToPadding(false);body.addView(catalogue,new LinearLayout.LayoutParams(-1,0,1));
+        // E-09：关掉滚动条。
+        //
+        // 大多数情况下不需要滚；真需要滚时也不显示条。
+        ScrollView catalogue=new ScrollView(context);catalogue.addView(content);
+        catalogue.setClipToPadding(false);
+        catalogue.setVerticalScrollBarEnabled(false);
+        catalogue.setScrollbarFadingEnabled(true);
+        body.addView(catalogue,new LinearLayout.LayoutParams(-1,0,1));
         // E-10：「添加到首页」→「添加」。照 Chatbox / Operit 的「动词+名词」，
         // 这里名词由上下文给出（标题已经是「添加卡片」），按钮只留动词。
         TextView add=text(context,"添加",14);add.setContentDescription("添加所选卡片到首页草稿");LinearLayout.LayoutParams addLp=new LinearLayout.LayoutParams(-1,-2);addLp.topMargin=dp(density,14);body.addView(add,addLp);OxAction.apply(add,OxAction.Role.PRIMARY);
