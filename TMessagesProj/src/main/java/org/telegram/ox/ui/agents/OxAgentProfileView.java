@@ -166,7 +166,12 @@ public class OxAgentProfileView extends FrameLayout {
     @NonNull private final android.widget.ImageView avatarImage;
     @NonNull private final TextView nameView;
     @NonNull private final TextView subView;
-    @NonNull private final TextView dangerBtn;
+    /** F-08：危险按钮改成图标 + 文字。 */
+    @NonNull private final LinearLayout dangerBtn;
+    /** F-08：危险按钮里的文字。 */
+    @NonNull private final TextView dangerLabel;
+    /** F-08：危险按钮里的垃圾桶图标。 */
+    @NonNull private final ImageView dangerIcon;
     @NonNull private final TextView outlineBtn;
     @NonNull private final LinearLayout filesRow;
     /** F-10：Provider 配置行。 */
@@ -286,17 +291,35 @@ public class OxAgentProfileView extends FrameLayout {
         btnRow.setGravity(Gravity.CENTER_VERTICAL);
         btnRow.setPadding(dp(BTN_ROW_PAD_H), dp(BTN_ROW_TOP), dp(BTN_ROW_PAD_H), 0);
 
-        // 危险按钮：红色实心
-        dangerBtn = new TextView(context);
-        dangerBtn.setText("\u52a0\u5165\u9ed1\u540d\u5355");
-        dangerBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, BTN_SP);
-        dangerBtn.setTypeface(OxFonts.medium(context));
-        dangerBtn.setIncludeFontPadding(false);
+        // F-08：危险按钮 = 垃圾桶图标 + 文字，红色实心。
+        //
+        // 原来只有文字「加入黑名单」，没有图标。黑名单是破坏性操作，
+        // 按 F-08 要求配垃圾桶图标 + 红色，和普通操作视觉分离。
+        dangerBtn = new LinearLayout(context);
+        dangerBtn.setOrientation(LinearLayout.HORIZONTAL);
         dangerBtn.setGravity(Gravity.CENTER);
         dangerBtn.setClickable(true);
         dangerBtn.setContentDescription("加入黑名单");
         dangerBtn.setFocusable(true);
         dangerBtn.setTag("danger");
+
+        dangerIcon = new ImageView(context);
+        dangerIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        dangerIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("trash")));
+        dangerIcon.setTag("dangerIcon");
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                dp(18), dp(18));
+        iconLp.rightMargin = dp(7);
+        dangerBtn.addView(dangerIcon, iconLp);
+
+        dangerLabel = new TextView(context);
+        dangerLabel.setText("\u52a0\u5165\u9ed1\u540d\u5355");
+        dangerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, BTN_SP);
+        dangerLabel.setTypeface(OxFonts.medium(context));
+        dangerLabel.setIncludeFontPadding(false);
+        dangerLabel.setGravity(Gravity.CENTER);
+        dangerBtn.addView(dangerLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         // 宽度按权重分，不用固定值：固定值加起来会超出屏幕宽度，
         // 编辑按钮被挤到屏幕外，左边露一个缺口。
         btnRow.addView(dangerBtn, new LinearLayout.LayoutParams(
@@ -318,10 +341,12 @@ public class OxAgentProfileView extends FrameLayout {
         outlineLp.leftMargin = dp(BTN_GAP);
         btnRow.addView(outlineBtn, outlineLp);
 
-        float needed=dangerBtn.getPaint().measureText(dangerBtn.getText().toString())
+        // F-08：测量用 dangerLabel（dangerBtn 现在是 LinearLayout，没有 getPaint）。
+        // 图标 18dp + 间距 7dp 也算进去。
+        float needed=dangerLabel.getPaint().measureText(dangerLabel.getText().toString())+dp(18+7)
                 +outlineBtn.getPaint().measureText(outlineBtn.getText().toString())+dp(72+BTN_GAP);
         int available=getResources().getDisplayMetrics().widthPixels-dp(2*BTN_ROW_PAD_H);
-        int height=Math.max(dp(DANGER_H),(int)Math.ceil(dangerBtn.getPaint().getFontMetrics().descent-dangerBtn.getPaint().getFontMetrics().ascent)+dp(16));
+        int height=Math.max(dp(DANGER_H),(int)Math.ceil(dangerLabel.getPaint().getFontMetrics().descent-dangerLabel.getPaint().getFontMetrics().ascent)+dp(16));
         if(needed>available){
             btnRow.setOrientation(LinearLayout.VERTICAL);
             dangerBtn.setLayoutParams(new LinearLayout.LayoutParams(-1,height));
@@ -492,7 +517,7 @@ public class OxAgentProfileView extends FrameLayout {
 
     private boolean blocked;
     public void setBlocked(boolean value){
-        blocked=value;dangerBtn.setText(value?"移出黑名单":"加入黑名单");dangerBtn.setContentDescription(dangerBtn.getText());
+        blocked=value;dangerLabel.setText(value?"移出黑名单":"加入黑名单");dangerBtn.setContentDescription(dangerLabel.getText());
         org.telegram.ox.ui.shell.OxAction.apply(dangerBtn,value?org.telegram.ox.ui.shell.OxAction.Role.PRIMARY:org.telegram.ox.ui.shell.OxAction.Role.DANGER);
     }
 
@@ -685,7 +710,9 @@ public class OxAgentProfileView extends FrameLayout {
         dangerDraw.setColor(danger);
         dangerDraw.setCornerRadius(dp(BTN_RADIUS));
         dangerBtn.setBackground(dangerDraw);
-        dangerBtn.setTextColor(onDanger);
+        // F-08：文字和图标都用同一个前景色。
+        dangerLabel.setTextColor(onDanger);
+        dangerIcon.setColorFilter(onDanger);
 
         // 描边按钮：surface 底 + 描边。
         // 深色下 surface 和 background 只差几个色阶，描边加粗到 1.5dp 才看得出边界。
