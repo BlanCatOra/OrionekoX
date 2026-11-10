@@ -338,7 +338,9 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 光有「已就绪」不代表 Agent 那条路通 —— 状态只看磁盘，
         // 而工具执行要走 OxContainerManager.run()，两者的失败点不一样
         // （loader、绑定项、proot 参数）。这一行把工具本身跑一次给结论。
-        c2.addView(row("运行自检", "跑一次 shell_in_container", this::runContainerSelfTest), lp());
+        // H-02：副标题原来是「跑一次 shell_in_container」——内部函数名，用户看不懂。
+        // 标题「运行自检」已经说清动作，不需要副标题。
+        c2.addView(row("运行自检", null, this::runContainerSelfTest), lp());
         c2.addView(divider());
         // 后台运行的真实边界（I05）。
         //
@@ -1117,7 +1119,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 + " / " + org.telegram.ox.ui.shell.OxEffect.all().size(), () -> {}), lp());
         if (reduced) {
             status.addView(divider());
-            status.addView(row("减少动态已开启", "全部特效停用",
+            // H-02：副标题「全部特效停用」只是把标题换个说法。删掉。
+            status.addView(row("减少动态已开启", null,
                     () -> toast("关闭「减少动态」后才能开启特效。")), lp());
         }
         col.addView(status, lp());
@@ -1239,7 +1242,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         c2.addView(row("动效", org.telegram.ox.OxMode.isReducedMotion() ? "减少动态" : "完整",
                 this::pickMotionMode), lp());
         c2.addView(divider());
-        c2.addView(row("预览动效", "点一下看当前模式", this::previewMotion), lp());
+        // H-02：副标题「点一下看当前模式」是动作说明，标题「预览动效」已经够了。
+        c2.addView(row("预览动效", null, this::previewMotion), lp());
         col.addView(c2, lp());
     }
 
@@ -1833,7 +1837,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
     /** 一行：名称 + 当前值 + 右箭头。 */
     @NonNull
-    private View row(@NonNull String label, @NonNull String value,
+    /** value 可以为 null——H-02 之后有些行不需要右侧值/副标题。 */
+    private View row(@NonNull String label, @Nullable String value,
                      @NonNull Runnable onClick) {
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
@@ -1854,7 +1859,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         line.addView(name, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        if (!value.isEmpty()) {
+        if (value != null && !value.isEmpty()) {
             TextView v = new TextView(this);
             v.setText(value);
             v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);

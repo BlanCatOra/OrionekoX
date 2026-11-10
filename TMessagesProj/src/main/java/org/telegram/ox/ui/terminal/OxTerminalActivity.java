@@ -213,10 +213,30 @@ public class OxTerminalActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     private void toast(String text) { android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show(); }
     private void updateStatus() {
         TerminalEngine.Session session=engine.current();TerminalPty pty=runtime.terminal(session);
-        String pid=pty!=null&&pty.isAlive()?Integer.toString(pty.pid):"—";
+        // I-02：读不到时不能只显示一个破折号——用户不知道是「没启动」还是
+        // 「读不到」。分三种情况说清楚：
+        //   pty == null        → 还没启动
+        //   !pty.isAlive()     → 进程已退出
+        //   其它               → 正常，显示真实 PID
+        String pid;
+        if (pty == null) {
+            pid = "未启动";
+        } else if (!pty.isAlive()) {
+            pid = "已退出";
+        } else {
+            pid = Integer.toString(pty.pid);
+        }
         int foreground=pty!=null&&pty.isAlive()?pty.foregroundPid():-1;
         double cpu=runtime.cpu(session);
-        String usage=Double.isNaN(cpu)?"—":String.format(java.util.Locale.US,"%.0f%%",cpu);
+        // CPU 读不到分两种：进程没跑（不适用）和 /proc 读失败（不可用）。
+        String usage;
+        if (pty == null || !pty.isAlive()) {
+            usage = "不适用";
+        } else if (Double.isNaN(cpu)) {
+            usage = "不可用";
+        } else {
+            usage = String.format(java.util.Locale.US,"%.0f%%",cpu);
+        }
         view.setStatus((session.environment==TerminalEngine.Environment.CONTAINER?"容器 PID ":"Shell PID ")+pid+" · CPU "+usage
                 +(foreground>0?" · 前台组 "+foreground:"")+" · "+engine.count()+" 会话"
                 +(runtime.isSaving()?" · 保存中":""));
