@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.chat;
 
+import androidx.annotation.NonNull;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -133,19 +134,8 @@ public final class OxAttachmentController {
         if(!disposed && kind!=null && uri!=null && preview==null){showPreview();load();}
     }
     private void showPreview() {
-        LinearLayout body=new LinearLayout(activity); body.setOrientation(LinearLayout.VERTICAL);
-        filename=OxAttachmentView.fileNameLabel(activity,"");filename.setVisibility(android.view.View.GONE);body.addView(filename);
-        status=text("正在读取附件…",15); status.setContentDescription("附件状态"); body.addView(status);
-        image=new ImageView(activity); image.setAdjustViewBounds(true); image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        image.setVisibility(android.view.View.GONE); image.setContentDescription("待发送图片预览");
-        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,dp(180)); ip.topMargin=dp(16); body.addView(image,ip);
-        details=text("",14); details.setTextIsSelectable(true); details.setPadding(0,dp(16),0,dp(12)); body.addView(details);
-        TextView message=text(caption==null || caption.isEmpty()?"附言为空": "附言\n"+caption,14);
-        message.setTextIsSelectable(true); message.setPadding(0,dp(8),0,dp(16)); body.addView(message);
-        preview=OxDialog.formDialogValidated(activity,"发送附件",body,"发送",()->{ commit(); return false; });
-        sendAction=findAction(preview.getWindow().getDecorView());
-        if(sendAction!=null)sendAction.setEnabled(false);
-        preview.setOnDismissListener(dialog->discard());
+        // 附件条先显示「正在读取」，读完再换成文件名 + 缩略图。
+        chat.setAttachment("正在读取附件…", null, this::discard);
     }
     private TextView findAction(android.view.View view){
         if(view instanceof TextView && "发送".contentEquals(((TextView)view).getText()))return (TextView)view;
@@ -174,16 +164,20 @@ public final class OxAttachmentController {
                 if (current==null || current.disposed || current.generation!=ticket) {
                     if (value!=null) { if(existing==null)value.file.delete(); if(value.thumbnail!=null)value.thumbnail.recycle(); } return;
                 }
-                if (value==null) { current.releaseGrant();current.status.setText("读取失败："+error+"\n取消后可重新选择，正文会保留。"); return; }
+                if (value==null) {
+                    current.releaseGrant();
+                    // F-03：读失败也在附件条上说，不弹窗。
+                    current.chat.setAttachment("读取失败：" + error + "（点 × 重新选择）",
+                            null, current::discard);
+                    return;
+                }
                 current.ready=value; current.draft=value.file;
                 current.releaseGrant();
-                if(current.sendAction!=null)current.sendAction.setEnabled(true);
-                current.filename.setText(value.name);current.filename.setVisibility(android.view.View.VISIBLE);
-                current.status.setPadding(0,current.dp(8),0,0);
-                current.status.setText(size(value.file.length())+" · "+value.mime);
-                current.details.setText(value.image ? "确认后发送原图与附言。动态图片的预览显示首帧。"
-                        : value.warning!=null?value.warning:value.excerpt==null ? "此格式没有文本预览，将作为文件发送。" : "文件内容预览\n"+value.excerpt);
-                if (value.thumbnail!=null) { current.image.setImageBitmap(value.thumbnail); current.image.setVisibility(android.view.View.VISIBLE); }
+                // F-03：附件条显示「文件名 · 大小 · 类型」+ 缩略图。
+                // 原来这些信息写在弹窗的 status/details 里，现在压成一行。
+                current.chat.setAttachment(
+                        value.name + " · " + size(value.file.length()) + " · " + value.mime,
+                        value.thumbnail, current::discard);
             });
         });
     }
@@ -223,14 +217,34 @@ public final class OxAttachmentController {
         catch(OutOfMemoryError e){if(existing==null)value.file.delete();if(value.thumbnail!=null)value.thumbnail.recycle();throw new IOException("内存不足，请选择更小的图片",e);}
     }
 
+    /**
+     * F-03：提交附件。原来只在弹窗的「发送」按钮里调，现在由输入框的发送
+     * 按钮触发——附件和文字一起发出去。
+     *
+     * @param text 输入框里的文字，作为附件的 caption
+     * @return true 表示已开始提交
+     */
+    public boolean commit(@NonNull String text) {
+        if (ready == null || committing) return false;
+        caption = text;
+        commit();
+        return true;
+    }
+
+    /** F-03：附件是否已读取完成、可以发送。 */
+    public boolean hasReady() { return ready != null; }
+
     private void commit() {
         if (ready==null || committing) return;
         if(timestamp==0)timestamp=System.currentTimeMillis();
-        committing=true; status.setText("正在发送…"); final Ready value=ready; final int ticket=generation;
-        if(sendAction!=null)sendAction.setEnabled(false);
+        committing=true; final Ready value=ready; final int ticket=generation;
         final File target;
         try { target=storage.directory(); }
-        catch (IOException e) { committing=false; if(sendAction!=null)sendAction.setEnabled(true); status.setText("无法保存附件，请重试"); return; }
+        catch (IOException e) {
+            committing=false;
+            chat.setAttachment("无法保存附件，请重试", null, this::discard);
+            return;
+        }
         WeakReference<OxAttachmentController> owner=new WeakReference<>(this);
         job=IO.submit(()->{
             File result=null; String failure=null;
@@ -243,11 +257,24 @@ public final class OxAttachmentController {
                 // Cancellation stops delivery; it must not remove that workspace file.
                 if (current==null || current.disposed || current.generation!=ticket) return;
                 current.committing=false;
-                if (file==null) { if(current.sendAction!=null)current.sendAction.setEnabled(true); current.status.setText("保存失败："+error+"\n附件和正文已保留，可以重试。"); return; }
-                if (!current.send.accept(file,value.name,value.mime,value.image,value.sha256,current.caption==null?"":current.caption,current.messageId,current.timestamp)) {
-                    if(current.sendAction!=null)current.sendAction.setEnabled(true); current.status.setText("发送记录未能确认，附件和正文已保留，可以重试。"); return;
+                // F-03：弹窗已经不存在（改成输入框上方的附件条），
+                // 所以不能再碰 preview / sendAction / status。
+                // 原来这里 current.preview.dismiss() 直接 NPE 崩溃——
+                // 实测发完图应用就闪退（logcat: OxAttachmentController.java:274）。
+                if (file == null) {
+                    current.chat.setAttachment("保存失败：" + error + "（点 × 重试）",
+                            null, current::discard);
+                    return;
                 }
-                current.chat.clearDraftIfEqual(current.caption); current.preview.dismiss();
+                if (!current.send.accept(file, value.name, value.mime, value.image,
+                        value.sha256, current.caption == null ? "" : current.caption,
+                        current.messageId, current.timestamp)) {
+                    current.chat.setAttachment("发送记录未能确认（点 × 重试）",
+                            null, current::discard);
+                    return;
+                }
+                current.chat.clearDraftIfEqual(current.caption);
+                current.chat.clearAttachment();
             });
         });
     }

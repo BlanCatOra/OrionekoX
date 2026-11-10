@@ -260,10 +260,17 @@ public class OxAttachPanel {
         cell.addView(tv);
 
         cell.setOnClickListener(v -> {
-            if(popup!=null)popup.dismissThen(()->{
-                if(kind.mime.isEmpty())listener.onPickNoFile(kind.id);
+            // F-03：popup 只在 show() 路径（OxMorphMenu 浮层）里存在。
+            // buildContent() 走的是 panelHost，popup 是 null——原来这里
+            // `if(popup!=null)` 一判，点击就什么都不做（实测点「照片」
+            // 毫无反应，logcat 里 cell 的 clickable 是 true 但没回调）。
+            // 改成：有 popup 就先收浮层再回调，没有就直接回调。
+            Runnable action = () -> {
+                if (kind.mime.isEmpty()) listener.onPickNoFile(kind.id);
                 else listener.onPick(kind);
-            });
+            };
+            if (popup != null) popup.dismissThen(action);
+            else action.run();
         });
         org.telegram.ox.ui.motion.OxMotion.press(cell);
 

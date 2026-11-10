@@ -48,6 +48,11 @@ public class OxChatView extends FrameLayout {
         boolean onSend(@NonNull String text);
     }
 
+    /** F-03：有附件时点发送，附件和文字一起提交。 */
+    public interface OnSendAttachment {
+        boolean onSendAttachment(@NonNull String text);
+    }
+
     /** 返回回调。 */
     public interface OnBack {
         void onBack();
@@ -105,6 +110,7 @@ public class OxChatView extends FrameLayout {
     @Nullable private View bottomFade;
 
     @Nullable private OnSend onSend;
+    @Nullable private OnSendAttachment onSendAttachment;
     private final OxDraftIdentity draftIdentity=new OxDraftIdentity();
     private boolean followLatest=true,userScrolling,viewportPosted,readingAnchorRequested;
     @Nullable private ReadingAnchor readingAnchor;
@@ -190,6 +196,15 @@ public class OxChatView extends FrameLayout {
     @Nullable private OxChatEntry pendingQuote;
     /** 输入区上方的引用条。没有引用时 GONE。 */
     @NonNull private final LinearLayout quoteBar;
+    /**
+     * F-03：待发送附件的缩略条。挂在 bottomStack 里、输入胶囊上方。
+     *
+     * <p>原来选完图弹一个「发送附件」对话框——用户要先在弹窗里确认，
+     * 弹窗里还有附言框，等于把输入框复制了一份。改成微信/Telegram 的做法：
+     * 缩略图条直接出现在输入框上方，带文件名和叉，下面照常打字，点发送
+     * 一起发出去。
+     */
+    @NonNull private final LinearLayout attachBar;
     @NonNull private final TextView quoteText;
     @NonNull private final TextView quoteWho;
     /** 会话内搜索栏。默认 GONE，点顶栏搜索才显示。 */
@@ -611,6 +626,26 @@ public class OxChatView extends FrameLayout {
         quoteLp.gravity = Gravity.BOTTOM;
         bottomStack.addView(quoteBar, quoteLp);
 
+        // F-03：附件缩略条，位置在引用条之上（引用条在胶囊正上方）。
+        attachBar = new LinearLayout(context);
+        attachBar.setOrientation(LinearLayout.HORIZONTAL);
+        attachBar.setGravity(Gravity.CENTER_VERTICAL);
+        attachBar.setVisibility(GONE);
+        attachBar.setTag(org.telegram.ox.R.id.ox_component, "attachBar");
+        attachBar.setPadding(dp(12), dp(8), dp(8), dp(8));
+        android.graphics.drawable.GradientDrawable attachBg =
+                new android.graphics.drawable.GradientDrawable();
+        attachBg.setCornerRadius(dp(12));
+        attachBg.setColor(org.telegram.ox.ui.shell.OxMaterial.surface(SkinEngine.isDark()));
+        attachBar.setBackground(attachBg);
+        FrameLayout.LayoutParams attachLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        attachLp.leftMargin = dp(12);
+        attachLp.rightMargin = dp(12);
+        attachLp.bottomMargin = dp(OxChatSpec.COMPOSER_H + OxChatSpec.COMPOSER_MARGIN_B + 8);
+        attachLp.gravity = Gravity.BOTTOM;
+        bottomStack.addView(attachBar, attachLp);
+
         // 透明容器按当前可见控件测量；引用条、间距和输入胶囊均占真实高度。
         FrameLayout.LayoutParams bottomLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -858,6 +893,11 @@ public class OxChatView extends FrameLayout {
 
     public void setOnSend(@Nullable OnSend l) {
         this.onSend = l;
+    }
+
+    /** F-03：设置「带附件发送」回调。 */
+    public void setOnSendAttachment(@Nullable OnSendAttachment l) {
+        this.onSendAttachment = l;
     }
 
     public void setOnBack(@Nullable OnBack l) {
@@ -1318,7 +1358,19 @@ public class OxChatView extends FrameLayout {
     }
 
     private void doSend() {
-        String text=input.getText().toString();if(text.trim().isEmpty()||onSend==null)return;
+        String text=input.getText().toString();
+        // F-03：有附件时允许空文字——用户可能只想发一张图不写字。
+        // 原来 text 为空直接 return，导致「选完图不写字点发送」毫无反应。
+        boolean hasAttach = attachBar.getVisibility() == VISIBLE;
+        if ((text.trim().isEmpty() && !hasAttach) || onSend == null) return;
+        // F-03：有附件先走附件发送（附件和文字一起提交）。
+        // 附件发送成功后宿主会自己清空附件条和输入框。
+        if (hasAttach && onSendAttachment != null) {
+            if (onSendAttachment.onSendAttachment(text)) {
+                if (text.equals(draftText())) input.setText("");
+            }
+            return;
+        }
         OxChatEntry submittedQuote=quoting;pendingQuote=submittedQuote;sendingId=draftIdentity.prepare(text,submittedQuote);
         try{
             if(onSend.onSend(text)){
@@ -1352,6 +1404,79 @@ public class OxChatView extends FrameLayout {
     }
 
     /** 取消引用。 */
+    /**
+     * F-03：在输入框上方显示待发送附件。
+     *
+     * @param fileName 文件名（如 photo.png）
+     * @param thumb    缩略图，null 时只显示文件名（文件类附件没有预览图）
+     * @param onRemove 点叉的回调
+     */
+    public void setAttachment(@NonNull String fileName, @Nullable android.graphics.Bitmap thumb,
+                              @NonNull Runnable onRemove) {
+        rememberReadingAnchor();
+        attachBar.removeAllViews();
+
+        // 缩略图 48dp 圆角方块。
+        if (thumb != null) {
+            android.widget.ImageView preview = new android.widget.ImageView(getContext());
+            preview.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            preview.setImageBitmap(thumb);
+            android.graphics.drawable.GradientDrawable frame =
+                    new android.graphics.drawable.GradientDrawable();
+            frame.setCornerRadius(dp(8));
+            preview.setBackground(frame);
+            preview.setClipToOutline(true);
+            LinearLayout.LayoutParams thumbLp =
+                    new LinearLayout.LayoutParams(dp(48), dp(48));
+            thumbLp.rightMargin = dp(10);
+            attachBar.addView(preview, thumbLp);
+        }
+
+        // 文件名 + 大小/类型说明。
+        LinearLayout column = new LinearLayout(getContext());
+        column.setOrientation(LinearLayout.VERTICAL);
+        TextView nameView = new TextView(getContext());
+        nameView.setText(fileName);
+        nameView.setTextSize(14);
+        nameView.setMaxLines(1);
+        nameView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        nameView.setTextColor(org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark()));
+        column.addView(nameView);
+        TextView hint = new TextView(getContext());
+        hint.setText("待发送");
+        hint.setTextSize(12);
+        hint.setTextColor(org.telegram.ox.ui.shell.OxMaterial.muted(SkinEngine.isDark()));
+        column.addView(hint);
+        attachBar.addView(column, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 叉：44dp 触摸区，图标居中。
+        TextView close = new TextView(getContext());
+        close.setText("\u00d7");
+        close.setTextSize(22);
+        close.setGravity(Gravity.CENTER);
+        close.setTextColor(org.telegram.ox.ui.shell.OxMaterial.muted(SkinEngine.isDark()));
+        close.setContentDescription("移除附件");
+        close.setOnClickListener(v -> onRemove.run());
+        attachBar.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        attachBar.setVisibility(VISIBLE);
+    }
+
+    /** F-03：清掉附件条。 */
+    public void clearAttachment() {
+        rememberReadingAnchor();
+        if (attachBar.getVisibility() == VISIBLE) {
+            attachBar.setVisibility(GONE);
+            attachBar.removeAllViews();
+        }
+    }
+
+    /** F-03：附件条是否可见。 */
+    public boolean hasAttachment() {
+        return attachBar.getVisibility() == VISIBLE;
+    }
+
     public void clearQuote() {
         clearQuoteUi();
         quoting = null;

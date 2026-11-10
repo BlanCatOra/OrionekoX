@@ -200,6 +200,15 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         chat.setOnBack(this::finish);
         attachments=new OxAttachPanel(this);
         attachmentDraft=new OxAttachmentController(this,chat,currentAgent.id,this::acceptAttachment);
+        // F-03：有附件时点发送，附件和文字一起提交。
+        // 附件条由 acceptAttachment 成功后清掉（见该方法）。
+        chat.setOnSendAttachment(text -> {
+            if (!attachmentDraft.hasReady()) {
+                org.telegram.ox.ui.component.OxDialog.alert(this, "附件还没读完", "稍等一下，或者点 × 重新选择。");
+                return false;
+            }
+            return attachmentDraft.commit(text);
+        });
         if(savedInstanceState!=null)attachmentDraft.restore(savedInstanceState);
         // LB29：权限胶囊喂真实授权状态。
         chat.setPermissionEntries(readPermissionEntries());
@@ -746,7 +755,10 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         if(!image&&caption.isEmpty())entry.content="📎 "+name;
         quote(entry,chat.quotingEntry());
         if(!session.enqueue(entry))return false;
-        chat.clearQuote();return true;
+        // F-03：附件发出去了，清掉输入框上方的附件条。
+        chat.clearAttachment();
+        chat.clearQuote();
+        return true;
     }
 
     // ══════════════════════════════════════════════════════════
