@@ -1062,23 +1062,87 @@ public class OxOnboardingOxView extends FrameLayout {
     /** 确认之后：切到对应配置内容。 */
     private void applyAgent(int mode) {
         selectedAgent = mode;
-        if (mode == 1) {
-            // OxLinux：打开容器开关，直接跳到最后一页（容器环境）。
-            // 原来这里写 goTo(4) 是回到自己这页，等于什么都没发生。
-            // 三种接入里只有 OxLinux 会离开接入方式页去自己的配置页。
-            OxMode.setContainerEnabled(true);
-            goTo(6, false);
-            return;
-        }
         if (agentContent == null) return;
         agentContent.removeAllViews();
-        if (mode == 0) {
+        if (mode == 1) {
+            // A-07：容器不再跳到最后一页，就地渲染容器配置。
+            //
+            // 原来这里 goTo(6, false) 直接跳到底——用户选完容器就看不到
+            // 权限、外观那些步骤了。现在留在第 4 页渲染容器配置，
+            // 配完点「下一步」继续走原来的后续步骤。
+            OxMode.setContainerEnabled(true);
+            renderContainerConfig();
+        } else if (mode == 0) {
             renderApiConfig();
         } else {
             renderLanConfig();
         }
         // A-06：渲染完立刻按当前值刷新按钮状态。
         updateBottom();
+    }
+
+    /**
+     * A-07：容器配置就地渲染（第 4 页内）。
+     *
+     * <p>照 DSH Go 的「在哪运行」：给出资源占用 + 推荐标记 + 「随时可改」，
+     * 不跳页。
+     */
+    private void renderContainerConfig() {
+        if (agentContent == null) return;
+        LinearLayout col = new LinearLayout(getContext());
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        // 资源占用卡：照 DSH Go 的「750 MB storage · 300 MB memory」量级。
+        LinearLayout info = card();
+        LinearLayout infoCol = new LinearLayout(getContext());
+        infoCol.setOrientation(LinearLayout.VERTICAL);
+        infoCol.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        TextView resTitle = new TextView(getContext());
+        resTitle.setText("\u5bb9\u5668\u8d44\u6e90");
+        resTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        resTitle.setTypeface(OxFonts.medium(getContext()));
+        resTitle.setIncludeFontPadding(false);
+        infoCol.addView(resTitle);
+
+        TextView resBody = new TextView(getContext());
+        resBody.setText("\u7ea6 750 MB \u5b58\u50a8 \u00b7 300 MB \u5185\u5b58");
+        resBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        resBody.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rbLp.topMargin = dp(6);
+        infoCol.addView(resBody, rbLp);
+
+        info.addView(infoCol, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(info, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
+
+        // 状态行：容器是否已就绪。
+        TextView status = new TextView(getContext());
+        boolean ready = org.telegram.ox.OxContainerManager.getState()
+                == org.telegram.ox.OxContainerManager.STATE_READY;
+        status.setText(ready ? "\u5df2\u5c31\u7eea" : "\u5c1a\u672a\u5b89\u88c5\uff0c\u53ef\u7a0d\u540e\u5728\u8bbe\u7f6e\u91cc\u5b89\u88c5");
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        status.setTextColor(color(ready ? "accent" : "muted", 0xFF666D60));
+        status.setPadding(dp(4), 0, dp(4), 0);
+        col.addView(status, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
+
+        // A-07 要求：加一句「随时可改」消除顾虑。
+        TextView later = new TextView(getContext());
+        later.setText("\u968f\u65f6\u53ef\u4ee5\u5728\u8bbe\u7f6e\u91cc\u6539\u3002");
+        later.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        later.setTextColor(color("muted", 0xFF666D60));
+        later.setPadding(dp(4), 0, dp(4), 0);
+        col.addView(later, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        agentContent.addView(col, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     /** API 直连配置。 */
