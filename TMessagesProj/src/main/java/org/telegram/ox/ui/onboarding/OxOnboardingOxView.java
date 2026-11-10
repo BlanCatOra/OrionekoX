@@ -64,7 +64,7 @@ public class OxOnboardingOxView extends FrameLayout {
     // 规格
     // ------------------------------------------------------------------
 
-    private static final int PAGES = 7;
+    private static final int PAGES = 6;
 
     /** 权限申请请求码。 */
     static final int REQ_PERMISSION = 7302;
@@ -279,10 +279,9 @@ public class OxOnboardingOxView extends FrameLayout {
         switch (page) {
             case 0: buildOpenSourcePage(content); break;
             case 1: buildLegalPage(content); break;
-            case 2: buildModePage(content); break;
-            case 3: buildUiPage(content); break;
-            case 4: buildAgentPage(content); break;
-            case 5: buildPermissionPage(content); break;
+            case 2: buildOxModelPage(content); break;
+            case 3: buildAgentPage(content); break;
+            case 4: buildPermissionPage(content); break;
             default: buildContainerPage(content); break;
         }
         updateDots();
@@ -369,12 +368,12 @@ public class OxOnboardingOxView extends FrameLayout {
             case 2:
             case 3:
             case 4:
-                // 第 4 页是接入方式，选不选都能往下走，但「跳过」在这里
+                // 第 3 页是接入方式，选不选都能往下走，但「跳过」在这里
                 // 语义不对（它不是可跳过的收尾步骤），统一成「上一步」。
                 secondaryBtn.setText("\u4e0a\u4e00\u6b65");
                 primaryBtn.setText("\u4e0b\u4e00\u6b65");
                 break;
-            case 6:
+            case 5:
                 // 最后一页。次按钮回上一页，别让用户只能「开始使用」或退出。
                 secondaryBtn.setText("\u4e0a\u4e00\u6b65");
                 primaryBtn.setText("\u5f00\u59cb\u4f7f\u7528");
@@ -444,11 +443,8 @@ public class OxOnboardingOxView extends FrameLayout {
                 goTo(page - 1, true);
                 break;
             case 5:
-                goTo(4, true);
-                break;
-            case 6:
                 // 最后一页回上一页。原来这里直接 finish，等于没有退路。
-                goTo(5, true);
+                goTo(4, true);
                 break;
             default:
                 goTo(PAGES - 1, true);
@@ -802,54 +798,64 @@ public class OxOnboardingOxView extends FrameLayout {
     // 第 2 页：选择使用方式
     // ==================================================================
 
-    private void buildModePage(@NonNull LinearLayout col) {
-        col.addView(title("\u5de5\u4f5c\u65b9\u5f0f"),
+    private void buildOxModelPage(@NonNull LinearLayout col) {
+        // #3 序号
+        TextView step = body("#3");
+        step.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        step.setTextColor(color("muted", 0xFF666D60));
+        col.addView(step, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
+
+        // 大标题 20sp 粗
+        TextView headline = title("Ox Model");
+        headline.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f);
+        headline.setTypeface(android.graphics.Typeface.create(
+                org.telegram.ox.ui.font.OxFonts.medium(getContext()),
+                android.graphics.Typeface.BOLD));
+        col.addView(headline, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
+
+        // 一句说明 14sp 灰
+        col.addView(body("Agent \u8dd1\u5728\u8fd9\u53f0\u8bbe\u5907\u4e0a\uff0c"
+                        + "\u4e0d\u9700\u8981\u8d26\u53f7\u3002"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
-        LinearLayout modeCard = card();
-        modeCard.addView(row("Ox Mode",
-                "\u672c\u5730 Agent\u3001\u672c\u5730\u5bf9\u8bdd\u3001\u672c\u5730\u5de5\u4f5c\u533a\uff1b"
-                        + "\u4e0d\u9700\u8981\u4efb\u4f55\u8d26\u53f7",
-                null, true, () -> { }), new LinearLayout.LayoutParams(
+        // 示意图：手机轮廓 + 内部齿轮（自绘，不用图片资源）
+        OxModelDiagramView diagram = new OxModelDiagramView(getContext());
+        diagram.setColors(color("accent", 0xFFC8EF6A),
+                color("surface", 0xFFF5F2EA),
+                color("muted", 0xFF666D60));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(180));
+        dLp.bottomMargin = dp(org.telegram.ox.ui.shell.OxSpace.BASE);
+        col.addView(diagram, dLp);
+
+        // 能力点横排：三个标签，不是勾选框
+        LinearLayout caps = new LinearLayout(getContext());
+        caps.setOrientation(LinearLayout.HORIZONTAL);
+        caps.setGravity(Gravity.CENTER);
+        String[] labels = {"\u672c\u5730\u8fd0\u884c", "\u65e0\u8d26\u53f7", "OxUI"};
+        for (int i = 0; i < labels.length; i++) {
+            TextView chip = body(labels[i]);
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(14), dp(8), dp(14), dp(8));
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setCornerRadius(dp(16));
+            chipBg.setColor(0x1A000000 | (color("accent", 0xFFC8EF6A) & 0xFFFFFF));
+            chip.setBackground(chipBg);
+            chip.setTextColor(color("accent", 0xFFC8EF6A));
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) cLp.leftMargin = dp(8);
+            caps.addView(chip, cLp);
+        }
+        col.addView(caps, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(modeCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-
-        col.addView(body("\u6a21\u5f0f\u5df2\u56fa\u5b9a\u3002\u4f60\u7684 Agent "
-                        + "\u914d\u7f6e\u3001\u5bf9\u8bdd\u8bb0\u5f55\u3001"
-                        + "\u4efb\u52a1\u4e0e\u8bbe\u5b9a\u6587\u4ef6\u90fd\u53ea\u5b58\u5728\u8fd9\u53f0"
-                        + "\u8bbe\u5907\u4e0a\uff0c\u4e0d\u4f1a\u4e0a\u4f20\u3002"),
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    }
-
-    // ==================================================================
-    // 第 3 页：选择界面
-    // ==================================================================
-
-    private void buildUiPage(@NonNull LinearLayout col) {
-        col.addView(title("\u754c\u9762"),
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-
-        LinearLayout uiCard = card();
-        this.uiCard = uiCard;
-        uiCard.addView(row("OxUI",
-                "\u4e3a Agent \u8bbe\u8ba1\u7684\u539f\u751f\u754c\u9762\uff08\u552f\u4e00\u754c\u9762\uff09",
-                null, true, () -> { }), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(uiCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-
-        col.addView(body("\u4e4b\u524d\u7684\u300cTelegram UI\u300d\u9009\u9879\u5df2\u79fb\u9664\u3002"
-                        + "\u672c\u7248\u672c\u53ea\u63d0\u4f9b OxUI\u3002"),
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     /**
