@@ -75,12 +75,7 @@ public class OxFilesView extends FrameLayout {
     /** 大小字号。 */
     private static final float SIZE_SP = 12f;
 
-    /** 齿轮按钮尺寸。 */
-    private static final float GEAR_SIZE = 26f;
-    /** 齿轮按钮圆角。 */
-    private static final float GEAR_RADIUS = 13f;
-    /** 齿轮图标尺寸。 */
-    private static final float GEAR_ICON = 14f;
+
 
     /** 新建文件按钮高度。 */
     private static final float NEW_H = 48f;
@@ -517,37 +512,11 @@ public class OxFilesView extends FrameLayout {
         headRow.addView(head, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 「记忆」组右边加齿轮
-        if (index == 1) {
-            FrameLayout gear = new FrameLayout(getContext());
-            gear.setTag("gear");
-            gear.setClickable(true);
-            gear.setContentDescription("设置");
-            gear.setFocusable(true);
-            ImageView gearIcon = new ImageView(getContext());
-            gearIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            gearIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("settings")));
-            gearIcon.setTag("gearIcon");
-            gear.addView(gearIcon, new FrameLayout.LayoutParams(
-                    dp(GEAR_ICON), dp(GEAR_ICON), Gravity.CENTER));
-            // 齿轮给两个入口：记忆设置、高级设置（E03）。
-            // 原来只跳记忆设置，生成参数无处可去，只能塞在 Agent 资料编辑器里。
-            gear.setOnClickListener(v -> {
-                String[] labels = {"记忆设置", "高级设置"};
-                if (!(getContext() instanceof android.app.Activity)) return;
-                org.telegram.ox.ui.component.OxDialog.list(
-                        (android.app.Activity) getContext(), labels, which -> {
-                    if (which == 0) {
-                        if (onMemorySettings != null) onMemorySettings.onMemorySettings();
-                    } else if (which == 1) {
-                        if (onAdvancedSettings != null) onAdvancedSettings.onAdvancedSettings();
-                    }
-                });
-            });
-            org.telegram.ox.ui.motion.OxMotion.press(gear);
-            headRow.addView(gear, new LinearLayout.LayoutParams(
-                    dp(GEAR_SIZE), dp(GEAR_SIZE)));
-        }
+        // H-05：删掉组标题右侧的齿轮。
+        //
+        // 原来「记忆」组标题右边挂一个齿轮，点开是「记忆设置 / 高级设置」。
+        // 两个入口在设置页都有独立子页（记忆组 / 高级设置），这里是重复的。
+        // 文件行本身没有齿轮——H-05 说的「文件右边的设置按钮」就是这一个。
 
         block.addView(headRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(GROUP_H)));
@@ -658,20 +627,6 @@ public class OxFilesView extends FrameLayout {
             }
         }
 
-        // 齿轮
-        View gear = content.findViewWithTag("gear");
-        if (gear != null) {
-            // 齿轮按钮：surface 底 + border 描边。
-            // 只用 sunken 的话跟页面底几乎同色，看不出是个按钮。
-            GradientDrawable d = new GradientDrawable();
-            d.setShape(GradientDrawable.OVAL);
-            d.setColor(surface);
-            // 边框用 muted，过 WCAG 非文本 3:1。border 只有 1.27:1。
-            d.setStroke(dp(1), muted);
-            gear.setBackground(d);
-            View icon = ((FrameLayout) gear).findViewWithTag("gearIcon");
-            if (icon != null) ((ImageView) icon).setColorFilter(muted);
-        }
 
         // 文件名和大小
         for (View v : findAll(content, "fileName")) ((TextView) v).setTextColor(fg);
