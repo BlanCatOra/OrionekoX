@@ -99,12 +99,35 @@ public final class OxMaterialScene extends FrameLayout {
     }
 
     @Override protected void onDraw(@NonNull Canvas canvas) {
+        // 新的一帧：先递增令牌，再画 plane。子 view 的 drawPlane 会命中同一令牌。
+        frameToken++;
         if (OxMode.isModernMaterialEnabled()) drawPlane(canvas, 0f);
         super.onDraw(canvas);
     }
 
+    /**
+     * 同一帧内相同模糊度的 plane 只画一次（LB42.3）。
+     *
+     * <p>原来每个 {@code OxSurfaceDrawable} 的 draw() 都会调 drawPlane——
+     * 8 张卡就是 8 次全屏壁纸位图绘制。而 {@code OxMaterialScene.onDraw()}
+     * 本身已经画过一次，这些是纯重复。
+     *
+     * <p>帧令牌由 {@link #onDraw} 递增。ViewGroup 的 draw 顺序是
+     * onDraw → dispatchDraw（子 view），所以 onDraw 里递增后，本帧所有
+     * 子 view 的 drawPlane 都落在同一个令牌上。
+     *
+     * <p>模糊度不同不能复用——同一帧里 0dp 和 12dp 是两张不同的位图。
+     */
+    private int frameToken = 0;
+    private int planeDrawnToken = -1;
+    private int planeDrawnBlurKey = Integer.MIN_VALUE;
+
     /** Center-cover + 1.07 overscan, exactly the same transform as the WebUI. */
     void drawPlane(@NonNull Canvas canvas, float blurDp) {
+        int blurKey = Math.round(blurDp * 10);
+        if (planeDrawnToken == frameToken && planeDrawnBlurKey == blurKey) return;
+        planeDrawnToken = frameToken;
+        planeDrawnBlurKey = blurKey;
         final boolean dark = isDark();
         final int bg = dark ? 0xFF111315 : 0xFFF5F5F7;
         canvas.drawColor(bg);
