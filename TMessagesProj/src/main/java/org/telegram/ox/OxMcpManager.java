@@ -62,7 +62,25 @@ public class OxMcpManager {
             o.put("name", name);
             o.put("url", url);
             o.put("enabled", enabled);
-            o.put("headers", headersJson == null ? "" : headersJson);
+            // L-02：headers 里常有 Authorization: Bearer xxx，明文落盘等于把
+            // token 交给任何能读 files/ 的人（root、备份、adb pull）。
+            // 用 OxVault（Android Keystore 里的 AES-256/GCM）包一层，
+            // 存成 "ox1:..."。已经包过的不重复包。
+            String headers = headersJson == null ? "" : headersJson;
+            if (!headers.isEmpty() && !OxVault.isWrapped(headers)) {
+                // OxVault.wrap 失败时返回 null（它自己 catch 了异常），
+                // 不会抛。所以要判 null，否则 o.put 会把 null 写成字符串
+                // "null"，下次 fromJson 读出来是个坏 JSON。
+                String wrapped = OxVault.wrap(headers);
+                if (wrapped == null) {
+                    // Keystore 不可用（极少数机型/降级场景）时宁可不存，
+                    // 也不要退回明文。
+                    OxRuntime.w("OxMcp: vault unavailable, headers not persisted", null);
+                    wrapped = "";
+                }
+                headers = wrapped;
+            }
+            o.put("headers", headers);
             // transport 和 command 必须一起存。
             //
             // 原来这两项只存在内存里：保存后重启，transport 退回默认 http，
@@ -79,7 +97,18 @@ public class OxMcpManager {
             s.name = o.optString("name");
             s.url = o.optString("url");
             s.enabled = o.optBoolean("enabled", true);
-            s.headersJson = o.optString("headers", "");
+            // L-02：解封。旧版本存的是明文（没有 ox1: 前缀），照原样读，
+            // 下次 persist 时会自动升级成加密形式。
+            String storedHeaders = o.optString("headers", "");
+            if (OxVault.isWrapped(storedHeaders)) {
+                try {
+                    storedHeaders = OxVault.unwrap(storedHeaders);
+                } catch (Exception vaultUnavailable) {
+                    OxRuntime.w("OxMcp: vault unavailable, headers dropped", null);
+                    storedHeaders = "";
+                }
+            }
+            s.headersJson = storedHeaders;
             s.transport = o.optString("transport", "http");
             if (s.transport == null || s.transport.isEmpty()) s.transport = "http";
             s.command = o.optString("command", "");
