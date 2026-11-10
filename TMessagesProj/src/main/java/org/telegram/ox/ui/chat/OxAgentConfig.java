@@ -358,33 +358,33 @@ public final class OxAgentConfig {
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2f, false,
                         (float) agent.temperature);
         temperatureField.setTag("temperature");
-        col.addView(paramRow(activity, "温度", "0–2，留空用后端默认", temperatureField, agent.temperature > 0),
+        col.addView(paramRow(activity, "温度", "0–2", temperatureField, agent.temperature > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField topPField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 1f, false, (float) agent.topP);
         topPField.setTag("topP");
-        col.addView(paramRow(activity, "top-p", "0–1，留空用后端默认", topPField, agent.topP > 0),
+        col.addView(paramRow(activity, "top-p", "0–1", topPField, agent.topP > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField topKField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200f, true, agent.topK);
         topKField.setTag("topK");
-        col.addView(paramRow(activity, "top-k", isApi ? "整数，0 = 不发（多数 OpenAI 兼容后端忽略此项）" : "整数，0 = 不发", topKField, agent.topK > 0),
+        col.addView(paramRow(activity, "top-k", "0 = 不发", topKField, agent.topK > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField maxTokensField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200000f, true,
                         agent.maxTokens);
         maxTokensField.setTag("maxTokens");
-        col.addView(paramRow(activity, "输出上限", "token 数，0 = 不发", maxTokensField,
+        col.addView(paramRow(activity, "输出上限", "0 = 不发", maxTokensField,
                 agent.maxTokens > 0), fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField contextField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
                         agent.contextLength);
         contextField.setTag("contextLength");
-        col.addView(paramRow(activity, "上下文长度", "带几条历史，0 = 自动（约最近 20 条）", contextField,
+        col.addView(paramRow(activity, "上下文长度", "0 = 自动", contextField,
                 agent.contextLength > 0), fieldLp(activity));
 
         // 输入 token 上限（F02）。
@@ -396,7 +396,7 @@ public final class OxAgentConfig {
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
                         agent.inputLimit);
         inputLimitField.setTag("inputLimit");
-        col.addView(paramRow(activity, "输入上限", "token 数，0 = 不限制；超限从最旧的消息开始丢",
+        col.addView(paramRow(activity, "输入上限", "0 = 不限制",
                 inputLimitField, agent.inputLimit > 0), fieldLp(activity));
 
         // ── harness 字段 ──
@@ -623,18 +623,19 @@ public final class OxAgentConfig {
         title.setIncludeFontPadding(false);
         texts.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView sub = new TextView(activity);
-        // 只显示 hint，不再追加「（当前继承/用后端默认）」后缀（F02）。
+        // B-10：hint 可以为空——参数型条目（滑块/数字输入）不加副标题。
         //
-        // hint 本身已经说清「留空用后端默认」或「0 = 不发」，再追加一个
-        // 括号就变成「0 = 不发（多数后端忽略）（当前用后端默认）」——
-        // 两个括号叠在一起，读起来费劲且重复。
-        sub.setText(hint);
-        sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
-        sub.setTypeface(org.telegram.ox.ui.font.OxFonts.regular(activity));
-        sub.setIncludeFontPadding(false);
-        texts.addView(sub, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 只有两种情况保留：开关类（解释开启后果）、有硬限制的
+        // （如「0–2」「0 = 不发」）。纯说明性的副标题删掉。
+        if (hint != null && !hint.isEmpty()) {
+            TextView sub = new TextView(activity);
+            sub.setText(hint);
+            sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+            sub.setTypeface(org.telegram.ox.ui.font.OxFonts.regular(activity));
+            sub.setIncludeFontPadding(false);
+            texts.addView(sub, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         row.addView(texts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
