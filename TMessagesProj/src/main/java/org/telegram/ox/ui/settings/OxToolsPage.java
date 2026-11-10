@@ -120,9 +120,13 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         }
         final int mcpCount = counted;
 
+        // G-10：说明文字跟着改，和下面的标签用同一套词。
         col.addView(OxRows.note(this,
-                "「每次问」是默认：工具执行前弹窗确认。「直接跑」只适合只读类工具。"
-                        + "「禁止」会让 Agent 看不到这个工具。"), OxRows.lp(this));
+                "\u300c\u6bcf\u6b21\u8be2\u95ee\u300d\u662f\u9ed8\u8ba4\uff1a"
+                        + "\u5de5\u5177\u6267\u884c\u524d\u5f39\u7a97\u786e\u8ba4\u3002"
+                        + "\u300c\u5b8c\u5168\u5141\u8bb8\u300d\u53ea\u9002\u5408\u53ea\u8bfb\u7c7b\u5de5\u5177\u3002"
+                        + "\u300c\u7981\u6b62\u300d\u4f1a\u8ba9 Agent \u770b\u4e0d\u5230\u8fd9\u4e2a\u5de5\u5177\u3002"),
+                OxRows.lp(this));
         col.addView(OxRows.gap(this, 6));
 
         col.addView(OxRows.groupTitle(this, "概览"), OxRows.lp(this));
@@ -178,8 +182,11 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             if (i > 0) list.addView(OxRows.divider(this));
             i++;
             String policy = t.defaultPolicy();
-            String label = OxTool.POLICY_AUTO.equals(policy) ? "默认直接跑"
-                    : OxTool.POLICY_DENY.equals(policy) ? "默认禁止" : "默认每次问";
+            // G-10：文案改成「每次询问 / 完全允许 / 自我审批」。
+            //
+            // 「你觉得这是一个合格的成品 APP 会出现的字眼吗」。
+            String label = OxTool.POLICY_AUTO.equals(policy) ? "\u5b8c\u5168\u5141\u8bb8"
+                    : OxTool.POLICY_DENY.equals(policy) ? "\u7981\u6b62" : "\u6bcf\u6b21\u8be2\u95ee";
             list.addView(OxRows.actionRow(this, t.name(), label,
                     () -> OxDialog.alert(this, t.name(), safeDescription(t))));
         }
@@ -202,7 +209,8 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             if (index < 0 || index >= tools.size()) return;
             OxTool t = tools.get(index);
             OxDialog.list(this,
-                    new String[]{"跟随默认（" + defaultLabel(t) + "）", "直接跑", "每次问", "禁止"},
+                    new String[]{"\u8ddf\u968f\u9ed8\u8ba4\uff08" + defaultLabel(t) + "\uff09",
+                            "\u5b8c\u5168\u5141\u8bb8", "\u6bcf\u6b21\u8be2\u95ee", "\u7981\u6b62"},
                     which -> {
                         org.json.JSONObject map = agent.toolsPolicy;
                         if (map == null) {
@@ -236,18 +244,18 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         String p = map == null ? null : map.optString(t.name(), null);
         if (p == null || p.isEmpty()) return "默认";
         switch (p) {
-            case OxTool.POLICY_AUTO: return "直接跑";
-            case OxTool.POLICY_DENY: return "禁止";
-            default: return "每次问";
+            case OxTool.POLICY_AUTO: return "\u5b8c\u5168\u5141\u8bb8";
+            case OxTool.POLICY_DENY: return "\u7981\u6b62";
+            default: return "\u6bcf\u6b21\u8be2\u95ee";
         }
     }
 
     @NonNull
     private static String defaultLabel(@NonNull OxTool t) {
         String p = t.defaultPolicy();
-        if (OxTool.POLICY_AUTO.equals(p)) return "直接跑";
-        if (OxTool.POLICY_DENY.equals(p)) return "禁止";
-        return "每次问";
+        if (OxTool.POLICY_AUTO.equals(p)) return "\u5b8c\u5168\u5141\u8bb8";
+        if (OxTool.POLICY_DENY.equals(p)) return "\u7981\u6b62";
+        return "\u6bcf\u6b21\u8be2\u95ee";
     }
 
     private static int countOverrides(@NonNull OxAgent a) {
@@ -281,11 +289,11 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
                         + "策略在下面每个 Agent 的卡片里改。"), OxRows.lp(this));
         col.addView(summary, OxRows.lp(this));
 
-        // 按策略分组：auto（直接跑）/ ask（每次问）/ deny（已禁止）
+        // G-10：按策略分组，文案统一成「完全允许 / 每次询问 / 已禁止」。
         String[][] groups = {
-                {org.telegram.ox.OxTool.POLICY_AUTO, "直接跑"},
-                {org.telegram.ox.OxTool.POLICY_ASK, "每次问"},
-                {org.telegram.ox.OxTool.POLICY_DENY, "已禁止"},
+                {org.telegram.ox.OxTool.POLICY_AUTO, "\u5b8c\u5168\u5141\u8bb8"},
+                {org.telegram.ox.OxTool.POLICY_ASK, "\u6bcf\u6b21\u8be2\u95ee"},
+                {org.telegram.ox.OxTool.POLICY_DENY, "\u5df2\u7981\u6b62"},
         };
         for (String[] group : groups) {
             List<OxTool> bucket = new ArrayList<>();
