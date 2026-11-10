@@ -2417,16 +2417,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     private void pickModel(@NonNull LinearLayout card) {
         org.telegram.ox.OxAgent agent = firstAgent();
         if (agent == null || agent.baseUrl == null || agent.baseUrl.trim().isEmpty()) {
-            showModelSheet(new String[]{"deepseek-chat", "deepseek-reasoner",
-                    "gpt-4o", "claude-sonnet-4"});
+            showModelSheet(org.telegram.ox.OxModelCatalog.activeIds());
             return;
         }
         toast("正在拉取模型列表…");
         org.telegram.ox.OxModelHub.fetchModels(agent, (ids, error) -> {
             if (ids == null || ids.isEmpty()) {
                 toast(error == null ? "没拉到模型，用常用项" : "拉取失败：" + error);
-                showModelSheet(new String[]{"deepseek-chat", "deepseek-reasoner",
-                        "gpt-4o", "claude-sonnet-4"});
+                showModelSheet(org.telegram.ox.OxModelCatalog.activeIds());
                 return;
             }
             showModelSheet(ids.toArray(new String[0]));

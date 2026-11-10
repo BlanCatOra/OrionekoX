@@ -254,7 +254,7 @@ public final class OxAgentConfig {
         col.addView(keyRow, fieldLp(activity));
 
         col.addView(label(activity, "模型名", muted));
-        EditText model = field(activity, agent.model, "deepseek-chat", surface, fg, muted);
+        EditText model = field(activity, agent.model, "deepseek-flash", surface, fg, muted);
         col.addView(model, fieldLp(activity));
         // 从后端拉模型列表：失败保留明确错误，不静默。
         TextView fetch = button(activity, "从后端获取模型列表", surface, fg);

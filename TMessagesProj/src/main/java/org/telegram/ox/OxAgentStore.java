@@ -54,7 +54,7 @@ public class OxAgentStore {
             translator.emoji = "🌐";
             translator.builtIn = true;
             translator.baseUrl = "https://api.deepseek.com";
-            translator.model = "deepseek-chat";
+            translator.model = "deepseek-flash";
             translator.agentsMd = "# Translator\n\nYou are a professional translator. Detect the input language and translate it into:\n- English if it is Chinese\n- Simplified Chinese otherwise\n\nOutput ONLY the translation, no explanations.";
             saveAgent(translator);
 
@@ -63,7 +63,7 @@ public class OxAgentStore {
             summarizer.emoji = "📝";
             summarizer.builtIn = true;
             summarizer.baseUrl = "https://api.deepseek.com";
-            summarizer.model = "deepseek-chat";
+            summarizer.model = "deepseek-flash";
             summarizer.agentsMd = "# Summarizer\n\nYou summarize content for the user in Simplified Chinese.\n\n" +
                 "For a Telegram channel or group, first call tool `tg_list_chats` to find the exact chat title, then call tool `tg_read_chat` with that title to fetch recent messages, then summarize them into 3-5 bullet points plus one line of overall sentiment. Cite message authors when a point depends on a single message.\n\n" +
                 "For plain pasted text, summarize it directly into 3-5 bullet points plus one sentiment line - no tools needed.";
