@@ -354,12 +354,19 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      * 写文件，也不发任何请求——只把脱敏后的文本摆出来，导出是用户按的。
      */
     private void showDiagnostics() {
-        String report = org.telegram.ox.OxDiagnostics.build(readLogTail());
-        org.telegram.ox.ui.component.OxDialog.form(this,
-                "\u8bca\u65ad\u62a5\u544a",
-                buildDiagnosticsBody(report),
-                "\u5bfc\u51fa",
-                () -> exportDiagnostics(report));
+        // X-06：readLogTail 起 logcat 子进程 + 读 400 行，在主线程会卡界面
+        // （实测几百毫秒）。挪到 IO 线程，读完再回主线程弹对话框。
+        org.telegram.ox.OxRuntime.io().execute(() -> {
+            String report = org.telegram.ox.OxDiagnostics.build(readLogTail());
+            org.telegram.ox.OxRuntime.runOnUi(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                org.telegram.ox.ui.component.OxDialog.form(this,
+                        "\u8bca\u65ad\u62a5\u544a",
+                        buildDiagnosticsBody(report),
+                        "\u5bfc\u51fa",
+                        () -> exportDiagnostics(report));
+            });
+        });
     }
 
     /** 预览正文：说明 + 前若干行，够看清内容又不至于把对话框撑爆。 */

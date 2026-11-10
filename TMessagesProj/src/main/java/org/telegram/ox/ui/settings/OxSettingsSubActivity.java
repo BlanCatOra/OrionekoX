@@ -161,10 +161,27 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         mist.setRunning(true);
         mist.play();
         // 雾时长 780ms，留一点余量再移除。
-        mist.postDelayed(() -> {
+        //
+        // X-02：原来直接 postDelayed 900ms，Activity 销毁后照样执行，
+        // mistHost 已经是 null 或 detach 状态，removeView 会崩。
+        // 存下 runnable 供 onDestroy 移除，执行时再判一次生命周期。
+        mistCleanup = () -> {
             mist.setRunning(false);
-            mistHost.removeView(mist);
-        }, 900);
+            if (mistHost != null) mistHost.removeView(mist);
+        };
+        mist.postDelayed(mistCleanup, 900);
+    }
+
+    /** X-02：待执行的雾清理。onDestroy 时移除，避免销毁后回调。 */
+    private Runnable mistCleanup;
+
+    @Override
+    protected void onDestroy() {
+        if (mistCleanup != null && mistHost != null) {
+            mistHost.removeCallbacks(mistCleanup);
+            mistCleanup = null;
+        }
+        super.onDestroy();
     }
 
     /**

@@ -40,8 +40,6 @@ public final class OxInkSpreadView extends View {
 
     /** 从某点扩散。连续调用会接续，不叠加。 */
     public void spreadFrom(float x, float y) {
-        org.telegram.ox.OxLog.i("OxInk", "spreadFrom " + x + "," + y
-                + " shown=" + isShown() + " running=" + running);
         cx = x;
         cy = y;
         start = SystemClock.uptimeMillis();
@@ -90,7 +88,14 @@ public final class OxInkSpreadView extends View {
 
     /** 停掉自循环：走本类自己的公开启停方法，不用反射。 */
     private void stopLoop() {
-        try { setRunning(false); } catch (Throwable ignored) { }
+        // X-08：原来 catch (Throwable ignored) 把异常全吞了，出错看不到。
+        // setRunning 只是改字段 + invalidate，正常不会抛；真抛了说明状态
+        // 已经坏了，必须留痕。
+        try {
+            setRunning(false);
+        } catch (Throwable failure) {
+            org.telegram.ox.OxLog.e("OxInk", "stopLoop failed", failure);
+        }
         invalidate();
     }
 }
