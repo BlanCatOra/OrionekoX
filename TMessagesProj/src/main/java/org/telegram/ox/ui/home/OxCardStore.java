@@ -122,6 +122,15 @@ public final class OxCardStore {
             if(found==null && e.id.contains("@")) {
                 String kind=e.id.substring(0,e.id.indexOf('@'));
                 for(OxCardData template:defaults)if(template.id.equals(kind)){found=template.copy(e.id);break;}
+                // 实例卡是从模板复制出来的，pool 里放的是模板本身，
+                // pool.remove(found) 删不掉（对象不同）。原来没管这一步，
+                // 结果模板和实例同时出现在列表里——拖一次多一张卡。
+                // 这里按 kind 把模板从 pool 里摘掉。
+                if (found != null) {
+                    for (int k = 0; k < pool.size(); k++) {
+                        if (pool.get(k).id.equals(kind)) { pool.remove(k); break; }
+                    }
+                }
             }
             if (found == null) continue;
             found.size = e.size;

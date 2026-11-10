@@ -98,6 +98,11 @@ public class OxHomeView extends FrameLayout {
     /** 大数字行高。留够 44sp 字体的位置，又不挤掉下面的副标题。 */
     private static final float BIG_H = 46f;
 
+    /** E-03：长按多久才进拖拽态。与 LB16.2 的 Agent 列表拖拽保持一致。 */
+    private static final long DRAG_LONG_PRESS_MS = 400L;
+    /** E-03：进拖拽前允许的手指抖动。超过就判定为滚动，取消长按。 */
+    private static final float DRAG_SLOP = 8f;
+
     /** 编辑按钮宽度。 */
     private static final float EDIT_W = 84f;
     /** 编辑按钮高度。 */
@@ -1459,6 +1464,28 @@ public class OxHomeView extends FrameLayout {
         View card=((ViewGroup)wrap).getChildAt(0);if(card==null)return;
         card.setTag(R.id.ox_drag_card_id,data.id);card.setOnTouchListener(dragListener);
     }
+    /**
+     * E-03：长按 400ms 才进拖拽，普通滑动是滚动。
+     *
+     * <p>原来 ACTION_MOVE 里只要位移超过 8dp 就 liftGhost()，等于「手指一动
+     * 就拖」，用户想滚列表结果把卡片拖走了。竞品（Chatbox 消息菜单、RikkaHub
+     * 抽屉）都是长按才进拖拽态。
+     *
+     * <p>现在的判定：
+     * <ul>
+     *   <li>按下后起一个 400ms 定时器，到点且手指没抬起 → 进拖拽</li>
+     *   <li>400ms 内位移超过 touchSlop → 取消定时器，把事件让给父容器滚动</li>
+     *   <li>已进拖拽 → 跟手移动</li>
+     * </ul>
+     */
+    private final Runnable longPressDrag = new Runnable() {
+        @Override public void run() {
+            if (dragId == null) return;
+            if (Math.hypot(dragCurX - dragDownX, dragCurY - dragDownY) > dp(DRAG_SLOP)) return;
+            liftGhost();
+        }
+    };
+
     private final View.OnTouchListener dragListener=(v,event)->{
         if(!editing)return false;
         if(savingLayout)return true;
@@ -1468,18 +1495,37 @@ public class OxHomeView extends FrameLayout {
                 recycleDragVelocity();dragVelocity=android.view.VelocityTracker.obtain();trackDragVelocity(event);dragCollision.reset();dragGeneration++;
                 dragId=(String)v.getTag(R.id.ox_drag_card_id);dragDownX=dragCurX=event.getRawX();
                 dragDownY=dragCurY=event.getRawY();dragBefore=snapshot();
-                v.getParent().requestDisallowInterceptTouchEvent(true);return true;
-            case android.view.MotionEvent.ACTION_MOVE:
+                // E-03：先不抢事件，让父容器有机会滚动。长按到点才进拖拽。
+                v.getParent().requestDisallowInterceptTouchEvent(false);
+                v.postDelayed(longPressDrag, DRAG_LONG_PRESS_MS);
+                return true;
+            case android.view.MotionEvent.ACTION_MOVE: {
                 dragCurX=event.getRawX();dragCurY=event.getRawY();
                 trackDragVelocity(event);
-                if(!dragActive&&Math.hypot(dragCurX-dragDownX,dragCurY-dragDownY)>dp(8))liftGhost();
-                if(dragActive)moveDragGhost();
+                if(dragActive){
+                    moveDragGhost();
+                    return true;
+                }
+                // 还没进拖拽：位移超过 slop 就说明用户在滚，取消长按。
+                if(Math.hypot(dragCurX-dragDownX,dragCurY-dragDownY)>dp(DRAG_SLOP)){
+                    v.removeCallbacks(longPressDrag);
+                    v.getParent().requestDisallowInterceptTouchEvent(false);
+                }
                 return true;
+            }
             case android.view.MotionEvent.ACTION_UP:
-                v.getParent().requestDisallowInterceptTouchEvent(false);dropGhost();return true;
+                v.removeCallbacks(longPressDrag);
+                v.getParent().requestDisallowInterceptTouchEvent(false);
+                if(dragActive) dropGhost();
+                else { dragId=null; dragBefore=null; }
+                return true;
             case android.view.MotionEvent.ACTION_POINTER_DOWN:
             case android.view.MotionEvent.ACTION_CANCEL:
-                v.getParent().requestDisallowInterceptTouchEvent(false);cancelDrag(true);return true;
+                v.removeCallbacks(longPressDrag);
+                v.getParent().requestDisallowInterceptTouchEvent(false);
+                if(dragActive) cancelDrag(true);
+                else { dragId=null; dragBefore=null; }
+                return true;
             default:return true;
         }
     };
