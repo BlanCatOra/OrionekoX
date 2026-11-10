@@ -169,7 +169,6 @@ public class OxSettingsView extends FrameLayout {
     private static final String[][][] GROUPS = {
         {   // 账户（折叠组）
             {"account", "nickname", "edit", "\u6635\u79f0\u4e0e\u5934\u50cf"},
-            {"account", "localmode", "check", "\u672c\u5730\u8fd0\u884c"},
             {"account", "backup", "file", "\u6570\u636e\u4e0e\u5907\u4efd"},
         },
         {   // 外观（子页组）
@@ -183,6 +182,8 @@ public class OxSettingsView extends FrameLayout {
             {"chat", "model", "speak", "\u6a21\u578b"},
             {"chat", "thinking", "check", "\u601d\u8003\u5c55\u793a"},
             {"chat", "tool", "code", "\u5de5\u5177\u8c03\u7528"},
+            // G-07：群组是「对话的组织形式」，不是工具。放这里才对。
+            {"chat", "group", "contact", "\u7fa4\u7ec4"},
         },
         {   // 记忆（子页组）
             {"memory", "memswitch", "heart", "\u8bb0\u5fc6\u603b\u5f00\u5173"},
@@ -194,7 +195,6 @@ public class OxSettingsView extends FrameLayout {
             {"tools", "workflow", "refresh", "\u5b9a\u65f6\u5de5\u4f5c\u6d41"},
             {"tools", "skills", "file", "Skills"},
             {"tools", "workspace", "file", "\u5de5\u4f5c\u533a"},
-            {"tools", "group", "contact", "\u7fa4\u7ec4"},
             {"tools", "toolpolicy", "check", "\u5de5\u5177\u4e0e\u6743\u9650"},
             {"tools", "wirelesspair", "key", "\u65e0\u7ebf\u8c03\u8bd5\u914d\u5bf9"},
         },
@@ -784,12 +784,6 @@ public class OxSettingsView extends FrameLayout {
         switch (rowId) {
             case "nickname":
                 return org.telegram.ox.OxMode.getNickname();
-            case "localmode":
-                // 这一行原来显示 isOxUi()——那是「界面是不是 OxUI」，
-                // 跟「本地模式」不是一回事；点它还跳到界面调节页。
-                // 名称、值、行为三者对不上（O02）。改成如实说明：
-                // 这个应用本来就纯本地运行，没有云端可切。
-                return "\u5168\u90e8\u6570\u636e\u5728\u672c\u673a";
             case "privmode":
                 return org.telegram.ox.OxMode.isOxUi() ? "\u5f00\u542f" : "\u5173\u95ed";
             case "group": {
