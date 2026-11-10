@@ -123,9 +123,22 @@ public class OxAccessibilityService extends AccessibilityService {
         }
     }
 
+    /**
+     * 手势注入需要 API 24（{@code GestureDescription} 是 24 才有的类）。
+     *
+     * <p>N-01 lint 抓到 60 个 NewApi 错误都在这里：minSdk 是 23，但直接
+     * new 了 24 的类。在 Android 6 上会 NoClassDefFoundError 直接崩。
+     *
+     * <p>API 23 上返回 false，调用方（OxBuiltinTools 的 tap/swipe 工具）
+     * 会拿到「不支持」而不是崩溃。
+     */
+    private static boolean canInjectGestures() {
+        return android.os.Build.VERSION.SDK_INT >= 24;
+    }
+
     public static boolean tap(int x, int y) {
         OxAccessibilityService service = instance;
-        if (service == null) return false;
+        if (service == null || !canInjectGestures()) return false;
         Path path = new Path();
         path.moveTo(x, y);
         GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 60);
@@ -134,7 +147,7 @@ public class OxAccessibilityService extends AccessibilityService {
 
     public static boolean swipe(int x1, int y1, int x2, int y2, int durationMs) {
         OxAccessibilityService service = instance;
-        if (service == null) return false;
+        if (service == null || !canInjectGestures()) return false;
         int duration = Math.max(50, Math.min(2000, durationMs));
         Path path = new Path();
         path.moveTo(x1, y1);
@@ -186,7 +199,7 @@ public class OxAccessibilityService extends AccessibilityService {
 
     public static boolean longPress(int x, int y, int durationMs) {
         OxAccessibilityService service = instance;
-        if (service == null) return false;
+        if (service == null || !canInjectGestures()) return false;
         int duration = Math.max(400, Math.min(3000, durationMs));
         Path path = new Path();
         path.moveTo(x, y);

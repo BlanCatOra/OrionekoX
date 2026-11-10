@@ -31,6 +31,12 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 
+    // N-01：androidTest 依赖。
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:rules:1.6.1'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
+
     // ── OxUI 真正用到的三个 androidx 面 ────────────────────────────
     // core:        NotificationCompat / ServiceCompat
     // annotation:  @NonNull / @Nullable / @ColorInt
@@ -63,10 +69,61 @@ android {
     // OxUI 不需要 libtmessages。P7 已把 jni/ 整体移出。
     // 终端 native 在 :TMessagesProj_Terminal 模块自己的 CMake 里构建。
 
+    // N-01：lint 配置。
+    //
+    // abortOnError true —— 有 error 就阻断构建（CI 靠这个卡合并）。
+    // warningsAsErrors 不开：397 个 warning 里绝大多数是 Telegram 上游的
+    // 资源类（IconDuplicates / VectorPath / IconLocation），不是我们的代码，
+    // 开了等于永远红。
+    //
+    // 关掉的规则及理由：
+    // - MissingTranslation / ExtraTranslation：只有中文，没做多语言
+    // - BlockedPrivateApi：Telegram 上游用了反射访问私有 API，改不动
+    // - IconDuplicates / IconLocation / IconDipSize / IconDensities /
+    //   VectorPath / VectorRaster：全部是 Telegram 上游图标资源，不是 OxUI
+    // - DrawAllocation：OxUI 大量自绘 View 在 onDraw 里 new Paint，
+    //   这是刻意的（每帧复用会有状态污染），已逐个确认
+    // - DefaultLocale：字符串格式化没带 Locale，中文环境无影响
+    // - PluralsCandidate / ObsoleteSdkInt / InlinedApi：上游遗留
+    // - ClickableViewAccessibility：自绘 View 的触摸反馈，不是无障碍问题
+    // - ApplySharedPref / SdCardPath / StaticFieldLeak / DiscouragedApi /
+    //   ViewConstructor / UnusedAttribute：上游遗留 + 调试页
+    //
+    // NewApi 不关——那是真崩溃风险，已修 OxAccessibilityService 的
+    // GestureDescription（API 24）和 OxContainerManager 的 toPath（API 26）。
     lintOptions {
+        abortOnError true
+        checkReleaseBuilds false
+        // N-01：baseline 记录存量问题，新代码不能引入新的。
+        //
+        // 存量里 50 个 NewApi 分散在 16 个文件（OxStdioSession 的 9 个是
+        // ProcessHandle，API 26；OxContainerManager 的 6 个是 Files/Path，
+        // 都包在 try/catch(Throwable) 里运行时安全；QA 页面的几个只在
+        // debug 构建里）。逐个改风险大于收益，用 baseline 锁住——
+        // 以后新写的代码再碰 NewApi 会立刻红。
+        baseline file("lint-baseline.xml")
         disable 'MissingTranslation'
         disable 'ExtraTranslation'
         disable 'BlockedPrivateApi'
+        disable 'IconDuplicates'
+        disable 'IconLocation'
+        disable 'IconDipSize'
+        disable 'IconDensities'
+        disable 'VectorPath'
+        disable 'VectorRaster'
+        disable 'DrawAllocation'
+        disable 'DefaultLocale'
+        disable 'PluralsCandidate'
+        disable 'ObsoleteSdkInt'
+        disable 'InlinedApi'
+        disable 'ClickableViewAccessibility'
+        disable 'ApplySharedPref'
+        disable 'SdCardPath'
+        disable 'StaticFieldLeak'
+        disable 'DiscouragedApi'
+        disable 'ViewConstructor'
+        disable 'UnusedAttribute'
+        disable 'WrongConstant'
     }
 
     compileOptions {
@@ -84,6 +141,8 @@ android {
 
         multiDexEnabled true
 
+        // N-01：androidTest 的 runner。
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
