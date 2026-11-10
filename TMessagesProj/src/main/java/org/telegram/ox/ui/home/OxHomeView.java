@@ -168,6 +168,8 @@ public class OxHomeView extends FrameLayout {
     private List<OxCardStore.Entry> editBefore;
     private List<OxCardStore.Entry> dragBefore;
     @NonNull private final TextView titleView;
+    /** E-07：左上角汉堡图标。 */
+    @NonNull private final OxMenuIconView menuIcon;
 
     /**
      * 当前视图（LB16）：false = 家，true = Agent。
@@ -212,10 +214,23 @@ public class OxHomeView extends FrameLayout {
         titleView.setOnClickListener(v -> setAgentView(!agentView));
         titleView.setGravity(Gravity.CENTER);
         titleView.setMinHeight(dp(44));
-        titleView.setPadding(dp(12), dp(4), dp(12), dp(4));
+        // E-07：titleView 现在只放视图名（家 / Agent），左移让位给汉堡图标。
+        titleView.setPadding(dp(48), dp(4), dp(12), dp(4));
         header.addView(titleView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.START | Gravity.CENTER_VERTICAL));
+
+        // E-07：左上角放标准汉堡图标，24dp。
+        //
+        // 套了 Layer.CONTAINER 材质，一个圆角描边把「家」字圈起来。
+        // 现在照 Chatbox / RikkaHub / Operit：三条横线，图标本身说明
+        // 「点开有菜单」，不需要文字也不需要圆圈。
+        menuIcon = new OxMenuIconView(context);
+        menuIcon.setContentDescription("切换视图");
+        FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(
+                dp(24), dp(24), Gravity.START | Gravity.CENTER_VERTICAL);
+        menuLp.leftMargin = dp(16);
+        header.addView(menuIcon, menuLp);
 
         // 右上角更多：做成真按钮，有触摸区域和点击反馈。
         // 图标本身 16dp，外面包一层 40dp 的触摸区，手指好点。
@@ -1906,16 +1921,11 @@ public class OxHomeView extends FrameLayout {
 
         // Reading protection belongs to the title lens, not a full-width strip.
         headerBar.setBackground(null);
-        if (modernBg) {
-            org.telegram.ox.ui.shell.OxMaterial.Study study =
-                    org.telegram.ox.OxMode.getMaterialStudy();
-            org.telegram.ox.ui.shell.OxMaterial.Spec spec =
-                    org.telegram.ox.ui.shell.OxMaterial.resolve(
-                            org.telegram.ox.ui.shell.OxMaterial.Layer.CONTAINER, study, dp(22));
-            org.telegram.ox.ui.shell.OxMaterial.apply(titleView, spec, surface, 0);
-        } else {
-            titleView.setBackground(null);
-        }
+        // E-07：标题不套材质——原来这里给 titleView 套 Layer.CONTAINER，
+        // 画出一个圆角描边把「家」字圈起来，用户说「画蛇添足」。
+        // 现在标题是纯文字，图标由 menuIcon 负责。
+        titleView.setBackground(null);
+        menuIcon.setTint(topFg);
 
         // 卡片底色按 contentDescription 里的样式名
         for (int i = 0; i < cards.getChildCount(); i++) {
@@ -1965,7 +1975,12 @@ public class OxHomeView extends FrameLayout {
                 org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL,
                 org.telegram.ox.OxMode.getMaterialStudy(), 22);
         org.telegram.ox.ui.shell.OxMaterial.apply(moreButton, control, surface, 0);
-        org.telegram.ox.ui.shell.OxMaterial.apply(titleView, control, surface, 0);
+        // E-07：titleView 不套材质。
+        //
+        // 原来这里有 apply(titleView, control, ...)——那是「家」字外面
+        // 那个圆圈的真正来源（不是上面 applyStyle 里那处 CONTAINER，
+        // 那处已经删了，但 applyStyle 末尾还有这一处 CONTROL）。
+        titleView.setBackground(null);
         org.telegram.ox.ui.shell.OxMaterial.apply(editButton, control, surface, 0);
         org.telegram.ox.ui.shell.OxAction.apply(editButton,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
         editButton.setMinimumWidth(dp(EDIT_W));
