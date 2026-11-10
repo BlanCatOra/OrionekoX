@@ -149,13 +149,16 @@ public final class OxAgentConfig {
             }
             OxDialog.sheet(activity, "Provider 预设", items, which -> {
                 org.telegram.ox.OxProviderPreset preset = presets.get(which);
+                String previousId = providerId[0];
                 providerId[0] = preset.id;
                 providerBtn.setText(preset.name);
-                // 预设给了 Base URL 就填进去；用户已经手填过就不覆盖。
-                if (preset.baseUrl != null && !preset.baseUrl.isEmpty()
-                        && baseUrl.getText().toString().trim().isEmpty()) {
-                    baseUrl.setText(preset.baseUrl);
-                }
+                // B-05：原来只在 baseUrl 为空时才填，导致「DeepSeek 切 OpenAI
+                // 后 URL 还是 deepseek.com」。改成：换到不同 provider 就覆盖，
+                // 但用户手改过当前 provider 的 URL 时保留——判断依据是
+                // 当前 URL 不等于旧 provider 的预设值，说明用户改过。
+                String filled = org.telegram.ox.OxProviderPreset.baseUrlAfterSwitch(
+                        baseUrl.getText().toString(), previousId, preset);
+                if (!filled.isEmpty()) baseUrl.setText(filled);
             });
         });
         col.addView(providerBtn, fieldLp(activity));

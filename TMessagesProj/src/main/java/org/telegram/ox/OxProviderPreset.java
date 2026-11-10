@@ -148,4 +148,32 @@ public class OxProviderPreset {
             }
         }
     }
+
+    /**
+     * 切换 provider 后 Base URL 该填什么（B-05）。
+     *
+     * <p>规则：
+     * <ul>
+     *   <li>新 provider 没有预设 URL → 保持原值（自定义 provider 靠用户手填）</li>
+     *   <li>当前为空 → 填新预设</li>
+     *   <li>当前值仍是<b>旧 provider 的预设值</b>（用户没改过）→ 填新预设</li>
+     *   <li>当前值不等于旧预设（用户手改过）→ 保留用户的值</li>
+     * </ul>
+     *
+     * <p>抽成纯函数是为了能单测：UI 里的 lambda 测不到。
+     *
+     * @param current    输入框当前值
+     * @param previousId 切换前的 provider id
+     * @param next       切换后的预设
+     * @return 应该填进输入框的值
+     */
+    public static String baseUrlAfterSwitch(String current, String previousId,
+                                            OxProviderPreset next) {
+        String now = current == null ? "" : current.trim();
+        if (next == null || next.baseUrl == null || next.baseUrl.isEmpty()) return now;
+        if (now.isEmpty()) return next.baseUrl;
+        String previousPreset = byId(previousId).baseUrl;
+        boolean userEdited = !now.equals(previousPreset == null ? "" : previousPreset);
+        return userEdited ? now : next.baseUrl;
+    }
 }
