@@ -125,9 +125,10 @@ public final class OxAgentConfig {
         col.addView(harnessBtn, fieldLp(activity));
 
         // ── API 直连字段 ──
-        col.addView(label(activity, "Base URL（API 直连用）", muted));
+        // B-06：Base URL 的控件先建出来（Provider 预设要往里填值），
+        // 但 addView 放到 Provider 预设之后，保证页面顺序是
+        // 接入方式 → Provider 预设 → Base URL → API Key → 模型。
         EditText baseUrl = field(activity, agent.baseUrl, "https://api.deepseek.com", surface, fg, muted);
-        col.addView(baseUrl, fieldLp(activity));
 
         // ── Provider 预设 ──
         // 选预设会把 Base URL 填进去，用户仍可改。这是「全局 Provider 管理」
@@ -162,6 +163,10 @@ public final class OxAgentConfig {
             });
         });
         col.addView(providerBtn, fieldLp(activity));
+
+        // ── API 直连字段（B-06：放在 Provider 预设之后）──
+        col.addView(label(activity, "Base URL（API 直连用）", muted));
+        col.addView(baseUrl, fieldLp(activity));
 
 
         // ── 局域网接入字段（R02）──
