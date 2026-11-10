@@ -19,6 +19,14 @@ public class OxProviderPreset {
     public final int color;
     /** Extra headers required by some gateways; merged into the agent's headers. */
     public String[][] headers = new String[0][];
+    /**
+     * B-01：名称之外的补充说明（如「本机 / 局域网」）。
+     *
+     * <p>原来这些说明直接拼在 name 里（{@code "Ollama"}），
+     * 导致名称大小写风格不统一、字母排序也被括号干扰。拆出来之后
+     * name 只有官方名，说明单独显示在第二行。
+     */
+    public String note = "";
 
     public OxProviderPreset(String id, String name, String baseUrl, String defaultModel,
                             String[] models, String keyUrl, int iconRes, int color) {
@@ -50,28 +58,33 @@ public class OxProviderPreset {
             new OxProviderPreset("openai", "OpenAI", "https://api.openai.com/v1",
                     "gpt-5.5", new String[]{"gpt-5.5", "gpt-6-luna", "gpt-5.4-mini", "gpt-5.3-codex"},
                     "https://platform.openai.com/api-keys", R.drawable.ox_provider_openai, 0xff10A37F),
-            new OxProviderPreset("anthropic", "Anthropic Claude", "https://api.anthropic.com/v1",
+            new OxProviderPreset("anthropic", "Anthropic", "https://api.anthropic.com/v1",
                     "claude-sonnet-5", new String[]{"claude-sonnet-5", "claude-opus-5", "claude-haiku-5-5"},
                     "https://console.anthropic.com/settings/keys", R.drawable.ox_provider_anthropic, 0xffD97757),
-            new OxProviderPreset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
+            new OxProviderPreset("gemini", "Google", "https://generativelanguage.googleapis.com/v1beta/openai",
                     "gemini-3.8-flash", new String[]{"gemini-3.8-flash", "gemini-4-argon", "gemini-3.5-flash"},
                     "https://aistudio.google.com/app/apikey", R.drawable.ox_provider_gemini, 0xff4285F4),
             new OxProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1",
                     "deepseek/deepseek-v4.1-flash", new String[]{"deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5", "google/gemini-3.8-flash", "qwen/qwen3.8-max"},
                     "https://openrouter.ai/keys", R.drawable.ox_provider_openrouter, 0xff6366F1),
-            new OxProviderPreset("moonshot", "Moonshot Kimi", "https://api.moonshot.cn/v1",
+            // B-01：官方文档（platform.kimi.ai/docs/api/overview）给的是
+            // api.moonshot.ai/v1。.cn 是旧域名，2026 年已迁到 .ai。
+            new OxProviderPreset("moonshot", "Moonshot", "https://api.moonshot.ai/v1",
                     "kimi-k3", new String[]{"kimi-k3", "kimi-k2.7-code", "moonshot-v1-8k"},
                     "https://platform.moonshot.cn/console/api-keys", R.drawable.ox_provider_moonshot, 0xff111111),
-            new OxProviderPreset("qwen", "阿里云百炼 Qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            new OxProviderPreset("qwen", "Qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1",
                     "qwen3.8-max", new String[]{"qwen3.8-max", "qwen3.8-flash", "qwen-plus"},
                     "https://dashscope.console.aliyun.com/apiKey", R.drawable.ox_provider_qwen, 0xff615CED),
-            new OxProviderPreset("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4",
+            new OxProviderPreset("zhipu", "Zhipu GLM", "https://open.bigmodel.cn/api/paas/v4",
                     "glm-5.3", new String[]{"glm-5.3", "glm-5.3-flash", "glm-4-plus"},
                     "https://open.bigmodel.cn/usercenter/apikeys", R.drawable.ox_provider_zhipu, 0xff3859FF),
-            new OxProviderPreset("minimax", "MiniMax", "https://api.minimax.chat/v1",
+            // B-01：官方文档（platform.minimax.io/docs/api-reference/api-overview）
+            // 给的是 api.minimax.io/v1（国际）/ api.minimaxi.com（国内）。
+            // api.minimax.chat 已废弃。
+            new OxProviderPreset("minimax", "MiniMax", "https://api.minimax.io/v1",
                     "MiniMax-M3", new String[]{"MiniMax-M3", "MiniMax-M2.7", "MiniMax-M3.1-Flash"},
                     "https://platform.minimaxi.com/user-center/basic-information/interface-key", R.drawable.ox_provider_minimax, 0xffF23F5D),
-            new OxProviderPreset("siliconflow", "硅基流动 SiliconFlow", "https://api.siliconflow.cn/v1",
+            new OxProviderPreset("siliconflow", "SiliconFlow", "https://api.siliconflow.cn/v1",
                     "deepseek-ai/DeepSeek-V4.1", new String[]{"deepseek-ai/DeepSeek-V4.1", "Qwen/Qwen3.8-27B", "zai-org/GLM-5.3"},
                     "https://cloud.siliconflow.cn/account/ak", R.drawable.ox_provider_siliconflow, 0xff6C5CE7),
             new OxProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1",
@@ -80,7 +93,7 @@ public class OxProviderPreset {
             new OxProviderPreset("mistral", "Mistral AI", "https://api.mistral.ai/v1",
                     "mistral-large-4", new String[]{"mistral-large-4", "mistral-small-latest", "open-mistral-nemo"},
                     "https://console.mistral.ai/api-keys", R.drawable.ox_provider_mistral, 0xffFA520F),
-            new OxProviderPreset("xai", "xAI Grok", "https://api.x.ai/v1",
+            new OxProviderPreset("xai", "xAI", "https://api.x.ai/v1",
                     "grok-4.7", new String[]{"grok-4.7", "grok-4.6", "grok-4.5"},
                     "https://console.x.ai", R.drawable.ox_provider_xai, 0xff111111),
             new OxProviderPreset("together", "Together AI", "https://api.together.xyz/v1",
@@ -104,18 +117,15 @@ public class OxProviderPreset {
             new OxProviderPreset("hyperbolic", "Hyperbolic", "https://api.hyperbolic.xyz/v1",
                     "deepseek-ai/DeepSeek-V4", new String[]{"deepseek-ai/DeepSeek-V4", "meta-llama/Llama-3.3-70B-Instruct"},
                     "https://app.hyperbolic.xyz/settings", R.drawable.ox_provider_hyperbolic, 0xff7C3AED),
-            new OxProviderPreset("baichuan", "百川智能 Baichuan", "https://api.baichuan-ai.com/v1",
+            new OxProviderPreset("baichuan", "Baichuan", "https://api.baichuan-ai.com/v1",
                     "Baichuan4", new String[]{"Baichuan4", "Baichuan3-Turbo"},
                     "https://platform.baichuan-ai.com/console/apikey", R.drawable.ox_provider_baichuan, 0xffFF6A00),
-            new OxProviderPreset("stepfun", "阶跃星辰 StepFun", "https://api.stepfun.com/v1",
+            new OxProviderPreset("stepfun", "StepFun", "https://api.stepfun.com/v1",
                     "step-2-16k", new String[]{"step-2-16k", "step-1-8k"},
                     "https://platform.stepfun.com/interface-key", R.drawable.ox_provider_stepfun, 0xff1A73E8),
-            new OxProviderPreset("yi", "零一万物 Yi", "https://api.lingyiwanwu.com/v1",
+            new OxProviderPreset("yi", "Yi", "https://api.lingyiwanwu.com/v1",
                     "yi-large", new String[]{"yi-large", "yi-lightning"},
                     "https://platform.lingyiwanwu.com/apikeys", R.drawable.ox_provider_yi, 0xff003425),
-            new OxProviderPreset("alibaba", "阿里云 DashScope", "https://dashscope.aliyuncs.com/compatible-mode/v1",
-                    "qwen3.8-max", new String[]{"qwen3.8-max", "qwen3.8-flash", "qwen-plus"},
-                    "https://dashscope.console.aliyun.com/apiKey", R.drawable.ox_provider_alibaba, 0xffFF6A00),
             new OxProviderPreset("opencode", "opencode Zen", "https://opencode.ai/zen/v1",
                     "deepseek-v4.1-flash", new String[]{"deepseek-v4.1-flash", "claude-sonnet-5", "qwen3.8-max", "big-pickle"},
                     "https://opencode.ai/auth", R.drawable.ox_provider_opencode, 0xff111111),
@@ -125,20 +135,38 @@ public class OxProviderPreset {
             new OxProviderPreset("opendesign", "OpenDesign", "https://amr-link.open-design.ai/v1",
                     "deepseek-v4.1-flash", new String[]{"deepseek-v4.1-flash", "claude-haiku-5.5", "glm-5.3-flash", "gpt-6-luna"},
                     "https://open-design.ai/", R.drawable.ox_provider_generic, 0xff0EA5E9),
-            new OxProviderPreset("ollama", "Ollama（本机 / 局域网）", "http://127.0.0.1:11434/v1",
+            new OxProviderPreset("ollama", "Ollama", "http://127.0.0.1:11434/v1",
                     "qwen3.8:27b", new String[]{"qwen3.8:27b", "qwen3.8:7b", "llama3.2"},
                     "", R.drawable.ox_provider_ollama, 0xff111111),
-            new OxProviderPreset("lmstudio", "LM Studio（本机 / 局域网）", "http://127.0.0.1:1234/v1",
+            new OxProviderPreset("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1",
                     "", new String[]{}, "", R.drawable.ox_provider_lmstudio, 0xff4338CA),
-            new OxProviderPreset("vllm", "vLLM（本机 / 局域网）", "http://127.0.0.1:8000/v1",
+            new OxProviderPreset("vllm", "vLLM", "http://127.0.0.1:8000/v1",
                     "", new String[]{}, "", R.drawable.ox_provider_vllm, 0xffB45309),
-            new OxProviderPreset("opencode-local", "opencode serve（本机 / 局域网）", "http://127.0.0.1:4010/v1",
+            new OxProviderPreset("opencode-local", "opencode serve", "http://127.0.0.1:4010/v1",
                     "", new String[]{}, "", R.drawable.ox_provider_opencode, 0xff111111),
             CUSTOM
     ));
 
     static {
+        // B-01：按名称字母序排（name.toLowerCase()），CUSTOM 永远排最后。
+        //
+        // 原来按「常用度」手排：DeepSeek / OpenAI / Anthropic / Gemini...
+        // 用户找一个不常用的 provider 得从头扫到尾。字母序是唯一能预测
+        // 位置的排法——竞品 Chatbox 的 Add Provider 也是字母序。
+        //
+        // 用 toLowerCase 是为了让 "xAI" 排在 X 段而不是 ASCII 大写段
+        // （'x'=120 > 'Z'=90，不转小写会跑到最前面）。
+        java.util.Collections.sort(ALL, (a, b) -> {
+            if (a == CUSTOM) return 1;
+            if (b == CUSTOM) return -1;
+            return a.name.toLowerCase(java.util.Locale.ROOT)
+                    .compareTo(b.name.toLowerCase(java.util.Locale.ROOT));
+        });
         for (OxProviderPreset p : ALL) {
+            // B-01：本机后端的说明放 note，不拼进 name。
+            if (p.baseUrl != null && p.baseUrl.contains("127.0.0.1")) {
+                p.note = "\u672c\u673a / \u5c40\u57df\u7f51";
+            }
             if ("openrouter".equals(p.id)) {
                 p.headers = new String[][]{
                         {"HTTP-Referer", "https://github.com/BlanCatOra/OrionekoX"},
