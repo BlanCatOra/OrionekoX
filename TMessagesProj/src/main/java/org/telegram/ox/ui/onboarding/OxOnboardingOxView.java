@@ -121,6 +121,16 @@ public class OxOnboardingOxView extends FrameLayout {
     // ------------------------------------------------------------------
 
     private int page;
+    /**
+     * A-05：真实访问顺序栈。
+     *
+     * <p>「上一步」原来靠 {@code page - 1} 硬编码，一旦某页跳转不是线性
+     * （比如从配置页直接跳到权限页），回退就会落错地方。
+     *
+     * <p>现在每次 {@link #goTo} 都把离开的页压栈，「上一步」= 弹栈。
+     * 这样无论跳转多曲折，回退永远回到真正来过的上一页。
+     */
+    private final java.util.ArrayDeque<Integer> stepStack = new java.util.ArrayDeque<>();
     private int selectedMode = OxMode.MODE_OX;
     private int selectedUi = OxMode.UI_OX;
     private boolean legalAccepted;
@@ -261,6 +271,13 @@ public class OxOnboardingOxView extends FrameLayout {
         // 原来写成 page = target 之后才判断 page == 4，
         // 那时 page 已经是新页了，提交永远不会执行。
         int leaving = page;
+        // A-05：把离开的页压栈，供「上一步」弹栈用。
+        // 只在真正换页时压，避免 previewStep 之类重复压同一页。
+        if (leaving != target) {
+            stepStack.push(leaving);
+            // 栈深上限 32，防止极端情况下无限增长。
+            while (stepStack.size() > 32) stepStack.removeLast();
+        }
         page = target;
         if (leaving == 4) commitAgentConfig();
 
@@ -429,27 +446,48 @@ public class OxOnboardingOxView extends FrameLayout {
         goTo(page + 1, true);
     }
 
+    /**
+     * A-05：「上一步」= 弹栈。
+     *
+     * <p>原来用 {@code page - 1} 硬编码，跳转一旦非线性就落错地方。
+     * 现在弹 {@link #stepStack}，永远回到真正来过的上一页。
+     *
+     * <p>栈空说明这是第一页，退出引导。
+     */
     private void onSecondary() {
-        switch (page) {
-            case 0:
-            case 1:
-                if (getContext() instanceof Activity) {
-                    ((Activity) getContext()).finish();
-                }
-                break;
-            case 2:
-            case 3:
-            case 4:
-                goTo(page - 1, true);
-                break;
-            case 5:
-                // 最后一页回上一页。原来这里直接 finish，等于没有退路。
-                goTo(4, true);
-                break;
-            default:
-                goTo(PAGES - 1, true);
-                break;
+        if (stepStack.isEmpty()) {
+            if (getContext() instanceof Activity) {
+                ((Activity) getContext()).finish();
+            }
+            return;
         }
+        int prev = stepStack.pop();
+        // 弹栈后直接设 page 并重建，不再走 goTo（否则会把 prev 又压回去）。
+        page = prev;
+        uiCard = null;
+        agentContent = null;
+        apiBaseField = null;
+        apiKeyField = null;
+        apiModelField = null;
+        lanAddrField = null;
+        lanTokenField = null;
+        permList = null;
+        permSummary = null;
+        containerStatusTitle = null;
+        containerStatusSub = null;
+        content.removeAllViews();
+        switch (page) {
+            case 0: buildOpenSourcePage(content); break;
+            case 1: buildLegalPage(content); break;
+            case 2: buildOxModelPage(content); break;
+            case 3: buildAgentPage(content); break;
+            case 4: buildPermissionPage(content); break;
+            default: buildContainerPage(content); break;
+        }
+        updateDots();
+        updateBottom();
+        OxMotion.fadeSlideIn(content, 8f);
+        scroll.post(() -> scroll.scrollTo(0, 0));
     }
 
     // ------------------------------------------------------------------
