@@ -173,9 +173,82 @@ public class OxFilesView extends FrameLayout {
         applyStyle();
     }
 
+    private View buildWorkspaceCard() {
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setTag("workspaceCard");
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        // 标题行：工作区 + 路径
+        TextView head = new TextView(getContext());
+        head.setText("\u5de5\u4f5c\u533a");
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        head.setTypeface(OxFonts.medium(getContext()));
+        head.setIncludeFontPadding(false);
+        head.setTag("wsHead");
+        card.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView path = new TextView(getContext());
+        path.setText(workspacePath == null ? "\u672a\u8bbe\u7f6e" : workspacePath);
+        path.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        path.setTypeface(OxFonts.regular(getContext()));
+        path.setIncludeFontPadding(false);
+        path.setSingleLine(true);
+        path.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        path.setTag("wsPath");
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pLp.topMargin = dp(6);
+        card.addView(path, pLp);
+
+        // 一句人话说明（H-04 要求「做清楚」）
+        TextView hint = new TextView(getContext());
+        hint.setText("\u8fd9\u4e9b\u6587\u4ef6\u4f1a\u88ab\u6ce8\u5165\u5230 Agent \u7684\u4e0a\u4e0b\u6587\u3002"
+                + "\u6bcf\u4e2a\u6587\u4ef6\u5c31\u662f\u4e00\u4e2a markdown\uff0c"
+                + "\u53ef\u4ee5\u968f\u65f6\u7f16\u8f91\u3002");
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hint.setTypeface(OxFonts.regular(getContext()));
+        hint.setIncludeFontPadding(false);
+        hint.setLineSpacing(dp(3), 1f);
+        hint.setTag("wsHint");
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hLp.topMargin = dp(8);
+        card.addView(hint, hLp);
+
+        // 打开配置文件按钮
+        TextView open = new TextView(getContext());
+        open.setText("\u6253\u5f00\u5de5\u4f5c\u533a\u76ee\u5f55");
+        open.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        open.setTypeface(OxFonts.medium(getContext()));
+        open.setIncludeFontPadding(false);
+        open.setGravity(android.view.Gravity.CENTER);
+        open.setClickable(true);
+        open.setFocusable(true);
+        open.setContentDescription("\u6253\u5f00\u5de5\u4f5c\u533a\u76ee\u5f55");
+        open.setTag("wsOpen");
+        open.setPadding(dp(14), dp(9), dp(14), dp(9));
+        open.setOnClickListener(v -> {
+            if (onOpenWorkspace != null) onOpenWorkspace.onOpenWorkspace();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(open);
+        LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        oLp.topMargin = dp(12);
+        card.addView(open, oLp);
+
+        return card;
+    }
+
     /** 用给定分组重建内容区。 */
     private void renderGroups(@NonNull String[][] groups) {
         content.removeAllViews();
+        // H-04：先放工作区说明卡，再放文件分组。
+        content.addView(buildWorkspaceCard());
+        View wsGap = new View(getContext());
+        content.addView(wsGap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(GROUP_BLOCK_GAP)));
         for (int i = 0; i < groups.length; i++) {
             content.addView(buildGroup(i, groups[i]));
             if (i < groups.length - 1) {
@@ -185,6 +258,11 @@ public class OxFilesView extends FrameLayout {
             }
         }
         applyStyle();
+    }
+
+    /** H-04：打开工作区目录。 */
+    public interface OnOpenWorkspace {
+        void onOpenWorkspace();
     }
 
     /** 返回回调。 */
@@ -240,6 +318,21 @@ public class OxFilesView extends FrameLayout {
     @Nullable private Runnable onChooseAgent;
     public void setOnChooseAgent(Runnable action){onChooseAgent=action;}
     public void setAgentTitle(String name){titleView.setText("设定文件 · "+name);}
+
+    /** H-04：设置工作区路径，重建说明卡。 */
+    public void setWorkspacePath(@Nullable String path) {
+        this.workspacePath = path;
+        View card = content.findViewWithTag("workspaceCard");
+        if (card != null) {
+            TextView p = card.findViewWithTag("wsPath");
+            if (p != null) p.setText(path == null ? "\u672a\u8bbe\u7f6e" : path);
+        }
+    }
+
+    /** H-04：打开工作区目录回调。 */
+    public void setOnOpenWorkspace(@Nullable OnOpenWorkspace l) {
+        this.onOpenWorkspace = l;
+    }
     public void setNoAgent(){newRow.setEnabled(false);renderEmpty("先选择一个Agent","点右上角选择需要管理设定文件的Agent。");}
     public void setAgentFiles(java.util.List<String> names,java.util.List<String> sizes,String waifuStatus){
         newRow.setEnabled(true);java.util.List<String> data=new java.util.ArrayList<>();data.add("工作区文件");
@@ -269,6 +362,10 @@ public class OxFilesView extends FrameLayout {
     @NonNull private final LinearLayout root;
     @NonNull private final LinearLayout content;
     @NonNull private final TextView titleView;
+    /** H-04：工作区路径，显示在说明卡里。 */
+    @Nullable private String workspacePath;
+    /** H-04：打开工作区目录回调。 */
+    @Nullable private OnOpenWorkspace onOpenWorkspace;
     @NonNull private final TextView newButton;
     @NonNull private final LinearLayout newRow;
 
@@ -597,6 +694,31 @@ public class OxFilesView extends FrameLayout {
 
         root.setBackgroundColor(bg);
         titleView.setTextColor(fg);
+
+        // H-04：工作区说明卡配色。
+        View wsCard = content.findViewWithTag("workspaceCard");
+        if (wsCard != null) {
+            GradientDrawable d = new GradientDrawable();
+            d.setColor(surface);
+            d.setCornerRadius(dp(CARD_RADIUS));
+            d.setStroke(dp(1), border);
+            wsCard.setBackground(d);
+            View h = wsCard.findViewWithTag("wsHead");
+            if (h != null) ((TextView) h).setTextColor(fg);
+            View pv = wsCard.findViewWithTag("wsPath");
+            if (pv != null) ((TextView) pv).setTextColor(muted);
+            View hv = wsCard.findViewWithTag("wsHint");
+            if (hv != null) ((TextView) hv).setTextColor(muted);
+            View ov = wsCard.findViewWithTag("wsOpen");
+            if (ov != null) {
+                GradientDrawable od = new GradientDrawable();
+                od.setColor(sunken);
+                od.setCornerRadius(dp(CARD_RADIUS));
+                od.setStroke(dp(1), border);
+                ov.setBackground(od);
+                ((TextView) ov).setTextColor(accentText);
+            }
+        }
 
         View back = root.findViewWithTag("back");
         if (back != null) ((ImageView) back).setColorFilter(fg);

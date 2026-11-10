@@ -56,6 +56,29 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
             i.putExtra("agent_id", agentId);
             startActivity(i);
         });
+        // H-04：工作区说明卡——路径 + 打开目录。
+        try {
+            view.setWorkspacePath(workspaceDir().getAbsolutePath());
+        } catch (Throwable t) {
+            view.setWorkspacePath(null);
+        }
+        view.setOnOpenWorkspace(() -> {
+            try {
+                java.io.File dir = workspaceDir();
+                if (!dir.isDirectory() && !dir.mkdirs()) {
+                    org.telegram.ox.ui.component.OxDialog.toast(this,
+                            "\u65e0\u6cd5\u6253\u5f00\u5de5\u4f5c\u533a");
+                    return;
+                }
+                org.telegram.ox.ui.component.OxDialog.alert(this,
+                        "\u5de5\u4f5c\u533a\u76ee\u5f55",
+                        dir.getAbsolutePath() + "\n\n"
+                                + "\u7528\u7cfb\u7edf\u6587\u4ef6\u7ba1\u7406\u5668\u6253\u5f00\u8fd9\u4e2a\u8def\u5f84\u5373\u53ef\u7f16\u8f91\u3002");
+            } catch (Throwable t) {
+                org.telegram.ox.ui.component.OxDialog.toast(this,
+                        "\u65e0\u6cd5\u6253\u5f00\u5de5\u4f5c\u533a");
+            }
+        });
         // 新建文件：要名字，建空文件，刷新
         view.setOnNewFile(() -> newFile(view));
         // 长按删除：先确认，再删，删不掉说明原因。
