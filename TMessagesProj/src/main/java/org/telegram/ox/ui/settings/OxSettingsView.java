@@ -30,6 +30,14 @@ import org.telegram.ox.ui.skin.SkinEngine;
  */
 public class OxSettingsView extends FrameLayout {
 
+    /** G-03：点头像换头像。 */
+    @Nullable private Runnable onAvatarClick;
+
+    /** G-03：设置点头像的回调。 */
+    void setOnAvatarClick(@Nullable Runnable action) {
+        onAvatarClick = action;
+    }
+
     // ---------- 规格（dp / sp）----------
 
     /** 状态栏高度。系统绘制。 */
@@ -168,7 +176,8 @@ public class OxSettingsView extends FrameLayout {
     @NonNull
     private static final String[][][] GROUPS = {
         {   // 账户（折叠组）
-            {"account", "nickname", "edit", "\u6635\u79f0\u4e0e\u5934\u50cf"},
+            // （点头像直接换），不占设置行的标题。
+            {"account", "nickname", "edit", "\u6635\u79f0"},
             {"account", "backup", "file", "\u6570\u636e\u4e0e\u5907\u4efd"},
         },
         {   // 外观（子页组）
@@ -419,6 +428,10 @@ public class OxSettingsView extends FrameLayout {
         avatar.setTag(org.telegram.ox.R.id.ox_component, "avatar");
         // 补默认 key 的 tag：applyStyle 用 findViewWithTag("avatar") 找。
         avatar.setTag("avatar");
+        // G-03：点头像直接换——这是最直觉的入口，不用先去设置行里找。
+        avatar.setOnClickListener(v -> {
+            if (onAvatarClick != null) onAvatarClick.run();
+        });
         // 头像用账户名首字母，不用图标。
         // 账户名是 Cheng，首字母 C；改了昵称头像跟着变。
         TextView avatarText = new TextView(context);
@@ -864,6 +877,54 @@ public class OxSettingsView extends FrameLayout {
     }
 
     /** 刷新所有行的当前值。改完设置后调。 */
+    /**
+     * G-03：按 {@code OxMode.getAvatarPath()} 渲染头像图片。
+     *
+     * <p>设过图片就显示图片（圆形裁切），没设或解码失败就回到昵称首字母。
+     * 抽成独立方法是因为它要在两个地方调：{@code applyStyle()}（换皮肤时
+     * 重新上色）和 {@code refreshValues()}（选完头像立刻刷新）。
+     */
+    private void refreshAvatarImage() {
+        View avatarBox = root.findViewWithTag("avatar");
+        if (!(avatarBox instanceof FrameLayout)) return;
+        FrameLayout box = (FrameLayout) avatarBox;
+        View avatarText = root.findViewWithTag("avatarText");
+        String path = org.telegram.ox.OxMode.getAvatarPath();
+        View existing = box.findViewWithTag("avatarImage");
+        if (!path.isEmpty()) {
+            if (existing == null) {
+                android.widget.ImageView img = new android.widget.ImageView(getContext());
+                img.setTag("avatarImage");
+                img.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                // 圆形裁切：用 OutlineProvider，API 21+ 都支持。
+                img.setClipToOutline(true);
+                img.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(@NonNull android.view.View v,
+                                           @NonNull android.graphics.Outline o) {
+                        o.setOval(0, 0, v.getWidth(), v.getHeight());
+                    }
+                });
+                box.addView(img, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+                existing = img;
+            }
+            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(path);
+            if (bmp != null) {
+                ((android.widget.ImageView) existing).setImageBitmap(bmp);
+                existing.setVisibility(View.VISIBLE);
+                if (avatarText != null) avatarText.setVisibility(View.GONE);
+            } else {
+                existing.setVisibility(View.GONE);
+                if (avatarText != null) avatarText.setVisibility(View.VISIBLE);
+            }
+        } else {
+            if (existing != null) existing.setVisibility(View.GONE);
+            if (avatarText != null) avatarText.setVisibility(View.VISIBLE);
+        }
+    }
+
     public void refreshValues() {
         for (String[][] group : GROUPS) {
             for (String[] row : group) {
@@ -981,45 +1042,12 @@ public class OxSettingsView extends FrameLayout {
         }
         // 设过头像图片就显示图片，没设才用昵称首字（O01）。
         // 图片解码失败时静默回到首字——头像坏了不该让整页崩。
-        View avatarBox = root.findViewWithTag("avatar");
-        if (avatarBox instanceof FrameLayout) {
-            FrameLayout box = (FrameLayout) avatarBox;
-            String path = org.telegram.ox.OxMode.getAvatarPath();
-            View existing = box.findViewWithTag("avatarImage");
-            if (!path.isEmpty()) {
-                if (existing == null) {
-                    android.widget.ImageView img = new android.widget.ImageView(getContext());
-                    img.setTag("avatarImage");
-                    img.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-                    // 圆形裁切：用 OutlineProvider，API 21+ 都支持。
-                    img.setClipToOutline(true);
-                    img.setOutlineProvider(new android.view.ViewOutlineProvider() {
-                        @Override
-                        public void getOutline(@NonNull android.view.View v,
-                                               @NonNull android.graphics.Outline o) {
-                            o.setOval(0, 0, v.getWidth(), v.getHeight());
-                        }
-                    });
-                    box.addView(img, new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT));
-                    existing = img;
-                }
-                android.graphics.Bitmap bmp =
-                        android.graphics.BitmapFactory.decodeFile(path);
-                if (bmp != null) {
-                    ((android.widget.ImageView) existing).setImageBitmap(bmp);
-                    existing.setVisibility(View.VISIBLE);
-                    if (avatarText != null) avatarText.setVisibility(View.GONE);
-                } else {
-                    existing.setVisibility(View.GONE);
-                    if (avatarText != null) avatarText.setVisibility(View.VISIBLE);
-                }
-            } else {
-                if (existing != null) existing.setVisibility(View.GONE);
-                if (avatarText != null) avatarText.setVisibility(View.VISIBLE);
-            }
-        }
+        refreshAvatarImage();
+        // G-03：头像图片也要刷。原来图片只在 applyStyle() 里渲染，
+        // 而 applyStyle 只在换皮肤时调——实测选完 emoji 头像，文件写进去了
+        // （avatar.png 17583 字节）但界面还显示首字母 C。
+        refreshAvatarImage();
+
         View profileName = root.findViewWithTag("profileName");
         if (profileName instanceof TextView) {
             ((TextView) profileName).setTextColor(fg);
