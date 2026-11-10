@@ -134,7 +134,9 @@ final class OxAttachmentView extends LinearLayout {
         boolean dark=SkinEngine.isDark();
         int foreground=OxMaterial.enabled()?OxMaterial.foreground(dark):SkinEngine.resolve("page",null,SkinEngine.STATE_DEFAULT,null).color("foreground",dark?0xFFF5F5F7:0xFF16171C);
         label.setTextColor(foreground);meta.setTextColor(foreground);
-        GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(dp(16));bg.setColor(dark?0x0CFFFFFF:0x08000000);bg.setStroke(Math.max(1,dp(1)),dark?0x30FFFFFF:0x24000000);setBackground(bg);
+        // E-02：走统一的卡片材质，不再这里硬编码 alpha。
+        setBackground(OxMessageCardStyle.cardBackground(dark,
+                getResources().getDisplayMetrics().density));
     }
     void release(){
         generation++;if(task!=null)task.cancel(true);task=null;image.setImageDrawable(null);

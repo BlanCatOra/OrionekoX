@@ -797,12 +797,15 @@ final class MessageRow extends FrameLayout {
         bar.setBarColor(barColor);
         flatCode.setTextColor(text);
         flatBodyText.setTextColor(secondary);
-        flatRow.setBackground(org.telegram.ox.ui.shell.OxPresentation.rounded(
-                (SkinEngine.isDark()?0x14:0x0A)<<24|barColor&0xFFFFFF,
-                0x40<<24|barColor&0xFFFFFF,dp(14),dp(.7f)));
-        flatBody.setBackground(org.telegram.ox.ui.shell.OxPresentation.rounded(
-                (SkinEngine.isDark()?0x28:0x12)<<24|page.color("background",SkinEngine.isDark()?0xFF101318:0xFFFFFFFF)&0xFFFFFF,
-                0,dp(12),0));
+        // E-02：走统一的卡片材质。原来这里 0x14 / 0x28 两个 alpha，
+        // 加上附件卡的 0x0C，同屏三种透明度——用户说「模糊度比其他卡片高」。
+        flatRow.setBackground(OxMessageCardStyle.flatBackground(
+                SkinEngine.isDark(), barColor,
+                getResources().getDisplayMetrics().density));
+        flatBody.setBackground(OxMessageCardStyle.flatInnerBackground(
+                SkinEngine.isDark(),
+                page.color("background", SkinEngine.isDark()?0xFF101318:0xFFFFFFFF),
+                getResources().getDisplayMetrics().density));
         org.telegram.ox.ui.shell.OxAction.apply(copyOutput,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
         org.telegram.ox.ui.shell.OxAction.apply(copySource,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
         org.telegram.ox.ui.shell.OxAction.apply(openOutput,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
