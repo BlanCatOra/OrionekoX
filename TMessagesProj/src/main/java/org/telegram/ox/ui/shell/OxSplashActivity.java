@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.shell;
 
+import androidx.annotation.NonNull;
 import org.telegram.ox.OxRuntime;
 
 import android.content.Intent;
@@ -67,6 +68,29 @@ public class OxSplashActivity extends OxMaterialActivity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(24), 0, dp(24), 0);
+
+        // D-01：设置按钮在右上角，44dp 圆形，不和主按钮同排。
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        topBar.setPadding(0, dp(8), 0, 0);
+        settings = new ImageView(this);
+        settings.setImageDrawable(new OxIconDrawable(OxIcons.get("settings")));
+        settings.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        settings.setPadding(dp(11), dp(11), dp(11), dp(11));
+        settings.setContentDescription("启动页设置");
+        settings.setFocusable(true);
+        settings.setClickable(true);
+        settings.setOnClickListener(v -> startActivity(new Intent(this, OxStartupSettingsActivity.class)));
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(0x14FFFFFF);
+        settings.setBackground(circle);
+        settings.setColorFilter(OxMaterial.muted(SkinEngine.isDark()));
+        OxMotion.press(settings);
+        topBar.addView(settings, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        root.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
+
         center = new LinearLayout(this);
         center.setOrientation(LinearLayout.VERTICAL);
         center.setGravity(Gravity.CENTER);
@@ -76,8 +100,6 @@ public class OxSplashActivity extends OxMaterialActivity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(center, new ScrollView.LayoutParams(-1, -1));
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        buildContent();
-
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
         footer.setPadding(0, dp(8), 0, dp(16));
@@ -89,32 +111,26 @@ public class OxSplashActivity extends OxMaterialActivity {
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         footer.addView(error, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
+        // D-01：主按钮全宽、实心强调色、56dp 高、28dp 圆角。
+        //
+        // 原来 enter 和 settings 同排：enter 用 weight=1 被设置按钮挤掉
+        // 56+12dp，不是全宽；而且 OxAction.apply(PRIMARY) 走的是
+        // OxMaterial.surface 填充——实测是描边样式（绿字 + 细边框），
+        // 不是 D-01 要求的「实心强调色」。
+        //
+        // 现在：主按钮独占一行、全宽；设置按钮移到右上角（见 buildTopBar）。
         enter = text("进入主页", 16, true);
         enter.setContentDescription("进入主页");
         enter.setClickable(true);
         enter.setFocusable(true);
         enter.setOnClickListener(v -> enterHome());
-        LinearLayout.LayoutParams enterLp = new LinearLayout.LayoutParams(0, -2, 1);
-        actions.addView(enter, enterLp);
-        OxAction.apply(enter, OxAction.Role.PRIMARY);
-        enter.setMinimumHeight(dp(56));
+        enter.setGravity(Gravity.CENTER);
+        enter.setIncludeFontPadding(false);
+        enter.setMinHeight(dp(56));
+        paintPrimary(enter);
         OxMotion.press(enter);
-
-        settings = new ImageView(this);
-        settings.setImageDrawable(new OxIconDrawable(OxIcons.get("settings")));
-        settings.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        settings.setPadding(dp(17), dp(17), dp(17), dp(17));
-        settings.setContentDescription("启动页设置");
-        settings.setFocusable(true);
-        settings.setOnClickListener(v -> startActivity(new Intent(this, OxStartupSettingsActivity.class)));
-        LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(dp(56), dp(56));
-        settingsLp.leftMargin = dp(12);
-        actions.addView(settings, settingsLp);
-        OxAction.apply(settings, OxAction.Role.SECONDARY);
-        OxMotion.press(settings);
-        footer.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams enterLp = new LinearLayout.LayoutParams(-1, dp(56));
+        footer.addView(enter, enterLp);
         root.addView(footer, new LinearLayout.LayoutParams(-1, -2));
         scene.addView(root, new FrameLayout.LayoutParams(-1, -1));
         setContentView(scene);
@@ -204,11 +220,12 @@ public class OxSplashActivity extends OxMaterialActivity {
         });
         skipBox = new FrameLayout(this);
         skipBox.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(skipBox, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        // D-01：勾选框 24dp（原来 20dp，比主按钮的视觉重量轻太多）。
+        row.addView(skipBox, new LinearLayout.LayoutParams(dp(24), dp(24)));
         skipTick = new ImageView(this);
         skipTick.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         skipTick.setImageDrawable(new OxIconDrawable(OxIcons.get("check")));
-        skipBox.addView(skipTick, new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
+        skipBox.addView(skipTick, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
         skipLabel = text("今日不再展示此页面", 13, false);
         skipLabel.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         skipLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -323,12 +340,37 @@ public class OxSplashActivity extends OxMaterialActivity {
         super.onSaveInstanceState(out);
     }
 
+    /**
+     * D-01：主按钮画成实心强调色 + 28dp 圆角。
+     *
+     * <p>为什么不用 {@code OxAction.apply(PRIMARY)}：那个走
+     * {@code OxMaterial.surface} 填充，PRIMARY 也变成描边（绿字 + 细边框）。
+     * D-01 要求「主按钮（实心强调色）> 次要按钮（描边）> 图标按钮（无背景）」
+     * 的视觉权重排序，主按钮必须是实心的。
+     */
+    private void paintPrimary(@NonNull TextView button) {
+        boolean dark = SkinEngine.isDark();
+        int accent = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
+                .color("accent", dark ? 0xFFC8EF6A : 0xFF4D6D2E);
+        GradientDrawable solid = new GradientDrawable();
+        solid.setCornerRadius(dp(28));
+        solid.setColor(accent);
+        button.setBackground(solid);
+        button.setTextColor(OxMaterial.legibleOn(accent));
+    }
+
     private void applyStyle() {
         boolean dark = SkinEngine.isDark();
         if (!OxMaterial.enabled()) scene.setBackgroundColor(SkinEngine.resolve(
                 "page", null, SkinEngine.STATE_DEFAULT, null).color("background", dark ? 0xFF111315 : 0xFFF5F5F7));
         else scene.setBackground(null);
-        OxAction.apply(enter, OxAction.Role.PRIMARY);
+        // D-01：主按钮实心强调色。
+        //
+        // 不能调 OxAction.apply(enter, PRIMARY)——那个走 OxMaterial 的
+        // surface 填充，PRIMARY 也变成描边（绿字 + 细边框）。实测截图
+        // 按钮内部像素 (49,52,56) 是深灰，不是绿色。
+        // 抽成 paintPrimary()，onCreate 和 applyStyle 都调它。
+        paintPrimary(enter);
         OxAction.apply(settings, OxAction.Role.SECONDARY);
         renderCheck();
         OxMaterialScene.styleSystemBars(this, dark);
