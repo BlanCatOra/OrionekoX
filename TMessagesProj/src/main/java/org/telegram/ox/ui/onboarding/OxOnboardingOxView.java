@@ -400,7 +400,26 @@ public class OxOnboardingOxView extends FrameLayout {
                 primaryBtn.setText("\u4e0b\u4e00\u6b65");
                 break;
         }
+        // A-06：「下一步」绑定当前页必填项。
+        //
+        // 原来只有第 2 屏（法律声明）有门控。第 4 屏选 API Key 后点
+        // 「换一种接入方式」（等于取消），再点「下一步」会直接跳过——
+        // 因为 commitAgentConfig() 拿空值也放行。
+        //
+        // 现在：第 4 屏（page==3）如果选了 API Key 但 Key 为空，按钮禁用；
+        // 选了局域网但地址为空，也禁用。用户要么填完，要么显式点
+        // 「换一种接入方式」回到选择页。
         boolean enabled = !(page == 1 && !legalAccepted);
+        if (page == 3 && selectedAgent == 0) {
+            // API 直连：Base URL 和 Key 都必须有。
+            String base = apiBaseField == null ? "" : apiBaseField.getText().toString().trim();
+            String key = apiKeyField == null ? "" : apiKeyField.getText().toString().trim();
+            if (base.isEmpty() || key.isEmpty()) enabled = false;
+        } else if (page == 3 && selectedAgent == 2) {
+            // 局域网：地址必须有。
+            String addr = lanAddrField == null ? "" : lanAddrField.getText().toString().trim();
+            if (addr.isEmpty()) enabled = false;
+        }
         primaryBtn.setEnabled(enabled);
         // 背景色跟着状态走，不靠 alpha。
         GradientDrawable pb = new GradientDrawable();
@@ -961,6 +980,23 @@ public class OxOnboardingOxView extends FrameLayout {
         renderAgentPicker();
     }
 
+    /**
+     * A-06：输入变化时刷新「下一步」可用性。
+     *
+     * <p>没有这个的话，用户填完 Key 按钮还是灰的——因为 updateBottom()
+     * 只在换页时跑。
+     */
+    private void watchForRequired(@Nullable EditText field) {
+        if (field == null) return;
+        field.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                updateBottom();
+            }
+        });
+    }
+
     /** 三种接入方式的选择列表。 */
     private void renderAgentPicker() {
         if (agentContent == null) return;
@@ -1041,6 +1077,8 @@ public class OxOnboardingOxView extends FrameLayout {
         } else {
             renderLanConfig();
         }
+        // A-06：渲染完立刻按当前值刷新按钮状态。
+        updateBottom();
     }
 
     /** API 直连配置。 */
@@ -1063,6 +1101,10 @@ public class OxOnboardingOxView extends FrameLayout {
         apiCard.addView(fieldLabel("\u6a21\u578b\u540d"));
         apiModelField = field("model name", savedModel);
         apiCard.addView(apiModelField, fieldLp());
+        // A-06：三个字段任一变化都刷新按钮。
+        watchForRequired(apiBaseField);
+        watchForRequired(apiKeyField);
+        watchForRequired(apiModelField);
         agentContent.addView(apiCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
@@ -1096,6 +1138,8 @@ public class OxOnboardingOxView extends FrameLayout {
         lanCard.addView(fieldLabel("Token\uff08\u53ef\u9009\uff09"));
         lanTokenField = field("", savedToken);
         lanCard.addView(lanTokenField, fieldLp());
+        // A-06：地址变化刷新按钮。
+        watchForRequired(lanAddrField);
         agentContent.addView(lanCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
