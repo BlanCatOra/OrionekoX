@@ -80,14 +80,44 @@ public class OxProviderPresetSwitchTest {
                 OxProviderPreset.baseUrlAfterSwitch(null, "deepseek", openai));
     }
 
-    /** 未知的 previousId（首次配置）→ byId 回落到 CUSTOM，空 baseUrl，判成用户改过。 */
+    /**
+     * 未知的 previousId（首次配置）→ byId 回落到 CUSTOM，没有预设 URL。
+     * 用户此刻是在「切到某个具体 provider」，要的就是那个 provider 的地址，
+     * 所以覆盖掉输入框里的旧值。
+     */
     @Test
-    public void unknownPreviousIdKeepsCurrentValue() {
+    public void unknownPreviousIdTakesNextPreset() {
         OxProviderPreset openai = preset("openai");
         assertNotNull(openai);
-        String mine = "https://first-time.example.com/v1";
-        assertEquals(mine,
-                OxProviderPreset.baseUrlAfterSwitch(mine, "no-such-provider", openai));
+        assertEquals(openai.baseUrl,
+                OxProviderPreset.baseUrlAfterSwitch(
+                        "https://first-time.example.com/v1", "no-such-provider", openai));
+    }
+
+    /**
+     * 从「自定义（BYOK）」切到具体 provider → 覆盖。
+     *
+     * <p>这是真机实测抓到的：预设显示 OpenAI 了，Base URL 还停在
+     * api.deepseek.com，因为旧 provider 是 custom（预设 URL 为空），
+     * 被误判成「用户改过」。
+     */
+    @Test
+    public void customToConcreteProviderOverrides() {
+        OxProviderPreset openai = preset("openai");
+        assertNotNull(openai);
+        assertEquals(openai.baseUrl,
+                OxProviderPreset.baseUrlAfterSwitch(
+                        "https://api.deepseek.com", "custom", openai));
+    }
+
+    /** 从具体 provider 切到自定义 → 保持原值（自定义没有预设）。 */
+    @Test
+    public void concreteToCustomKeepsCurrent() {
+        OxProviderPreset custom = preset("custom");
+        assertNotNull(custom);
+        assertEquals("https://api.deepseek.com",
+                OxProviderPreset.baseUrlAfterSwitch(
+                        "https://api.deepseek.com", "openai", custom));
     }
 
     /** 每个预设的 baseUrl 都不能带尾部斜杠——拼接 path 时会出双斜杠。 */

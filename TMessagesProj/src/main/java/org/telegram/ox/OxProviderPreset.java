@@ -172,8 +172,13 @@ public class OxProviderPreset {
         String now = current == null ? "" : current.trim();
         if (next == null || next.baseUrl == null || next.baseUrl.isEmpty()) return now;
         if (now.isEmpty()) return next.baseUrl;
-        String previousPreset = byId(previousId).baseUrl;
-        boolean userEdited = !now.equals(previousPreset == null ? "" : previousPreset);
+        OxProviderPreset previous = byId(previousId);
+        String previousPreset = previous.baseUrl == null ? "" : previous.baseUrl;
+        // 旧 provider 没有预设 URL（自定义/BYOK）时，输入框里的值一定是用户
+        // 手填的，但用户此刻是在「切到某个具体 provider」——他要的就是那个
+        // provider 的地址。保留旧值等于切换没生效。所以这种情况直接覆盖。
+        if (previousPreset.isEmpty()) return next.baseUrl;
+        boolean userEdited = !now.equals(previousPreset);
         return userEdited ? now : next.baseUrl;
     }
 }
