@@ -42,6 +42,16 @@ public class OxCheckView extends View {
 
     public OxCheckView(@NonNull Context context) {
         super(context);
+        // A-01 回归修复：勾选框不能消费触摸。
+        //
+        // 实测：点勾选框本身时，OxCheckView 把事件吞了，父容器（整行）的
+        // onClick 收不到——结果是勾选框视觉上变了（因为 onDraw 读的是
+        // checked 字段），但 legalAccepted 没翻转，「下一步」按钮仍是灰的。
+        //
+        // 这个 View 是纯展示的，交互交给整行。setClickable(false) 让事件
+        // 穿透到父容器。
+        setClickable(false);
+        setFocusable(false);
         ringPaint.setStyle(Paint.Style.STROKE);
         ringPaint.setStrokeWidth(dp(2f));
         fillPaint.setStyle(Paint.Style.FILL);

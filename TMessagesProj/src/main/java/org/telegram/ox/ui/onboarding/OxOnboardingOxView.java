@@ -153,6 +153,8 @@ public class OxOnboardingOxView extends FrameLayout {
     @Nullable private EditText lanTokenField;
     /** 第 5 页的权限列表容器。 */
     @Nullable private LinearLayout permList;
+    /** C-01：等级选择列表。 */
+    @Nullable private LinearLayout permLevelList;
     /** 第 5 页的权限计数。 */
     @Nullable private TextView permSummary;
     /** 第 6 页的容器状态标题。 */
@@ -1166,10 +1168,28 @@ public class OxOnboardingOxView extends FrameLayout {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
 
+        // ── 第一级：等级选择 ──
+        col.addView(body("\u5148\u9009\u4e00\u4e2a\u7b49\u7ea7\u3002"
+                        + "\u7b49\u7ea7\u51b3\u5b9a\u4e0b\u9762\u5217\u51fa\u54ea\u4e9b\u6743\u9650\uff0c"
+                        + "\u968f\u65f6\u53ef\u4ee5\u5728\u8bbe\u7f6e\u91cc\u6539\u3002"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
+
+        permLevelList = new LinearLayout(getContext());
+        permLevelList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout levelCard = card();
+        levelCard.addView(permLevelList, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(levelCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
+
+        // ── 第二级：该等级下的清单 ──
         permSummary = body("");
         col.addView(permSummary, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
 
         permList = new LinearLayout(getContext());
         permList.setOrientation(LinearLayout.VERTICAL);
@@ -1180,13 +1200,40 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
-        col.addView(body("\u5168\u90e8\u4e3a\u53ef\u9009\u9879\u3002\u7eff\u8272\u8868\u793a"
-                        + "\u5df2\u6388\u6743\uff1b\u70b9\u51fb\u7070\u8272\u6761\u76ee"
-                        + "\u53d1\u8d77\u7533\u8bf7\u3002"),
+        // C-01 要求底部固定这句。
+        col.addView(body("\u968f\u65f6\u53ef\u4ee5\u5728\u8bbe\u7f6e\u91cc\u6539\u7b49\u7ea7\u3002"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        rebuildPermissionLevels();
         rebuildPermissions();
+    }
+
+    /**
+     * C-01：重建等级选择列表。
+     *
+     * <p>每档一行：等级名 + 「能做什么」+ 右侧状态徽章。选中档有强调色边框。
+     */
+    private void rebuildPermissionLevels() {
+        if (permLevelList == null) return;
+        permLevelList.removeAllViews();
+        String current = org.telegram.ox.OxPermissionLevel.current(getContext());
+        org.telegram.ox.OxPermissionLevel.Level[] levels =
+                org.telegram.ox.OxPermissionLevel.ALL;
+        for (int i = 0; i < levels.length; i++) {
+            if (i > 0) permLevelList.addView(divider());
+            org.telegram.ox.OxPermissionLevel.Level lv = levels[i];
+            boolean selected = lv.id.equals(current);
+            boolean ok = org.telegram.ox.OxPermissionLevel.satisfied(getContext(), lv.id);
+            permLevelList.addView(row(lv.label, lv.can,
+                    ok ? "\u5df2\u6ee1\u8db3" : "\u672a\u6ee1\u8db3", ok,
+                    () -> {
+                        org.telegram.ox.OxPermissionLevel.set(getContext(), lv.id);
+                        rebuildPermissionLevels();
+                        rebuildPermissions();
+                    }), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
     }
 
     /**
@@ -1203,8 +1250,29 @@ public class OxOnboardingOxView extends FrameLayout {
         permList.removeAllViews();
 
         Activity act = getContext() instanceof Activity ? (Activity) getContext() : null;
+
+        // C-01：清单按当前等级过滤。
+        //
+        // 原来这里直接 OxPermissions.items() 全给——不管用户选了什么等级，
+        // 9 项全列出来。现在只列当前等级包含的那几项。
+        String levelId = org.telegram.ox.OxPermissionLevel.current(getContext());
+        org.telegram.ox.OxPermissionLevel.Level level =
+                org.telegram.ox.OxPermissionLevel.byId(levelId);
+        java.util.List<org.telegram.ox.OxPermissions.Item> filtered =
+                org.telegram.ox.OxPermissionLevel.itemsFor(getContext(), levelId);
         org.telegram.ox.OxPermissions.Item[] items =
-                org.telegram.ox.OxPermissions.items();
+                filtered.toArray(new org.telegram.ox.OxPermissions.Item[0]);
+
+        // 摘要：等级名 + 已授权 N / 共 M
+        if (permSummary != null && level != null) {
+            int granted = 0;
+            for (org.telegram.ox.OxPermissions.Item it : items) {
+                if (org.telegram.ox.OxPermissions.state(getContext(), it, act)
+                        == org.telegram.ox.OxPermissions.State.GRANTED) granted++;
+            }
+            permSummary.setText(level.label + " \u00b7 \u5df2\u6388\u6743 "
+                    + granted + " / " + items.length);
+        }
 
         for (int i = 0; i < items.length; i++) {
             if (i > 0) permList.addView(divider());
