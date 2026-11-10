@@ -171,13 +171,70 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
                     if(org.telegram.ox.OxWaifuStore.NAME.equalsIgnoreCase(n)){openEditor(org.telegram.ox.OxWaifuStore.NAME);return;}
                     try {
                         java.io.File dir=workspaceDir();if(!dir.isDirectory()&&!dir.mkdirs())throw new java.io.IOException("无法创建工作区");
-                        java.io.File f=workspaceFile(n);if (!f.exists()) f.createNewFile();
+                        java.io.File f=workspaceFile(n);
+                        if (!f.exists()) {
+                            f.createNewFile();
+                            // H-06：新建时预填模板，用户能看到结构再改。
+                            //
+                            // 照 Chatbox 的 Soul 模板做法：结构用 markdown 标题，
+                            // 写法提示放 HTML 注释里——用户看到的是骨架，
+                            // 注释里有「这里该写什么」。
+                            writeTemplate(f, n);
+                        }
                         refreshFiles();
                     } catch (Throwable t) {
                         org.telegram.ox.ui.component.OxDialog.toast(this, 
                                 "\u521b\u5efa\u5931\u8d25\uff1a" + t.getMessage());
                     }
                 });
+    }
+
+    /**
+     * H-06：给新文件写模板。
+     *
+     * <p>按文件名选模板：AGENTS / TOOLS / MEMORY / 其他。
+     * 结构用 markdown 标题，写法提示放 HTML 注释。
+     */
+    private void writeTemplate(@NonNull java.io.File f, @NonNull String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        String body;
+        if (lower.startsWith("agents")) {
+            body = "# AGENTS\n\n"
+                    + "<!-- \u8fd9\u4e2a\u6587\u4ef6\u5b9a\u4e49 Agent \u7684\u884c\u4e3a\u89c4\u5219\u3002"
+                    + "\u6bcf\u6b21\u5bf9\u8bdd\u5f00\u59cb\u65f6\u52a0\u8f7d\u3002 -->\n\n"
+                    + "## \u89d2\u8272\n\n"
+                    + "<!-- \u4f8b\uff1a\u4f60\u662f\u4e00\u4e2a\u4e13\u6ce8\u4e8e\u5408\u540c\u5ba1\u9605\u7684\u52a9\u624b\u3002 -->\n\n"
+                    + "## \u89c4\u5219\n\n"
+                    + "<!-- \u4f8b\uff1a\u5148\u81ea\u5df1\u67e5\u8d44\u6599\u518d\u63d0\u95ee\uff1b"
+                    + "\u4e0d\u786e\u5b9a\u7684\u4e8b\u4e0d\u8981\u5f53\u786e\u5b9a\u7684\u8bf4\u3002 -->\n\n"
+                    + "## \u8fb9\u754c\n\n"
+                    + "<!-- \u4f8b\uff1a\u5bf9\u5916\u53d1\u9001\u3001\u5220\u9664\u3001\u4ed8\u6b3e\u524d\u5148\u786e\u8ba4\u3002 -->\n";
+        } else if (lower.startsWith("tools")) {
+            body = "# TOOLS\n\n"
+                    + "<!-- \u8fd9\u4e2a\u6587\u4ef6\u8bf4\u660e\u8be5\u7528\u54ea\u4e9b\u5de5\u5177\u3001"
+                    + "\u4ec0\u4e48\u65f6\u5019\u7528\u3002 -->\n\n"
+                    + "## \u53ef\u7528\u5de5\u5177\n\n"
+                    + "<!-- \u4f8b\uff1a\u8bfb\u6587\u4ef6\u7528 read_file\uff0c"
+                    + "\u6267\u884c\u547d\u4ee4\u7528 shell\u3002 -->\n\n"
+                    + "## \u4f7f\u7528\u7ea6\u675f\n\n"
+                    + "<!-- \u4f8b\uff1a\u53ea\u8bfb\u5de5\u5177\u53ef\u4ee5\u76f4\u63a5\u8dd1\uff0c"
+                    + "\u5199\u5165\u7c7b\u5148\u95ee\u3002 -->\n";
+        } else if (lower.startsWith("memory")) {
+            body = "# MEMORY\n\n"
+                    + "<!-- \u8fd9\u4e2a\u6587\u4ef6\u5b58\u957f\u671f\u8bb0\u5fc6\u3002"
+                    + "\u6bcf\u6761\u4e00\u884c\uff0c\u5e26\u65e5\u671f\u3002 -->\n\n"
+                    + "## \u4e8b\u5b9e\n\n"
+                    + "<!-- \u4f8b\uff1a2026-11-11 \u7528\u6237\u504f\u597d\u7b80\u6d01\u56de\u7b54\u3002 -->\n";
+        } else {
+            body = "# " + name.replace(".md", "").replace(".MD", "") + "\n\n"
+                    + "<!-- \u5728\u8fd9\u91cc\u5199\u5185\u5bb9\u3002"
+                    + "\u8fd9\u4e2a\u6587\u4ef6\u4f1a\u88ab\u6ce8\u5165\u5230 Agent \u7684\u4e0a\u4e0b\u6587\u3002 -->\n";
+        }
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
+            fos.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            // 写模板失败不影响文件本身，用户还能手写。
+        }
     }
 
     /** 打开编辑器。 */
