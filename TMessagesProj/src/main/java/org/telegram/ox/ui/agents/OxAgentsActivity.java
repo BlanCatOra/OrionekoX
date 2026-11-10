@@ -303,17 +303,41 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
      * <p>点头像 → 选图 → 裁切 → 存盘 → 刷新资料页。和「编辑」（只改昵称）
      * 完全分开，照 RikkaHub 的 Change Avatar 做法。
      */
+    /**
+     * F-05：点头像先弹四选项 sheet，照 RikkaHub 的 Change Avatar。
+     *
+     * <p>原来直接打开选图器——用户不一定有合适的图片，用 emoji 或贴个
+     * 链接更快。现在给四个出口：从相册选 / 用 Emoji / 输入图片地址 / 恢复默认。
+     */
     private void pickAvatarFor(@NonNull String agentId,
                                @NonNull OxAgentProfileView profile) {
+        String[] labels = {"\u4ece\u76f8\u518c\u9009", "\u7528 Emoji",
+                "\u8f93\u5165\u56fe\u7247\u5730\u5740", "\u6062\u590d\u9ed8\u8ba4"};
+        org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
+            switch (which) {
+                case 0:
+                    pickAvatarFromGallery(agentId, profile);
+                    break;
+                case 1:
+                    pickAvatarEmoji(agentId, profile);
+                    break;
+                case 2:
+                    inputAvatarUrlFor(agentId, profile);
+                    break;
+                default:
+                    saveAvatarPath(agentId, profile, "");
+                    break;
+            }
+        });
+    }
+
+    /** 从相册选：走原有的选图 + 裁切流程。 */
+    private void pickAvatarFromGallery(@NonNull String agentId,
+                                       @NonNull OxAgentProfileView profile) {
         avatarPickAgentId = agentId;
         avatarPickDone = path -> {
             if (path == null || path.isEmpty()) return;
-            org.telegram.ox.OxAgent a = org.telegram.ox.OxAgentStore.loadAgent(agentId);
-            if (a == null) return;
-            a.avatarPath = path;
-            org.telegram.ox.OxAgentStore.saveAgent(a);
-            // 刷新资料页头像。
-            profile.setProfile(a.name == null ? agentId : a.name, "");
+            saveAvatarPath(agentId, profile, path);
         };
         try {
             android.content.Intent i = new android.content.Intent(
@@ -328,6 +352,74 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
             org.telegram.ox.ui.component.OxDialog.alert(this, "\u6253\u4e0d\u5f00\u56fe\u7247\u9009\u62e9\u5668",
                     "\u8bf7\u786e\u8ba4\u7cfb\u7edf\u6587\u4ef6\u5e94\u7528\u53ef\u7528\uff0c\u7a0d\u540e\u91cd\u8bd5\u3002");
         }
+    }
+
+    /** 用 Emoji 当头像：渲染成 256×256 PNG 存盘，和相册头像走同一条路径。 */
+    private void pickAvatarEmoji(@NonNull String agentId,
+                                 @NonNull OxAgentProfileView profile) {
+        String[] emojis = {"\uD83D\uDE00", "\uD83D\uDE0E", "\uD83E\uDD16", "\uD83D\uDC31",
+                "\uD83D\uDC3B", "\uD83E\uDD80", "\uD83D\uDC38", "\uD83E\uDD8A",
+                "\uD83D\uDC2F", "\uD83C\uDF1F", "\u2B50", "\uD83D\uDD25"};
+        org.telegram.ox.ui.component.OxDialog.list(this, emojis, which -> {
+            java.io.File dir = new java.io.File(getFilesDir(), "oxavatar");
+            if (!dir.exists() && !dir.mkdirs()) {
+                org.telegram.ox.ui.component.OxDialog.toast(this, "\u4fdd\u5b58\u5931\u8d25");
+                return;
+            }
+            java.io.File out = new java.io.File(dir, "agent-" + agentId + ".png");
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                    256, 256, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+            c.drawColor(org.telegram.ox.ui.shell.OxMaterial.surface(
+                    org.telegram.ox.ui.skin.SkinEngine.isDark()));
+            android.graphics.Paint paint = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setTextSize(200f);
+            paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+            android.graphics.Paint.FontMetrics fm = paint.getFontMetrics();
+            float cy = 128f - (fm.ascent + fm.descent) / 2f;
+            c.drawText(emojis[which], 128f, cy, paint);
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos);
+            } catch (Throwable t) {
+                org.telegram.ox.OxLog.w("OxAgents", "\u4fdd\u5b58 emoji \u5934\u50cf\u5931\u8d25", t);
+                org.telegram.ox.ui.component.OxDialog.toast(this, "\u4fdd\u5b58\u5931\u8d25");
+                return;
+            } finally {
+                bmp.recycle();
+            }
+            saveAvatarPath(agentId, profile, out.getAbsolutePath());
+        });
+    }
+
+    /** 输入图片地址：校验 http(s) 后存盘。 */
+    private void inputAvatarUrlFor(@NonNull String agentId,
+                                   @NonNull OxAgentProfileView profile) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setHint("https://...");
+        org.telegram.ox.ui.component.OxDialog.editText(this,
+                "\u8f93\u5165\u56fe\u7247\u5730\u5740", input, "\u4fdd\u5b58",
+                url -> {
+                    String trimmed = url == null ? "" : url.trim();
+                    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                                "\u5730\u5740\u9700\u8981\u4ee5 http:// \u6216 https:// \u5f00\u5934");
+                        return;
+                    }
+                    saveAvatarPath(agentId, profile, trimmed);
+                });
+    }
+
+    /** 统一存盘 + 刷新。 */
+    private void saveAvatarPath(@NonNull String agentId,
+                                @NonNull OxAgentProfileView profile,
+                                @NonNull String path) {
+        org.telegram.ox.OxAgent a = org.telegram.ox.OxAgentStore.loadAgent(agentId);
+        if (a == null) return;
+        a.avatarPath = path;
+        org.telegram.ox.OxAgentStore.saveAgent(a);
+        profile.setProfile(a.name == null ? agentId : a.name, "");
     }
 
     /** F-06 原实现，保留给「完整设置」入口（如果以后需要）。 */

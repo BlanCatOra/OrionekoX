@@ -235,12 +235,18 @@ public class OxAgentProfileView extends FrameLayout {
         avatarInitial.setTextSize(TypedValue.COMPLEX_UNIT_SP, AVATAR_SP);
         avatarInitial.setTypeface(OxFonts.serif(context));
         avatarInitial.setIncludeFontPadding(false);
+        // F-05：子 View 不能拦截触摸，否则点不到 avatarView。
+        avatarInitial.setClickable(false);
+        avatarInitial.setFocusable(false);
         avatarView.addView(avatarInitial, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         avatarImage = new android.widget.ImageView(context);
         avatarImage.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         avatarImage.setVisibility(android.view.View.GONE);
+        // F-05：子 View 不能拦截触摸。
+        avatarImage.setClickable(false);
+        avatarImage.setFocusable(false);
         // F-06：头像独立点击区。点头像改头像，点「编辑」只改昵称。
         avatarView.setOnClickListener(v -> {
             if (onAvatarClick != null) onAvatarClick.onAvatarClick();
@@ -251,10 +257,11 @@ public class OxAgentProfileView extends FrameLayout {
         // 编辑按钮。点击走同一个编辑入口，不另开一套流程。
         avatarView.setClickable(true);
         avatarView.setFocusable(true);
-        avatarView.setContentDescription("更换头像");
-        avatarView.setOnClickListener(v -> {
-            if (onEdit != null) onEdit.onEdit();
-        });
+        // F-05：头像点击走 onAvatarClick（四选项 sheet），不再调 onEdit。
+        //
+        // 这里原来又挂了一个 setOnClickListener 调 onEdit——把上面
+        // 挂的头像监听覆盖掉了，所以点头像弹的是「修改昵称」。
+        avatarView.setContentDescription("\u66f4\u6362\u5934\u50cf");
         org.telegram.ox.ui.motion.OxMotion.press(avatarView);
         profile.addView(avatarView, new LinearLayout.LayoutParams(dp(AVATAR), dp(AVATAR)));
 
