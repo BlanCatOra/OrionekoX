@@ -1,6 +1,7 @@
 package org.telegram.ox.ui.chat;
 
 import android.content.ContentResolver;
+import androidx.annotation.NonNull;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -13,6 +14,21 @@ final class OxAttachmentGrant {
         Lease(Uri uri,String id){this.uri=uri;this.id=id;}
     }
     private static final class State { boolean acquired; final Set<String> holders=new HashSet<>(); }
+
+    /**
+     * 引用计数的纯逻辑（D04.3）。
+     *
+     * <p>抽出来是为了能单测：{@code acquire/release} 依赖 ContentResolver
+     * 和 Uri，纯 JVM 跑不了，但「什么时候该真正释放」是纯集合运算——
+     * 多个 import 共享同一 URI 的 grant，最后一个释放才真正释放。
+     *
+     * <p>返回 true 表示这是最后一个持有者，调用方该去
+     * {@code releasePersistableUriPermission}。
+     */
+    static boolean lastHolder(@NonNull Set<String> holders, @NonNull String id) {
+        holders.remove(id);
+        return holders.isEmpty();
+    }
     private static final Map<Uri,State> live=new HashMap<>();
     private OxAttachmentGrant() { }
 
@@ -43,8 +59,10 @@ final class OxAttachmentGrant {
         item.acquired|=state.getBoolean("ox.attach.grant.owned");item.holders.add(id);return lease;
     }
     static synchronized void release(ContentResolver resolver,Lease lease){
-        if(lease==null)return;State state=live.get(lease.uri);if(state==null||!state.holders.remove(lease.id))return;
-        if(!state.holders.isEmpty())return;live.remove(lease.uri);
+        if(lease==null)return;State state=live.get(lease.uri);if(state==null)return;
+        if(!state.holders.contains(lease.id))return;
+        if(!lastHolder(state.holders,lease.id))return;
+        live.remove(lease.uri);
         if(state.acquired)try{resolver.releasePersistableUriPermission(lease.uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
         catch(SecurityException ignored){ /* Already revoked by the provider or system. */ }
     }
