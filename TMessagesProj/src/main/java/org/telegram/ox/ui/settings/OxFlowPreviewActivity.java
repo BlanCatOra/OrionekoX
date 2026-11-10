@@ -26,6 +26,39 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
     private static final String ASSET = "oxskin/all-skins.json";
 
+    /** 预览视图，返回键要问它还能不能弹栈（LB16.3）。 */
+    @Nullable private OxFlowPreviewView previewView;
+
+    /**
+     * 系统返回键：先弹栈，栈底才退出（LB16.3）。
+     *
+     * <p>targetSdk 36 + Manifest 里 enableOnBackInvokedCallback="true"，
+     * 系统走 OnBackInvokedDispatcher，<b>覆写 onBackPressed() 不生效</b>
+     * （实测：覆写了照样一按就退出）。必须注册 OnBackInvokedCallback。
+     *
+     * <p>低版本（API < 33）没有这个 API，退回覆写 onBackPressed()。
+     */
+    private void installBackHandler() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    () -> {
+                        if (previewView != null && previewView.back()) return;
+                        finish();
+                    });
+        }
+    }
+
+    /** API < 33 的返回键。API >= 33 走 installBackHandler 注册的回调。 */
+    @Override public void onBackPressed() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            super.onBackPressed();
+            return;
+        }
+        if (previewView != null && previewView.back()) return;
+        super.onBackPressed();
+    }
+
     /** 从哪一页开始。不传就从主页开始。 */
     public static final String EXTRA_PAGE = "page";
 
@@ -35,7 +68,10 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         loadSkinIfNeeded();
 
         OxFlowPreviewView view = new OxFlowPreviewView(this);
+        previewView = view;
+        installBackHandler();
         view.setOnBack(this::finish);
+        // 系统返回键先弹栈，栈底才退出（LB16.3）。见下方 onBackPressed。
         view.setOnEdit(pageKey -> {
             // 点 edit 进微调页，把当前页面带过去
             Intent i = new Intent(this, OxTuneActivity.class);

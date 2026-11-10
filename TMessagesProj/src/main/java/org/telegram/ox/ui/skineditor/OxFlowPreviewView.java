@@ -166,6 +166,21 @@ public class OxFlowPreviewView extends FrameLayout {
         render();
     }
 
+    /**
+     * 系统返回键入口（LB16.3）。
+     *
+     * <p>{@code goBack()} 原来只有子页的返回按钮调，系统 BACK 键走的是
+     * Activity 默认 finish——按返回直接退出预览，而不是弹栈回上一页
+     * （实测：启动页 → 主页 → 按 BACK → 直接回桌面）。
+     *
+     * @return true 表示消费了这次返回（还有上一页），false 表示已在栈底
+     */
+    public boolean back() {
+        if (stack.size() <= 1) return false;
+        goBack();
+        return true;
+    }
+
     /** 回上一页。到栈底就退出。 */
     private void goBack() {
         if (stack.size() <= 1) {
