@@ -2126,6 +2126,44 @@ public class OxDialog {
     }
 
     /** 显示居中卡片并挂进场动画。 */
+    /**
+     * 读屏焦点与退出语义（C01.研究1）。
+     *
+     * <p>三条：
+     * <ul>
+     *   <li><b>pane title</b>——弹窗是独立的无障碍窗格，TalkBack 打开时
+     *       应该先念标题，而不是从「取消」按钮开始</li>
+     *   <li><b>初始焦点</b>——焦点落在标题上，读屏用户先听到「这是什么弹窗」，
+     *       再往下 Tab 到按钮</li>
+     *   <li><b>标题可聚焦</b>——标题本身要能被读屏聚焦，否则 pane title
+     *       念完就跳过了</li>
+     * </ul>
+     *
+     * <p>没有标题的弹窗（纯内容弹窗）跳过，不硬塞空字符串。
+     */
+    private static void announceForScreenReader(@NonNull LinearLayout col) {
+        TextView heading = null;
+        for (int i = 0; i < col.getChildCount(); i++) {
+            View child = col.getChildAt(i);
+            if (TAG_HEADING.equals(child.getTag()) && child instanceof TextView) {
+                heading = (TextView) child;
+                break;
+            }
+        }
+        if (heading == null) return;
+        CharSequence title = heading.getText();
+        if (title == null || title.length() == 0) return;
+
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            col.setAccessibilityPaneTitle(title);
+        }
+        // 标题可聚焦：读屏用户能停在上面听完整标题。
+        heading.setFocusable(true);
+        heading.setFocusableInTouchMode(true);
+        heading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        heading.requestFocus();
+    }
+
     private static void show(@NonNull Activity a, @NonNull Dialog dialog,
                              @NonNull LinearLayout col) {
         // Find semantic regions rather than assuming child zero is always a title.
@@ -2182,6 +2220,7 @@ public class OxDialog {
             w.setLayout(Math.min(screenW - dp(a, 24f), Math.max(wantW, dp(a, DIALOG_MIN_W))),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+        announceForScreenReader(col);
         org.telegram.ox.ui.motion.OxMotion.dialogIn(col);
     }
 
