@@ -128,7 +128,9 @@ public final class OxCropHandlesView extends View {
 
     @Override
     public boolean onTouchEvent(@NonNull MotionEvent e) {
-        if (!OxEffect.shouldDraw("crop_handles", isShown())) return false;
+        // F-02 同类：裁剪手柄是交互控件，不是装饰。用 shouldDraw 门控会让
+        // 手柄画出来了但拖不动——用户以为坏了。
+        if (!isShown()) return false;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 active = hitCorner(e.getX(), e.getY());

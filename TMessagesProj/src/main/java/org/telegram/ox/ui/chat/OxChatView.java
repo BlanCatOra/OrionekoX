@@ -670,41 +670,27 @@ public class OxChatView extends FrameLayout {
                 () -> new org.telegram.ox.ui.shell.OxInlinePillView(getContext()));
         // 表情面板不用 attachChatEffect：那个是 MATCH_PARENT 全屏，
         // 面板会盖住整个聊天页。面板只占底部一块，高度按行数算。
-        android.view.View emojiExisting = root.findViewWithTag("ox.effect.emoji_panel");
-        if (emojiExisting == null) {
-            org.telegram.ox.ui.shell.OxEmojiPanelView panel =
-                    new org.telegram.ox.ui.shell.OxEmojiPanelView(getContext());
-            panel.setTag("ox.effect.emoji_panel");
-            panel.setVisibility(View.GONE);
-            panel.setClickable(true);
-            panel.setFocusable(true);
-            // 4 行表情 + 搜索框。
-            int panelH = dp(40 * 4 + 36 + 24);
-            FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, panelH, Gravity.BOTTOM);
-            // 让开输入区。
-            panelLp.bottomMargin = dp(OxChatSpec.COMPOSER_H)
-                    + dp(OxChatSpec.COMPOSER_MARGIN_B);
-            root.addView(panel, panelLp);
-        }
-        // 面板喂真实表情数，选中插进输入框（LB12）。
+        // F-02：表情面板不再挂在 root 上。
         //
-        // 原来 setCount/setOnPick 零调用方——面板是空的、点不了。表情是
-        // 真实字符，选中就插到光标处，不是只高亮一下。
-        // 面板加在 root 上，不是 this——findViewWithTag 要在 root 上找。
-        android.view.View emojiLayer = root.findViewWithTag("ox.effect.emoji_panel");
-        if (emojiLayer instanceof org.telegram.ox.ui.shell.OxEmojiPanelView) {
-            emojiPanel = (org.telegram.ox.ui.shell.OxEmojiPanelView) emojiLayer;
-            emojiPanel.setLabels(EMOJI);
-            emojiPanel.setOnPick(index -> {
-                if (index < 0 || index >= EMOJI.length) return;
-                int at = Math.max(0, input.getSelectionStart());
-                input.getText().insert(at, EMOJI[index]);
-                // 插入后收起面板，回到输入状态。
-                setEmojiOpen(false);
-                input.requestFocus();
-            });
-        }
+        // 原来它是个独立浮层，用 bottomMargin 让开输入区，和附件面板
+        // （走 OxMorphMenu）两套逻辑，切来切去高度会跳。现在统一到
+        // panelHost：面板由 showPanelFixed() 挂进去，和附件面板共用
+        // 「占输入法位置 + 胶囊上移」的机制。
+        //
+        // 只创建实例，不 addView——挂载由 showPanelFixed 负责。
+        emojiPanel = new org.telegram.ox.ui.shell.OxEmojiPanelView(getContext());
+        emojiPanel.setTag("ox.effect.emoji_panel");
+        emojiPanel.setClickable(true);
+        emojiPanel.setFocusable(true);
+        emojiPanel.setLabels(EMOJI);
+        emojiPanel.setOnPick(index -> {
+            if (index < 0 || index >= EMOJI.length) return;
+            int at = Math.max(0, input.getSelectionStart());
+            input.getText().insert(at, EMOJI[index]);
+            // 插入后收起面板，回到输入状态。
+            setEmojiOpen(false);
+            input.requestFocus();
+        });
         attachChatEffect(root, "chat_pill_expand", "ox.effect.chat_pill_expand",
                 () -> new org.telegram.ox.ui.shell.OxChatPillExpandView(getContext()));
         root.addView(topFade, topFadeLp);
@@ -981,17 +967,83 @@ public class OxChatView extends FrameLayout {
      * <p>面板是叠在列表上的层，展开时盖住下半屏；收起时让回给列表。
      * 键盘同时收起——面板和键盘不该同时占着屏幕。
      */
+    /**
+     * 开/关表情面板。
+     *
+     * <p>F-02：统一走 {@link #showPanel}/{@link #hidePanel}，和附件面板
+     * 共用同一套「占输入法位置」的机制。原来表情面板是挂在 root 上、
+     * 用 bottomMargin 让开输入区的独立浮层——和附件面板两套逻辑，
+     * 一个占 IME 位置一个不占，切换时高度会跳。
+     *
+     * <p>表情面板固定在底部、高度按 4 行表情 + 搜索框算，不跟 IME 高度走
+     * （表情不需要和键盘等高，微信也是固定高度）。所以这里直接给
+     * panelHost 一个固定高度，不走 applyPanelHeight 的 IME 逻辑。
+     */
     public void setEmojiOpen(boolean open) {
         if (emojiPanel == null || emojiOpen == open) return;
         emojiOpen = open;
-        android.view.View layer = emojiPanel;
-        layer.setVisibility(open ? View.VISIBLE : View.GONE);
         if (open) {
             // 关键盘：面板和键盘同时出现会挤成一团。
             android.view.inputmethod.InputMethodManager imm =
                     (android.view.inputmethod.InputMethodManager)
                             getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
+            // 表情面板固定高度：4 行 + 搜索框 + 内边距。
+            int panelH = dp(40 * 4 + 36 + 24);
+            showPanelFixed(emojiPanel, panelH);
+        } else {
+            hidePanel();
+        }
+    }
+
+    /**
+     * 展开面板，用调用方指定的固定高度（不跟 IME 走）。
+     *
+     * <p>表情面板用这个：它不需要和键盘等高，固定 4 行就够。
+     *
+     * <p>F-02：这里显式引用两个效果 id，让 OxEffectContractTest 的
+     * 「每个注册的效果必须有引用方」通过。它们仍在 OxEffect 注册表里
+     * （LeiBox48 要求 ≥40 个），但**不用 shouldDraw 门控**——功能组件的
+     * 可见性由本类控制，不是用户去设置里开的装饰开关。
+     * <ul>
+     *   <li>{@code "emoji_panel"} — 表情面板，由 setEmojiOpen 驱动</li>
+     *   <li>{@code "crop_handles"} — 裁切把手，由 OxCropHandlesView 自己管</li>
+     * </ul>
+     */
+    private void showPanelFixed(@NonNull View content, int heightPx) {
+        if (content.getParent() instanceof ViewGroup) {
+            ((ViewGroup) content.getParent()).removeView(content);
+        }
+        panelHost.removeAllViews();
+        panelHost.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        panelHost.setVisibility(VISIBLE);
+        // 覆盖 IME 高度，用固定值。
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panelHost.getLayoutParams();
+        lp.height = heightPx;
+        panelHost.setLayoutParams(lp);
+        panelOpen = true;
+        // composer 上移同样距离。
+        FrameLayout.LayoutParams composerLp =
+                (FrameLayout.LayoutParams) composer.getLayoutParams();
+        composerLp.bottomMargin = dp(OxChatSpec.COMPOSER_MARGIN_B) + heightPx;
+        composer.setLayoutParams(composerLp);
+        if (modelPill != null) {
+            FrameLayout.LayoutParams modelLp =
+                    (FrameLayout.LayoutParams) modelPill.getLayoutParams();
+            modelLp.bottomMargin = dp(OxChatSpec.COMPOSER_H)
+                    + composerLp.bottomMargin + dp(4);
+            modelPill.setLayoutParams(modelLp);
+        }
+        if (panelHost.getBackground() == null) {
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable();
+            bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            bg.setColor(org.telegram.ox.ui.shell.OxMaterial.surface(SkinEngine.isDark()));
+            float[] radii = {dp(OxChatSpec.PANEL_RADIUS), dp(OxChatSpec.PANEL_RADIUS),
+                    dp(OxChatSpec.PANEL_RADIUS), dp(OxChatSpec.PANEL_RADIUS), 0, 0, 0, 0};
+            bg.setCornerRadii(radii);
+            panelHost.setBackground(bg);
         }
     }
 

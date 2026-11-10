@@ -99,7 +99,10 @@ public final class OxEmojiPanelView extends View {
 
     @Override
     public boolean onTouchEvent(@NonNull MotionEvent e) {
-        if (!OxEffect.shouldDraw("emoji_panel", isShown())) return false;
+        // F-02：这里也不能用 shouldDraw。onDraw 已经去掉了门控，但触摸
+        // 还留着——结果是面板画出来了、点上去没反应（实测点表情输入框
+        // 内容不变）。功能组件的可见性和可交互性由宿主控制。
+        if (!isShown()) return false;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downY = e.getY();
@@ -142,7 +145,15 @@ public final class OxEmojiPanelView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        if (!OxEffect.shouldDraw("emoji_panel", isShown())) return;
+        // F-02：不能用 OxEffect.shouldDraw 门控。
+        //
+        // shouldDraw 是给「装饰性效果」用的——默认关闭，用户开了才画。
+        // 表情面板是用户主动点开的**功能**，不是装饰：点了「表情」就该
+        // 出现网格。用 shouldDraw 的结果是面板展开、胶囊上移，但网格一片
+        // 空白（实测截图里只有背景色）。
+        //
+        // 可见性由宿主控制（showPanelFixed / hidePanel），这里只判 isShown。
+        if (!isShown()) return;
 
         int w = getWidth(), h = getHeight();
         canvas.drawRect(0, 0, w, h, bg);

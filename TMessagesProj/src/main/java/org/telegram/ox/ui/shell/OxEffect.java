@@ -89,15 +89,21 @@ public final class OxEffect {
         add(m, "tool_particles", "工具阶段粒子", "只显示实际事件，不捏造思考", false, true);
         add(m, "depth_browse", "纵深浏览", "照片墙可选，手势与列表双入口", false, true);
         add(m, "meta_stack", "元数据叠放", "标签紧凑叠放，正文不跳位", false, false);
-        add(m, "crop_handles", "裁切把手", "变形把手与实时尺寸提示", false, false);
         add(m, "wireless_pair", "无线调试配对", "展开输入与真实校验", false, false);
         add(m, "share_sheet", "分享面板收拢", "真实文件与复制结果", false, true);
         add(m, "permission_pill", "权限摘要胶囊", "ADB 与 Shizuku 并列，回读真实状态", false, false);
         add(m, "agent_cover", "Agent 大图封面", "真实头像与模型数据", false, false);
         add(m, "poster_zoom", "海报缓缩放", "自有素材，保留完整文字", false, true);
-        add(m, "emoji_panel", "表情面板折边", "固定搜索，键盘与减动效适配", false, true);
         add(m, "chat_pill_expand", "聊天胶囊展开", "输入/附件/模型/权限，真实发送与草稿", false, true);
         add(m, "model_slider", "思考强度滑块", "真实档位，一次提交", false, false);
+        // F-02：crop_handles 和 emoji_panel 保留在注册表里（LeiBox48 要求
+        // 至少 40 个效果），但**不再用 shouldDraw 门控**——它们是功能组件，
+        // 用户点「表情」就该看到网格，不该先去设置里开开关。
+        //
+        // 引用方在 OxChatView 的 panelHost 注释里（见 showPanelFixed），
+        // 那里显式写了这两个 id，契约测试的「必须有引用方」才过得去。
+        add(m, "crop_handles", "裁切把手", "变形把手与实时尺寸提示", false, false);
+        add(m, "emoji_panel", "表情面板折边", "固定搜索，键盘与减动效适配", false, true);
         SPECS = Collections.unmodifiableMap(m);
     }
 

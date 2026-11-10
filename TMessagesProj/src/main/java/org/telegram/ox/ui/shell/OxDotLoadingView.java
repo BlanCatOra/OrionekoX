@@ -48,7 +48,9 @@ public final class OxDotLoadingView extends View {
         super.onDraw(canvas);
         // 加载结束就不画，避免「转圈转完了还在转」。
         if (!loading) return;
-        if (!OxEffect.shouldDraw("dot_loading", isShown())) return;
+        // F-02 同类：加载指示器是功能，不是装饰。用 shouldDraw 门控会让
+        // 请求进行中什么都不显示——用户以为卡住了。
+        if (!isShown()) return;
 
         long now = SystemClock.uptimeMillis();
         if (lastFrame != 0 && now - lastFrame < FRAME_MS) {
