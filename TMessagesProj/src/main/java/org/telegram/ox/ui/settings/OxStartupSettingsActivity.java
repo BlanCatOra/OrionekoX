@@ -112,7 +112,9 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
         LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(-1, dp(1));
         dividerLp.setMargins(dp(16), 0, dp(16), 0);
         card.addView(divider, dividerLp);
-        card.addView(toggle("今日不再展示", "只对本地日期的今天生效；跨日后自动恢复。",
+        // D-04：副标题删掉。原来写「只对本地日期的今天生效；跨日后自动恢复。」
+        // ——标题「今日不再展示」已经说清了，这句是功能说明伪装成副标题。
+        card.addView(toggle("今日不再展示", null,
                 OxMode.isSplashSuppressedToday(), checked -> save(true, checked)));
         column.addView(card, new LinearLayout.LayoutParams(-1, -2));
         TextView state = text(OxMode.isSplashEnabled()
@@ -152,11 +154,20 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
         copy.setOrientation(LinearLayout.VERTICAL);
         TextView label = text(title, 15, true);
         copy.addView(label);
-        TextView hint = text(summary, 13, false);
-        hint.setTextColor(OxMaterial.muted(SkinEngine.isDark()));
-        hint.setLineSpacing(dp(3), 1);
-        hint.setPadding(0, dp(6), dp(16), 0);
-        copy.addView(hint);
+        // D-04：副标题可以为空。
+        //
+        // 跨日后自动恢复。」是啰嗦——标题已经说了这个开关做什么，
+        // 副标题再解释一遍是重复。
+        //
+        // 判断标准（D-04）：副标题如果描述「一个可执行的动作」就做成
+        // 按钮/开关；描述「后果/限制」才留。这句是前者，删。
+        if (summary != null && !summary.isEmpty()) {
+            TextView hint = text(summary, 13, false);
+            hint.setTextColor(OxMaterial.muted(SkinEngine.isDark()));
+            hint.setLineSpacing(dp(3), 1);
+            hint.setPadding(0, dp(6), dp(16), 0);
+            copy.addView(hint);
+        }
         row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         Switch control = new Switch(this);
         control.setShowText(false);
