@@ -145,8 +145,15 @@ public class OxSplashActivity extends OxMaterialActivity {
         boolean dark = SkinEngine.isDark();
         int fg = OxMaterial.foreground(dark);
         int muted = OxMaterial.muted(dark);
+        // D-03：按用户在设置里勾选的应用随机挑一个展示。
+        //
+        // 原来固定展示「在一起」。现在先 pickRandom()，挑到哪个就展示哪个；
+        // 一个都没勾（或挑不到）时回落到原来的逻辑。
+        org.telegram.ox.OxSplashApps.App pickedApp =
+                org.telegram.ox.OxSplashApps.pickRandom(this);
+        String appId = pickedApp == null ? "days" : pickedApp.id;
         boolean hasTogether = !OxHomeData.togetherStart(this).isEmpty();
-        if (hasTogether) {
+        if ("days".equals(appId) && hasTogether) {
             TextView label = text("在一起", 13, false);
             label.setTextColor(muted);
             center.addView(label, spaced(0));
@@ -162,6 +169,37 @@ public class OxSplashActivity extends OxMaterialActivity {
             TextView unit = text("天", 14, false);
             unit.setTextColor(muted);
             center.addView(unit, spaced(0));
+        } else if ("notes".equals(appId) || "todo".equals(appId)) {
+            // 便签 / 待办：展示标题 + 条数。
+            String kind = "notes".equals(appId) ? "note" : "todo";
+            String labelText = "notes".equals(appId) ? "便签" : "待办";
+            int n = OxHomeData.listCount(this, kind);
+            TextView label = text(labelText, 13, false);
+            label.setTextColor(muted);
+            center.addView(label, spaced(0));
+            TextView num = text(String.valueOf(n), 88, false);
+            num.setTypeface(OxFonts.regular(this), Typeface.NORMAL);
+            num.setTextColor(fg);
+            num.setSingleLine(true);
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                num.setAutoSizeTextTypeUniformWithConfiguration(44, 104, 2,
+                        android.util.TypedValue.COMPLEX_UNIT_SP);
+            }
+            center.addView(num, new LinearLayout.LayoutParams(-1, dp(136)));
+            TextView unit = text("条", 14, false);
+            unit.setTextColor(muted);
+            center.addView(unit, spaced(0));
+        } else if ("together".equals(appId) || "recent".equals(appId)) {
+            // 一起听 / 最近在听：展示当前曲目。
+            String track = OxHomeData.togetherStart(this);
+            TextView label = text("together".equals(appId) ? "一起听" : "最近在听", 13, false);
+            label.setTextColor(muted);
+            center.addView(label, spaced(0));
+            TextView song = text(track.isEmpty() ? "还没有记录" : track, 24, true);
+            song.setTextColor(fg);
+            song.setMaxLines(3);
+            song.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            center.addView(song, spaced(0));
         } else {
             ImageView brand = new ImageView(this);
             brand.setImageResource(org.telegram.ox.R.drawable.ox_ears_white);

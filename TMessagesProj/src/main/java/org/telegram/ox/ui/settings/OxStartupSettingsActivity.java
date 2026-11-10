@@ -30,6 +30,9 @@ import org.telegram.ox.ui.skin.SkinEngine;
 
 /** Dedicated welcome-page preferences. Navigation back leaves the existing welcome draft intact. */
 public final class OxStartupSettingsActivity extends OxMaterialActivity {
+
+    /** D-03：状态文字，勾选应用后要就地刷新。 */
+    @androidx.annotation.Nullable private TextView stateView;
     private OxMaterialScene scene;
     private LinearLayout column;
     private TextView error;
@@ -117,13 +120,59 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
         card.addView(toggle("今日不再展示", null,
                 OxMode.isSplashSuppressedToday(), checked -> save(true, checked)));
         column.addView(card, new LinearLayout.LayoutParams(-1, -2));
-        TextView state = text(OxMode.isSplashEnabled()
+
+        // D-03：勾选启动页展示哪些应用，每次随机展示其中一个。
+        TextView appsTitle = text("启动页展示", 13, false);
+        appsTitle.setTextColor(OxMaterial.muted(dark));
+        appsTitle.setPadding(dp(4), dp(20), dp(4), dp(10));
+        column.addView(appsTitle);
+
+        LinearLayout appsCard = new LinearLayout(this);
+        appsCard.setOrientation(LinearLayout.VERTICAL);
+        if (OxMaterial.enabled()) {
+            OxMaterial.apply(appsCard, OxMaterial.settingsGroup(OxMode.getMaterialStudy()),
+                    OxMaterial.surface(dark), 0);
+        } else {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
+                    .color("surface", dark ? 0xFF292C30 : 0xFFFFFFFF));
+            bg.setCornerRadius(dp(18));
+            appsCard.setBackground(bg);
+        }
+        java.util.List<String> picked = new java.util.ArrayList<>(
+                org.telegram.ox.OxSplashApps.selected(this));
+        org.telegram.ox.OxSplashApps.App[] apps = org.telegram.ox.OxSplashApps.ALL;
+        for (int i = 0; i < apps.length; i++) {
+            if (i > 0) {
+                View d = new View(this);
+                d.setBackgroundColor(dark ? 0x22FFFFFF : 0x1F000000);
+                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(-1, dp(1));
+                dLp.setMargins(dp(16), 0, dp(16), 0);
+                appsCard.addView(d, dLp);
+            }
+            final String appId = apps[i].id;
+            final boolean on = picked.contains(appId);
+            appsCard.addView(toggle(apps[i].label, null, on, checked -> {
+                if (checked) {
+                    if (!picked.contains(appId)) picked.add(appId);
+                } else {
+                    picked.remove(appId);
+                }
+                org.telegram.ox.OxSplashApps.setSelected(this, picked);
+                // 勾选后立刻刷新状态文字，不用重启。
+                int n = org.telegram.ox.OxSplashApps.selected(this).size();
+                stateView.setText(n == 0 ? "未勾选任何应用，启动页不展示应用卡片。"
+                        : "启动页随机展示 " + n + " 个应用之一。");
+            }), new LinearLayout.LayoutParams(-1, -2));
+        }
+        column.addView(appsCard, new LinearLayout.LayoutParams(-1, -2));
+        stateView = text(OxMode.isSplashEnabled()
                 ? OxMode.isSplashSuppressedToday() ? "今天将直接进入首页。明天恢复欢迎页。" : "下次启动将展示欢迎页。"
                 : "欢迎页已关闭。开启后继续按当天的展示偏好执行。", 13, false);
-        state.setTextColor(OxMaterial.muted(dark));
-        state.setLineSpacing(dp(4), 1);
-        state.setPadding(dp(4), dp(14), dp(4), dp(24));
-        column.addView(state);
+        stateView.setTextColor(OxMaterial.muted(dark));
+        stateView.setLineSpacing(dp(4), 1);
+        stateView.setPadding(dp(4), dp(14), dp(4), dp(24));
+        column.addView(stateView);
         TextView preview = text("预览欢迎页", 15, true);
         preview.setContentDescription("预览欢迎页");
         preview.setGravity(Gravity.CENTER);
