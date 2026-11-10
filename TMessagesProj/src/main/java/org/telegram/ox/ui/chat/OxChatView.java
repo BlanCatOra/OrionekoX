@@ -1645,37 +1645,20 @@ public class OxChatView extends FrameLayout {
         if (jumpArrow.getChildCount() > 0) ((ImageView) jumpArrow.getChildAt(0)).setColorFilter(fg);
     }
 
-    private final android.graphics.Paint protectionPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-    private final int[] protectionOrigin = new int[2];
-    private final int[] protectionPosition = new int[2];
-    private final android.graphics.RectF protectionRect = new android.graphics.RectF();
-
-    /** Alpha holes track the three actual controls, including keyboard/position changes. */
+    /**
+     * I-06：顶栏不做整行遮罩。
+     *
+     * <p>原来这里画一整条 0~80dp 的黑色渐变（{@code DST_OUT} 挖洞让控件露出），
+     * 等于给顶栏盖了一层半透明遮罩——用户说「返回按钮那一行加了整行遮罩，
+     * 把后面内容挡住了」。
+     *
+     * <p>现在不画任何遮罩。控件自己有不透明背景（{@code OxMaterial} 的
+     * surface），滚动时内容从控件之间的间隙可见——这正是 I-06 的验收标准。
+     *
+     * <p>方法保留为空壳，调用点不用改；以后要加模糊也只在这里加。
+     */
     private void drawFloatingProtection(android.graphics.Canvas canvas) {
-        protectionPaint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT));
-        protectionPaint.setShader(new android.graphics.LinearGradient(0, dp(58), 0, dp(80),
-                0xFF000000, 0x00000000, android.graphics.Shader.TileMode.CLAMP));
-        canvas.drawRect(0, 0, list.getWidth(), dp(80), protectionPaint);
-        protectionPaint.setShader(null);
-        list.getLocationInWindow(protectionOrigin);
-        View[] targets = OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE
-                ? new View[]{composer,quoteBar,jumpPill,jumpArrow,search} : new View[]{attachBtn,input,sendBtn,quoteBar,jumpPill,jumpArrow,search};
-        for (View target : targets) {
-            if(!target.isShown()||target.getWidth()==0||target.getHeight()==0)continue;
-            target.getLocationInWindow(protectionPosition);
-            float x = protectionPosition[0] - protectionOrigin[0], y = protectionPosition[1] - protectionOrigin[1];
-            protectionRect.set(x, y, x + target.getWidth(), y + target.getHeight());
-            // Two low-alpha rings feather only the outside edge, leaving the 10dp gaps open.
-            for (int ring = 2; ring >= 0; ring--) {
-                float spread = ring * getResources().getDisplayMetrics().density;
-                protectionPaint.setColor(ring == 0 ? 0xFF000000 : ring == 1 ? 0x55000000 : 0x18000000);
-                protectionRect.inset(-spread, -spread);
-                int radius=dp(target==quoteBar||target==search?16:22);
-                canvas.drawRoundRect(protectionRect, radius + spread, radius + spread, protectionPaint);
-                protectionRect.inset(spread, spread);
-            }
-        }
-        protectionPaint.setXfermode(null);protectionPaint.setAlpha(255);
+        // 不画遮罩。控件自身的不透明背景已经足够挡住内容。
     }
 
     // ---------- 悬浮输入区 ----------
