@@ -69,6 +69,18 @@ public final class OxAction {
             text.setTextColor(new android.content.res.ColorStateList(
                     new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
                     new int[]{(color&0xFFFFFF)|0x70000000,color}));
+            // 危险动作必须有文字或图标说明，不能只换颜色（B05.研究1 契约第 1 条）。
+            // 已经有图标的（compound drawable 非空）不重复加。
+            if (role == Role.DANGER && text.getCompoundDrawables()[0] == null) {
+                android.graphics.drawable.Drawable warn =
+                        new org.telegram.ox.ui.icon.OxIconDrawable(
+                                org.telegram.ox.ui.icon.OxIcons.get("warning"));
+                int size = Math.round(16 * density);
+                warn.setBounds(0, 0, size, size);
+                warn.setTint(color);
+                text.setCompoundDrawables(warn, null, null, null);
+                text.setCompoundDrawablePadding(Math.round(6 * density));
+            }
         } else colorTree(view,color);
         OxTouchTargets.register(view);
         if(android.os.Build.VERSION.SDK_INT>=26)view.setDefaultFocusHighlightEnabled(!(view.getBackground() instanceof OxSurfaceDrawable));

@@ -253,6 +253,18 @@ public final class OxIcons {
             c.drawPath(p, s);
         });
 
+        // 危险动作的语义标识（B05.研究1 契约第 1 条：不能只换颜色）。
+        reg("warning", (c, s, f, t) -> {
+            Path p = new Path();
+            p.moveTo(12, 3.5f);
+            p.lineTo(21.5f, 20);
+            p.lineTo(2.5f, 20);
+            p.close();
+            c.drawPath(p, s);
+            line(c, s, 12, 9, 12, 14.5f);
+            c.drawPoint(12, 17.5f, s);
+        });
+
         reg("delete", (c, s, f, t) -> {
             line(c, s, 4, 7, 20, 7);
             line(c, s, 9, 7, 9, 4);
