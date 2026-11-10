@@ -41,15 +41,25 @@ public final class OxPermissionLevel {
         @NonNull public final String can;
         /** 一句人话：不能做什么。 */
         @NonNull public final String cannot;
+        /**
+         * C-04：需要什么前提。
+         *
+         * <p>照 Operit 的「动词 + 能做什么」和 DSH Go 的「连下载体积都写」，
+         * 这一档要说清「怎么才能开起来」——有的要系统设置里手动开，
+         * 有的要装额外工具。
+         */
+        @NonNull public final String requires;
         /** 这一档包含哪些权限（{@link OxPermissions.Item#permission} 或特殊标记）。 */
         @NonNull public final String[] permissions;
 
         Level(@NonNull String id, @NonNull String label, @NonNull String can,
-              @NonNull String cannot, @NonNull String[] permissions) {
+              @NonNull String cannot, @NonNull String requires,
+              @NonNull String[] permissions) {
             this.id = id;
             this.label = label;
             this.can = can;
             this.cannot = cannot;
+            this.requires = requires;
             this.permissions = permissions;
         }
     }
@@ -71,6 +81,7 @@ public final class OxPermissionLevel {
             new Level(STANDARD, "普通权限",
                     "通知、相册、麦克风、相机。装完就能用。",
                     "不能读屏幕、不能模拟点击、不能碰系统设置。",
+                    "装完即可，首次启动逐个允许。",
                     new String[]{
                             android.Manifest.permission.POST_NOTIFICATIONS,
                             android.Manifest.permission.READ_MEDIA_IMAGES,
@@ -80,18 +91,22 @@ public final class OxPermissionLevel {
             new Level(ACCESSIBILITY, "无障碍权限",
                     "读屏幕上的按钮位置，模拟点击和滑动。",
                     "不能改系统设置、不能装应用、不能读别的应用数据。",
+                    "需在系统设置 › 无障碍里手动开启，约 30 秒。",
                     new String[]{SPECIAL_ACCESSIBILITY}),
             new Level(WIRELESS, "无线调试权限",
                     "ADB 级访问：装应用、改系统设置、跑 shell 命令。",
-                    "不能绕过锁屏、不能改系统分区。需要先配对。",
+                    "不能绕过锁屏、不能改系统分区。",
+                    "需开发者选项里开无线调试并配对，约 1 分钟。",
                     new String[]{SPECIAL_WIRELESS}),
             new Level(DEVICE_ADMIN, "设备管理员权限",
                     "锁屏、清除数据、强制改密码。",
-                    "不能读应用数据、不能 root。企业设备常用。",
+                    "不能读应用数据、不能 root。",
+                    "需在系统设置 › 安全里激活设备管理员。",
                     new String[]{SPECIAL_DEVICE_ADMIN}),
             new Level(ROOT, "Root 权限",
                     "任意系统操作：改分区、装 Magisk 模块、抓全盘流量。",
-                    "没有限制。给之前想清楚。",
+                    "没有限制。",
+                    "需设备已 root 并装 Magisk，误操作可能导致设备异常。",
                     new String[]{SPECIAL_ROOT}),
     };
 

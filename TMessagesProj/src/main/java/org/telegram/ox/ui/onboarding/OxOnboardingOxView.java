@@ -1396,7 +1396,12 @@ public class OxOnboardingOxView extends FrameLayout {
             org.telegram.ox.OxPermissionLevel.Level lv = levels[i];
             boolean selected = lv.id.equals(current);
             boolean ok = org.telegram.ox.OxPermissionLevel.satisfied(getContext(), lv.id);
-            permLevelList.addView(row(lv.label, lv.can,
+            // C-04：每档两行说明——「能做什么」+「需要什么前提」。
+            //
+            // 原来只有 lv.can，用户不知道开这一档要做什么准备
+            // （无障碍要去系统设置开、无线调试要配对、Root 要 Magisk）。
+            String sub = lv.can + "\n" + lv.requires;
+            permLevelList.addView(row(lv.label, sub,
                     ok ? "\u5df2\u6ee1\u8db3" : "\u672a\u6ee1\u8db3", ok,
                     () -> {
                         org.telegram.ox.OxPermissionLevel.set(getContext(), lv.id);
