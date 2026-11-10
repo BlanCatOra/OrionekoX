@@ -137,10 +137,11 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
             // OxAgentConfig.show 原来只在「新建 Agent」时调一次——建完之后
             // 想改 Base URL、Key 或换模型，没有任何入口。F01 要求「全局
             // Provider 管理」，建完就锁死不算管理。
+            // B-09：删掉「导出对话」菜单项。原来这一项点了只弹「导出功能
+            // 开发中」——死入口。竞品五个 app 都没有导出对话。
             org.telegram.ox.ui.component.OxDialog.Item[] items = {
                     new org.telegram.ox.ui.component.OxDialog.Item("\u7f16\u8f91\u8d44\u6599"),
                     new org.telegram.ox.ui.component.OxDialog.Item("Provider \u914d\u7f6e"),
-                    new org.telegram.ox.ui.component.OxDialog.Item("\u5bfc\u51fa\u5bf9\u8bdd"),
                     new org.telegram.ox.ui.component.OxDialog.Item("\u5220\u9664 Agent", true, false),
             };
             org.telegram.ox.ui.component.OxDialog.sheet(this, "\u66f4\u591a", items, which -> {
@@ -150,10 +151,6 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                         break;
                     case 1:
                         openProviderConfig(agent);
-                        break;
-                    case 2:
-                        org.telegram.ox.ui.component.OxDialog.toast(this,
-                                "\u5bfc\u51fa\u529f\u80fd\u5f00\u53d1\u4e2d");
                         break;
                     default:
                         deleteAgent(agent);
