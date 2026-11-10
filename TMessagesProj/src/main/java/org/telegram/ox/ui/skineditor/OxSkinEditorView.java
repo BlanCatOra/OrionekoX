@@ -315,8 +315,12 @@ public class OxSkinEditorView extends FrameLayout {
             if (onTune != null) onTune.onTune();
         });
 
-        // 第一行：头像 + 「这是预览，点元素选中。」
-        previewCard.addView(previewLine("", "\u8fd9\u662f\u9884\u89c8\uff0c\u70b9\u5143\u7d20\u9009\u4e2d\u3002",
+        // D-05：文案要和实际行为一致。
+        //
+        // 原来写「这是预览，点元素选中。」——但点整卡是进微调页，
+        // 不是「选中元素」。用户按提示点下去会困惑。
+        // 现在改成「点这里进微调」，和 setOnClickListener 的行为对上。
+        previewCard.addView(previewLine("", "\u70b9\u8fd9\u91cc\u8fdb\u5fae\u8c03",
                 false));
         // 第二行：「好，我把圆角调到 23。」+ 头像
         previewCard.addView(previewLine("\u6211", "\u597d\uff0c\u6211\u628a\u5706\u89d2\u8c03\u5230 23\u3002",

@@ -351,7 +351,19 @@ public class OxTuneView extends FrameLayout {
         previewCard.setOrientation(LinearLayout.VERTICAL);
         previewCard.setPadding(dp(CARD_PAD), dp(CARD_PAD), dp(CARD_PAD), dp(CARD_PAD));
         previewCard.setTag("preview");
-        previewCard.addView(previewLine("", "\u8fd9\u662f\u9884\u89c8\uff0c\u70b9\u5143\u7d20\u9009\u4e2d\u3002", false));
+        // D-05：预览区不可点击，文案不能暗示「点元素选中」。
+        //
+        // 原来第一行写「这是预览，点元素选中。」——但 previewCard 没有
+        // 点击监听，也不可点击。用户按提示点下去没反应，是「看起来能点的
+        // 东西必须能点」的反例。
+        //
+        // 现在：文案改成「示意图，不可点击」，整卡降到 0.72 不透明度，
+        // 让用户一眼看出这是展示而不是控件。
+        previewCard.setAlpha(0.72f);
+        previewCard.setClickable(false);
+        previewCard.setFocusable(false);
+        previewCard.setContentDescription("皮肤效果示意图，不可点击");
+        previewCard.addView(previewLine("", "\u793a\u610f\u56fe\uff0c\u4e0d\u53ef\u70b9\u51fb", false));
         previewCard.addView(previewLine("\u6211", "\u597d\uff0c\u6211\u628a\u5706\u89d2\u8c03\u5230 23\u3002", true));
         content.addView(previewCard, cardLp(PREVIEW_H, 0f));
 
