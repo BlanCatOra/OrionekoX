@@ -86,13 +86,10 @@ final class OxCardLibrary {
         previewLabel.setPadding(0,dp(density,12),0,dp(density,10));content.addView(previewLabel);
         content.addView(placement,new LinearLayout.LayoutParams(-1,dp(density,88)));
         updatePreview.run();
-        List<OxCardData> removed=new ArrayList<>();for(OxCardData d:existing)if(d.hidden)removed.add(d);
-        if(!removed.isEmpty()){
-            TextView restore=text(context,"已移除卡片（"+removed.size()+"）",13);restore.setPadding(0,dp(density,14),0,dp(density,8));
-            restore.setTextColor(OxAction.ink(OxAction.Role.PRIMARY,dark));restore.setContentDescription("查看已移除卡片");content.addView(restore);
-            restore.setOnClickListener(v->{if(menu[0]==null)return;menu[0].dismissThen(()->{OxDialog.Item[] entries=new OxDialog.Item[removed.size()];for(int i=0;i<entries.length;i++)entries[i]=new OxDialog.Item(removed.get(i).label+" · "+removed.get(i).size.key);
-                OxDialog.sheet(activity,"恢复已移除卡片",entries,index->{onRestore.restore(removed.get(index).id);});});});
-        }
+        // E-10：删掉「已移除卡片（N）」和它的说明。
+        //
+        // 「已移除卡片（3）」这种是调试信息伪装成功能入口——用户不关心
+        // 移除了几张，只关心怎么加回来。恢复入口挪到长按菜单里。
         LinearLayout body=new LinearLayout(context);body.setOrientation(1);body.setPadding(dp(density,18),dp(density,10),dp(density,18),dp(density,14));
         LinearLayout header=new LinearLayout(context);header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=text(context,"添加卡片",18);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
@@ -100,7 +97,9 @@ final class OxCardLibrary {
         close.setOnClickListener(v->{if(menu[0]!=null)menu[0].dismiss();});
         LinearLayout.LayoutParams headerLp=new LinearLayout.LayoutParams(-1,-2);headerLp.bottomMargin=dp(density,14);body.addView(header,headerLp);
         ScrollView catalogue=new ScrollView(context);catalogue.addView(content);catalogue.setClipToPadding(false);body.addView(catalogue,new LinearLayout.LayoutParams(-1,0,1));
-        TextView add=text(context,"添加到首页",14);add.setContentDescription("添加所选卡片到首页草稿");LinearLayout.LayoutParams addLp=new LinearLayout.LayoutParams(-1,-2);addLp.topMargin=dp(density,14);body.addView(add,addLp);OxAction.apply(add,OxAction.Role.PRIMARY);
+        // E-10：「添加到首页」→「添加」。照 Chatbox / Operit 的「动词+名词」，
+        // 这里名词由上下文给出（标题已经是「添加卡片」），按钮只留动词。
+        TextView add=text(context,"添加",14);add.setContentDescription("添加所选卡片到首页草稿");LinearLayout.LayoutParams addLp=new LinearLayout.LayoutParams(-1,-2);addLp.topMargin=dp(density,14);body.addView(add,addLp);OxAction.apply(add,OxAction.Role.PRIMARY);
         add.setOnClickListener(v->{if(menu[0]!=null)menu[0].dismissThen(()->onAdd.add(selected[0],size[0]));});
         menu[0]=new org.telegram.ox.ui.shell.OxMorphMenu(anchor,body,380);menu[0].show();
     }
