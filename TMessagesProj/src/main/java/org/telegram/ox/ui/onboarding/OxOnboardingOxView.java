@@ -319,17 +319,20 @@ public class OxOnboardingOxView extends FrameLayout {
      *
      * <p>勾选框是行尾的一个圆形 View。这里只改它的背景和图标，不重建行。
      */
+    /**
+     * A-01：更新勾选标记，带动画。
+     *
+     * <p>原来这里直接换 {@code GradientDrawable} 背景——瞬间切换，用户说
+     * 「有点丑」。现在交给 {@link OxCheckView#setChecked}：先 0.92→1.0
+     * 弹一下（120ms），再让勾从 0 长到 1（280ms）。
+     */
     private void setRowChecked(@NonNull View rowView, boolean checked) {
         try {
             View mark = rowView.findViewWithTag("rowCheck");
             if (mark == null) return;
-            android.graphics.drawable.GradientDrawable d =
-                    new android.graphics.drawable.GradientDrawable();
-            d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            d.setColor(checked ? color("accent", 0xFFC8EF6A)
-                    : color("surfaceSunken", 0xFFF1EEE5));
-            if (!checked) d.setStroke(dp(1), color("borderColor", 0xFFDAD9CD));
-            mark.setBackground(d);
+            if (mark instanceof OxCheckView) {
+                ((OxCheckView) mark).setChecked(checked, true);
+            }
             mark.setContentDescription(checked ? "已勾选" : "未勾选");
         } catch (Throwable t) {
             org.telegram.ox.OxLog.ignorable("OxOnboarding", "更新勾选标记失败", t);
@@ -630,24 +633,21 @@ public class OxOnboardingOxView extends FrameLayout {
         }
 
         if (checked != null) {
-            FrameLayout check = new FrameLayout(getContext());
-            // 打 tag，供 setRowChecked 就地更新勾选标记，不用重建整行。
+            // A-01：换成自绘的 OxCheckView。
+            //
+            // 原来是一个 FrameLayout 换 GradientDrawable 背景 + 静态 ImageView：
+            // 切换是瞬间的，未选中态填 surfaceSunken（偏暗），用户说「有点丑」。
+            // 现在这个 View 自己画圆环和勾，勾用 PathMeasure 从 0 长到 1。
+            OxCheckView check = new OxCheckView(getContext());
             check.setTag("rowCheck");
-            GradientDrawable cd = new GradientDrawable();
-            cd.setShape(GradientDrawable.OVAL);
-            if (checked) {
-                cd.setColor(accent);
-            } else {
-                cd.setColor(0x00000000);
-                cd.setStroke(Math.max(1, dp(1.5f)), muted);
-            }
-            check.setBackground(cd);
-            if (checked) {
-                ImageView tick = new ImageView(getContext());
-                tick.setImageDrawable(new OxIconDrawable(OxIcons.get("check")).tint(accentOn));
-                check.addView(tick, new FrameLayout.LayoutParams(
-                        dp(CHECK_SIZE * 0.6f), dp(CHECK_SIZE * 0.6f), Gravity.CENTER));
-            }
+            // A-01 明确要求「未选中态中间填充白色/米色，不要黑色」。
+            //
+            // 不能用 color("surface")——它在深色皮肤下返回深灰，实测圆环
+            // 中间是黑的，正是用户说的「有点丑」。这里用固定的米白，
+            // 跟引导页卡片的米色底一致，不跟随皮肤。
+            check.setColors(accent, 0xFFF5F2EA, accentOn);
+            check.setChecked(checked, false);
+            check.setContentDescription(checked ? "已勾选" : "未勾选");
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                     dp(CHECK_SIZE), dp(CHECK_SIZE));
             cLp.leftMargin = dp(12);
