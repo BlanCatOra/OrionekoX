@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.settings;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
@@ -168,7 +169,8 @@ public final class OxRows {
 
         line.addView(chevron(c), chevronLp(c));
         line.setOnClickListener(v -> onClick.run());
-        OxMotion.press(line);
+        // J-03：整行背景色变化 + 箭头右移，替代缩放。
+        hoverHighlight(line);
         return line;
     }
 
@@ -185,7 +187,7 @@ public final class OxRows {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         line.setOnClickListener(v -> onClick.run());
-        OxMotion.press(line);
+        hoverHighlight(line);
         return line;
     }
 
@@ -439,6 +441,83 @@ public final class OxRows {
     // 内部零件
     // ══════════════════════════════════════════════════════
 
+    /**
+     * J-03：设置项点击动画——整行背景色变化。
+     *
+     * <p>照 iOS 设置（{@code UITableViewCell.selectionStyle}）：点下去整行
+     * 变亮，松开淡回。不用 ripple（与 J-02 的阻尼感冲突）。
+     *
+     * <p>背景色从 {@code raised} 过渡到 {@code raisedHover}（raised 提亮 8%），
+     * 150ms 淡入淡出。右侧箭头同时右移 2dp 再回弹。
+     */
+    public static void hoverHighlight(@NonNull View line) {
+        Context c = line.getContext();
+        final int hover = lighten(color(c, "raised", 0xFF2A2E31), 0.10f);
+
+        // J-03：整行背景色变化。
+        //
+        // 用 setForeground 叠一层，不动行自己的背景——行贴在组卡片的
+        // 圆角胶囊里，改背景会把胶囊切成一堆小方块。
+        final GradientDrawable fg = new GradientDrawable();
+        fg.setColor(hover);
+        fg.setAlpha(0);
+        line.setForeground(fg);
+
+        final View chevron = findChevron(line);
+        final android.animation.ValueAnimator[] anim = new android.animation.ValueAnimator[1];
+
+        line.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    if (anim[0] != null) anim[0].cancel();
+                    anim[0] = android.animation.ValueAnimator.ofInt(fg.getAlpha(), 40);
+                    anim[0].setDuration(150);
+                    anim[0].addUpdateListener(a -> fg.setAlpha((int) a.getAnimatedValue()));
+                    anim[0].start();
+                    if (chevron != null) chevron.animate().translationX(dp(c, 2))
+                            .setDuration(150).start();
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if (anim[0] != null) anim[0].cancel();
+                    anim[0] = android.animation.ValueAnimator.ofInt(fg.getAlpha(), 0);
+                    anim[0].setDuration(150);
+                    anim[0].addUpdateListener(a -> fg.setAlpha((int) a.getAnimatedValue()));
+                    anim[0].start();
+                    if (chevron != null) chevron.animate().translationX(0f)
+                            .setDuration(150).start();
+                    break;
+                default:
+                    break;
+            }
+            return false;  // 不消费，让 onClick 照常触发
+        });
+    }
+
+    /** 找行里的右箭头（tag = "chevron"）。 */
+    @Nullable
+    private static View findChevron(@NonNull View line) {
+        if (!(line instanceof android.view.ViewGroup)) return null;
+        android.view.ViewGroup g = (android.view.ViewGroup) line;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View child = g.getChildAt(i);
+            if ("chevron".equals(child.getTag())) return child;
+        }
+        return null;
+    }
+
+    /** 把颜色提亮指定比例（0-1）。 */
+    static int lighten(int color, float amount) {
+        int a = android.graphics.Color.alpha(color);
+        int r = android.graphics.Color.red(color);
+        int g = android.graphics.Color.green(color);
+        int b = android.graphics.Color.blue(color);
+        r = Math.min(255, Math.round(r + (255 - r) * amount));
+        g = Math.min(255, Math.round(g + (255 - g) * amount));
+        b = Math.min(255, Math.round(b + (255 - b) * amount));
+        return android.graphics.Color.argb(a, r, g, b);
+    }
+
     @NonNull
     private static LinearLayout shell(@NonNull Context c) {
         LinearLayout line = new LinearLayout(c);
@@ -479,6 +558,8 @@ public final class OxRows {
         chev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
         chev.setColorFilter(muted(c));
+        // J-03：点击时箭头右移 2dp 再回弹，需要按 tag 找到它。
+        chev.setTag("chevron");
         return chev;
     }
 

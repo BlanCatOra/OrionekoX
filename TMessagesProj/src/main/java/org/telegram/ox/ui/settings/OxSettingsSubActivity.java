@@ -1959,13 +1959,16 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         chev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
         chev.setColorFilter(color("muted", 0xFF666D60));
+        // J-03：点击时箭头右移 2dp 再回弹，需要按 tag 找到它。
+        chev.setTag("chevron");
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 dp(ROW_CHEV), dp(ROW_CHEV));
         clp.leftMargin = dp(ROW_CHEV_GAP);
         line.addView(chev, clp);
 
         line.setOnClickListener(v -> onClick.run());
-        OxMotion.press(line);
+        // J-03：整行背景色变化 + 箭头右移，替代缩放。
+        org.telegram.ox.ui.settings.OxRows.hoverHighlight(line);
         return line;
     }
 
