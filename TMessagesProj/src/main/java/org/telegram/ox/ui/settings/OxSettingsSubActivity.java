@@ -792,6 +792,12 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 }), lp());
         c2.addView(divider());
         c2.addView(row("切句模式", splitModeName(), () -> pickSplitMode(c2)), lp());
+        c2.addView(divider());
+        // G-07：群组是对话的组织形式，不是工具。原来挂在「工具」组，
+        // 挪到「对话」组。这一页是手写渲染的，不读 GROUPS 表，所以要在
+        // 这里单独加一行。
+        c2.addView(row("群组", groupCountName(), () -> startActivity(
+                new Intent(this, org.telegram.ox.ui.agents.OxGroupPage.class))), lp());
         col.addView(c2, lp());
     }
 
@@ -2357,6 +2363,17 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     org.telegram.ox.OxMode.setMemoryRecall(opts[which]);
                     rebuild();
                 });
+    }
+
+    /** 群组数量，给设置页那一行用。读不到就显示「—」，不编 0。 */
+    @NonNull
+    private String groupCountName() {
+        try {
+            int n = org.telegram.ox.OxGroupStore.chatIds().size();
+            return n == 0 ? "无" : (n + " 个");
+        } catch (Throwable unavailable) {
+            return "\u2014";
+        }
     }
 
     /** 切句模式名。 */
