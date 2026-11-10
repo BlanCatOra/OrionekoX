@@ -910,19 +910,22 @@ public class OxOnboardingOxView extends FrameLayout {
 
         LinearLayout picker = card();
         picker.addView(row("API Key",
-                "\u9700\u8981 Base URL \u548c Key\uff08OpenAI \u517c\u5bb9\uff09",
+                "OpenAI \u517c\u5bb9\uff0c\u9700 Base URL \u4e0e Key",
                 null, selectedAgent == 0,
                 () -> pickAgent(0)), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         picker.addView(divider());
-        picker.addView(row("\u5728 OxLinux \u4e2d\u8fd0\u884c Agent",
-                "OxLinux(Ubuntu)\uff0c\u4f60\u9700\u8981\u914d\u7f6e Harness",
+        // K-02：标题从「在 OxLinux 中运行 Agent」压到「容器中运行」。
+        // 副标题说清是什么容器。
+        picker.addView(row("\u5bb9\u5668\u4e2d\u8fd0\u884c",
+                "OxLinux\uff08Ubuntu\uff09\uff0c\u9700\u8981\u914d\u7f6e Harness",
                 null, selectedAgent == 1,
                 () -> pickAgent(1)), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         picker.addView(divider());
-        picker.addView(row("\u8fde\u63a5\u5c40\u57df\u7f51\u5185\u5176\u4ed6\u8bbe\u5907\u5185\u7684 Agent",
-                "\u901a\u8fc7 API Key \u6216\u5176\u4ed6\u65b9\u5f0f\u8fde\u63a5",
+        // K-02：标题从「连接局域网内其他设备内的 Agent」压到「局域网 Agent」。
+        picker.addView(row("\u5c40\u57df\u7f51 Agent",
+                "\u8fde\u63a5\u540c\u4e00\u7f51\u7edc\u4e0b\u7684\u8bbe\u5907",
                 null, selectedAgent == 2,
                 () -> pickAgent(2)), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
