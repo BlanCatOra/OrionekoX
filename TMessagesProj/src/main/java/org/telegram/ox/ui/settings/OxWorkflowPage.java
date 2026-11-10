@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.settings;
 
+import android.widget.TextView;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
@@ -98,9 +99,15 @@ public class OxWorkflowPage extends org.telegram.ox.ui.shell.OxMaterialActivity 
         col.addView(OxRows.gap(this, 6));
 
         if (list.isEmpty()) {
+            // H-01：空态不再带按钮。
+            //
+            // 原来这里传了 (this::newWorkflow, "新建工作流")，底部第 115 行
+            // 还有一个常驻的「新建工作流」——空列表时两个按钮同时出现，
+            // 用户看到的就是「有两个新建工作流按钮」。
+            // 空态只留说明文字，新建入口统一走底部那一个。
             col.addView(OxRows.empty(this, "还没有工作流",
                     "点下面的「新建工作流」，选一个 Agent，写一句提示词，设个时间。",
-                    this::newWorkflow, "新建工作流"), OxRows.lp(this));
+                    null, null), OxRows.lp(this));
         } else {
             col.addView(OxRows.groupTitle(this, "工作流 " + list.size()), OxRows.lp(this));
             LinearLayout box = OxRows.card(this);
@@ -150,6 +157,11 @@ public class OxWorkflowPage extends org.telegram.ox.ui.shell.OxMaterialActivity 
         block.addView(OxRows.actionRow(this, "Agent",
                 agentName(w.agentId), () -> OxDialog.alert(this, "执行 Agent",
                         "这个工作流会让「" + agentName(w.agentId) + "」执行上面那段提示词。")));
+        block.addView(OxRows.divider(this));
+        // H-01：每项右侧放「立即运行一次」的播放三角，不是文字按钮。
+        // 运行中禁用并换成转圈，防止重复点击。
+        block.addView(buildRunNowRow(w));
+
         block.addView(OxRows.divider(this));
         block.addView(OxRows.actionRow(this, "删除", "", () ->
                 OxDialog.confirm(this, "删除工作流",
@@ -294,4 +306,130 @@ public class OxWorkflowPage extends org.telegram.ox.ui.shell.OxMaterialActivity 
         String one = s.replace('\n', ' ').trim();
         return one.length() <= max ? one : one.substring(0, max) + "…";
     }
+
+    /**
+     * H-01：「立即运行一次」行。
+     *
+     * <p>右侧是播放三角（自绘 Path，不用图标资源——OxIcons 里没有 play）。
+     * 点击后三角换成转圈、整行禁用，跑完刷新列表显示结果摘要。
+     *
+     * <p>走的是和闹钟到点完全相同的路径：起 {@code OxWorkflowService} 并带
+     * {@code ACTION_RUN}。不另写一套执行逻辑，避免「手动跑」和「定时跑」
+     * 行为不一致。
+     */
+    @NonNull
+    private View buildRunNowRow(@NonNull OxWorkflow w) {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        line.setPadding(OxRows.dp(this, 16), OxRows.dp(this, 12),
+                OxRows.dp(this, 12), OxRows.dp(this, 12));
+        line.setMinimumHeight(OxRows.dp(this, 52));
+
+        TextView label = new TextView(this);
+        label.setText("立即运行一次");
+        label.setTextSize(15);
+        label.setTextColor(org.telegram.ox.ui.shell.OxMaterial.foreground(
+                org.telegram.ox.ui.skin.SkinEngine.isDark()));
+        line.addView(label, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 播放三角：自绘，44dp 触摸区。
+        final PlayTriangleView icon = new PlayTriangleView(this);
+        icon.setContentDescription("立即运行一次");
+        line.addView(icon, new LinearLayout.LayoutParams(
+                OxRows.dp(this, 44), OxRows.dp(this, 44)));
+
+        final boolean[] running = {false};
+        line.setOnClickListener(v -> {
+            if (running[0]) return;
+            running[0] = true;
+            icon.setRunning(true);
+            try {
+                android.content.Context app = getApplicationContext();
+                android.content.Intent svc = new android.content.Intent(
+                        app, org.telegram.ox.OxWorkflowService.class)
+                        .setAction(org.telegram.ox.OxWorkflowScheduler.ACTION_RUN)
+                        .putExtra(org.telegram.ox.OxWorkflowScheduler.EXTRA_ID, w.id);
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    app.startForegroundService(svc);
+                } else {
+                    app.startService(svc);
+                }
+                OxDialog.toast(this, "已开始运行");
+            } catch (Throwable t) {
+                running[0] = false;
+                icon.setRunning(false);
+                OxDialog.toast(this, "启动失败：" + t.getMessage());
+                return;
+            }
+            // 3 秒后恢复：service 是异步的，这里只负责把按钮解锁，
+            // 真实结果由 rebuild() 从 lastResult 读出来显示。
+            line.postDelayed(() -> {
+                running[0] = false;
+                icon.setRunning(false);
+                rebuild();
+            }, 3000);
+        });
+        return line;
+    }
+
+    /** H-01：播放三角 / 运行中转圈。 */
+    private static final class PlayTriangleView extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path tri = new android.graphics.Path();
+        private boolean running;
+        private float spin;
+
+        PlayTriangleView(@NonNull android.content.Context c) {
+            super(c);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(org.telegram.ox.ui.shell.OxMaterial.muted(
+                    org.telegram.ox.ui.skin.SkinEngine.isDark()));
+        }
+
+        void setRunning(boolean value) {
+            running = value;
+            spin = 0f;
+            invalidate();
+            if (value) postOnAnimation(ticker);
+        }
+
+        private final Runnable ticker = new Runnable() {
+            @Override public void run() {
+                if (!running) return;
+                spin = (spin + 12f) % 360f;
+                invalidate();
+                postOnAnimation(this);
+            }
+        };
+
+        @Override protected void onDraw(@NonNull android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, cy = h / 2f;
+            float r = Math.min(w, h) * 0.22f;
+            if (running) {
+                // 转圈：三段弧。
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(r * 0.5f);
+                android.graphics.RectF box = new android.graphics.RectF(
+                        cx - r, cy - r, cx + r, cy + r);
+                for (int i = 0; i < 3; i++) {
+                    canvas.drawArc(box, spin + i * 120f, 70f, false, paint);
+                }
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+            } else {
+                // 播放三角：向右的等边三角形。
+                tri.reset();
+                tri.moveTo(cx - r * 0.7f, cy - r);
+                tri.lineTo(cx + r * 0.9f, cy);
+                tri.lineTo(cx - r * 0.7f, cy + r);
+                tri.close();
+                canvas.drawPath(tri, paint);
+            }
+        }
+    }
+
 }
