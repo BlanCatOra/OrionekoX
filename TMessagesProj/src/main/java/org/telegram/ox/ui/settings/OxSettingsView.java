@@ -212,8 +212,7 @@ public class OxSettingsView extends FrameLayout {
             {"tools", "wirelesspair", "key", "\u65e0\u7ebf\u8c03\u8bd5\u914d\u5bf9"},
         },
         {   // 隐私（折叠组）
-            {"privacy", "privmode", "check", "\u672c\u5730\u6a21\u5f0f"},
-            {"privacy", "log", "file", "\u65e5\u5fd7"},
+            {"privacy", "log", "file", "\u65e5\u5fd7\u7ea7\u522b"},
             {"privacy", "diagnostics", "share", "\u8bca\u65ad\u62a5\u544a"},
         },
         {   // 关于（折叠组）

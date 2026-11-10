@@ -319,6 +319,9 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                         org.telegram.ox.ui.settings.OxBackupPage.class));
                 break;
             // ---------- 隐私 ----------
+            case "log":
+                showLogLevelPicker();
+                break;
             case "diagnostics":
                 showDiagnostics();
                 break;
@@ -347,6 +350,35 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      * <p>NX08 要求「用户预览/导出/取消/清理；不自动上传」。所以这里不直接
      * 写文件，也不发任何请求——只把脱敏后的文本摆出来，导出是用户按的。
      */
+    /**
+     * G-12：日志级别选择。
+     *
+     * <p>原来「日志」这一项没有 case，点了落到 default 弹「还在开发中」。
+     * 现在给四档：关闭 / 仅错误 / 标准 / 详细，存 SharedPreferences。
+     */
+    private void showLogLevelPicker() {
+        String[] labels = {"\u5173\u95ed", "\u4ec5\u9519\u8bef",
+                "\u6807\u51c6", "\u8be6\u7ec6"};
+        String[] keys = {"off", "error", "info", "verbose"};
+        String current = getSharedPreferences("ox_log", MODE_PRIVATE)
+                .getString("level", "error");
+        int picked = 1;
+        for (int i = 0; i < keys.length; i++) if (keys[i].equals(current)) picked = i;
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    labels[i], false, i == picked);
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u65e5\u5fd7\u7ea7\u522b",
+                items, which -> {
+                    getSharedPreferences("ox_log", MODE_PRIVATE).edit()
+                            .putString("level", keys[which]).apply();
+                    org.telegram.ox.ui.component.OxDialog.toast(this,
+                            "\u65e5\u5fd7\u7ea7\u522b\uff1a" + labels[which]);
+                });
+    }
+
     private void showDiagnostics() {
         // X-06：readLogTail 起 logcat 子进程 + 读 400 行，在主线程会卡界面
         // （实测几百毫秒）。挪到 IO 线程，读完再回主线程弹对话框。
@@ -358,7 +390,7 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                         "\u8bca\u65ad\u62a5\u544a",
                         buildDiagnosticsBody(report),
                         "\u5bfc\u51fa",
-                        () -> exportDiagnostics(report));
+                        () -> askDiagnosticsName(report));
             });
         });
     }
@@ -393,13 +425,34 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         return box;
     }
 
+    /**
+     * G-12：导出前让用户命名。
+     *
+     * <p>原来直接写死 {@code diagnostics-yyyyMMdd-HHmmss.md}，用户没法区分
+     * 多次导出的文件。现在先弹输入框，默认值仍是时间戳，用户可以改。
+     */
+    private void askDiagnosticsName(@NonNull String report) {
+        String def = "diagnostics-" + new java.text.SimpleDateFormat(
+                "yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date());
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setText(def);
+        input.setSingleLine(true);
+        input.setSelection(def.length());
+        org.telegram.ox.ui.component.OxDialog.editText(this,
+                "\u5bfc\u51fa\u8bca\u65ad\u62a5\u544a", input, "\u5bfc\u51fa",
+                name -> exportDiagnostics(report, name));
+    }
+
     /** 导出：写进应用私有目录，给出真实路径；失败如实报错。 */
-    private void exportDiagnostics(@NonNull String report) {
+    private void exportDiagnostics(@NonNull String report, @NonNull String rawName) {
         try {
             java.io.File dir = new java.io.File(getFilesDir(), "oxdiagnostics");
             if (!dir.exists() && !dir.mkdirs()) throw new java.io.IOException("\u65e0\u6cd5\u521b\u5efa\u76ee\u5f55");
-            String name = "diagnostics-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
-                    .format(new java.util.Date()) + ".md";
+            // 文件名清洗：去掉路径分隔符和 ..，防止写到目录外。
+            String safe = rawName.replace('/', '_').replace('\\', '_')
+                    .replace("..", "_").trim();
+            if (safe.isEmpty()) safe = "diagnostics";
+            String name = safe.endsWith(".md") ? safe : safe + ".md";
             java.io.File out = new java.io.File(dir, name);
             try (java.io.FileOutputStream stream = new java.io.FileOutputStream(out)) {
                 stream.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
