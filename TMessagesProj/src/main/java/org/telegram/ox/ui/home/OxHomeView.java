@@ -302,8 +302,17 @@ public class OxHomeView extends FrameLayout {
 
         scroll.addView(cards, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // E-08：滚动区铺满到屏幕底部，不再给手势条留 margin。
+        //
+        // 背后遮罩透明」。
+        //
+        // 原来这里 bottomMargin = 24dp，等于把手势条那一条从内容区里
+        // 挖掉——卡片滚到那里就被截断，看起来像一层遮罩。
+        //
+        // 现在滚动区铺满，卡片可以滚到手势条下面（和澎湃 OS / Chatbox
+        // 一样）。留白靠 cards 自己的 bottomPad（78dp），足够让最后一张
+        // 卡停在一个舒服的位置，而不是被硬切。
         FrameLayout.LayoutParams scrollLayout = new FrameLayout.LayoutParams(-1, -1);
-        scrollLayout.bottomMargin = dp(GESTURE_BAR_H);
         root.addView(scroll, scrollLayout);
         // Only the initial resting position clears the controls. The viewport itself
         // starts at the page top, so cards can keep moving underneath the lenses.
