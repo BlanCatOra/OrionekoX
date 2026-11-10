@@ -272,6 +272,18 @@ public class OxTerminalView extends FrameLayout {
         tabScroll = new android.widget.HorizontalScrollView(context);
         tabScroll.setHorizontalScrollBarEnabled(false);
         tabScroll.setClipToPadding(false);
+        // I-01：内容按胶囊圆角裁切。
+        //
+        // 背景移到 tabScroll 后曲线保住了，但标签滚到边缘时文字被方角裁掉
+        // （实测「TTY 1」被裁成「Y 1」，字符断在半截）。开 clipToOutline
+        // 并给一个圆角 Outline，内容就按胶囊形状裁——和 iOS 分段控件一致。
+        tabScroll.setClipToOutline(true);
+        tabScroll.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(@NonNull android.view.View v,
+                                             @NonNull android.graphics.Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(22));
+            }
+        });
         tabScroll.addView(tabSegments, new android.widget.HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
         tabRow.addView(tabScroll, new LinearLayout.LayoutParams(0, dp(44), 1f));
@@ -1117,7 +1129,17 @@ public class OxTerminalView extends FrameLayout {
         org.telegram.ox.ui.shell.OxMaterial.Study study = org.telegram.ox.OxMode.getMaterialStudy();
         org.telegram.ox.ui.shell.OxMaterial.Spec control = org.telegram.ox.ui.shell.OxMaterial.resolve(
                 org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL, study, 22);
-        org.telegram.ox.ui.shell.OxMaterial.apply(tabSegments, control, 0xFF292C30, 0);
+        // I-01：胶囊背景画在 tabScroll（不滚动）上，不画在 tabSegments（滚动内容）上。
+        //
+        // 原来背景在 tabSegments 上——它是 HorizontalScrollView 的内容，
+        // 会跟着标签一起横向滚动。实测往左滑后，胶囊的左圆角跟着滚出视口，
+        // 曲线消失，观感奇怪」。
+        //
+        // 改成：背景给外层 tabScroll，内容 tabSegments 透明。这样胶囊是
+        // 一个固定的容器，只有里面的标签在滑——和「胶囊固定、内部文字滑动」
+        // 的要求一致。
+        org.telegram.ox.ui.shell.OxMaterial.apply(tabScroll, control, 0xFF292C30, 0);
+        tabSegments.setBackground(null);
         org.telegram.ox.ui.shell.OxMaterial.apply(tabActions, control, 0xFF292C30, 0);
         org.telegram.ox.ui.shell.OxMaterial.apply(keypad,
                 org.telegram.ox.ui.shell.OxMaterial.resolve(
