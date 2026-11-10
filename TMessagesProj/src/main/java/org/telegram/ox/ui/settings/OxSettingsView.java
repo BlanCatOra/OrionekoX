@@ -32,6 +32,10 @@ public class OxSettingsView extends FrameLayout {
 
     /** G-03：点头像换头像。 */
     @Nullable private Runnable onAvatarClick;
+    /** G-02：搜索条容器。滚动时按方向平移它。 */
+    @Nullable private View searchBar;
+    /** G-02：搜索条位移动画。重复触发时先取消上一个。 */
+    @Nullable private android.animation.ValueAnimator searchBarAnim;
 
     /** G-03：设置点头像的回调。 */
     void setOnAvatarClick(@Nullable Runnable action) {
@@ -404,8 +408,16 @@ public class OxSettingsView extends FrameLayout {
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(SEARCH_FIELD_H));
         searchOuter.addView(searchWrap, swLp);
-        root.addView(searchOuter, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(SEARCH_H)));
+        // G-02：搜索框放进滚动区内部，随内容一起滚走。
+        //
+        // 原来它挂在 root 上、固定钉在顶栏下面。试过「监听 scrollY 再平移」，
+        // 两个坑：addOnScrollChangedListener 在 ScrollView 上不回调；
+        // 换成 setOnScrollChangeListener 后页面确实滚了但搜索框纹丝不动。
+        // 而且只做 translationY 会让它盖在顶栏上、60dp 空间还占着。
+        //
+        // 放进 ScrollView 是最稳的：它本来就是内容的一部分，滚上去就没了，
+        // 滚回顶部自动回来。和 iOS 大标题、Telegram 设置页一个行为。
+        searchBar = searchOuter;
 
         // ---------- 滚动区 ----------
         ScrollView scroll = new ScrollView(context);
@@ -415,6 +427,10 @@ public class OxSettingsView extends FrameLayout {
         content.setOrientation(LinearLayout.VERTICAL);
         // 定稿：滚动区 padding 8px 0 24px
         content.setPadding(0, dp(SCROLL_PAD_TOP), 0, dp(SCROLL_PAD_BOTTOM));
+
+        // G-02：搜索框是滚动内容的第一项。
+        content.addView(searchOuter, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(SEARCH_H)));
 
         // 头像区
         LinearLayout profile = new LinearLayout(context);
@@ -517,6 +533,18 @@ public class OxSettingsView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // G-02：搜索框随滚动隐藏。
+        //
+        // 原来它固定钉在顶部——用户往下翻设置项时，60dp 的搜索条一直占着，
+        // 屏幕上能看到的项少一行。竞品（Chatbox / RikkaHub / Kelivo）干脆
+        // 不做搜索框，靠逻辑树分组；我们保留搜索（27 项，超过 25 的门槛），
+        // 但按 G-02 的实现要点做「上滑隐藏、下滑回来」。
+        //
+        // 用 scrollY 的增量判断方向，不用 OnScrollChangeListener 的
+        // oldScrollY（API 23+ 才有，且部分 ROM 回调不稳）。阈值 8px 防抖，
+        // 避免手指微抖时来回闪。
+        // G-02：不需要滚动监听了——搜索框在 ScrollView 内部，天然随内容滚走。
 
         // 手势条占位
         root.addView(new View(context), new LinearLayout.LayoutParams(
@@ -884,6 +912,46 @@ public class OxSettingsView extends FrameLayout {
      * 抽成独立方法是因为它要在两个地方调：{@code applyStyle()}（换皮肤时
      * 重新上色）和 {@code refreshValues()}（选完头像立刻刷新）。
      */
+    /**
+     * G-02：收起 / 展开搜索条。
+     *
+     * <p>只做 {@code translationY} 不行——实测上移 60dp 后搜索框正好盖在
+     * 顶栏上（它是 header 的下一个兄弟，画在上层），而且那 60dp 的空间还
+     * 占着，页面并没有真的多出一行可见内容。
+     *
+     * <p>所以动画同时驱动两个量：
+     * <ul>
+     *   <li>{@code translationY} 从 0 到 -h（视觉上滑出）</li>
+     *   <li>{@code height} 从 h 到 0（空间真正收掉，scroll 多出 h）</li>
+     * </ul>
+     * 两者同步插值，看起来就是「搜索条被顶上去、下面的内容跟着上移」。
+     */
+    private void animateSearchBar(boolean hide) {
+        if (searchBar == null) return;
+        int h = dp(SEARCH_H);
+        float fromT = searchBar.getTranslationY();
+        float toT = hide ? -h : 0f;
+        int fromH = searchBar.getLayoutParams() == null
+                ? h : searchBar.getLayoutParams().height;
+        int toH = hide ? 0 : h;
+        if (Math.abs(fromT - toT) < 1f && fromH == toH) return;
+        if (searchBarAnim != null) searchBarAnim.cancel();
+        searchBarAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        searchBarAnim.setDuration(200);
+        searchBarAnim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        searchBarAnim.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            if (searchBar == null) return;
+            searchBar.setTranslationY(fromT + (toT - fromT) * f);
+            ViewGroup.LayoutParams lp = searchBar.getLayoutParams();
+            if (lp != null) {
+                lp.height = Math.round(fromH + (toH - fromH) * f);
+                searchBar.setLayoutParams(lp);
+            }
+        });
+        searchBarAnim.start();
+    }
+
     private void refreshAvatarImage() {
         View avatarBox = root.findViewWithTag("avatar");
         if (!(avatarBox instanceof FrameLayout)) return;
