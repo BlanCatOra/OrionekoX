@@ -253,7 +253,7 @@ public class OxPhotoActivity extends OxCardPageActivity {
         d.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         // 相纸是暖白，不跟随深色皮肤变黑——这是实物照片的质感。
         d.setColor(0xFFFDFCF8);
-        d.setCornerRadius(dp(3));
+        d.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_HAIR));
         d.setStroke(Math.max(1, dp(0.5f)), 0x1A000000);
         return d;
     }

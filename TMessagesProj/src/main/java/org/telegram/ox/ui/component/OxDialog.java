@@ -94,7 +94,7 @@ public class OxDialog {
     /** 按钮高度。M3 按钮最小 40dp。 */
     private static final float BTN_H = 48f;
     /** 按钮圆角。全圆角 = 高的一半。 */
-    private static final float BTN_RADIUS = 20f;
+    private static final float BTN_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_PILL;
     /** 按钮字号。 */
     private static final float BTN_SP = 13f;
     /** 按钮最小宽。 */

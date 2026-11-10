@@ -259,7 +259,7 @@ public class OxTypographyPage extends OxMaterialActivity {
                 new android.graphics.drawable.GradientDrawable();
         bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         bg.setColor(color("surface", 0xFFFFFDF7));
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));
         c.setBackground(bg);
         return c;
     }

@@ -204,7 +204,7 @@ public final class OxChatSpec {
     public static final float JUMP_PILL_H = 42f;
 
     /** 胶囊圆角。 */
-    public static final float JUMP_PILL_RADIUS = 21f;
+    public static final float JUMP_PILL_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_PILL;
 
     /** 胶囊左右内边距。 */
     public static final float JUMP_PILL_PAD_H = 16f;
@@ -261,7 +261,7 @@ public final class OxChatSpec {
     public static final float COMPOSER_BTN = 44f;
 
     /** 圆形按钮圆角。 */
-    public static final float COMPOSER_BTN_RADIUS = 22f;
+    public static final float COMPOSER_BTN_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_PILL;
 
     /** 圆形按钮内图标尺寸。 */
     public static final float COMPOSER_ICON = 15f;
@@ -364,7 +364,7 @@ public final class OxChatSpec {
     /** 悬浮胶囊距底边距。 */
     public static final float COMPOSER_MARGIN_B = 15f;
     /** 悬浮胶囊圆角。高度 61 的一半取整，做成完整胶囊。 */
-    public static final float COMPOSER_RADIUS = 30f;
+    public static final float COMPOSER_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_PILL;
     /** 悬浮胶囊阴影高度。 */
     public static final float COMPOSER_SHADOW_DY = 4f;
     /** 列表底部给悬浮胶囊留的空隙。 */
@@ -391,5 +391,5 @@ public final class OxChatSpec {
     public static final float PANEL_H_FALLBACK = 260f;
 
     /** F-01：面板顶部圆角。 */
-    public static final float PANEL_RADIUS = 16f;
+    public static final float PANEL_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_CARD;
 }

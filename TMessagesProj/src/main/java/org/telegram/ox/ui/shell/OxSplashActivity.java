@@ -278,7 +278,7 @@ public class OxSplashActivity extends OxMaterialActivity {
         int accent = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
                 .color("accent", dark ? 0xFFC8EF6A : 0xFF4D6D2E);
         GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(6));
+        background.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_HAIR));
         background.setColor(skipChecked ? accent : 0);
         background.setStroke(dp(1.5f), skipChecked ? accent : OxMaterial.muted(dark));
         skipBox.setBackground(background);
@@ -391,7 +391,7 @@ public class OxSplashActivity extends OxMaterialActivity {
         int accent = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
                 .color("accent", dark ? 0xFFC8EF6A : 0xFF4D6D2E);
         GradientDrawable solid = new GradientDrawable();
-        solid.setCornerRadius(dp(28));
+        solid.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_PILL));
         solid.setColor(accent);
         button.setBackground(solid);
         button.setTextColor(OxMaterial.legibleOn(accent));

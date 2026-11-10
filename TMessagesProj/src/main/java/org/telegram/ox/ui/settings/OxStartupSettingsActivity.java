@@ -105,7 +105,7 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
                     .color("surface", dark ? 0xFF292C30 : 0xFFFFFFFF));
-            bg.setCornerRadius(dp(18));
+            bg.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));
             card.setBackground(bg);
         }
         card.addView(toggle("启动时显示欢迎页", "关闭后直接进入首页，也可以随时在这里预览。",
@@ -136,7 +136,7 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
                     .color("surface", dark ? 0xFF292C30 : 0xFFFFFFFF));
-            bg.setCornerRadius(dp(18));
+            bg.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));
             appsCard.setBackground(bg);
         }
         java.util.List<String> picked = new java.util.ArrayList<>(

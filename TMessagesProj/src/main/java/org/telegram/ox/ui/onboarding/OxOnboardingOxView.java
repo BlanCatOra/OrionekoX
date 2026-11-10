@@ -845,7 +845,7 @@ public class OxOnboardingOxView extends FrameLayout {
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(14), dp(8), dp(14), dp(8));
             GradientDrawable chipBg = new GradientDrawable();
-            chipBg.setCornerRadius(dp(16));
+            chipBg.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));
             chipBg.setColor(0x1A000000 | (color("accent", 0xFFC8EF6A) & 0xFFFFFF));
             chip.setBackground(chipBg);
             chip.setTextColor(color("accent", 0xFFC8EF6A));

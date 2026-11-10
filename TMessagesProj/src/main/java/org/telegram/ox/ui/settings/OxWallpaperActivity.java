@@ -100,7 +100,7 @@ public final class OxWallpaperActivity extends OxMaterialActivity {
             String id=ids[i]; boolean selected=id.equals(OxWallpaper.selectedId());
             tile.setContentDescription(names[i]+(selected?"，已选中":"，选择背景"));
             GradientDrawable outline=new GradientDrawable(); outline.setColor(0xFF25272B);
-            outline.setCornerRadius(dp(18)); outline.setStroke(dp(selected?2:0),0xFFF5F5F7);
+            outline.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD)); outline.setStroke(dp(selected?2:0),0xFFF5F5F7);
             tile.setBackground(outline);tile.setClipToOutline(true);
             ImageView image=new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             image.setImageBitmap(thumbnail(id));

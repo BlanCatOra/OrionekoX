@@ -648,7 +648,7 @@ public class OxFlowPreviewView extends FrameLayout {
         if (se != null) {
             GradientDrawable d = new GradientDrawable();
             d.setShape(GradientDrawable.RECTANGLE);
-            d.setCornerRadius(dp(28));
+            d.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_PILL));
             d.setColor(accent);
             se.setBackground(d);
         }

@@ -89,7 +89,7 @@ public class OxAgentProfileView extends FrameLayout {
     /** 描边按钮宽度。 */
     private static final float OUTLINE_W = 156.3f;
     /** 按钮圆角。 */
-    private static final float BTN_RADIUS = 16f;
+    private static final float BTN_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_CARD;
     /** 按钮字号。 */
     private static final float BTN_SP = 15f;
     /** 两个按钮之间的间距。 */
@@ -98,7 +98,7 @@ public class OxAgentProfileView extends FrameLayout {
     /** 设定文件入口高度。 */
     private static final float FILES_H = 54f;
     /** 设定文件入口圆角。 */
-    private static final float FILES_RADIUS = 16f;
+    private static final float FILES_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_CARD;
     /** 设定文件入口左右外边距。 */
     private static final float FILES_MARGIN_H = 20f;
     /** 设定文件入口顶部间距。 */

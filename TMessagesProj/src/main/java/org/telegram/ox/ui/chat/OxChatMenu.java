@@ -39,7 +39,7 @@ public class OxChatMenu {
     /** 浮层宽度。 */
     private static final float PANEL_W = 196f;
     /** 浮层圆角。 */
-    private static final float PANEL_RADIUS = 24f;
+    private static final float PANEL_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_PILL;
     /** 浮层内边距。 */
     private static final float PANEL_PAD = 7f;
     /** 浮层投影：y 偏移。 */
@@ -52,13 +52,13 @@ public class OxChatMenu {
     /** 每项高度。 */
     private static final float ITEM_H = 48f;
     /** 每项圆角。 */
-    private static final float ITEM_RADIUS = 10f;
+    private static final float ITEM_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_SMALL;
     /** 每项左右内边距。 */
     private static final float ITEM_PAD_H = 10f;
     /** 图标方块尺寸。 */
     private static final float ICON_BOX = 30f;
     /** 图标方块圆角。 */
-    private static final float ICON_BOX_RADIUS = 9f;
+    private static final float ICON_BOX_RADIUS = org.telegram.ox.ui.shell.OxDimens.R_SMALL;
     /** 图标本身尺寸。 */
     private static final float ICON_SIZE = 15f;
     /** 图标方块到文字的间距。 */

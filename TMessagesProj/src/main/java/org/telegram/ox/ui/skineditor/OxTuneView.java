@@ -567,7 +567,7 @@ public class OxTuneView extends FrameLayout {
             GradientDrawable pd = new GradientDrawable();
             pd.setShape(GradientDrawable.RECTANGLE);
             pd.setColor(presetColor);
-            pd.setCornerRadius(dp(8));
+            pd.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_SMALL));
             sw.setBackground(pd);
             sw.setClickable(true);
             sw.setContentDescription("开关");
@@ -733,7 +733,7 @@ public class OxTuneView extends FrameLayout {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setColor(color);
-        d.setCornerRadius(dp(8));
+        d.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_SMALL));
         accentSwatch.setBackground(d);
         hueBar.setColor(color);
         valueBar.setBaseColor(color);

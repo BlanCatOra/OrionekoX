@@ -649,7 +649,7 @@ public class OxTerminalView extends FrameLayout {
         LinearLayout row = new LinearLayout(getContext());row.setGravity(Gravity.TOP);
         row.setPadding(dp(13), dp(13), dp(13), dp(13));
         GradientDrawable fill = new GradientDrawable();fill.setColor(0x0AF5F5F7);
-        fill.setCornerRadius(dp(16));row.setBackground(fill);
+        fill.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));row.setBackground(fill);
         ImageView icon = new ImageView(getContext());
         icon.setImageDrawable(new OxIconDrawable(OxIcons.get("info")));icon.setColorFilter(0xFF9A9EA6);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(17), dp(17));

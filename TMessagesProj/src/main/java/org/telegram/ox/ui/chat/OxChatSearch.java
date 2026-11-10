@@ -189,7 +189,7 @@ public class OxChatSearch extends LinearLayout {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setColor(bg);
-        d.setCornerRadius(dp(20));
+        d.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));
         d.setStroke(dp(1), border);
         setBackground(d);
 

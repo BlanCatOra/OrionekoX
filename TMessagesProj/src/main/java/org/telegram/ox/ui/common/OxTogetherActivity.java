@@ -93,7 +93,7 @@ public class OxTogetherActivity extends OxCardPageActivity {
                 new android.graphics.drawable.GradientDrawable();
         bar.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         bar.setColor(color("surface", 0xFFFFFDF7));
-        bar.setCornerRadius(dp(14));
+        bar.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));
         edit.setBackground(bar);
         edit.setClickable(true);
         edit.setFocusable(true);

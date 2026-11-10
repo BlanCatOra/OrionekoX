@@ -574,7 +574,7 @@ public class OxChatView extends FrameLayout {
         quoteBar.setPadding(dp(12), dp(6), dp(8), dp(6));
         GradientDrawable quoteBg = new GradientDrawable();
         quoteBg.setShape(GradientDrawable.RECTANGLE);
-        quoteBg.setCornerRadius(dp(12));
+        quoteBg.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));
         quoteBar.setBackground(quoteBg);
 
         // 左侧竖线
@@ -635,7 +635,7 @@ public class OxChatView extends FrameLayout {
         attachBar.setPadding(dp(12), dp(8), dp(8), dp(8));
         android.graphics.drawable.GradientDrawable attachBg =
                 new android.graphics.drawable.GradientDrawable();
-        attachBg.setCornerRadius(dp(12));
+        attachBg.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));
         attachBg.setColor(org.telegram.ox.ui.shell.OxMaterial.surface(SkinEngine.isDark()));
         attachBar.setBackground(attachBg);
         FrameLayout.LayoutParams attachLp = new FrameLayout.LayoutParams(
@@ -1423,7 +1423,7 @@ public class OxChatView extends FrameLayout {
             preview.setImageBitmap(thumb);
             android.graphics.drawable.GradientDrawable frame =
                     new android.graphics.drawable.GradientDrawable();
-            frame.setCornerRadius(dp(8));
+            frame.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_SMALL));
             preview.setBackground(frame);
             preview.setClipToOutline(true);
             LinearLayout.LayoutParams thumbLp =
@@ -1593,7 +1593,7 @@ public class OxChatView extends FrameLayout {
         if (jumpArrow.getChildCount() > 0) {
             ((ImageView) jumpArrow.getChildAt(0)).setColorFilter(fg);
         }
-        GradientDrawable quoteSurface=new GradientDrawable();quoteSurface.setColor(hdBg);quoteSurface.setCornerRadius(dp(16));quoteSurface.setStroke(dp(1),hdBorder);quoteBar.setBackground(quoteSurface);
+        GradientDrawable quoteSurface=new GradientDrawable();quoteSurface.setColor(hdBg);quoteSurface.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_CARD));quoteSurface.setStroke(dp(1),hdBorder);quoteBar.setBackground(quoteSurface);
         styleQuote(fg,muted,page.color("accent",fg));
 
     }
