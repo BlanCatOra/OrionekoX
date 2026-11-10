@@ -540,6 +540,17 @@ final class MessageRow extends FrameLayout {
 
     void bind(@NonNull ChatMessage msg,@Nullable Boolean savedExpanded) {
         bound = msg;
+        // F-11：给气泡本身设无障碍语义，TalkBack 念「谁说的、什么类型、内容摘要」。
+        //
+        // 原来只有子 View 的零散 contentDescription，TalkBack 会把整块
+        // 念一遍，听不出「谁说的」。现在整行一句话。
+        setContentDescription(org.telegram.ox.ui.chat.OxMessageA11y.describe(
+                msg.isOut(),
+                msg.sender(),
+                org.telegram.ox.ui.chat.OxMessageA11y.fromChatKind(msg.kind.name()),
+                msg.text(),
+                msg.entry.fileName,
+                formatTime(msg.ts())));
         String status = deliveryLabel(msg.entry.delivery);
         delivery.setText(status);
         delivery.setVisibility(status.isEmpty() ? GONE : VISIBLE);
