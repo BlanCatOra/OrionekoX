@@ -2,6 +2,8 @@ package org.telegram.ox.ui.chat;
 
 import android.graphics.BitmapFactory;
 import android.os.Handler;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import android.os.Looper;
 import org.json.*;
 import org.telegram.ox.*;
@@ -76,15 +78,35 @@ public final class OxChatSession {
     private int owners;
     private final Runnable wake=()->IO.execute(this::refreshAndStart);
 
+    /**
+     * 会话 key（F06.3）。
+     *
+     * <p>「独立于 Activity 的每 Agent 会话」靠这个 key 落地：同一个 Agent
+     * 不管从哪个 Activity 打开都拿到同一个会话实例，不同 Agent 互不干扰。
+     * 群聊用 {@code group:} 前缀，和 Agent 分开——id 撞了也不会串。
+     *
+     * <p>抽成纯函数是为了能单测：{@link #open} 依赖 OxAgent 和 Android 运行时。
+     */
+    @NonNull
+    static String sessionKey(@Nullable String agentId) {
+        return OxSessionKeys.agent(agentId);
+    }
+
+    /** 群聊会话 key。 */
+    @NonNull
+    static String groupSessionKey(long groupId) {
+        return OxSessionKeys.group(groupId);
+    }
+
     public static synchronized OxChatSession open(OxAgent agent){
-        String key="agent:"+agent.id;OxChatSession session=SESSIONS.get(key);
+        String key=sessionKey(agent.id);OxChatSession session=SESSIONS.get(key);
         if(session==null){session=new OxChatSession(agent,0,key);SESSIONS.put(key,session);}else session.agent=agent;
         session.owners++;return session;
     }
     public static synchronized OxChatSession openGroup(long groupId){
         groupId=OxGroupStore.canonicalId(groupId);
         if(groupId<=0)throw new IllegalArgumentException("group id");
-        String key="group:"+groupId;OxChatSession session=SESSIONS.get(key);
+        String key=groupSessionKey(groupId);OxChatSession session=SESSIONS.get(key);
         if(session==null){session=new OxChatSession(null,groupId,key);SESSIONS.put(key,session);}
         session.owners++;return session;
     }
