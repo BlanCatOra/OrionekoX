@@ -272,29 +272,40 @@ public final class OxAgentConfig {
             if (probe == null) probe = agent;
             probe.baseUrl = url;
             probe.apiKey = apiKey.getText().toString().trim();
-            org.telegram.ox.OxModelHub.fetchModels(probe, (list, error) -> {
+            // B-03：三态 + 多选 + 能力徽章。
+            //
+            // 原来只有「成功」一条路：失败弹 toast、空列表弹 toast，用户
+            // 不知道是网络问题还是后端没模型；而且是单选、点一下就生效，
+            // 误触无法撤销（B-03 明确说 RikkaHub 的「立即生效无确认」是缺陷）。
+            org.telegram.ox.OxModelHub.fetchModelInfo(probe, (infos, error) -> {
                 fetch.setEnabled(true);
                 fetch.setText("从后端获取模型列表");
                 if (error != null && !error.isEmpty()) {
-                    org.telegram.ox.ui.component.OxDialog.toast(activity,
-                            "获取失败：" + error);
+                    // error 态：说清原因 + 给重试按钮。
+                    org.telegram.ox.ui.component.OxDialog.confirm(activity,
+                            "获取模型失败", error, "重试",
+                            () -> fetch.performClick(), false);
                     return;
                 }
-                if (list == null || list.isEmpty()) {
-                    org.telegram.ox.ui.component.OxDialog.toast(activity, "后端没有返回模型");
+                if (infos == null || infos.isEmpty()) {
+                    org.telegram.ox.ui.component.OxDialog.confirm(activity,
+                            "后端没有返回模型",
+                            "这个地址的 /models 返回了空列表。检查 Base URL 是否带 /v1，"
+                                    + "或者后端是否需要额外权限。", "重试",
+                            () -> fetch.performClick(), false);
                     return;
                 }
-                org.telegram.ox.ui.component.OxDialog.Item[] items =
-                        new org.telegram.ox.ui.component.OxDialog.Item[list.size()];
-                for (int i = 0; i < list.size(); i++) {
-                    items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
-                            list.get(i), false, list.get(i).equals(model.getText().toString().trim()));
+                String[] labels = new String[infos.size()];
+                String[] badges = new String[infos.size()];
+                boolean[] selected = new boolean[infos.size()];
+                String current = model.getText().toString().trim();
+                for (int i = 0; i < infos.size(); i++) {
+                    labels[i] = infos.get(i).id;
+                    badges[i] = infos.get(i).badges();
+                    selected[i] = infos.get(i).id.equals(current);
                 }
-                // 标题带上实际来源（F01）。
-                //
-                // 原来标题只写「选择模型」——用户不知道这些模型是从哪个
-                // 后端拉来的。同一个模型名在不同 Provider 下可能是不同东西，
-                // 标清来源才知道自己在选什么。
+                // 标题带上实际来源（F01）：同一个模型名在不同 Provider 下
+                // 可能是不同东西，标清来源才知道自己在选什么。
                 String host = url;
                 try {
                     java.net.URL u = new java.net.URL(url);
@@ -302,8 +313,28 @@ public final class OxAgentConfig {
                 } catch (Throwable ignored) {
                     // 解析不出来就用原串，不因为格式化失败挡住选模型。
                 }
-                OxDialog.sheet(activity, "选择模型 · " + host + " · " + list.size() + " 个",
-                        items, which -> model.setText(list.get(which)));
+                OxDialog.multiSheet(activity,
+                        "\u9009\u62e9\u6a21\u578b \u00b7 " + host,
+                        labels, badges, selected, picked -> {
+                            // B-03：多选后只显示选中的。
+                            // agent.model 是单值（一个 Agent 同时只跑一个模型），
+                            // 所以取第一个勾选的作为当前模型；其余的记进
+                            // agent.modelPool，聊天页的模型选择器会用到。
+                            if (picked == null || picked.isEmpty()) {
+                                org.telegram.ox.ui.component.OxDialog.toast(activity,
+                                        "\u6ca1\u9009\u4efb\u4f55\u6a21\u578b\uff0c\u4fdd\u6301\u539f\u503c");
+                                return;
+                            }
+                            java.util.List<String> chosen = new java.util.ArrayList<>();
+                            for (int idx : picked) chosen.add(labels[idx]);
+                            model.setText(chosen.get(0));
+                            agent.modelPool = chosen;
+                            if (chosen.size() > 1) {
+                                org.telegram.ox.ui.component.OxDialog.toast(activity,
+                                        "\u5df2\u9009 " + chosen.size()
+                                                + " \u4e2a\uff0c\u5f53\u524d\u7528 " + chosen.get(0));
+                            }
+                        });
             });
         });
         col.addView(fetch, fieldLp(activity));

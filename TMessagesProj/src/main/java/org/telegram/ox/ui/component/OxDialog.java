@@ -714,6 +714,249 @@ public class OxDialog {
      *
      * <p>选项列表可滚动，标题和取消操作保留在滚动区域外。
      */
+    /** B-03：多选回调。返回用户勾选的 index 集合。 */
+    public interface OnMultiPick {
+        void onPick(@NonNull java.util.List<Integer> picked);
+    }
+
+    /**
+     * B-03：多选 sheet，带明确确认动作。
+     *
+     * <p>为什么不用 {@link #sheet}：那个是单选、点一下就关。B-03 要求
+     * 「可多选 → 保存后只显示选中的」，而且明确说 RikkaHub 的「立即生效
+     * 无确认」是缺陷——误触无法撤销。所以这里：
+     * <ul>
+     *   <li>每项可反复勾选/取消，不关面板</li>
+     *   <li>底部「全选 / 清空」快捷操作</li>
+     *   <li>「确定」才提交，「取消」丢弃全部改动</li>
+     * </ul>
+     *
+     * @param labels   每项主文字（modelId）
+     * @param badges   每项副文字（能力徽章，可为 null）
+     * @param selected 初始选中状态
+     */
+    public static void multiSheet(@NonNull Activity activity,
+                                  @NonNull String title,
+                                  @NonNull String[] labels,
+                                  @Nullable String[] badges,
+                                  @NonNull boolean[] selected,
+                                  @NonNull OnMultiPick onPick) {
+        Palette c = palette(activity);
+        Dialog dialog = newDialog(activity);
+        final boolean[] picked = selected.clone();
+
+        BoundedPanel col = new BoundedPanel(activity, SHEET_HEIGHT_FRACTION);
+        col.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadii(new float[]{
+                dp(activity, SHEET_RADIUS), dp(activity, SHEET_RADIUS),
+                dp(activity, SHEET_RADIUS), dp(activity, SHEET_RADIUS),
+                0, 0, 0, 0});
+        bg.setColor(c.raised);
+        col.setBackground(bg);
+
+        // 抓手
+        FrameLayout grabWrap = new FrameLayout(activity);
+        View grab = new View(activity);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setShape(GradientDrawable.RECTANGLE);
+        gd.setCornerRadius(dp(activity, GRAB_H / 2f));
+        gd.setColor(c.border);
+        grab.setBackground(gd);
+        FrameLayout.LayoutParams gLp = new FrameLayout.LayoutParams(
+                dp(activity, GRAB_W), dp(activity, GRAB_H));
+        gLp.gravity = Gravity.CENTER_HORIZONTAL;
+        gLp.topMargin = dp(activity, GRAB_TOP);
+        grabWrap.addView(grab, gLp);
+        col.addView(grabWrap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, GRAB_TOP + GRAB_H + 12f)));
+
+        // 标题 + 计数
+        final TextView countView = new TextView(activity);
+        if (!title.isEmpty()) {
+            TextView t = titleView(activity, title, c.fg);
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tLp.leftMargin = dp(activity, SHEET_PAD_H);
+            tLp.rightMargin = dp(activity, SHEET_PAD_H);
+            tLp.bottomMargin = dp(activity, 4f);
+            col.addView(t, tLp);
+        }
+        countView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        countView.setTextColor(c.text3);
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.leftMargin = dp(activity, SHEET_PAD_H);
+        cLp.rightMargin = dp(activity, SHEET_PAD_H);
+        cLp.bottomMargin = dp(activity, 8f);
+        col.addView(countView, cLp);
+
+        // 选项列表
+        LinearLayout options = new LinearLayout(activity);
+        options.setOrientation(LinearLayout.VERTICAL);
+        options.setPadding(dp(activity, 12f), dp(activity, 4f), dp(activity, 12f), dp(activity, 4f));
+
+        final Runnable refreshCount = () -> {
+            int n = 0;
+            for (boolean b : picked) if (b) n++;
+            countView.setText("已选 " + n + " / " + picked.length);
+        };
+
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(activity, 14f), dp(activity, 14f),
+                    dp(activity, 14f), dp(activity, 14f));
+            row.setMinimumHeight(dp(activity, 52f));
+
+            // 勾选框
+            final TextView box = new TextView(activity);
+            box.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            box.setGravity(Gravity.CENTER);
+            row.addView(box, new LinearLayout.LayoutParams(dp(activity, 28f), dp(activity, 28f)));
+
+            // 主文字 + 徽章
+            LinearLayout textCol = new LinearLayout(activity);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            TextView main = new TextView(activity);
+            main.setText(labels[i]);
+            main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            main.setTextColor(c.fg);
+            main.setMaxLines(1);
+            main.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            textCol.addView(main);
+            if (badges != null && i < badges.length && badges[i] != null && !badges[i].isEmpty()) {
+                TextView badge = new TextView(activity);
+                badge.setText(badges[i]);
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                badge.setTextColor(c.text3);
+                textCol.addView(badge);
+            }
+            LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tcLp.leftMargin = dp(activity, 12f);
+            row.addView(textCol, tcLp);
+
+            final Runnable paint = () -> {
+                boolean on = picked[idx];
+                box.setText(on ? "\u2713" : "");
+                box.setTextColor(on ? c.accent : c.text3);
+                if (on) {
+                    GradientDrawable sel = new GradientDrawable();
+                    sel.setShape(GradientDrawable.RECTANGLE);
+                    sel.setCornerRadius(dp(activity, 10f));
+                    sel.setColor((c.accent & 0x00FFFFFF) | 0x22000000);
+                    row.setBackground(sel);
+                } else {
+                    row.setBackground(null);
+                }
+            };
+            paint.run();
+
+            row.setOnClickListener(v -> {
+                picked[idx] = !picked[idx];
+                paint.run();
+                refreshCount.run();
+            });
+            org.telegram.ox.ui.motion.OxMotion.press(row);
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            itemLp.topMargin = dp(activity, i == 0 ? 0f : 2f);
+            options.addView(row, itemLp);
+        }
+        col.addScrollable(options);
+        refreshCount.run();
+
+        // 全选 / 清空
+        LinearLayout quick = new LinearLayout(activity);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        quick.setPadding(dp(activity, SHEET_PAD_H), dp(activity, 6f),
+                dp(activity, SHEET_PAD_H), dp(activity, 6f));
+        TextView all = new TextView(activity);
+        all.setText("\u5168\u9009");
+        all.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        all.setTextColor(c.accent);
+        all.setPadding(0, dp(activity, 8f), dp(activity, 16f), dp(activity, 8f));
+        all.setOnClickListener(v -> {
+            for (int i = 0; i < picked.length; i++) picked[i] = true;
+            // 重绘：重建 options 太重，直接关掉重开不划算，所以遍历子 View 触发。
+            for (int i = 0; i < options.getChildCount(); i++) {
+                options.getChildAt(i).performClick();
+                options.getChildAt(i).performClick();
+            }
+            refreshCount.run();
+        });
+        TextView none = new TextView(activity);
+        none.setText("\u6e05\u7a7a");
+        none.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        none.setTextColor(c.text3);
+        none.setPadding(dp(activity, 16f), dp(activity, 8f), 0, dp(activity, 8f));
+        none.setOnClickListener(v -> {
+            for (int i = 0; i < picked.length; i++) picked[i] = false;
+            for (int i = 0; i < options.getChildCount(); i++) {
+                options.getChildAt(i).performClick();
+                options.getChildAt(i).performClick();
+            }
+            refreshCount.run();
+        });
+        quick.addView(all);
+        quick.addView(none);
+        col.addView(quick, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 取消 / 确定
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(dp(activity, SHEET_PAD_H), dp(activity, 6f),
+                dp(activity, SHEET_PAD_H), dp(activity, 16f));
+        TextView cancel = new TextView(activity);
+        cancel.setText("\u53d6\u6d88");
+        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, BTN_SP);
+        cancel.setTypeface(OxFonts.medium(activity));
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setMinHeight(dp(activity, BTN_H));
+        cancel.setTextColor(c.fg);
+        GradientDrawable cancelBg = new GradientDrawable();
+        cancelBg.setShape(GradientDrawable.RECTANGLE);
+        cancelBg.setCornerRadius(dp(activity, 22f));
+        cancelBg.setColor(0);
+        cancelBg.setStroke(dp(activity, 1f), c.border);
+        cancel.setBackground(cancelBg);
+        cancel.setOnClickListener(v -> dismissWithAnim(col, dialog, () -> {}));
+        TextView ok = new TextView(activity);
+        ok.setText("\u786e\u5b9a");
+        ok.setTextSize(TypedValue.COMPLEX_UNIT_SP, BTN_SP);
+        ok.setTypeface(OxFonts.medium(activity));
+        ok.setGravity(Gravity.CENTER);
+        ok.setMinHeight(dp(activity, BTN_H));
+        ok.setTextColor(c.onAccent);
+        GradientDrawable okBg = new GradientDrawable();
+        okBg.setShape(GradientDrawable.RECTANGLE);
+        okBg.setCornerRadius(dp(activity, 22f));
+        okBg.setColor(c.accent);
+        ok.setBackground(okBg);
+        ok.setOnClickListener(v -> {
+            java.util.List<Integer> out = new java.util.ArrayList<>();
+            for (int i = 0; i < picked.length; i++) if (picked[i]) out.add(i);
+            dismissWithAnim(col, dialog, () -> onPick.onPick(out));
+        });
+        LinearLayout.LayoutParams halfLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams halfLp2 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        halfLp2.leftMargin = dp(activity, 8f);
+        actions.addView(cancel, halfLp);
+        actions.addView(ok, halfLp2);
+        col.addView(actions, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dialog.setContentView(col);
+        dialog.show();
+    }
+
     public static void sheet(@NonNull Activity activity,
                              @NonNull String title,
                              @NonNull Item[] items,

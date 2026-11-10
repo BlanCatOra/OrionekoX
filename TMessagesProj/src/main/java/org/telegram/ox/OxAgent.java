@@ -1,5 +1,6 @@
 package org.telegram.ox;
 
+import androidx.annotation.Nullable;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -17,6 +18,14 @@ public class OxAgent {
     public String baseUrl;   // OpenAI-compatible endpoint root, e.g. https://api.deepseek.com - empty => offline echo mode
     public String apiKey;    // TODO(M3): move into encrypted Vault
     public String model;
+    /**
+     * B-03：用户从后端勾选过的模型池。
+     *
+     * <p>{@link #model} 是当前实际在用的那一个（一个 Agent 同时只跑一个），
+     * 这里是用户勾选的全部，聊天页的模型选择器从这里出列表，不用每次重新
+     * fetch。空列表表示没勾过，回落到只认 {@link #model}。
+     */
+    @Nullable public java.util.List<String> modelPool;
     public boolean builtIn;
     public boolean pinned;    // sticks to the top of the agents block in the chat list
     public boolean archived;  // hidden from the main agents block; lives in an Archived section
@@ -97,6 +106,15 @@ public class OxAgent {
         a.remark = o.optString("remark", "");
         a.firstMes = o.optString("first_mes", "");
         a.avatarPath = o.optString("avatar_path", "");
+        org.json.JSONArray pool = o.optJSONArray("model_pool");
+        if (pool != null && pool.length() > 0) {
+            java.util.List<String> list = new java.util.ArrayList<>();
+            for (int i = 0; i < pool.length(); i++) {
+                String m = pool.optString(i, "");
+                if (!m.isEmpty()) list.add(m);
+            }
+            a.modelPool = list;
+        }
         a.providerId = o.optString("provider_id", "custom");
         JSONArray h = o.optJSONArray("headers");
         a.headers = h == null ? new JSONArray() : h;
@@ -150,6 +168,11 @@ public class OxAgent {
         o.put("remark", remark == null ? "" : remark);
         o.put("first_mes", firstMes == null ? "" : firstMes);
         o.put("avatar_path", avatarPath == null ? "" : avatarPath);
+        if (modelPool != null && !modelPool.isEmpty()) {
+            org.json.JSONArray pool = new org.json.JSONArray();
+            for (String m : modelPool) pool.put(m);
+            o.put("model_pool", pool);
+        }
         o.put("provider_id", providerId == null ? "custom" : providerId);
         o.put("headers", headers == null ? new JSONArray() : headers);
         o.put("skill_ids", skillIds == null ? new JSONArray() : skillIds);

@@ -1,6 +1,7 @@
 package org.telegram.ox;
 
 
+import androidx.annotation.Nullable;
 import androidx.annotation.NonNull;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -315,6 +316,146 @@ public class OxModelHub {
 
     public interface ModelsCallback {
         void onResult(java.util.List<String> ids, String error);
+    }
+
+    /**
+     * B-03：带能力信息的模型条目。
+     *
+     * <p>后端返回的 /models 里，OpenAI 兼容接口通常只给 id；但有些实现
+     * （OpenRouter、vLLM、LM Studio）会带 context_length、capabilities 之类。
+     * 能读到就填，读不到留默认——不猜。
+     */
+    public static final class ModelInfo {
+        @NonNull public final String id;
+        /** 上下文长度，0 表示后端没说。 */
+        public final int contextLength;
+        /** 是否支持工具调用，null 表示后端没说。 */
+        @Nullable public final Boolean tools;
+        /** 是否支持视觉输入，null 表示后端没说。 */
+        @Nullable public final Boolean vision;
+        /** 是否推理模型，null 表示后端没说。 */
+        public final Boolean reasoning;
+
+        public ModelInfo(@NonNull String id, int contextLength,
+                         @Nullable Boolean tools, @Nullable Boolean vision,
+                         @Nullable Boolean reasoning) {
+            this.id = id;
+            this.contextLength = contextLength;
+            this.tools = tools;
+            this.vision = vision;
+            this.reasoning = reasoning;
+        }
+
+        /** B-03：能力徽章串，照 RikkaHub 的 T / 图 / 推 / 1.1M。 */
+        @NonNull
+        public String badges() {
+            StringBuilder out = new StringBuilder();
+            if (Boolean.TRUE.equals(tools)) out.append("T ");
+            if (Boolean.TRUE.equals(vision)) out.append("\u56fe ");
+            if (Boolean.TRUE.equals(reasoning)) out.append("\u63a8 ");
+            if (contextLength > 0) {
+                if (contextLength >= 1_000_000) {
+                    out.append(String.format(java.util.Locale.ROOT, "%.1fM",
+                            contextLength / 1_000_000f));
+                } else if (contextLength >= 1000) {
+                    out.append(contextLength / 1000).append("K");
+                } else {
+                    out.append(contextLength);
+                }
+            }
+            return out.toString().trim();
+        }
+    }
+
+    /** B-03：带能力信息的回调。 */
+    public interface ModelInfoCallback {
+        void onResult(java.util.List<ModelInfo> models, String error);
+    }
+
+    /**
+     * B-03：拉模型列表并尽量读出能力信息。
+     *
+     * <p>和 {@link #fetchModels(OxAgent, ModelsCallback)} 走同一个端点，
+     * 只是多解析几个可选字段。字段缺失时对应能力留 null，UI 不显示徽章——
+     * 不猜「大概支持工具」。
+     */
+    public static void fetchModelInfo(final OxAgent agent, @NonNull final ModelInfoCallback cb) {
+        if (agent == null || agent.baseUrl == null || agent.baseUrl.trim().isEmpty()) {
+            OxRuntime.runOnUi(() -> cb.onResult(new ArrayList<>(), "Base URL is empty"));
+            return;
+        }
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String url = agent.baseUrl.replaceAll("/+$", "") + "/models";
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setRequestMethod("GET");
+                if (agent.apiKey != null && !agent.apiKey.trim().isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + agent.apiKey);
+                }
+                applyHeaders(conn, agent);
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(30_000);
+                int code = conn.getResponseCode();
+                String raw = code == 200 ? readAll(conn.getInputStream()) : readAll(conn.getErrorStream());
+                if (code != 200) {
+                    final String msg = "HTTP " + code + (raw.isEmpty() ? "" : ": " + raw.substring(0, Math.min(raw.length(), 160)));
+                    OxRuntime.runOnUi(() -> cb.onResult(new ArrayList<>(), msg));
+                    return;
+                }
+                JSONObject obj = new JSONObject(raw);
+                JSONArray data = obj.optJSONArray("data");
+                if (data == null) data = obj.optJSONArray("models");
+                java.util.List<ModelInfo> out = new ArrayList<>();
+                if (data != null) {
+                    for (int i = 0; i < data.length(); i++) {
+                        JSONObject m = data.optJSONObject(i);
+                        String id = m == null ? data.optString(i)
+                                : m.optString("id", m.optString("name", ""));
+                        if (id == null || id.isEmpty()) continue;
+                        String lower = id.toLowerCase();
+                        if (lower.contains("embedding") || lower.contains("whisper") || lower.contains("tts")
+                                || lower.contains("dall-e") || lower.contains("moderation")) {
+                            continue;
+                        }
+                        int ctx = 0;
+                        Boolean tools = null, vision = null, reasoning = null;
+                        if (m != null) {
+                            ctx = m.optInt("context_length", m.optInt("context_window", 0));
+                            JSONObject caps = m.optJSONObject("capabilities");
+                            if (caps != null) {
+                                if (caps.has("tools")) tools = caps.optBoolean("tools");
+                                if (caps.has("vision")) vision = caps.optBoolean("vision");
+                                if (caps.has("reasoning")) reasoning = caps.optBoolean("reasoning");
+                            }
+                            // OpenRouter 风格：architecture.input_modalities
+                            JSONObject arch = m.optJSONObject("architecture");
+                            if (arch != null && vision == null) {
+                                JSONArray mods = arch.optJSONArray("input_modalities");
+                                if (mods != null) {
+                                    for (int k = 0; k < mods.length(); k++) {
+                                        if ("image".equals(mods.optString(k))) { vision = true; break; }
+                                    }
+                                }
+                            }
+                        }
+                        boolean dup = false;
+                        for (ModelInfo existing : out) if (existing.id.equals(id)) { dup = true; break; }
+                        if (dup) continue;
+                        out.add(new ModelInfo(id, ctx, tools, vision, reasoning));
+                    }
+                }
+                java.util.Collections.sort(out, (a, b) -> a.id.compareToIgnoreCase(b.id));
+                final java.util.List<ModelInfo> result = out;
+                OxRuntime.runOnUi(() -> cb.onResult(result,
+                        result.isEmpty() ? "No models returned" : null));
+            } catch (Exception e) {
+                final String msg = e.getClass().getSimpleName() + ": " + e.getMessage();
+                OxRuntime.runOnUi(() -> cb.onResult(new ArrayList<>(), msg));
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "ox-model-info").start();
     }
 
     /** GET /models with the agent's auth and custom headers. */
