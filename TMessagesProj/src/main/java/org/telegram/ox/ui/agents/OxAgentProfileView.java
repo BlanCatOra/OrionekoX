@@ -127,6 +127,11 @@ public class OxAgentProfileView extends FrameLayout {
         void onBlock();
     }
 
+    /** F-06：头像点击回调。 */
+    public interface OnAvatarClick {
+        void onAvatarClick();
+    }
+
     /** 编辑回调。 */
     public interface OnEdit {
         void onEdit();
@@ -141,6 +146,8 @@ public class OxAgentProfileView extends FrameLayout {
     @Nullable private OnMore onMore;
     @Nullable private OnBlock onBlock;
     @Nullable private OnEdit onEdit;
+    /** F-06：头像点击回调。 */
+    @Nullable private OnAvatarClick onAvatarClick;
     @Nullable private OnFiles onFiles;
 
     @NonNull private final LinearLayout root;
@@ -220,6 +227,10 @@ public class OxAgentProfileView extends FrameLayout {
         avatarImage = new android.widget.ImageView(context);
         avatarImage.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         avatarImage.setVisibility(android.view.View.GONE);
+        // F-06：头像独立点击区。点头像改头像，点「编辑」只改昵称。
+        avatarView.setOnClickListener(v -> {
+            if (onAvatarClick != null) onAvatarClick.onAvatarClick();
+        });
         avatarView.addView(avatarImage, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // E01：头像本身要可点——用户第一反应是点头像换头像，不是先找
@@ -453,6 +464,16 @@ public class OxAgentProfileView extends FrameLayout {
 
     public void setOnEdit(@Nullable OnEdit l) {
         this.onEdit = l;
+    }
+
+    /** F-06：头像独立点击区。 */
+    public void setOnAvatarClick(@Nullable OnAvatarClick l) {
+        this.onAvatarClick = l;
+        if (avatarView != null) {
+            avatarView.setClickable(l != null);
+            avatarView.setFocusable(l != null);
+            avatarView.setContentDescription(l != null ? "\u4fee\u6539\u5934\u50cf" : null);
+        }
     }
 
     public void setOnFiles(@Nullable OnFiles l) {

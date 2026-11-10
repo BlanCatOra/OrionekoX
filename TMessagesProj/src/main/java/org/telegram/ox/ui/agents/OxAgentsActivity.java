@@ -200,6 +200,8 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
 
         // 编辑：进编辑器
         profile.setOnEdit(() -> editAgent(agent, profile));
+        // F-06：头像独立点击区，点头像走选图流程。
+        profile.setOnAvatarClick(() -> pickAvatarFor(agent.id, profile));
 
         // 文件数量
         java.io.File[] files = org.telegram.ox.OxAgentStore.workspaceDir(agent.id).listFiles();
@@ -264,8 +266,87 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
     }
 
     /** 编辑 Agent：进编辑器。 */
+    /**
+     * F-06：编辑 = 只改昵称。
+     *
+     * <p>原来这里打开 {@code OxAgentEditor}——一个含昵称、温度、maxTokens、
+     * 头像、provider、toolPolicy 的完整编辑器。用户点「编辑」看到一大堆
+     * 参数，不是「改个名字」。
+     *
+     * <p>现在只弹昵称输入框，单行，最多 20 字。头像走独立入口
+     * （{@link OxAgentProfileView#setOnAvatarClick}）。
+     */
     private void editAgent(@NonNull OxAgentListView.Agent agent,
                            @NonNull OxAgentProfileView profile) {
+        org.telegram.ox.OxAgent found = null;
+        for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
+            if (x.id.equals(agent.id)) { found = x; break; }
+        }
+        if (found == null) {
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    "\u627e\u4e0d\u5230\u8fd9\u4e2a Agent");
+            return;
+        }
+        final org.telegram.ox.OxAgent a = found;
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setText(a.name == null ? "" : a.name);
+        input.setSingleLine(true);
+        input.setSelection(input.getText().length());
+        // 最多 20 字（F-06 要求）。
+        input.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(20)});
+        org.telegram.ox.ui.component.OxDialog.editText(this,
+                "\u4fee\u6539\u6635\u79f0", input, "\u4fdd\u5b58",
+                name -> {
+                    String trimmed = name == null ? "" : name.trim();
+                    if (trimmed.isEmpty()) {
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                                "\u6635\u79f0\u4e0d\u80fd\u4e3a\u7a7a");
+                        return;
+                    }
+                    a.name = trimmed;
+                    org.telegram.ox.OxAgentStore.saveAgent(a);
+                    // 立即更新当前页显示。
+                    profile.setProfile(trimmed, "");
+                });
+    }
+
+    /**
+     * F-06：头像独立入口。
+     *
+     * <p>点头像 → 选图 → 裁切 → 存盘 → 刷新资料页。和「编辑」（只改昵称）
+     * 完全分开，照 RikkaHub 的 Change Avatar 做法。
+     */
+    private void pickAvatarFor(@NonNull String agentId,
+                               @NonNull OxAgentProfileView profile) {
+        avatarPickAgentId = agentId;
+        avatarPickDone = path -> {
+            if (path == null || path.isEmpty()) return;
+            org.telegram.ox.OxAgent a = org.telegram.ox.OxAgentStore.loadAgent(agentId);
+            if (a == null) return;
+            a.avatarPath = path;
+            org.telegram.ox.OxAgentStore.saveAgent(a);
+            // 刷新资料页头像。
+            profile.setProfile(a.name == null ? agentId : a.name, "");
+        };
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT);
+            i.setType("image/*");
+            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i, PICK_AVATAR);
+        } catch (Throwable t) {
+            avatarPickAgentId = null;
+            avatarPickDone = null;
+            org.telegram.ox.ui.component.OxDialog.alert(this, "\u6253\u4e0d\u5f00\u56fe\u7247\u9009\u62e9\u5668",
+                    "\u8bf7\u786e\u8ba4\u7cfb\u7edf\u6587\u4ef6\u5e94\u7528\u53ef\u7528\uff0c\u7a0d\u540e\u91cd\u8bd5\u3002");
+        }
+    }
+
+    /** F-06 原实现，保留给「完整设置」入口（如果以后需要）。 */
+    private void editAgentFull(@NonNull OxAgentListView.Agent agent,
+                               @NonNull OxAgentProfileView profile) {
         try {
             org.telegram.ox.OxAgent found = null;
             for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
