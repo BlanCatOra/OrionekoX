@@ -137,26 +137,13 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
             // OxAgentConfig.show 原来只在「新建 Agent」时调一次——建完之后
             // 想改 Base URL、Key 或换模型，没有任何入口。F01 要求「全局
             // Provider 管理」，建完就锁死不算管理。
-            // B-09：删掉「导出对话」菜单项。原来这一项点了只弹「导出功能
-            // 开发中」——死入口。竞品五个 app 都没有导出对话。
+            // F-10：删掉「编辑资料」和「Provider 配置」两个二级入口。
+            // 两者都已平铺到资料页（编辑按钮 / Provider 配置行），
+            // 「更多」只剩删除。
             org.telegram.ox.ui.component.OxDialog.Item[] items = {
-                    new org.telegram.ox.ui.component.OxDialog.Item("\u7f16\u8f91\u8d44\u6599"),
-                    new org.telegram.ox.ui.component.OxDialog.Item("Provider \u914d\u7f6e"),
                     new org.telegram.ox.ui.component.OxDialog.Item("\u5220\u9664 Agent", true, false),
             };
-            org.telegram.ox.ui.component.OxDialog.sheet(this, "\u66f4\u591a", items, which -> {
-                switch (which) {
-                    case 0:
-                        editAgent(agent, profile);
-                        break;
-                    case 1:
-                        openProviderConfig(agent);
-                        break;
-                    default:
-                        deleteAgent(agent);
-                        break;
-                }
-            });
+            org.telegram.ox.ui.component.OxDialog.sheet(this, "\u66f4\u591a", items, which -> deleteAgent(agent));
         });
 
         // 设定文件：跳到 7-3 的页面
@@ -199,6 +186,8 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         profile.setOnEdit(() -> editAgent(agent, profile));
         // F-06：头像独立点击区，点头像走选图流程。
         profile.setOnAvatarClick(() -> pickAvatarFor(agent.id, profile));
+        // F-10：Provider 配置平铺在资料页。
+        profile.setOnProvider(() -> openProviderConfig(agent));
 
         // 文件数量
         java.io.File[] files = org.telegram.ox.OxAgentStore.workspaceDir(agent.id).listFiles();

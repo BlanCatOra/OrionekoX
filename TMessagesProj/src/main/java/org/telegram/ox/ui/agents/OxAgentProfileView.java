@@ -127,6 +127,11 @@ public class OxAgentProfileView extends FrameLayout {
         void onBlock();
     }
 
+    /** F-10：Provider 配置回调。 */
+    public interface OnProvider {
+        void onProvider();
+    }
+
     /** F-06：头像点击回调。 */
     public interface OnAvatarClick {
         void onAvatarClick();
@@ -148,6 +153,8 @@ public class OxAgentProfileView extends FrameLayout {
     @Nullable private OnEdit onEdit;
     /** F-06：头像点击回调。 */
     @Nullable private OnAvatarClick onAvatarClick;
+    /** F-10：Provider 配置回调。 */
+    @Nullable private OnProvider onProvider;
     @Nullable private OnFiles onFiles;
 
     @NonNull private final LinearLayout root;
@@ -162,6 +169,8 @@ public class OxAgentProfileView extends FrameLayout {
     @NonNull private final TextView dangerBtn;
     @NonNull private final TextView outlineBtn;
     @NonNull private final LinearLayout filesRow;
+    /** F-10：Provider 配置行。 */
+    @NonNull private final LinearLayout providerRow;
     @NonNull private final TextView filesLabel;
     @NonNull private final TextView filesCount;
 
@@ -362,6 +371,31 @@ public class OxAgentProfileView extends FrameLayout {
         filesRow.addView(filesArrow, new LinearLayout.LayoutParams(
                 dp(FILES_ARROW), dp(FILES_ARROW)));
 
+        // F-10：Provider 配置平铺在资料页，不再藏在「更多」里。
+        providerRow = new LinearLayout(context);
+        providerRow.setOrientation(LinearLayout.HORIZONTAL);
+        providerRow.setGravity(Gravity.CENTER_VERTICAL);
+        providerRow.setPadding(dp(FILES_PAD_H), 0, dp(FILES_PAD_H), 0);
+        providerRow.setClickable(true);
+        providerRow.setContentDescription("Provider 配置");
+        providerRow.setFocusable(true);
+        providerRow.setTag("provider");
+        TextView providerLabel = new TextView(context);
+        providerLabel.setText("Provider \u914d\u7f6e");
+        providerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, FILES_SP);
+        providerLabel.setTypeface(OxFonts.medium(context));
+        providerLabel.setIncludeFontPadding(false);
+        providerRow.addView(providerLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ImageView providerArrow = new ImageView(context);
+        providerArrow.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        providerArrow.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
+        providerArrow.setTag("providerArrow");
+        providerRow.addView(providerArrow, new LinearLayout.LayoutParams(
+                dp(FILES_ARROW), dp(FILES_ARROW)));
+        filesWrap.addView(providerRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(FILES_H)));
+
         filesWrap.addView(filesRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(FILES_H)));
         root.addView(filesWrap, new LinearLayout.LayoutParams(
@@ -438,6 +472,10 @@ public class OxAgentProfileView extends FrameLayout {
         filesRow.setOnClickListener(v -> {
             if (onFiles != null) onFiles.onFiles();
         });
+        providerRow.setOnClickListener(v -> {
+            if (onProvider != null) onProvider.onProvider();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(providerRow);
 
         applyStyle();
     }
@@ -467,6 +505,11 @@ public class OxAgentProfileView extends FrameLayout {
     }
 
     /** F-06：头像独立点击区。 */
+    /** F-10：Provider 配置入口。 */
+    public void setOnProvider(@Nullable OnProvider l) {
+        this.onProvider = l;
+    }
+
     public void setOnAvatarClick(@Nullable OnAvatarClick l) {
         this.onAvatarClick = l;
         if (avatarView != null) {
