@@ -30,7 +30,18 @@ import org.telegram.ox.ui.skin.SkinEngine;
 public final class OxMotion {
 
     /** 按下反馈的缩放比例。0.97 是手指能感觉到、又不觉得按钮在跳的量。 */
-    public static final float PRESS_SCALE = 0.97f;
+    /**
+     * J-02：按下缩放。
+     *
+     * <p>iOS 惯例是 0.96；原来 0.97 太浅，肉眼几乎看不出来。
+     */
+    public static final float PRESS_SCALE = 0.96f;
+
+    /** J-02：长按保持的缩放（比按下更深，形成「压住」的感觉）。 */
+    public static final float PRESS_SCALE_LONG = 0.94f;
+
+    /** J-02：长按判定阈值，与系统一致。 */
+    public static final long LONG_PRESS_MS = 400L;
 
     /** 弹窗出现的起始缩放。 */
     public static final float DIALOG_FROM_SCALE = 0.92f;
@@ -99,8 +110,9 @@ public final class OxMotion {
             case "extraLong4": return 1000L;
 
             // 语义别名，映射到 M3 阶梯
-            case "instant": return 50L;    // short1
-            case "fast":    return 150L;   // short3
+            // J-02：按下 100ms（DecelerateInterpolator），松开 120ms（Overshoot）。
+            case "instant": return 100L;   // J-02 按下
+            case "fast":    return 120L;   // J-02 松开回弹
             case "base":    return 250L;   // medium1
             case "slow":    return 400L;   // medium4
             case "pageIn":  return 400L;   // emphasizedDecelerate
@@ -211,6 +223,8 @@ public final class OxMotion {
     private static final java.util.WeakHashMap<View,PressFeedback> presses=new java.util.WeakHashMap<>();
     private static final class PressFeedback implements View.OnTouchListener,View.OnAttachStateChangeListener {
         final float pressedScale;ValueAnimator animator;boolean down;
+        /** J-02：长按计时器。按住超过 LONG_PRESS_MS 就缩到 PRESS_SCALE_LONG 并保持。 */
+        Runnable longPress;boolean longPressed;
         android.view.ViewTreeObserver observer;android.view.ViewTreeObserver.OnPreDrawListener watcher;
         void watch(View view){
             stopWatching();observer=view.getViewTreeObserver();
@@ -220,7 +234,25 @@ public final class OxMotion {
         void stopWatching(){if(observer!=null&&observer.isAlive()&&watcher!=null)observer.removeOnPreDrawListener(watcher);observer=null;watcher=null;}
         PressFeedback(float scale){pressedScale=scale;}
         void cancel(){if(animator!=null){ValueAnimator old=animator;animator=null;old.cancel();old.removeAllUpdateListeners();old.removeAllListeners();}}
-        void reset(View view){cancel();stopWatching();down=false;view.setScaleX(1);view.setScaleY(1);}
+        void reset(View view){
+            cancelLongPress(view);cancel();stopWatching();down=false;longPressed=false;
+            view.setScaleX(1);view.setScaleY(1);
+        }
+        /** J-02：取消长按计时。 */
+        void cancelLongPress(View view){
+            if(longPress!=null){view.removeCallbacks(longPress);longPress=null;}
+        }
+        /** J-02：开始长按计时——400ms 后缩到 0.94 并保持。 */
+        void startLongPress(View view){
+            cancelLongPress(view);
+            longPress=()->{
+                longPress=null;
+                if(!down||reduced()||!view.isEnabled())return;
+                longPressed=true;
+                move(view,PRESS_SCALE_LONG,false);
+            };
+            view.postDelayed(longPress,LONG_PRESS_MS);
+        }
         void move(View view,float target,boolean pressing){
             cancel();
             if(reduced()||!view.isAttachedToWindow()){view.setScaleX(1);view.setScaleY(1);return;}
@@ -240,9 +272,12 @@ public final class OxMotion {
         @Override public boolean onTouch(View view,android.view.MotionEvent event){
             if(!view.isEnabled()||reduced()){reset(view);return false;}
             switch(event.getActionMasked()){
-                case android.view.MotionEvent.ACTION_DOWN:down=true;watch(view);move(view,pressedScale,true);break;
+                case android.view.MotionEvent.ACTION_DOWN:
+                    down=true;longPressed=false;watch(view);move(view,pressedScale,true);
+                    startLongPress(view);
+                    break;
                 case android.view.MotionEvent.ACTION_MOVE:
-                    if(down&&(event.getX()<0||event.getX()>view.getWidth()||event.getY()<0||event.getY()>view.getHeight())){down=false;stopWatching();move(view,1,false);}break;
+                    if(down&&(event.getX()<0||event.getX()>view.getWidth()||event.getY()<0||event.getY()>view.getHeight())){down=false;longPressed=false;cancelLongPress(view);stopWatching();move(view,1,false);}break;
                 case android.view.MotionEvent.ACTION_UP:
                     // 点击触感：只在手指仍在控件内时给，滑出去再抬起不算点击。
                     // 统一走 OxHaptic，用户关了就不震（Q05）。
@@ -251,8 +286,8 @@ public final class OxMotion {
                     if (down && inside) {
                         OxHaptic.play(view, OxHaptic.Kind.TAP);
                     }
-                    down=false;stopWatching();move(view,1,false);break;
-                case android.view.MotionEvent.ACTION_CANCEL:down=false;stopWatching();move(view,1,false);break;
+                    down=false;longPressed=false;cancelLongPress(view);stopWatching();move(view,1,false);break;
+                case android.view.MotionEvent.ACTION_CANCEL:down=false;longPressed=false;cancelLongPress(view);stopWatching();move(view,1,false);break;
             }
             return false;
         }
