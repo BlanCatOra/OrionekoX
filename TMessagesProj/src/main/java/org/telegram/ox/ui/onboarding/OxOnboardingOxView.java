@@ -1337,6 +1337,22 @@ public class OxOnboardingOxView extends FrameLayout {
                 () -> onWirelessTapped()), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // C-02：配对成功后显示「已连接 · 设备名」，不要只显示一个勾。
+        if (w == org.telegram.ox.OxAdbLevel.Wireless.CONNECTED
+                || w == org.telegram.ox.OxAdbLevel.Wireless.PAIRED) {
+            String target = org.telegram.ox.OxWirelessPairing.lastTarget(getContext());
+            if (target != null && !target.isEmpty()) {
+                permList.addView(divider());
+                permList.addView(row("已连接",
+                        "\u5f53\u524d\u76ee\u6807 " + target,
+                        w == org.telegram.ox.OxAdbLevel.Wireless.CONNECTED
+                                ? "\u8fde\u63a5\u4e2d" : "\u5df2\u914d\u5bf9",
+                        w == org.telegram.ox.OxAdbLevel.Wireless.CONNECTED,
+                        () -> onWirelessTapped()), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
+
         permList.addView(divider());
         // Shizuku 用三维核对（S05）：声明 / 可见 / 可用分开报，
         // 不再只按「装没装」一个假设下结论。
@@ -1347,6 +1363,22 @@ public class OxOnboardingOxView extends FrameLayout {
                 shizuku.state(), shizuku.ok(),
                 () -> onShizukuTapped()), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // C-02 第三条兜底：USB + adb tcpip 5555。前两条都不可用时给这条。
+        //
+        // 为什么需要它：应用内配对要 Android 11+ 且用户会点开发者选项；
+        // Shizuku 要装第三方 app。两条都走不通时，用户手上还有电脑和
+        // USB 线——`adb tcpip 5555` 之后无线调试就能连上，这是最后一条路。
+        boolean needFallback = w != org.telegram.ox.OxAdbLevel.Wireless.CONNECTED
+                && !shizuku.usable;
+        if (needFallback) {
+            permList.addView(divider());
+            permList.addView(row("USB \u515c\u5e95",
+                    "\u9700\u8981\u7535\u8111\u548c\u6570\u636e\u7ebf",
+                    "\u5907\u9009", false,
+                    () -> onUsbFallbackTapped()), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         // 「打开应用」能力：不查权限，直接发一次 launcher 查询看能列出多少。
         permList.addView(divider());
@@ -1400,6 +1432,31 @@ public class OxOnboardingOxView extends FrameLayout {
     }
 
     /** 点 Shizuku：已装就打开它，没装就说明去哪装。 */
+    /**
+     * C-02 第三条兜底：USB + {@code adb tcpip 5555}。
+     *
+     * <p>前两条路径都不可用时给这条。用户手上有电脑和 USB 线就能走通：
+     * 插上 USB → 电脑跑 {@code adb tcpip 5555} → 拔线 → 无线调试就能连。
+     *
+     * <p>这里只给步骤说明，不自动执行——{@code adb tcpip} 必须在电脑上跑，
+     * app 内做不到。写清每一步，用户照着做就行。
+     */
+    private void onUsbFallbackTapped() {
+        if (!(getContext() instanceof Activity)) return;
+        Activity act = (Activity) getContext();
+        org.telegram.ox.ui.component.OxDialog.alert(act, "USB \u515c\u5e95",
+                "\u524d\u4e24\u6761\u8def\u90fd\u8d70\u4e0d\u901a\u65f6\uff0c"
+                        + "\u7528\u7535\u8111\u548c\u6570\u636e\u7ebf\u3002\n\n"
+                        + "1. \u624b\u673a\u7528 USB \u8fde\u7535\u8111\uff0c"
+                        + "\u5f00\u542f\u300cUSB \u8c03\u8bd5\u300d\n"
+                        + "2. \u7535\u8111\u4e0a\u8dd1\uff1aadb tcpip 5555\n"
+                        + "3. \u62d4\u6389\u6570\u636e\u7ebf\uff0c"
+                        + "\u56de\u5230\u8fd9\u91cc\u70b9\u300c\u5e94\u7528\u5185"
+                        + "\u65e0\u7ebf\u8c03\u8bd5\u300d\u8f93\u5165\u914d\u5bf9\u7801\n\n"
+                        + "\u7b2c 2 \u6b65\u5fc5\u987b\u5728\u7535\u8111\u4e0a\u505a\uff0c"
+                        + "app \u5185\u65e0\u6cd5\u4ee3\u66ff\u3002");
+    }
+
     private void onShizukuTapped() {
         if (!(getContext() instanceof Activity)) return;
         Activity act = (Activity) getContext();
