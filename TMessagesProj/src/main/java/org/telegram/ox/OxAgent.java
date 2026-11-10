@@ -78,6 +78,17 @@ public class OxAgent {
     public String harnessEndpoint = "";
     /** Bearer token for the host bridge; wrapped by OxVault at rest. */
     public String harnessToken = "";
+    /**
+     * B-08：局域网鉴权方式。
+     *
+     * <p>{@code bearer} / {@code header} / {@code custom} / {@code none}。
+     * 空或未知按 bearer 处理（向后兼容老配置）。
+     */
+    public String harnessAuthType = "bearer";
+    /** B-08：HEADER 模式下的头名，如 {@code X-API-Key}。 */
+    public String harnessHeaderName = "";
+    /** B-08：CUSTOM 模式下的自定义头，JSON 对象字符串。 */
+    public String harnessCustomHeaders = "";
     /** Working directory the harness should run in on the bridge host. */
     public String harnessCwd = "";
     /** Optional provider/model override interpreted by the harness itself. */
@@ -142,6 +153,10 @@ public class OxAgent {
         a.harnessCompactCommand = o.optString("harness_compact_command", "");
         a.harnessEndpoint = o.optString("harness_endpoint", "");
         a.harnessToken = o.optString("harness_token", "");
+        // B-08：鉴权配置。老配置没有这几个键，回落到 bearer。
+        a.harnessAuthType = o.optString("harness_auth_type", "bearer");
+        a.harnessHeaderName = o.optString("harness_header_name", "");
+        a.harnessCustomHeaders = o.optString("harness_custom_headers", "");
         a.harnessCwd = o.optString("harness_cwd", "");
         a.harnessModel = o.optString("harness_model", "");
         a.harnessAgent = o.optString("harness_agent", "");
@@ -199,6 +214,9 @@ public class OxAgent {
                 harnessCompactCommand == null ? "" : harnessCompactCommand);
         o.put("harness_endpoint", harnessEndpoint == null ? "" : harnessEndpoint);
         o.put("harness_token", harnessToken == null ? "" : harnessToken);
+        o.put("harness_auth_type", harnessAuthType == null ? "bearer" : harnessAuthType);
+        o.put("harness_header_name", harnessHeaderName == null ? "" : harnessHeaderName);
+        o.put("harness_custom_headers", harnessCustomHeaders == null ? "" : harnessCustomHeaders);
         o.put("harness_cwd", harnessCwd == null ? "" : harnessCwd);
         o.put("harness_model", harnessModel == null ? "" : harnessModel);
         o.put("harness_agent", harnessAgent == null ? "" : harnessAgent);

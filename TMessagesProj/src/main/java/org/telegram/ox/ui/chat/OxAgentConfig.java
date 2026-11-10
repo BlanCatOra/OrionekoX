@@ -178,10 +178,58 @@ public final class OxAgentConfig {
                 "http://<内网IP>:11434/v1", surface, fg, muted);
         lanBox.addView(lanUrl, fieldLp(activity));
 
-        lanBox.addView(label(activity, "访问凭证（可留空）", muted));
+        // B-08：访问凭证控件先建出来（鉴权选择器的 lambda 要控制它的可见性）。
         EditText lanToken = field(activity,
                 agent.harnessToken == null ? "" : agent.harnessToken,
                 "多数本地服务不需要", surface, fg, muted);
+
+        // B-08：鉴权方式选择器。四种：Bearer / 自定义头 / 自定义请求头 / 不鉴权。
+        lanBox.addView(label(activity, "鉴权方式", muted));
+        final String[] authType = {agent.harnessAuthType == null
+                ? "bearer" : agent.harnessAuthType.trim().toLowerCase(java.util.Locale.ROOT)};
+        final String[] authLabels = {"Bearer Token", "\u81ea\u5b9a\u4e49\u8bf7\u6c42\u5934\u540d",
+                "\u81ea\u5b9a\u4e49\u8bf7\u6c42\u5934", "\u4e0d\u9274\u6743"};
+        final String[] authKeys = {"bearer", "header", "custom", "none"};
+        TextView authBtn = button(activity, authLabelOf(authType[0]), surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(authBtn,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        lanBox.addView(authBtn, fieldLp(activity));
+
+        // 头名输入（仅 header 模式显示）
+        EditText lanHeaderName = field(activity,
+                agent.harnessHeaderName == null ? "" : agent.harnessHeaderName,
+                "X-API-Key", surface, fg, muted);
+        lanHeaderName.setVisibility("header".equals(authType[0])
+                ? View.VISIBLE : View.GONE);
+        lanBox.addView(lanHeaderName, fieldLp(activity));
+
+        // 自定义头输入（仅 custom 模式显示）
+        EditText lanCustom = field(activity,
+                agent.harnessCustomHeaders == null ? "" : agent.harnessCustomHeaders,
+                "{\"X-Api-Key\":\"xxx\"}", surface, fg, muted);
+        lanCustom.setVisibility("custom".equals(authType[0])
+                ? View.VISIBLE : View.GONE);
+        lanBox.addView(lanCustom, fieldLp(activity));
+
+        authBtn.setOnClickListener(v -> {
+            int cur = 0;
+            for (int i = 0; i < authKeys.length; i++) {
+                if (authKeys[i].equals(authType[0])) { cur = i; break; }
+            }
+            OxDialog.list(activity, authLabels, which -> {
+                authType[0] = authKeys[which];
+                authBtn.setText(authLabels[which]);
+                lanHeaderName.setVisibility("header".equals(authType[0])
+                        ? View.VISIBLE : View.GONE);
+                lanCustom.setVisibility("custom".equals(authType[0])
+                        ? View.VISIBLE : View.GONE);
+                lanToken.setVisibility("none".equals(authType[0])
+                        ? View.GONE : View.VISIBLE);
+            });
+        });
+
+        lanBox.addView(label(activity, "访问凭证（可留空）", muted));
+        lanToken.setVisibility("none".equals(authType[0]) ? View.GONE : View.VISIBLE);
         // B-02：不要用 TYPE_TEXT_VARIATION_PASSWORD——那会触发系统安全键盘
         // （部分 ROM 上是全屏数字键盘，粘贴按钮消失，用户只能手打 40 位 key）。
         // VISIBLE_PASSWORD 保持掩码显示但用普通键盘，配 Show 切换看明文。
@@ -467,6 +515,10 @@ public final class OxAgentConfig {
                 if (!lan.isEmpty()) agent.baseUrl = lan;
                 agent.harnessEndpoint = lan;
                 agent.harnessToken = lanToken.getText().toString().trim();
+                // B-08：鉴权配置一起存。
+                agent.harnessAuthType = authType[0];
+                agent.harnessHeaderName = lanHeaderName.getText().toString().trim();
+                agent.harnessCustomHeaders = lanCustom.getText().toString().trim();
             }
             agent.model = model.getText().toString().trim();
             agent.harnessEndpoint = endpoint.getText().toString().trim();
@@ -667,5 +719,17 @@ public final class OxAgentConfig {
     private static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
+    }
+
+    /** B-08：鉴权方式的中文标签。 */
+    @NonNull
+    private static String authLabelOf(@NonNull String key) {
+        switch (key) {
+            case "header": return "\u81ea\u5b9a\u4e49\u8bf7\u6c42\u5934\u540d";
+            case "custom": return "\u81ea\u5b9a\u4e49\u8bf7\u6c42\u5934";
+            case "none": return "\u4e0d\u9274\u6743";
+            case "bearer":
+            default: return "Bearer Token";
+        }
     }
 }

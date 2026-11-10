@@ -86,6 +86,50 @@ public class OxHarnessTransport {
         return base;
     }
 
+    /**
+     * B-08：从 agent 读出鉴权配置。
+     *
+     * <p>老配置只有 {@code harnessToken}，{@code harnessAuthType} 为空或
+     * 未知时按 bearer 处理——行为与改造前一致。
+     */
+    @NonNull
+    static OxAuthConfig authOf(@NonNull OxAgent agent) {
+        OxAuthConfig c = new OxAuthConfig();
+        String type = agent.harnessAuthType == null
+                ? "bearer" : agent.harnessAuthType.trim().toLowerCase(java.util.Locale.ROOT);
+        switch (type) {
+            case "header":
+                c.type = OxAuthConfig.Type.HEADER;
+                break;
+            case "custom":
+                c.type = OxAuthConfig.Type.CUSTOM;
+                break;
+            case "none":
+                c.type = OxAuthConfig.Type.NONE;
+                break;
+            case "bearer":
+            default:
+                c.type = OxAuthConfig.Type.BEARER;
+                break;
+        }
+        c.token = agent.harnessToken == null ? "" : agent.harnessToken.trim();
+        c.headerName = agent.harnessHeaderName;
+        // custom headers 存的是 JSON 对象字符串。
+        if (agent.harnessCustomHeaders != null && !agent.harnessCustomHeaders.trim().isEmpty()) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(agent.harnessCustomHeaders);
+                java.util.Iterator<String> keys = o.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    c.customHeaders.put(k, o.optString(k, ""));
+                }
+            } catch (Throwable ignored) {
+                // JSON 坏了就当没有自定义头，validate() 会报出来。
+            }
+        }
+        return c;
+    }
+
     private static HttpURLConnection open(OxAgent agent, String path, String method, int readTimeout)
             throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(endpoint(agent) + path)
@@ -95,9 +139,12 @@ public class OxHarnessTransport {
         conn.setReadTimeout(readTimeout);
         conn.setRequestProperty("Accept", "application/x-ndjson, application/json");
         conn.setRequestProperty("Content-Type", "application/json");
-        String token = agent.harnessToken == null ? "" : agent.harnessToken.trim();
-        if (!token.isEmpty()) {
-            conn.setRequestProperty("Authorization", "Bearer " + token);
+        // B-08：按 agent 的鉴权配置组装头，不再硬编码 Bearer。
+        //
+        // 支持 bearer / header / custom / none 四种；老配置（只有
+        // harnessToken）走 bearer，行为不变。
+        for (java.util.Map.Entry<String, String> e : authOf(agent).headers().entrySet()) {
+            conn.setRequestProperty(e.getKey(), e.getValue());
         }
         if (!"GET".equals(method) && !"DELETE".equals(method)) {
             conn.setDoOutput(true);
