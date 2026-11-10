@@ -183,6 +183,9 @@ public final class OxChatSession {
         });
     }
     private void cancelRunning(){
+        // X-03：先记下「刚才有没有请求在跑」，再清状态。清完就判不出来了。
+        boolean wasRunning = activeToken != null
+                || toolStage == org.telegram.ox.ui.shell.OxToolStageView.Stage.CALLING;
         OxAgentRuntime running=runtime;activeToken=null;activeId=null;activeRequest=null;runtime=null;
         if(running!=null)running.cancel();
         // LB34：取消是真实事件，粒子要切到 CANCELLED。
@@ -193,7 +196,12 @@ public final class OxChatSession {
         //
         // 只在确实有工具在跑时切：没有工具调用就取消，切到 CANCELLED 是
         // 无中生有（用户只是停了一条普通回复）。
-        if (toolStage == org.telegram.ox.ui.shell.OxToolStageView.Stage.CALLING) {
+        //
+        // X-03 补：原来只判 CALLING（工具调用中）。但用户也可能在「已发出
+        // 请求、还没拿到工具调用」的阶段点停止——那时 stage 仍是 IDLE，
+        // 取消后粒子停在 IDLE，看起来像「什么都没发生」。wasRunning 在函数
+        // 开头就记下了，这里直接用。
+        if (wasRunning) {
             toolStage = org.telegram.ox.ui.shell.OxToolStageView.Stage.CANCELLED;
         }
         OxRuntime.runOnUi(()->{question=null;clearStream();publish();});

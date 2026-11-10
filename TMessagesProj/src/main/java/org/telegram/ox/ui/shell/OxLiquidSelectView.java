@@ -55,9 +55,6 @@ public final class OxLiquidSelectView extends View {
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
         boolean draw = OxEffect.shouldDraw("liquid_select", isShown() && running);
-        org.telegram.ox.OxLog.i("OxLiquid", "onDraw shown=" + isShown()
-                + " running=" + running + " draw=" + draw + " start=" + start
-                + " size=" + getWidth() + "x" + getHeight());
         if (!draw) return;
         if (start == 0) return;
 

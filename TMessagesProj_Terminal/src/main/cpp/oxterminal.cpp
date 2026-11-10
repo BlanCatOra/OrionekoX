@@ -206,17 +206,44 @@ struct Terminal {
         return value;
     }
 };
+// 有效 handle 集合。JNI 入口必须先校验，否则传 0 或重复 free 会 native crash。
+#include <unordered_set>
+#include <mutex>
+static std::unordered_set<jlong> g_liveHandles;
+static std::mutex g_handleMutex;
+static bool handleAlive(jlong handle){
+    if(handle==0)return false;
+    std::lock_guard<std::mutex> lock(g_handleMutex);
+    return g_liveHandles.count(handle)!=0;
+}
+static void forgetHandle(jlong handle){
+    std::lock_guard<std::mutex> lock(g_handleMutex);
+    g_liveHandles.erase(handle);
+}
+static void rememberHandle(jlong handle){
+    std::lock_guard<std::mutex> lock(g_handleMutex);
+    g_liveHandles.insert(handle);
+}
+// 校验失败时抛 IOException 并返回 nullptr，调用方直接 return。
+static Terminal* checkedTerminal(JNIEnv* env,jlong handle,const char* operation){
+    if(!handleAlive(handle)){
+        std::string message=std::string(operation)+": invalid terminal handle";
+        env->ThrowNew(env->FindClass("java/io/IOException"),message.c_str());
+        return nullptr;
+    }
+    return reinterpret_cast<Terminal*>(handle);
+}
 static Terminal* terminal(jlong handle){return reinterpret_cast<Terminal*>(handle);}
 static jbyteArray bytes(JNIEnv* env,const std::string& text){auto value=env->NewByteArray(text.size());if(value&&!text.empty())env->SetByteArrayRegion(value,0,text.size(),reinterpret_cast<const jbyte*>(text.data()));return value;}
 static jbyteArray takeOutput(JNIEnv* env,Terminal* t){std::string result;result.swap(t->output);return bytes(env,result);}
-extern "C" JNIEXPORT jlong JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_createScreenNative(JNIEnv*,jclass,jint rows,jint cols,jint history){return reinterpret_cast<jlong>(new Terminal(rows,cols,history));}
-extern "C" JNIEXPORT void JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_freeScreenNative(JNIEnv*,jclass,jlong handle){delete terminal(handle);}
-extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_feedNative(JNIEnv* env,jclass,jlong handle,jbyteArray data,jint count){auto t=terminal(handle);std::vector<char> input(count);env->GetByteArrayRegion(data,0,count,reinterpret_cast<jbyte*>(input.data()));vterm_input_write(t->vt,input.data(),count);vterm_screen_flush_damage(t->screen);return takeOutput(env,t);}
-extern "C" JNIEXPORT void JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_resizeScreenNative(JNIEnv*,jclass,jlong handle,jint rows,jint cols){terminal(handle)->resize(rows,cols);}
-extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_keyNative(JNIEnv* env,jclass,jlong handle,jint key,jint modifiers,jboolean unicode){auto t=terminal(handle);if(unicode)vterm_keyboard_unichar(t->vt,key,static_cast<VTermModifier>(modifiers));else vterm_keyboard_key(t->vt,static_cast<VTermKey>(key),static_cast<VTermModifier>(modifiers));return takeOutput(env,t);}
-extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_pasteNative(JNIEnv* env,jclass,jlong handle,jbyteArray input){auto t=terminal(handle);vterm_keyboard_start_paste(t->vt);jsize size=env->GetArrayLength(input);std::string text(size,'\0');env->GetByteArrayRegion(input,0,size,reinterpret_cast<jbyte*>(text.data()));t->output+=text;vterm_keyboard_end_paste(t->vt);return takeOutput(env,t);}
+extern "C" JNIEXPORT jlong JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_createScreenNative(JNIEnv*,jclass,jint rows,jint cols,jint history){auto handle=reinterpret_cast<jlong>(new Terminal(rows,cols,history));rememberHandle(handle);return handle;}
+extern "C" JNIEXPORT void JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_freeScreenNative(JNIEnv* env,jclass,jlong handle){if(!handleAlive(handle)){std::string message="freeScreenNative: invalid terminal handle";env->ThrowNew(env->FindClass("java/io/IOException"),message.c_str());return;}forgetHandle(handle);delete terminal(handle);}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_feedNative(JNIEnv* env,jclass,jlong handle,jbyteArray data,jint count){auto t=checkedTerminal(env,handle,"feedNative");if(!t)return nullptr;std::vector<char> input(count);env->GetByteArrayRegion(data,0,count,reinterpret_cast<jbyte*>(input.data()));vterm_input_write(t->vt,input.data(),count);vterm_screen_flush_damage(t->screen);return takeOutput(env,t);}
+extern "C" JNIEXPORT void JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_resizeScreenNative(JNIEnv* env,jclass,jlong handle,jint rows,jint cols){auto t=checkedTerminal(env,handle,"resizeScreenNative");if(!t)return;t->resize(rows,cols);}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_keyNative(JNIEnv* env,jclass,jlong handle,jint key,jint modifiers,jboolean unicode){auto t=checkedTerminal(env,handle,"keyNative");if(!t)return nullptr;if(unicode)vterm_keyboard_unichar(t->vt,key,static_cast<VTermModifier>(modifiers));else vterm_keyboard_key(t->vt,static_cast<VTermKey>(key),static_cast<VTermModifier>(modifiers));return takeOutput(env,t);}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_pasteNative(JNIEnv* env,jclass,jlong handle,jbyteArray input){auto t=checkedTerminal(env,handle,"pasteNative");if(!t)return nullptr;vterm_keyboard_start_paste(t->vt);jsize size=env->GetArrayLength(input);std::string text(size,'\0');env->GetByteArrayRegion(input,0,size,reinterpret_cast<jbyte*>(text.data()));t->output+=text;vterm_keyboard_end_paste(t->vt);return takeOutput(env,t);}
 extern "C" JNIEXPORT jintArray JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_frameNative(JNIEnv* env,jclass,jlong handle,jint scroll){
-    auto t=terminal(handle);int rows,cols;vterm_get_size(t->vt,&rows,&cols);scroll=t->alternate?0:std::max(0,std::min(scroll,static_cast<int>(t->history.size())));
+    auto t=checkedTerminal(env,handle,"frameNative");if(!t)return nullptr;int rows,cols;vterm_get_size(t->vt,&rows,&cols);scroll=t->alternate?0:std::max(0,std::min(scroll,static_cast<int>(t->history.size())));
     std::vector<jint> data(8+rows*cols*10);data[0]=rows;data[1]=cols;data[2]=t->cursor.row;data[3]=t->cursor.col;data[4]=t->visible;data[5]=t->history.size();data[6]=t->scrollTotal;data[7]=t->alternate;
     for(int r=0;r<rows;r++)for(int c=0;c<cols;c++){
         auto cell=t->cell(static_cast<int>(t->history.size())-scroll+r,c);int at=8+(r*cols+c)*10;
@@ -229,7 +256,8 @@ extern "C" JNIEXPORT jintArray JNICALL Java_org_telegram_ox_ui_terminal_Terminal
     auto result=env->NewIntArray(data.size());if(result)env->SetIntArrayRegion(result,0,data.size(),data.data());return result;
 }
 extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_ui_terminal_TerminalPty_textNative(JNIEnv* env,jclass,jlong handle){
-    return bytes(env,terminal(handle)->transcript());
+    auto t=checkedTerminal(env,handle,"textNative");if(!t)return nullptr;
+    return bytes(env,t->transcript());
 }
 
 #include <dirent.h>
