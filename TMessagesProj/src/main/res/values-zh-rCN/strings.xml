@@ -394,4 +394,12 @@
     <string name="OxWorkflowNext">下次 %1$s</string>
     <string name="OxWorkflowLast">上次：%1$s</string>
     <string name="OxWorkflowInexactHint">系统未授予精确闹钟权限，定时运行可能稍有延迟；工作流仍会执行。</string>
+    <string name="OxPageMemory">记忆</string>
+    <string name="OxPagePlanLog">执行记录</string>
+    <string name="OxPageChat">对话</string>
+    <string name="OxPageLook">外观</string>
+    <string name="OxPageMaterial">现代材质</string>
+    <string name="OxPageEffects">可选特效</string>
+    <string name="OxPageBackground">页面背景</string>
+    <string name="OxPageTerminal">终端</string>
 </resources>

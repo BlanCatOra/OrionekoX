@@ -33,8 +33,10 @@ public class OxPlanLogPageTest {
         assertTrue("应有 PAGE_PLANLOG 常量", src.contains("PAGE_PLANLOG = \"planlog\""));
         assertTrue("buildContent 应分发到 buildPlanLog",
                 src.contains("case PAGE_PLANLOG: buildPlanLog(col); break;"));
-        assertTrue("应有页面标题",
-                src.contains("case PAGE_PLANLOG: return"));
+        // K-05 之后标题走 i18n，不再是单行 return "执行记录"。
+        assertTrue("应有页面标题（走 i18n）",
+                src.contains("case PAGE_PLANLOG:") &&
+                src.contains("OxPagePlanLog"));
     }
 
     @Test

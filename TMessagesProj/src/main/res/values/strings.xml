@@ -12160,4 +12160,12 @@
     <string name="OxChatBundlePreviewTitle">Import this preset bundle?</string>
     <string name="OxChatBundleApply">Import</string>
     <string name="OxChatAgentEntry">Agent chat appearance</string>
+    <string name="OxPageMemory">Memory</string>
+    <string name="OxPagePlanLog">Execution log</string>
+    <string name="OxPageChat">Chat</string>
+    <string name="OxPageLook">Appearance</string>
+    <string name="OxPageMaterial">Modern material</string>
+    <string name="OxPageEffects">Optional effects</string>
+    <string name="OxPageBackground">Page background</string>
+    <string name="OxPageTerminal">Terminal</string>
 </resources>

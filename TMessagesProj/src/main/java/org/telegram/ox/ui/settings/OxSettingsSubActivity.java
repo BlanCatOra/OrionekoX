@@ -249,7 +249,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         header.addView(back, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
 
         TextView title = new TextView(this);
-        title.setText(titleOf(page));
+        title.setText(titleOf(page));  // K-05：titleOf 内部走 OxI18n
         title.setTextColor(color("foreground", 0xFF0A251F));
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, TITLE_SP);
         title.setTypeface(OxFonts.medium(this));
@@ -267,17 +267,31 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         return header;
     }
 
+    /**
+     * K-05：页面标题走 i18n。
+     *
+     * <p>原来 8 个标题全是硬编码中文，系统切英文后还是中文。
+     * 现在查 strings.xml，资源缺失时退回原中文。
+     */
     @NonNull
-    private static String titleOf(@NonNull String page) {
+    private String titleOf(@NonNull String page) {
         switch (page) {
-            case PAGE_MEMORY: return "记忆";
-            case PAGE_PLANLOG: return "\u6267\u884c\u8bb0\u5f55";
-            case PAGE_CHAT: return "对话";
-            case PAGE_LOOK: return "外观";
-            case PAGE_MATERIAL: return "现代材质";
-            case PAGE_EFFECTS: return "可选特效";
-            case PAGE_BACKGROUND: return "页面背景";
-            default: return "终端";
+            case PAGE_MEMORY:
+                return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageMemory, "记忆");
+            case PAGE_PLANLOG:
+                return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPagePlanLog, "执行记录");
+            case PAGE_CHAT:
+                return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageChat, "对话");
+            case PAGE_LOOK:
+                return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageLook, "外观");
+            case PAGE_MATERIAL:
+                return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageMaterial, "现代材质");
+            case PAGE_EFFECTS:
+                return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageEffects, "可选特效");
+            case PAGE_BACKGROUND:
+                return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageBackground, "页面背景");
+            default:
+                return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageTerminal, "终端");
         }
     }
 
