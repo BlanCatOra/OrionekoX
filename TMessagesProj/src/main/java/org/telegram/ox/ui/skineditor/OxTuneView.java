@@ -174,6 +174,10 @@ public class OxTuneView extends FrameLayout {
     }
 
     /** 选择器回调。 */
+    public interface OnScope {
+        void onScope(@Nullable String scope);
+    }
+
     public interface OnPicker {
         void onPicker();
     }
@@ -321,6 +325,27 @@ public class OxTuneView extends FrameLayout {
         View titleBalance = new View(context);
         header.addView(titleBalance, new LinearLayout.LayoutParams(
                 dp(HEADER_BTN), dp(HEADER_BTN)));
+
+        // 作用域按钮（2026-11-12 新增，UI-14）。
+        //
+        // 放在「保存」左边。默认显示「全局」，点开能选会话或 agent。
+        // 选了之后微调页的改动只作用在选中的作用域上。
+        scopeView = new TextView(context);
+        scopeView.setText("\u5168\u5c40");
+        scopeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, SAVE_SP - 1);
+        scopeView.setTypeface(OxFonts.medium(context));
+        scopeView.setIncludeFontPadding(false);
+        scopeView.setGravity(Gravity.CENTER);
+        scopeView.setPadding(dp(10), 0, dp(10), 0);
+        scopeView.setClickable(true);
+        scopeView.setFocusable(true);
+        scopeView.setContentDescription("\u4f5c\u7528\u57df");
+        scopeView.setTag("scope");
+        scopeView.setOnClickListener(v -> {
+            if (onScope != null) onScope.onScope(currentScope);
+        });
+        header.addView(scopeView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(HEADER_BTN)));
 
         saveView = new TextView(context);
         saveView.setText("\u4fdd\u5b58");
@@ -676,6 +701,38 @@ public class OxTuneView extends FrameLayout {
 
     public void setOnSave(@Nullable OnSave l) {
         this.onSave = l;
+    }
+
+    /** 作用域按钮的监听。 */
+    @Nullable private OnScope onScope;
+
+    /** 作用域按钮（顶栏，保存左边）。 */
+    @Nullable private TextView scopeView;
+
+    /** 当前作用域：null = 全局。 */
+    @Nullable private String currentScope;
+
+    public void setOnScope(@Nullable OnScope l) {
+        onScope = l;
+    }
+
+    /**
+     * 设置当前作用域并刷新按钮文案。
+     *
+     * @param scope null = 全局，或 {@code "dialog:<id>"} / {@code "agent:<id>"}
+     * @param label 按钮上显示的文字（null 时用「全局」）
+     */
+    public void setScope(@Nullable String scope, @Nullable String label) {
+        currentScope = scope;
+        if (scopeView != null) {
+            scopeView.setText(label == null || label.isEmpty() ? "\u5168\u5c40" : label);
+        }
+    }
+
+    /** 当前作用域，null = 全局。 */
+    @Nullable
+    public String getScope() {
+        return currentScope;
     }
 
     public void setOnPicker(@Nullable OnPicker l) {

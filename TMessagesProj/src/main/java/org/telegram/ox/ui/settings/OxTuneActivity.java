@@ -34,6 +34,16 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
     /** 当前选中的元素（弱引用，View 可能被回收）。 */
     @Nullable private org.telegram.ox.ui.skineditor.OxElementPicker.Picked picked;
 
+    /**
+     * 当前作用域（2026-11-12 新增，UI-14）。
+     *
+     * <p>null = 全局，{@code "dialog:<id>"} = 单个会话，
+     * {@code "agent:<id>"} = 单个 agent。选了作用域后，微调的改动
+     * 只写进对应的 {@code scopes.dialog} / {@code scopes.agent}，
+     * 不污染全局。
+     */
+    @Nullable private String currentScope;
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -46,6 +56,13 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             // 点「选择器」进全流程预览页，能翻遍所有页面 + 选元素
             startActivity(new android.content.Intent(this, OxFlowPreviewActivity.class));
         });
+
+        // 2026-11-12 新增（UI-14）：作用域切换。
+        //
+        // 七层合并链的第 5–7 层（会话 / agent / 单条消息）之前只有
+        // 读取逻辑，没有 UI 入口。这里补上：点顶栏「作用域」按钮，
+        // 弹出「全局 + 所有 agent」列表，选完微调只作用于选中的那一层。
+        view.setOnScope(cur -> showScopePicker(view));
 
         // 2026-11-11：接收选择器回传的选中元素，按它的尺寸调预览框。
         //
@@ -218,8 +235,90 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
     /**
      * 把元素覆盖写盘（{@code oxskin/element-overrides.json}）。
      */
+    /**
+     * 弹出作用域选择器（2026-11-12，UI-14）。
+     *
+     * <p>列表：全局 + 所有已存在的 agent。选了之后 currentScope 记下来，
+     * 保存时按作用域写进 scopes.agent，不污染全局。
+     *
+     * <p>为什么先只做 agent 层：会话层需要 dialogId，而 OxTuneActivity
+     * 是从设置页进来的，没有会话上下文。agent 层是「用户能明确指认的
+     * 对象」，先做这一层。
+     */
+    private void showScopePicker(@NonNull org.telegram.ox.ui.skineditor.OxTuneView view) {
+        java.util.List<org.telegram.ox.OxAgent> agents;
+        try {
+            agents = org.telegram.ox.OxAgentStore.listAgents();
+        } catch (Throwable t) {
+            agents = java.util.Collections.emptyList();
+        }
+
+        final java.util.List<org.telegram.ox.OxAgent> list = agents;
+        String[] labels = new String[list.size() + 1];
+        labels[0] = "\u5168\u5c40\uff08\u6240\u6709\u4f1a\u8bdd\uff09";
+        for (int i = 0; i < list.size(); i++) {
+            String n = list.get(i).name;
+            labels[i + 1] = "Agent\uff1a" + (n == null || n.isEmpty() ? list.get(i).id : n);
+        }
+
+        org.telegram.ox.ui.component.OxDialog.list(this, labels, idx -> {
+            if (idx == 0) {
+                currentScope = null;
+                view.setScope(null, null);
+            } else {
+                org.telegram.ox.OxAgent a = list.get(idx - 1);
+                currentScope = "agent:" + a.id;
+                String n = a.name == null || a.name.isEmpty() ? a.id : a.name;
+                view.setScope(currentScope, n);
+            }
+        });
+    }
+
+    /**
+     * 把元素覆盖写进 agent 作用域（2026-11-12，UI-14）。
+     *
+     * <p>写的是 SkinDocument.scopes.agent.<agentId>，走
+     * putAgentScope。七层合并链的第 6 层，只对这个 agent 生效。
+     */
+    private void saveAgentScopeOverride(@NonNull String agentId,
+            @NonNull String key,
+            @NonNull org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props props) {
+        try {
+            org.telegram.ox.ui.skin.SkinDocument doc =
+                    org.telegram.ox.ui.skin.SkinEngine.document();
+            if (doc == null) return;
+
+            // 取出该 agent 已有的覆盖，合并这一条，再写回
+            org.json.JSONObject existing = doc.agentScope(agentId);
+            org.json.JSONObject merged = existing == null
+                    ? new org.json.JSONObject()
+                    : new org.json.JSONObject(existing.toString());
+            merged.put(key, props.toJson());
+            doc.putAgentScope(agentId, merged);
+
+            org.telegram.ox.ui.skin.SkinStore store =
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+            boolean ok = store.saveCurrent(doc);
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    ok ? "\u5df2\u4fdd\u5b58\u5230 Agent\u4f5c\u7528\u57df"
+                       : "\u4fdd\u5b58\u5931\u8d25");
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    "\u4fdd\u5b58\u5931\u8d25\uff1a" + t.getMessage());
+        }
+    }
+
     private void saveElementOverrides(@NonNull String key,
             @NonNull org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props props) {
+        // 2026-11-12（UI-14）：选了作用域就走作用域路径，不写全局。
+        //
+        // 之前所有改动都写进 element-overrides.json 的同一个扁平表，
+        // 等于「全局覆盖」。现在如果用户选了某个 agent，改动只写进
+        // SkinDocument 的 scopes.agent.<id>，别的 agent 和全局都不受影响。
+        if (currentScope != null && currentScope.startsWith("agent:")) {
+            saveAgentScopeOverride(currentScope.substring("agent:".length()), key, props);
+            return;
+        }
         try {
             java.io.File dir = new java.io.File(getFilesDir(), "oxskin");
             if (!dir.isDirectory() && !dir.mkdirs()) return;
