@@ -141,6 +141,12 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         appendLicense(sb, "libandroid-shmem（BSD-3-Clause）", "libandroid-shmem.txt");
         appendLicense(sb, "libvterm（MIT）", "libvterm.txt");
         appendLicense(sb, "AndroidX（Apache-2.0）", "androidx.txt");
+        // 2026-11-12：补字体与 PRoot 源码要约。
+        //
+        // 字体：OFL-1.1 §1 要求每份副本附版权声明与许可。
+        // PRoot：GPL-2.0 §3 要求分发二进制时附源码或书面要约。
+        appendLicense(sb, "字体：Crimson Pro / DM Sans（OFL-1.1）", "OFL-1.1.txt");
+        appendLicense(sb, "PRoot 源码获取要约（GPL-2.0 §3）", "proot-SOURCE-OFFER.md");
 
         android.widget.TextView tv = new android.widget.TextView(this);
         tv.setText(sb.toString());
