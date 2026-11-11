@@ -146,7 +146,6 @@ public class OxMcpManager {
 
     private static final Object IO_LOCK = new Object();
     private static final List<McpServer> servers = new ArrayList<>();
-    private static final Map<String, OxTool> mcpTools = new ConcurrentHashMap<>();
     /** stdio 传输的常驻会话，按 server id 复用。 */
     private static final Map<String, OxStdioSession> stdioSessions = new ConcurrentHashMap<>();
     private static volatile boolean loaded;
@@ -313,9 +312,7 @@ public class OxMcpManager {
             servers.removeIf(s -> s.id.equals(id));
         }
         persist();
-        synchronized (mcpTools) {
-            mcpTools.values().removeIf(t -> t instanceof McpTool && ((McpTool) t).server.id.equals(id));
-        }
+        org.telegram.ox.mcp.McpToolRegistry.unregisterServer(id);
     }
 
     private static void persist() {
@@ -366,10 +363,8 @@ public class OxMcpManager {
                 if (name.isEmpty()) continue;
                 found.add(new McpTool(s, name, t.optString("description", ""), t.optJSONObject("inputSchema")));
             }
-            synchronized (mcpTools) {
-                mcpTools.values().removeIf(t -> t instanceof McpTool && ((McpTool) t).server.id.equals(s.id));
-                for (OxTool t : found) mcpTools.put(uniqueName(t.name()), t);
-            }
+            org.telegram.ox.mcp.McpToolRegistry.unregisterServer(s.id);
+            for (OxTool t : found) org.telegram.ox.mcp.McpToolRegistry.register(t);
             s.toolCount = found.size();
             s.lastError = null;
             return s.name + " (" + serverName + "): " + found.size() + " tools";
@@ -381,9 +376,10 @@ public class OxMcpManager {
     }
 
     private static String uniqueName(String base) {
-        if (!mcpTools.containsKey(base) && !OxBuiltinTools.ALL.containsKey(base)) return base;
+        if (org.telegram.ox.mcp.McpToolRegistry.lookupMcp(base) == null
+                && !OxBuiltinTools.ALL.containsKey(base)) return base;
         int i = 2;
-        while (mcpTools.containsKey(base + "_" + i)) i++;
+        while (org.telegram.ox.mcp.McpToolRegistry.lookupMcp(base + "_" + i) != null) i++;
         return base + "_" + i;
     }
 
@@ -668,10 +664,9 @@ public class OxMcpManager {
         post(s, req, timeout, timeout);
     }
 
-    private static final java.util.concurrent.atomic.AtomicInteger IDS = new java.util.concurrent.atomic.AtomicInteger(1);
-
+    /** L-07：请求 id 已拆到 {@link org.telegram.ox.mcp.McpRequestRouter}。 */
     private static int nextId() {
-        return IDS.getAndIncrement();
+        return org.telegram.ox.mcp.McpRequestRouter.nextId();
     }
 
     private static JSONObject post(McpServer s, JSONObject body, int connectTimeout, int readTimeout) throws Exception {
@@ -736,29 +731,22 @@ public class OxMcpManager {
      * <p>原来这里按「有没有登录 Telegram」过滤 {@code tg_*} 系列。
      * L3 之后没有 Telegram 会话也没有 tg_* 工具，过滤条件一并去掉。
      */
+    /**
+     * L-07：工具注册表已拆到 {@link org.telegram.ox.mcp.McpToolRegistry}。
+     * 这里只做委托，保持调用方不变。
+     */
     public static Collection<OxTool> tools() {
         loadIfNeeded();
-        Map<String, OxTool> out = new LinkedHashMap<>();
-        for (OxTool t : OxBuiltinTools.ALL.values()) {
-            out.put(t.name(), t);
-        }
-        synchronized (mcpTools) {
-            for (OxTool t : mcpTools.values()) out.put(t.name(), t);
-        }
-        return out.values();
+        return org.telegram.ox.mcp.McpToolRegistry.all(OxBuiltinTools.ALL.values());
     }
 
     public static OxTool lookup(String name) {
-        for (OxTool t : tools()) {
-            if (t.name().equals(name)) return t;
-        }
-        return null;
+        loadIfNeeded();
+        return org.telegram.ox.mcp.McpToolRegistry.lookup(name, OxBuiltinTools.ALL.values());
     }
 
     public static int mcpToolCount() {
-        synchronized (mcpTools) {
-            return mcpTools.size();
-        }
+        return org.telegram.ox.mcp.McpToolRegistry.mcpToolCount();
     }
 
     // ---------------- io ----------------
