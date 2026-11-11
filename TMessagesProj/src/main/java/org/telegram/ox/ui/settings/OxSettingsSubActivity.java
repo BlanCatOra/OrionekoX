@@ -365,7 +365,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 原来只有「后台通知未开启」这一句提示，用户不知道终端在后台能跑多久、
         // 什么情况下会被系统停。写清楚能做什么、不能保证什么，比含糊的
         // 「永不被杀」有用——后者是做不到的承诺。
-        c2.addView(row("后台运行", "能做什么、不保证什么", this::showBackgroundLimits), lp());
+        // I-03：删掉「能做什么、不保证什么」这种口语化长句。
+        c2.addView(row("后台运行", null, this::showBackgroundLimits), lp());
         col.addView(c2, lp());
 
         // 组件：勾选是意图，装没装是事实，分开显示（J05）。
@@ -377,7 +378,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 picked == 0 ? "未选" : picked + " 个已勾选",
                 this::pickPackages), lp());
         c3.addView(divider());
-        c3.addView(row("安装勾选的组件", "装到容器里", this::installPackages), lp());
+        c3.addView(row("安装组件", null, this::installPackages), lp());
         c3.addView(divider());
         // R04：结束后可回看真实结果。
         int logCount = org.telegram.ox.OxPlanLog.read(this).size();
@@ -402,17 +403,17 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      */
     private void showBackgroundLimits() {
         StringBuilder sb = new StringBuilder();
-        sb.append("终端跑在前台服务里，所以：\n\n");
+        // I-03：去掉正文间的空白行——标题与正文的间隔不该大于正文与正文的间隔。
+        sb.append("终端跑在前台服务里，所以：\n");
         sb.append("· 切到别的页面、按 HOME 回桌面，终端继续跑。\n");
         sb.append("· 锁屏后继续跑。\n");
-        sb.append("· 通知栏常驻一条「N 个终端正在运行」，点「停止全部」可以一次停掉。\n\n");
-        sb.append("不能保证的：\n\n");
+        sb.append("· 通知栏常驻一条「N 个终端正在运行」，点「停止全部」可以一次停掉。\n");
+        sb.append("不能保证的：\n");
         sb.append("· 系统内存紧张时仍可能被回收。前台服务降低概率，不消除。\n");
         sb.append("· 厂商省电策略（尤其国产 ROM）可能额外限制后台。\n");
         sb.append("· 手动「强行停止」应用会终止所有终端。\n");
-        sb.append("· 关机、重启会终止。\n\n");
-        sb.append("被系统终止后重开应用，会看到「上次终端已中断，输出记录已保留」，");
-        sb.append("不会自动重跑上次的命令。");
+        sb.append("· 关机、重启会终止。\n");
+        sb.append("被系统终止后重开应用，会看到「上次终端已中断，输出记录已保留」，不会自动重跑上次的命令。");
         org.telegram.ox.ui.component.OxDialog.alert(this, "后台运行", sb.toString(), "知道了");
     }
 
@@ -639,7 +640,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             body = org.telegram.ox.OxContainerManager.rootfsDiagnostics();
             if (body == null || body.trim().isEmpty()) body = "（没有诊断信息）";
             String err = org.telegram.ox.OxContainerManager.getErrorText();
-            if (err != null && !err.isEmpty()) body += "\n\n最近一次错误：\n" + err;
+            // I-03：去掉正文间空白行。
+            if (err != null && !err.isEmpty()) body += "\n最近一次错误：\n" + err;
         } catch (Throwable t) {
             body = "读取失败：" + t.getMessage();
         }
