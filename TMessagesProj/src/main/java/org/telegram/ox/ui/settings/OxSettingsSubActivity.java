@@ -942,6 +942,16 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         col.addView(gap(GROUP_GAP));
     }
 
+    /** 首页布局模式的中文名。 */
+    @NonNull
+    private String homeLayoutLabel() {
+        String m = org.telegram.ox.OxMode.getHomeLayout();
+        if ("list".equals(m)) return "\u5217\u8868";
+        if ("compact".equals(m)) return "\u7d27\u51d1";
+        return "\u7011\u5e03\u6d41";
+    }
+
+
     /** 日志级别名 → 下拉索引。 */
     private int indexOfLevel(@NonNull String level) {
         if ("仅错误".equals(level)) return 0;
@@ -1667,6 +1677,26 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                         .putExtra(EXTRA_PAGE, PAGE_MATERIAL))), lp());
         col.addView(materialEntry, lp());
         col.addView(gap(GROUP_GAP));
+        // 2026-11-12：首页布局模式。
+        //
+        // 可以调整为我之前说过的非瀑布流首页」。
+        col.addView(groupTitle("首页布局"), titleLp());
+        LinearLayout layoutCard = card();
+        layoutCard.addView(row("布局", homeLayoutLabel(), () -> {
+            String[] labels = {"瀑布流", "列表", "紧凑"};
+            String[] keys = {"waterfall", "list", "compact"};
+            int cur = 0;
+            String now = org.telegram.ox.OxMode.getHomeLayout();
+            for (int i = 0; i < keys.length; i++) if (keys[i].equals(now)) cur = i;
+            org.telegram.ox.ui.component.OxDialog.list(this, labels, i -> {
+                org.telegram.ox.OxMode.setHomeLayout(keys[i]);
+                // 通知首页重排（如果它在后台）
+                rebuild();
+            });
+        }), lp());
+        col.addView(layoutCard, lp());
+        col.addView(gap(GROUP_GAP));
+
         col.addView(groupTitle("皮肤"), titleLp());
         LinearLayout c1 = card();
         c1.addView(row("皮肤", skinName(), () -> {

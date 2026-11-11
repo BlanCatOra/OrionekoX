@@ -12,6 +12,26 @@ final class OxCardGrid extends ViewGroup implements org.telegram.ox.ui.shell.OxM
     private List<OxCardLayout.Cell> cells=new ArrayList<>();
     private final int gap,unit;
     private int columns=2;
+
+    static final int MODE_WATERFALL = 0;
+    static final int MODE_LIST = 1;
+    static final int MODE_COMPACT = 2;
+
+    /** 当前布局模式。 */
+    private int mode = MODE_WATERFALL;
+
+    /** 设布局模式，触发重排。 */
+    void setMode(int m) {
+        if (mode == m) return;
+        mode = m;
+        requestLayout();
+        invalidate();
+    }
+
+    /** 当前模式。 */
+    int getMode() {
+        return mode;
+    }
     private String dragged;
     private final android.graphics.Paint placeholder=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
     OxCardGrid(Context context){super(context);float d=getResources().getDisplayMetrics().density;
@@ -72,6 +92,21 @@ final class OxCardGrid extends ViewGroup implements org.telegram.ox.ui.shell.OxM
     }
     @Override protected void onMeasure(int widthSpec,int heightSpec){
         int width=MeasureSpec.getSize(widthSpec),available=width-getPaddingLeft()-getPaddingRight();
+
+        // 2026-11-12：列表模式下所有卡单列、固定行高。
+        //
+        // 可以调整为我之前说过的非瀑布流首页」。
+        if (mode != MODE_WATERFALL) {
+            measureAsList(available);
+            int rowH = mode == MODE_COMPACT ? Math.round(unit * 0.62f) : unit;
+            int n = 0;
+            for (OxCardData d : order) if (!d.hidden) n++;
+            int height = getPaddingTop() + getPaddingBottom()
+                    + Math.max(0, n * rowH + Math.max(0, n - 1) * gap);
+            setMeasuredDimension(width, resolveSize(height, heightSpec));
+            return;
+        }
+
         columns=getResources().getConfiguration().fontScale>=1.6f?1:2;
         int half=columns==1?available:(available-gap)/2,maxRow=0;
         List<OxCardSize> sizes=new ArrayList<>();for(OxCardData d:order)sizes.add(d.size);
@@ -86,8 +121,54 @@ final class OxCardGrid extends ViewGroup implements org.telegram.ox.ui.shell.OxM
         int height=getPaddingTop()+getPaddingBottom()+Math.max(0,maxRow*unit+(maxRow-1)*gap);
         setMeasuredDimension(width,resolveSize(height,heightSpec));
     }
+
+    /**
+     * 列表模式下的测量：每张卡占满宽，行高按模式定。
+     *
+     * <p>同时重建 {@link #cells}，让 {@link #onLayout} 能按单列排。
+     */
+    private void measureAsList(int available) {
+        int rowH = mode == MODE_COMPACT ? Math.round(unit * 0.62f) : unit;
+        cells = new ArrayList<>();
+        int row = 0;
+        for (int i = 0; i < order.size(); i++) {
+            OxCardData d = order.get(i);
+            if (d.hidden) {
+                cells.add(new OxCardLayout.Cell(0, row, 1, 1));
+                continue;
+            }
+            View child = findViewWithTag("wrap:" + d.id);
+            if (child != null) {
+                child.measure(
+                        MeasureSpec.makeMeasureSpec(available, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(rowH, MeasureSpec.EXACTLY));
+            }
+            cells.add(new OxCardLayout.Cell(0, row, 1, 1));
+            row++;
+        }
+    }
+
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
         int available=getWidth()-getPaddingLeft()-getPaddingRight();
+
+        // 列表模式：单列，从上往下排。
+        if (mode != MODE_WATERFALL) {
+            int rowH = mode == MODE_COMPACT ? Math.round(unit * 0.62f) : unit;
+            int y = getPaddingTop();
+            for (int i = 0; i < order.size(); i++) {
+                OxCardData d = order.get(i);
+                if (d.hidden) continue;
+                View child = findViewWithTag("wrap:" + d.id);
+                if (child == null) continue;
+                child.layout(getPaddingLeft(), y,
+                        getPaddingLeft() + child.getMeasuredWidth(),
+                        y + child.getMeasuredHeight());
+                y += rowH + gap;
+            }
+            layoutTraversal();
+            return;
+        }
+
         int half=columns==1?available:(available-gap)/2;
         for(int i=0;i<order.size()&&i<cells.size();i++){
             View child=findViewWithTag("wrap:"+order.get(i).id);if(child==null)continue;
@@ -95,6 +176,11 @@ final class OxCardGrid extends ViewGroup implements org.telegram.ox.ui.shell.OxM
             int x=getPaddingLeft()+cell.column*(half+gap),y=getPaddingTop()+cell.row*(unit+gap);
             child.layout(x,y,x+child.getMeasuredWidth(),y+child.getMeasuredHeight());
         }
+        layoutTraversal();
+    }
+
+    /** 无障碍遍历顺序：按视觉位置（上→下、左→右）。 */
+    private void layoutTraversal() {
         java.util.List<View> spatial=new java.util.ArrayList<>();
         for(int i=0;i<getChildCount();i++)spatial.add(getChildAt(i));
         spatial.sort((a,z)->a.getTop()==z.getTop()?Integer.compare(a.getLeft(),z.getLeft()):Integer.compare(a.getTop(),z.getTop()));

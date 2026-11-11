@@ -661,6 +661,20 @@ public class OxMode {
      *
      * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
      */
+    @androidx.annotation.NonNull
+    public static String getHomeLayout() {
+        String v = prefs().getString("ox.home.layout", "");
+        if (v == null || v.isEmpty()) return "waterfall";
+        if ("list".equals(v) || "compact".equals(v)) return v;
+        return "waterfall";
+    }
+
+    /** 2026-11-12：设首页布局模式。非法值忽略。 */
+    public static void setHomeLayout(@androidx.annotation.Nullable String mode) {
+        if (!"waterfall".equals(mode) && !"list".equals(mode) && !"compact".equals(mode)) return;
+        prefs().edit().putString("ox.home.layout", mode).apply();
+    }
+
     public static boolean isSecureKeyboardEnabled() {
         return prefs().getBoolean("ox.privacy.secureKeyboard", false);
     }

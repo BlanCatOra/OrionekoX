@@ -121,6 +121,11 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         // 不重载的话主页还停在旧风格（实测：设置页切暖夜，主页还是纯黑）。
         loadSkinIfNeeded();
         if (view != null) view.onSkinChanged();
+        // 2026-11-12：从设置页切了首页布局再返回，这里要重新应用。
+        //
+        // 可以调整为我之前说过的非瀑布流首页」。
+        // 不加这行的话设置里选了「列表」，回首页还是瀑布流（实测）。
+        if (view != null) view.applyHomeLayout();
         applySystemBars();
     }
 

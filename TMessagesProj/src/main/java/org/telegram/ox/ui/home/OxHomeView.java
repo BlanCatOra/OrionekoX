@@ -315,6 +315,8 @@ public class OxHomeView extends FrameLayout {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(true);
         cards = new OxCardGrid(context);
+        // 2026-11-12：应用用户选的布局模式（瀑布流 / 列表 / 紧凑）。
+        applyHomeLayout();
         // 底部留白 = 编辑按钮高度 + 边距 + 手势条 + 呼吸。
         //
         // 手势条约 24dp，加上它之后最后一张卡才不会被裁
@@ -617,6 +619,18 @@ public class OxHomeView extends FrameLayout {
      * <p>先建默认数据，再把用户存的排布套上去，然后按顺序铺进网格。
      * 网格是 2 列，每张卡按自己的尺寸占 1 或 2 列、1 或 2 行。
      */
+    public void applyHomeLayout() {
+        String mode = org.telegram.ox.OxMode.getHomeLayout();
+        int m;
+        switch (mode) {
+            case "list": m = OxCardGrid.MODE_LIST; break;
+            case "compact": m = OxCardGrid.MODE_COMPACT; break;
+            default: m = OxCardGrid.MODE_WATERFALL; break;
+        }
+        cards.setMode(m);
+    }
+
+
     private void buildCards() {
         editToggles.clear();
         editHandles.clear();
