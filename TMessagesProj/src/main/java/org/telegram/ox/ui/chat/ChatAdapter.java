@@ -177,6 +177,14 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         ChatMessage item=items.get(position);
+        // 2026-11-12（UI-14）：把 adapter 的 dialogId 补进 scope。
+        //
+        // 之前 dialogId 只写不读（死字段），三处调用点设了都没用。
+        // 现在 bind 时用它覆盖 scope 的 dialogId，会话级作用域
+        // （scopes.dialog）才能真正命中。
+        if (dialogId != null && !dialogId.isEmpty()) {
+            item = item.withDialogId(dialogId);
+        }
         holder.row.bind(item,expandedRows.get(item.id));
 
         // 新到的消息滑入 + 淡入。只对最后一条做，滚动时重绑不重播。

@@ -57,6 +57,33 @@ public final class ChatMessage {
         this.scope = scope;
     }
 
+    /**
+     * 换一个会话 id，返回新实例（2026-11-12，UI-14）。
+     *
+     * <p><b>为什么需要这个</b>：{@code ChatAdapter} 有 {@code dialogId}
+     * 字段，三处调用点都设了（{@code OxGroupPage} 设 {@code "group:xxx"}、
+     * {@code OxChatActivity} 设真实 agent id、{@code OxFlowPreviewView}
+     * 设 {@code "preview-dialog"}），但<b>从来没被读过</b>——死字段。
+     *
+     * <p>而 {@code scope} 是 final，adapter 拿到消息时 scope 已经定了。
+     * 这个方法让 adapter 在 bind 时用自己那份 dialogId 覆盖掉，
+     * 保证「同一个 ChatMessage 在不同会话里能吃到不同作用域」。
+     *
+     * <p>agentId / messageId 保持不变，只换 dialogId。
+     */
+    @NonNull
+    public ChatMessage withDialogId(@Nullable String dialogId) {
+        if (dialogId == null || dialogId.isEmpty()) return this;
+        if (dialogId.equals(scope.dialogId)) return this;
+        ScopeKey next = ScopeKey.ofMessage(dialogId, scope.agentId, scope.messageId);
+        ChatMessage out = new ChatMessage(id, entry, kind, next);
+        out.flatTitle = flatTitle;
+        out.flatBody = flatBody;
+        out.flatCode = flatCode;
+        out.defaultExpanded = defaultExpanded;
+        return out;
+    }
+
     /** 链式设置展开内容。 */
     @NonNull
     public ChatMessage flat(@Nullable String title, @Nullable String body,

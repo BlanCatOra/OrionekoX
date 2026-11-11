@@ -72,8 +72,29 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
      */
     @NonNull
     private ChatMessage chatMessage(@NonNull org.telegram.ox.OxChatEntry e) {
-        return ChatMessage.of(e, "perf-dialog",
+        return ChatMessage.of(e, dialogId(),
                 currentAgent == null ? null : currentAgent.id);
+    }
+
+    /**
+     * 当前会话 id（2026-11-12，UI-14）。
+     *
+     * <p><b>为什么不再硬编码 "perf-dialog"</b>：{@code OxAgentStore} 的存储
+     * 结构是 {@code filesDir/oxagents/<id>/chat.json}——<b>一个 agent 一个会话</b>。
+     * 所以真实的会话 id 就是 agent id。
+     *
+     * <p>硬编码 "perf-dialog" 的后果：七层合并链第 5 层
+     * （{@code scopes.dialog}）永远匹配不上真实会话，用户给某个会话单独
+     * 配的样式永远不生效。
+     *
+     * <p>没有 agent 时回落到 "perf-dialog"，保持旧行为（演示数据用）。
+     */
+    @NonNull
+    private String dialogId() {
+        return currentAgent == null || currentAgent.id == null
+                || currentAgent.id.isEmpty()
+                ? "perf-dialog"
+                : currentAgent.id;
     }
     @Nullable private android.window.OnBackInvokedCallback systemBack;
     @Nullable private OxAttachPanel attachments;
@@ -158,7 +179,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 }
             }
         }
-        chat.adapter().setDialogId("perf-dialog");
+        chat.adapter().setDialogId(dialogId());
 
         // -e mode 33 走 3-3 布局（头像独立成列），默认 3-7
         String mode = getIntent().getStringExtra("mode");
@@ -193,7 +214,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         // 必须在 setupRuntime 之后（currentAgent 在那里才解析出来）。
         chat.setScope(currentAgent == null
                 ? org.telegram.ox.ui.skin.ScopeKey.GLOBAL
-                : org.telegram.ox.ui.skin.ScopeKey.ofAgent("perf-dialog", currentAgent.id));
+                : org.telegram.ox.ui.skin.ScopeKey.ofAgent(dialogId(), currentAgent.id));
 
         // 现代材质模式下屏幕颜色是 OxMaterialScene.drawPlane 画的，
         // 底色硬编码。把作用域色也传给它，否则聊天页看不到作用域效果。
@@ -879,7 +900,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             if (org.telegram.ox.ui.skin.SkinEngine.document() == null) return 0;
             org.telegram.ox.ui.skin.ScopeKey sk = currentAgent == null
                     ? org.telegram.ox.ui.skin.ScopeKey.GLOBAL
-                    : org.telegram.ox.ui.skin.ScopeKey.ofAgent("perf-dialog", currentAgent.id);
+                    : org.telegram.ox.ui.skin.ScopeKey.ofAgent(dialogId(), currentAgent.id);
             if (org.telegram.ox.ui.skin.SkinEngine.document().scopeChain(sk).isEmpty()) {
                 return 0;
             }
@@ -899,7 +920,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             // 否则页面变红了、状态栏还是全局色，接缝处会露馅。
             org.telegram.ox.ui.skin.ScopeKey sk = currentAgent == null
                     ? org.telegram.ox.ui.skin.ScopeKey.GLOBAL
-                    : org.telegram.ox.ui.skin.ScopeKey.ofAgent("perf-dialog", currentAgent.id);
+                    : org.telegram.ox.ui.skin.ScopeKey.ofAgent(dialogId(), currentAgent.id);
             org.telegram.ox.ui.skin.ResolvedStyle page =
                     SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, sk);
             bg = page.color("background", 0xFFF6F2E9);
