@@ -835,7 +835,24 @@ final class MessageRow extends FrameLayout {
             avFg = org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark());
         }
         GradientDrawable avDraw = new GradientDrawable();
-        avDraw.setShape(GradientDrawable.OVAL);
+        // 2026-11-12：头像形状可调（UI-05/06/14）。
+        //
+        // 三档：circle（默认，OVAL）/ rounded（圆角方形）/ square（方形）。
+        String shape = org.telegram.ox.OxMode.getAvatarShape();
+        if ("rounded".equals(shape)) {
+            avDraw.setShape(GradientDrawable.RECTANGLE);
+            // 2026-11-12 修：半径不能用 AVATAR_RADIUS（14dp）。
+            //
+            // 头像只有 27dp，半径 14dp 已经超过一半——GradientDrawable 会
+            // 自动钳制，看起来还是圆形。真机实测：设了 rounded，头像没变。
+            // 改成头像尺寸的 30%（27 × 0.3 ≈ 8dp），视觉上才是圆角方形。
+            avDraw.setCornerRadius(dp(OxChatSpec.AVATAR * 0.30f));
+        } else if ("square".equals(shape)) {
+            avDraw.setShape(GradientDrawable.RECTANGLE);
+            avDraw.setCornerRadius(0);
+        } else {
+            avDraw.setShape(GradientDrawable.OVAL);
+        }
         avDraw.setColor(avBg);
         avatar.setBackground(avDraw);
         avatar.setTextColor(avFg);

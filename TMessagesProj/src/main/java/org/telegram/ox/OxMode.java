@@ -661,6 +661,26 @@ public class OxMode {
      *
      * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
      */
+    /**
+     * 2026-11-12：头像形状（UI-05/06/14 缺口之一）。
+     *
+     * <p>三档：{@code circle}（默认，圆形）/ {@code rounded}（圆角方形）/
+     * {@code square}（方形）。
+     */
+    @androidx.annotation.NonNull
+    public static String getAvatarShape() {
+        String v = prefs().getString("ox.ui.avatarShape", "");
+        if (v == null || v.isEmpty()) return "circle";
+        if ("rounded".equals(v) || "square".equals(v)) return v;
+        return "circle";
+    }
+
+    /** 2026-11-12：设头像形状。非法值忽略。 */
+    public static void setAvatarShape(@androidx.annotation.Nullable String shape) {
+        if (!"circle".equals(shape) && !"rounded".equals(shape) && !"square".equals(shape)) return;
+        prefs().edit().putString("ox.ui.avatarShape", shape).apply();
+    }
+
     @androidx.annotation.NonNull
     public static String getHomeLayout() {
         String v = prefs().getString("ox.home.layout", "");

@@ -1004,6 +1004,16 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
 
+    /** 头像形状的中文名。 */
+    @NonNull
+    private String avatarShapeLabel() {
+        String m = org.telegram.ox.OxMode.getAvatarShape();
+        if ("rounded".equals(m)) return "\u5706\u89d2\u65b9\u5f62";
+        if ("square".equals(m)) return "\u65b9\u5f62";
+        return "\u5706\u5f62";
+    }
+
+
     /** 首页布局模式的中文名。 */
     @NonNull
     private String homeLayoutLabel() {
@@ -1757,6 +1767,23 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             });
         }), lp());
         col.addView(layoutCard, lp());
+        col.addView(gap(GROUP_GAP));
+
+        // 2026-11-12：头像形状（UI-05/06/14 缺口之一）。
+        col.addView(groupTitle("头像"), titleLp());
+        LinearLayout avatarCard = card();
+        avatarCard.addView(row("形状", avatarShapeLabel(), () -> {
+            String[] labels = {"圆形", "圆角方形", "方形"};
+            String[] keys = {"circle", "rounded", "square"};
+            int cur = 0;
+            String now = org.telegram.ox.OxMode.getAvatarShape();
+            for (int i = 0; i < keys.length; i++) if (keys[i].equals(now)) cur = i;
+            org.telegram.ox.ui.component.OxDialog.list(this, labels, i -> {
+                org.telegram.ox.OxMode.setAvatarShape(keys[i]);
+                rebuild();
+            });
+        }), lp());
+        col.addView(avatarCard, lp());
         col.addView(gap(GROUP_GAP));
 
         col.addView(groupTitle("皮肤"), titleLp());
