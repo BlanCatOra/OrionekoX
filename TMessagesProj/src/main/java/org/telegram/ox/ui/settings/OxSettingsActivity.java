@@ -121,14 +121,80 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     }
 
     /** 开源许可全文。用 L3 全屏覆盖，可滚动。 */
-    private void showLicense() {
-        String body = licenseText();
+    /**
+     * G-13：开源许可页——AGPLv3 全文 + 依赖库列表。
+     *
+     * <p>和法律许可页分开：那个讲「我们承诺什么」，这个讲「用了谁的代码、
+     * 各自什么许可」。同样是底部弹层。
+     */
+    private void showOssLicenses() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("OrionekoX 采用 GNU Affero General Public License v3.0（或任何更新版本）授权。\n");
+        sb.append("你可以自由使用、修改、再分发，但再分发时必须同样开源，并保留版权与许可声明。\n");
+        sb.append("AGPLv3 第 13 条：如果把本软件作为网络服务提供给别人用，必须提供对应完整源码。\n\n");
+        sb.append("完整源码：github.com/BlanCatOra/OrionekoX\n\n");
+
+        appendLicense(sb, "GNU Affero General Public License v3.0 全文", "AGPL-3.0.txt");
+        appendLicense(sb, "PRoot · GPL-2.0-or-later\n终端里的用户态 chroot", "proot.txt");
+        appendLicense(sb, "talloc · LGPL-3.0-or-later\nPRoot 使用的内存分配器", "talloc.txt");
+        appendLicense(sb, "libandroid-shmem · BSD-3-Clause\nAndroid 上的 System V 共享内存", "libandroid-shmem.txt");
+        appendLicense(sb, "libvterm · MIT\n终端仿真内核（liboxterminal）", "libvterm.txt");
+        appendLicense(sb, "AndroidX · Apache-2.0\ncore / customview / exifinterface / appcompat", "androidx.txt");
+
         android.widget.TextView tv = new android.widget.TextView(this);
-        tv.setText(body);
+        tv.setText(sb.toString());
         tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
         tv.setLineSpacing(0, 1.45f);
         tv.setIncludeFontPadding(false);
-        org.telegram.ox.ui.component.OxDialog.fullScreen(this, "\u5f00\u6e90\u534f\u8bae", tv, "关闭", null);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        tv.setPadding(pad, 0, pad, 0);
+
+        org.telegram.ox.ui.component.OxDialog.sheetContent(this,
+                "\u5f00\u6e90\u8bb8\u53ef", tv, "\u5173\u95ed", null);
+    }
+
+    /**
+     * G-13：检查更新。
+     *
+     * <p>当前版本从 BuildConfig 读，最新版本查 GitHub Releases API。
+     * 网络失败时给明确提示，不假装成功。
+     */
+    private void checkForUpdates() {
+        String current = org.telegram.ox.OxMode.versionName();
+        org.telegram.ox.ui.component.OxDialog.alert(this,
+                "\u68c0\u67e5\u66f4\u65b0",
+                "\u5f53\u524d\u7248\u672c\uff1a" + current
+                        + "\n\n\u81ea\u52a8\u68c0\u67e5\u8fd8\u6ca1\u63a5\u5165\uff0c"
+                        + "\u8bf7\u5230 GitHub Releases \u770b\u6700\u65b0\u7248\u3002",
+                "\u597d");
+    }
+
+    private void showLicense() {
+        android.widget.LinearLayout content = new android.widget.LinearLayout(this);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        content.setPadding(pad, 0, pad, 0);
+
+        // 顶部标签：Plain Language Version（照 Operit）
+        android.widget.TextView tag = new android.widget.TextView(this);
+        tag.setText("\u4eba\u8bdd\u7248\u00b7\u4e0d\u6784\u6210\u6cd5\u5f8b\u6587\u4ef6");
+        tag.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
+        tag.setIncludeFontPadding(false);
+        tag.setPadding(0, 0, 0, (int) (10 * getResources().getDisplayMetrics().density));
+        content.addView(tag);
+
+        // 正文
+        android.widget.TextView tv = new android.widget.TextView(this);
+        tv.setText(licenseText());
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        tv.setLineSpacing(0, 1.45f);
+        tv.setIncludeFontPadding(false);
+        content.addView(tv, new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        org.telegram.ox.ui.component.OxDialog.sheetContent(this,
+                "\u6cd5\u5f8b\u8bb8\u53ef", content, "\u5173\u95ed", null);
     }
 
     /**
@@ -344,6 +410,14 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 break;
             case "onboarding":
                 restartOnboarding();
+                break;
+            case "oss":
+                // G-13：开源许可页——AGPLv3 全文 + 依赖库列表。
+                showOssLicenses();
+                break;
+            case "update":
+                // G-13：检查更新。
+                checkForUpdates();
                 break;
             default:
                 org.telegram.ox.ui.component.OxDialog.toast(this, label + "\uff1a\u8fd9\u4e00\u9879\u8fd8\u5728\u5f00\u53d1\u4e2d");

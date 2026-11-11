@@ -1093,6 +1093,116 @@ public class OxDialog {
      * <p>圆角 0 · 顶栏 56 · 左右内边距 24 · 元素间距 8 · 底部操作栏 56。
      * 用于内容多到一屏放不下的独立任务。
      */
+    /**
+     * G-13：底部弹层 + 自定义内容。
+     *
+     * <p>和 {@link #sheet} 的区别：那个只收列表项，这个收任意 View。
+     * 用于「法律许可」这种要长文滚动、但又不该占满全屏的场景。
+     *
+     * <p>最大高度 3/4 屏（{@code SHEET_HEIGHT_FRACTION}），内容超出时内部滚动。
+     * 进场从底部滑入（J-04 的 sheetIn），支持拖拽关闭（J-05）。
+     */
+    public static void sheetContent(@NonNull Activity activity,
+                                    @NonNull String title,
+                                    @NonNull View content,
+                                    @Nullable String okLabel,
+                                    @Nullable Runnable onOk) {
+        Palette c = palette(activity);
+        Dialog dialog = newDialog(activity);
+
+        BoundedPanel col = new BoundedPanel(activity, SHEET_HEIGHT_FRACTION);
+        col.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadii(new float[]{
+                dp(activity, SHEET_RADIUS), dp(activity, SHEET_RADIUS),
+                dp(activity, SHEET_RADIUS), dp(activity, SHEET_RADIUS),
+                0, 0, 0, 0});
+        bg.setColor(c.surface);
+        col.setBackground(bg);
+        col.setPadding(0, dp(activity, 10), 0, dp(activity, 8));
+
+        // 抓手
+        View grab = new View(activity);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(c.text3);
+        gd.setAlpha(90);
+        gd.setCornerRadius(dp(activity, 2));
+        grab.setBackground(gd);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                dp(activity, 32), dp(activity, 4));
+        glp.gravity = Gravity.CENTER_HORIZONTAL;
+        glp.topMargin = dp(activity, 4);
+        glp.bottomMargin = dp(activity, 14);
+        col.addView(grab, glp);
+
+        // 标题
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f);
+        tvTitle.setTypeface(org.telegram.ox.ui.font.OxFonts.medium(activity));
+        tvTitle.setTextColor(c.fg);
+        tvTitle.setIncludeFontPadding(false);
+        tvTitle.setPadding(dp(activity, 20), 0, dp(activity, 20), dp(activity, 12));
+        col.addView(tvTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 内容区：可滚动
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        col.addView(scroll, slp);
+
+        // 关闭按钮
+        if (okLabel != null && !okLabel.isEmpty()) {
+            TextView ok = new TextView(activity);
+            ok.setText(okLabel);
+            ok.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f);
+            ok.setTypeface(org.telegram.ox.ui.font.OxFonts.medium(activity));
+            ok.setGravity(Gravity.CENTER);
+            ok.setTextColor(c.onAccent);
+            ok.setIncludeFontPadding(false);
+            ok.setClickable(true);
+            ok.setFocusable(true);
+            GradientDrawable ob = new GradientDrawable();
+            ob.setColor(c.accent);
+            ob.setCornerRadius(dp(activity, 999));
+            ok.setBackground(ob);
+            ok.setPadding(dp(activity, 20), dp(activity, 12), dp(activity, 20), dp(activity, 12));
+            ok.setOnClickListener(v -> dismissSheetWithAnim(col, dialog,
+                    onOk == null ? null : onOk::run));
+            org.telegram.ox.ui.motion.OxMotion.press(ok);
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            olp.leftMargin = dp(activity, 20);
+            olp.rightMargin = dp(activity, 20);
+            olp.topMargin = dp(activity, 12);
+            col.addView(ok, olp);
+        }
+
+        dialog.setContentView(col);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.dimAmount = SCRIM_ALPHA;
+            w.setAttributes(lp);
+        }
+        dialog.setOnShowListener(d -> {
+            org.telegram.ox.ui.motion.OxMotion.sheetIn(col);
+            bindSheetDrag(activity, col, dialog, w);
+        });
+        dialog.show();
+    }
+
     public static void fullScreen(@NonNull Activity activity,
                                   @NonNull String title,
                                   @NonNull View content,

@@ -218,10 +218,13 @@ public class OxSettingsView extends FrameLayout {
             {"privacy", "diagnostics", "share", "\u8bca\u65ad\u62a5\u544a"},
         },
         {   // 关于（折叠组）
+            // G-13：版本号 + 法律许可（合并页）+ 开源许可 + 检查更新。
+            // 原来「代码仓库」和「引导程序」挪走——前者在许可页里有链接，
+            // 后者是开发调试用的，不该出现在正式版关于页。
             {"about", "version", "file", "\u7248\u672c\u53f7"},
-            {"about", "license", "share", "\u5f00\u6e90\u8bb8\u53ef"},
-            {"about", "repo", "code", "\u4ee3\u7801\u4ed3\u5e93"},
-            {"about", "onboarding", "refresh", "\u5f15\u5bfc\u7a0b\u5e8f"},
+            {"about", "license", "share", "\u6cd5\u5f8b\u8bb8\u53ef"},
+            {"about", "oss", "code", "\u5f00\u6e90\u8bb8\u53ef"},
+            {"about", "update", "refresh", "\u68c0\u67e5\u66f4\u65b0"},
         },
     };
 
