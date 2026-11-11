@@ -100,6 +100,40 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
     // ══════════════════════════════════════════════════════
 
+    @NonNull
+    private static final Object[][] CAPABILITIES = {
+            {"文件", new String[]{"read_file", "write_file", "edit_file", "glob", "grep",
+                    "list_dir", "file_info", "delete_file", "move_file", "copy_file",
+                    "make_dir", "read_document", "search_document"}},
+            {"终端与容器", new String[]{"shell", "shell_in_container", "container_state",
+                    "container_status", "container_install", "container_run"}},
+            {"界面操作", new String[]{"ui_tap", "ui_tap_text", "ui_long_press",
+                    "ui_long_press_text", "ui_input_text", "ui_scroll_tap_text",
+                    "ui_swipe", "ui_wait_text", "ui_find_text", "ui_ocr",
+                    "gesture_dispatch", "global_action", "app_open"}},
+            {"网络", new String[]{"http_get", "http_post", "web_search", "web_fetch"}},
+            {"Agent 与记忆", new String[]{"agent_list", "agent_memory_append",
+                    "agent_memory_read", "get_me", "get_time", "device_info"}},
+            {"其他", new String[]{}},
+    };
+
+    /** 折叠状态，按组名记。默认全折叠。 */
+    @NonNull
+    private final java.util.Set<String> expanded = new java.util.HashSet<>();
+
+    /** 把工具名归到能力组。 */
+    @NonNull
+    private static String capabilityOf(@NonNull String toolName) {
+        for (Object[] cap : CAPABILITIES) {
+            String group = (String) cap[0];
+            String[] names = (String[]) cap[1];
+            for (String n : names) {
+                if (n.equals(toolName)) return group;
+            }
+        }
+        return "其他";
+    }
+
     private void rebuild() {
         LinearLayout col = column;
         if (col == null) return;
@@ -120,17 +154,16 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         }
         final int mcpCount = counted;
 
-        // G-10：说明文字跟着改，和下面的标签用同一套词。
-        col.addView(OxRows.note(this,
-                "\u300c\u6bcf\u6b21\u8be2\u95ee\u300d\u662f\u9ed8\u8ba4\uff1a"
-                        + "\u5de5\u5177\u6267\u884c\u524d\u5f39\u7a97\u786e\u8ba4\u3002"
-                        + "\u300c\u5b8c\u5168\u5141\u8bb8\u300d\u53ea\u9002\u5408\u53ea\u8bfb\u7c7b\u5de5\u5177\u3002"
-                        + "\u300c\u7981\u6b62\u300d\u4f1a\u8ba9 Agent \u770b\u4e0d\u5230\u8fd9\u4e2a\u5de5\u5177\u3002"),
-                OxRows.lp(this));
-        col.addView(OxRows.gap(this, 6));
-
+        // G-08：顶部显示总体状态「已启用 N/M 个工具」。
+        int enabled = 0;
+        for (OxTool t : builtin.values()) {
+            if (!OxTool.POLICY_DENY.equals(t.defaultPolicy())) enabled++;
+        }
         col.addView(OxRows.groupTitle(this, "概览"), OxRows.lp(this));
         LinearLayout sum = OxRows.card(this);
+        sum.addView(OxRows.row(this, "已启用工具",
+                enabled + " / " + builtin.size() + " 个", null));
+        sum.addView(OxRows.divider(this));
         // G-09：点开要能看到「有哪些工具」，不是只说一句「共 N 个」。
         // 没有任何清单。现在按策略分组列出全部工具名 + 一句说明。
         sum.addView(OxRows.row(this, "内置工具", String.valueOf(builtin.size()),
@@ -149,48 +182,79 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
         col.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 
-        // ── 每个 Agent 的策略 ──
-        List<OxAgent> listed;
-        try {
-            listed = OxAgentStore.listAgents();
-        } catch (Throwable t) {
-            listed = new ArrayList<>();
-        }
-        final List<OxAgent> agents = listed;
-
-        if (!agents.isEmpty()) {
-            col.addView(OxRows.groupTitle(this, "按 Agent 设置"), OxRows.lp(this));
-            LinearLayout box = OxRows.card(this);
-            for (int i = 0; i < agents.size(); i++) {
-                if (i > 0) box.addView(OxRows.divider(this));
-                OxAgent a = agents.get(i);
-                String name = a.name == null || a.name.isEmpty() ? a.id : a.name;
-                int overrides = countOverrides(a);
-                box.addView(OxRows.row(this, name,
-                        overrides == 0 ? "全部默认" : overrides + " 项自定义",
-                        () -> editAgent(a)));
-            }
-            col.addView(box, OxRows.lp(this));
-            col.addView(OxRows.gap(this, OxRows.GROUP_GAP));
-        }
-
-        // ── 内置工具清单 ──
+        // ── G-08：内置工具按能力折叠 ──
+        //
+        // 现在按能力分 6 组，每组一行，点开才列工具。
         col.addView(OxRows.groupTitle(this, "内置工具 " + builtin.size()), OxRows.lp(this));
-        LinearLayout list = OxRows.card(this);
-        int i = 0;
-        for (OxTool t : builtin.values()) {
-            if (i > 0) list.addView(OxRows.divider(this));
-            i++;
-            String policy = t.defaultPolicy();
-            // G-10：文案改成「每次询问 / 完全允许 / 自我审批」。
-            //
-            // 「你觉得这是一个合格的成品 APP 会出现的字眼吗」。
-            String label = OxTool.POLICY_AUTO.equals(policy) ? "\u5b8c\u5168\u5141\u8bb8"
-                    : OxTool.POLICY_DENY.equals(policy) ? "\u7981\u6b62" : "\u6bcf\u6b21\u8be2\u95ee";
-            list.addView(OxRows.actionRow(this, t.name(), label,
-                    () -> OxDialog.alert(this, t.name(), safeDescription(t))));
+
+        // 先按能力分桶
+        java.util.Map<String, List<OxTool>> buckets = new java.util.LinkedHashMap<>();
+        for (Object[] cap : CAPABILITIES) {
+            buckets.put((String) cap[0], new ArrayList<>());
         }
-        col.addView(list, OxRows.lp(this));
+        for (OxTool t : builtin.values()) {
+            String cap = capabilityOf(t.name());
+            List<OxTool> b = buckets.get(cap);
+            if (b == null) {
+                b = new ArrayList<>();
+                buckets.put(cap, b);
+            }
+            b.add(t);
+        }
+
+        LinearLayout capCard = OxRows.card(this);
+        boolean firstCap = true;
+        for (java.util.Map.Entry<String, List<OxTool>> e : buckets.entrySet()) {
+            List<OxTool> bucket = e.getValue();
+            if (bucket.isEmpty()) continue;
+            if (!firstCap) capCard.addView(OxRows.divider(this));
+            firstCap = false;
+
+            String capName = e.getKey();
+            boolean open = expanded.contains(capName);
+            // 组行：能力名 + 「N 个」+ 展开/收起箭头
+            capCard.addView(OxRows.actionRow(this, capName,
+                    bucket.size() + " 个" + (open ? "  \u2212" : "  +"),
+                    () -> {
+                        if (expanded.contains(capName)) {
+                            expanded.remove(capName);
+                        } else {
+                            expanded.add(capName);
+                        }
+                        rebuild();
+                    }));
+
+            // 展开时才列工具
+            if (!open) continue;
+            for (OxTool t : bucket) {
+                String policy = t.defaultPolicy();
+                String label = OxTool.POLICY_AUTO.equals(policy) ? "\u5b8c\u5168\u5141\u8bb8"
+                        : OxTool.POLICY_DENY.equals(policy) ? "\u7981\u6b62" : "\u6bcf\u6b21\u8be2\u95ee";
+                LinearLayout line = new LinearLayout(this);
+                line.setOrientation(LinearLayout.VERTICAL);
+                line.setPadding(OxRows.dp(this, 28), OxRows.dp(this, 8),
+                        OxRows.dp(this, 14), OxRows.dp(this, 8));
+                TextView nm = new TextView(this);
+                nm.setText(t.name() + "  \u00b7  " + label);
+                nm.setTextSize(13);
+                nm.setTextColor(OxMaterial.foreground(SkinEngine.isDark()));
+                line.addView(nm);
+                String desc = safeDescription(t);
+                if (desc != null && !desc.isEmpty()) {
+                    TextView sub = new TextView(this);
+                    sub.setText(desc);
+                    sub.setTextSize(11);
+                    sub.setTextColor(OxMaterial.muted(SkinEngine.isDark()));
+                    sub.setMaxLines(2);
+                    line.addView(sub);
+                }
+                line.setOnClickListener(v ->
+                        OxDialog.alert(this, t.name(), safeDescription(t)));
+                capCard.addView(line);
+                capCard.addView(OxRows.divider(this));
+            }
+        }
+        col.addView(capCard, OxRows.lp(this));
     }
 
     /** 打开某个 Agent 的策略编辑器。 */
