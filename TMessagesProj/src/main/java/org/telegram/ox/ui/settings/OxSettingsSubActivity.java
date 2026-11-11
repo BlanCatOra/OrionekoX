@@ -2474,8 +2474,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 ? cur.substring("custom:".length()) : "";
         org.telegram.ox.ui.component.OxDialog.prompt(this,
                 "自定义镜像源",
+                // 预填用真实可用的镜像做示例，不用 example.com。
+                //
+                // 原来预填 https://example.com/ubuntu-base/releases/{version}/release，
+                // 用户点「自定义镜像源」看到这个地址，直接点确认就会去验证一个
+                // 永远解析不到的域名。用清华源做示例——OxContainerManager 里
+                // 已经验证过它可用，用户改一改就能用。
                 preset.isEmpty()
-                        ? "https://example.com/ubuntu-base/releases/{version}/release"
+                        ? "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/{version}/release"
                         : preset,
                 text -> {
                     if (text == null) return;
