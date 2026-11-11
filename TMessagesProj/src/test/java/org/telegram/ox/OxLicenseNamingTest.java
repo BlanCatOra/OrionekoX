@@ -76,8 +76,13 @@ public class OxLicenseNamingTest {
 
     @Test
     public void oxlangPackUsesAgplv3() {
-        // oxlang 是运行时实际读的语言包，不能漏。
+        // K-07 之后 oxlang 已删除（无代码加载，953KB 白占 APK）。
+        // 如果文件还在，许可证名必须已统一；不在就跳过。
         String s = read("TMessagesProj/src/main/assets/oxlang/zh-cn.xml");
+        if (s.isEmpty()) {
+            // 已删除，符合 K-07。
+            return;
+        }
         assertTrue("oxlang AiNote 应用 AGPLv3", s.contains("采用 AGPLv3 授权"));
         assertFalse("oxlang 不该再有 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
         assertTrue("oxlang 法律正文应用完整名称",

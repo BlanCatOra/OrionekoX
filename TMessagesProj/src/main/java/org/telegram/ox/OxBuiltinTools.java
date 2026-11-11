@@ -70,7 +70,7 @@ public class OxBuiltinTools {
 
         register(new OxTool() {
             @Override public String name() { return "device_info"; }
-            @Override public String description() { return "Get device model, Android version, Telegram perf class and app settings summary."; }
+            @Override public String description() { return "Get device model, Android version, performance class and app settings summary."; }
             @Override public String defaultPolicy() { return POLICY_AUTO; }
             @Override public JSONObject parameters() {
                 return schema(new String[0]);
