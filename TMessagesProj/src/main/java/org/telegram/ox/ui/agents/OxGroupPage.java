@@ -11,12 +11,13 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.ox.OxAgent;
+import org.telegram.ox.OxChatSession;
+import org.telegram.ox.OxConversation;
 import org.telegram.ox.OxAgentStore;
 import org.telegram.ox.OxChatEntry;
 import org.telegram.ox.OxGroupStore;
 import org.telegram.ox.OxMode;
 import org.telegram.ox.OxRuntime;
-import org.telegram.ox.ui.chat.OxChatSession;
 import org.telegram.ox.ui.chat.OxChatView;
 import org.telegram.ox.ui.chat.ChatMessage;
 import org.telegram.ox.ui.chat.MessageActions;
@@ -137,7 +138,7 @@ public class OxGroupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
                 switch(action){
                     case "copy":MessageActions.copy(this,message.entry);OxDialog.toast(this,"已复制");break;
                     case "reply":case "quote":groupChat.setQuoting(message.entry,null);break;
-                    case "label":conversation.edit(entries->org.telegram.ox.ui.chat.OxConversation.toggleStar(entries,message.id));break;
+                    case "label":conversation.edit(entries->org.telegram.ox.OxConversation.toggleStar(entries,message.id));break;
                     case "cancel_send":conversation.cancel(message.id);break;
                     case "retry":OxDialog.confirm(this,"重试未完成的成员","已完成的成员不会重复回答。中断前工具可能已执行，请核对有副作用的操作。","重试",()->conversation.retry(message.id),false);break;
                     case "delete":MessageActions.confirmDelete(this,message.entry,true,new MessageActions.Callback(){

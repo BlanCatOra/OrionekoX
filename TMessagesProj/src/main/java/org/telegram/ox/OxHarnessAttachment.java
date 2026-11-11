@@ -1,8 +1,6 @@
-package org.telegram.ox.ui.chat;
+package org.telegram.ox;
 
 import org.json.JSONObject;
-import org.telegram.ox.OxChatEntry;
-import org.telegram.ox.OxHarnessConversation;
 import java.io.*;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;

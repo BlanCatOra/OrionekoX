@@ -16,7 +16,6 @@ import androidx.annotation.Nullable;
 import androidx.core.app.ServiceCompat;
 
 import org.telegram.ox.R;
-import org.telegram.ox.ui.chat.OxChatSession;
 
 import java.util.ArrayDeque;
 import java.util.Collections;

@@ -8,6 +8,9 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 import org.telegram.ox.ui.shell.OxToolStageView;
+import org.telegram.ox.OxToolStage;
+import org.telegram.ox.OxToolStageRules;
+import org.telegram.ox.OxChatSession;
 
 /**
  * 工具阶段只由真实事件推进（LB34）。
@@ -26,35 +29,35 @@ public class ToolStageEventTest {
     /** 有 tool_calls → CALLING。 */
     @Test
     public void toolCallsMeansCalling() {
-        assertEquals(OxToolStageView.Stage.CALLING,
+        assertEquals(OxToolStage.CALLING,
                 OxToolStageRules.stageForWire(true, "assistant", false, false));
     }
 
     /** harness 事件 → CALLING。 */
     @Test
     public void harnessEventMeansCalling() {
-        assertEquals(OxToolStageView.Stage.CALLING,
+        assertEquals(OxToolStage.CALLING,
                 OxToolStageRules.stageForWire(false, "harness_event", false, false));
     }
 
     /** 有 outcome 且失败 → FAILED。 */
     @Test
     public void failedOutcomeMeansFailed() {
-        assertEquals(OxToolStageView.Stage.FAILED,
+        assertEquals(OxToolStage.FAILED,
                 OxToolStageRules.stageForWire(false, "tool", true, true));
     }
 
     /** 有 outcome 且成功 → SUCCEEDED。 */
     @Test
     public void okOutcomeMeansSucceeded() {
-        assertEquals(OxToolStageView.Stage.SUCCEEDED,
+        assertEquals(OxToolStage.SUCCEEDED,
                 OxToolStageRules.stageForWire(false, "tool", true, false));
     }
 
     /** 普通 assistant 回复、没有工具 → IDLE（不假装思考中）。 */
     @Test
     public void plainReplyMeansIdle() {
-        assertEquals(OxToolStageView.Stage.IDLE,
+        assertEquals(OxToolStage.IDLE,
                 OxToolStageRules.stageForWire(false, "assistant", false, false));
     }
 
@@ -64,17 +67,17 @@ public class ToolStageEventTest {
     @Test
     public void toolCallsBeatsOutcome() {
         assertEquals("有 tool_calls 时应 CALLING，不是 FAILED",
-                OxToolStageView.Stage.CALLING,
+                OxToolStage.CALLING,
                 OxToolStageRules.stageForWire(true, "assistant", true, true));
         assertEquals("有 tool_calls 时应 CALLING，不是 SUCCEEDED",
-                OxToolStageView.Stage.CALLING,
+                OxToolStage.CALLING,
                 OxToolStageRules.stageForWire(true, "assistant", true, false));
     }
 
     /** harness 事件优先于 outcome。 */
     @Test
     public void harnessBeatsOutcome() {
-        assertEquals(OxToolStageView.Stage.CALLING,
+        assertEquals(OxToolStage.CALLING,
                 OxToolStageRules.stageForWire(false, "harness_event", true, true));
     }
 
@@ -82,10 +85,10 @@ public class ToolStageEventTest {
     @Test
     public void outcomeBeatsAssistantRole() {
         assertEquals("有 outcome 时应 SUCCEEDED，不是 IDLE",
-                OxToolStageView.Stage.SUCCEEDED,
+                OxToolStage.SUCCEEDED,
                 OxToolStageRules.stageForWire(false, "assistant", true, false));
         assertEquals("有 outcome 时应 FAILED，不是 IDLE",
-                OxToolStageView.Stage.FAILED,
+                OxToolStage.FAILED,
                 OxToolStageRules.stageForWire(false, "assistant", true, true));
     }
 
@@ -115,9 +118,9 @@ public class ToolStageEventTest {
     /** 纯函数：同一输入多次调用结果相同。 */
     @Test
     public void isPureFunction() {
-        OxToolStageView.Stage a = OxToolStageRules.stageForWire(true, "assistant", false, false);
-        OxToolStageView.Stage b = OxToolStageRules.stageForWire(true, "assistant", false, false);
-        OxToolStageView.Stage c = OxToolStageRules.stageForWire(true, "assistant", false, false);
+        OxToolStage a = OxToolStageRules.stageForWire(true, "assistant", false, false);
+        OxToolStage b = OxToolStageRules.stageForWire(true, "assistant", false, false);
+        OxToolStage c = OxToolStageRules.stageForWire(true, "assistant", false, false);
         assertEquals("第一次和第二次应相同", a, b);
         assertEquals("第二次和第三次应相同", b, c);
     }
@@ -135,7 +138,7 @@ public class ToolStageEventTest {
         assertEquals("stageForWire 应是 static",
                 java.lang.reflect.Modifier.STATIC, m.getModifiers() & java.lang.reflect.Modifier.STATIC);
         assertEquals("stageForWire 应返回 Stage",
-                OxToolStageView.Stage.class, m.getReturnType());
+                OxToolStage.class, m.getReturnType());
     }
 
     /**
@@ -145,7 +148,7 @@ public class ToolStageEventTest {
      */
     @Test
     public void saveWireCallsTheSharedRules() throws Exception {
-        String path = "src/main/java/org/telegram/ox/ui/chat/OxChatSession.java";
+        String path = "src/main/java/org/telegram/ox/OxChatSession.java";
         String src = null;
         for (String base : new String[]{"", "../", "../../"}) {
             try {
@@ -162,6 +165,6 @@ public class ToolStageEventTest {
                 src.contains("OxToolStageRules.stageForWire("));
         // 不该再有内联的 Stage.CALLING 赋值（那说明又复制了一份）
         assertFalse("saveWire 不该再内联 Stage.CALLING 赋值",
-                src.contains("toolStage = org.telegram.ox.ui.shell.OxToolStageView.Stage.CALLING"));
+                src.contains("toolStage = org.telegram.ox.ui.shell.OxToolStage.CALLING"));
     }
 }

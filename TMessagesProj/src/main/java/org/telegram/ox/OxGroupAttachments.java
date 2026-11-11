@@ -1,18 +1,15 @@
-package org.telegram.ox.ui.chat;
-import org.telegram.ox.OxChatEntry;
-import org.telegram.ox.OxHarnessConversation;
-import org.telegram.ox.OxHarnessTransport;
+package org.telegram.ox;
 import java.io.*;
 import java.util.Locale;
 import java.util.UUID;
 
 /** Separate editable recipient copies; group originals never enter a member's tool workspace. */
-final class OxGroupAttachments {
-    static File owned(File root,String path)throws IOException{
+public final class OxGroupAttachments {
+    public static File owned(File root,String path)throws IOException{
         File directory=root.getCanonicalFile(),raw=new File(path),file=new File(directory,raw.getName());
         if(!file.equals(raw.getCanonicalFile())||!file.equals(file.getCanonicalFile())||!file.isFile())throw new IOException("群聊附件不属于当前群或已不可读取");return file;
     }
-    static File workingCopy(File originals,File recipient,long group,OxChatEntry entry)throws Exception{
+    public static File workingCopy(File originals,File recipient,long group,OxChatEntry entry)throws Exception{
         OxHarnessAttachment snapshot=OxHarnessAttachment.describe(originals,"group:"+group,entry);
         if(snapshot==null)throw new IOException("缺少群聊附件");
         String extension="bin";int dot=snapshot.name.lastIndexOf('.');
@@ -25,7 +22,7 @@ final class OxGroupAttachments {
         try{return publish(staged,root,directory,name);}finally{staged.delete();}
     }
     /** Directory rename is atomic and cannot replace a nonempty existing working directory. */
-    static File publish(File verifiedTemporary,File recipient,String directoryName,String fileName)throws IOException{
+    public static File publish(File verifiedTemporary,File recipient,String directoryName,String fileName)throws IOException{
         if(!directoryName.matches("[a-zA-Z0-9_-]{1,160}")||!fileName.matches("input\\.[a-z0-9]{1,12}"))throw new IOException("成员附件名称无效");
         if(!verifiedTemporary.getName().startsWith("ox-upload-")||!verifiedTemporary.getName().endsWith(".part")
                 ||!verifiedTemporary.equals(verifiedTemporary.getCanonicalFile())||!verifiedTemporary.isFile())throw new IOException("缺少已校验的附件暂存副本");

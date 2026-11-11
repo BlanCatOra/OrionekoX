@@ -3,6 +3,7 @@ package org.telegram.ox.ui.chat;
 import org.json.*;
 import org.junit.Test;
 import org.telegram.ox.OxChatEntry;
+import org.telegram.ox.OxConversation;
 import java.io.IOException;
 import java.util.*;
 import static org.junit.Assert.*;

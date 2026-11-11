@@ -1,8 +1,7 @@
-package org.telegram.ox.ui.chat;
+package org.telegram.ox;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.telegram.ox.OxChatEntry;
 import java.io.IOException;
 import java.util.*;
 

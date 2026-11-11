@@ -1,4 +1,5 @@
-package org.telegram.ox.ui.chat;
+package org.telegram.ox;
+
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;

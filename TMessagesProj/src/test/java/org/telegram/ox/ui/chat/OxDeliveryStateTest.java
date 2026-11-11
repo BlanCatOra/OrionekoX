@@ -1,5 +1,7 @@
 package org.telegram.ox.ui.chat;
 
+import org.telegram.ox.OxDeliveryState;
+
 import org.junit.Test;
 
 import static org.junit.Assert.*;

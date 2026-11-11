@@ -1,4 +1,4 @@
-package org.telegram.ox.ui.chat;
+package org.telegram.ox;
 
 import android.graphics.BitmapFactory;
 import android.os.Handler;
@@ -7,6 +7,7 @@ import androidx.annotation.Nullable;
 import android.os.Looper;
 import org.json.*;
 import org.telegram.ox.*;
+import org.telegram.ox.OxGroupStore;
 import java.io.*;
 import java.lang.ref.WeakReference;
 import java.util.*;
@@ -327,12 +328,12 @@ public final class OxChatSession {
         // 形态切换。这里接上真实事件。
         try{
             // X-05：调抽出的纯函数 OxToolStageRules，测试测的也是这一份。
-            org.telegram.ox.ui.shell.OxToolStageView.Stage next = OxToolStageRules.stageForWire(
+            OxToolStage next = OxToolStageRules.stageForWire(
                     wire.has("tool_calls"),
                     wire.optString("role"),
                     outcome != null,
                     outcome != null && outcome.failed());
-            if (next != null) toolStage = next;
+            if (next != null) toolStage = OxToolStageRules.toViewStage(next);
             List<OxChatEntry> rows=new ArrayList<>();long now=System.currentTimeMillis();
             boolean reply="assistant".equals(wire.getString("role"))&&!wire.has("tool_calls");
             if(reply){

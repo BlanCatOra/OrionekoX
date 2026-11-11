@@ -20,6 +20,10 @@ import androidx.annotation.NonNull;
 public final class OxToolStageView extends View {
 
     /** 工具阶段。 */
+    /**
+     * L-04：这个枚举是 UI 层的视图状态。根包的 {@link org.telegram.ox.OxToolStage}
+     * 是同一组值，由 {@code OxToolStageRules} 产出，UI 层做一次映射。
+     */
     public enum Stage { IDLE, CALLING, SUCCEEDED, FAILED, CANCELLED }
 
     private static final long FRAME_MS = 33;

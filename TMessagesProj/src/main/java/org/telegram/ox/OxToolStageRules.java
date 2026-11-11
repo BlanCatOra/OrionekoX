@@ -1,9 +1,8 @@
-package org.telegram.ox.ui.chat;
+package org.telegram.ox;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.telegram.ox.ui.shell.OxToolStageView;
 
 /**
  * X-05：工具阶段映射——纯函数，无 Android 依赖。
@@ -42,22 +41,22 @@ public final class OxToolStageRules {
      * @return 目标阶段；{@code null} 表示不该改
      */
     @Nullable
-    public static OxToolStageView.Stage stageForWire(
+    public static OxToolStage stageForWire(
             boolean hasToolCalls, @Nullable String role,
             boolean hasOutcome, boolean outcomeFailed) {
         // 1. 工具调用 / harness 事件：最高优先级
         if (hasToolCalls || "harness_event".equals(role)) {
-            return OxToolStageView.Stage.CALLING;
+            return OxToolStage.CALLING;
         }
         // 2. 有工具结果：判成功/失败
         if (hasOutcome) {
             return outcomeFailed
-                    ? OxToolStageView.Stage.FAILED
-                    : OxToolStageView.Stage.SUCCEEDED;
+                    ? OxToolStage.FAILED
+                    : OxToolStage.SUCCEEDED;
         }
         // 3. 普通 assistant 回复：回到 IDLE
         if ("assistant".equals(role)) {
-            return OxToolStageView.Stage.IDLE;
+            return OxToolStage.IDLE;
         }
         // 4. 其余不动
         return null;
@@ -65,7 +64,7 @@ public final class OxToolStageRules {
 
     /** 阶段的中文名（给 UI / 日志用）。 */
     @NonNull
-    public static String label(@Nullable OxToolStageView.Stage stage) {
+    public static String label(@Nullable OxToolStage stage) {
         if (stage == null) return "不变";
         switch (stage) {
             case CALLING: return "调用中";
@@ -73,6 +72,26 @@ public final class OxToolStageRules {
             case FAILED: return "失败";
             case IDLE:
             default: return "空闲";
+        }
+    }
+
+    /**
+     * L-04：把根包的 {@link OxToolStage} 映射到 UI 层的
+     * {@code OxToolStageView.Stage}。
+     *
+     * <p>UI 层调这个做转换，根包不依赖 UI。
+     */
+    @Nullable
+    public static org.telegram.ox.ui.shell.OxToolStageView.Stage toViewStage(
+            @Nullable OxToolStage stage) {
+        if (stage == null) return null;
+        switch (stage) {
+            case CALLING: return org.telegram.ox.ui.shell.OxToolStageView.Stage.CALLING;
+            case SUCCEEDED: return org.telegram.ox.ui.shell.OxToolStageView.Stage.SUCCEEDED;
+            case FAILED: return org.telegram.ox.ui.shell.OxToolStageView.Stage.FAILED;
+            case CANCELLED: return org.telegram.ox.ui.shell.OxToolStageView.Stage.CANCELLED;
+            case IDLE:
+            default: return org.telegram.ox.ui.shell.OxToolStageView.Stage.IDLE;
         }
     }
 }

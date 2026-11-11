@@ -8,6 +8,8 @@ import android.view.ViewGroup;
 import android.widget.*;
 import org.json.*;
 import org.telegram.ox.*;
+import org.telegram.ox.OxChatSession;
+import org.telegram.ox.OxConversation;
 import java.io.*;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;

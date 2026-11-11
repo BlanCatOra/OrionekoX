@@ -1,4 +1,4 @@
-package org.telegram.ox.ui.chat;
+package org.telegram.ox;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -9,13 +9,13 @@ import java.io.InterruptedIOException;
 import java.util.UUID;
 
 /** Owns only the imported copy. Original provider documents are never modified. */
-final class OxAttachmentFiles {
-    static final long IMAGE_LIMIT = 16L * 1024 * 1024;
-    static final long FILE_LIMIT = 64L * 1024 * 1024;
+public final class OxAttachmentFiles {
+    public static final long IMAGE_LIMIT = 16L * 1024 * 1024;
+    public static final long FILE_LIMIT = 64L * 1024 * 1024;
     private OxAttachmentFiles() { }
 
     /** Streams and closes the source; callers never need a 64MB byte array to verify an original. */
-    static String sha256(InputStream source,long limit)throws IOException{
+    public static String sha256(InputStream source,long limit)throws IOException{
         try(InputStream input=source){
             if(input==null)throw new IOException("无法读取待验证的附件");
             java.security.MessageDigest digest;
@@ -35,13 +35,13 @@ final class OxAttachmentFiles {
         }
     }
 
-    static String displayName(String name) {
+    public static String displayName(String name) {
         String safe = name == null ? "" : name.replaceAll("[\\p{Cntrl}/\\\\:*?\"<>|]", "_").trim();
         if (safe.isEmpty() || safe.equals(".") || safe.equals("..")) safe = "附件";
         return safe;
     }
 
-    static String safeName(String name) {
+    public static String safeName(String name) {
         String safe = displayName(name);
         if (utf8Length(safe) <= 180) return safe;
         // Only the owned filesystem name is shortened. Keep useful extensions and
@@ -63,7 +63,7 @@ final class OxAttachmentFiles {
         return value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
 
-    static File copy(InputStream input, File directory, String displayName, long limit) throws IOException {
+    public static File copy(InputStream input, File directory, String displayName, long limit) throws IOException {
         File result = new File(directory, UUID.randomUUID() + "_" + safeName(displayName));
         return copyInto(input,directory,result,limit);
     }
@@ -92,7 +92,7 @@ final class OxAttachmentFiles {
     }
 
     /** Copy first, then publish. A failed commit leaves the draft available for retry. */
-    static File commit(File draft, File directory, long limit) throws IOException {
+    public static File commit(File draft, File directory, long limit) throws IOException {
         if(draft.length()==0)throw new IOException("文件为空");
         if(draft.length()>limit)throw new IOException("文件超过 "+limit/(1024*1024)+" MB");
         File result=new File(directory,draft.getName());
@@ -108,13 +108,13 @@ final class OxAttachmentFiles {
         return copyInto(new FileInputStream(draft),directory,result,limit);
     }
 
-    static File ownedDraft(File directory, String path) throws IOException {
+    public static File ownedDraft(File directory, String path) throws IOException {
         if (path == null) return null;
         File file = new File(path).getCanonicalFile();
         return directory.getCanonicalFile().equals(file.getParentFile()) && file.isFile() ? file : null;
     }
     /** A clipped UTF-8 sequence may end mid-character; malformed bytes are never displayed as text. */
-    static String previewUtf8(byte[] bytes,int count,boolean clipped){
+    public static String previewUtf8(byte[] bytes,int count,boolean clipped){
         java.nio.charset.CharsetDecoder decoder=java.nio.charset.StandardCharsets.UTF_8.newDecoder();
         java.nio.CharBuffer chars=java.nio.CharBuffer.allocate(count);
         java.nio.charset.CoderResult result=decoder.decode(java.nio.ByteBuffer.wrap(bytes,0,count),chars,!clipped);

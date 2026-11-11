@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
 import org.telegram.ox.*;
+import org.telegram.ox.OxChatSession;
 import org.telegram.ox.ui.chat.*;
 import org.json.*;
 import java.io.*;

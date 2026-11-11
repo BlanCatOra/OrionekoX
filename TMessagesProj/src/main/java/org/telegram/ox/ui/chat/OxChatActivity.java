@@ -11,6 +11,9 @@ import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
 import org.telegram.ox.OxChatEntry;
+import org.telegram.ox.OxAgentRuntime;
+import org.telegram.ox.OxChatSession;
+import org.telegram.ox.OxConversation;
 import org.telegram.ox.ui.skin.SkinDocument;
 import org.telegram.ox.ui.skin.SkinEngine;
 

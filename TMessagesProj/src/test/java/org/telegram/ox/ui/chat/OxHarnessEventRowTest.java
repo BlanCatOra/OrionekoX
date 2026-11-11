@@ -1,5 +1,7 @@
 package org.telegram.ox.ui.chat;
 
+import org.telegram.ox.OxHarnessEventRow;
+
 import org.json.JSONObject;
 import org.junit.Test;
 

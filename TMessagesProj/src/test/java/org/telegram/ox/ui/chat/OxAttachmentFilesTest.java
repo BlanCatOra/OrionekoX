@@ -1,5 +1,7 @@
 package org.telegram.ox.ui.chat;
 
+import org.telegram.ox.OxAttachmentFiles;
+
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;

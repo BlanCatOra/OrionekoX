@@ -2,6 +2,7 @@ package org.telegram.ox.ui.chat;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 import org.telegram.ox.OxChatEntry;
+import org.telegram.ox.OxHarnessAttachment;
 import java.io.*;
 import java.nio.file.Files;
 import static org.junit.Assert.*;

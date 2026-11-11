@@ -1,4 +1,6 @@
 package org.telegram.ox.ui.chat;
+
+import org.telegram.ox.OxGroupAttachments;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 import java.io.*;

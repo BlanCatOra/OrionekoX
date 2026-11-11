@@ -15,6 +15,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.telegram.ox.OxAgentStore;
+import org.telegram.ox.OxAttachmentFiles;
 import org.telegram.ox.OxRuntime;
 import org.telegram.ox.ui.component.OxDialog;
 import org.telegram.ox.ui.shell.OxMaterial;

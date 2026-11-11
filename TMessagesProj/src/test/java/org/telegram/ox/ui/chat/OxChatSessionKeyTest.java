@@ -1,5 +1,8 @@
 package org.telegram.ox.ui.chat;
 
+import org.telegram.ox.OxChatSession;
+import org.telegram.ox.OxSessionKeys;
+
 import org.junit.Test;
 
 import java.lang.reflect.Constructor;
@@ -93,7 +96,7 @@ public class OxChatSessionKeyTest {
     // ---------- Receipt.terminal()：迟到回调隔离 ----------
 
     private static Object receipt(String delivery) throws Exception {
-        Class<?> c = Class.forName("org.telegram.ox.ui.chat.OxChatSession$Receipt");
+        Class<?> c = Class.forName("org.telegram.ox.OxChatSession$Receipt");
         Constructor<?> ctor = c.getDeclaredConstructor(
                 String.class, String.class, String.class, String.class);
         ctor.setAccessible(true);
