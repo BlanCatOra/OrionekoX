@@ -49,6 +49,13 @@ dependencies {
     // OxBuiltinTools 的 ui_ocr 工具用 ML Kit 文字识别
     implementation 'com.google.android.gms:play-services-vision:20.1.3'
 
+    // P2-2：ONNX Runtime Mobile——embedding 推理后端。
+    //
+    // 体积代价：AAR 约 27.8 MB，APK 从 17 MB 涨到 45 MB+。
+    // 许可证：MIT（https://github.com/microsoft/onnxruntime/blob/main/LICENSE）
+    // 版本：1.20.0（稳定版，1.31.x 太新，先不用）
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'
+
     // AppCompat 只为 res 链接而留：values-v21 里有一批 attr/colorPrimary 之类
     // 来自 appcompat 的 attrs 定义。OxUI 自己不用任何 AppCompat 控件，
     // 真正摘掉它要连同这些 res 一起清（P8 资源清理时做）。
