@@ -661,6 +661,37 @@ public class OxMode {
      *
      * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
      */
+    /**
+     * 输入框材质（2026-11-12，UI-14 缺口之一）。
+     *
+     * <p>0 = 跟随皮肤（用 composer 组件的 background / borderColor），
+     * 1 = 玻璃（半透明 + 描边），2 = 实色（不透明，无描边），
+     * 3 = 描边（透明底 + 明显描边）。
+     *
+     * <p>之前输入框材质只能跟着全局 material_study 走，用户没法单独调。
+     */
+    public static int getComposerMaterial() {
+        int v = prefs().getInt("ox.ui.composerMaterial", 0);
+        return Math.max(0, Math.min(3, v));
+    }
+
+    /** 设输入框材质（0–3）。 */
+    public static void setComposerMaterial(int v) {
+        prefs().edit().putInt("ox.ui.composerMaterial",
+                Math.max(0, Math.min(3, v))).apply();
+    }
+
+    /** 输入框材质名。 */
+    @NonNull
+    public static String composerMaterialName() {
+        switch (getComposerMaterial()) {
+            case 1: return "\u73bb\u7483";
+            case 2: return "\u5b9e\u8272";
+            case 3: return "\u63cf\u8fb9";
+            default: return "\u8ddf\u968f\u76ae\u80a4";
+        }
+    }
+
     public static int getGlobalOpacity() {
         int v = prefs().getInt("ox.ui.globalOpacity", 100);
         return Math.max(0, Math.min(100, v));

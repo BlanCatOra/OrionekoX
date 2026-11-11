@@ -134,6 +134,17 @@ public class OxTypographyPage extends OxMaterialActivity {
         }));
         content.addView(fontCard, cardLp());
 
+        // 2026-11-12（UI-14）：输入框材质。
+        //
+        // 之前输入框材质只能跟着全局 material_study 走，用户没法单独调。
+        // 现在四档：跟随皮肤 / 玻璃 / 实色 / 描边。
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.LOOSE));
+        content.addView(sectionTitle("\u8f93\u5165\u6846"));
+        LinearLayout composerCard = card();
+        composerCard.addView(row("\u6750\u8d28",
+                OxMode.composerMaterialName(), this::pickComposerMaterial));
+        content.addView(composerCard, cardLp());
+
         content.addView(gap(org.telegram.ox.ui.shell.OxSpace.LOOSE));
         content.addView(sectionTitle("说明"));
         LinearLayout note = card();
@@ -225,6 +236,22 @@ public class OxTypographyPage extends OxMaterialActivity {
     }
 
     /** 选字号。 */
+    /** 输入框材质四选一（2026-11-12，UI-14）。 */
+    private void pickComposerMaterial() {
+        String[] names = {"\u8ddf\u968f\u76ae\u80a4", "\u73bb\u7483",
+                "\u5b9e\u8272", "\u63cf\u8fb9"};
+        int cur = OxMode.getComposerMaterial();
+        OxDialog.Item[] items = new OxDialog.Item[names.length];
+        for (int i = 0; i < names.length; i++) {
+            items[i] = new OxDialog.Item(names[i], false, i == cur);
+        }
+        OxDialog.sheet(this, "\u8f93\u5165\u6846\u6750\u8d28", items, which -> {
+            if (which < 0 || which >= names.length) return;
+            OxMode.setComposerMaterial(which);
+            rebuild();
+        });
+    }
+
     private void pickScale() {
         float cur = OxMode.getBodyScale();
         OxDialog.Item[] items = new OxDialog.Item[SCALES.length];

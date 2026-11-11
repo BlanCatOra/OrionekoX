@@ -1637,11 +1637,39 @@ public class OxChatView extends FrameLayout {
         ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, scope);
 
         if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) {
+            // 2026-11-12（UI-14）：输入框材质可单独选。
+            //
+            // 0 跟随皮肤：用 composer 组件的 background / borderColor
+            // 1 玻璃：底色降到 60% 不透明，描边加粗到 1.5dp
+            // 2 实色：不透明，去掉描边
+            // 3 描边：透明底，描边 2dp
+            int material = org.telegram.ox.OxMode.getComposerMaterial();
+            int cpBg = cp.color("background", 0xFFFFFCF3);
+            int cpBorder = cp.color("borderColor", 0xFFDAD9CD);
+            float cpStroke = 1f;
+            switch (material) {
+                case 1: {
+                    int a = (int) (((cpBg >>> 24) & 0xFF) * 0.6f);
+                    cpBg = (a << 24) | (cpBg & 0x00FFFFFF);
+                    cpStroke = 1.5f;
+                    break;
+                }
+                case 2:
+                    cpBg = (0xFF << 24) | (cpBg & 0x00FFFFFF);
+                    cpStroke = 0f;
+                    break;
+                case 3:
+                    cpBg = 0x00000000;
+                    cpStroke = 2f;
+                    break;
+                default:
+                    break;
+            }
             GradientDrawable composerDraw = new GradientDrawable();
             composerDraw.setShape(GradientDrawable.RECTANGLE);
-            composerDraw.setColor(cp.color("background", 0xFFFFFCF3));
+            composerDraw.setColor(cpBg);
             composerDraw.setCornerRadius(dp(OxChatSpec.COMPOSER_RADIUS));
-            composerDraw.setStroke(dp(1), cp.color("borderColor", 0xFFDAD9CD));
+            if (cpStroke > 0) composerDraw.setStroke(dp(cpStroke), cpBorder);
             composer.setBackground(composerDraw);
             attachBtn.setBackground(null);
             input.setBackground(null);
