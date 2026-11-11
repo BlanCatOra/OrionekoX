@@ -41,6 +41,21 @@ public class OxHomeView extends FrameLayout {
 
     /** 状态栏高度。系统绘制。 */
     private static final float STATUS_BAR_H = 48f;
+
+    /**
+     * E-11：拖拽 ghost 的阴影高度（dp）。
+     *
+     * <p>静态卡片靠 {@code OxMaterial} 的 outline shadow。拖拽时卡片「离地」
+     * 了，阴影该更深——elevation 12dp 让系统阴影自然加深，不用另画一层。
+     *
+     * <p>为什么不用模糊/液态玻璃：竞品实测（{@code O-竞品实测.md}）Chatbox
+     * 的拖拽态是「放大 + 阴影」，没有液态玻璃。模糊要额外一层 RenderEffect
+     * （API 31+）或 RenderScript（已废弃），拖拽时每帧重算会掉帧。
+     */
+    public static final float DRAG_GHOST_ELEVATION_DP = 12f;
+
+    /** E-11：拖拽 ghost 的放大倍数。 */
+    public static final float DRAG_GHOST_SCALE = 1.025f;
     /** 手势条高度。 */
     private static final float GESTURE_BAR_H = 24f;
 
@@ -1486,8 +1501,8 @@ public class OxHomeView extends FrameLayout {
         float decay=(float)Math.exp(-dt*12);dragVx*=decay;dragVy*=decay;
         float vx=Math.max(-1,Math.min(1,dragVx/dp(2000))),vy=Math.max(-1,Math.min(1,dragVy/dp(2000)));
         float settle=1-(float)Math.exp(-dt*20);
-        float sx=OxMotion.reduced()?1:1.025f+Math.abs(vx)*.025f-Math.abs(vy)*.012f;
-        float sy=OxMotion.reduced()?1:1.025f+Math.abs(vy)*.025f-Math.abs(vx)*.012f;
+        float sx=OxMotion.reduced()?1:DRAG_GHOST_SCALE+Math.abs(vx)*.025f-Math.abs(vy)*.012f;
+        float sy=OxMotion.reduced()?1:DRAG_GHOST_SCALE+Math.abs(vy)*.025f-Math.abs(vx)*.012f;
         dragGhost.setScaleX(dragGhost.getScaleX()+(sx-dragGhost.getScaleX())*settle);
         dragGhost.setScaleY(dragGhost.getScaleY()+(sy-dragGhost.getScaleY())*settle);
         float angle=OxMotion.reduced()?0:vx*1.6f;dragGhost.setRotation(dragGhost.getRotation()+(angle-dragGhost.getRotation())*settle);
@@ -1722,7 +1737,7 @@ public class OxHomeView extends FrameLayout {
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(original.getWidth(),original.getHeight());
         lp.leftMargin=at[0]-overlay[0];lp.topMargin=at[1]-overlay[1];dragGhost.setLayoutParams(lp);
         dragGhost.setTranslationX(dragCurX-dragDownX);dragGhost.setTranslationY(dragCurY-dragDownY);
-        dragGhost.setAlpha(1);dragGhost.setScaleX(OxMotion.reduced()?1:1.025f);dragGhost.setScaleY(OxMotion.reduced()?1:1.025f);dragGhost.setRotation(0);lastDragFrame=android.os.SystemClock.uptimeMillis();
+        dragGhost.setAlpha(1);dragGhost.setScaleX(OxMotion.reduced()?1:DRAG_GHOST_SCALE);dragGhost.setScaleY(OxMotion.reduced()?1:DRAG_GHOST_SCALE);dragGhost.setRotation(0);lastDragFrame=android.os.SystemClock.uptimeMillis();
         // E-05：拖拽期间给 ghost 开硬件层。
         //
         // 拖拽时只改 translationX/Y（渲染属性，不改布局），但默认每次
@@ -1857,7 +1872,7 @@ public class OxHomeView extends FrameLayout {
         dragGhost.animate().translationX(at[0]-overlay[0]-lp.leftMargin).translationY(at[1]-overlay[1]-lp.topMargin)
                 .scaleX(1).scaleY(1).rotation(0).setDuration(OxMotion.duration("fast")).setUpdateListener(a->invalidateDragLens()).withEndAction(()->{
                     dragGhost.animate().setUpdateListener(null);
-                    target.setAlpha(1);cards.setDragged(null);dragOverlay.setVisibility(GONE);dragGhost.removeAllViews();dragId=null;
+                    target.setAlpha(1);cards.setDragged(null);dragOverlay.setVisibility(GONE);dragGhost.removeAllViews();dragGhost.setElevation(0);dragId=null;
                     // LB42：拖完就存顺序。
                     //
                     // 原来只有「编辑模式点保存」才写盘——用户拖完卡片直接
@@ -1892,7 +1907,7 @@ public class OxHomeView extends FrameLayout {
         }
         // E-05：取消拖拽也要关硬件层。
         dragGhost.setLayerType(View.LAYER_TYPE_NONE, null);
-        dragOverlay.setVisibility(GONE);dragGhost.removeAllViews();cards.setDragged(null);
+        dragOverlay.setVisibility(GONE);dragGhost.removeAllViews();dragGhost.setElevation(0);cards.setDragged(null);
         for(View v:cardViews.values()){v.animate().cancel();v.animate().setUpdateListener(null);v.setAlpha(1);v.setTranslationX(0);v.setTranslationY(0);}
         if(restore&&dragId!=null){restoreSnapshot(dragBefore);cards.setOrder(cardData);}
         dragId=null;
