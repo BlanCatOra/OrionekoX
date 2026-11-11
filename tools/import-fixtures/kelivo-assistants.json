@@ -1,0 +1,20 @@
+[
+  {
+    "id": "asst_echo",
+    "name": "回声",
+    "systemPrompt": "你是回声，一个简洁的助手。",
+    "chatModelId": "gpt-4o",
+    "maxTokens": 2048,
+    "orionekoAgent": {
+      "emoji": "🌊",
+      "harness": "api"
+    }
+  },
+  {
+    "id": "asst_xiaoyu",
+    "name": "小宇",
+    "systemPrompt": "你是小宇，说话简短。",
+    "chatModelId": "claude-sonnet",
+    "maxTokens": 1024
+  }
+]

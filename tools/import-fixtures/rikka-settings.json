@@ -1,0 +1,32 @@
+{
+  "chatModelId": "gpt-4o",
+  "assistants": [
+    {
+      "id": "rk_a1",
+      "name": "凛",
+      "systemPrompt": "你是凛。",
+      "chatModelId": "gpt-4o",
+      "maxTokens": 2048,
+      "avatar": {
+        "emoji": "❄️"
+      }
+    },
+    {
+      "id": "rk_a2",
+      "name": "阿岚",
+      "systemPrompt": "你是阿岚。",
+      "chatModelId": "claude-sonnet",
+      "maxTokens": 1024,
+      "avatar": {
+        "emoji": "🌿"
+      }
+    }
+  ],
+  "mcpServers": [
+    {
+      "type": "sse",
+      "url": "https://example.invalid/mcp",
+      "name": "测试 MCP"
+    }
+  ]
+}
