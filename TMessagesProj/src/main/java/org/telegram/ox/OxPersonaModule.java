@@ -89,11 +89,16 @@ public final class OxPersonaModule {
         m.put(MBTI, new Module(MBTI, "MBTI", mbti,
                 "你的性格类型是 {value}。"));
 
+        // M-04：六种依恋类型，中英双语（中文在前），每型配一句行为描述。
+        //
+        // 也不用「紊乱型」——改成「恐惧型」，配一句人话描述。
         Map<String, String> attach = new LinkedHashMap<>();
-        attach.put("secure", "安全型");
-        attach.put("anxious", "焦虑型");
-        attach.put("avoidant", "回避型");
-        attach.put("disorganized", "紊乱型");
+        attach.put("secure", "安全型（Secure）· 能自在地表达需求，也能接受对方的独立");
+        attach.put("anxious", "焦虑型（Anxious-Preoccupied）· 需要频繁确认，怕被冷落");
+        attach.put("avoidant", "回避型（Dismissive-Avoidant）· 习惯自己扛，太近会想退一步");
+        attach.put("fearful", "恐惧型（Fearful-Avoidant）· 想靠近又怕受伤，容易反复");
+        attach.put("disorganized", "混乱型（Disorganized）· 反应不稳定，看当下状态");
+        attach.put("earned", "后天安全型（Earned-Secure）· 曾经不安全，靠经历慢慢稳下来");
         m.put(ATTACHMENT, new Module(ATTACHMENT, "依恋类型", attach,
                 "你的依恋风格是 {value}。"));
 
