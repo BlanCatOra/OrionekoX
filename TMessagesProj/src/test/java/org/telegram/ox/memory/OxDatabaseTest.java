@@ -141,9 +141,20 @@ public class OxDatabaseTest {
     // ── 4. 迁移 ──
 
     @Test
-    public void dbVersionIsSix() {
-        // P4-2：v5 → v6，规则表加权重/计数/向量字段。
-        assertEquals("P4-2 后应是 v6", 6, OxDatabase.DB_VERSION);
+    public void dbVersionIsSeven() {
+        // P5-2：v6 → v7，加 ox_wiki 表。
+        assertEquals("P5-2 后应是 v7", 7, OxDatabase.DB_VERSION);
+    }
+
+    @Test
+    public void v7AddsWikiTable() {
+        // P5-2 步骤 5：wiki 数据结构。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/memory/OxDatabase.java");
+        assertTrue("应有 ox_wiki 表", src.contains("CREATE TABLE IF NOT EXISTS ox_wiki"));
+        assertTrue("应有 page_id 列", src.contains("page_id TEXT NOT NULL"));
+        assertTrue("应有 links 列", src.contains("links TEXT"));
+        assertTrue("应有 source_note_ids 列", src.contains("source_note_ids TEXT"));
+        assertTrue("应有 createWikiTable", src.contains("createWikiTable"));
     }
 
     @Test

@@ -149,6 +149,10 @@ public class OxMemoryStore {
             if (oldVersion >= 5 && oldVersion < 6) {
                 org.telegram.ox.memory.OxDatabase.migrateToV6(d);
             }
+            // P5-2：v6 → v7，加 ox_wiki 表。
+            if (oldVersion >= 6 && oldVersion < 7) {
+                org.telegram.ox.memory.OxDatabase.migrateToV7(d);
+            }
             if (oldVersion < 2) {
                 d.execSQL("ALTER TABLE memories ADD COLUMN difficulty REAL NOT NULL DEFAULT 5");
                 d.execSQL("ALTER TABLE memories ADD COLUMN valid_from INTEGER NOT NULL DEFAULT 0");

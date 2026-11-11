@@ -11,8 +11,8 @@ public final class OxDatabase extends SQLiteOpenHelper {
     /** 数据库文件名，与现有 OxMemoryStore 一致。 */
     public static final String DB_NAME = "oxmemory.db";
 
-    /** P4-2：v5 → v6，规则表加权重/计数/向量字段。 */
-    public static final int DB_VERSION = 6;
+    /** P5-2：v6 → v7，加 ox_wiki 表（Dreaming 步骤 5）。 */
+    public static final int DB_VERSION = 7;
 
     /** 13 张表的表名，顺序固定。 */
     @NonNull
@@ -68,6 +68,10 @@ public final class OxDatabase extends SQLiteOpenHelper {
         // P4-2：v5 → v6，给已有表补字段（ALTER TABLE，SQLite 不支持 IF NOT EXISTS）。
         if (oldVersion >= 5 && oldVersion < 6) {
             addV6Columns(d);
+        }
+        // P5-2：v6 → v7，加 ox_wiki 表。
+        if (oldVersion >= 6 && oldVersion < 7) {
+            createWikiTable(d);
         }
     }
 
@@ -293,6 +297,33 @@ public final class OxDatabase extends SQLiteOpenHelper {
     }
 
     /**
+     * P5-2：v6 → v7，加 {@code ox_wiki} 表。
+     *
+     * <p>V1 只留数据结构——不做渲染、不做页面树。列够用就行。
+     */
+    private static void createWikiTable(@NonNull SQLiteDatabase d) {
+        try {
+            d.execSQL("CREATE TABLE IF NOT EXISTS ox_wiki ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "agent_id TEXT NOT NULL,"
+                    + "page_id TEXT NOT NULL,"
+                    + "title TEXT NOT NULL,"
+                    + "body TEXT NOT NULL,"
+                    + "links TEXT,"
+                    + "source_note_ids TEXT,"
+                    + "confidence REAL NOT NULL DEFAULT 0.5,"
+                    + "created_at INTEGER NOT NULL,"
+                    + "updated_at INTEGER NOT NULL)");
+            d.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS uq_wiki_page "
+                    + "ON ox_wiki(agent_id, page_id)");
+            d.execSQL("CREATE INDEX IF NOT EXISTS idx_wiki_agent "
+                    + "ON ox_wiki(agent_id, updated_at)");
+        } catch (Throwable ignored) {
+            // 表已存在
+        }
+    }
+
+    /**
      * P4-2：v5 → v6，给已有表补字段。
      *
      * <p>SQLite 的 ALTER TABLE 不支持 IF NOT EXISTS，所以逐条 try-catch——
@@ -367,6 +398,7 @@ public final class OxDatabase extends SQLiteOpenHelper {
         // P4-2：新装的库也补 v6 列——createAllTables 里的 CREATE TABLE
         // 已经带了这些列，但老库（v5 建的表）没有。逐条 try-catch 幂等。
         addV6Columns(d);
+        createWikiTable(d);
     }
 
     /**
@@ -387,6 +419,13 @@ public final class OxDatabase extends SQLiteOpenHelper {
      */
     public static void migrateToV6(@NonNull SQLiteDatabase d) {
         addV6Columns(d);
+    }
+
+    /**
+     * P5-2：v6 → v7 迁移入口。
+     */
+    public static void migrateToV7(@NonNull SQLiteDatabase d) {
+        createWikiTable(d);
     }
 
     /** 13 张表都建好了吗（测试和诊断用）。 */
