@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
@@ -27,6 +28,11 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
 
     /** 从全流程预览页过来时，带当前页面 key。 */
     public static final String EXTRA_PAGE = "page";
+
+    @Nullable private org.telegram.ox.ui.skineditor.OxElementInspectorView inspector;
+
+    /** 当前选中的元素（弱引用，View 可能被回收）。 */
+    @Nullable private org.telegram.ox.ui.skineditor.OxElementPicker.Picked picked;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -59,6 +65,10 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         wrap.setFitsSystemWindows(true);
         setContentView(wrap);
+
+        // 2026-11-12：要件级属性编辑面板。装在 wrap 上层，选中元素后显示。
+        installInspector(wrap, view);
+
         // 状态栏留白：页面顶栏原来被状态栏盖住。
         // 用系统给的真实高度，不写死 48dp。
         org.telegram.ox.ui.shell.OxInsets.edgeToEdge(this);
@@ -69,6 +79,157 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         applySystemBars();
         // 统一页面切换动画（M3 forward/backward）
         org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
+    }
+
+    private void installInspector(@NonNull FrameLayout wrap, @NonNull OxTuneView tune) {
+        inspector = new org.telegram.ox.ui.skineditor.OxElementInspectorView(this);
+        inspector.setVisibility(android.view.View.GONE);
+        inspector.setOnChange(this::applyPropsToView);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = android.view.Gravity.BOTTOM;
+        wrap.addView(inspector, lp);
+
+        String pickedKey = getIntent().getStringExtra(
+                OxFlowPreviewActivity.EXTRA_PICKED_KEY);
+        if (pickedKey != null && !pickedKey.isEmpty()) {
+            String desc = getIntent().getStringExtra(
+                    OxFlowPreviewActivity.EXTRA_PICKED_DESC);
+            if (desc != null) {
+                tune.setPicked(desc);
+                // 2026-11-12：重建 Picked，让 Inspector 能编辑。
+                String propsJson = getIntent().getStringExtra(
+                        OxFlowPreviewActivity.EXTRA_PICKED_PROPS);
+                if (propsJson != null && !propsJson.isEmpty()) {
+                    try {
+                        org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props pr =
+                                org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props
+                                        .fromJson(new org.json.JSONObject(propsJson));
+                        int pw2 = getIntent().getIntExtra(
+                                OxFlowPreviewActivity.EXTRA_PICKED_W, 0);
+                        int ph2 = getIntent().getIntExtra(
+                                OxFlowPreviewActivity.EXTRA_PICKED_H, 0);
+                        picked = org.telegram.ox.ui.skineditor.OxElementPicker.Picked
+                                .fromStored(pickedKey, pr, pw2, ph2, desc);
+                        inspector.bind(picked);
+                    } catch (Throwable ignored) { }
+                }
+                inspector.setVisibility(android.view.View.VISIBLE);
+                org.telegram.ox.ui.component.OxDialog.toastAt(this,
+                        "\u5df2\u9009\u4e2d\uff1a" + desc, 120f);
+            }
+        }
+    }
+
+    /**
+     * 把属性改动应用到原 View。
+     */
+    private void applyPropsToView(
+            @NonNull org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props props,
+            @NonNull String field) {
+        if (picked == null) return;
+        android.view.View v = picked.view();
+        if (v == null) return;
+        try {
+            switch (field) {
+                case "text":
+                    if (v instanceof android.widget.TextView) {
+                        ((android.widget.TextView) v).setText(props.text);
+                    }
+                    break;
+                case "textSizeSp":
+                    if (v instanceof android.widget.TextView) {
+                        ((android.widget.TextView) v).setTextSize(
+                                android.util.TypedValue.COMPLEX_UNIT_SP, props.textSizeSp);
+                    }
+                    break;
+                case "textColor":
+                    if (v instanceof android.widget.TextView) {
+                        ((android.widget.TextView) v).setTextColor(props.textColor);
+                    }
+                    break;
+                case "backgroundColor":
+                    v.setBackgroundColor(props.backgroundColor);
+                    break;
+                case "cornerRadius": {
+                    android.graphics.drawable.GradientDrawable g =
+                            new android.graphics.drawable.GradientDrawable();
+                    g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+                    g.setCornerRadius(props.cornerRadius);
+                    g.setColor(props.backgroundColor);
+                    v.setBackground(g);
+                    break;
+                }
+                case "bold":
+                    if (v instanceof android.widget.TextView) {
+                        android.graphics.Typeface cur =
+                                ((android.widget.TextView) v).getTypeface();
+                        ((android.widget.TextView) v).setTypeface(cur,
+                                props.bold ? android.graphics.Typeface.BOLD
+                                        : android.graphics.Typeface.NORMAL);
+                    }
+                    break;
+                case "visible":
+                    v.setVisibility(props.visible ? android.view.View.VISIBLE
+                            : android.view.View.GONE);
+                    break;
+                default:
+                    break;
+            }
+            saveElementOverrides(picked.key(), props);
+        } catch (Throwable ignored) { }
+    }
+
+    /**
+     * 把元素覆盖写盘（{@code oxskin/element-overrides.json}）。
+     */
+    private void saveElementOverrides(@NonNull String key,
+            @NonNull org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props props) {
+        try {
+            java.io.File dir = new java.io.File(getFilesDir(), "oxskin");
+            if (!dir.isDirectory() && !dir.mkdirs()) return;
+            java.io.File f = new java.io.File(dir, "element-overrides.json");
+            // 2026-11-12：不用 java.nio.file.Files / File.toPath()——
+            // 那两个要 API 26，本项目 minSdk 是 23。用流读写。
+            org.json.JSONObject root;
+            if (f.isFile()) {
+                String raw = readText(f);
+                root = new org.json.JSONObject(raw);
+            } else {
+                root = new org.json.JSONObject();
+            }
+            root.put(key, props.toJson());
+            writeText(f, root.toString(2));
+        } catch (Throwable ignored) { }
+    }
+
+
+    /** 读文本文件（API 23 兼容）。 */
+    @NonNull
+    private static String readText(@NonNull java.io.File f) throws java.io.IOException {
+        java.io.InputStream in = new java.io.FileInputStream(f);
+        try {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } finally {
+            try { in.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** 写文本文件（API 23 兼容）。 */
+    private static void writeText(@NonNull java.io.File f, @NonNull String text)
+            throws java.io.IOException {
+        java.io.OutputStream out = new java.io.FileOutputStream(f);
+        try {
+            out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } finally {
+            try { out.close(); } catch (Throwable ignored) { }
+        }
     }
 
     /**

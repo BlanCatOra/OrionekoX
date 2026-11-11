@@ -39,9 +39,20 @@ public final class OxElementPicker {
         /** 层级深度（0 = 根）。 */
         public final int depth;
 
+        @NonNull public final Props props;
+
+        /**
+         * 原 View 的弱引用。
+         *
+         * <p>用来「实时预览」——改了属性立刻 apply 到它身上看效果。
+         * 弱引用是因为选择器可能比 View 活得久（View 被回收了不该拖住）。
+         */
+        @Nullable public final java.lang.ref.WeakReference<View> viewRef;
+
         Picked(@NonNull String idName, @NonNull String className,
                @NonNull String fullClassName, int width, int height,
-               @NonNull Rect bounds, @NonNull String text, int depth) {
+               @NonNull Rect bounds, @NonNull String text, int depth,
+               @NonNull Props props, @Nullable View view) {
             this.idName = idName;
             this.className = className;
             this.fullClassName = fullClassName;
@@ -50,6 +61,140 @@ public final class OxElementPicker {
             this.bounds = bounds;
             this.text = text;
             this.depth = depth;
+            this.props = props;
+            this.viewRef = view == null ? null : new java.lang.ref.WeakReference<>(view);
+        }
+
+        /** 拿原 View（可能已被回收）。 */
+        @Nullable
+        public View view() {
+            return viewRef == null ? null : viewRef.get();
+        }
+
+        /**
+         * 可编辑属性快照。
+         *
+         * <p>只收「微调页能改的」——不是 View 的全部属性。
+         */
+        public static final class Props {
+            /** 文本内容（TextView）。 */
+            @NonNull public String text = "";
+            /** 字号（sp）。 */
+            public float textSizeSp;
+            /** 文字色（ARGB）。 */
+            public int textColor;
+            /** 背景色（ARGB）；0 = 透明。 */
+            public int backgroundColor;
+            /** 内边距（px，四边相同）。 */
+            public int padding;
+            /** 圆角（px）；-1 = 不知道（不是 GradientDrawable）。 */
+            public int cornerRadius = -1;
+            /** 粗体。 */
+            public boolean bold;
+            /** 可见性。 */
+            public boolean visible = true;
+
+            /** 有文本可改吗。 */
+            public boolean hasText() { return !text.isEmpty(); }
+            /** 有背景可改吗。 */
+            public boolean hasBackground() { return backgroundColor != 0; }
+            /** 有圆角可改吗。 */
+            public boolean hasCorner() { return cornerRadius >= 0; }
+
+            /** 转 JSON（落盘用）。 */
+            @NonNull
+            public org.json.JSONObject toJson() {
+                org.json.JSONObject o = new org.json.JSONObject();
+                try {
+                    o.put("text", text);
+                    o.put("textSizeSp", (double) textSizeSp);
+                    o.put("textColor", textColor);
+                    o.put("backgroundColor", backgroundColor);
+                    o.put("padding", padding);
+                    o.put("cornerRadius", cornerRadius);
+                    o.put("bold", bold);
+                    o.put("visible", visible);
+                } catch (Throwable ignored) {
+                    // key 都是常量
+                }
+                return o;
+            }
+
+            /** 从 JSON 读（落盘恢复用）。 */
+            @NonNull
+            public static Props fromJson(@NonNull org.json.JSONObject o) {
+                Props p = new Props();
+                p.text = o.optString("text", "");
+                p.textSizeSp = (float) o.optDouble("textSizeSp", 0);
+                p.textColor = o.optInt("textColor", 0);
+                p.backgroundColor = o.optInt("backgroundColor", 0);
+                p.padding = o.optInt("padding", 0);
+                p.cornerRadius = o.optInt("cornerRadius", -1);
+                p.bold = o.optBoolean("bold", false);
+                p.visible = o.optBoolean("visible", true);
+                return p;
+            }
+
+            /** 可读描述。 */
+            @NonNull
+            public String describe() {
+                StringBuilder sb = new StringBuilder();
+                if (hasText()) sb.append("文字 ").append(textSizeSp).append("sp");
+                if (hasBackground()) {
+                    if (sb.length() > 0) sb.append(" · ");
+                    sb.append("背景 #").append(String.format("%08X", backgroundColor));
+                }
+                if (hasCorner()) {
+                    if (sb.length() > 0) sb.append(" · ");
+                    sb.append("圆角 ").append(cornerRadius).append("px");
+                }
+                if (sb.length() == 0) sb.append("无样式属性");
+                return sb.toString();
+            }
+        }
+
+        /**
+         * 从存盘的 JSON 重建（2026-11-12）。
+         *
+         * <p>跨 Activity 回传时 View 已经没了，只能靠 key + Props 重建。
+         * 这样微调页能继续编辑属性，只是没法实时预览原 View。
+         *
+         * @param key   元素 key
+         * @param props 属性快照
+         * @return 重建的 Picked（viewRef 为 null）
+         */
+        @NonNull
+        public static Picked fromStored(@NonNull String key,
+                                        @NonNull Props props) {
+            return fromStored(key, props, 0, 0, "");
+        }
+
+        /**
+         * 从存盘数据重建，带尺寸和描述。
+         *
+         * @param key   元素 key
+         * @param props 属性快照
+         * @param w     宽（px）
+         * @param h     高（px）
+         * @param desc  可读描述（空则按 key 生成）
+         */
+        @NonNull
+        public static Picked fromStored(@NonNull String key,
+                                        @NonNull Props props,
+                                        int w, int h,
+                                        @NonNull String desc) {
+            String cls = key;
+            String id = "";
+            int hash = key.indexOf('#');
+            if (hash > 0) {
+                cls = key.substring(0, hash);
+                id = key.substring(hash + 1);
+            }
+            int dot = cls.lastIndexOf('.');
+            String simple = dot >= 0 ? cls.substring(dot + 1) : cls;
+            String text = desc.isEmpty() ? props.text : desc;
+            return new Picked(id, simple, cls, w, h,
+                    new Rect(), text, 0, props, null);
         }
 
         /** 可读描述，给微调页显示。 */
@@ -206,6 +351,50 @@ public final class OxElementPicker {
                     && y >= loc[1] && y < loc[1] + v.getHeight();
         }
 
+        @NonNull
+        private Picked.Props captureProps(@NonNull View v) {
+            Picked.Props pr = new Picked.Props();
+            try {
+                pr.visible = v.getVisibility() == View.VISIBLE;
+                pr.padding = v.getPaddingLeft();
+                android.graphics.drawable.Drawable bg = v.getBackground();
+                if (bg instanceof android.graphics.drawable.ColorDrawable) {
+                    pr.backgroundColor = ((android.graphics.drawable.ColorDrawable) bg).getColor();
+                } else if (bg instanceof android.graphics.drawable.GradientDrawable) {
+                    android.graphics.drawable.GradientDrawable gd =
+                            (android.graphics.drawable.GradientDrawable) bg;
+                    try {
+                        java.lang.reflect.Field f = android.graphics.drawable.GradientDrawable.class
+                                .getDeclaredField("mFillPaint");
+                        f.setAccessible(true);
+                        Object paint = f.get(gd);
+                        if (paint instanceof android.graphics.Paint) {
+                            pr.backgroundColor = ((android.graphics.Paint) paint).getColor();
+                        }
+                    } catch (Throwable ignored) { }
+                    try {
+                        java.lang.reflect.Field f = android.graphics.drawable.GradientDrawable.class
+                                .getDeclaredField("mRadius");
+                        f.setAccessible(true);
+                        Object r = f.get(gd);
+                        if (r instanceof Float) pr.cornerRadius = Math.round((Float) r);
+                    } catch (Throwable ignored) { }
+                }
+                if (v instanceof android.widget.TextView) {
+                    android.widget.TextView tv = (android.widget.TextView) v;
+                    CharSequence cs = tv.getText();
+                    pr.text = cs == null ? "" : cs.toString();
+                    pr.textSizeSp = tv.getTextSize()
+                            / activity.getResources().getDisplayMetrics().scaledDensity;
+                    pr.textColor = tv.getCurrentTextColor();
+                    android.graphics.Typeface tf = tv.getTypeface();
+                    pr.bold = tf != null && tf.isBold();
+                }
+            } catch (Throwable ignored) { }
+            return pr;
+        }
+
+
         /** 把一个 View 转成 Picked。 */
         @NonNull
         private Picked describe(@NonNull View v) {
@@ -232,7 +421,9 @@ public final class OxElementPicker {
                 depth++;
                 p = p.getParent();
             }
-            return new Picked(idName, simple, full, v.getWidth(), v.getHeight(), r, text, depth);
+            Picked.Props props = captureProps(v);
+            return new Picked(idName, simple, full, v.getWidth(), v.getHeight(),
+                    r, text, depth, props, v);
         }
 
         /** 边界覆盖层。 */

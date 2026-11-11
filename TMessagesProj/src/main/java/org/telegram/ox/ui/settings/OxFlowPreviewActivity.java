@@ -37,6 +37,8 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     public static final String EXTRA_PICKED_DESC = "picked_desc";
     public static final String EXTRA_PICKED_W = "picked_w";
     public static final String EXTRA_PICKED_H = "picked_h";
+    /** 2026-11-12：完整属性快照 JSON（要件级编辑要用）。 */
+    public static final String EXTRA_PICKED_PROPS = "picked_props";
 
     /** 右下角两个按钮。 */
     @Nullable private android.widget.TextView boundsBtn;
@@ -122,6 +124,7 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     i.putExtra(EXTRA_PICKED_DESC, picked.describe());
                     i.putExtra(EXTRA_PICKED_W, picked.width);
                     i.putExtra(EXTRA_PICKED_H, picked.height);
+                    i.putExtra(EXTRA_PICKED_PROPS, picked.props.toJson().toString());
                     setResult(RESULT_OK, i);
                     startActivity(i);
                     finish();
