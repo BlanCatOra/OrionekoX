@@ -491,7 +491,10 @@ final class MessageRow extends FrameLayout {
             // 模型回复常以空行开头或结尾，直接 setText 会在消息上下
             // 各留一截空白，看起来像排版错误。中间的空行保留——那是
             // 作者的分段意图。
-            body.setText(trimBlankEdges(msg.text()));
+            //
+            // 中文与西文之间加半角空格，读起来更透气。
+            // 用 panguSafe 跳过代码块 / 行内代码 / URL——那些地方加空格会破坏内容。
+            body.setText(org.telegram.ox.OxText.panguSafe(trimBlankEdges(msg.text())));
         }
     }
 
