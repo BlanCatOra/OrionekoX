@@ -66,6 +66,12 @@ public class OxAgent {
     public int seed = -1;           // -1 = omit / random
     public String stop = "";        // comma-separated stop sequences
     public String reasoningEffort = "auto"; // auto | low | medium | high
+    /** B-04：上下文窗口（token 数）。0 = 用模型默认值。 */
+    public int contextWindow = 0;
+    /** B-04：思考预算（token 数）。0 = 不限制。 */
+    public int reasoningBudget = 0;
+    /** B-04：勾选可用的思考等级（逗号分隔）。空 = 用默认集。 */
+    public String enabledEfforts = "";
     public String toolChoice = "auto";      // auto | required | none
     public boolean parallelToolCalls = true;
     public String extraBody = "";   // JSON object merged into the request body
@@ -158,6 +164,9 @@ public class OxAgent {
         a.seed = o.optInt("seed", -1);
         a.stop = o.optString("stop", "");
         a.reasoningEffort = o.optString("reasoning_effort", "auto");
+        a.contextWindow = o.optInt("context_window", 0);
+        a.reasoningBudget = o.optInt("reasoning_budget", 0);
+        a.enabledEfforts = o.optString("enabled_efforts", "");
         a.toolChoice = o.optString("tool_choice", "auto");
         a.parallelToolCalls = o.optBoolean("parallel_tool_calls", true);
         a.extraBody = o.optString("extra_body", "");
@@ -220,6 +229,9 @@ public class OxAgent {
         o.put("seed", seed);
         o.put("stop", stop == null ? "" : stop);
         o.put("reasoning_effort", reasoningEffort == null ? "auto" : reasoningEffort);
+        o.put("context_window", contextWindow);
+        o.put("reasoning_budget", reasoningBudget);
+        o.put("enabled_efforts", enabledEfforts == null ? "" : enabledEfforts);
         o.put("tool_choice", toolChoice == null ? "auto" : toolChoice);
         o.put("parallel_tool_calls", parallelToolCalls);
         o.put("extra_body", extraBody == null ? "" : extraBody);
