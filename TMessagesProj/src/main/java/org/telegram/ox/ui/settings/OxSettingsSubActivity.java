@@ -643,10 +643,58 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             String err = org.telegram.ox.OxContainerManager.getErrorText();
             // I-03：去掉正文间空白行。
             if (err != null && !err.isEmpty()) body += "\n最近一次错误：\n" + err;
+            // P2-5：设备档位（三档阈值 + 当前判定）。
+            // I-03 要求正文无空白行，所以用分隔线而不是空行分段。
+            body += "\n────────\n" + deviceProfileText();
         } catch (Throwable t) {
             body = "读取失败：" + t.getMessage();
         }
         org.telegram.ox.ui.component.OxDialog.alert(this, "容器诊断", body);
+    }
+
+    /**
+     * P2-5：读设备硬件并输出档位。
+     *
+     * <p>SoC / RAM / 存储 / 硬件加速 → 三档判定 → 配置摘要。
+     */
+    @NonNull
+    private String deviceProfileText() {
+        try {
+            // minSdk 23：Build.SOC_MODEL 要 API 31，低版本回退到 HARDWARE。
+            String soc = android.os.Build.HARDWARE;
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                String s31 = android.os.Build.SOC_MODEL;
+                if (s31 != null && !s31.isEmpty() && !"unknown".equals(s31)) {
+                    soc = s31;
+                }
+            }
+            // RAM：从 ActivityManager 读
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            if (am != null) am.getMemoryInfo(mi);
+            int ramGb = (int) Math.round(mi.totalMem / 1024.0 / 1024.0 / 1024.0);
+            // 存储：/data 可用空间
+            android.os.StatFs sf = new android.os.StatFs(getFilesDir().getAbsolutePath());
+            long freeBytes = sf.getAvailableBytes();
+            int storageGb = (int) Math.round(freeBytes / 1024.0 / 1024.0 / 1024.0);
+            // 硬件加速：arm64 视为有 NEON
+            boolean accel = android.os.Build.SUPPORTED_ABIS.length > 0
+                    && android.os.Build.SUPPORTED_ABIS[0].contains("arm64");
+            String abi = android.os.Build.SUPPORTED_ABIS.length > 0
+                    ? android.os.Build.SUPPORTED_ABIS[0] : "unknown";
+
+            org.telegram.ox.memory.OxDeviceProfiler.Hardware hw =
+                    new org.telegram.ox.memory.OxDeviceProfiler.Hardware(
+                            soc, ramGb, storageGb, accel, abi);
+            org.telegram.ox.memory.OxDeviceProfiler.DeviceProfile p =
+                    org.telegram.ox.memory.OxDeviceProfiler.profile(hw);
+            return "设备档位\n" + p.summary()
+                    + "\n三档阈值\n"
+                    + org.telegram.ox.memory.OxDeviceProfiler.tierTableText();
+        } catch (Throwable t) {
+            return "设备档位读取失败：" + t.getMessage();
+        }
     }
 
     @NonNull
