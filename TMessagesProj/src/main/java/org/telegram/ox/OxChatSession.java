@@ -108,6 +108,29 @@ public final class OxChatSession {
 
     /** 群聊会话 key。 */
     @NonNull
+    /**
+     * P7：清掉不活跃的会话，返回释放的 MB（估算）。
+     *
+     * <p>只清「没有 observer 且没有 activeToken」的会话——正在聊的不能动。
+     *
+     * @return 释放的 MB；每个会话按 1 MB 估
+     */
+    static int evictIdle() {
+        int removed = 0;
+        synchronized (OxChatSession.class) {
+            java.util.Iterator<java.util.Map.Entry<String, OxChatSession>> it =
+                    SESSIONS.entrySet().iterator();
+            while (it.hasNext()) {
+                OxChatSession session = it.next().getValue();
+                if (session.activeToken == null && session.owners == 0) {
+                    it.remove();
+                    removed++;
+                }
+            }
+        }
+        return removed;
+    }
+
     static String groupSessionKey(long groupId) {
         return OxSessionKeys.group(groupId);
     }

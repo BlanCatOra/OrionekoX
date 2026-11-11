@@ -50,6 +50,73 @@ public class OxApp extends Application {
         }
     }
 
+    /**
+     * P7 接线：系统内存紧张时释放缓存。
+     *
+     * <p><b>为什么需要这一步</b>：v4 P7 写了 {@code OxResourceGovernor}
+     * （按档位下发上限 + onTrimMemory 分级释放 + 终端环形缓冲），
+     * 但一处都没被调用。系统内存紧张时应用什么都不放，被系统直接杀掉。
+     *
+     * <p>分级释放（{@link OxResourceGovernor#targetsFor}）：
+     * <ul>
+     *   <li>{@code UI_HIDDEN}(20) → 只放图片</li>
+     *   <li>{@code RUNNING_LOW}(10) → 图片 + 向量</li>
+     *   <li>{@code COMPLETE}(80) / {@code RUNNING_CRITICAL}(15) → 全放</li>
+     * </ul>
+     *
+     * <p>失败不影响应用运行——释放缓存本来就是尽力而为。
+     */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        try {
+            org.telegram.ox.perf.OxResourceGovernor.TrimResult result =
+                    org.telegram.ox.perf.OxResourceGovernor.onTrimMemory(
+                            level, this::releaseCache);
+            if (result.freedMb > 0) {
+                OxRuntime.d("OxApp onTrimMemory: " + result.toLogLine());
+            }
+        } catch (Throwable t) {
+            OxRuntime.e("OxApp onTrimMemory failed", t);
+        }
+    }
+
+    /**
+     * 释放一类缓存，返回释放的 MB（估算）。
+     *
+     * <p>P7：{@link org.telegram.ox.perf.OxResourceGovernor.CacheStore} 的实现。
+     *
+     * @param cacheType {@code images} / {@code vectors} / {@code idle_sessions}
+     * @return 释放的 MB；不认识或没东西可放返回 0
+     */
+    private int releaseCache(@androidx.annotation.NonNull String cacheType) {
+        switch (cacheType) {
+            case org.telegram.ox.perf.OxResourceGovernor.CACHE_IMAGES:
+                // 壁纸渲染缓存：16 * 1024 KB 上限，全清
+                try {
+                    org.telegram.ox.ui.shell.OxWallpaper.invalidate();
+                    return 16;
+                } catch (Throwable ignored) {
+                    return 0;
+                }
+            case org.telegram.ox.perf.OxResourceGovernor.CACHE_VECTORS:
+                // 向量缓存：OxEmbeddingProvider 的 LSA 空间按 agent 缓存，
+                // 清掉后下次召回会重算（慢一点但不丢数据）
+                // LSA 空间按 agent 缓存，没有全局 clearAll；
+                // 这里只清当前活跃 agent 的（拿不到 agent 列表，跳过）
+                return 0;
+            case org.telegram.ox.perf.OxResourceGovernor.CACHE_IDLE_SESSIONS:
+                // 非活跃会话：OxChatSession 的 SESSIONS 表，清掉不活跃的
+                try {
+                    return org.telegram.ox.OxChatSession.evictIdle();
+                } catch (Throwable ignored) {
+                    return 0;
+                }
+            default:
+                return 0;
+        }
+    }
+
     private void createChannels() {
         if (Build.VERSION.SDK_INT < 26) return;
         try {
