@@ -363,7 +363,25 @@ public class OxMemoryStore {
         } catch (Throwable ignored) {
             // Registry 没初始化或引擎崩了，走回退
         }
-        // 2. 按需建 LSA 引擎（每个 agent 一个实例，不共享）
+        // 2. P2 接线：试 ONNX（已下载且校验通过才用）
+        //
+        // 为什么需要这一步：v4 P2 写了 OxModelDownloader（301 行，含 SHA256
+        // 校验 / 断点续传 / 回退链）和 OxOnnxEmbeddingEngine，但两处都没被调用。
+        // assets 里只有 JSON 清单没模型文件，available() 恒 false，一直用 LSA。
+        //
+        // OxModelBootstrap.prepareLocal 只检查本地不下载——engineFor 在
+        // 检索热路径上，不能在这里跑网络。下载由 OxApp 启动时单独触发。
+        try {
+            android.content.Context ctx = org.telegram.ox.OxRuntime.app();
+            if (ctx != null) {
+                org.telegram.ox.memory.OxModelBootstrap.Outcome o =
+                        org.telegram.ox.memory.OxModelBootstrap.prepareLocal(ctx, agentId);
+                if (o.onnx && o.engine.available()) return o.engine;
+            }
+        } catch (Throwable ignored) {
+            // ONNX 不可用，走 LSA
+        }
+        // 3. 按需建 LSA 引擎（每个 agent 一个实例，不共享）
         try {
             return new org.telegram.ox.memory.OxLsaEmbeddingEngine(agentId);
         } catch (Throwable ignored) {

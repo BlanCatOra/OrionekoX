@@ -75,6 +75,32 @@ public class OxApp extends Application {
         } catch (Throwable t) {
             OxRuntime.e("OxApp perf check failed", t);
         }
+
+        // 7) P2 接线：后台下载 embedding 模型。
+        //
+        // 为什么需要这一步：v4 P2 写了 OxModelDownloader（301 行，含 SHA256
+        // 校验 / 断点续传 / 回退链），但一处都没被调用。assets 里只有 JSON
+        // 清单没模型文件，OxOnnxEmbeddingEngine.available() 恒 false，
+        // 记忆检索一直用 LSA 回退（48 维，效果差）。
+        //
+        // 放后台线程：模型 164 KB，但要走网络，不能阻塞启动。
+        // 下载失败或校验不过 → OxModelBootstrap 自动回退 LSA，不影响功能。
+        //
+        // 只在 WiFi 下下载？这里不判断——164 KB 很小，移动网也不心疼。
+        try {
+            new Thread(() -> {
+                try {
+                    org.telegram.ox.memory.OxModelBootstrap.Outcome o =
+                            org.telegram.ox.memory.OxModelBootstrap.prepare(
+                                    this, "bootstrap", true);
+                    OxRuntime.d("OxApp model bootstrap: " + o);
+                } catch (Throwable t) {
+                    OxRuntime.e("OxApp model bootstrap failed", t);
+                }
+            }, "ox-model-bootstrap").start();
+        } catch (Throwable t) {
+            OxRuntime.e("OxApp model bootstrap thread failed", t);
+        }
     }
 
     /**
