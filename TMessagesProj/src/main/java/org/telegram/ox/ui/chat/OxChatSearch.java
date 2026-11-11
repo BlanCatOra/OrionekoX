@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.chat;
 
+import org.telegram.ox.ui.component.OxInput;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
@@ -65,7 +66,7 @@ public class OxChatSearch extends LinearLayout {
         addView(icon, iconLp);
 
         // 输入框
-        input = new EditText(context);
+        input = OxInput.raw(context);
         input.setHint("搜索消息…");
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         input.setBackground(null);

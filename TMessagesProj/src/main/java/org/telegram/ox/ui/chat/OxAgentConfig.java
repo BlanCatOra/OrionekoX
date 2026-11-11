@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.chat;
 
+import org.telegram.ox.ui.component.OxInput;
 import android.app.Activity;
 import android.content.Context;
 import android.text.InputType;
@@ -597,7 +598,7 @@ public final class OxAgentConfig {
 
     private static EditText field(Context c, @Nullable String value, String hint,
                                   int bg, int fg, int muted) {
-        EditText e = new EditText(c);
+        EditText e = OxInput.raw(c);
         e.setText(value == null ? "" : value);
         e.setHint(hint);
         e.setHintTextColor(muted);

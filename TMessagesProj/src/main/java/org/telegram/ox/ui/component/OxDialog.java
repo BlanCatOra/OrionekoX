@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.component;
 
+import org.telegram.ox.ui.component.OxInput;
 import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Rect;
@@ -90,6 +91,21 @@ public class OxDialog {
     private static final float BODY_LINE = 1.45f;
     /** 普通面板保留页面上下文，独立长任务走 fullScreen。 */
     private static final float SHEET_HEIGHT_FRACTION = .75f;
+
+    /**
+     * P8-4：底部抽屉的半屏高度比例。
+     *
+     * <p>0.5 = 半屏。配合 {@code SHEET_HEIGHT_FRACTION}（3/4 屏）形成双停靠点。
+     */
+    public static final float SHEET_HALF_FRACTION = 0.5f;
+
+    /**
+     * P8-4：双停靠点的档位名（测试与诊断用）。
+     *
+     * <p>半屏 → 全屏 → 半屏，两个档位。
+     */
+    @NonNull
+    public static final String[] SHEET_DETENTS = {"half", "expanded"};
     private static final float DIALOG_HEIGHT_FRACTION = .84f;
     private static final String TAG_HEADING = "ox-dialog-heading";
     private static final String TAG_ACTIONS = "ox-dialog-actions";
@@ -2492,7 +2508,7 @@ public class OxDialog {
     private static EditText textField(@NonNull Activity a,
                                       @NonNull Palette c,
                                       @NonNull String initial) {
-        EditText e = new EditText(a);
+        EditText e = OxInput.raw(a);
         e.setText(initial);
         e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         e.setTypeface(OxFonts.regular(a));

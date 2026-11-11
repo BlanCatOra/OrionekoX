@@ -70,6 +70,17 @@ public final class OxMotion {
     /** J-02：长按判定阈值，与系统一致。 */
     public static final long LONG_PRESS_MS = 400L;
 
+    /**
+     * P8-1：按压回弹的过冲比例。
+     *
+     * <p>松手时先弹到 1.03 再回 1.0——手指能感觉到「弹回来」，
+     * 但不超过 1.05（再大就像在抖）。
+     */
+    public static final float PRESS_RELEASE_OVERSHOOT = 1.03f;
+
+    /** P8-1：按压回弹时长。比按下略长，回弹要「缓」。 */
+    public static final long PRESS_RELEASE_MS = 180L;
+
     /** 弹窗出现的起始缩放。 */
     public static final float DIALOG_FROM_SCALE = 0.92f;
 
@@ -237,6 +248,63 @@ public final class OxMotion {
     // ---------- 减动效 ----------
 
     /** 系统是否要求移除动画。 */
+    /**
+     * P8-1：按压回弹——松手时先弹到 {@link #PRESS_RELEASE_OVERSHOOT} 再回 1.0。
+     *
+     * <p>用 {@code OvershootInterpolator}，不是简单的 spring。
+     * 过冲量 0.03 是「能感觉到但不夸张」的量。
+     *
+     * <p>无障碍「减少动画」开启时直接回 1.0，不弹。
+     *
+     * @param v 要回弹的 View
+     */
+    public static void pressRelease(@Nullable android.view.View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        if (reduced()) {
+            v.animate().scaleX(1f).scaleY(1f)
+                    .setDuration(MICRO_MS)
+                    .setInterpolator(easing("standard"))
+                    .start();
+            return;
+        }
+        v.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(PRESS_RELEASE_MS)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(
+                        // tension 由过冲量反推：OvershootInterpolator 的 tension
+                        // 越大过冲越多。0.03 对应约 1.2。
+                        1.2f))
+                .start();
+    }
+
+    /**
+     * P8-1：按压下去——缩到 {@link #PRESS_SCALE}。
+     *
+     * @param v 要缩的 View
+     */
+    public static void pressDown(@Nullable android.view.View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.animate()
+                .scaleX(PRESS_SCALE)
+                .scaleY(PRESS_SCALE)
+                .setDuration(MICRO_MS)
+                .setInterpolator(easing("standard"))
+                .start();
+    }
+
+    /**
+     * P8-1：按压回弹的插值器（给自定义动画用）。
+     *
+     * @return OvershootInterpolator
+     */
+    @NonNull
+    public static TimeInterpolator pressReleaseInterpolator() {
+        return new android.view.animation.OvershootInterpolator(1.2f);
+    }
+
     public static boolean reduced() {
         if(org.telegram.ox.OxMode.isReducedMotion())return true;
         try {

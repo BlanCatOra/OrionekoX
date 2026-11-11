@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.chat;
 
+import org.telegram.ox.ui.component.OxInput;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -53,7 +54,7 @@ public final class MessageActions {
     /** 弹编辑框。 */
     public static void edit(@NonNull Context context, @NonNull OxChatEntry entry,
                             @NonNull Callback cb) {
-        EditText input = new EditText(context);
+        EditText input = OxInput.raw(context);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setText(entry.content);
         input.setSelection(input.getText().length());

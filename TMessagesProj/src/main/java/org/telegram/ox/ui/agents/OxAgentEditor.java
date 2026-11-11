@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.agents;
 
+import org.telegram.ox.ui.component.OxInput;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.text.InputType;
@@ -189,7 +190,7 @@ public final class OxAgentEditor {
         tv.setTextSize(12);
         tv.setPadding(0, dp(context, 12), 0, dp(context, 4));
 
-        EditText et = new EditText(context);
+        EditText et = OxInput.raw(context);
         et.setText(value);
         et.setSingleLine(true);
         if (numeric) {

@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.files;
 
+import org.telegram.ox.ui.component.OxInput;
 import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
@@ -42,7 +43,7 @@ public class OxWaifuActivity extends OxMaterialActivity {
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(24),dp(20),dp(24),dp(28));
         TextView owner=label(agent.name==null?agent.id:agent.name,16);body.addView(owner);
         summary=label(exists?"本Agent的切句规则 · 保存后从下一任务生效":"尚未创建文件 · 当前沿用全局设置",13);LinearLayout.LayoutParams summaryLp=new LinearLayout.LayoutParams(-1,-2);summaryLp.topMargin=dp(12);summaryLp.bottomMargin=dp(20);body.addView(summary,summaryLp);
-        editor=new EditText(this);editor.setContentDescription("waifu.md内容");editor.setTag("waifu-editor");editor.setTypeface(android.graphics.Typeface.MONOSPACE);editor.setTextSize(14);editor.setGravity(Gravity.TOP|Gravity.START);editor.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);editor.setMinHeight(dp(240));editor.setMaxHeight(dp(480));editor.setVerticalScrollBarEnabled(true);editor.setHorizontallyScrolling(false);editor.setOnTouchListener((view,event)->{int action=event.getActionMasked();if(action==android.view.MotionEvent.ACTION_DOWN||action==android.view.MotionEvent.ACTION_MOVE)view.getParent().requestDisallowInterceptTouchEvent(true);else if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)view.getParent().requestDisallowInterceptTouchEvent(false);return false;});editor.setText(restoredDraft);
+        editor=OxInput.raw(this);editor.setContentDescription("waifu.md内容");editor.setTag("waifu-editor");editor.setTypeface(android.graphics.Typeface.MONOSPACE);editor.setTextSize(14);editor.setGravity(Gravity.TOP|Gravity.START);editor.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);editor.setMinHeight(dp(240));editor.setMaxHeight(dp(480));editor.setVerticalScrollBarEnabled(true);editor.setHorizontallyScrolling(false);editor.setOnTouchListener((view,event)->{int action=event.getActionMasked();if(action==android.view.MotionEvent.ACTION_DOWN||action==android.view.MotionEvent.ACTION_MOVE)view.getParent().requestDisallowInterceptTouchEvent(true);else if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)view.getParent().requestDisallowInterceptTouchEvent(false);return false;});editor.setText(restoredDraft);
         OxPresentation.dress(editor,SkinEngine.isDark());editor.setTextColor(OxMaterial.foreground(SkinEngine.isDark()));editor.setPadding(dp(16),dp(16),dp(16),dp(16));body.addView(editor,new LinearLayout.LayoutParams(-1,-2));
         if(state!=null){int length=editor.length(),start=Math.max(0,Math.min(length,state.getInt("waifu.start",0))),end=Math.max(0,Math.min(length,state.getInt("waifu.end",start)));editor.setSelection(Math.min(start,end),Math.max(start,end));}
         preview=action("预览切句",OxAction.Role.SECONDARY);preview.setOnClickListener(v->preview());addAction(body,preview);

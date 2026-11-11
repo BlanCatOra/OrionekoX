@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.files;
 
+import org.telegram.ox.ui.component.OxInput;
 import android.app.Activity;
 import android.graphics.Typeface;
 import android.text.InputType;
@@ -112,7 +113,7 @@ public final class OxFileEditorSheet {
         nameLabel.setIncludeFontPadding(false);
         col.addView(nameLabel, lpMatchWrap());
 
-        EditText nameInput = new EditText(activity);
+        EditText nameInput = OxInput.raw(activity);
         nameInput.setText(fileName);
         nameInput.setSingleLine(true);
         nameInput.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -142,7 +143,7 @@ public final class OxFileEditorSheet {
         clLp.topMargin = dp(activity, 14);
         col.addView(contentLabel, clLp);
 
-        EditText contentInput = new EditText(activity);
+        EditText contentInput = OxInput.raw(activity);
         contentInput.setText(content);
         contentInput.setSingleLine(false);
         contentInput.setGravity(Gravity.TOP | Gravity.START);

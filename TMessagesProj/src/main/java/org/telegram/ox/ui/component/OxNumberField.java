@@ -53,7 +53,7 @@ public final class OxNumberField extends LinearLayout {
 
         setOrientation(VERTICAL);
 
-        input = new EditText(context);
+        input = OxInput.raw(context);
         input.setInputType(integer
                 ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED
                 : InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL

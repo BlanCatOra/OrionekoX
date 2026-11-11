@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.chat;
 
+import org.telegram.ox.ui.component.OxInput;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -485,7 +486,7 @@ public class OxChatView extends FrameLayout {
         });
 
         // 输入框
-        input = new EditText(context);
+        input = OxInput.raw(context);
         input.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence text,int start,int count,int after){}
             public void onTextChanged(CharSequence text,int start,int before,int count){}

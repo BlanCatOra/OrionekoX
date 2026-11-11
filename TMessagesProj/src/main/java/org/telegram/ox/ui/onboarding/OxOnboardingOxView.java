@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.onboarding;
 
+import org.telegram.ox.ui.component.OxInput;
 import org.telegram.ox.OxRuntime;
 
 import android.app.Activity;
@@ -718,7 +719,7 @@ public class OxOnboardingOxView extends FrameLayout {
 
     @NonNull
     private EditText field(@NonNull String hint, @Nullable String value) {
-        EditText e = new EditText(getContext());
+        EditText e = OxInput.raw(getContext());
         e.setHint(hint);
         if (value != null) e.setText(value);
         e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
