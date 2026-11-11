@@ -744,5 +744,108 @@ class MediaAttachmentTest(unittest.TestCase):
                          "没附件时不该出现 attachments 段")
 
 
+class SessionResumeTest(unittest.TestCase):
+    """Harness protocol behavior."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name) / "state"
+        self.work = Path(self.tmp.name) / "work"
+        self.work.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _args(self):
+        return bridge.parse_args([
+            "--host", "127.0.0.1", "--port", "0",
+            "--workdir", str(self.work),
+            "--allow-root", str(self.tmp.name),
+            "--state-dir", str(self.state),
+            "--token", "test-token-0123456789",
+            "--enable-fake",
+        ])
+
+    def test_session_persists_to_disk(self):
+        b = bridge.Bridge(self._args())
+        s = b.registry.create("fake", str(self.work), "", "", "", "ask")
+        sid = s.id
+        # 落盘文件存在
+        registry_file = self.state / "sessions.json"
+        self.assertTrue(registry_file.is_file(),
+                        f"应写 sessions.json，实际 {list(self.state.iterdir())}")
+        # 内容含这个 session
+        data = json.loads(registry_file.read_text(encoding="utf-8"))
+        ids = [x["id"] for x in data.get("sessions", [])]
+        self.assertIn(sid, ids, f"session {sid} 应落盘，实际 {ids}")
+
+    def test_session_survives_restart(self):
+        # 第一个 Bridge 实例建 session
+        b1 = bridge.Bridge(self._args())
+        s1 = b1.registry.create("fake", str(self.work), "", "", "", "ask")
+        sid = s1.id
+
+        # 第二个实例（模拟重启）读同一个 state-dir
+        b2 = bridge.Bridge(self._args())
+        restored = b2.registry.get(sid)
+        self.assertIsNotNone(restored, f"重启后应能恢复 {sid}")
+        self.assertEqual("fake", restored.harness)
+        self.assertEqual(str(self.work), restored.cwd)
+
+    def test_restored_session_can_run_turn(self):
+        b1 = bridge.Bridge(self._args())
+        s1 = b1.registry.create("fake", str(self.work), "", "", "", "ask")
+        sid = s1.id
+        # 第一轮
+        list(bridge.fake_turn(s1, "first", [], 10))
+        s1.turn_count = 1
+        b1.registry.save()
+
+        # 重启
+        b2 = bridge.Bridge(self._args())
+        s2 = b2.registry.get(sid)
+        self.assertIsNotNone(s2)
+        self.assertEqual(1, s2.turn_count, "恢复的 turn_count 应为 1")
+
+        # 第二轮
+        events = list(bridge.fake_turn(s2, "second", [], 10))
+        text = "".join(e.get("text", "") for e in events)
+        self.assertIn("fake:second", text, f"恢复后应能继续跑，实际 {text!r}")
+
+        s2.turn_count += 1
+        b2.registry.save()
+
+        # 再重启一次，确认累加
+        b3 = bridge.Bridge(self._args())
+        s3 = b3.registry.get(sid)
+        self.assertEqual(2, s3.turn_count, "两次 turn 后应为 2")
+
+    def test_malformed_registry_is_skipped(self):
+        # 坏数据不该让整个 registry 崩
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "sessions.json").write_text(
+            '{"version":1,"sessions":[{"id":"bad id with spaces","harness":"fake"},'
+            '{"id":"oxs_0123456789abcdef","harness":"fake","cwd":"/tmp","turn_count":3}]}',
+            encoding="utf-8")
+        b = bridge.Bridge(self._args())
+        # 合法的那个应该被读进来
+        ok = b.registry.get("oxs_0123456789abcdef")
+        self.assertIsNotNone(ok, "合法 session 应被读入")
+        self.assertEqual(3, ok.turn_count)
+
+    def test_unknown_session_returns_none(self):
+        b = bridge.Bridge(self._args())
+        self.assertIsNone(b.registry.get("oxs_doesnotexist000"))
+
+    def test_delete_removes_from_disk(self):
+        b = bridge.Bridge(self._args())
+        s = b.registry.create("fake", str(self.work), "", "", "", "ask")
+        sid = s.id
+        self.assertTrue(b.registry.delete(sid))
+        # 重启后不该再出现
+        b2 = bridge.Bridge(self._args())
+        self.assertIsNone(b2.registry.get(sid), "删掉的 session 不该恢复")
+
+
 if __name__ == "__main__":
     unittest.main()
