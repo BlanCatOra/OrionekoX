@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # X-10：支持手动触发。账单修好后可以用这个补跑任意 commit。
+  workflow_dispatch:
 
 jobs:
   build:
