@@ -74,6 +74,19 @@ public final class OxChatSession {
     private String stream="",error="",speaker="Agent";
     private StringBuilder streamBuffer=new StringBuilder();
     private boolean streamPosted;
+    /**
+     * P4 接线：输出控制管道。
+     *
+     * <p><b>为什么需要这个字段</b>：v4 P4 写了整套输出控制
+     * （{@code OxRuleStore} / {@code OxOutputGuard} / {@code OxStreamPolicy} /
+     * {@code OxOutputGuardPipeline}），但 {@code OxOutputGuardPipeline} 一处都没被调用。
+     * {@code onDelta} 直接 {@code streamBuffer.append(piece)}——模型输出不经任何判定
+     * 就展示给用户。这是安全问题：违规内容、注入内容、不该出的内容全都直出。
+     *
+     * <p>null 表示「本轮没启用输出控制」（没配规则或建管道失败），
+     * 此时行为与接线前完全一致。
+     */
+    private org.telegram.ox.guard.OxOutputGuardPipeline guardPipeline;
     private final Runnable emitStream=()->{streamPosted=false;if(activeToken!=null){stream=streamBuffer.toString();publish();}};
     private Question question;
     private int owners;
@@ -244,6 +257,30 @@ public final class OxChatSession {
         OxAgent selected=OxAgentStore.loadAgent(job.agentId);
         if(selected==null)throw new IOException("Agent 已不存在："+job.agentId);
         final OxAgent config=OxAgent.fromJson(selected.toJson());
+        // P4 接线：为本轮建输出控制管道。
+        //
+        // 规则从 ox_output_rules 读（listEnabled 只取启用的），
+        // 快 gate 用规则向量，慢判暂不接（slowJudge=null，走快 gate）。
+        //
+        // 建管道失败或没规则时 guardPipeline=null，onDelta 走直通——
+        // 行为与接线前完全一致，不会因为接线把聊天搞挂。
+        try{
+            java.util.List<org.telegram.ox.guard.OxRuleStore.Rule> rules=
+                    org.telegram.ox.guard.OxRuleStore.listEnabled(config.id);
+            if(rules!=null&&!rules.isEmpty()){
+                java.util.List<org.telegram.ox.guard.OxOutputGuard.CompiledRule> compiled=
+                        org.telegram.ox.guard.OxOutputGuard.compileAll(rules);
+                guardPipeline=org.telegram.ox.guard.OxOutputGuardPipeline.withDefaults(
+                        config.id,token,
+                        org.telegram.ox.guard.OxOutputGuardPipeline.judgeFromRules(compiled,null,null),
+                        null);
+            }else{
+                guardPipeline=null;
+            }
+        }catch(Throwable guardFailure){
+            guardPipeline=null;
+            org.telegram.ox.OxRuntime.e("OxChatSession.guard",guardFailure);
+        }
         final OxChatEntry user=find(source,job.userId);
         final org.telegram.ox.OxWaifuConfig splitRules=org.telegram.ox.OxWaifuStore.rules(config.id);
         final String splitMode=splitRules.effectiveMode(OxMode.getSplitMode());
@@ -288,7 +325,20 @@ public final class OxChatSession {
             if(!token.equals(activeToken))return;
             clearStream();error="";question=null;speaker=config.name==null?config.id:config.name;
             OxAgentRuntime running=new OxAgentRuntime(config,new OxAgentRuntime.Sink(){
-                public void onDelta(String piece){if(token.equals(activeToken)&&("off".equals(splitMode)||splitMode.isEmpty())){streamBuffer.append(piece);if(!streamPosted){streamPosted=true;TIMER.postDelayed(emitStream,32);}}}
+                public void onDelta(String piece){
+                    if(!token.equals(activeToken))return;
+                    if(!("off".equals(splitMode)||splitMode.isEmpty()))return;
+                    // P4 接线：有管道就走判定，没管道就直通（行为与接线前一致）。
+                    if(guardPipeline!=null){
+                        guardPipeline.onDelta(piece,new org.telegram.ox.guard.OxOutputGuardPipeline.Sink(){
+                            public void show(String text){streamBuffer.append(text);if(!streamPosted){streamPosted=true;TIMER.postDelayed(emitStream,32);}}
+                            public void rollback(){streamBuffer.setLength(0);stream="";publish();}
+                            public void flag(String reason){/* 打标：慢判超时/灰区，不阻塞展示 */}
+                        },android.os.SystemClock.uptimeMillis());
+                    }else{
+                        streamBuffer.append(piece);if(!streamPosted){streamPosted=true;TIMER.postDelayed(emitStream,32);}
+                    }
+                }
                 public void onFinal(String text){IO.execute(()->finish(token,null));}
                 public void onStatus(String text){if(token.equals(activeToken)){error=text;publish();}}
                 public void onError(String message){IO.execute(()->finish(token,message));}
@@ -393,7 +443,7 @@ public final class OxChatSession {
         });
     }
     private void report(String message){OxRuntime.runOnUi(()->{error=message;publish();});}
-    private void clearStream(){stream="";streamPosted=false;TIMER.removeCallbacks(emitStream);if(streamBuffer.capacity()>65536)streamBuffer=new StringBuilder();else streamBuffer.setLength(0);}
+    private void clearStream(){stream="";streamPosted=false;TIMER.removeCallbacks(emitStream);if(streamBuffer.capacity()>65536)streamBuffer=new StringBuilder();else streamBuffer.setLength(0);guardPipeline=null;}
     private void publish(){
         state=new State(new ArrayList<>(state.entries),new LinkedHashMap<>(state.receipts),stream,error,question,ready,activeToken!=null||outputPending,version,speaker,toolStage);
         for(WeakReference<Observer> ref:new ArrayList<>(observers)){Observer observer=ref.get();if(observer!=null)observer.changed(state);}observers.removeIf(ref->ref.get()==null);
