@@ -361,9 +361,16 @@ public class OxContainerManager {
                 }
                 File tarFile = new File(filesDir(), "ubuntu-base.tar.gz");
                 if (!tarFile.exists() || tarFile.length() < 1_000_000) {
-                    String url = rootfsUrl(!is64BitEmu());
-                    OxLog.i("OxContainer", "下载 rootfs：" + url);
-                    download(url, tarFile);
+                    // 2026-11-11 修：多镜像回退 + 重试。
+                    //
+                    // 原来只试 rootfsUrl() 选中的那一个源，一次失败就整个
+                    // 容器安装报废。真机实测：30MB 下载到一半
+                    // `java.net.SocketException: Software caused connection abort`，
+                    // 引导页卡 100 秒后应用退出，用户没有任何补救办法。
+                    //
+                    // 现在：按「用户选的源 → 其余源」顺序试，每个源重试 2 次。
+                    // 全部失败才抛，错误里带每个源的失败原因。
+                    downloadWithFallback(tarFile);
                 }
                 File dir = rootfsDir();
                 dir.mkdirs();
@@ -386,6 +393,24 @@ public class OxContainerManager {
                 //
                 // 修法：把 rootfs 里的绝对软链接改成相对路径。
                 fixAbsoluteSymlinks(dir);
+                // 2026-11-11 修：补 ELF 解释器软链接。
+                //
+                // Ubuntu base rootfs 里 dash/bash 的 ELF INTERP 段写的是
+                //   /lib/ld-linux-aarch64.so.1
+                // 但实际文件只在
+                //   /usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1
+                // 而 /lib 是 -> usr/lib 的符号链接，所以
+                //   /lib/ld-linux-aarch64.so.1 → /usr/lib/ld-linux-aarch64.so.1
+                // 这个中间链接不存在。
+                //
+                // 真机实测（HyperOS / arm64）：
+                //   proot error: execve("/usr/bin/dash"): No such file or directory
+                //   fatal error: see `libproot.so --help`
+                //   [终端已退出，状态 1]
+                // 容器装好了但 shell 起不来，整个终端功能不可用。
+                //
+                // 修法：在 rootfs 里补上这个链接（相对路径，proot 才能正确解析）。
+                fixInterpreterLinks(dir);
 
                 if (!isRootfsReady()) {
                     throw new IllegalStateException("rootfs unpacked but no shell binary");
@@ -413,6 +438,65 @@ public class OxContainerManager {
      *
      * @return 修了多少个
      */
+    /**
+     * 补 ELF 解释器软链接。
+     *
+     * <p>Ubuntu base rootfs 的 {@code dash} / {@code bash} 的 ELF INTERP 段
+     * 写的是 {@code /lib/ld-linux-aarch64.so.1}（arm64）或
+     * {@code /lib64/ld-linux-x86-64.so.2}（amd64），但实际文件在
+     * {@code /usr/lib/<triple>/} 下，中间那一层链接不存在。
+     *
+     * <p>proot 会按 INTERP 段找解释器，找不到就报
+     * {@code execve(...): No such file or directory}，整个容器不可用。
+     *
+     * <p>真机实测（HyperOS / arm64）：
+     * <pre>
+     * proot error: execve("/usr/bin/dash"): No such file or directory
+     * fatal error: see `libproot.so --help`
+     * [终端已退出，状态 1]
+     * </pre>
+     *
+     * @param root rootfs 根目录
+     * @return 补了几个
+     */
+    private static int fixInterpreterLinks(@NonNull File root) {
+        int fixed = 0;
+        fixed += linkIfMissing(root, "lib", "ld-linux-aarch64.so.1",
+                "../usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1");
+        fixed += linkIfMissing(root, "lib64", "ld-linux-x86-64.so.2",
+                "../usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2");
+        fixed += linkIfMissing(root, "lib", "ld-linux-x86-64.so.2",
+                "../usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2");
+        if (fixed > 0) {
+            OxLog.i("OxContainer", "补了 " + fixed + " 个 ELF 解释器链接");
+        }
+        return fixed;
+    }
+
+    /**
+     * 在 {@code root/dir/name} 建一个指向 {@code target} 的软链接，不存在才建。
+     *
+     * @return 建了返回 1，已存在或失败返回 0
+     */
+    private static int linkIfMissing(@NonNull File root, @NonNull String dir,
+                                     @NonNull String name, @NonNull String target) {
+        try {
+            File parent = new File(root, dir);
+            File link = new File(parent, name);
+            if (link.exists()) return 0;
+            File resolved = new File(parent, target);
+            if (!resolved.exists()) return 0;
+            if (!parent.isDirectory() && !parent.mkdirs()) return 0;
+            Process p = Runtime.getRuntime().exec(new String[]{
+                    "/system/bin/ln", "-s", target, link.getAbsolutePath()});
+            int code = p.waitFor();
+            return code == 0 ? 1 : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+
     private static int fixAbsoluteSymlinks(@NonNull File root) {
         int fixed = 0;
         java.util.ArrayDeque<File> stack = new java.util.ArrayDeque<>();
@@ -493,6 +577,101 @@ public class OxContainerManager {
                 ? android.os.Build.SUPPORTED_ABIS[0] : "";
         return abi.contains("x86");
     }
+
+    /** 每个源的重试次数。 */
+    private static final int DOWNLOAD_RETRY = 2;
+    /** 重试间隔（毫秒）。 */
+    private static final long DOWNLOAD_RETRY_DELAY_MS = 1500L;
+
+    /**
+     * 多镜像回退下载。
+     *
+     * <p>按「用户选的源 → 其余源」顺序试，每个源重试 {@link #DOWNLOAD_RETRY} 次。
+     * 全部失败才抛，错误里带每个源的失败原因。
+     *
+     * <p><b>为什么需要这个</b>：2026-11-11 真机实测，30MB rootfs 下到一半
+     * {@code SocketException: Software caused connection abort}，
+     * 引导页卡 100 秒后应用退出。原来只试一个源，一次失败就报废。
+     *
+     * @param dst 目标文件
+     * @throws Exception 全部源都失败
+     */
+    private static void downloadWithFallback(@NonNull File dst) throws Exception {
+        boolean arm64 = !is64BitEmu();
+        String preferred = OxMode.getContainerMirror();
+        java.util.List<String> order = new java.util.ArrayList<>();
+        if (preferred != null && !preferred.isEmpty()) order.add(preferred);
+        for (String k : new String[]{"official", "tuna", "aliyun"}) {
+            if (!order.contains(k)) order.add(k);
+        }
+
+        StringBuilder failures = new StringBuilder();
+        for (String mirror : order) {
+            String url;
+            try {
+                url = rootfsUrlFor(mirror, arm64);
+            } catch (Throwable t) {
+                failures.append("\n  ").append(mirror).append(": 无法拼 URL（")
+                        .append(t.getMessage()).append("）");
+                continue;
+            }
+            if (url == null || url.isEmpty()) continue;
+            for (int attempt = 1; attempt <= DOWNLOAD_RETRY; attempt++) {
+                try {
+                    OxLog.i("OxContainer", "下载 rootfs（" + mirror + " 第 " + attempt
+                            + " 次）：" + url);
+                    download(url, dst);
+                    OxLog.i("OxContainer", "rootfs 下载成功（" + mirror + "）");
+                    return;
+                } catch (Exception e) {
+                    OxLog.w("OxContainer", "rootfs 下载失败（" + mirror + " 第 "
+                            + attempt + " 次）：" + e.getMessage(), e);
+                    try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+                    if (attempt == DOWNLOAD_RETRY) {
+                        failures.append("\n  ").append(mirror).append(": ")
+                                .append(e.getMessage());
+                    } else {
+                        try { Thread.sleep(DOWNLOAD_RETRY_DELAY_MS); }
+                        catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException("下载被中断", ie);
+                        }
+                    }
+                }
+            }
+        }
+        throw new IllegalStateException(
+                "所有镜像源都下载失败（试了 " + order.size() + " 个源 × "
+                        + DOWNLOAD_RETRY + " 次）：" + failures
+                        + "\n可在 设置 › 终端 › 镜像源 里换一个源再试。");
+    }
+
+    /**
+     * 指定镜像源的 rootfs URL。
+     *
+     * <p>和 {@link #rootfsUrl} 的区别：这个接受显式 mirror key，
+     * 不读 {@code OxMode.getContainerMirror()}。
+     */
+    @Nullable
+    private static String rootfsUrlFor(@NonNull String mirror, boolean arm64) {
+        String arch = arm64 ? "arm64" : "amd64";
+        String version = OxMode.getContainerVersion();
+        String patch = PATCH_OF.get(version);
+        if (patch == null) patch = version;
+        String base;
+        if (mirror.startsWith("custom:")) {
+            base = mirror.substring("custom:".length());
+        } else {
+            base = MIRROR_BASE.get(mirror);
+        }
+        if (base == null || base.isEmpty()) return null;
+        String name = "ubuntu-base-" + patch + "-base-" + arch + ".tar.gz";
+        String url = base.replace("{version}", version).replace("{patch}", patch)
+                .replace("{arch}", arch);
+        if (!url.endsWith(".tar.gz")) url = url + "/" + name;
+        return url;
+    }
+
 
     private static void download(String url, File dst) throws Exception {
         HttpURLConnection conn = null;

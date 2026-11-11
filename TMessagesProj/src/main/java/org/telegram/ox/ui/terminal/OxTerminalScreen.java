@@ -75,7 +75,23 @@ public final class OxTerminalScreen extends View {
         if(cellWidth<=0||lineHeight<=0||getWidth()==0||getHeight()==0)return;
         int newColumns=Math.max(2,(int)((getWidth()-getPaddingLeft()-getPaddingRight())/cellWidth));
         int newRows=Math.max(2,(int)((getHeight()-getPaddingTop()-getPaddingBottom())/lineHeight));
-        if(newColumns!=columns||newRows!=rows){columns=newColumns;rows=newRows;if(resize!=null)resize.resized(rows,columns);}
+        if(newColumns!=columns||newRows!=rows){
+            columns=newColumns;rows=newRows;
+            // 2026-11-11 修：先 resize 自己绑定的 PTY，再通知外部。
+            //
+            // 原来只调 resize.resized(rows,columns)，而那个回调是
+            // runtime::resize —— 它内部用 engine.current() 找 PTY，
+            // 不是本 View 绑定的那个。切过会话后 current() 和 bound 不一致，
+            // resize 就打到了错误的 PTY 上，本 PTY 的 columns 还是旧值。
+            //
+            // 后果（真机实测）：PTY 的 columns 比屏幕宽 → 渲染时
+            // col*cellWidth 超出右边界 → 右侧被裁（出现 < 符号），
+            // 滚动/换行时左侧丢字符（echo → s、color → olor）。
+            if(terminal!=null&&terminal.isAlive()){
+                try{terminal.resize(rows,columns);}catch(Throwable ignored){}
+            }
+            if(resize!=null)resize.resized(rows,columns);
+        }
     }
     @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);dimensions();}
     @Override public boolean onTouchEvent(MotionEvent event){return gestures.onTouchEvent(event);}
