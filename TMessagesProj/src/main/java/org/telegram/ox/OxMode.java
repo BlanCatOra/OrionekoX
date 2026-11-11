@@ -670,6 +670,28 @@ public class OxMode {
      *
      * <p>之前输入框材质只能跟着全局 material_study 走，用户没法单独调。
      */
+    /**
+     * 消息形态（2026-11-12，UI-14 缺口之一）。
+     *
+     * <p>0 = 竖线（3-7 布局，无气泡底），1 = 气泡（用户消息带底和圆角）。
+     */
+    public static int getBubbleForm() {
+        int v = prefs().getInt("ox.ui.bubbleForm", 0);
+        return Math.max(0, Math.min(1, v));
+    }
+
+    /** 设消息形态（0–1）。 */
+    public static void setBubbleForm(int v) {
+        prefs().edit().putInt("ox.ui.bubbleForm",
+                Math.max(0, Math.min(1, v))).apply();
+    }
+
+    /** 消息形态名。 */
+    @NonNull
+    public static String bubbleFormName() {
+        return getBubbleForm() == 1 ? "\u6c14\u6ce1" : "\u7ad6\u7ebf";
+    }
+
     public static int getComposerMaterial() {
         int v = prefs().getInt("ox.ui.composerMaterial", 0);
         return Math.max(0, Math.min(3, v));

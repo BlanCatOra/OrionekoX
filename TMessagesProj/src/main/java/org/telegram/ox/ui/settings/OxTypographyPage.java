@@ -145,6 +145,14 @@ public class OxTypographyPage extends OxMaterialActivity {
                 OxMode.composerMaterialName(), this::pickComposerMaterial));
         content.addView(composerCard, cardLp());
 
+        // 2026-11-12（UI-14）：消息形态。
+        content.addView(gap(org.telegram.ox.ui.shell.OxSpace.LOOSE));
+        content.addView(sectionTitle("\u6d88\u606f"));
+        LinearLayout msgCard = card();
+        msgCard.addView(row("\u5f62\u6001",
+                OxMode.bubbleFormName(), this::pickBubbleForm));
+        content.addView(msgCard, cardLp());
+
         content.addView(gap(org.telegram.ox.ui.shell.OxSpace.LOOSE));
         content.addView(sectionTitle("说明"));
         LinearLayout note = card();
@@ -237,6 +245,21 @@ public class OxTypographyPage extends OxMaterialActivity {
 
     /** 选字号。 */
     /** 输入框材质四选一（2026-11-12，UI-14）。 */
+    /** 消息形态二选一（2026-11-12，UI-14）。 */
+    private void pickBubbleForm() {
+        String[] names = {"\u7ad6\u7ebf", "\u6c14\u6ce1"};
+        int cur = OxMode.getBubbleForm();
+        OxDialog.Item[] items = new OxDialog.Item[names.length];
+        for (int i = 0; i < names.length; i++) {
+            items[i] = new OxDialog.Item(names[i], false, i == cur);
+        }
+        OxDialog.sheet(this, "\u6d88\u606f\u5f62\u6001", items, which -> {
+            if (which < 0 || which >= names.length) return;
+            OxMode.setBubbleForm(which);
+            rebuild();
+        });
+    }
+
     private void pickComposerMaterial() {
         String[] names = {"\u8ddf\u968f\u76ae\u80a4", "\u73bb\u7483",
                 "\u5b9e\u8272", "\u63cf\u8fb9"};

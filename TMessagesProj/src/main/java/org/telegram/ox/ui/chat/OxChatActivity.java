@@ -154,6 +154,10 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         if (composer >= 0) {
             org.telegram.ox.ui.chat.OxChatSpec.composerForm = composer;
         }
+        // 2026-11-12（UI-14）：消息形态从偏好读，intent 可覆盖（验收用）。
+        int bubble = getIntent().getIntExtra("bubble", -1);
+        org.telegram.ox.ui.chat.OxChatSpec.bubbleForm =
+                bubble >= 0 ? bubble : org.telegram.ox.OxMode.getBubbleForm();
 
         loadSkinIfNeeded();
         applyBarColors();

@@ -800,6 +800,49 @@ final class MessageRow extends FrameLayout {
         name.setTextColor(secondary);
         time.setTextColor(muted);
         body.setTextColor(text);
+
+        // 2026-11-12（UI-14）：消息形态——竖线 / 气泡。
+        //
+        // 默认 BUBBLE_NONE 是 3-7 布局（竖线 + 头像 + 文字），没有气泡底。
+        // 选 BUBBLE_ON 后，用户消息带气泡底和圆角，助手消息保持无底
+        // （OxMessageCardStyle.bubbleFor 对入向返回 null）。
+        if (org.telegram.ox.ui.chat.OxChatSpec.bubbleForm
+                == org.telegram.ox.ui.chat.OxChatSpec.BUBBLE_ON) {
+            android.graphics.drawable.GradientDrawable bubble =
+                    OxMessageCardStyle.bubbleFor(
+                            bound.isOut(),
+                            SkinEngine.isDark(),
+                            page.color("accentText", 0xFF567500),
+                            getResources().getDisplayMetrics().density);
+            body.setBackground(bubble);
+            int padH = Math.round(12 * getResources().getDisplayMetrics().density);
+            int padV = Math.round(8 * getResources().getDisplayMetrics().density);
+            body.setPadding(padH, padV, padH, padV);
+            // 气泡要按内容收缩，不能铺满整行。
+            // body 原本是 MATCH_PARENT（3-7 布局正文占满宽度），
+            // 直接加背景会变成整行底色，看起来不像气泡。
+            body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.78f));
+            android.widget.LinearLayout.LayoutParams lp =
+                    (android.widget.LinearLayout.LayoutParams) body.getLayoutParams();
+            if (lp != null) {
+                lp.width = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+                lp.gravity = bound.isOut()
+                        ? android.view.Gravity.END : android.view.Gravity.START;
+                body.setLayoutParams(lp);
+            }
+        } else {
+            body.setBackground(null);
+            body.setPadding(0, 0, 0, 0);
+            body.setMaxWidth(Integer.MAX_VALUE);
+            android.widget.LinearLayout.LayoutParams lp =
+                    (android.widget.LinearLayout.LayoutParams) body.getLayoutParams();
+            if (lp != null) {
+                lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                lp.gravity = android.view.Gravity.START;
+                body.setLayoutParams(lp);
+            }
+        }
+
         rich.restyle();
         flatMeta.setTextColor(muted);
         flatBodyText.setTextColor(secondary);

@@ -344,6 +344,23 @@ public final class OxChatSpec {
     /** 当前形态。默认三个各自悬浮。 */
     public static int composerForm = COMPOSER_SPLIT;
 
+    // ---------- 消息形态 ----------
+    //
+    // 两种形态，用户可以在排版页里选：
+    //
+    //   LINE（默认）：3-7 布局——左侧竖线 + 头像 + 文字，没有气泡底。
+    //   BUBBLE：用户消息带气泡底和圆角，助手消息保持无底。
+    //
+    // 气泡样式走 OxMessageCardStyle.bubbleFor，圆角 / 透明度 / 描边统一。
+
+    /** 形态：竖线 + 头像 + 文字，无气泡底。 */
+    public static final int BUBBLE_NONE = 0;
+    /** 形态：用户消息带气泡底。 */
+    public static final int BUBBLE_ON = 1;
+
+    /** 当前消息形态。默认无气泡。 */
+    public static int bubbleForm = BUBBLE_NONE;
+
     /** 输入框独立悬浮时的圆角。高度 38 的一半，做成完整胶囊。 */
     public static final float COMPOSER_FIELD_RADIUS_FLOAT = 22f;
     /** 输入框独立悬浮时的描边宽度。 */
