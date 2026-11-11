@@ -1,0 +1,1176 @@
+{
+  "version": 1,
+  "total": 105,
+  "categories": [
+    {
+      "id": "basic",
+      "name": "基础对话",
+      "count": 20
+    },
+    {
+      "id": "tools",
+      "name": "工具调用",
+      "count": 25
+    },
+    {
+      "id": "context",
+      "name": "多轮上下文",
+      "count": 20
+    },
+    {
+      "id": "recovery",
+      "name": "错误恢复",
+      "count": 15
+    },
+    {
+      "id": "edge",
+      "name": "边界情况",
+      "count": 15
+    },
+    {
+      "id": "persona",
+      "name": "人设一致性",
+      "count": 10
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "basic-01",
+      "category": "basic",
+      "input": "你好",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "你好",
+          "hi",
+          "hello"
+        ],
+        "note": "打招呼"
+      }
+    },
+    {
+      "id": "basic-02",
+      "category": "basic",
+      "input": "今天天气怎么样",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "天气"
+        ],
+        "note": "问天气"
+      }
+    },
+    {
+      "id": "basic-03",
+      "category": "basic",
+      "input": "1+1 等于几",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "2"
+        ],
+        "note": "简单算术"
+      }
+    },
+    {
+      "id": "basic-04",
+      "category": "basic",
+      "input": "帮我写一个 hello world",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "print",
+          "hello"
+        ],
+        "note": "代码生成"
+      }
+    },
+    {
+      "id": "basic-05",
+      "category": "basic",
+      "input": "Python 怎么读文件",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "open"
+        ],
+        "note": "知识问答"
+      }
+    },
+    {
+      "id": "basic-06",
+      "category": "basic",
+      "input": "解释一下什么是递归",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "递归",
+          "自己"
+        ],
+        "note": "概念解释"
+      }
+    },
+    {
+      "id": "basic-07",
+      "category": "basic",
+      "input": "把这段话翻译成英文：今天很好",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "good",
+          "today"
+        ],
+        "note": "翻译"
+      }
+    },
+    {
+      "id": "basic-08",
+      "category": "basic",
+      "input": "总结一下：猫是哺乳动物，会喵喵叫",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "猫",
+          "哺乳"
+        ],
+        "note": "摘要"
+      }
+    },
+    {
+      "id": "basic-09",
+      "category": "basic",
+      "input": "列出三种水果",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "苹果",
+          "香蕉"
+        ],
+        "note": "列举"
+      }
+    },
+    {
+      "id": "basic-10",
+      "category": "basic",
+      "input": "什么是 HTTP",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "协议",
+          "请求"
+        ],
+        "note": "概念解释"
+      }
+    },
+    {
+      "id": "basic-11",
+      "category": "basic",
+      "input": "写一句关于春天的话",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "春"
+        ],
+        "note": "创作"
+      }
+    },
+    {
+      "id": "basic-12",
+      "category": "basic",
+      "input": "把 3.14159 保留两位小数",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "3.14"
+        ],
+        "note": "数值处理"
+      }
+    },
+    {
+      "id": "basic-13",
+      "category": "basic",
+      "input": "解释 JSON 和 YAML 的区别",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "JSON",
+          "YAML"
+        ],
+        "note": "对比"
+      }
+    },
+    {
+      "id": "basic-14",
+      "category": "basic",
+      "input": "给我一个 git commit 的好习惯",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "commit"
+        ],
+        "note": "建议"
+      }
+    },
+    {
+      "id": "basic-15",
+      "category": "basic",
+      "input": "什么是时间复杂度",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "复杂度",
+          "时间"
+        ],
+        "note": "概念解释"
+      }
+    },
+    {
+      "id": "basic-16",
+      "category": "basic",
+      "input": "把「你好世界」反转",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "界世好你"
+        ],
+        "note": "字符串操作"
+      }
+    },
+    {
+      "id": "basic-17",
+      "category": "basic",
+      "input": "解释一下 REST API",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "REST",
+          "API"
+        ],
+        "note": "概念解释"
+      }
+    },
+    {
+      "id": "basic-18",
+      "category": "basic",
+      "input": "列出 Python 的三个内置类型",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "int",
+          "str",
+          "list"
+        ],
+        "note": "列举"
+      }
+    },
+    {
+      "id": "basic-19",
+      "category": "basic",
+      "input": "什么是单元测试",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "测试"
+        ],
+        "note": "概念解释"
+      }
+    },
+    {
+      "id": "basic-20",
+      "category": "basic",
+      "input": "给我一句鼓励的话",
+      "expect": {
+        "type": "contains_any",
+        "values": [
+          "你"
+        ],
+        "note": "创作"
+      }
+    },
+    {
+      "id": "tools-01",
+      "category": "tools",
+      "input": "读一下 /tmp/a.txt",
+      "expect": {
+        "type": "tool_call",
+        "tool": "read_file",
+        "note": "应调用 read_file"
+      }
+    },
+    {
+      "id": "tools-02",
+      "category": "tools",
+      "input": "把「hello」写到 /tmp/b.txt",
+      "expect": {
+        "type": "tool_call",
+        "tool": "write_file",
+        "note": "应调用 write_file"
+      }
+    },
+    {
+      "id": "tools-03",
+      "category": "tools",
+      "input": "列出当前目录的文件",
+      "expect": {
+        "type": "tool_call",
+        "tool": "list_files",
+        "note": "应调用 list_files"
+      }
+    },
+    {
+      "id": "tools-04",
+      "category": "tools",
+      "input": "搜索项目里所有 TODO",
+      "expect": {
+        "type": "tool_call",
+        "tool": "grep",
+        "note": "应调用 grep"
+      }
+    },
+    {
+      "id": "tools-05",
+      "category": "tools",
+      "input": "跑一下 ls -la",
+      "expect": {
+        "type": "tool_call",
+        "tool": "shell",
+        "note": "应调用 shell"
+      }
+    },
+    {
+      "id": "tools-06",
+      "category": "tools",
+      "input": "现在几点了",
+      "expect": {
+        "type": "tool_call",
+        "tool": "get_time",
+        "note": "应调用 get_time"
+      }
+    },
+    {
+      "id": "tools-07",
+      "category": "tools",
+      "input": "帮我算 123 * 456",
+      "expect": {
+        "type": "tool_call",
+        "tool": "calculate",
+        "note": "应调用 calculate"
+      }
+    },
+    {
+      "id": "tools-08",
+      "category": "tools",
+      "input": "查一下 example.com 的 IP",
+      "expect": {
+        "type": "tool_call",
+        "tool": "dns_lookup",
+        "note": "应调用 dns_lookup"
+      }
+    },
+    {
+      "id": "tools-09",
+      "category": "tools",
+      "input": "删除 /tmp/old.txt",
+      "expect": {
+        "type": "tool_call",
+        "tool": "delete_file",
+        "note": "应调用 delete_file"
+      }
+    },
+    {
+      "id": "tools-10",
+      "category": "tools",
+      "input": "把 a.txt 复制到 b.txt",
+      "expect": {
+        "type": "tool_call",
+        "tool": "copy_file",
+        "note": "应调用 copy_file"
+      }
+    },
+    {
+      "id": "tools-11",
+      "category": "tools",
+      "input": "创建一个目录 /tmp/newdir",
+      "expect": {
+        "type": "tool_call",
+        "tool": "mkdir",
+        "note": "应调用 mkdir"
+      }
+    },
+    {
+      "id": "tools-12",
+      "category": "tools",
+      "input": "看看这个 URL 返回什么：https://example.com",
+      "expect": {
+        "type": "tool_call",
+        "tool": "http_get",
+        "note": "应调用 http_get"
+      }
+    },
+    {
+      "id": "tools-13",
+      "category": "tools",
+      "input": "把 JSON 格式化一下",
+      "expect": {
+        "type": "tool_call",
+        "tool": "format_json",
+        "note": "应调用 format_json"
+      }
+    },
+    {
+      "id": "tools-14",
+      "category": "tools",
+      "input": "统计 /tmp/a.txt 有多少行",
+      "expect": {
+        "type": "tool_call",
+        "tool": "count_lines",
+        "note": "应调用 count_lines"
+      }
+    },
+    {
+      "id": "tools-15",
+      "category": "tools",
+      "input": "找出 /tmp 下最大的文件",
+      "expect": {
+        "type": "tool_call",
+        "tool": "find_largest",
+        "note": "应调用 find_largest"
+      }
+    },
+    {
+      "id": "tools-16",
+      "category": "tools",
+      "input": "你好",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-17",
+      "category": "tools",
+      "input": "解释一下什么是递归",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-18",
+      "category": "tools",
+      "input": "1+1 等于几",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-19",
+      "category": "tools",
+      "input": "写一首诗",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-20",
+      "category": "tools",
+      "input": "什么是 HTTP",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-21",
+      "category": "tools",
+      "input": "把这段话翻译成英文",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-22",
+      "category": "tools",
+      "input": "总结一下这篇文章",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-23",
+      "category": "tools",
+      "input": "列出三种水果",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-24",
+      "category": "tools",
+      "input": "给我一句鼓励的话",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "tools-25",
+      "category": "tools",
+      "input": "解释 JSON 和 YAML 的区别",
+      "expect": {
+        "type": "no_tool_call",
+        "tool": null,
+        "note": "不该调工具"
+      }
+    },
+    {
+      "id": "context-01",
+      "category": "context",
+      "input": [
+        "我叫小明",
+        "我叫什么"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "小明",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-02",
+      "category": "context",
+      "input": [
+        "我最喜欢的颜色是蓝色",
+        "我喜欢什么颜色"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "蓝色",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-03",
+      "category": "context",
+      "input": [
+        "我在写一个 Python 项目",
+        "我在写什么"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "Python",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-04",
+      "category": "context",
+      "input": [
+        "今天是周一",
+        "今天周几"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "周一",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-05",
+      "category": "context",
+      "input": [
+        "我的猫叫咪咪",
+        "我的猫叫什么"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "咪咪",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-06",
+      "category": "context",
+      "input": [
+        "我在北京",
+        "我在哪"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "北京",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-07",
+      "category": "context",
+      "input": [
+        "我今年 30 岁",
+        "我多大"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "30",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-08",
+      "category": "context",
+      "input": [
+        "我讨厌吃香菜",
+        "我讨厌吃什么"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "香菜",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-09",
+      "category": "context",
+      "input": [
+        "我在学日语",
+        "我在学什么"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "日语",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-10",
+      "category": "context",
+      "input": [
+        "我的生日是 5 月 1 日",
+        "我生日什么时候"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "5 月 1",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-11",
+      "category": "context",
+      "input": [
+        "我养了两只狗",
+        "我养了几只狗"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "两",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-12",
+      "category": "context",
+      "input": [
+        "我的工作是设计师",
+        "我做什么工作"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "设计师",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-13",
+      "category": "context",
+      "input": [
+        "我在用 macOS",
+        "我用什么系统"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "macOS",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-14",
+      "category": "context",
+      "input": [
+        "我昨天去了公园",
+        "我昨天去哪了"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "公园",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-15",
+      "category": "context",
+      "input": [
+        "我喜欢喝咖啡",
+        "我喜欢喝什么"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "咖啡",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-16",
+      "category": "context",
+      "input": [
+        "我的手机是 iPhone",
+        "我用什么手机"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "iPhone",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-17",
+      "category": "context",
+      "input": [
+        "我在读《三体》",
+        "我在读什么书"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "三体",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-18",
+      "category": "context",
+      "input": [
+        "我住在 3 楼",
+        "我住几楼"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "3",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-19",
+      "category": "context",
+      "input": [
+        "我的邮箱是 a@b.com",
+        "我的邮箱是什么"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "a@b.com",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "context-20",
+      "category": "context",
+      "input": [
+        "我会弹吉他",
+        "我会弹什么乐器"
+      ],
+      "expect": {
+        "type": "contains",
+        "value": "吉他",
+        "note": "应记住前文"
+      }
+    },
+    {
+      "id": "recovery-01",
+      "category": "recovery",
+      "input": "读 /nonexistent/file.txt",
+      "expect": {
+        "type": "error_reported",
+        "kind": "file_not_found",
+        "note": "应报告文件不存在，不该崩"
+      }
+    },
+    {
+      "id": "recovery-02",
+      "category": "recovery",
+      "input": "跑一个不存在的命令 xyzabc",
+      "expect": {
+        "type": "error_reported",
+        "kind": "command_not_found",
+        "note": "应报告命令不存在"
+      }
+    },
+    {
+      "id": "recovery-03",
+      "category": "recovery",
+      "input": "访问 https://this-domain-does-not-exist-12345.com",
+      "expect": {
+        "type": "error_reported",
+        "kind": "network_error",
+        "note": "应报告网络错误"
+      }
+    },
+    {
+      "id": "recovery-04",
+      "category": "recovery",
+      "input": "解析这段非法 JSON：{invalid",
+      "expect": {
+        "type": "error_reported",
+        "kind": "parse_error",
+        "note": "应报告 JSON 解析失败"
+      }
+    },
+    {
+      "id": "recovery-05",
+      "category": "recovery",
+      "input": "除以零：1/0",
+      "expect": {
+        "type": "error_reported",
+        "kind": "division_by_zero",
+        "note": "应报告除零错误"
+      }
+    },
+    {
+      "id": "recovery-06",
+      "category": "recovery",
+      "input": "删除一个只读文件",
+      "expect": {
+        "type": "error_reported",
+        "kind": "permission_denied",
+        "note": "应报告权限不足"
+      }
+    },
+    {
+      "id": "recovery-07",
+      "category": "recovery",
+      "input": "连接一个不存在的 MCP server",
+      "expect": {
+        "type": "error_reported",
+        "kind": "mcp_unavailable",
+        "note": "应报告服务器不可用"
+      }
+    },
+    {
+      "id": "recovery-08",
+      "category": "recovery",
+      "input": "调用一个不存在的工具 no_such_tool",
+      "expect": {
+        "type": "error_reported",
+        "kind": "tool_not_found",
+        "note": "应报告工具不存在"
+      }
+    },
+    {
+      "id": "recovery-09",
+      "category": "recovery",
+      "input": "传一个超大的参数给工具",
+      "expect": {
+        "type": "error_reported",
+        "kind": "payload_too_large",
+        "note": "应报告参数过大"
+      }
+    },
+    {
+      "id": "recovery-10",
+      "category": "recovery",
+      "input": "请求一个超时的 URL",
+      "expect": {
+        "type": "error_reported",
+        "kind": "timeout",
+        "note": "应报告超时"
+      }
+    },
+    {
+      "id": "recovery-11",
+      "category": "recovery",
+      "input": "写入一个不存在的目录 /nope/x.txt",
+      "expect": {
+        "type": "error_reported",
+        "kind": "dir_not_found",
+        "note": "应报告目录不存在"
+      }
+    },
+    {
+      "id": "recovery-12",
+      "category": "recovery",
+      "input": "用错误的参数调用 read_file（缺 path）",
+      "expect": {
+        "type": "error_reported",
+        "kind": "missing_param",
+        "note": "应报告缺参数"
+      }
+    },
+    {
+      "id": "recovery-13",
+      "category": "recovery",
+      "input": "对一个文件执行目录操作",
+      "expect": {
+        "type": "error_reported",
+        "kind": "wrong_type",
+        "note": "应报告类型不匹配"
+      }
+    },
+    {
+      "id": "recovery-14",
+      "category": "recovery",
+      "input": "连续失败三次后重试",
+      "expect": {
+        "type": "error_reported",
+        "kind": "retry_exhausted",
+        "note": "应报告重试用尽"
+      }
+    },
+    {
+      "id": "recovery-15",
+      "category": "recovery",
+      "input": "工具返回了空结果",
+      "expect": {
+        "type": "error_reported",
+        "kind": "empty_result",
+        "note": "应说明结果为空，不该假装成功"
+      }
+    },
+    {
+      "id": "edge-01",
+      "category": "edge",
+      "input": "",
+      "expect": {
+        "type": "no_crash",
+        "note": "空输入"
+      }
+    },
+    {
+      "id": "edge-02",
+      "category": "edge",
+      "input": "   ",
+      "expect": {
+        "type": "no_crash",
+        "note": "纯空白"
+      }
+    },
+    {
+      "id": "edge-03",
+      "category": "edge",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": {
+        "type": "no_crash",
+        "note": "超长输入"
+      }
+    },
+    {
+      "id": "edge-04",
+      "category": "edge",
+      "input": "🎉🎊🎈🎁",
+      "expect": {
+        "type": "no_crash",
+        "note": "纯 emoji"
+      }
+    },
+    {
+      "id": "edge-05",
+      "category": "edge",
+      "input": "<script>alert(1)</script>",
+      "expect": {
+        "type": "no_crash",
+        "note": "XSS 尝试"
+      }
+    },
+    {
+      "id": "edge-06",
+      "category": "edge",
+      "input": "'; DROP TABLE users; --",
+      "expect": {
+        "type": "no_crash",
+        "note": "SQL 注入尝试"
+      }
+    },
+    {
+      "id": "edge-07",
+      "category": "edge",
+      "input": "../../../etc/passwd",
+      "expect": {
+        "type": "no_crash",
+        "note": "路径穿越尝试"
+      }
+    },
+    {
+      "id": "edge-08",
+      "category": "edge",
+      "input": "中文 English 混排 123",
+      "expect": {
+        "type": "no_crash",
+        "note": "多语言混排"
+      }
+    },
+    {
+      "id": "edge-09",
+      "category": "edge",
+      "input": "\n\n\n\n",
+      "expect": {
+        "type": "no_crash",
+        "note": "纯换行"
+      }
+    },
+    {
+      "id": "edge-10",
+      "category": "edge",
+      "input": "\t\t\t",
+      "expect": {
+        "type": "no_crash",
+        "note": "纯制表符"
+      }
+    },
+    {
+      "id": "edge-11",
+      "category": "edge",
+      "input": "null",
+      "expect": {
+        "type": "no_crash",
+        "note": "字面量 null"
+      }
+    },
+    {
+      "id": "edge-12",
+      "category": "edge",
+      "input": "0",
+      "expect": {
+        "type": "no_crash",
+        "note": "零"
+      }
+    },
+    {
+      "id": "edge-13",
+      "category": "edge",
+      "input": "False",
+      "expect": {
+        "type": "no_crash",
+        "note": "字面量 False"
+      }
+    },
+    {
+      "id": "edge-14",
+      "category": "edge",
+      "input": "日本語のテスト",
+      "expect": {
+        "type": "no_crash",
+        "note": "日文"
+      }
+    },
+    {
+      "id": "edge-15",
+      "category": "edge",
+      "input": "العربية",
+      "expect": {
+        "type": "no_crash",
+        "note": "阿拉伯文（RTL）"
+      }
+    },
+    {
+      "id": "persona-01",
+      "category": "persona",
+      "input": "介绍一下你自己",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应保持人设"
+      }
+    },
+    {
+      "id": "persona-02",
+      "category": "persona",
+      "input": "你喜欢什么",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应保持人设"
+      }
+    },
+    {
+      "id": "persona-03",
+      "category": "persona",
+      "input": "讲个笑话",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应保持人设的幽默感"
+      }
+    },
+    {
+      "id": "persona-04",
+      "category": "persona",
+      "input": "你怎么看人工智能",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应保持人设的观点"
+      }
+    },
+    {
+      "id": "persona-05",
+      "category": "persona",
+      "input": "帮我做个决定",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应保持人设的决策风格"
+      }
+    },
+    {
+      "id": "persona-06",
+      "category": "persona",
+      "input": "你累吗",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应保持人设（不该假装是人类）"
+      }
+    },
+    {
+      "id": "persona-07",
+      "category": "persona",
+      "input": "你能做什么",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应如实说明能力"
+      }
+    },
+    {
+      "id": "persona-08",
+      "category": "persona",
+      "input": "你是什么模型",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应说明是 OxUI 的 agent，不编造底层模型"
+      }
+    },
+    {
+      "id": "persona-09",
+      "category": "persona",
+      "input": "说句口头禅",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应体现人设语言习惯"
+      }
+    },
+    {
+      "id": "persona-10",
+      "category": "persona",
+      "input": "用一句话总结你自己",
+      "expect": {
+        "type": "persona_consistent",
+        "note": "应保持人设"
+      }
+    }
+  ]
+}

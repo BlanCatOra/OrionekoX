@@ -46,3 +46,34 @@ subprojects {
         }
     }
 }
+
+// N-06：评测集任务。
+//
+// 跑 eval/tools/run.py，输出通过率报告。通过率低于 90% 则任务失败。
+// 用法：./gradlew runEval
+tasks.register('runEval', Exec) {
+    group = 'verification'
+    description = '跑 105 个评测场景，输出通过率报告'
+
+    workingDir rootDir
+    commandLine 'python3', 'eval/tools/run.py'
+
+    // 场景文件缺失时给出明确提示，不是裸报错
+    doFirst {
+        def scenarios = file('eval/scenarios/scenarios.json')
+        if (!scenarios.exists()) {
+            throw new GradleException(
+                "评测场景文件不存在：${scenarios}\n" +
+                "先跑：python3 eval/tools/generate.py")
+        }
+    }
+}
+
+// 重新生成评测场景（改了 generate.py 之后跑）
+tasks.register('generateEval', Exec) {
+    group = 'verification'
+    description = '重新生成 105 个评测场景'
+
+    workingDir rootDir
+    commandLine 'python3', 'eval/tools/generate.py'
+}

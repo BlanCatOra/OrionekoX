@@ -52,6 +52,10 @@ jobs:
       - name: C++ 终端测试
         run: ./tools/run-terminal-tests.sh
 
+      # N-06：105 个评测场景。通过率低于 90% 则这一步失败。
+      - name: 评测集
+        run: python3 eval/tools/run.py
+
       - name: 编译 debug
         run: |
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatDebug \
