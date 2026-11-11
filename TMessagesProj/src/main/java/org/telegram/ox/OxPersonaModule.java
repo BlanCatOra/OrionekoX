@@ -216,6 +216,11 @@ public final class OxPersonaModule {
         if (!intense.isEmpty()) {
             frag = frag.isEmpty() ? intense : frag + "\n" + intense;
         }
+        // M-07：表达方式（软约束）——没设 expression 时返回空串，不污染提示词。
+        String expr = OxExpressionDefaults.render(persona);
+        if (!expr.isEmpty()) {
+            frag = frag.isEmpty() ? expr : frag + "\n" + expr;
+        }
         if (frag.isEmpty()) return base;
         if (base.isEmpty()) return frag;
         return base + "\n\n" + frag;
