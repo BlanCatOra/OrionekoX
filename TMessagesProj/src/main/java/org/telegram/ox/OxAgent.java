@@ -15,6 +15,13 @@ public class OxAgent {
     public String name;
     public String emoji;
     public String agentsMd;
+    /**
+     * M-01：五类人格模块的开关。
+     *
+     * <p>结构 {@code {"slots":{"mbti":{"enabled":["INTJ"]}, ...}}}。
+     * null 或空 = 全关，此时提示词与没有这个功能时逐字节一致。
+     */
+    @Nullable public JSONObject persona;
     public String baseUrl;   // OpenAI-compatible endpoint root, e.g. https://api.deepseek.com - empty => offline echo mode
     public String apiKey;    // TODO(M3): move into encrypted Vault
     public String model;
@@ -114,6 +121,7 @@ public class OxAgent {
         a.name = o.optString("name");
         a.emoji = o.optString("emoji", "🤖");
         a.agentsMd = o.optString("agents_md", "");
+        a.persona = o.optJSONObject("persona");
         a.baseUrl = o.optString("base_url", "");
         a.apiKey = o.optString("api_key", "");
         a.model = o.optString("model", "");
@@ -181,6 +189,7 @@ public class OxAgent {
         o.put("name", name);
         o.put("emoji", emoji);
         o.put("agents_md", agentsMd);
+        if (persona != null) o.put("persona", persona);
         o.put("base_url", baseUrl);
         o.put("api_key", apiKey);
         o.put("model", model);
