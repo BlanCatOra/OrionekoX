@@ -315,6 +315,44 @@ public final class OxChatSession {
             }
         });
         String system=built.system;
+        // P3 接线：把启用的风格插件注入 system prompt。
+        //
+        // 为什么需要这一步：v4 P3 写了 2,727 行提示词层
+        // （OxPromptProfile / OxProfileMatcher / OxPromptAssembler /
+        //  OxPluginRegistry / OxStylePlugin / OxSafetyPlugin / OxRoleplayPlugin），
+        // 但 assemble() 只被设置页的「提示词预览」调用，插件一个都没接进真实聊天。
+        // 结果：用户配了风格插件，聊天时完全不生效。
+        //
+        // 这里只接 StylePlugin（最直接、无副作用）。Safety/Roleplay 需要
+        // 更多上下文（年龄确认、CNC 开关），留给后续单独接。
+        //
+        // 失败时 system 保持原样——接线不会把聊天搞挂。
+        try{
+            java.util.List<org.telegram.ox.prompt.OxPluginRegistry.Plugin> plugins=
+                    org.telegram.ox.prompt.OxPluginRegistry.listEnabled(config.id);
+            if(plugins!=null&&!plugins.isEmpty()){
+                java.util.Map<String,String> styleEnabled=new java.util.LinkedHashMap<>();
+                for(org.telegram.ox.prompt.OxPluginRegistry.Plugin p:plugins){
+                    if(!org.telegram.ox.prompt.OxPluginRegistry.KIND_STYLE.equals(p.kind))continue;
+                    // config 是 JSON，取 strength 字段；没配就默认 medium
+                    String strength="medium";
+                    try{
+                        org.json.JSONObject cfg=new org.json.JSONObject(p.config==null||p.config.isEmpty()?"{}":p.config);
+                        String v=cfg.optString("strength","");
+                        if(!v.isEmpty())strength=v;
+                    }catch(Throwable ignored){}
+                    styleEnabled.put(p.pluginId,strength);
+                }
+                if(!styleEnabled.isEmpty()){
+                    String injection=org.telegram.ox.prompt.plugins.OxStylePlugin.buildInjection(styleEnabled);
+                    if(injection!=null&&!injection.trim().isEmpty()){
+                        system=system+"\n\n"+injection;
+                    }
+                }
+            }
+        }catch(Throwable pluginFailure){
+            org.telegram.ox.OxRuntime.e("OxChatSession.plugins",pluginFailure);
+        }
         if(groupId!=0)system+="\n\n每个成员独立回复当前消息；标为其他群成员的历史发言来自对方，不是你。当前轮其他成员的回复尚不可见。";
         if(!system.trim().isEmpty()){
             JSONArray withSystem=new JSONArray().put(new JSONObject().put("role","system").put("content",system));
