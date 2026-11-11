@@ -251,7 +251,12 @@ public class OxModelHub {
 
     // ---- non-streaming response ----
 
-    private static Round parseJsonResponse(String body) throws Exception {
+    /**
+     * L-09：解析 OpenAI 格式的响应体。
+     *
+     * <p>改成包私有以便单测——这是纯 JSON 解析，不碰网络。
+     */
+    static Round parseJsonResponse(String body) throws Exception {
         Round round = new Round();
         JSONObject resp = new JSONObject(body);
         JSONArray choices = resp.optJSONArray("choices");
