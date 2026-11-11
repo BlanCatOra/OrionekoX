@@ -412,7 +412,34 @@ public final class OxRebuildJob {
             int moved = d.update(OxMemoryTableIndex.TABLE, v,
                     "agent_id=? AND model=?",
                     new String[]{agentId, staging});
-            if (moved <= 0) return false;
+            // moved == 0 有两种情况：
+            //   1. 空库（没有任何笔记要重建）—— 这是正常情况，不是失败
+            //   2. staging 数据丢了 —— 这才是失败
+            //
+            // 用「正式模型下有没有数据」区分：如果正式模型也没有，
+            // 说明本来就是空库，算成功。
+            //
+            // 踩过这个坑：真机点「重建索引」报「原子切换失败」，
+            // 日志是 FAILED 0/0 ms=2 err=原子切换失败——0 条笔记的空库。
+            if (moved <= 0) {
+                int existing = 0;
+                android.database.Cursor probe = null;
+                try {
+                    probe = d.rawQuery(
+                            "SELECT COUNT(*) FROM " + OxMemoryTableIndex.TABLE
+                                    + " WHERE agent_id=? AND model=?",
+                            new String[]{agentId, newModelId});
+                    if (probe != null && probe.moveToFirst()) existing = probe.getInt(0);
+                } catch (Throwable ignored) {
+                    // 查不到就当有数据，保守判失败
+                    existing = 1;
+                } finally {
+                    if (probe != null) probe.close();
+                }
+                // 正式模型下有数据但 staging 没搬过来 → 真失败
+                if (existing > 0) return false;
+                // 空库 → 成功（没有东西要切）
+            }
             // 3. 删旧模型的向量
             if (!oldModelId.isEmpty() && !oldModelId.equals(newModelId)) {
                 d.delete(OxMemoryTableIndex.TABLE,

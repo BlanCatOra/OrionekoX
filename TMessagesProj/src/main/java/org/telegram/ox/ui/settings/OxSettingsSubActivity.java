@@ -878,6 +878,37 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 String.valueOf(org.telegram.ox.OxMode.getMemoryRecall()),
                 () -> editRecall()), lp());
         col.addView(c2, lp());
+
+        // P2 接线：重建索引。
+        //
+        // 为什么需要这个入口：v4 P2 写了 OxRebuildJob（477 行，含 checkpoint /
+        // staging / 原子切换 / 断点续传），但一处都没被调用。换 embedding 模型后
+        // 旧索引不可查，用户没有任何办法重建——只能清数据重来。
+        //
+        // 重建是重活（几百条要算 embedding），必须用户主动点。
+        col.addView(gap(GROUP_GAP));
+        col.addView(groupTitle("索引"), titleLp());
+        LinearLayout cIdx = card();
+        org.telegram.ox.memory.OxRebuildJob.Checkpoint pendingIdx =
+                org.telegram.ox.memory.OxRebuildRunner.pending(this);
+        String idxValue = pendingIdx == null
+                ? "未重建"
+                : (pendingIdx.processed + "/" + pendingIdx.total + " 可续");
+        cIdx.addView(row("重建索引", idxValue, () -> {
+            org.telegram.ox.OxAgent rebuildAgent = firstAgent();
+            if (rebuildAgent == null || rebuildAgent.id == null
+                    || rebuildAgent.id.isEmpty()) {
+                org.telegram.ox.ui.component.OxDialog.alert(this, "重建索引", "没有可用的 agent");
+                return;
+            }
+            org.telegram.ox.memory.OxRebuildJob.Result r =
+                    org.telegram.ox.memory.OxRebuildRunner.run(
+                            this, rebuildAgent.id, null);
+            org.telegram.ox.ui.component.OxDialog.alert(this, "重建索引",
+                    org.telegram.ox.memory.OxRebuildRunner.describe(r));
+            rebuild();
+        }), lp());
+        col.addView(cIdx, lp());
     }
 
     // ══════════════════════════════════════════════════════
