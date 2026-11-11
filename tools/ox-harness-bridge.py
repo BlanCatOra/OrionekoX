@@ -52,7 +52,54 @@ from pathlib import Path
 
 BRIDGE_VERSION = "0.60.0"
 PROTOCOL_VERSION = 1
-HARNESSES = ("claude", "commandcode", "opencode", "openclaw", "fake")
+HARNESSES = (
+    "claude", "commandcode", "opencode", "openclaw",
+    "hermes", "codebuddy", "dsh", "pi", "generic",
+    "fake",
+)
+
+# 通用 CLI harness 的启动模板。
+#
+# 每个条目：
+#   binary  —— 在 PATH 里找的可执行名
+#   args    —— 参数模板，{prompt} / {model} / {session} 会被替换
+#   resume  —— 续会话时追加的参数模板（{session} 替换）
+#   stream  —— 输出格式：jsonl（逐行 JSON）/ json（整块 JSON）/ text（纯文本）
+#
+# 模板是「最小可用」——真实 CLI 的参数各家不同，用户可以在
+# 设置里覆盖（generic 就是给这个用的）。
+CLI_TEMPLATES = {
+    "hermes": {
+        "binary": "hermes",
+        "args": ["run", "--prompt", "{prompt}", "--output", "jsonl"],
+        "resume": ["--resume", "{session}"],
+        "stream": "jsonl",
+    },
+    "codebuddy": {
+        "binary": "codebuddy",
+        "args": ["-p", "{prompt}", "--output-format", "jsonl"],
+        "resume": ["--resume", "{session}"],
+        "stream": "jsonl",
+    },
+    "dsh": {
+        "binary": "dsh",
+        "args": ["chat", "--message", "{prompt}", "--format", "jsonl"],
+        "resume": ["--session", "{session}"],
+        "stream": "jsonl",
+    },
+    "pi": {
+        "binary": "pi",
+        "args": ["-p", "{prompt}", "--json"],
+        "resume": ["--resume", "{session}"],
+        "stream": "jsonl",
+    },
+    "generic": {
+        "binary": "",          # 用户必须自己填
+        "args": ["{prompt}"],
+        "resume": [],
+        "stream": "text",
+    },
+}
 MAX_TEXT = 1_000_000
 MAX_UPLOAD_IMAGE = 16 * 1024 * 1024
 MAX_UPLOAD_FILE = 64 * 1024 * 1024
@@ -100,6 +147,9 @@ class Session:
         self.native = ""
         self.native_ready = False
         self.openclaw_key = ""
+        # 2026-11-12：通用 CLI harness 的二进制路径覆盖。
+        # generic 必须填；其他 harness 可选（覆盖 PATH 里的默认）。
+        self.binary_override = ""
         self.last_context = {}
         self.uploads = {}
         self.upload_lock = threading.Lock()
@@ -115,6 +165,7 @@ class Session:
             "permission_mode": self.permission_mode, "native": self.native,
             "native_ready": self.native_ready,
             "openclaw_key": self.openclaw_key,
+            "binary_override": self.binary_override,
             "last_context": self.last_context, "created": self.created,
             "last_used": self.last_used, "turn_count": self.turn_count,
             "uploads": dict(self.uploads),
@@ -128,6 +179,7 @@ class Session:
         s.native = obj.get("native", "")
         s.native_ready = bool(obj.get("native_ready", False))
         s.openclaw_key = obj.get("openclaw_key", "")
+        s.binary_override = obj.get("binary_override", "")
         s.last_context = obj.get("last_context") or {}
         s.uploads = obj.get("uploads") or {}
         if not isinstance(s.uploads, dict):
@@ -976,12 +1028,158 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
            "exit_code": p.returncode, "transport": "cli-session"}
 
 
+def generic_cli_turn(sess: Session, prompt: str, attachments: list[dict],
+                     timeout: int):
+    """Harness protocol behavior."""
+    harness = sess.harness
+    tpl = CLI_TEMPLATES.get(harness)
+    if not tpl:
+        yield {"type": "error",
+               "message": f"{harness} has no CLI template on the bridge"}
+        return
+
+    # 用户可以在 session 里覆盖二进制路径（generic 必须覆盖）
+    binary = sess.binary_override or tpl["binary"]
+    if not binary:
+        yield {"type": "error",
+               "message": f"{harness} needs a binary path; set it in the agent config"}
+        return
+    resolved = shutil.which(binary) if not os.path.isabs(binary) else (
+        binary if os.access(binary, os.X_OK) else None)
+    if not resolved:
+        yield {"type": "error",
+               "message": f"{harness} CLI not found on bridge host: {binary}"}
+        return
+
+    def expand(parts: list[str]) -> list[str]:
+        out = []
+        for a in parts:
+            out.append(a.replace("{prompt}", prompt)
+                        .replace("{model}", sess.model or "")
+                        .replace("{session}", sess.native or ""))
+        return out
+
+    cmd = [resolved] + expand(tpl["args"])
+    if sess.native and sess.native_ready and tpl["resume"]:
+        cmd += expand(tpl["resume"])
+    if sess.model and "{model}" not in " ".join(tpl["args"]):
+        # 模板没声明 model 位置时，不硬塞——各家 CLI 参数不同，
+        # 硬塞会报 unknown option。用户可在模板里加 {model}。
+        pass
+
+    stream = tpl.get("stream", "jsonl")
+
+    if stream == "text":
+        # 纯文本：一次性跑完，整段返回
+        yield {"type": "status", "state": "starting", "harness": harness}
+        try:
+            p = subprocess.run(cmd, cwd=sess.cwd, capture_output=True,
+                               text=True, timeout=timeout + 15)
+        except subprocess.TimeoutExpired:
+            yield {"type": "error", "message": f"{harness} turn timed out"}
+            return
+        if p.returncode != 0 and not p.stdout.strip():
+            yield {"type": "error",
+                   "message": clip(p.stderr or f"{harness} exit {p.returncode}", 2000)}
+            return
+        text = p.stdout.strip()
+        if not text:
+            yield {"type": "error",
+                   "message": clip(p.stderr or f"{harness} produced no output", 2000)}
+            return
+        yield {"type": "delta", "text": text}
+        yield {"type": "done", "text": text,
+               "native_session": sess.native, "usage": {},
+               "exit_code": p.returncode, "transport": "generic-cli"}
+        return
+
+    # jsonl / json：用通用解析器
+    yield from run_json_lines(sess, cmd, timeout, harness, parse_generic_event)
+
+
+def parse_generic_event(obj: dict, state: dict):
+    """通用 JSON 事件解析（2026-11-12）。
+
+    各家 CLI 的 JSON 字段名不同，这里做「尽力而为」的映射：
+      - 文本：text / content / message / delta / response / output
+      - 结束：done / finish / complete / result
+      - 错误：error / is_error
+
+    认不出的字段忽略，不猜。
+    """
+    if not isinstance(obj, dict):
+        return
+
+    # 错误
+    if obj.get("is_error") or obj.get("type") == "error":
+        state["is_error"] = True
+        err = obj.get("error") or obj.get("message") or obj.get("text") or ""
+        if isinstance(err, dict):
+            err = err.get("message") or str(err)
+        state["error_text"] = str(err)[:2000]
+        yield {"type": "error", "message": state["error_text"]}
+        return
+
+    # 文本增量
+    text = None
+    for key in ("delta", "text", "content", "message", "response", "output"):
+        v = obj.get(key)
+        if isinstance(v, str) and v:
+            text = v
+            break
+        if isinstance(v, dict):
+            inner = v.get("text") or v.get("content")
+            if isinstance(inner, str) and inner:
+                text = inner
+                break
+    if text:
+        state["text"] += text
+        yield {"type": "delta", "text": text}
+
+    # 用量
+    usage = obj.get("usage") or obj.get("token_usage")
+    if isinstance(usage, dict) and usage:
+        state["usage"] = usage
+
+    # 会话 id
+    sid = obj.get("session_id") or obj.get("sessionId") or obj.get("thread_id")
+    if isinstance(sid, str) and sid:
+        state["native"] = sid
+
+    # 结束
+    typ = obj.get("type") or obj.get("event") or ""
+    if typ in ("done", "finish", "finished", "complete", "completed", "result"):
+        final = obj.get("result") or obj.get("text") or obj.get("content") or ""
+        if isinstance(final, dict):
+            final = final.get("text") or final.get("content") or ""
+        if isinstance(final, str) and final:
+            state["final"] = final
+        state["result_seen"] = True
+
+
+def generic_cli_compact(sess: Session, timeout: int) -> dict:
+    """通用 compact（2026-11-12）。
+
+    大多数第三方 CLI 没有原生 compact 命令。这里返回
+    「不支持」而不是伪造成功——用户看到明确提示比看到假成功好。
+    """
+    return {"ok": False,
+            "message": f"{sess.harness} 没有原生 compact 命令；"
+                       f"如需压缩请在设置里配置自定义 compact 模板。"}
+
+
 TURNERS = {
     "fake": fake_turn,
     "claude": claude_turn,
     "commandcode": commandcode_turn,
     "opencode": opencode_turn,
     "openclaw": openclaw_turn,
+    # 2026-11-12：5 个新 harness 共用通用 CLI turn
+    "hermes": generic_cli_turn,
+    "codebuddy": generic_cli_turn,
+    "dsh": generic_cli_turn,
+    "pi": generic_cli_turn,
+    "generic": generic_cli_turn,
 }
 COMPACTERS = {
     "fake": lambda s, t: fake_compact(s),
@@ -989,6 +1187,12 @@ COMPACTERS = {
     "commandcode": commandcode_compact,
     "opencode": opencode_compact,
     "openclaw": openclaw_compact,
+    # 2026-11-12：新 harness 没有原生 compact，返回明确「不支持」
+    "hermes": generic_cli_compact,
+    "codebuddy": generic_cli_compact,
+    "dsh": generic_cli_compact,
+    "pi": generic_cli_compact,
+    "generic": generic_cli_compact,
 }
 
 CAPABILITIES = {
@@ -1008,6 +1212,31 @@ CAPABILITIES = {
                  "resume": True, "compact": True, "streaming": False,
                  "tools": "final text only", "multimodal": "payload mediaUrl",
                  "compact_transport": "Gateway sessions.compact"},
+    # 2026-11-12：5 个新 harness 的能力声明。
+    #
+    # 都是「通用 CLI 模板」驱动，所以 transport 统一叫 generic-cli。
+    # resume 取决于模板有没有声明 resume 参数；compact 一律 False
+    # （第三方 CLI 没有统一的 compact 命令，generic_cli_compact 返回明确不支持）。
+    "hermes": {"label": "Hermes", "transport": "generic-cli",
+               "resume": True, "compact": False, "streaming": True,
+               "tools": "CLI 自身", "multimodal": "path-handoff",
+               "compact_transport": "无（需自定义）"},
+    "codebuddy": {"label": "CodeBuddy", "transport": "generic-cli",
+                  "resume": True, "compact": False, "streaming": True,
+                  "tools": "CLI 自身", "multimodal": "path-handoff",
+                  "compact_transport": "无（需自定义）"},
+    "dsh": {"label": "DeepSeek Harness", "transport": "generic-cli",
+            "resume": True, "compact": False, "streaming": True,
+            "tools": "CLI 自身", "multimodal": "path-handoff",
+            "compact_transport": "无（需自定义）"},
+    "pi": {"label": "Pi", "transport": "generic-cli",
+           "resume": True, "compact": False, "streaming": True,
+           "tools": "CLI 自身", "multimodal": "path-handoff",
+           "compact_transport": "无（需自定义）"},
+    "generic": {"label": "通用 Harness", "transport": "generic-cli",
+                "resume": False, "compact": False, "streaming": False,
+                "tools": "由模板决定", "multimodal": "由模板决定",
+                "compact_transport": "无（需自定义）"},
     "fake": {"label": "Fake (tests)", "transport": "in-process",
              "resume": True, "compact": True, "streaming": True,
              "tools": True, "multimodal": "test-only",

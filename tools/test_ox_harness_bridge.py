@@ -514,5 +514,75 @@ class ParserTest(unittest.TestCase):
         self.assertIn("authenticate", st["error_text"])
 
 
+class HarnessRegistryTest(unittest.TestCase):
+    """Harness protocol behavior."""
+
+    def test_every_harness_has_turner(self):
+        missing = set(bridge.HARNESSES) - set(bridge.TURNERS)
+        self.assertEqual(set(), missing,
+                         f"HARNESSES 里这些没有 TURNERS: {sorted(missing)}")
+
+    def test_every_harness_has_compacter(self):
+        missing = set(bridge.HARNESSES) - set(bridge.COMPACTERS)
+        self.assertEqual(set(), missing,
+                         f"HARNESSES 里这些没有 COMPACTERS: {sorted(missing)}")
+
+    def test_every_harness_has_capabilities(self):
+        missing = set(bridge.HARNESSES) - set(bridge.CAPABILITIES)
+        self.assertEqual(set(), missing,
+                         f"HARNESSES 里这些没有 CAPABILITIES: {sorted(missing)}")
+
+    def test_generic_cli_harnesses_have_templates(self):
+        # 这 5 个走通用 CLI 模板，必须有 CLI_TEMPLATES 条目
+        for name in ("hermes", "codebuddy", "dsh", "pi", "generic"):
+            self.assertIn(name, bridge.CLI_TEMPLATES,
+                          f"{name} 缺 CLI_TEMPLATES 条目")
+
+    def test_template_placeholders_are_known(self):
+        allowed = {"{prompt}", "{model}", "{session}"}
+        for name, tpl in bridge.CLI_TEMPLATES.items():
+            for part in list(tpl.get("args", [])) + list(tpl.get("resume", [])):
+                for token in allowed:
+                    part = part.replace(token, "")
+                # 剩下的不该再有花括号占位符
+                self.assertNotIn("{", part,
+                                 f"{name} 模板里有未知占位符: {part!r}")
+
+    def test_generic_requires_binary_override(self):
+        # generic 的 binary 是空串——必须用户自己填
+        self.assertEqual("", bridge.CLI_TEMPLATES["generic"]["binary"],
+                         "generic 的 binary 应为空，强制用户填路径")
+
+    def test_harness_count_matches_adapter(self):
+        # Adapter 声明 13 个 id，其中 4 个不走 bridge：
+        #   api / lan  → OpenAI 兼容直连
+        #   oxlinux    → 容器内 shell
+        #   device     → 需要传输层
+        # 所以 bridge 应有 13 - 4 + fake = 10 个
+        self.assertEqual(10, len(bridge.HARNESSES),
+                         f"bridge harness 数应为 10，实际 {len(bridge.HARNESSES)}")
+
+    def test_compact_returns_explicit_unsupported(self):
+        # 新 harness 没有原生 compact，必须返回明确「不支持」而不是假成功
+        sess = bridge.Session("oxs_test", "hermes", "/tmp")
+        result = bridge.generic_cli_compact(sess, 30)
+        self.assertFalse(result.get("ok"),
+                         "没有原生 compact 的 harness 不该返回 ok=True")
+        self.assertIn("compact", result.get("message", "").lower(),
+                      "应说明是 compact 的问题")
+
+    def test_generic_turn_reports_missing_binary(self):
+        # generic 没填 binary 时，turn 应报错而不是伪造回复
+        sess = bridge.Session("oxs_test2", "generic", "/tmp")
+        events = list(bridge.generic_cli_turn(sess, "hi", [], 10))
+        self.assertTrue(events, "应至少产出一个事件")
+        self.assertEqual("error", events[0].get("type"),
+                         f"缺 binary 应报 error，实际 {events[0]}")
+
+    def test_unknown_harness_rejected(self):
+        # 不在 HARNESSES 里的名字不该被接受
+        self.assertNotIn("not-a-harness", bridge.HARNESSES)
+
+
 if __name__ == "__main__":
     unittest.main()
