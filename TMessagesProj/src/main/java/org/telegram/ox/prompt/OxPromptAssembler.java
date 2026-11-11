@@ -225,7 +225,9 @@ public final class OxPromptAssembler {
         out = out.replace("{{date}}", formatDate(nowMs));
         out = out.replace("{{memory_top}}", memoryTop);
         // 兜底：任何残留的 {{xxx}} 都清掉（P3-3：不留变量名）
-        out = out.replaceAll("\\{\\{[a-zA-Z_][a-zA-Z0-9_]*}}", "");
+        // 正则里 { } 都要转义，否则 Pattern 报 Syntax error。
+        // 用宽松匹配：{{ 到 }} 之间任意非 } 字符——覆盖 {{}} / {{123}} / {{a-b}}。
+        out = out.replaceAll("\\{\\{[^}]*\\}\\}", "");
         return out;
     }
 

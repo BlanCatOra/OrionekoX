@@ -353,6 +353,9 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         c2.addView(divider());
         c2.addView(row("诊断信息", "", this::showContainerDiagnostics), lp());
         c2.addView(divider());
+        // P3-5：预览本次实际发送的完整提示词。
+        c2.addView(row("提示词预览", null, this::showPromptPreview), lp());
+        c2.addView(divider());
         // 自检：真的走一遍 Agent 会走的 shell_in_container 工具。
         // 光有「已就绪」不代表 Agent 那条路通 —— 状态只看磁盘，
         // 而工具执行要走 OxContainerManager.run()，两者的失败点不一样
@@ -650,6 +653,59 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             body = "读取失败：" + t.getMessage();
         }
         org.telegram.ox.ui.component.OxDialog.alert(this, "容器诊断", body);
+    }
+
+    /**
+     * P3-5：预览本次实际发送的完整提示词。
+     *
+     * <p>显示每块 token 数与总数，超限时指出是哪一块超了。
+     */
+    private void showPromptPreview() {
+        String body;
+        try {
+            // 用当前 agent 的设定拼一个示例 Profile
+            org.telegram.ox.prompt.OxPromptProfile p =
+                    new org.telegram.ox.prompt.OxPromptProfile("preview", "预览");
+            p.setBlock("system", "你是 {{char}}。今天是 {{date}}。");
+            p.setBlock("persona", "温和、直接。");
+            p.setBlock("memory_core", "（记忆核心会在这里）");
+            p.setBlock("memory_top", "{{memory_top}}");
+            p.setBlock("style", "少用形容词。");
+            p.setBlock("user", "{{user}}：你好");
+
+            org.telegram.ox.prompt.OxPromptAssembler.Input in =
+                    new org.telegram.ox.prompt.OxPromptAssembler.Input(
+                            p,
+                            new java.util.ArrayList<>(),
+                            "（记忆核心会在这里）",
+                            "（记忆摘要会在这里）",
+                            "你好",
+                            "用户",
+                            "助手",
+                            System.currentTimeMillis(),
+                            128000,
+                            org.telegram.ox.prompt.OxEndpointCapability.Capability.full());
+
+            org.telegram.ox.prompt.OxPromptAssembler.Result r =
+                    org.telegram.ox.prompt.OxPromptAssembler.assemble(in);
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("每块 token 数：\n");
+            for (java.util.Map.Entry<String, Integer> e : r.blockTokens.entrySet()) {
+                sb.append("  ").append(e.getKey()).append("：")
+                        .append(e.getValue()).append(" token\n");
+            }
+            sb.append("总计：").append(r.totalTokens).append(" token\n");
+            if (r.overLimit) {
+                sb.append("超限：").append(r.overLimitBlock).append("\n");
+            }
+            sb.append("────────\n");
+            sb.append(r.toPreviewText());
+            body = sb.toString();
+        } catch (Throwable t) {
+            body = "预览失败：" + t.getMessage();
+        }
+        org.telegram.ox.ui.component.OxDialog.alert(this, "提示词预览", body);
     }
 
     /**

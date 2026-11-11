@@ -164,6 +164,30 @@ public class OxPromptAssemblerTest {
     }
 
     @Test
+    public void unknownVariablesAreStrippedWithoutRegexError() {
+        // 真机抓到的 bug：正则里 } 没转义，Pattern 报 Syntax error。
+        // 这条测试锁住它——任何残留的 {{xxx}} 都要能被清掉且不抛异常。
+        String[] templates = {
+                "A{{unknown}}B",
+                "{{a}}{{b}}{{c}}",
+                "前缀 {{x_1}} 后缀",
+                "{{}}",              // 空变量名
+                "{{123}}",           // 数字开头
+                "{{a-b}}",           // 含横线
+                "正常文本没有变量",
+        };
+        for (String t : templates) {
+            try {
+                String out = OxPromptAssembler.applyVariables(t, "u", "c", "", NOW);
+                assertNotNull("不该返回 null：" + t, out);
+                assertFalse("不该留 {{ 残留：" + t, out.contains("{{"));
+            } catch (Throwable e) {
+                throw new AssertionError("模板「" + t + "」抛异常：" + e.getMessage(), e);
+            }
+        }
+    }
+
+    @Test
     public void dateIsUtcFormatted() {
         assertEquals("应格式化成 yyyy-MM-dd", "2026-11-11",
                 OxPromptAssembler.formatDate(NOW));
