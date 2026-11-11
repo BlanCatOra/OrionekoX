@@ -662,6 +662,48 @@ public class OxMode {
      * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
      */
     /**
+     * P7：当前性能档位。
+     *
+     * <p>默认 {@code balanced}（均衡）。四档：saver / balanced / performance / extreme。
+     */
+    @androidx.annotation.NonNull
+    public static String perfTier() {
+        String v = prefs().getString("ox.perf.tier", "");
+        if (v == null || v.isEmpty()) {
+            return org.telegram.ox.perf.OxPerformanceProfile.DEFAULT_TIER;
+        }
+        return org.telegram.ox.perf.OxPerformanceProfile.isValidTier(v)
+                ? v : org.telegram.ox.perf.OxPerformanceProfile.DEFAULT_TIER;
+    }
+
+    /** P7：设性能档位。非法值忽略。 */
+    public static void setPerfTier(@androidx.annotation.Nullable String tier) {
+        if (!org.telegram.ox.perf.OxPerformanceProfile.isValidTier(tier)) return;
+        prefs().edit().putString("ox.perf.tier", tier).apply();
+    }
+
+    /**
+     * P7：用户锁定的档位。
+     *
+     * <p>空串表示没锁——自动降档可以改。非空表示用户手动锁了，自动调度不覆盖。
+     */
+    @androidx.annotation.NonNull
+    public static String perfTierLocked() {
+        String v = prefs().getString("ox.perf.tier.locked", "");
+        return v == null ? "" : v;
+    }
+
+    /** P7：锁定 / 解锁档位。传空串解锁。 */
+    public static void setPerfTierLocked(@androidx.annotation.Nullable String tier) {
+        if (tier == null || tier.isEmpty()) {
+            prefs().edit().remove("ox.perf.tier.locked").apply();
+            return;
+        }
+        if (!org.telegram.ox.perf.OxPerformanceProfile.isValidTier(tier)) return;
+        prefs().edit().putString("ox.perf.tier.locked", tier).apply();
+    }
+
+    /**
      * P5：Dreaming 开着吗。
      *
      * <p>默认关——Dreaming 会跑六步整理记忆，耗电且改数据，

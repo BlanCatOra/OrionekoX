@@ -62,6 +62,19 @@ public class OxApp extends Application {
         } catch (Throwable t) {
             OxRuntime.e("OxApp dreaming check failed", t);
         }
+
+        // 6) P7 接线：自动降档检查。
+        //
+        // 为什么放在 onCreate：读内存 / 电量 / 温度是轻量操作，
+        // 启动时检查一次就够。30 秒防抖保证不会频繁改档。
+        //
+        // 默认档位 balanced，只有「内存紧张 / 高温 / 低电量」才降。
+        // 用户锁定了档位（perfTierLocked 非空）就不覆盖。
+        try {
+            org.telegram.ox.perf.OxPerfRunner.maybeDowngrade(this);
+        } catch (Throwable t) {
+            OxRuntime.e("OxApp perf check failed", t);
+        }
     }
 
     /**

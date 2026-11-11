@@ -381,6 +381,30 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             }
             out.add(m);
         }
+        // P7 接线：按内存窗口裁剪。
+        //
+        // 为什么需要这一步：v4 P7 写了 OxMessageVirtualizer
+        // （分页 30-50 / 内存窗口 150-200 / 折叠 / 流式只更新最后一条），
+        // 但一处都没被调用。loadHistory 返回全量——几百条的老会话
+        // 全进 RecyclerView，内存吃不住。
+        //
+        // 只保留最近 MEMORY_WINDOW（180）条。更早的历史仍在
+        // ox_chat_dialogs 里，只是不一次全加载。
+        //
+        // 裁剪失败用全量——接线不会把历史搞没。
+        try {
+            int window = org.telegram.ox.perf.OxMessageVirtualizer.MEMORY_WINDOW;
+            if (out.size() > window) {
+                int drop = out.size() - window;
+                List<ChatMessage> trimmed = new ArrayList<>(out.subList(drop, out.size()));
+                org.telegram.ox.OxLog.i("OxChatActivity",
+                        "history trimmed: " + out.size() + " -> " + trimmed.size()
+                                + " (released " + drop + ")");
+                return trimmed;
+            }
+        } catch (Throwable ignored) {
+            // 裁剪失败用全量
+        }
         return out;
     }
 
