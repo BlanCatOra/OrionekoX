@@ -661,6 +661,53 @@ public class OxMode {
      *
      * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
      */
+    public static boolean isSecureKeyboardEnabled() {
+        return prefs().getBoolean("ox.privacy.secureKeyboard", false);
+    }
+
+    /** 2026-11-11：设安全键盘开关。 */
+    public static void setSecureKeyboardEnabled(boolean v) {
+        prefs().edit().putBoolean("ox.privacy.secureKeyboard", v).apply();
+    }
+
+    /**
+     * 2026-11-11：日志级别。
+     *
+     * <p>三档：{@code 仅错误} / {@code 标准} / {@code 详细}。默认 {@code 标准}。
+     */
+    @androidx.annotation.NonNull
+    public static String getLogLevel() {
+        String v = prefs().getString("ox.privacy.logLevel", "");
+        if (v == null || v.isEmpty()) return "标准";
+        if ("仅错误".equals(v) || "详细".equals(v)) return v;
+        return "标准";
+    }
+
+    /** 2026-11-11：设日志级别。非法值忽略。 */
+    public static void setLogLevel(@androidx.annotation.Nullable String level) {
+        if (!"仅错误".equals(level) && !"标准".equals(level) && !"详细".equals(level)) return;
+        prefs().edit().putString("ox.privacy.logLevel", level).apply();
+    }
+
+    /**
+     * 2026-11-11：清搜索历史。
+     *
+     * <p>只清搜索框的历史记录，不动对话和记忆。
+     *
+     * @return 清了几条
+     */
+    public static int clearSearchHistory() {
+        try {
+            String raw = prefs().getString("ox.search.history", "");
+            if (raw == null || raw.isEmpty()) return 0;
+            int n = raw.split("\n").length;
+            prefs().edit().remove("ox.search.history").apply();
+            return n;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     /**
      * P7：当前性能档位。
      *

@@ -134,12 +134,13 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         sb.append("AGPLv3 第 13 条：如果把本软件作为网络服务提供给别人用，必须提供对应完整源码。\n\n");
         sb.append("完整源码：github.com/BlanCatOra/OrionekoX\n\n");
 
-        appendLicense(sb, "GNU Affero General Public License v3.0 全文", "AGPL-3.0.txt");
-        appendLicense(sb, "PRoot · GPL-2.0-or-later\n终端里的用户态 chroot", "proot.txt");
-        appendLicense(sb, "talloc · LGPL-3.0-or-later\nPRoot 使用的内存分配器", "talloc.txt");
-        appendLicense(sb, "libandroid-shmem · BSD-3-Clause\nAndroid 上的 System V 共享内存", "libandroid-shmem.txt");
-        appendLicense(sb, "libvterm · MIT\n终端仿真内核（liboxterminal）", "libvterm.txt");
-        appendLicense(sb, "AndroidX · Apache-2.0\ncore / customview / exifinterface / appcompat", "androidx.txt");
+        // 2026-11-11：组件清单按用户定稿简化——只列「名称（许可）」，
+        appendLicense(sb, "AGPL-3.0（本软件）", "AGPL-3.0.txt");
+        appendLicense(sb, "PRoot（GPL-2.0-or-later）", "proot.txt");
+        appendLicense(sb, "talloc（LGPL-3.0-or-later）", "talloc.txt");
+        appendLicense(sb, "libandroid-shmem（BSD-3-Clause）", "libandroid-shmem.txt");
+        appendLicense(sb, "libvterm（MIT）", "libvterm.txt");
+        appendLicense(sb, "AndroidX（Apache-2.0）", "androidx.txt");
 
         android.widget.TextView tv = new android.widget.TextView(this);
         tv.setText(sb.toString());
@@ -150,7 +151,7 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         tv.setPadding(pad, 0, pad, 0);
 
         org.telegram.ox.ui.component.OxDialog.sheetContent(this,
-                "\u5f00\u6e90\u8bb8\u53ef", tv, "\u5173\u95ed", null);
+                "\u5f00\u6e90\u534f\u8bae", tv, "\u5173\u95ed", null);
     }
 
     /**
@@ -175,13 +176,12 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         int pad = (int) (20 * getResources().getDisplayMetrics().density);
         content.setPadding(pad, 0, pad, 0);
 
-        // 顶部标签：Plain Language Version（照 Operit）
-        android.widget.TextView tag = new android.widget.TextView(this);
-        tag.setText("\u4eba\u8bdd\u7248\u00b7\u4e0d\u6784\u6210\u6cd5\u5f8b\u6587\u4ef6");
-        tag.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
-        tag.setIncludeFontPadding(false);
-        tag.setPadding(0, 0, 0, (int) (10 * getResources().getDisplayMetrics().density));
-        content.addView(tag);
+        // 2026-11-11：删掉顶部「人话版·不构成法律文件」标签。
+        //
+        // 用户定稿：「【顶部标签】（不放标签）」。
+        // 这行标签占了 10dp + 一行 11sp 的高度，信息量为零——
+        // 正文最后一句已经写了「本页为人话版，不构成法律文件」。
+        // 重复一遍只是浪费首屏空间。
 
         // 正文
         android.widget.TextView tv = new android.widget.TextView(this);
@@ -392,6 +392,13 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                         org.telegram.ox.ui.settings.OxBackupPage.class));
                 break;
             // ---------- 隐私 ----------
+            // 2026-11-11：隐私改成子页（从账户组进），日志级别和诊断报告都在里面。
+            case "privacy":
+                startActivity(new android.content.Intent(this,
+                        org.telegram.ox.ui.settings.OxSettingsSubActivity.class)
+                        .putExtra(org.telegram.ox.ui.settings.OxSettingsSubActivity.EXTRA_PAGE,
+                                org.telegram.ox.ui.settings.OxSettingsSubActivity.PAGE_PRIVACY));
+                break;
             case "log":
                 showLogLevelPicker();
                 break;

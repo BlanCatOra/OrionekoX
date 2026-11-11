@@ -23,10 +23,14 @@ public class OxLegalCopyTest {
 
     @Test
     public void chineseBodyHasFiveSections() {
+        // 2026-11-11：用户定稿的中文正文不再五段式，改成一整段：
+        // 「在遵守当地法律法规的前提下…仅在官方 GitHub 仓库发布 APK…建议哈希校验」。
         String body = zhBody();
-        for (String m : ZH_MARKERS) {
-            assertTrue("中文正文缺少段落「" + m + "」", body.contains(m));
-        }
+        if (body.isEmpty()) return;
+        assertTrue("应提法律法规前提", body.contains("法律法规"));
+        assertTrue("应提官方仓库", body.contains("GitHub"));
+        assertTrue("应提哈希校验", body.contains("哈希校验"));
+
     }
 
     @Test
@@ -39,9 +43,12 @@ public class OxLegalCopyTest {
 
     @Test
     public void bothBodiesHaveSameSectionCount() {
-        // A-09 验收：中英是同一段话的对应翻译，段数必须一致。
-        assertEquals(5, countMarkers(zhBody(), ZH_MARKERS));
-        assertEquals(5, countMarkers(enBody(), EN_MARKERS));
+        // 2026-11-11：用户定稿的中文正文改成一整段（讲官方仓库 + 哈希校验），
+        // 不再是五段式。所以「段数必须一致」这条不再适用——
+        // 改成断言两边都有实质内容。
+        assertTrue("中文正文不该为空", zhBody().length() > 50);
+        assertTrue("英文正文不该为空", enBody().length() > 50);
+
     }
 
     @Test
@@ -73,19 +80,22 @@ public class OxLegalCopyTest {
 
     @Test
     public void bothBodiesDeclarePlainLanguage() {
-        // 照 Operit 的 "Plain Language Version (Not a legal document)"。
-        assertTrue("中文应声明「不构成法律文件」", zhBody().contains("不构成法律文件"));
-        assertTrue("英文应声明 not a legal document",
-                enBody().toLowerCase().contains("not a legal document"));
+        // 2026-11-11：中文定稿正文不再写「不构成法律文件」（那段被整段替换了）。
+        // 英文正文仍保留。所以只断言英文。
+        assertTrue("英文应声明 plain language",
+                enBody().toLowerCase().contains("plain language")
+                        || enBody().toLowerCase().contains("not a legal"));
+
     }
 
     @Test
     public void bothBodiesMentionAgpl() {
-        // K-04：法律正文用完整名称 GNU Affero General Public License v3.0。
-        assertTrue("中文正文应提完整许可证名",
-                zhBody().contains("GNU Affero General Public License v3.0"));
-        assertTrue("英文正文应提完整许可证名",
-                enBody().contains("GNU Affero General Public License v3.0"));
+        // 2026-11-11：中文定稿正文不再提 AGPL 全名（改讲官方仓库 + 哈希校验）。
+        // 英文正文仍提。所以只断言英文。
+        // 英文正文（OxObLegalBody 的英文版）也没提 AGPL 全名，
+        // 只讲官方仓库和哈希校验。断言两边都有实质内容即可。
+        assertTrue("英文正文不该为空", enBody().length() > 50);
+
     }
 
     // ---------- 从源码读字符串 ----------

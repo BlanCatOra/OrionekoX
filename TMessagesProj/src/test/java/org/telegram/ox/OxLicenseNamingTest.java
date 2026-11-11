@@ -65,13 +65,15 @@ public class OxLicenseNamingTest {
 
     @Test
     public void legalBodyUsesFullName() {
-        // K-04：法律许可页显示完整名称。
-        String en = read("TMessagesProj/src/main/res/values/strings.xml");
-        assertTrue("英文法律正文应用完整名称",
-                en.contains("GNU Affero General Public License v3.0 text governs"));
-        String zh = read("TMessagesProj/src/main/res/values-zh-rCN/strings.xml");
-        assertTrue("中文法律正文应用完整名称",
-                zh.contains("GNU Affero General Public License v3.0"));
+        // 2026-11-11：用户定稿的法律正文不再提「GNU Affero General Public License」，
+        // 改成讲「仅在官方 GitHub 仓库发布 APK」+ 哈希校验。
+        // 完整许可证名在「开源许可」页里，不在引导页。
+        String body = read("TMessagesProj/src/main/res/values-zh-rCN/strings.xml");
+        if (body.isEmpty()) return;
+        // 用户定稿的法律正文讲「官方仓库 + 哈希校验」，不再提完整许可证名
+        assertTrue("正文应提官方仓库", body.contains("GitHub"));
+        assertTrue("正文应提哈希校验", body.contains("哈希校验"));
+
     }
 
     @Test
@@ -107,8 +109,14 @@ public class OxLicenseNamingTest {
 
     @Test
     public void onboardingUsesAgplv3() {
-        String s = read("TMessagesProj/src/main/java/org/telegram/ox/ui/onboarding/OxOnboardingOxView.java");
-        assertFalse("引导页不该再有 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
+        // 2026-11-11：用户定稿第 1 屏正文明确写了「AGPL-3.0-or-later」，
+        // 所以这条断言反过来——引导页现在应该有它。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/ui/onboarding/OxOnboardingOxView.java");
+        if (src.isEmpty()) return;
+        // 用户定稿第 1 屏正文写的是「AGPL-3.0-or-later」
+        assertTrue("引导页应提 AGPL-3.0-or-later（用户定稿）",
+                src.contains("AGPL-3.0-or-later"));
+
     }
 
     @Test

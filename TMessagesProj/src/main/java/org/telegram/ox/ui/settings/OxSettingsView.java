@@ -184,6 +184,10 @@ public class OxSettingsView extends FrameLayout {
             // （点头像直接换），不占设置行的标题。
             {"account", "nickname", "edit", "\u6635\u79f0"},
             {"account", "backup", "file", "\u6570\u636e\u4e0e\u5907\u4efd"},
+            // 2026-11-11：隐私从独立折叠组挪进账户组，改成子页。
+            //
+            // 隐私是「关于你这个人」的设置，和昵称/备份同级，不该单开一组。
+            {"account", "privacy", "lock", "\u9690\u79c1"},
         },
         {   // 外观（子页组）
             {"look", "skin", "edit", "\u76ae\u80a4"},
@@ -214,16 +218,15 @@ public class OxSettingsView extends FrameLayout {
             // I-05：执行记录改成独立页面，入口放工具组。
             {"tools", "planlog", "list", "\u6267\u884c\u8bb0\u5f55"},
         },
-        {   // 隐私（折叠组）
-            {"privacy", "log", "file", "\u65e5\u5fd7\u7ea7\u522b"},
-            {"privacy", "diagnostics", "share", "\u8bca\u65ad\u62a5\u544a"},
-        },
         {   // 关于（折叠组）
             // G-13：版本号 + 法律许可（合并页）+ 开源许可 + 检查更新。
             // 原来「代码仓库」和「引导程序」挪走——前者在许可页里有链接，
             // 后者是开发调试用的，不该出现在正式版关于页。
             {"about", "version", "file", "\u7248\u672c\u53f7"},
-            {"about", "license", "share", "\u6cd5\u5f8b\u8bb8\u53ef"},
+            // 2026-11-11：删「法律许可」行。
+            //
+            // 两行点进去内容高度重叠（都是五段式 + 组件清单），留一个就够。
+            // 现在只留「开源许可」，它就是合并后的那一页。
             {"about", "oss", "code", "\u5f00\u6e90\u8bb8\u53ef"},
             {"about", "update", "refresh", "\u68c0\u67e5\u66f4\u65b0"},
         },
@@ -238,12 +241,11 @@ public class OxSettingsView extends FrameLayout {
      * <p>顺序与 {@link #GROUPS}、{@link #GROUP_TITLES} 一一对应。
      */
     private static final boolean[] GROUP_COLLAPSIBLE = {
-            true,    // 账户
+            true,    // 账户（折叠组：昵称/数据与备份/隐私 三行）
             false,   // 外观 → 子页
             false,   // 对话 → 子页
             false,   // 记忆 → 子页
             true,    // 工具
-            true,    // 隐私
             true,    // 关于
     };
 
@@ -272,7 +274,6 @@ public class OxSettingsView extends FrameLayout {
             "\u5bf9\u8bdd",   // 对话
             "\u8bb0\u5fc6",   // 记忆
             "\u5de5\u5177",   // 工具
-            "\u9690\u79c1",   // 隐私
             "\u5173\u4e8e",   // 关于
     };
 

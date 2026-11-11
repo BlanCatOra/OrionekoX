@@ -43,11 +43,12 @@ public class OxBackupPageRedoTest {
 
     @Test
     public void hasBackupStatus() {
-        // G-05：结构 = 上次备份 + 立即备份 + 从备份恢复。
+        // G-05：结构 = 最近一次 + 备份 + 恢复（2026-11-11 按用户定稿改名）。
         String s = page();
-        assertTrue("应有「上次备份」", s.contains("\"上次备份\""));
-        assertTrue("应有「立即备份」", s.contains("\"立即备份\""));
-        assertTrue("应有「从备份恢复」", s.contains("\"从备份恢复\""));
+        // 2026-11-11：用户定稿改成「最近一次」
+        assertTrue("应有「最近一次」", s.contains("\"最近一次\""));
+        assertTrue("应有「备份」", s.contains("\"备份\""));
+        assertTrue("应有「恢复」", s.contains("\"恢复\""));
     }
 
     @Test

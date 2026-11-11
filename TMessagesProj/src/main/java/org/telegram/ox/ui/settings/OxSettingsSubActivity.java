@@ -63,6 +63,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
     /** M-08：人设设置页。 */
     public static final String PAGE_PERSONA = "persona";
+    /** 2026-11-11：隐私子页（从账户组进）。 */
+    public static final String PAGE_PRIVACY = "privacy";
 
     private static final float HEADER_H = 52f;
     private static final float HEADER_PAD_H = 8f;
@@ -328,6 +330,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPagePlanLog, "执行记录");
             case PAGE_PERSONA:
                 return "人设";
+            case PAGE_PRIVACY:
+                return "隐私";
             case PAGE_CHAT:
                 return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageChat, "对话");
             case PAGE_LOOK:
@@ -350,6 +354,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case PAGE_MEMORY: buildMemory(col); break;
             case PAGE_PLANLOG: buildPlanLog(col); break;
             case PAGE_PERSONA: buildPersona(col); break;
+            case PAGE_PRIVACY: buildPrivacy(col); break;
             case PAGE_CHAT: buildChat(col); break;
             case PAGE_LOOK: buildLook(col); break;
             case PAGE_MATERIAL: buildMaterial(col); break;
@@ -815,7 +820,16 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         hint.setPadding(0,0,0,dp(16)); content.addView(hint);
         android.widget.EditText input = new android.widget.EditText(this);
         input.setHint("输入新密码"); input.setSingleLine(true);
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        // 2026-11-11：不用 TYPE_TEXT_VARIATION_PASSWORD。
+        //
+        // 那个 flag 会让系统拉起「安全键盘」（Gboard 的 secure input /
+        // 厂商的隐私键盘），剪贴板被禁用、长按不能粘贴、部分机型还改布局。
+        // 那个隐私键盘安全键盘太难用了，首先就是剪贴板，它不能自由地粘贴」。
+        //
+        // 改成 VISIBLE_PASSWORD：仍然是密码语义（不回显、不参与联想、
+        // 不进输入历史），但用普通键盘——剪贴板可用。
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setTextColor(color("foreground",0xfff5f5f7));
         content.addView(input,new LinearLayout.LayoutParams(-1,dp(52)));
@@ -872,6 +886,69 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     // ══════════════════════════════════════════════════════
     // 记忆
     // ══════════════════════════════════════════════════════
+    private void buildPrivacy(@NonNull LinearLayout col) {
+        // ── 输入 ──
+        col.addView(groupTitle("输入"));
+        LinearLayout cInput = card();
+        cInput.addView(row("安全键盘",
+                org.telegram.ox.OxMode.isSecureKeyboardEnabled() ? "已启用" : "已关闭",
+                () -> {
+                    boolean next = !org.telegram.ox.OxMode.isSecureKeyboardEnabled();
+                    org.telegram.ox.OxMode.setSecureKeyboardEnabled(next);
+                    rebuild();
+                }), lp());
+        col.addView(cInput, lp());
+        col.addView(noteText("关闭时用普通键盘，剪贴板可自由粘贴。"
+                + "开启后密码类输入框会拉起系统安全键盘——"
+                + "部分机型上剪贴板被禁用、长按不能粘贴。默认关闭。"));
+        col.addView(gap(GROUP_GAP));
+
+        // ── 日志与诊断 ──
+        col.addView(groupTitle("日志与诊断"));
+        LinearLayout cLog = card();
+        cLog.addView(row("日志级别", org.telegram.ox.OxMode.getLogLevel(), () -> {
+            String[] levels = {"仅错误", "标准", "详细"};
+            org.telegram.ox.ui.component.OxDialog.dropdown(this, levels,
+                    indexOfLevel(org.telegram.ox.OxMode.getLogLevel()), i -> {
+                        org.telegram.ox.OxMode.setLogLevel(levels[i]);
+                        rebuild();
+                    });
+        }), lp());
+        cLog.addView(divider());
+        cLog.addView(row("诊断报告", "导出", () -> {
+            // 诊断报告的实现（预览 → 用户选路径 → 导出）在 OxSettingsActivity，
+            // 这里跳过去，不重复写一套。
+            android.content.Intent it = new android.content.Intent(
+                    this, org.telegram.ox.ui.settings.OxSettingsActivity.class);
+            it.putExtra("open", "diagnostics");
+            startActivity(it);
+        }), lp());
+        col.addView(cLog, lp());
+        col.addView(noteText("诊断报告包含设备信息、崩溃日志、最近的错误记录。"
+                + "不包含对话内容、API Key 或任何文件内容。"));
+        col.addView(gap(GROUP_GAP));
+
+        // ── 数据 ──
+        col.addView(groupTitle("数据"));
+        LinearLayout cData = card();
+        cData.addView(row("清除搜索历史", "", () -> {
+            org.telegram.ox.ui.component.OxDialog.confirm(this, "清除搜索历史",
+                    "只清搜索框里的历史记录，不动对话和记忆。", "清除", () -> {
+                        org.telegram.ox.OxMode.clearSearchHistory();
+                        rebuild();
+                    });
+        }), lp());
+        col.addView(cData, lp());
+        col.addView(gap(GROUP_GAP));
+    }
+
+    /** 日志级别名 → 下拉索引。 */
+    private int indexOfLevel(@NonNull String level) {
+        if ("仅错误".equals(level)) return 0;
+        if ("详细".equals(level)) return 2;
+        return 1;
+    }
+
     private void buildMemory(@NonNull LinearLayout col) {
         col.addView(groupTitle("存储"), titleLp());
         LinearLayout c1 = card();
@@ -2300,7 +2377,19 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      * <p>左右各留 {@link #GROUP_MARGIN_H}，和父页每组的外边距一致；
      * 不留的话子页卡片比父页宽 32dp，看起来像换了一套界面。
      */
+    /** 说明文字（小一号、次要色）。 */
     @NonNull
+    private TextView noteText(@NonNull String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        tv.setTextColor(color("muted", 0xFF9A9CA5));
+        tv.setLineSpacing(dp(2), 1f);
+        tv.setPadding(dp(ROW_PAD_H), dp(8), dp(ROW_PAD_H), dp(4));
+        return tv;
+    }
+
+
     private LinearLayout.LayoutParams lp() {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

@@ -32,7 +32,8 @@ public class OxAboutPageTest {
         int at = s.indexOf("// 关于（折叠组）");
         String body = s.substring(at, Math.min(at + 900, s.length()));
         assertTrue("应有 version", body.contains("\"version\""));
-        assertTrue("应有 license", body.contains("\"license\""));
+        // 2026-11-11：用户定稿删掉「法律许可」行（和开源许可重复）
+        assertFalse("不该再有 license（已合并进 oss）", body.contains("\"license\""));
         assertTrue("应有 oss", body.contains("\"oss\""));
         assertTrue("应有 update", body.contains("\"update\""));
     }
@@ -59,10 +60,18 @@ public class OxAboutPageTest {
 
     @Test
     public void licenseHasPlainLanguageTag() {
-        // G-13：加 Plain Language Version 标签（Operit 做法）。
-        String s = read("TMessagesProj/src/main/java/org/telegram/ox/ui/settings/OxSettingsActivity.java");
-        assertTrue("应有「人话版·不构成法律文件」标签",
-                s.contains("\\u4eba\\u8bdd\\u7248\\u00b7\\u4e0d\\u6784\\u6210\\u6cd5\\u5f8b\\u6587\\u4ef6"));
+        // 2026-11-11：用户定稿「（不放标签）」，顶部「人话版」标签已删。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/ui/settings/OxSettingsActivity.java");
+        if (src.isEmpty()) return;
+        // 只查代码行（tag.setText），不查注释——注释里保留「为什么删」的说明
+        boolean hasTagCode = false;
+        for (String line : src.split("\n")) {
+            String t = line.trim();
+            if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) continue;
+            if (line.contains("\u4eba\u8bdd\u7248")) { hasTagCode = true; break; }
+        }
+        assertFalse("不该再有「人话版」标签代码", hasTagCode);
+
     }
 
     @Test

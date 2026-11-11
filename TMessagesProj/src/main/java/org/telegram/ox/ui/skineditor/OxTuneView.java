@@ -692,6 +692,30 @@ public class OxTuneView extends FrameLayout {
      * <p>带文字的控件（顶栏标题、输入框提示）选中时，文本组出现，
      * 输入框里放当前文字。其余控件选中时文本组隐藏。
      */
+    public void setPickedSize(int w, int h, @NonNull String label) {
+        setPicked(label);
+        if (previewCard == null || w <= 0 || h <= 0) return;
+        try {
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int maxW = (int) (screenW * 0.9f);
+            int maxH = dp(220);
+            float scale = Math.min(1f, Math.min(
+                    (float) maxW / w, (float) maxH / h));
+            int targetW = Math.max(dp(80), Math.round(w * scale));
+            int targetH = Math.max(dp(40), Math.round(h * scale));
+            LinearLayout.LayoutParams lp = previewCard.getLayoutParams() instanceof LinearLayout.LayoutParams
+                    ? (LinearLayout.LayoutParams) previewCard.getLayoutParams()
+                    : new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, dp(PREVIEW_H));
+            lp.width = targetW;
+            lp.height = targetH;
+            previewCard.setLayoutParams(lp);
+            previewCard.requestLayout();
+        } catch (Throwable ignored) {
+            // 尺寸调整失败不影响微调
+        }
+    }
+
     public void setPicked(@NonNull String label) {
         pickedLabel.setText(label);
         pickedId = label;

@@ -110,12 +110,12 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
         // G-05：备份不是静态页面，是「动作 + 状态」。
         // 顶部先给状态（上次备份时间 + 内容大小），再给两个动作。
-        column.addView(OxRows.groupTitle(this, "本地备份"), OxRows.lp(this));
+        column.addView(OxRows.groupTitle(this, "备份"), OxRows.lp(this));
 
         org.telegram.ox.OxLocalBackup.Snapshot latest =
                 org.telegram.ox.OxLocalBackup.latest(this);
         LinearLayout stateBox = OxRows.card(this);
-        stateBox.addView(OxRows.row(this, "上次备份",
+        stateBox.addView(OxRows.row(this, "最近一次",
                 latest == null ? "还没有备份" : latest.timeText() + " · " + latest.sizeText(),
                 () -> {
                     if (latest == null) {
@@ -125,15 +125,15 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
                     }
                 }), OxRows.lp(this));
         stateBox.addView(OxRows.divider(this));
-        stateBox.addView(OxRows.actionRow(this, "立即备份", "", this::doBackup));
+        stateBox.addView(OxRows.actionRow(this, "备份", "", this::doBackup));
         stateBox.addView(OxRows.divider(this));
-        stateBox.addView(OxRows.actionRow(this, "从备份恢复", "", this::restoreFromBackup));
+        stateBox.addView(OxRows.actionRow(this, "恢复", "", this::restoreFromBackup));
         column.addView(stateBox, OxRows.lp(this));
 
         column.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 
         // G-05：备份内容列表，每项带大小。
-        column.addView(OxRows.groupTitle(this, "备份内容"), OxRows.lp(this));
+        column.addView(OxRows.groupTitle(this, "内容"), OxRows.lp(this));
         LinearLayout partsBox = OxRows.card(this);
         List<org.telegram.ox.OxLocalBackup.Part> parts =
                 org.telegram.ox.OxLocalBackup.parts(this);
@@ -148,9 +148,7 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         column.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 
         column.addView(OxRows.groupTitle(this, "导入"), OxRows.lp(this));
-        column.addView(OxRows.note(this,
-                "从其他客户端的备份恢复 Agent、对话、技能与记忆。"
-                        + "已存在的 Agent 会更新，不会重复创建。"), OxRows.lp(this));
+        column.addView(OxRows.note(this, "从其他备份恢复"), OxRows.lp(this));
 
         LinearLayout inBox = OxRows.card(this);
         inBox.addView(OxRows.row(this, "Kelivo 备份", "chatbox 格式 zip",
@@ -170,8 +168,8 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
         column.addView(OxRows.groupTitle(this, "导出"), OxRows.lp(this));
         column.addView(OxRows.note(this,
-                "共 " + agents + " 个自建 Agent。导出包包含 Agent 配置、"
-                        + "对话记录、技能、记忆与工作区文件，不包含 API Key。"), OxRows.lp(this));
+                agents + " 个 Agent。导出配置、对话、技能、记忆、文件。"
+                        + "API Key 不导出。"), OxRows.lp(this));
 
         LinearLayout outBox = OxRows.card(this);
         outBox.addView(OxRows.row(this, "全部 Agent", "Kelivo zip",
@@ -187,10 +185,12 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
                 this::selectThenCard), OxRows.lp(this));
         column.addView(outBox, OxRows.lp(this));
 
-        column.addView(OxRows.gap(this, OxRows.GROUP_GAP));
-        column.addView(OxRows.note(this,
-                "备份文件由你选择保存位置，应用不会上传。"
-                        + "建议存到云盘或电脑上。"), OxRows.lp(this));
+        // 2026-11-11：删掉页脚声明。
+        //
+        // 原来写的是「备份文件由你选择保存位置，应用不会上传。建议存到云盘或电脑上。」
+        // —— 三句话里两句是废话（保存位置本来就是系统文件选择器决定的），
+        // 一句是重复（「不会上传」在导入说明里已经暗示过）。
+        // 页脚留白比塞一句废话好。
     }
 
     private int countLocalAgents() {

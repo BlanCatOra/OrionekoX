@@ -771,7 +771,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
-        col.addView(body("OrionekoX \u662f\u72ec\u7acb\u5f00\u6e90\u4f5c\u54c1\uff0c\u91c7\u7528 AGPLv3 \u6388\u6743\uff1b\u5b8c\u6574\u6e90\u7801\u516c\u5f00\uff0c\u518d\u5206\u53d1\u9700\u540c\u6837\u5f00\u6e90\uff0c\u4f5c\u4e3a\u7f51\u7edc\u670d\u52a1\u63d0\u4f9b\u65f6\u4e5f\u9700\u516c\u5f00\u6e90\u7801\u3002"),
+        col.addView(body("OrionekoX \u91c7\u7528 AGPL-3.0-or-later \u6388\u6743\uff0c\u6e90\u7801\u516c\u5f00\uff1b\u4f7f\u7528\u672c\u8f6f\u4ef6\uff0c\u610f\u5473\u7740\u4f60\u7406\u89e3\u5e76\u540c\u610f AI Coding \u9879\u76ee\u53ef\u80fd\u5b58\u5728\u7740\u5c1a\u672a\u88ab\u53d1\u73b0\u7684\u5b89\u5168\u9690\u60a3\uff0c\u5f00\u53d1\u8005\u627f\u8bfa\u4e0d\u4f1a\u4e3b\u52a8\u6dfb\u52a0\u540e\u95e8\uff0c\u4f46\u56e0\u975e\u4e3b\u89c2\u758f\u5ffd\u5bfc\u81f4\u7684\u8f6f\u4ef6\u8bbe\u8ba1\u6216\u529f\u80fd\u7f3a\u9677\uff0c\u4ee5\u53ca\u7531\u6b64\u5f15\u53d1\u7684\u6570\u636e\u4e22\u5931\u6216\u6cc4\u9732\uff0c\u540e\u679c\u81ea\u8d1f\u3002"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SECTION));

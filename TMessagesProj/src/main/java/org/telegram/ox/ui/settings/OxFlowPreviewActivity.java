@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
@@ -28,6 +29,18 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
     /** 预览视图，返回键要问它还能不能弹栈（LB16.3）。 */
     @Nullable private OxFlowPreviewView previewView;
+
+    @Nullable private org.telegram.ox.ui.skineditor.OxElementPicker.Controller picker;
+
+    /** 选中结果回传给微调页的 extra key。 */
+    public static final String EXTRA_PICKED_KEY = "picked_key";
+    public static final String EXTRA_PICKED_DESC = "picked_desc";
+    public static final String EXTRA_PICKED_W = "picked_w";
+    public static final String EXTRA_PICKED_H = "picked_h";
+
+    /** 右下角两个按钮。 */
+    @Nullable private android.widget.TextView boundsBtn;
+    @Nullable private android.widget.TextView pickBtn;
 
     /**
      * 系统返回键：先弹栈，栈底才退出（LB16.3）。
@@ -87,6 +100,9 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         wrap.setFitsSystemWindows(true);
         setContentView(wrap);
+
+        // 2026-11-11：右下角两个按钮 + 元素选择器。
+        installPicker(wrap);
         // 状态栏留白。用系统给的真实高度，不写死 48dp。
         org.telegram.ox.ui.shell.OxInsets.edgeToEdge(this);
         org.telegram.ox.ui.shell.OxInsets.applyTop(wrap);
@@ -97,6 +113,73 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 统一页面切换动画（M3 forward/backward）
         org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
     }
+
+    private void installPicker(@NonNull FrameLayout wrap) {
+        picker = org.telegram.ox.ui.skineditor.OxElementPicker.install(
+                this, wrap, picked -> {
+                    Intent i = new Intent(this, OxTuneActivity.class);
+                    i.putExtra(EXTRA_PICKED_KEY, picked.key());
+                    i.putExtra(EXTRA_PICKED_DESC, picked.describe());
+                    i.putExtra(EXTRA_PICKED_W, picked.width);
+                    i.putExtra(EXTRA_PICKED_H, picked.height);
+                    setResult(RESULT_OK, i);
+                    startActivity(i);
+                    finish();
+                });
+
+        float dp = getResources().getDisplayMetrics().density;
+        int size = (int) (44 * dp);
+        int margin = (int) (16 * dp);
+        int gap = (int) (10 * dp);
+
+        boundsBtn = makeRoundButton("\u8fb9\u754c");
+        FrameLayout.LayoutParams lp1 = new FrameLayout.LayoutParams(size, size);
+        lp1.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
+        lp1.bottomMargin = margin;
+        lp1.rightMargin = margin + size + gap;
+        wrap.addView(boundsBtn, lp1);
+        boundsBtn.setOnClickListener(v -> {
+            if (picker == null) return;
+            boolean next = !picker.isShowingBounds();
+            picker.setShowBounds(next);
+            boundsBtn.setAlpha(next ? 1f : 0.55f);
+        });
+
+        pickBtn = makeRoundButton("\u9009\u4e2d");
+        FrameLayout.LayoutParams lp2 = new FrameLayout.LayoutParams(size, size);
+        lp2.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
+        lp2.bottomMargin = margin;
+        lp2.rightMargin = margin;
+        wrap.addView(pickBtn, lp2);
+        pickBtn.setOnClickListener(v -> {
+            if (picker == null) return;
+            picker.startPick();
+            pickBtn.setAlpha(1f);
+            org.telegram.ox.ui.component.OxDialog.toastAt(this,
+                    "\u70b9\u4efb\u610f\u5143\u7d20\u9009\u4e2d", 80f);
+        });
+    }
+
+    /** 右下角圆按钮。 */
+    @NonNull
+    private android.widget.TextView makeRoundButton(@NonNull String label) {
+        android.widget.TextView tv = new android.widget.TextView(this);
+        tv.setText(label);
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f);
+        tv.setTextColor(0xFF0B1A10);
+        tv.setGravity(android.view.Gravity.CENTER);
+        tv.setIncludeFontPadding(false);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(0xFF7BD88F);
+        tv.setBackground(bg);
+        tv.setAlpha(0.55f);
+        tv.setClickable(true);
+        tv.setFocusable(true);
+        return tv;
+    }
+
 
     private void applySystemBars() {
         int bg = 0xFFF6F2E9;

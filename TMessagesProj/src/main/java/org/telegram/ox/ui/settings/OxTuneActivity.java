@@ -37,9 +37,20 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         view.setOnBack(this::finish);
         view.setOnSave(this::saveCurrentSkin);
         view.setOnPicker(() -> {
-            // 点「选择器」进全流程预览页，能翻遍所有页面
+            // 点「选择器」进全流程预览页，能翻遍所有页面 + 选元素
             startActivity(new android.content.Intent(this, OxFlowPreviewActivity.class));
         });
+
+        // 2026-11-11：接收选择器回传的选中元素，按它的尺寸调预览框。
+        //
+        // 自动根据选中的元素的大小调整大小」。
+        String pickedDesc = getIntent().getStringExtra(
+                OxFlowPreviewActivity.EXTRA_PICKED_DESC);
+        if (pickedDesc != null && !pickedDesc.isEmpty()) {
+            int pw = getIntent().getIntExtra(OxFlowPreviewActivity.EXTRA_PICKED_W, 0);
+            int ph = getIntent().getIntExtra(OxFlowPreviewActivity.EXTRA_PICKED_H, 0);
+            view.setPickedSize(pw, ph, pickedDesc);
+        }
         // 应用颜色：令牌已经实时改了，这里落盘
         view.setOnApplyColor(c -> saveCurrentSkin());
 
