@@ -661,6 +661,20 @@ public class OxMode {
      *
      * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
      */
+    /**
+     * M-08：Smart Switching 开着吗。
+     *
+     * <p>根据对话内容自动切换人设模块的组合。默认关——用户没主动开就不该动。
+     */
+    public static boolean isSmartSwitching() {
+        return prefs().getBoolean("ox.smartSwitching", false);
+    }
+
+    /** M-08：设 Smart Switching。 */
+    public static void setSmartSwitching(boolean v) {
+        prefs().edit().putBoolean("ox.smartSwitching", v).apply();
+    }
+
     public static boolean isVectorMemoryEnabled() {
         return prefs().getBoolean("exp_vector_memory", false);
     }

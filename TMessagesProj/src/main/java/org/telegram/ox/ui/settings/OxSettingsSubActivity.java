@@ -61,6 +61,9 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     /** I-05：执行记录改成独立页面，不再弹窗。 */
     public static final String PAGE_PLANLOG = "planlog";
 
+    /** M-08：人设设置页。 */
+    public static final String PAGE_PERSONA = "persona";
+
     private static final float HEADER_H = 52f;
     private static final float HEADER_PAD_H = 8f;
     private static final float HEADER_BTN = 44f;
@@ -281,6 +284,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageMemory, "记忆");
             case PAGE_PLANLOG:
                 return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPagePlanLog, "执行记录");
+            case PAGE_PERSONA:
+                return "人设";
             case PAGE_CHAT:
                 return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageChat, "对话");
             case PAGE_LOOK:
@@ -302,6 +307,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case PAGE_TERMINAL: buildTerminal(col); break;
             case PAGE_MEMORY: buildMemory(col); break;
             case PAGE_PLANLOG: buildPlanLog(col); break;
+            case PAGE_PERSONA: buildPersona(col); break;
             case PAGE_CHAT: buildChat(col); break;
             case PAGE_LOOK: buildLook(col); break;
             case PAGE_MATERIAL: buildMaterial(col); break;
@@ -877,7 +883,121 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     // ══════════════════════════════════════════════════════
     // 对话
     // ══════════════════════════════════════════════════════
+    /**
+     * M-08：人设设置页——四块（行为 / 记忆 / 人设 / 记忆列表）。
+     *
+     * <p>照 Chatbox {@code Agent & Memory} 的结构。顶部显示当前组合预览。
+     *
+     * <p><b>不加确认弹窗</b>——开关点了就生效。
+     */
+    private void buildPersona(@NonNull LinearLayout col) {
+        org.telegram.ox.OxAgent agent = firstAgent();
+        final String agentId = agent == null ? null : agent.id;
+        final org.json.JSONObject[] personaRef = {
+                agent == null ? null : agent.persona
+        };
+
+        // 顶部预览
+        String preview = OxPersonaSettingsPage.previewText(personaRef[0]);
+        TextView previewView = new TextView(this);
+        previewView.setText(preview);
+        previewView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+        previewView.setTextColor(org.telegram.ox.ui.shell.OxMaterial.muted(
+                org.telegram.ox.ui.skin.SkinEngine.isDark()));
+        previewView.setPadding(dp(4), dp(4), dp(4), dp(12));
+        col.addView(previewView);
+
+        // 1. 行为
+        col.addView(groupTitle("行为"), titleLp());
+        LinearLayout c1 = card();
+        final boolean[] smart = {org.telegram.ox.OxMode.isSmartSwitching()};
+        c1.addView(row("Smart Switching", smart[0] ? "开启" : "关闭", () -> {
+            smart[0] = !smart[0];
+            org.telegram.ox.OxMode.setSmartSwitching(smart[0]);
+            rebuild();
+        }), lp());
+        col.addView(c1, lp());
+        col.addView(gap(GROUP_GAP));
+
+        // 2. 记忆
+        col.addView(groupTitle("记忆"), titleLp());
+        LinearLayout c2 = card();
+        final boolean[] memOn = {org.telegram.ox.OxMode.isVectorMemoryEnabled()};
+        c2.addView(row("记忆", memOn[0] ? "开启" : "关闭", () -> {
+            memOn[0] = !memOn[0];
+            org.telegram.ox.OxMode.setVectorMemoryEnabled(memOn[0]);
+            rebuild();
+        }), lp());
+        c2.addView(divider());
+        final int[] limit = {OxPersonaSettingsPage.DEFAULT_MEMORY_LIMIT};
+        c2.addView(row("上限", limit[0] + " 条", () -> {
+            // 循环切换档位
+            java.util.List<Integer> opts = OxPersonaSettingsPage.MEMORY_LIMIT_OPTIONS;
+            int idx = opts.indexOf(limit[0]);
+            limit[0] = opts.get((idx + 1) % opts.size());
+            rebuild();
+        }), lp());
+        col.addView(c2, lp());
+        col.addView(gap(GROUP_GAP));
+
+        // 3. 人设（5 类模块）
+        col.addView(groupTitle("人设"), titleLp());
+        for (String moduleId : org.telegram.ox.OxPersonaModule.ORDER) {
+            org.telegram.ox.OxPersonaModule.Module m =
+                    org.telegram.ox.OxPersonaModule.MODULES.get(moduleId);
+            if (m == null) continue;
+            LinearLayout card = card();
+            java.util.List<String> enabled =
+                    org.telegram.ox.OxPersonaModule.enabledOf(personaRef[0], moduleId);
+            boolean anyOn = !enabled.isEmpty();
+            final String mid = moduleId;
+            final org.json.JSONObject[] pref = personaRef;
+            card.addView(row(m.title, anyOn ? "已启用 " + enabled.size() + " 项" : "关闭",
+                    () -> {
+                        // 点标题：全开第一个 / 全关
+                        java.util.List<String> cur =
+                                org.telegram.ox.OxPersonaModule.enabledOf(pref[0], mid);
+                        if (cur.isEmpty()) {
+                            String first = m.slots.keySet().iterator().next();
+                            pref[0] = OxPersonaSettingsPage.toggleSlot(pref[0], mid, first, true);
+                        } else {
+                            for (String k : new java.util.ArrayList<>(cur)) {
+                                pref[0] = OxPersonaSettingsPage.toggleSlot(pref[0], mid, k, false);
+                            }
+                        }
+                        if (agentId != null) {
+                            org.telegram.ox.OxAgentStore.savePersona(agentId, pref[0]);
+                        }
+                        rebuild();
+                    }), lp());
+            col.addView(card, lp());
+            col.addView(gap(8));
+        }
+        col.addView(gap(GROUP_GAP - 8));
+
+        // 4. 记忆列表
+        col.addView(groupTitle("记忆列表"), titleLp());
+        LinearLayout c4 = card();
+        c4.addView(row("条数", OxPersonaSettingsPage.memoryCounter(0, limit[0]), null), lp());
+        col.addView(c4, lp());
+    }
+
     private void buildChat(@NonNull LinearLayout col) {
+        // M-08：人设设置入口。
+        col.addView(groupTitle("人设"), titleLp());
+        LinearLayout c0 = card();
+        c0.addView(row("人设设置",
+                OxPersonaSettingsPage.previewText(firstAgent() == null
+                        ? null : firstAgent().persona),
+                () -> {
+                    android.content.Intent i = new android.content.Intent(
+                            this, OxSettingsSubActivity.class);
+                    i.putExtra(EXTRA_PAGE, PAGE_PERSONA);
+                    startActivity(i);
+                }), lp());
+        col.addView(c0, lp());
+        col.addView(gap(GROUP_GAP));
+
         col.addView(groupTitle("模型"), titleLp());
         LinearLayout c1 = card();
         c1.addView(row("默认模型", org.telegram.ox.OxMode.getModelLabel(),
