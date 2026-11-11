@@ -173,15 +173,10 @@ public class OxMcpPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             servers = new java.util.ArrayList<>();
         }
 
-        col.addView(OxRows.note(this,
-                "MCP 服务器提供远端工具。启用后，它们的工具会合进 Agent 的工具表，"
-                        + "调用前仍要经过权限确认。"), OxRows.lp(this));
-        col.addView(OxRows.gap(this, 6));
-
         if (servers.isEmpty()) {
             col.addView(OxRows.empty(this,
-                    "还没有配置服务器",
-                    "点下面的「添加服务器」填一个 MCP 地址，或从 JSON 导入。",
+                    "还没有服务器",
+                    "添加一个 MCP 地址。",
                     this::addServer, "添加服务器"), OxRows.lp(this));
         } else {
             col.addView(OxRows.groupTitle(this, "服务器 " + servers.size()), OxRows.lp(this));
@@ -204,9 +199,9 @@ public class OxMcpPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             counted = 0;
         }
         final int toolCount = counted;
-        tools.addView(OxRows.row(this, "已注册远端工具",
+        tools.addView(OxRows.row(this, "已注册 MCP 工具",
                 toolCount < 0 ? "未知" : String.valueOf(toolCount),
-                () -> OxDialog.alert(this, "远端工具",
+                () -> OxDialog.alert(this, "MCP 工具",
                         toolCount <= 0
                                 ? "还没有从服务器取到工具。先刷新一个服务器。"
                                 : "共 " + toolCount + " 个，已并入 Agent 工具表。")));
@@ -237,15 +232,16 @@ public class OxMcpPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
     @NonNull
     private View buildServerRow(@NonNull OxMcpManager.McpServer s) {
+        // G-11：状态用「已连接 / 未连接 / 连接失败」，不用「刷新中 / 未刷新」。
         String state;
         if (refreshingId != null && refreshingId.equals(s.id)) {
-            state = "刷新中…";
+            state = "连接中…";
         } else if (s.lastError != null && !s.lastError.isEmpty()) {
-            state = "失败";
+            state = "连接失败";
         } else if (s.toolCount >= 0) {
-            state = s.toolCount + " 个工具";
+            state = "已连接 · " + s.toolCount + " 个工具";
         } else {
-            state = "未刷新";
+            state = "未连接";
         }
         if (!s.enabled) state = "已停用 · " + state;
 
@@ -269,7 +265,7 @@ public class OxMcpPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         block.addView(OxRows.divider(this));
         block.addView(OxRows.actionRow(this, "状态", state, () -> {
             if (s.lastError != null && !s.lastError.isEmpty()) {
-                OxDialog.alert(this, "上次刷新失败", s.lastError);
+                OxDialog.alert(this, "连接失败", s.lastError);
             } else {
                 refreshOne(s);
             }
@@ -277,7 +273,7 @@ public class OxMcpPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         block.addView(OxRows.divider(this));
         block.addView(OxRows.actionRow(this, "删除", "", () ->
                 OxDialog.confirm(this, "删除服务器",
-                        "「" + s.name + "」及其远端工具会从工具表移除。",
+                        "「" + s.name + "」及其 MCP 工具会从工具表移除。",
                         "删除", () -> {
                             try {
                                 OxMcpManager.deleteServer(s.id);
@@ -319,6 +315,53 @@ public class OxMcpPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         uLp.topMargin = OxRows.dp(this, 10);
         content.addView(urlField, uLp);
+
+        // G-11：加「测试连接」按钮，填完 URL 先试一次再添加。
+        android.widget.TextView testBtn = new android.widget.TextView(this);
+        testBtn.setText("测试连接");
+        testBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+        testBtn.setGravity(android.view.Gravity.CENTER);
+        testBtn.setIncludeFontPadding(false);
+        testBtn.setClickable(true);
+        testBtn.setFocusable(true);
+        testBtn.setPadding(0, OxRows.dp(this, 12), 0, OxRows.dp(this, 12));
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.topMargin = OxRows.dp(this, 10);
+        content.addView(testBtn, tLp);
+        testBtn.setOnClickListener(v -> {
+            String url = urlField.getText() == null ? "" : urlField.getText().toString().trim();
+            if (!(url.startsWith("http://") || url.startsWith("https://"))) {
+                OxDialog.toast(this, "地址要以 http:// 或 https:// 开头");
+                return;
+            }
+            testBtn.setEnabled(false);
+            testBtn.setText("连接中…");
+            new Thread(() -> {
+                String error = null;
+                int tools = -1;
+                try {
+                    // refreshServer 返回 null 表示成功，否则是错误信息。
+                    OxMcpManager.McpServer probe = new OxMcpManager.McpServer("test", url);
+                    error = OxMcpManager.refreshServer(probe);
+                    tools = probe.toolCount;
+                } catch (Throwable t) {
+                    error = t.getMessage() == null ? t.toString() : t.getMessage();
+                }
+                final String err = error;
+                final int count = tools;
+                ui.post(() -> {
+                    testBtn.setEnabled(true);
+                    testBtn.setText("测试连接");
+                    if (err != null) {
+                        OxDialog.alert(this, "连接失败", err);
+                    } else {
+                        OxDialog.alert(this, "连接成功",
+                                count >= 0 ? "取到 " + count + " 个工具。" : "服务器可达。");
+                    }
+                });
+            }).start();
+        });
 
         OxDialog.form(this, "添加 MCP 服务器", content, "添加", () -> {
             String name = nameField.getText() == null ? "" : nameField.getText().toString().trim();
