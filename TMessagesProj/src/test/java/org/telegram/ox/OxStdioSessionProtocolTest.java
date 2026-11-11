@@ -76,17 +76,31 @@ public class OxStdioSessionProtocolTest {
         return pb.start();
     }
 
-    private static boolean pythonAvailable() {
+    /**
+     * N-03：Python 不可用时用 {@link Assume} 跳过，<b>不静默返回</b>。
+     *
+     * <p>原来写的是 {@code if (!pythonAvailable()) return;}——没有 Python 的
+     * 环境里测试直接返回，JUnit 记为 <b>passed</b>。这就是「今早 04:09 挂了、
+     * 后来通过了」的真相：不是 flaky，是测试在没 Python 的机器上假装通过。
+     *
+     * <p>改成 Assume 之后，跳过的测试在报告里标 <b>skipped</b>，
+     * 不会混进 passed 里。
+     */
+    private static void requirePython() {
         try {
-            Process p = new ProcessBuilder("python3", "--version").redirectErrorStream(true).start();
-            return p.waitFor() == 0;
+            Process p = new ProcessBuilder("python3", "--version")
+                    .redirectErrorStream(true).start();
+            if (p.waitFor() != 0) {
+                org.junit.Assume.assumeTrue("python3 退出码非 0", false);
+            }
         } catch (Exception unavailable) {
-            return false;
+            org.junit.Assume.assumeTrue(
+                    "本机没有 python3，跳过这个测试（不是通过）", false);
         }
     }
 
     @Test public void handshakeReturnsRealProtocolVersionAndServerInfo() throws Exception {
-        if (!pythonAvailable()) return;   // no python on this host: nothing to prove here
+        requirePython();
         File script = writeServer();
         try (OxStdioSession session = OxStdioSession.attach(spawn(script))) {
             JSONObject params = new JSONObject()
@@ -104,7 +118,7 @@ public class OxStdioSessionProtocolTest {
     }
 
     @Test public void bannerLineOnStdoutIsSkippedNotTreatedAsProtocol() throws Exception {
-        if (!pythonAvailable()) return;
+        requirePython();
         File script = writeServer();
         try (OxStdioSession session = OxStdioSession.attach(spawn(script))) {
             // The server prints "mcp-server starting" before any JSON. If the
@@ -116,7 +130,7 @@ public class OxStdioSessionProtocolTest {
     }
 
     @Test public void toolsListAndCallRoundTripOverRealPipes() throws Exception {
-        if (!pythonAvailable()) return;
+        requirePython();
         File script = writeServer();
         try (OxStdioSession session = OxStdioSession.attach(spawn(script))) {
             session.call("initialize", new JSONObject().put("protocolVersion", "2024-11-05"), 10_000);
@@ -135,7 +149,7 @@ public class OxStdioSessionProtocolTest {
     }
 
     @Test public void unknownMethodSurfacesAsRpcErrorNotSilentSuccess() throws Exception {
-        if (!pythonAvailable()) return;
+        requirePython();
         File script = writeServer();
         try (OxStdioSession session = OxStdioSession.attach(spawn(script))) {
             session.call("initialize", new JSONObject().put("protocolVersion", "2024-11-05"), 10_000);
@@ -155,7 +169,7 @@ public class OxStdioSessionProtocolTest {
         File script = new File(dir, "silent.py");
         Files.write(script.toPath(),
                 "import sys\nfor line in sys.stdin:\n    pass\n".getBytes(StandardCharsets.UTF_8));
-        if (!pythonAvailable()) return;
+        requirePython();
         try (OxStdioSession session = OxStdioSession.attach(spawn(script))) {
             long started = System.currentTimeMillis();
             try {
@@ -176,7 +190,7 @@ public class OxStdioSessionProtocolTest {
         Files.write(script.toPath(),
                 ("import sys\nsys.stderr.write('boom: cannot start\\n')\nsys.stderr.flush()\nsys.exit(3)\n")
                         .getBytes(StandardCharsets.UTF_8));
-        if (!pythonAvailable()) return;
+        requirePython();
         try (OxStdioSession session = OxStdioSession.attach(spawn(script))) {
             try {
                 session.call("initialize", new JSONObject(), 5_000);
@@ -191,8 +205,70 @@ public class OxStdioSessionProtocolTest {
         }
     }
 
+    /**
+     * N-03：服务器吐非法 JSON 时，会话要报明确错误，不能静默成功或挂死。
+     *
+     * <p>MCP 规范要求 stdio 传输是 JSON-RPC over stdin/stdout。服务器如果
+     * 吐了非 JSON 的行（比如日志、调试输出），客户端不能把它当响应解析。
+     */
+    @Test public void invalidJsonResponseIsRejectedNotSilentlyAccepted() throws Exception {
+        requirePython();
+        File dir = Files.createTempDirectory("ox-stdio-badjson").toFile();
+        File script = new File(dir, "badjson.py");
+        // 读到一行请求后，吐一行不是 JSON 的东西
+        Files.write(script.toPath(),
+                ("import sys\n"
+                        + "line = sys.stdin.readline()\n"
+                        + "sys.stdout.write('this is not json at all\\n')\n"
+                        + "sys.stdout.flush()\n"
+                        + "sys.stdin.readline()\n").getBytes(StandardCharsets.UTF_8));
+        try (OxStdioSession session = OxStdioSession.attach(spawn(script))) {
+            try {
+                session.call("initialize", new JSONObject(), 3_000);
+                fail("非法 JSON 响应不该被当成成功");
+            } catch (Exception expected) {
+                // 要么报解析错误，要么超时——都不能静默成功
+                String message = expected.getMessage();
+                assertNotNull("应有错误信息", message);
+                assertTrue("错误应说明问题（不是空消息）", message.length() > 0);
+            }
+        }
+    }
+
+    /**
+     * N-03：进程崩溃后连续调用要稳定报错，不能第二次调用挂死。
+     */
+    @Test public void repeatedCallsAfterCrashStayStable() throws Exception {
+        requirePython();
+        File dir = Files.createTempDirectory("ox-stdio-crash").toFile();
+        File script = new File(dir, "crash.py");
+        Files.write(script.toPath(),
+                ("import sys\n"
+                        + "sys.stdin.readline()\n"
+                        + "sys.exit(9)\n").getBytes(StandardCharsets.UTF_8));
+        try (OxStdioSession session = OxStdioSession.attach(spawn(script))) {
+            // 第一次调用：进程已退出
+            try {
+                session.call("initialize", new JSONObject(), 3_000);
+                fail("崩溃后不该成功");
+            } catch (Exception expected) {
+                assertNotNull(expected.getMessage());
+            }
+            // 第二次调用：仍要快速报错，不能挂死
+            long start = System.currentTimeMillis();
+            try {
+                session.call("tools/list", new JSONObject(), 3_000);
+                fail("崩溃后第二次调用也不该成功");
+            } catch (Exception expected) {
+                long elapsed = System.currentTimeMillis() - start;
+                assertTrue("第二次调用应快速失败（实际 " + elapsed + "ms）",
+                        elapsed < 2_000);
+            }
+        }
+    }
+
     @Test public void closeReleasesTheOwnedProcess() throws Exception {
-        if (!pythonAvailable()) return;
+        requirePython();
         File script = writeServer();
         Process process = spawn(script);
         OxStdioSession session = OxStdioSession.attach(process);
@@ -209,7 +285,7 @@ public class OxStdioSessionProtocolTest {
     }
 
     @Test public void closedSessionRefusesFurtherCalls() throws Exception {
-        if (!pythonAvailable()) return;
+        requirePython();
         File script = writeServer();
         OxStdioSession session = OxStdioSession.attach(spawn(script));
         session.call("initialize", new JSONObject().put("protocolVersion", "2024-11-05"), 10_000);

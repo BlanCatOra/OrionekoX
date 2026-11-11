@@ -542,27 +542,89 @@ public class OxMcpManager {
      * <p>会话按 server id 复用：同一个 MCP 服务不该每次调用都重启进程。
      * 进程死了就丢掉重建一次，重建还失败就明确报错。
      */
+    /**
+     * N-03：stdio 进程崩溃后最多自动重启几次。
+     *
+     * <p>3 次是任务要求的上限。超过就标记「连接失败」，不再无限重试——
+     * 无限重试会把一个坏掉的命令变成 CPU 炸弹。
+     */
+    private static final int MAX_STDIO_RESTARTS = 3;
+
     private static JSONObject rpcStdio(McpServer s, String method, JSONObject params, int readTimeout)
             throws Exception {
         if (s.command == null || s.command.trim().isEmpty()) {
             throw new IllegalStateException("stdio MCP 服务没有配置命令");
         }
-        OxStdioSession session = stdioSessions.get(s.id);
-        if (session == null || !session.alive()) {
-            if (session != null) {
+        long timeout = readTimeout > 0 ? readTimeout : OxStdioSession.DEFAULT_TIMEOUT_MS;
+        Exception lastFailure = null;
+
+        // N-03：崩溃 → 自动重启（最多 3 次）→ 仍失败则标记连接失败。
+        for (int attempt = 0; attempt <= MAX_STDIO_RESTARTS; attempt++) {
+            OxStdioSession session = stdioSessions.get(s.id);
+            if (session == null || !session.alive()) {
+                if (session != null) {
+                    session.close();
+                    stdioSessions.remove(s.id);
+                }
+                try {
+                    session = OxStdioSession.start(s.command, OxStdioSession.DEFAULT_TIMEOUT_MS);
+                    stdioSessions.put(s.id, session);
+                    mcpLog("start " + s.id + " attempt=" + attempt);
+                } catch (Exception startFailure) {
+                    lastFailure = startFailure;
+                    mcpLog("start-failed " + s.id + " attempt=" + attempt
+                            + " err=" + startFailure.getMessage());
+                    if (attempt >= MAX_STDIO_RESTARTS) break;
+                    continue;
+                }
+            }
+            try {
+                JSONObject result = session.call(method, params, timeout);
+                mcpLog("ok " + s.id + " " + method + " attempt=" + attempt);
+                return result;
+            } catch (java.io.IOException failure) {
+                // 会话坏了：关掉，下一轮重建。
+                lastFailure = failure;
+                mcpLog("io-failed " + s.id + " " + method + " attempt=" + attempt
+                        + " err=" + failure.getMessage());
                 session.close();
                 stdioSessions.remove(s.id);
+                if (attempt >= MAX_STDIO_RESTARTS) break;
             }
-            session = OxStdioSession.start(s.command, OxStdioSession.DEFAULT_TIMEOUT_MS);
-            stdioSessions.put(s.id, session);
         }
+
+        // 重试用尽：标记连接失败，不再重试。
+        s.lastError = "连接失败（已重试 " + MAX_STDIO_RESTARTS + " 次）："
+                + (lastFailure == null ? "未知错误" : lastFailure.getMessage());
+        mcpLog("gave-up " + s.id + " " + method + " err=" + s.lastError);
+        if (lastFailure instanceof Exception) throw lastFailure;
+        throw new java.io.IOException(s.lastError);
+    }
+
+    /**
+     * N-03：MCP 请求/响应日志。
+     *
+     * <p>写到 {@code files/logs/mcp.log}。失败不影响主流程——
+     * 日志写不进去不该让 MCP 调用也失败。
+     */
+    private static void mcpLog(String line) {
         try {
-            return session.call(method, params, readTimeout > 0 ? readTimeout : OxStdioSession.DEFAULT_TIMEOUT_MS);
-        } catch (java.io.IOException failure) {
-            // 会话坏了：关掉，下次调用重建。本次如实报错。
-            session.close();
-            stdioSessions.remove(s.id);
-            throw failure;
+            java.io.File dir = new java.io.File(OxRuntime.app().getFilesDir(), "logs");
+            if (!dir.exists()) dir.mkdirs();
+            java.io.File f = new java.io.File(dir, "mcp.log");
+            // 超过 1MB 就滚一次，避免无限增长
+            if (f.exists() && f.length() > 1024 * 1024) {
+                java.io.File old = new java.io.File(dir, "mcp.log.1");
+                if (old.exists()) old.delete();
+                f.renameTo(old);
+            }
+            String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
+                    java.util.Locale.US).format(new java.util.Date());
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f, true)) {
+                out.write((stamp + " " + line + "\n").getBytes("UTF-8"));
+            }
+        } catch (Throwable ignored) {
+            // 日志失败不影响调用
         }
     }
 
