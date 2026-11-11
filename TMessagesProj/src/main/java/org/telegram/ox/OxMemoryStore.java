@@ -38,7 +38,13 @@ public class OxMemoryStore {
 
     private static final String DB_NAME = "oxmemory.db";
     /** P1-1：v4 → v5，加 13 张 v4 表。 */
-    private static final int DB_VERSION = 5;
+    /**
+     * P4-2：直接引用 {@code OxDatabase.DB_VERSION}，不再自己维护一份。
+     *
+     * <p>原来这里是独立的 {@code = 5}，跟 {@code OxDatabase.DB_VERSION} 不同步——
+     * 升级时 {@code onUpgrade} 永远不触发，新列加不上。这是真机抓到的 bug。
+     */
+    private static final int DB_VERSION = org.telegram.ox.memory.OxDatabase.DB_VERSION;
     private static final int VEC_DIM = 128;
     private static final int MAX_ROWS_PER_AGENT = 4000;
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
@@ -138,6 +144,10 @@ public class OxMemoryStore {
             // P1-1：v4 → v5 建 13 张新表 + 迁向量。只建不删，旧数据保留。
             if (oldVersion < 5) {
                 org.telegram.ox.memory.OxDatabase.migrateToV5(d);
+            }
+            // P4-2：v5 → v6，给已有表补字段。
+            if (oldVersion >= 5 && oldVersion < 6) {
+                org.telegram.ox.memory.OxDatabase.migrateToV6(d);
             }
             if (oldVersion < 2) {
                 d.execSQL("ALTER TABLE memories ADD COLUMN difficulty REAL NOT NULL DEFAULT 5");

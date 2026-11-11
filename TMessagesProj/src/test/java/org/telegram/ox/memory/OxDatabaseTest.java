@@ -141,8 +141,62 @@ public class OxDatabaseTest {
     // ── 4. 迁移 ──
 
     @Test
-    public void dbVersionIsFive() {
-        assertEquals("P1-1 后应是 v5", 5, OxDatabase.DB_VERSION);
+    public void dbVersionIsSix() {
+        // P4-2：v5 → v6，规则表加权重/计数/向量字段。
+        assertEquals("P4-2 后应是 v6", 6, OxDatabase.DB_VERSION);
+    }
+
+    @Test
+    public void v6AddsRuleColumns() {
+        // P4-2：规则表应有 weight / hit_count / vec / builtin。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/memory/OxDatabase.java");
+        assertTrue("应有 weight 列", src.contains("weight REAL NOT NULL DEFAULT 1.0"));
+        assertTrue("应有 hit_count 列", src.contains("hit_count INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 false_positive_count 列",
+                src.contains("false_positive_count INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 vec 列", src.contains("vec BLOB"));
+        assertTrue("应有 builtin 列", src.contains("builtin INTEGER NOT NULL DEFAULT 0"));
+    }
+
+    @Test
+    public void v6AddsEventColumns() {
+        // P4-1：事件表应有 tier / score / elapsed_ms / degraded / feedback。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/memory/OxDatabase.java");
+        assertTrue("应有 tier 列", src.contains("tier TEXT NOT NULL DEFAULT 'fast'"));
+        assertTrue("应有 score 列", src.contains("score REAL NOT NULL DEFAULT 0"));
+        assertTrue("应有 elapsed_ms 列", src.contains("elapsed_ms INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 degraded 列", src.contains("degraded INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 feedback 列", src.contains("feedback INTEGER NOT NULL DEFAULT 0"));
+    }
+
+    @Test
+    public void createAllTablesForAlsoAddsV6Columns() {
+        // 真机抓到的 bug：OxMemoryStore.Helper.onCreate 直接调 createAllTablesFor，
+        // 绕过了 onUpgrade，导致新列没加上、DB 版本没升。
+        // 这条测试锁住它——createAllTablesFor 必须也补 v6 列。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/memory/OxDatabase.java");
+        int at = src.indexOf("public static void createAllTablesFor(");
+        assertTrue("应有 createAllTablesFor", at > 0);
+        String body = src.substring(at, Math.min(at + 600, src.length()));
+        assertTrue("createAllTablesFor 应调 addV6Columns",
+                body.contains("addV6Columns(d)"));
+    }
+
+    @Test
+    public void memoryStoreHelperUpgradesToV6() {
+        // OxMemoryStore.Helper.onUpgrade 必须接 v5 → v6。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxMemoryStore.java");
+        assertTrue("应调 migrateToV6", src.contains("migrateToV6(d)"));
+        assertTrue("应有 v6 分支", src.contains("oldVersion < 6"));
+    }
+
+    @Test
+    public void v6MigrationIsIdempotent() {
+        // ALTER TABLE 逐条 try-catch，字段已存在就跳过。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/memory/OxDatabase.java");
+        assertTrue("应有 addV6Columns", src.contains("addV6Columns"));
+        assertTrue("应逐条 try", src.contains("ALTER TABLE ox_output_rules ADD COLUMN"));
+        assertTrue("应逐条 try", src.contains("ALTER TABLE ox_output_events ADD COLUMN"));
     }
 
     @Test

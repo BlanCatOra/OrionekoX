@@ -58,6 +58,21 @@ public final class OxRuleStore {
         public boolean enabled = true;
         public long createdAt;
 
+        // P4-2：权重与命中计数（回流用）
+        /** 权重，影响快 gate 的有效分数。默认 1.0。 */
+        public double weight = 1.0;
+        /** 命中次数。 */
+        public int hitCount;
+        /** 误报次数。 */
+        public int falsePositiveCount;
+        /** 规则向量（独立列，与 L1 共用迁移流程）。 */
+        @Nullable public float[] vec;
+        @NonNull public String vecModel = "";
+        public int vecDim;
+        public long vecBuiltAt;
+        /** 系统内置硬边界——不可禁用。 */
+        public boolean builtin;
+
         @NonNull
         public JSONObject toJson() {
             JSONObject o = new JSONObject();
@@ -71,6 +86,12 @@ public final class OxRuleStore {
                 o.put("priority", priority);
                 o.put("enabled", enabled);
                 o.put("created_at", createdAt);
+                o.put("weight", weight);
+                o.put("hit_count", hitCount);
+                o.put("false_positive_count", falsePositiveCount);
+                o.put("vec_model", vecModel);
+                o.put("vec_dim", vecDim);
+                o.put("builtin", builtin);
             } catch (Exception ignored) {
                 // key 都是常量
             }
@@ -128,6 +149,16 @@ public final class OxRuleStore {
             v.put("priority", r.priority);
             v.put("enabled", r.enabled ? 1 : 0);
             v.put("created_at", r.createdAt > 0 ? r.createdAt : System.currentTimeMillis());
+            v.put("weight", r.weight);
+            v.put("hit_count", r.hitCount);
+            v.put("false_positive_count", r.falsePositiveCount);
+            if (r.vec != null) {
+                v.put("vec", org.telegram.ox.memory.OxMemoryTableIndex.toBlob(r.vec));
+                v.put("vec_model", r.vecModel);
+                v.put("vec_dim", r.vec.length);
+                v.put("vec_built_at", r.vecBuiltAt > 0 ? r.vecBuiltAt : System.currentTimeMillis());
+            }
+            v.put("builtin", r.builtin ? 1 : 0);
             return d.insert(TABLE, null, v);
         } catch (Throwable t) {
             return -1L;
@@ -207,17 +238,94 @@ public final class OxRuleStore {
         }
     }
 
-    /** 开关一条规则。 */
+    /**
+     * 开关一条规则。
+     *
+     * <p>P4-2：<b>系统内置硬边界规则不可禁用</b>——{@code builtin=1} 的行
+     * 直接返回 0，不改状态。这是硬约束，不是提示。
+     *
+     * @return 受影响行数；内置规则被禁用时返回 0
+     */
     public static int setEnabled(long id, boolean enabled) {
         SQLiteDatabase d = OxMemoryStoreImpl.get().database();
         if (d == null) return 0;
         try {
+            // P4-2：禁用内置规则 → 拒绝。
+            if (!enabled && isBuiltin(id)) return 0;
             ContentValues v = new ContentValues();
             v.put("enabled", enabled ? 1 : 0);
             return d.update(TABLE, v, "id=?", new String[]{String.valueOf(id)});
         } catch (Throwable t) {
             return 0;
         }
+    }
+
+    /** 这条规则是内置硬边界吗。 */
+    public static boolean isBuiltin(long id) {
+        SQLiteDatabase d = OxMemoryStoreImpl.get().database();
+        if (d == null) return false;
+        Cursor c = null;
+        try {
+            c = d.query(TABLE, new String[]{"builtin"}, "id=?",
+                    new String[]{String.valueOf(id)}, null, null, null, "1");
+            return c != null && c.moveToFirst() && c.getInt(0) != 0;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (c != null) c.close();
+        }
+    }
+
+    /**
+     * 更新权重（回流用）。
+     *
+     * <p>P4-2：权重更新。内置规则的权重也不该乱改，但允许调——
+     * 因为权重只影响灵敏度，不影响「能不能关」。
+     */
+    public static int setWeight(long id, double weight) {
+        SQLiteDatabase d = OxMemoryStoreImpl.get().database();
+        if (d == null) return 0;
+        try {
+            ContentValues v = new ContentValues();
+            v.put("weight", Math.max(0.0, Math.min(5.0, weight)));
+            return d.update(TABLE, v, "id=?", new String[]{String.valueOf(id)});
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** 命中计数 +1。 */
+    public static int bumpHitCount(long id) {
+        SQLiteDatabase d = OxMemoryStoreImpl.get().database();
+        if (d == null) return 0;
+        try {
+            d.execSQL("UPDATE " + TABLE + " SET hit_count = hit_count + 1 WHERE id=?",
+                    new Object[]{id});
+            return 1;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** 误报计数 +1。 */
+    public static int bumpFalsePositiveCount(long id) {
+        SQLiteDatabase d = OxMemoryStoreImpl.get().database();
+        if (d == null) return 0;
+        try {
+            d.execSQL("UPDATE " + TABLE
+                            + " SET false_positive_count = false_positive_count + 1 WHERE id=?",
+                    new Object[]{id});
+            return 1;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** 列内置规则（硬边界）。 */
+    @NonNull
+    public static List<Rule> listBuiltin(@NonNull String agentId) {
+        return query("agent_id=? AND builtin=?", new String[]{agentId, "1"},
+                "priority ASC, id ASC", 0);
     }
 
     // ---------- 删 ----------
@@ -281,6 +389,19 @@ public final class OxRuleStore {
         int ei = c.getColumnIndex("enabled");
         r.enabled = ei >= 0 && c.getInt(ei) != 0;
         r.createdAt = num(c, "created_at");
+        int wi = c.getColumnIndex("weight");
+        r.weight = wi < 0 ? 1.0 : c.getDouble(wi);
+        r.hitCount = (int) num(c, "hit_count");
+        r.falsePositiveCount = (int) num(c, "false_positive_count");
+        r.vecModel = str(c, "vec_model");
+        r.vecDim = (int) num(c, "vec_dim");
+        r.vecBuiltAt = num(c, "vec_built_at");
+        int bi = c.getColumnIndex("builtin");
+        r.builtin = bi >= 0 && c.getInt(bi) != 0;
+        int vi = c.getColumnIndex("vec");
+        if (vi >= 0 && r.vecDim > 0) {
+            r.vec = org.telegram.ox.memory.OxMemoryTableIndex.fromBlob(c.getBlob(vi), r.vecDim);
+        }
         return r;
     }
 

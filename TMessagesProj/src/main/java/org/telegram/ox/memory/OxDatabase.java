@@ -11,8 +11,8 @@ public final class OxDatabase extends SQLiteOpenHelper {
     /** 数据库文件名，与现有 OxMemoryStore 一致。 */
     public static final String DB_NAME = "oxmemory.db";
 
-    /** P1-1：v4 → v5。 */
-    public static final int DB_VERSION = 5;
+    /** P4-2：v5 → v6，规则表加权重/计数/向量字段。 */
+    public static final int DB_VERSION = 6;
 
     /** 13 张表的表名，顺序固定。 */
     @NonNull
@@ -64,6 +64,10 @@ public final class OxDatabase extends SQLiteOpenHelper {
         if (oldVersion < 5) {
             createAllTables(d);
             migrateEmbeddings(d);
+        }
+        // P4-2：v5 → v6，给已有表补字段（ALTER TABLE，SQLite 不支持 IF NOT EXISTS）。
+        if (oldVersion >= 5 && oldVersion < 6) {
+            addV6Columns(d);
         }
     }
 
@@ -167,7 +171,18 @@ public final class OxDatabase extends SQLiteOpenHelper {
                 + "action TEXT NOT NULL,"
                 + "priority INTEGER NOT NULL DEFAULT 100,"
                 + "enabled INTEGER NOT NULL DEFAULT 1,"
-                + "created_at INTEGER NOT NULL)");
+                + "created_at INTEGER NOT NULL,"
+                // P4-2：权重与命中计数（回流用）
+                + "weight REAL NOT NULL DEFAULT 1.0,"
+                + "hit_count INTEGER NOT NULL DEFAULT 0,"
+                + "false_positive_count INTEGER NOT NULL DEFAULT 0,"
+                // P4-2：规则向量（独立列，与 L1 共用迁移流程）
+                + "vec BLOB,"
+                + "vec_model TEXT,"
+                + "vec_dim INTEGER NOT NULL DEFAULT 0,"
+                + "vec_built_at INTEGER NOT NULL DEFAULT 0,"
+                // P4-2：系统内置硬边界不可禁用
+                + "builtin INTEGER NOT NULL DEFAULT 0)");
         d.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS uq_rules_id "
                 + "ON ox_output_rules(agent_id, rule_id)");
         d.execSQL("CREATE INDEX IF NOT EXISTS idx_rules_kind "
@@ -224,7 +239,14 @@ public final class OxDatabase extends SQLiteOpenHelper {
                 + "rule_id TEXT,"
                 + "original TEXT,"
                 + "rewritten TEXT,"
-                + "created_at INTEGER NOT NULL)");
+                + "created_at INTEGER NOT NULL,"
+                // P4-1：三档判定与耗时
+                + "tier TEXT NOT NULL DEFAULT 'fast',"
+                + "score REAL NOT NULL DEFAULT 0,"
+                + "elapsed_ms INTEGER NOT NULL DEFAULT 0,"
+                // P4-1：慢判超时降级标记
+                + "degraded INTEGER NOT NULL DEFAULT 0,"
+                + "feedback INTEGER NOT NULL DEFAULT 0)");
         d.execSQL("CREATE INDEX IF NOT EXISTS idx_output_agent_time "
                 + "ON ox_output_events(agent_id, created_at)");
         d.execSQL("CREATE INDEX IF NOT EXISTS idx_output_turn "
@@ -271,6 +293,53 @@ public final class OxDatabase extends SQLiteOpenHelper {
     }
 
     /**
+     * P4-2：v5 → v6，给已有表补字段。
+     *
+     * <p>SQLite 的 ALTER TABLE 不支持 IF NOT EXISTS，所以逐条 try-catch——
+     * 字段已存在就跳过。
+     */
+    private static void addV6Columns(@NonNull SQLiteDatabase d) {
+        String[] rulesCols = {
+                "weight REAL NOT NULL DEFAULT 1.0",
+                "hit_count INTEGER NOT NULL DEFAULT 0",
+                "false_positive_count INTEGER NOT NULL DEFAULT 0",
+                "vec BLOB",
+                "vec_model TEXT",
+                "vec_dim INTEGER NOT NULL DEFAULT 0",
+                "vec_built_at INTEGER NOT NULL DEFAULT 0",
+                "builtin INTEGER NOT NULL DEFAULT 0",
+        };
+        for (String col : rulesCols) {
+            try {
+                d.execSQL("ALTER TABLE ox_output_rules ADD COLUMN " + col);
+            } catch (Throwable ignored) {
+                // 字段已存在
+            }
+        }
+        String[] eventCols = {
+                "tier TEXT NOT NULL DEFAULT 'fast'",
+                "score REAL NOT NULL DEFAULT 0",
+                "elapsed_ms INTEGER NOT NULL DEFAULT 0",
+                "degraded INTEGER NOT NULL DEFAULT 0",
+                "feedback INTEGER NOT NULL DEFAULT 0",
+        };
+        for (String col : eventCols) {
+            try {
+                d.execSQL("ALTER TABLE ox_output_events ADD COLUMN " + col);
+            } catch (Throwable ignored) {
+                // 字段已存在
+            }
+        }
+        // 内置硬边界规则的唯一索引（rule_id 以 builtin: 开头）
+        try {
+            d.execSQL("CREATE INDEX IF NOT EXISTS idx_rules_builtin "
+                    + "ON ox_output_rules(builtin, enabled)");
+        } catch (Throwable ignored) {
+            // 忽略
+        }
+    }
+
+    /**
      * P1-1：把旧的 {@code mem_embeddings} 迁到 {@code ox_vectors}。
      *
      * <p>旧表只有 {@code mem_id}，没有 owner_table——统一标成 {@code 'l2'}。
@@ -295,6 +364,9 @@ public final class OxDatabase extends SQLiteOpenHelper {
      */
     public static void createAllTablesFor(@NonNull SQLiteDatabase d) {
         createAllTables(d);
+        // P4-2：新装的库也补 v6 列——createAllTables 里的 CREATE TABLE
+        // 已经带了这些列，但老库（v5 建的表）没有。逐条 try-catch 幂等。
+        addV6Columns(d);
     }
 
     /**
@@ -306,6 +378,15 @@ public final class OxDatabase extends SQLiteOpenHelper {
     public static void migrateToV5(@NonNull SQLiteDatabase d) {
         createAllTables(d);
         migrateEmbeddings(d);
+    }
+
+    /**
+     * P4-2：v5 → v6 迁移入口。
+     *
+     * <p>给 {@code OxMemoryStore.Helper.onUpgrade} 用。只补字段，不删数据。
+     */
+    public static void migrateToV6(@NonNull SQLiteDatabase d) {
+        addV6Columns(d);
     }
 
     /** 13 张表都建好了吗（测试和诊断用）。 */
