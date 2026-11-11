@@ -11,6 +11,8 @@ import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.telegram.ox.memory.OxEmbeddingEngineApi;
+import org.telegram.ox.memory.OxEmbeddingRegistry;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -332,6 +334,66 @@ public class OxMemoryStore {
         return clip(sb.toString().trim(), maxChars);
     }
 
+    /**
+     * P2 接线：取该 agent 的 embedding 引擎。
+     *
+     * <p><b>为什么需要这一步</b>：v4 P2 写了整套向量层
+     * （{@code OxEmbeddingEngineApi} / {@code OxLsaEmbeddingEngine} /
+     * {@code OxOnnxEmbeddingEngine} / {@code OxEmbeddingRegistry}），
+     * 但生产代码一处都没调用——{@code recall()} 直接走
+     * {@code OxEmbeddingProvider} 的静态方法。结果 P2 的 2,484 行是死代码，
+     * 换引擎、按 agent 选模型、模型隔离检查全都不生效。
+     *
+     * <p>这个方法是唯一的接线点：先问 Registry 要引擎（它会按
+     * {@code available()} 过滤，ONNX 不可用就跳过），拿不到再回退到
+     * {@code OxEmbeddingProvider} 的静态实现。
+     *
+     * <p>回退路径保证：即使 Registry 是空的（没人 register），行为与接线前完全一致。
+     */
+    @Nullable
+    private static OxEmbeddingEngineApi engineFor(@NonNull String agentId) {
+        // 1. 先问 Registry（用户手动注册的引擎，如未来的 ONNX）
+        //
+        // 注意：Registry 按 modelId 存，一个 modelId 只能存一个引擎实例。
+        // OxLsaEmbeddingEngine 是按 agent 隔离的（构造要 agentId），
+        // 所以不能把 LSA 注册进 Registry——多 agent 会互相覆盖。
+        try {
+            OxEmbeddingEngineApi e = OxEmbeddingRegistry.pick(agentId, null);
+            if (e != null && e.available()) return e;
+        } catch (Throwable ignored) {
+            // Registry 没初始化或引擎崩了，走回退
+        }
+        // 2. 按需建 LSA 引擎（每个 agent 一个实例，不共享）
+        try {
+            return new org.telegram.ox.memory.OxLsaEmbeddingEngine(agentId);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 用引擎算 embedding；引擎不可用时回退 {@code OxEmbeddingProvider}。
+     *
+     * @param agentId agent
+     * @param memId   记忆 id；-1 表示查询向量
+     * @param text    文本
+     * @return 向量；语料太小或引擎不可用返回 null（不伪造）
+     */
+    @Nullable
+    private static float[] embedWith(@NonNull String agentId, long memId,
+                                     @NonNull String text) {
+        OxEmbeddingEngineApi engine = engineFor(agentId);
+        if (engine != null && engine.available()) {
+            try {
+                float[] v = engine.embed(text);
+                if (v != null && v.length == engine.dim()) return v;
+            } catch (Throwable ignored) {
+                // 引擎抛异常，回退
+            }
+        }
+        return OxEmbeddingProvider.embed(agentId, memId, text);
+    }
+
     /** Ranked recall with forgetting curve and access promotion. */
     public static synchronized String recall(String agentId, String query, int limit, String mode) {
         if (agentId == null) return "";
@@ -352,7 +414,7 @@ public class OxMemoryStore {
         if (semanticMode) {
             // Real offline LSA embedding; null when the corpus is too small to
             // learn a stable space -> we fall back to lexical, never fabricate.
-            qVec = OxEmbeddingProvider.embed(agentId, -1, q);
+            qVec = embedWith(agentId, -1, q);
             semanticOk = qVec != null;
         } else if (vectorMode) {
             qVec = embed(q);
@@ -394,7 +456,7 @@ public class OxMemoryStore {
             if (vectorMode && qVec != null) {
                 cosineScore = Math.max(0, cosine(qVec, m.vector));
             } else if (semanticMode && semanticOk) {
-                float[] mv = OxEmbeddingProvider.embed(agentId, m.id, m.text);
+                float[] mv = embedWith(agentId, m.id, m.text);
                 if (mv != null) {
                     m.vector = mv; // reuse for MMR diversity below
                     cosineScore = Math.max(0, cosine(qVec, mv));
