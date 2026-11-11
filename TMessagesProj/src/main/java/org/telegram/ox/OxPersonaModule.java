@@ -221,6 +221,16 @@ public final class OxPersonaModule {
         if (!expr.isEmpty()) {
             frag = frag.isEmpty() ? expr : frag + "\n" + expr;
         }
+        // M-09：障碍型人格模块——全关时返回空串，不污染提示词。
+        String disorder = OxDisorderModule.render(persona);
+        if (!disorder.isEmpty()) {
+            frag = frag.isEmpty() ? disorder : frag + "\n" + disorder;
+        }
+        // M-09：BPD 与依恋焦虑型的叠加说明（只在两者都开时出现）。
+        String overlap = OxDisorderModule.overlapNote(persona);
+        if (!overlap.isEmpty()) {
+            frag = frag + "\n" + overlap;
+        }
         if (frag.isEmpty()) return base;
         if (base.isEmpty()) return frag;
         return base + "\n\n" + frag;
