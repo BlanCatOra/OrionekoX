@@ -980,7 +980,7 @@ public class OxOnboardingOxView extends FrameLayout {
         // 勾选切换给个缩放反馈
         check.setScaleX(0.85f);
         check.setScaleY(0.85f);
-        check.animate().scaleX(1f).scaleY(1f).setDuration(160)
+        check.animate().scaleX(1f).scaleY(1f).setDuration(OxMotion.MICRO_MS)
                 .setInterpolator(new android.view.animation.OvershootInterpolator(2f))
                 .start();
     }

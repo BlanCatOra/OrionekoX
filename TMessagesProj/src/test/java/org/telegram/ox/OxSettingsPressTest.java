@@ -1,6 +1,7 @@
 package org.telegram.ox;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -30,15 +31,20 @@ public class OxSettingsPressTest {
     }
 
     @Test
-    public void durationIs150ms() {
-        // J-03 明确要求 150ms 淡入淡出。
+    public void durationIsMicroConstant() {
+        // J-03 原来要求 150ms；J-01 统一动画规范后改成走 OxMotion.MICRO_MS（120ms）。
+        //
+        // J-01 明确「所有动画走 OxMotion 常量，禁止各处硬编码时长」，
+        // 所以这里断言的是常量引用，不是数字。
         String s = read("ui/settings/OxRows.java");
         int at = s.indexOf("static void hoverHighlight(");
         String body = s.substring(at, Math.min(at + 2000, s.length()));
-        assertTrue("按下动画应 150ms", body.contains("setDuration(150)"));
+        assertTrue("按下动画应走 OxMotion.MICRO_MS",
+                body.contains("OxMotion.MICRO_MS"));
+        assertFalse("不该再硬编码 150", body.contains("setDuration(150)"));
         // 按下 + 松开各一次，至少两处。
         int count = 0, i = 0;
-        while ((i = body.indexOf("setDuration(150)", i)) >= 0) { count++; i++; }
+        while ((i = body.indexOf("OxMotion.MICRO_MS", i)) >= 0) { count++; i++; }
         assertTrue("按下和松开都应 150ms，实际 " + count + " 处", count >= 2);
     }
 

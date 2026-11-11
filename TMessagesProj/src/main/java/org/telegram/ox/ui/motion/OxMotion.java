@@ -29,6 +29,33 @@ import org.telegram.ox.ui.skin.SkinEngine;
  */
 public final class OxMotion {
 
+    // ---------- J-01：统一时长规范 ----------
+    //
+    // 参考来源：
+    //   · M3 easing-and-duration（m3.material.io/styles/motion/easing-and-duration）
+    //     Emphasized 500ms / Emphasized decelerate 400ms / Emphasized accelerate 200ms
+    //     Standard 300ms / Standard decelerate 250ms / Standard accelerate 200ms
+    //   · M3 duration tokens：short2 100ms / short4 200ms / medium1 250ms / medium2 300ms
+    //   · iOS HIG 实践：micro interaction 0.2s easeOut，navigation 0.35s spring
+    //
+    // 四档语义（所有动画必须走这四档，禁止各处硬编码）：
+    //   微交互 120ms —— 按钮按下、开关切换、勾选、图标变化
+    //   常规   200ms —— 弹窗进出、列表项插入、折叠展开
+    //   页面   300ms —— 页面转场（slide + fade）
+    //   复杂   400ms —— 多元素编排、大范围位移
+
+    /** J-01：微交互时长 120ms。按钮按下、开关、勾选。 */
+    public static final long MICRO_MS = 120L;
+
+    /** J-01：常规时长 200ms。弹窗进出、列表项插入。 */
+    public static final long REGULAR_MS = 200L;
+
+    /** J-01：页面转场时长 300ms。 */
+    public static final long PAGE_MS = 300L;
+
+    /** J-01：复杂编排时长 400ms。 */
+    public static final long COMPLEX_MS = 400L;
+
     /** 按下反馈的缩放比例。0.97 是手指能感觉到、又不觉得按钮在跳的量。 */
     /**
      * J-02：按下缩放。
@@ -132,6 +159,20 @@ public final class OxMotion {
             case "slow":    return 400L;   // medium4
             case "pageIn":  return 400L;   // emphasizedDecelerate
             case "pageOut": return 200L;   // emphasizedAccelerate
+
+            // J-01：四档语义时长（统一规范）。
+            //
+            // 参考 M3 官方阶梯（m3.material.io/styles/motion/easing-and-duration）
+            // 和 iOS HIG 的 micro-interaction 0.2s 惯例：
+            //   微交互 120ms → M3 short2（100ms）+ 按下反馈的 20ms 余量
+            //   常规   200ms → M3 emphasizedAccelerate / short4
+            //   页面   300ms → M3 standard（begin and end on screen）
+            //   复杂   400ms → M3 emphasizedDecelerate（enter the screen）
+            case "micro":   return 120L;   // 按钮按下、开关、勾选
+            case "regular": return 200L;   // 弹窗进出、列表项插入
+            case "page":    return 300L;   // 页面转场
+            case "complex": return 400L;   // 多元素编排
+
             default:        return 250L;
         }
     }

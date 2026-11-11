@@ -17,6 +17,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.motion.OxMotion;
 import org.telegram.ox.ui.icon.OxIconDrawable;
 import org.telegram.ox.ui.icon.OxIcons;
 import org.telegram.ox.ui.skin.ResolvedStyle;
@@ -941,7 +942,7 @@ public class OxSettingsView extends FrameLayout {
         if (Math.abs(fromT - toT) < 1f && fromH == toH) return;
         if (searchBarAnim != null) searchBarAnim.cancel();
         searchBarAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
-        searchBarAnim.setDuration(200);
+        searchBarAnim.setDuration(OxMotion.REGULAR_MS);
         searchBarAnim.setInterpolator(new android.view.animation.DecelerateInterpolator());
         searchBarAnim.addUpdateListener(a -> {
             float f = (float) a.getAnimatedValue();

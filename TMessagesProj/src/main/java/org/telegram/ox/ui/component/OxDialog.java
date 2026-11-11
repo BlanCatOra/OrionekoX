@@ -23,6 +23,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.ox.ui.font.OxFonts;
+import org.telegram.ox.ui.motion.OxMotion;
 import org.telegram.ox.ui.skin.ResolvedStyle;
 import org.telegram.ox.ui.skin.SkinEngine;
 
@@ -2915,7 +2916,7 @@ public class OxDialog {
         float from = sheet.getTranslationY();
         android.animation.ValueAnimator anim =
                 android.animation.ValueAnimator.ofFloat(from, 0f);
-        anim.setDuration(280L);
+        anim.setDuration(OxMotion.DIALOG_IN_MS);
         // 超调 bezier：控制点 y1=1.4 会冲过 0 再回来，形成弹簧感。
         anim.setInterpolator(new android.view.animation.PathInterpolator(0.34f, 1.4f, 0.64f, 1f));
         anim.addUpdateListener(a -> {

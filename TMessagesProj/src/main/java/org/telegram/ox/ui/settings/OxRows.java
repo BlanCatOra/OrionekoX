@@ -471,21 +471,21 @@ public final class OxRows {
                 case android.view.MotionEvent.ACTION_DOWN:
                     if (anim[0] != null) anim[0].cancel();
                     anim[0] = android.animation.ValueAnimator.ofInt(fg.getAlpha(), 40);
-                    anim[0].setDuration(150);
+                    anim[0].setDuration(OxMotion.MICRO_MS);
                     anim[0].addUpdateListener(a -> fg.setAlpha((int) a.getAnimatedValue()));
                     anim[0].start();
                     if (chevron != null) chevron.animate().translationX(dp(c, 2))
-                            .setDuration(150).start();
+                            .setDuration(OxMotion.MICRO_MS).start();
                     break;
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL:
                     if (anim[0] != null) anim[0].cancel();
                     anim[0] = android.animation.ValueAnimator.ofInt(fg.getAlpha(), 0);
-                    anim[0].setDuration(150);
+                    anim[0].setDuration(OxMotion.MICRO_MS);
                     anim[0].addUpdateListener(a -> fg.setAlpha((int) a.getAnimatedValue()));
                     anim[0].start();
                     if (chevron != null) chevron.animate().translationX(0f)
-                            .setDuration(150).start();
+                            .setDuration(OxMotion.MICRO_MS).start();
                     break;
                 default:
                     break;
