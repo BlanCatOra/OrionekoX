@@ -6,7 +6,7 @@ An independent, local-first AI agent client for Android.
 License
 -------
 OrionekoX is licensed under the **GNU Affero General Public License, version 3
-or (at your option) any later version** (AAGPL-3.0-or-later).
+or (at your option) any later version** (AGPLv3).
 See LICENSE for the complete license text.
 
 The app was originally built on the Telegram Android client. Upstream code
@@ -48,7 +48,7 @@ Full texts ship inside the app under assets/oxlicenses/.
 | Component | License | Used for |
 |---|---|---|
 | PRoot | GPL-2.0-or-later | userspace chroot for the built-in terminal |
-| talloc | LAAGPL-3.0-or-later | PRoot's allocator |
+| talloc | LGPL-3.0-or-later | PRoot's allocator |
 | libandroid-shmem | BSD-3-Clause | System V shared memory on Android |
 | libvterm | MIT | terminal emulator core (liboxterminal) |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
@@ -60,7 +60,7 @@ RecyclerView (Apache-2.0), retained because OxUI's message list depends on
 modifications made to it upstream.
 
 Nothing in this NOTICE overrides the licenses above. If you distribute a
-modified APK you must publish the corresponding source under AAGPL-3.0-or-later
+modified APK you must publish the corresponding source under AGPLv3
 and keep these notices intact.
 
 aicoding

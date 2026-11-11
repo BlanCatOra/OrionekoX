@@ -123,6 +123,16 @@ public class OxLicenseNamingTest {
     }
 
     @Test
+    public void noticeFileUsesAgplv3() {
+        // NOTICE 没有扩展名，之前的 --include 过滤漏掉了它。
+        String s = read("NOTICE");
+        assertFalse("NOTICE 不该有 AAGPL", s.contains("AAGPL"));
+        assertFalse("NOTICE 不该有 LAGPL", s.contains("LAGPL"));
+        assertTrue("NOTICE 应用 AGPLv3", s.contains("AGPLv3"));
+        assertTrue("talloc 应是 LGPL", s.contains("LGPL-3.0-or-later"));
+    }
+
+    @Test
     public void readmeUsesAgplv3() {
         String s = read("README.md");
         assertTrue("README 应用 AGPLv3", s.contains("AGPLv3"));
