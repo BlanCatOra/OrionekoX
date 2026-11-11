@@ -53,6 +53,14 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
     @Nullable private org.telegram.ox.OxAgent currentAgent;
 
     /**
+     * 现代材质场景容器（2026-11-12，UI-14）。
+     *
+     * <p>现代材质模式下屏幕上的颜色全靠它 {@code drawPlane} 画，
+     * 底色原来是硬编码的。要让它吃作用域色，得留着引用。
+     */
+    @Nullable private org.telegram.ox.ui.shell.OxMaterialScene sceneWrap;
+
+    /**
      * 构造消息，带上当前会话的 agent id（2026-11-12，UI-14）。
      *
      * <p>之前所有调用点都是 {@code ChatMessage.of(e, "perf-dialog")}——
@@ -187,6 +195,8 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 ? org.telegram.ox.ui.skin.ScopeKey.GLOBAL
                 : org.telegram.ox.ui.skin.ScopeKey.ofAgent("perf-dialog", currentAgent.id));
 
+        // 现代材质模式下屏幕颜色是 OxMaterialScene.drawPlane 画的，
+        // 底色硬编码。把作用域色也传给它，否则聊天页看不到作用域效果。
         // 磁盘草稿优先于 Bundle（D02）。
         //
         // Bundle 只在配置变更/进程被杀时有效；用户按返回退出 Activity
@@ -356,10 +366,21 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             startActivity(i);
         });
 
-        FrameLayout wrap = new org.telegram.ox.ui.shell.OxMaterialScene(this, "chat");
+        org.telegram.ox.ui.shell.OxMaterialScene scene =
+                new org.telegram.ox.ui.shell.OxMaterialScene(this, "chat");
+        sceneWrap = scene;
+        FrameLayout wrap = scene;
         wrap.addView(chat, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(wrap);
+
+        // 2026-11-12（UI-14）：作用域色必须在 setContentView 之后设。
+        //
+        // 踩过的坑：第一版放在 setupRuntime() 后面，那时 sceneWrap 还是 null
+        // （它在 setContentView 这段才赋值），日志显示 sceneWrap=false，
+        // 颜色算对了但没传进去。
+        sceneWrap.setScopeBackground(scopedPageBackground());
+
         // 统一页面切换动画（M3 forward/backward）
         org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
         // 状态栏留白。用系统给的真实高度，不写死 48dp。

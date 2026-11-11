@@ -55,6 +55,24 @@ public final class OxMaterialScene extends FrameLayout {
         });
     }
 
+    /**
+     * 设置作用域页面底色（2026-11-12，UI-14）。
+     *
+     * @param color 0 = 用默认底色；非 0 = 用这个颜色
+     */
+    public void setScopeBackground(int color) {
+        if (scopeBackground == color) return;
+        scopeBackground = color;
+        // 底色变了要重画 plane，否则缓存命中不改色
+        planeDrawnToken = -1;
+        invalidate();
+    }
+
+    /** 当前作用域底色，0 = 默认。 */
+    public int getScopeBackground() {
+        return scopeBackground;
+    }
+
     public static void styleSystemBars(android.app.Activity activity, boolean dark) {
         styleSystemBars(activity, dark, 0);
     }
@@ -137,6 +155,20 @@ public final class OxMaterialScene extends FrameLayout {
      * <p>模糊度不同不能复用——同一帧里 0dp 和 12dp 是两张不同的位图。
      */
     private int frameToken = 0;
+    /**
+     * 作用域指定的页面底色（2026-11-12，UI-14）。
+     *
+     * <p>0 = 用默认（{@code dark ? 0xFF111315 : 0xFFF5F5F7}）。
+     * 非 0 = 用这个颜色当底，壁纸和 reading 蒙层都叠在它上面。
+     *
+     * <p><b>为什么需要这个</b>：{@code drawPlane} 原来把底色硬编码成
+     * {@code dark ? 0xFF111315 : 0xFFF5F5F7}，完全绕过 {@code SkinEngine}。
+     * 现代材质模式下 DecorView 和 root 都是透明的，屏幕上的颜色全靠这里画——
+     * 所以用户给某个 agent 配的 {@code scopes.agent.page.background}
+     * 在这条路径上根本看不见。
+     */
+    private int scopeBackground;
+
     private int planeDrawnToken = -1;
     private int planeDrawnBlurKey = Integer.MIN_VALUE;
 
@@ -147,7 +179,11 @@ public final class OxMaterialScene extends FrameLayout {
         planeDrawnToken = frameToken;
         planeDrawnBlurKey = blurKey;
         final boolean dark = isDark();
-        final int bg = dark ? 0xFF111315 : 0xFFF5F5F7;
+        // 2026-11-12（UI-14）：作用域底色优先。
+        // 没有作用域覆盖时（scopeBackground == 0）走原来的默认色。
+        final int bg = scopeBackground != 0
+                ? scopeBackground
+                : (dark ? 0xFF111315 : 0xFFF5F5F7);
         canvas.drawColor(bg);
         float reading = readingAlpha();
         // E-05：冻结期间复用上一帧位图，不重新算模糊。
@@ -183,6 +219,14 @@ public final class OxMaterialScene extends FrameLayout {
         float alpha = reading;
         if (alpha > 0) {
             paint.setColor((Math.round(alpha * 255) << 24) | (bg & 0xFFFFFF));
+            canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
+        } else if (scopeBackground != 0) {
+            // 2026-11-12（UI-14）：有作用域色但壁纸强度是 100% 时，
+            // reading 蒙层 alpha 是 0——屏幕上只有壁纸位图，作用域色看不见。
+            //
+            // 这里补一层半透明蒙层，让作用域色能透出来。
+            // 0x66 ≈ 40%：够看出色相，又不至于把壁纸完全糊掉。
+            paint.setColor((0x66 << 24) | (bg & 0xFFFFFF));
             canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
         }
     }
