@@ -110,6 +110,8 @@ public class OxAgent {
      * 非空时按轮询用池里的 key，{@link #harnessToken} 被忽略。
      */
     public String harnessKeyPool = "";
+    public String harnessTransport = "";
+
     /** Working directory the harness should run in on the bridge host. */
     public String harnessCwd = "";
     /** Optional provider/model override interpreted by the harness itself. */
@@ -177,6 +179,7 @@ public class OxAgent {
         a.harnessSession = o.optString("harness_session", "");
         a.harnessCompactCommand = o.optString("harness_compact_command", "");
         a.harnessEndpoint = o.optString("harness_endpoint", "");
+        a.harnessTransport = o.optString("harness_transport", "");
         a.harnessToken = o.optString("harness_token", "");
         // B-08：鉴权配置。老配置没有这几个键，回落到 bearer。
         a.harnessAuthType = o.optString("harness_auth_type", "bearer");
@@ -243,6 +246,7 @@ public class OxAgent {
         o.put("harness_compact_command",
                 harnessCompactCommand == null ? "" : harnessCompactCommand);
         o.put("harness_endpoint", harnessEndpoint == null ? "" : harnessEndpoint);
+        o.put("harness_transport", harnessTransport == null ? "" : harnessTransport);
         o.put("harness_token", harnessToken == null ? "" : harnessToken);
         o.put("harness_auth_type", harnessAuthType == null ? "bearer" : harnessAuthType);
         o.put("harness_header_name", harnessHeaderName == null ? "" : harnessHeaderName);

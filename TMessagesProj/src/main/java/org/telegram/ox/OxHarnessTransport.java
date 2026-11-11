@@ -76,6 +76,16 @@ public class OxHarnessTransport {
                 && !agent.harnessEndpoint.trim().isEmpty();
     }
 
+    @NonNull
+    public static OxTransportPolicy.Transport transportOf(@NonNull OxAgent agent) {
+        OxTransportPolicy.Transport explicit = null;
+        String t = agent.harnessTransport;
+        if (t != null && !t.trim().isEmpty()) {
+            explicit = OxTransportPolicy.Transport.fromKey(t);
+        }
+        return OxTransportPolicy.choose(agent.harnessEndpoint, explicit);
+    }
+
     private static String endpoint(OxAgent agent) {
         String base = agent.harnessEndpoint == null ? "" : agent.harnessEndpoint.trim();
         if (!base.startsWith("http://") && !base.startsWith("https://")) {

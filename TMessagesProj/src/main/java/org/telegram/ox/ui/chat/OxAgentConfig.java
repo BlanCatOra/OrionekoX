@@ -471,6 +471,31 @@ public final class OxAgentConfig {
         col.addView(endpoint, fieldLp(activity));
 
         //
+        // 自动 = 按 endpoint 的 scheme 判断；显式选了就听用户的。
+        TextView transportRow = button(activity,
+                "传输层：" + org.telegram.ox.OxTransportPolicy
+                        .Transport.fromKey(agent.harnessTransport).label(),
+                surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(transportRow,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        transportRow.setOnClickListener(v -> {
+            String[] labels = {
+                    "自动（按地址判断）",
+                    org.telegram.ox.OxTransportPolicy.Transport.HTTP.label(),
+                    org.telegram.ox.OxTransportPolicy.Transport.ACP.label(),
+                    org.telegram.ox.OxTransportPolicy.Transport.SSH.label(),
+            };
+            String[] keys = {"", "http", "acp", "ssh"};
+            OxDialog.list(activity, labels, i -> {
+                agent.harnessTransport = keys[i];
+                transportRow.setText("传输层："
+                        + (keys[i].isEmpty() ? "自动" : labels[i]));
+                OxDialog.toast(activity, "已设为 " + labels[i]);
+            });
+        });
+        col.addView(transportRow, fieldLp(activity));
+
+        //
         // 点一下扫局域网，找到的 bridge 直接填进上面的地址框。
         TextView scanButton = button(activity, "扫描局域网", surface, fg);
         org.telegram.ox.ui.shell.OxAction.apply(scanButton,
