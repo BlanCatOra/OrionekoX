@@ -1748,16 +1748,25 @@ public class OxHomeView extends FrameLayout {
         float y=dragTop+dragCurY-dragDownY+dragGhost.getHeight()/2f;
         int[] gridAt=new int[2];cards.getLocationOnScreen(gridAt);String hit=null;float distance=Float.MAX_VALUE;
         android.graphics.RectF hitBounds=new android.graphics.RectF();
+        // E-06：挤压判定用格坐标（OxCardSqueeze），不用像素。
+        //
+        // 原来用「拖拽中心是否落在目标卡片内」判定——小卡片拖到大卡片上
+        // 容易命中，大卡片拖到小卡片上很难命中，形成单向挤压。
+        // 现在用格坐标算重叠，双向对称。
+        OxCardSqueeze.Slot draggedSlot = draggedSlotOf();
         for(OxCardData data:cardData){
             if(data.hidden||data.id.equals(dragId))continue;
             View v=cardViews.get(data.id);if(v==null)continue;
-            float inset=Math.min(dp(18),Math.min(v.getWidth(),v.getHeight())*.16f);
-            // Collision follows the visible, interruptible reflow, not a future layout slot.
             float left=gridAt[0]+v.getX(),top=gridAt[1]+v.getY();
-            if(x>left+inset&&x<left+v.getWidth()-inset&&y>top+inset&&y<top+v.getHeight()-inset){
-                float score=(float)(Math.pow((x-left-v.getWidth()/2f)/v.getWidth(),2)+Math.pow((y-top-v.getHeight()/2f)/v.getHeight(),2));
-                if(score<distance){distance=score;hit=data.id;hitBounds.set(left,top,left+v.getWidth(),top+v.getHeight());}
-            }
+            // 目标卡片在网格里的槽位
+            OxCardSqueeze.Slot targetSlot = slotOf(data, v, gridAt);
+            if(targetSlot==null)continue;
+            // 用格坐标判定能不能挤
+            boolean canSqueeze = draggedSlot != null
+                    && OxCardSqueeze.shouldSqueeze(draggedSlot, targetSlot);
+            if(!canSqueeze)continue;
+            float score=(float)(Math.pow((x-left-v.getWidth()/2f)/v.getWidth(),2)+Math.pow((y-top-v.getHeight()/2f)/v.getHeight(),2));
+            if(score<distance){distance=score;hit=data.id;hitBounds.set(left,top,left+v.getWidth(),top+v.getHeight());}
         }
         long now=android.os.SystemClock.uptimeMillis();
         if(dragCollision.ready(hit,x,y,now)){
@@ -1765,6 +1774,44 @@ public class OxHomeView extends FrameLayout {
             swapSlots(dragId,hit);org.telegram.ox.ui.motion.OxHaptic.play(this, org.telegram.ox.ui.motion.OxHaptic.Kind.STEP);
         }
     }
+    /**
+     * E-06：拖拽卡片当前的格坐标。
+     *
+     * <p>用拖拽 ghost 的中心点反推它在网格里的列/行。
+     * 网格是 2 列，格宽 = cards 宽度 / 2。
+     */
+    @Nullable private OxCardSqueeze.Slot draggedSlotOf(){
+        if(dragGhost==null||cards==null)return null;
+        OxCardData data=findCard(dragId);
+        if(data==null)return null;
+        int[] gridAt=new int[2];cards.getLocationOnScreen(gridAt);
+        float cellW=cards.getWidth()/2f;
+        if(cellW<=0)return null;
+        float cx=dragLeft+dragCurX-dragDownX+dragGhost.getWidth()/2f;
+        float cy=dragTop+dragCurY-dragDownY+dragGhost.getHeight()/2f;
+        int col=Math.round((cx-gridAt[0]-dragGhost.getWidth()/2f)/cellW);
+        int row=Math.round((cy-gridAt[1]-dragGhost.getHeight()/2f)/cellW);
+        return new OxCardSqueeze.Slot(col,row,data.size.cols,data.size.rows);
+    }
+
+    /**
+     * E-06：某张卡片在网格里的格坐标。
+     */
+    @Nullable private OxCardSqueeze.Slot slotOf(OxCardData data,View v,int[] gridAt){
+        if(v.getWidth()<=0)return null;
+        float cellW=cards.getWidth()/2f;
+        if(cellW<=0)return null;
+        int col=Math.round(v.getX()/cellW);
+        int row=Math.round(v.getY()/cellW);
+        return new OxCardSqueeze.Slot(col,row,data.size.cols,data.size.rows);
+    }
+
+    /** 按 id 找卡片数据。 */
+    @Nullable private OxCardData findCard(String id){
+        for(OxCardData d:cardData){if(d.id.equals(id))return d;}
+        return null;
+    }
+
     private void swapSlots(String from,String to){
         int a=-1,b=-1;for(int i=0;i<cardData.size();i++){if(cardData.get(i).id.equals(from))a=i;if(cardData.get(i).id.equals(to))b=i;}
         if(a<0||b<0)return;
