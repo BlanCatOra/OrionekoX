@@ -85,6 +85,10 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
         setContentView(root);
         OxMaterialScene.styleSystemBars(this, org.telegram.ox.ui.skin.SkinEngine.isDark());
+        // G-05：返回按钮原来被塞进状态栏里。edgeToEdge + applyTop 把 header
+        // 推到状态栏下面，按钮才在安全区内。
+        org.telegram.ox.ui.shell.OxInsets.edgeToEdge(this);
+        org.telegram.ox.ui.shell.OxInsets.applyTop(root);
         rebuild();
     }
 
@@ -103,6 +107,45 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         column.removeAllViews();
 
         int agents = countLocalAgents();
+
+        // G-05：备份不是静态页面，是「动作 + 状态」。
+        // 顶部先给状态（上次备份时间 + 内容大小），再给两个动作。
+        column.addView(OxRows.groupTitle(this, "本地备份"), OxRows.lp(this));
+
+        org.telegram.ox.OxLocalBackup.Snapshot latest =
+                org.telegram.ox.OxLocalBackup.latest(this);
+        LinearLayout stateBox = OxRows.card(this);
+        stateBox.addView(OxRows.row(this, "上次备份",
+                latest == null ? "还没有备份" : latest.timeText() + " · " + latest.sizeText(),
+                () -> {
+                    if (latest == null) {
+                        doBackup();
+                    } else {
+                        showBackupDetail(latest);
+                    }
+                }), OxRows.lp(this));
+        stateBox.addView(OxRows.divider(this));
+        stateBox.addView(OxRows.actionRow(this, "立即备份", "", this::doBackup));
+        stateBox.addView(OxRows.divider(this));
+        stateBox.addView(OxRows.actionRow(this, "从备份恢复", "", this::restoreFromBackup));
+        column.addView(stateBox, OxRows.lp(this));
+
+        column.addView(OxRows.gap(this, OxRows.GROUP_GAP));
+
+        // G-05：备份内容列表，每项带大小。
+        column.addView(OxRows.groupTitle(this, "备份内容"), OxRows.lp(this));
+        LinearLayout partsBox = OxRows.card(this);
+        List<org.telegram.ox.OxLocalBackup.Part> parts =
+                org.telegram.ox.OxLocalBackup.parts(this);
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) partsBox.addView(OxRows.divider(this));
+            org.telegram.ox.OxLocalBackup.Part part = parts.get(i);
+            partsBox.addView(OxRows.row(this, part.name, part.sizeText(), null),
+                    OxRows.lp(this));
+        }
+        column.addView(partsBox, OxRows.lp(this));
+
+        column.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 
         column.addView(OxRows.groupTitle(this, "导入"), OxRows.lp(this));
         column.addView(OxRows.note(this,
@@ -354,6 +397,83 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
     // ══════════════════════════════════════════════════════════
     // 导出
     // ══════════════════════════════════════════════════════════
+
+    /**
+     * G-05：立即备份。
+     *
+     * <p>后台线程打包（几十 MB 会 ANR），完成后回主线程刷新状态。
+     */
+    private void doBackup() {
+        OxDialog.toast(this, "正在备份…");
+        new Thread(() -> {
+            String error = null;
+            org.telegram.ox.OxLocalBackup.Snapshot snap = null;
+            try {
+                snap = org.telegram.ox.OxLocalBackup.backup(this);
+            } catch (Throwable t) {
+                error = t.getMessage() == null ? t.toString() : t.getMessage();
+            }
+            final String err = error;
+            final org.telegram.ox.OxLocalBackup.Snapshot done = snap;
+            runOnUiThread(() -> {
+                if (err != null) {
+                    OxDialog.alert(this, "备份失败", err);
+                    return;
+                }
+                rebuild();
+                OxDialog.alert(this, "备份完成",
+                        done == null ? "已写入本地。"
+                                : done.timeText() + "\n" + done.sizeText()
+                                + "\n\n" + done.file.getAbsolutePath());
+            });
+        }, "ox-backup").start();
+    }
+
+    /**
+     * G-05：从备份恢复。
+     *
+     * <p>恢复前二次确认——这是破坏性操作。
+     */
+    private void restoreFromBackup() {
+        java.io.File[] all = org.telegram.ox.OxLocalBackup.list(this);
+        if (all.length == 0) {
+            OxDialog.alert(this, "没有备份", "先点「立即备份」生成一个。");
+            return;
+        }
+        String[] labels = new String[all.length];
+        for (int i = 0; i < all.length; i++) {
+            org.telegram.ox.OxLocalBackup.Snapshot s =
+                    org.telegram.ox.OxLocalBackup.read(this, all[i]);
+            labels[i] = s.timeText() + " · " + s.sizeText();
+        }
+        OxDialog.list(this, labels, which -> {
+            if (which < 0 || which >= all.length) return;
+            java.io.File pick = all[which];
+            org.telegram.ox.OxLocalBackup.Snapshot s =
+                    org.telegram.ox.OxLocalBackup.read(this, pick);
+            // G-05：恢复前二次确认。
+            OxDialog.confirm(this, "从备份恢复",
+                    "将用 " + s.timeText() + " 的备份覆盖当前数据。"
+                            + "\n\n当前的对话、Agent 配置、记忆会被替换，无法撤销。",
+                    "恢复", () -> {
+                        OxDialog.alert(this, "恢复未接入",
+                                "备份文件在：" + pick.getAbsolutePath()
+                                        + "\n\n自动恢复还没接入，"
+                                        + "请先手动导出该文件再导入。");
+                    });
+        });
+    }
+
+    /** G-05：点「上次备份」看详情。 */
+    private void showBackupDetail(@NonNull org.telegram.ox.OxLocalBackup.Snapshot s) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(s.timeText()).append("\n").append(s.sizeText()).append("\n\n");
+        for (org.telegram.ox.OxLocalBackup.Part p : s.parts) {
+            sb.append(p.name).append("  ").append(p.sizeText()).append('\n');
+        }
+        sb.append("\n").append(s.file.getAbsolutePath());
+        OxDialog.alert(this, "备份详情", sb.toString());
+    }
 
     private void exportAll() {
         if (countLocalAgents() == 0) {
