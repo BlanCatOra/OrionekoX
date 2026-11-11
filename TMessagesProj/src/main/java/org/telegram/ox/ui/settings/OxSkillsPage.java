@@ -94,10 +94,14 @@ public class OxSkillsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             list = new ArrayList<>();
         }
 
-        col.addView(OxRows.note(this,
-                "Skill 是打包好的提示词。Agent 通过 list_skills / read_skill "
-                        + "两个内置工具调用，正文不会一次性塞进上下文。"), OxRows.lp(this));
-        col.addView(OxRows.gap(this, 6));
+        // H-03：顶部显示总状态。
+        int total = list.size();
+        col.addView(OxRows.groupTitle(this, "概览"), OxRows.lp(this));
+        LinearLayout overview = OxRows.card(this);
+        overview.addView(OxRows.row(this, "已安装技能",
+                total + " 个", null));
+        col.addView(overview, OxRows.lp(this));
+        col.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 
         if (list.isEmpty()) {
             col.addView(OxRows.empty(this, "还没有 Skill",
@@ -113,14 +117,17 @@ public class OxSkillsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             col.addView(box, OxRows.lp(this));
         }
 
+        // H-03：只留一个按钮。原来「导入 zip」行和底部「导入 Skill」大按钮
+        // 功能完全一样，大小还不同——用户看到两个按钮不知道点哪个。
         col.addView(OxRows.gap(this, OxRows.GROUP_GAP));
         LinearLayout io = OxRows.card(this);
-        io.addView(OxRows.actionRow(this, "导入 zip", "", this::importZip));
-        io.addView(OxRows.divider(this));
         io.addView(OxRows.actionRow(this, "导出全部 zip", "", this::exportZip));
         col.addView(io, OxRows.lp(this));
-        col.addView(OxRows.gap(this, 12));
-        col.addView(OxPages.button(this, "导入 Skill", this::importZip), OxRows.lp(this));
+        // H-03：空列表时不再重复给按钮——空态里已经有一个了。
+        if (!list.isEmpty()) {
+            col.addView(OxRows.gap(this, 12));
+            col.addView(OxPages.button(this, "导入 Skill", this::importZip), OxRows.lp(this));
+        }
     }
 
     @NonNull
