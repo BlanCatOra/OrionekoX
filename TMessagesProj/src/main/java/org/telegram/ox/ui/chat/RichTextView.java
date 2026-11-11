@@ -104,7 +104,29 @@ final class RichTextView extends LinearLayout {
     }
 
     private boolean full(@NonNull String text) {
-        List<RichText.Block> parsed = RichText.parse(text);
+        // P6 接线：剥离 vocal events（[笑] / [叹气] 等）。
+        //
+        // 为什么需要这一步：v4 P6 写了 OxVoiceMessageSender 的
+        // stripVocalEvents / extractVocalEvents / KNOWN_VOCALS（10 种），
+        // 但一处都没被调用。模型输出里的 [笑] 会原样显示给用户——
+        // 那是给 TTS 的标记，不是给人看的文字。
+        //
+        // 只剥「已知」的 10 种；不认识的方括号内容原样保留
+        // （可能是正常文本如 [附录A]）。
+        //
+        // 剥离失败时用原文——接线不会把消息搞没。
+        String display = text;
+        try {
+            java.util.List<String> vocals = new java.util.ArrayList<>();
+            String stripped = org.telegram.ox.voice.OxVoiceMessageSender
+                    .stripVocalEvents(text, vocals);
+            if (!vocals.isEmpty() && stripped != null && !stripped.trim().isEmpty()) {
+                display = stripped;
+            }
+        } catch (Throwable ignored) {
+            // 剥离失败用原文
+        }
+        List<RichText.Block> parsed = RichText.parse(display);
         if (!RichText.structured(parsed) || parsed.size() > MAX_BLOCKS) {
             clear();
             return false;
@@ -112,7 +134,7 @@ final class RichTextView extends LinearLayout {
         blocks = parsed.toArray(new RichText.Block[0]);
         displays = new RichText.Display[blocks.length];
         for (int i = 0; i < blocks.length; i++) displays[i] = RichText.display(blocks[i]);
-        bound = text;
+        bound = display;
         rebuild();
         return true;
     }
