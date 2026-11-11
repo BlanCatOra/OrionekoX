@@ -12,6 +12,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -132,6 +133,14 @@ public class OxDialog {
     private static final float GRAB_H = 4f;
     /** 底部面板抓手距顶。M3: 22dp。 */
     private static final float GRAB_TOP = 22f;
+
+    // ── J-05：底部弹层拖拽关闭 ──
+    /** 向下拖动超过自身高度的这个比例就关闭。 */
+    private static final float SHEET_DISMISS_FRACTION = 0.30f;
+    /** 拖动速度超过这个值（px/s）也关闭，不用拖满 30%。 */
+    private static final float SHEET_DISMISS_VELOCITY = 1000f;
+    /** 拖拽时遮罩最低透明度（拖到底时遮罩只剩一半）。 */
+    private static final float SHEET_SCRIM_MIN = 0.5f;
     /** 底部面板左右内边距。M3: 24dp。 */
     private static final float SHEET_PAD_H = 24f;
 
@@ -1074,6 +1083,8 @@ public class OxDialog {
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         // J-04：底部 sheet 从屏幕底滑上来（300ms），不是淡入。
         org.telegram.ox.ui.motion.OxMotion.sheetIn(col);
+        // J-05：拖拽关闭——向下超过 30% 高度或速度 > 1000px/s 就关。
+        bindSheetDrag(activity, col, dialog, w);
     }
 
     /**
@@ -2697,6 +2708,101 @@ public class OxDialog {
     /** 带退场动画关闭。 */
     private static void dismissWithAnim(@NonNull View v, @NonNull Dialog dialog) {
         dismissWithAnim(v, dialog, null);
+    }
+
+    /**
+     * J-05：给底部 sheet 绑拖拽关闭。
+     *
+     * <p>照 RikkaHub 的 model picker：抓手和标题区可拖，向下超过 30% 高度
+     * 或速度 > 1000px/s 就关闭；没到阈值 SpringAnimation 回弹。
+     * 拖拽时遮罩透明度跟随（alpha = 1 - progress * 0.5）。
+     */
+    private static void bindSheetDrag(@NonNull Activity activity,
+                                      @NonNull View sheet,
+                                      @NonNull Dialog dialog,
+                                      @Nullable Window window) {
+        final float density = activity.getResources().getDisplayMetrics().density;
+        final float[] downY = new float[1];
+        final float[] downTime = new float[1];
+        final boolean[] dragging = new boolean[1];
+
+        sheet.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    downY[0] = ev.getRawY();
+                    downTime[0] = ev.getEventTime();
+                    dragging[0] = false;
+                    return false;  // 不消费，让子 View 照常处理点击
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    float dy = ev.getRawY() - downY[0];
+                    if (dy <= 0) {
+                        // 往上拖不处理（J-05 只要求向下关闭）。
+                        if (dragging[0]) {
+                            sheet.setTranslationY(0f);
+                            applyScrim(window, 1f);
+                            dragging[0] = false;
+                        }
+                        return false;
+                    }
+                    // 超过 8dp 才算拖拽，避免误触。
+                    if (!dragging[0] && dy < 8 * density) return false;
+                    dragging[0] = true;
+                    sheet.setTranslationY(dy);
+                    float h = Math.max(1f, sheet.getHeight());
+                    applyScrim(window, 1f - Math.min(1f, dy / h) * (1f - SHEET_SCRIM_MIN));
+                    return true;  // 拖拽中消费，防止列表跟着滚
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL: {
+                    if (!dragging[0]) return false;
+                    dragging[0] = false;
+                    float dy = ev.getRawY() - downY[0];
+                    float dt = Math.max(1f, ev.getEventTime() - downTime[0]);
+                    float velocity = dy / dt * 1000f;  // px/s
+                    float h = Math.max(1f, sheet.getHeight());
+                    boolean shouldClose = dy > h * SHEET_DISMISS_FRACTION
+                            || velocity > SHEET_DISMISS_VELOCITY;
+                    if (shouldClose) {
+                        dismissSheetWithAnim(sheet, dialog);
+                    } else {
+                        // 未达阈值：SpringAnimation 回弹到 0。
+                        springBack(sheet, window);
+                    }
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        });
+    }
+
+    /**
+     * J-05：松手未达阈值时弹回原位。
+     *
+     * <p>用 ValueAnimator + 超调 bezier 模拟弹簧（不引入 dynamicanimation 依赖）。
+     */
+    private static void springBack(@NonNull View sheet, @Nullable Window window) {
+        float from = sheet.getTranslationY();
+        android.animation.ValueAnimator anim =
+                android.animation.ValueAnimator.ofFloat(from, 0f);
+        anim.setDuration(280L);
+        // 超调 bezier：控制点 y1=1.4 会冲过 0 再回来，形成弹簧感。
+        anim.setInterpolator(new android.view.animation.PathInterpolator(0.34f, 1.4f, 0.64f, 1f));
+        anim.addUpdateListener(a -> {
+            float value = (float) a.getAnimatedValue();
+            sheet.setTranslationY(value);
+            float h = Math.max(1f, sheet.getHeight());
+            applyScrim(window, 1f - Math.min(1f, Math.abs(value) / h) * (1f - SHEET_SCRIM_MIN));
+        });
+        anim.start();
+    }
+
+    /** J-05：设置遮罩透明度（1 = 全暗，0 = 全透明）。 */
+    private static void applyScrim(@Nullable Window window, float factor) {
+        if (window == null) return;
+        WindowManager.LayoutParams lp = window.getAttributes();
+        lp.dimAmount = SCRIM_ALPHA * Math.max(0f, Math.min(1f, factor));
+        window.setAttributes(lp);
     }
 
     /** J-04：底部 sheet 退场——滑回屏幕底（250ms），不是缩放。 */
