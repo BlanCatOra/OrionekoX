@@ -151,6 +151,19 @@ public final class TerminalRuntime {
         }
         env.put("HOME",home.getAbsolutePath());env.put("ENV",rc.getAbsolutePath());env.put("TMPDIR",context.getCacheDir().getAbsolutePath());
         env.put("PATH","/system/bin:/system/xbin:/vendor/bin");
+        // 注入终端环境变量——否则 ls --color 不上色。
+        //
+        // 为什么需要这一步：2026-11-11 真机跑 `ls --color=always /etc` 发现
+        // 输出全白。根因：Android toybox 的 `ls --color` 默认 =always，
+        // 但需要 LS_COLORS 才知道用什么颜色。实测 `echo "[$LS_COLORS]"` → `[]`。
+        //
+        // 注意：这条路径是 TerminalPty（真 PTY，native 解析 ANSI），
+        // 不是 TerminalShell（一次性命令）。两处都要设。
+        env.put("LS_COLORS",org.telegram.ox.ui.terminal.TerminalShell.DEFAULT_LS_COLORS);
+        env.put("TERM","xterm-256color");
+        env.put("CLICOLOR","1");
+        env.put("CLICOLOR_FORCE","1");
+        env.put("COLORTERM","truecolor");
         return new TerminalPty.Launch(shell,work.getAbsolutePath(),new String[]{shell,"-i"},env);
     }
     private void finish(TerminalEngine.Session session,int generation,TerminalPty pty,int status){

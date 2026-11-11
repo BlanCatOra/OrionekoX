@@ -10,6 +10,31 @@ import java.util.concurrent.Executors;
 
 /** One-shot command runner. Interactive PTY support is tracked separately. */
 public final class TerminalShell {
+
+    /**
+     * 默认 LS_COLORS。
+     *
+     * <p>Android toybox 的 {@code ls --color} 需要这个才知道用什么颜色，
+     * 不设就全白。这套是 GNU coreutils 的常用子集，深色底可读。
+     *
+     * <p>配色依据（对 #0D100E 背景的对比度）：
+     * <ul>
+     *   <li>{@code di=01;34} 目录——蓝 + 粗体</li>
+     *   <li>{@code ln=01;36} 符号链接——青 + 粗体</li>
+     *   <li>{@code ex=01;32} 可执行——绿 + 粗体</li>
+     *   <li>{@code so=01;35} socket——品红</li>
+     *   <li>{@code pi=40;33} 管道——黄底黑字</li>
+     *   <li>{@code bd=40;33;01} 块设备 / {@code cd=40;33;01} 字符设备</li>
+     * </ul>
+     */
+    public static final String DEFAULT_LS_COLORS =
+            "rs=0:di=01;34:ln=01;36:mh=00:pi=40;33:so=01;35:do=01;35:"
+                    + "bd=40;33;01:cd=40;33;01:or=40;31;01:mi=00:"
+                    + "su=37;41:sg=30;43:ca=00:tw=30;42:ow=34;42:st=37;44:"
+                    + "ex=01;32:*.tar=01;31:*.tgz=01;31:*.gz=01;31:*.zip=01;31:"
+                    + "*.jpg=01;35:*.png=01;35:*.gif=01;35:*.mp4=01;35:"
+                    + "*.java=00;33:*.kt=00;33:*.py=00;33:*.sh=01;32:*.json=00;36:*.xml=00;36";
+
     public interface Callback {
         void onLine(@NonNull String line);
         void onExit(int code);
@@ -67,6 +92,21 @@ public final class TerminalShell {
                         "-c", "echo " + marker + "$$; exec /system/bin/sh -c \"$1\"", "ox-terminal", command);
                 builder.redirectErrorStream(true);
                 if (workingDirectory != null) builder.directory(workingDirectory);
+                // 注入终端环境变量——否则 ls --color 不上色。
+                //
+                // 为什么需要这一步：2026-11-11 真机跑 `ls /etc` 发现输出全白。
+                // 根因：Android toybox 的 `ls --color` 默认 =always，但需要
+                // LS_COLORS 环境变量才知道用什么颜色。没设就全白。
+                // 实测 `echo "[$LS_COLORS]"` → `[]`（空）。
+                //
+                // 同时设 TERM / CLICOLOR，让其他工具（grep / git / diff）
+                // 也知道「这是彩色终端」。
+                java.util.Map<String, String> env = builder.environment();
+                env.put("LS_COLORS", DEFAULT_LS_COLORS);
+                env.put("TERM", "xterm-256color");
+                env.put("CLICOLOR", "1");
+                env.put("CLICOLOR_FORCE", "1");
+                env.put("COLORTERM", "truecolor");
                 process = builder.start();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(process.getInputStream(), "UTF-8"))) {

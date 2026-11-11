@@ -600,6 +600,35 @@ public class OxTerminalView extends FrameLayout {
             else if (color == 0xFF7A857C) color = 0xFF9A9EA6;
             else if (color == 0xFFE0A030) color = 0xFFD4BC88;
         }
+        // ANSI 解析：有转义码就拆成多段，每段一个 TextView。
+        //
+        // 为什么需要这一步：2026-11-11 查 G1-4「终端配色预设 ≥ 6 套」时发现，
+        // 整个 terminal 包里 grep "ansi|ANSI|\033|\u001b" 零命中——
+        // 终端完全不解析 ANSI。跑 ls --color 会看到 ^[[01;34mfile^[[0m
+        // 这样的原始转义码，或者颜色全丢。
+        //
+        // 只有一段时走原来的单 TextView 路径（不增加开销）。
+        // 解析失败时用原文——不会把输出搞没。
+        java.util.List<org.telegram.ox.ui.terminal.OxAnsiParser.Segment> segs = null;
+        try {
+            if (org.telegram.ox.ui.terminal.OxAnsiParser.hasAnsi(text)) {
+                segs = org.telegram.ox.ui.terminal.OxAnsiParser.parse(text);
+            }
+        } catch (Throwable ignored) {
+            // 解析失败用原文
+        }
+        if (segs != null && segs.size() > 1) {
+            appendSegments(segs, color);
+            return;
+        }
+        // 单段（或无 ANSI）：走原路径
+        if (segs != null && segs.size() == 1) {
+            org.telegram.ox.ui.terminal.OxAnsiParser.Segment one = segs.get(0);
+            text = one.text;
+            if (one.fg != org.telegram.ox.ui.terminal.OxAnsiParser.NO_COLOR) {
+                color = one.fg;
+            }
+        }
         TextView tv = new TextView(getContext());
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, outSp());
@@ -613,6 +642,70 @@ public class OxTerminalView extends FrameLayout {
         tv.setMinHeight(dp(OUT_LINE_H));
         tv.setGravity(Gravity.TOP | Gravity.START);
         output.addView(tv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        scrollOutputToBottom();
+    }
+
+    /**
+     * 追加一行多段彩色输出（ANSI 解析后）。
+     *
+     * <p>用一个横向 LinearLayout 装多个 TextView，每段自己的颜色。
+     * 长行仍能自动换行——LinearLayout 宽度 MATCH_PARENT，子 TextView
+     * 用 WRAP_CONTENT + 不横向滚动。
+     *
+     * @param segs  段列表（至少 2 段）
+     * @param base  默认前景色（段没指定 fg 时用）
+     */
+    private void appendSegments(
+            @NonNull java.util.List<org.telegram.ox.ui.terminal.OxAnsiParser.Segment> segs,
+            int base) {
+        android.widget.LinearLayout row = new android.widget.LinearLayout(getContext());
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setMinimumHeight(dp(OUT_LINE_H));
+        float sp = outSp();
+        float lineMul = org.telegram.ox.ui.shell.OxMaterial.enabled() ? 1.42f : 1.15f;
+        for (org.telegram.ox.ui.terminal.OxAnsiParser.Segment seg : segs) {
+            if (seg.text.isEmpty()) continue;
+            TextView tv = new TextView(getContext());
+            tv.setText(seg.text);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+            tv.setTypeface(OxFonts.mono());
+            tv.setIncludeFontPadding(false);
+            int fg = seg.fg != org.telegram.ox.ui.terminal.OxAnsiParser.NO_COLOR
+                    ? seg.fg : base;
+            int bg = seg.bg;
+            if (seg.reverse) {
+                int tmp = fg;
+                fg = bg != org.telegram.ox.ui.terminal.OxAnsiParser.NO_COLOR
+                        ? bg : 0xFF0D100E;
+                bg = tmp;
+            }
+            tv.setTextColor(fg);
+            if (bg != org.telegram.ox.ui.terminal.OxAnsiParser.NO_COLOR) {
+                tv.setBackgroundColor(bg);
+            }
+            if (seg.bold) {
+                tv.setTypeface(OxFonts.mono(), android.graphics.Typeface.BOLD);
+            }
+            if (seg.italic) {
+                tv.setTypeface(OxFonts.mono(), android.graphics.Typeface.ITALIC);
+            }
+            if (seg.underline) {
+                tv.setPaintFlags(tv.getPaintFlags()
+                        | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            }
+            if (seg.dim) {
+                tv.setAlpha(0.6f);
+            }
+            tv.setSingleLine(false);
+            tv.setHorizontallyScrolling(false);
+            tv.setLineSpacing(0f, lineMul);
+            tv.setGravity(Gravity.TOP | Gravity.START);
+            row.addView(tv, new android.widget.LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        output.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         scrollOutputToBottom();
     }
