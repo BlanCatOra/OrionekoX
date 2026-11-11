@@ -268,6 +268,48 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         View spacer = new View(this);
         header.addView(spacer, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
 
+        // P8 接线：面包屑。
+        //
+        // 为什么需要这一步：v4 P8 写了 OxNavConfig.Breadcrumb
+        // （push / pop / shouldShow / text），但一处都没被调用。
+        // 设置子页只有标题「记忆」，用户不知道自己在哪一层。
+        //
+        // 这里在标题下加一行「设置 › 记忆」。深度 < 2 时不显示
+        // （shouldShow 判断），所以只有子页才有。
+        //
+        // 失败不影响页面——面包屑只是导航辅助。
+        try {
+            org.telegram.ox.ui.shell.OxNavConfig.Breadcrumb bc =
+                    org.telegram.ox.ui.shell.OxNavConfig.newBreadcrumb();
+            bc.push("设置");
+            bc.push(titleOf(page));
+            if (bc.shouldShow()) {
+                TextView crumb = new TextView(this);
+                crumb.setText(bc.text());
+                crumb.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                crumb.setTextColor(color("muted", 0xFF6B7B76));
+                crumb.setIncludeFontPadding(false);
+                crumb.setGravity(Gravity.CENTER);
+                crumb.setTag("subBreadcrumb");
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.topMargin = dp(2);
+                // 竖排：标题在上，面包屑在下
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setGravity(Gravity.CENTER);
+                col.addView(crumb, clp);
+                header.addView(col, new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                // 原 title 的 weight 归零，让 col 占满
+                tlp.weight = 0;
+                title.setLayoutParams(tlp);
+            }
+        } catch (Throwable ignored) {
+            // 面包屑失败不影响页面
+        }
+
         return header;
     }
 

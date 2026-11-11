@@ -54,6 +54,45 @@ public abstract class OxMaterialActivity extends Activity {
         materialScene.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             if (OxMaterial.enabled()) styler.apply();
         });
+        // P8 接线：入场圆形扩散。
+        //
+        // 为什么需要这一步：v4 P8 写了 OxReveal（circularReveal /
+        // maxRadius / setRippleHotspot / installHotspotFollower），
+        // 但一处都没被调用。页面切换是硬切——没有过渡，观感生硬。
+        //
+        // 这里在 setContentView 之后给 materialScene 做一次从中心扩散的
+        // 入场动画。所有 OxUI 页面都继承这个类，一处接线全部生效。
+        //
+        // 无障碍「减少动画」开启时跳过（OxMotion.reduced()）。
+        // 失败不影响页面显示——扩散只是装饰。
+        revealIn();
+    }
+
+    /**
+     * P8：入场圆形扩散。
+     *
+     * <p>从内容区中心扩散，半径取到最远角的距离（保证盖满）。
+     *
+     * <p>跳过条件：无障碍减少动画 / View 还没尺寸 / API 低于 21。
+     */
+    private void revealIn() {
+        try {
+            if (org.telegram.ox.ui.motion.OxMotion.reduced()) return;
+            if (materialScene == null) return;
+            materialScene.post(() -> {
+                try {
+                    int w = materialScene.getWidth();
+                    int h = materialScene.getHeight();
+                    if (w <= 0 || h <= 0) return;
+                    org.telegram.ox.ui.motion.OxReveal.revealAt(
+                            materialScene, w / 2f, h / 2f, true);
+                } catch (Throwable ignored) {
+                    // 扩散失败不影响页面
+                }
+            });
+        } catch (Throwable ignored) {
+            // 同上
+        }
     }
 
     @Override protected void onResume() {
