@@ -662,6 +662,21 @@ public class OxMode {
      * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
      */
     /**
+     * P5：Dreaming 开着吗。
+     *
+     * <p>默认关——Dreaming 会跑六步整理记忆，耗电且改数据，
+     * 用户没主动开就不该动。
+     */
+    public static boolean isDreamingEnabled() {
+        return prefs().getBoolean("ox.dreaming", false);
+    }
+
+    /** P5：设 Dreaming 开关。 */
+    public static void setDreamingEnabled(boolean v) {
+        prefs().edit().putBoolean("ox.dreaming", v).apply();
+    }
+
+    /**
      * M-08：Smart Switching 开着吗。
      *
      * <p>根据对话内容自动切换人设模块的组合。默认关——用户没主动开就不该动。

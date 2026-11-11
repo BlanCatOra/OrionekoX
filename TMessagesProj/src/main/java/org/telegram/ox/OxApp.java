@@ -48,6 +48,20 @@ public class OxApp extends Application {
         } catch (Throwable t) {
             OxRuntime.e("OxApp warm-up failed", t);
         }
+
+        // 5) P5 接线：Dreaming 调度检查。
+        //
+        // 为什么放在 onCreate：Dreaming 只在「充电 + 闲置 + 电量够 + 有积压」
+        // 时跑，这些条件在应用启动时检查一次就够——不需要常驻定时器。
+        // 用户下次打开应用时如果条件满足，就会触发。
+        //
+        // 默认关闭（OxMode.isDreamingEnabled 返回 false），所以这段
+        // 对现有用户零影响。开了之后才会读设备状态、写 checkpoint。
+        try {
+            org.telegram.ox.memory.dreaming.OxDreamingRunner.maybeRun(this, 0);
+        } catch (Throwable t) {
+            OxRuntime.e("OxApp dreaming check failed", t);
+        }
     }
 
     /**
