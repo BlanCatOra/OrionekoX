@@ -211,6 +211,11 @@ public final class OxPersonaModule {
     public static String compose(@Nullable String agentsMd, @Nullable JSONObject persona) {
         String base = agentsMd == null ? "" : agentsMd.trim();
         String frag = render(persona);
+        // M-06：高强度关系戏模块——关闭或格式错误时返回空串，不污染提示词。
+        String intense = OxIntenseMode.render(persona);
+        if (!intense.isEmpty()) {
+            frag = frag.isEmpty() ? intense : frag + "\n" + intense;
+        }
         if (frag.isEmpty()) return base;
         if (base.isEmpty()) return frag;
         return base + "\n\n" + frag;
