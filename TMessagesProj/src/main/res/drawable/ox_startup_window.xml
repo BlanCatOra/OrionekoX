@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- The pre-Android 12 starting window uses the same brand, scale and canvas as the system splash. -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/ox_startup_background" />
-    <item android:gravity="center" android:width="144dp" android:height="144dp"
-        android:drawable="@drawable/ox_ears_white" />
-</layer-list>
