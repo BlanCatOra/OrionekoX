@@ -46,6 +46,21 @@ public final class OxMotion {
     /** 弹窗出现的起始缩放。 */
     public static final float DIALOG_FROM_SCALE = 0.92f;
 
+    /** J-04：弹窗进场时长 280ms（比退场慢，大厂惯例）。 */
+    public static final long DIALOG_IN_MS = 280L;
+
+    /** J-04：弹窗退场时长 200ms。 */
+    public static final long DIALOG_OUT_MS = 200L;
+
+    /** J-04：退场缩到 0.95（不是回到 0.92，那样会显得「弹回去」）。 */
+    public static final float DIALOG_OUT_SCALE = 0.95f;
+
+    /** J-04：底部 sheet 进场 300ms。 */
+    public static final long SHEET_IN_MS = 300L;
+
+    /** J-04：底部 sheet 退场 250ms。 */
+    public static final long SHEET_OUT_MS = 250L;
+
     /** 页面进场时从右侧位移多少 dp。 */
     /**
      * 页面进场横向位移。
@@ -370,13 +385,54 @@ public final class OxMotion {
      */
     public static void dialogIn(@Nullable View v) {
         if (v == null) return;
+        // J-04：scale 0.92→1.0 + alpha 0→1，280ms，Overshoot。
         v.setAlpha(0f);
         v.setScaleX(DIALOG_FROM_SCALE);
         v.setScaleY(DIALOG_FROM_SCALE);
         v.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(duration("base"))
+                .setDuration(reduced() ? 0L : DIALOG_IN_MS)
                 .setInterpolator(easing("spring"))
                 .start();
+    }
+
+    /**
+     * J-04：底部 sheet 进场——从屏幕底滑上来。
+     *
+     * <p>translationY 从自身高度（100%）到 0，300ms，FastOutSlowIn。
+     * 和中心弹窗的缩放不同：sheet 是「推上来」不是「弹出来」。
+     */
+    public static void sheetIn(@Nullable View v) {
+        if (v == null) return;
+        v.setAlpha(0f);
+        v.post(() -> {
+            float h = v.getHeight() > 0 ? v.getHeight() : dp(v, 320);
+            v.setTranslationY(h);
+            v.animate().alpha(1f).translationY(0f)
+                    .setDuration(reduced() ? 0L : SHEET_IN_MS)
+                    .setInterpolator(easing("standardDecelerate"))
+                    .start();
+        });
+    }
+
+    /** J-04：底部 sheet 退场——滑回屏幕底，250ms。 */
+    public static void sheetOut(@Nullable View v, @Nullable Runnable after) {
+        if (v == null) {
+            if (after != null) after.run();
+            return;
+        }
+        float h = v.getHeight() > 0 ? v.getHeight() : dp(v, 320);
+        v.animate().alpha(0f).translationY(h)
+                .setDuration(reduced() ? 0L : SHEET_OUT_MS)
+                .setInterpolator(easing("standardAccelerate"))
+                .withEndAction(() -> {
+                    if (after != null) after.run();
+                })
+                .start();
+    }
+
+    /** dp 换算（OxMotion 内部用）。 */
+    private static float dp(@NonNull View v, float value) {
+        return value * v.getResources().getDisplayMetrics().density;
     }
 
     /** 弹窗消失：反向。 */
@@ -385,8 +441,9 @@ public final class OxMotion {
             if (after != null) after.run();
             return;
         }
-        v.animate().alpha(0f).scaleX(DIALOG_FROM_SCALE).scaleY(DIALOG_FROM_SCALE)
-                .setDuration(duration("fast"))
+        // J-04：scale 1.0→0.95 + alpha 1→0，200ms。
+        v.animate().alpha(0f).scaleX(DIALOG_OUT_SCALE).scaleY(DIALOG_OUT_SCALE)
+                .setDuration(reduced() ? 0L : DIALOG_OUT_MS)
                 .setInterpolator(easing("accelerate"))
                 .withEndAction(() -> {
                     if (after != null) after.run();

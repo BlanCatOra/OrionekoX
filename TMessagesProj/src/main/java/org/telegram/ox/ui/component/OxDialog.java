@@ -1014,7 +1014,7 @@ public class OxDialog {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             itemLp.topMargin = dp(activity, i == 0 ? 0f : 4f);
             row.setOnClickListener(v -> {
-                dismissWithAnim(col, dialog, () -> onPick.onIndex(idx));
+                dismissSheetWithAnim(col, dialog, () -> onPick.onIndex(idx));
             });
             org.telegram.ox.ui.motion.OxMotion.press(row);
             options.addView(row, itemLp);
@@ -1048,7 +1048,7 @@ public class OxDialog {
         cLp.rightMargin = dp(activity, SHEET_PAD_H);
         cLp.topMargin = dp(activity, 12f);
         cLp.bottomMargin = dp(activity, 16f);
-        cancel.setOnClickListener(v -> dismissWithAnim(col, dialog));
+        cancel.setOnClickListener(v -> dismissSheetWithAnim(col, dialog));
         org.telegram.ox.ui.motion.OxMotion.press(cancel);
         col.addView(cancel, cLp);
 
@@ -1072,8 +1072,8 @@ public class OxDialog {
         dialog.show();
         if (w != null) w.setLayout(Math.min(availableWidth(activity) - dp(activity, 24f), dp(activity, DIALOG_MAX_W)),
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        org.telegram.ox.ui.motion.OxMotion.fadeSlideIn(
-                col, org.telegram.ox.ui.motion.OxMotion.MSG_ENTER_DY * 3);
+        // J-04：底部 sheet 从屏幕底滑上来（300ms），不是淡入。
+        org.telegram.ox.ui.motion.OxMotion.sheetIn(col);
     }
 
     /**
@@ -2697,6 +2697,23 @@ public class OxDialog {
     /** 带退场动画关闭。 */
     private static void dismissWithAnim(@NonNull View v, @NonNull Dialog dialog) {
         dismissWithAnim(v, dialog, null);
+    }
+
+    /** J-04：底部 sheet 退场——滑回屏幕底（250ms），不是缩放。 */
+    private static void dismissSheetWithAnim(@NonNull View v, @NonNull Dialog dialog) {
+        dismissSheetWithAnim(v, dialog, null);
+    }
+
+    private static void dismissSheetWithAnim(@NonNull View v, @NonNull Dialog dialog,
+                                             @Nullable Runnable after) {
+        disableDismissedTree(v);
+        org.telegram.ox.ui.motion.OxMotion.sheetOut(v, () -> {
+            Window window = dialog.getWindow();
+            if (dialog.isShowing() && window != null && window.getDecorView().isAttachedToWindow()) {
+                dialog.dismiss();
+            }
+            if (after != null) after.run();
+        });
     }
 
     private static void dismissWithAnim(@NonNull View v, @NonNull Dialog dialog,
