@@ -87,11 +87,39 @@ public class OxWorkflowNotifier {
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
-                .setContentIntent(openApp(context));
+                .setContentIntent(openApp(context, w.agentId));
     }
 
-    private static PendingIntent openApp(Context context) {
-        Intent intent = new Intent(context, org.telegram.ox.ui.home.OxHomeActivity.class);
+    /**
+     * 通知点击 → 目标页。
+     *
+     * <p><b>P8 接线</b>：原来硬编码跳 {@code OxHomeActivity}，用户点通知
+     * 只回首页，还得自己找会话。v4 P8 写了 {@code OxDeepLink}
+     * （{@code routeForNotification} / {@code parse} / 四种目标），
+     * 但一处都没被调用。
+     *
+     * <p>现在：有 agentId 就跳聊天页并带上 {@code agent_id}，
+     * 没有就回首页。跳转失败也回首页——不会点通知没反应。
+     *
+     * @param context 上下文
+     * @param agentId 工作流绑定的 agent；空表示没有
+     * @return PendingIntent
+     */
+    private static PendingIntent openApp(Context context, String agentId) {
+        Intent intent;
+        String route = org.telegram.ox.ui.shell.OxDeepLink
+                .routeForNotification(agentId, 0);
+        org.telegram.ox.ui.shell.OxDeepLink.Route parsed =
+                org.telegram.ox.ui.shell.OxDeepLink.parse(route);
+        if (parsed != null && parsed.isChat()
+                && parsed.path != null && !parsed.path.isEmpty()) {
+            // 有 agentId → 直接进聊天页
+            intent = new Intent(context, org.telegram.ox.ui.chat.OxChatActivity.class);
+            intent.putExtra("agent_id", parsed.path);
+        } else {
+            // 没 agentId → 回首页
+            intent = new Intent(context, org.telegram.ox.ui.home.OxHomeActivity.class);
+        }
         intent.setAction(Intent.ACTION_MAIN);
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);

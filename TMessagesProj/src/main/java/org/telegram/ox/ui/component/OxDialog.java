@@ -1475,10 +1475,42 @@ public class OxDialog {
     /**
      * 下拉选择。M3 menu，选中项打勾。
      */
+    /**
+     * 下拉菜单——按项数自动选形态。
+     *
+     * <p><b>P8 接线</b>：v4 P8 写了 {@code OxDropdownPolicy}
+     * （{@code formFor} / {@code decide} / 256dp 高度上限 / &gt;8 项加搜索），
+     * 但一处都没被调用。原来不管几项都弹下拉菜单——
+     * 2 个选项弹下拉，点开再点一次，比直接两个按钮多一步。
+     *
+     * <p>现在按 {@link OxDropdownPolicy#formFor} 分流：
+     * <ul>
+     *   <li>{@code <= 2} 项 → {@link #confirm}（两个按钮直接点）</li>
+     *   <li>{@code < 5} 项 → {@link #list}（普通列表）</li>
+     *   <li>{@code >= 5} 项 → {@link #menu}（下拉）</li>
+     * </ul>
+     *
+     * <p>为什么 2 项用 confirm 不用 switch：{@code dropdown} 的调用方
+     * 传的是「选项列表」，不一定是开/关语义。{@code OxDropdownPolicy}
+     * 的 {@code shouldUseSwitch} 需要判断词义，这里不猜——统一用 confirm。
+     */
     public static void dropdown(@NonNull Activity activity,
                                 @NonNull String[] labels,
                                 int selected,
                                 @NonNull OnIndex onPick) {
+        String form = OxDropdownPolicy.formFor(labels.length);
+        if (OxDropdownPolicy.FORM_CONFIRM.equals(form) && labels.length >= 1) {
+            // 1-2 项：直接两个按钮
+            String ok = labels.length > 1 ? labels[1] : labels[0];
+            confirm(activity, labels[0], "", ok, () -> onPick.onIndex(labels.length > 1 ? 1 : 0));
+            return;
+        }
+        if (OxDropdownPolicy.FORM_LIST.equals(form)) {
+            // 3-4 项：普通列表
+            list(activity, labels, onPick);
+            return;
+        }
+        // >= 5 项：下拉
         Item[] items = new Item[labels.length];
         for (int i = 0; i < labels.length; i++) {
             items[i] = new Item(labels[i], false, i == selected);

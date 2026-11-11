@@ -82,6 +82,18 @@ public class OxChatView extends FrameLayout {
     private String streamingSender="Agent";
     /** 加载点阵层（LeiBox dot_loading）。由真实流式状态驱动，不无条件转。 */
     @Nullable private org.telegram.ox.ui.shell.OxDotLoadingView loadingDots;
+    /**
+     * P8 接线：首次加载历史时的骨架屏。
+     *
+     * <p><b>为什么需要这个</b>：v4 P8 写了 {@code OxSkeleton}
+     * （占位条 + 微光 + 两套预设），但一处都没被调用。
+     * 聊天页首次打开时列表是空的，用户看到一片空白——
+     * 三点加载（{@code OxDotLoadingView}）表示「正在生成」，
+     * 不适合「正在读历史」。
+     *
+     * <p>null 表示没建（还没调 {@link #showSkeleton()}）。
+     */
+    @Nullable private org.telegram.ox.ui.component.OxSkeleton skeleton;
     /** 工具阶段粒子层（LeiBox LB34）。只由真实工具事件驱动，不伪造。 */
     @Nullable private org.telegram.ox.ui.shell.OxToolStageView toolStage;
     public void setStreamingSender(String name){streamingSender=name==null||name.isEmpty()?"Agent":name;}
@@ -999,6 +1011,54 @@ public class OxChatView extends FrameLayout {
     @NonNull
     public androidx.recyclerview.widget.RecyclerView list() {
         return list;
+    }
+
+    /**
+     * P8：显示骨架屏（首次加载历史时）。
+     *
+     * <p>叠在列表之上，占位条宽高与真实消息一致——数据到达时原位替换不跳动。
+     *
+     * <p>幂等：重复调用不会叠多个。
+     */
+    public void showSkeleton() {
+        try {
+            if (skeleton == null) {
+                skeleton = new org.telegram.ox.ui.component.OxSkeleton(getContext());
+                skeleton.setBars(org.telegram.ox.ui.component.OxSkeleton.chatHistoryBars());
+                boolean dark = org.telegram.ox.ui.skin.SkinEngine.isDark();
+                skeleton.setBarColor(dark ? 0xFF2A2A2E : 0xFFE8E8EA);
+                skeleton.setShimmerColor(dark ? 0x18FFFFFF : 0x40FFFFFF);
+                root.addView(skeleton, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+            skeleton.setVisibility(android.view.View.VISIBLE);
+            skeleton.startShimmer();
+        } catch (Throwable ignored) {
+            // 骨架屏失败不该影响聊天
+        }
+    }
+
+    /**
+     * P8：隐藏骨架屏（数据到了）。
+     *
+     * <p>幂等：没建过就什么都不做。
+     */
+    public void hideSkeleton() {
+        try {
+            if (skeleton != null) {
+                skeleton.stopShimmer();
+                skeleton.setVisibility(android.view.View.GONE);
+            }
+        } catch (Throwable ignored) {
+            // 同上
+        }
+    }
+
+    /** P8：骨架屏显示着吗（诊断用）。 */
+    public boolean isSkeletonVisible() {
+        return skeleton != null
+                && skeleton.getVisibility() == android.view.View.VISIBLE;
     }
 
     /**
