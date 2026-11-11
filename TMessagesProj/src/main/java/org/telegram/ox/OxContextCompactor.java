@@ -1,5 +1,7 @@
 package org.telegram.ox;
 
+import org.telegram.ox.memory.OxMemoryStoreImpl;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -86,7 +88,7 @@ public class OxContextCompactor {
                     sentences.size()));
         }
         List<Set<String>> tokens = new ArrayList<>();
-        for (String s : sentences) tokens.add(new HashSet<>(OxMemoryStore.tokenize(s)));
+        for (String s : sentences) tokens.add(new HashSet<>(OxMemoryStoreImpl.get().tokenize(s)));
         int n = sentences.size();
         double[][] sim = new double[n][n];
         for (int i = 0; i < n; i++) {
@@ -144,7 +146,7 @@ public class OxContextCompactor {
         List<String> out = new ArrayList<>();
         List<Set<String>> tokenSets = new ArrayList<>();
         for (String s : sentences) {
-            Set<String> tokens = new HashSet<>(OxMemoryStore.tokenize(s));
+            Set<String> tokens = new HashSet<>(OxMemoryStoreImpl.get().tokenize(s));
             boolean duplicate = false;
             for (Set<String> old : tokenSets) {
                 if (similarity(tokens, old) > 0.65) {

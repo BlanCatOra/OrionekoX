@@ -1,5 +1,7 @@
 package org.telegram.ox;
 
+import org.telegram.ox.memory.OxMemoryStoreImpl;
+
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -217,7 +219,7 @@ public final class OxMemoryOntology {
 
     /** Rebuild the SQLite derived index from the markdown source of truth. */
     public static void rebuildIndex(String agentId) {
-        OxMemoryStore.upsertFromOntology(agentId, parse(agentId));
+        OxMemoryStoreImpl.get().upsertFromOntology(agentId, parse(agentId));
     }
 
     /** Migrate legacy SQLite rows + memory.txt into markdown (idempotent). */
@@ -225,7 +227,7 @@ public final class OxMemoryOntology {
         File f = memoryMd(agentId);
         if (f.exists() && f.length() > 0) return 0; // already migrated
         List<Entry> entries = new ArrayList<>();
-        for (LegacyRow r : OxMemoryStore.exportLegacyRows(agentId)) {
+        for (LegacyRow r : OxMemoryStoreImpl.get().exportLegacyRows(agentId)) {
             Entry e = new Entry();
             e.id = newPublicId();
             e.createdAt = r.createdAt;

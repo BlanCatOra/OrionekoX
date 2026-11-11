@@ -1,5 +1,7 @@
 package org.telegram.ox;
 
+import org.telegram.ox.memory.OxMemoryStoreImpl;
+
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -127,7 +129,7 @@ public class OxEmbeddingProvider {
     // ------------------------------------------------------------------ internals
 
     private static SQLiteDatabase db() {
-        return OxMemoryStore.database();
+        return OxMemoryStoreImpl.get().database();
     }
 
     private static void ensureTable() {
@@ -210,7 +212,7 @@ public class OxEmbeddingProvider {
         Map<String, Integer> df = new HashMap<>();
         for (String text : texts) {
             Map<String, Integer> tf = new HashMap<>();
-            for (String tok : OxMemoryStore.tokenize(text)) {
+            for (String tok : OxMemoryStoreImpl.get().tokenize(text)) {
                 if (tok.isEmpty()) continue;
                 Integer n = tf.get(tok);
                 tf.put(tok, n == null ? 1 : n + 1);
@@ -350,7 +352,7 @@ public class OxEmbeddingProvider {
     private static float[] project(Space s, String text) {
         float[] out = new float[DIM];
         Map<String, Integer> tf = new HashMap<>();
-        for (String tok : OxMemoryStore.tokenize(text)) {
+        for (String tok : OxMemoryStoreImpl.get().tokenize(text)) {
             if (tok.isEmpty()) continue;
             Integer c = tf.get(tok);
             tf.put(tok, c == null ? 1 : c + 1);

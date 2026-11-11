@@ -192,7 +192,8 @@ public class OxMemoryStore {
     }
 
     /** Package-private handle so OxEmbeddingProvider can share this database. */
-    static SQLiteDatabase database() {
+    /** P1-2：改成 public，让 memory 包的实现类能拿到连接。 */
+    public static SQLiteDatabase database() {
         return db();
     }
 
@@ -1510,7 +1511,8 @@ public class OxMemoryStore {
 
     // ---------------- local vector mode ----------------
 
-    static List<String> tokenize(String text) {
+    /** P1-2：改 public，让 memory 包的实现类能调。 */
+    public static List<String> tokenize(String text) {
         List<String> out = new ArrayList<>();
         if (text == null) return out;
         String lower = text.toLowerCase(Locale.ROOT);
@@ -1642,7 +1644,8 @@ public class OxMemoryStore {
     }
 
     /** Export every legacy row for migration into the ontology (idempotent via hash). */
-    synchronized static List<OxMemoryOntology.LegacyRow> exportLegacyRows(String agentId) {
+    /** P1-2：改 public，让 memory 包的实现类能调。 */
+    public static synchronized List<OxMemoryOntology.LegacyRow> exportLegacyRows(String agentId) {
         List<OxMemoryOntology.LegacyRow> out = new ArrayList<>();
         try {
             Cursor c = db().rawQuery(
@@ -1673,7 +1676,8 @@ public class OxMemoryStore {
      *  Forgetting-curve counters (access_count/stability/difficulty) reset to fixed
      *  defaults on rebuild — this behavior is documented in docs/qa-0.78.0.md
      *  (acceptance #5: data attribution is explicit, not silently lost). */
-    synchronized static void upsertFromOntology(String agentId,
+    /** P1-2：改 public，让 memory 包的实现类能调。 */
+    public static synchronized void upsertFromOntology(String agentId,
             List<OxMemoryOntology.Entry> entries) {
         try {
             db().delete("memories", "agent_id=?", new String[]{agentId});

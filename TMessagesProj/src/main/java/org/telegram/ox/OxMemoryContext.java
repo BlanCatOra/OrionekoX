@@ -1,5 +1,8 @@
 package org.telegram.ox;
 
+import org.telegram.ox.memory.OxMemoryStoreImpl;
+import org.telegram.ox.memory.OxMemoryStoreApi;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -179,8 +182,8 @@ public final class OxMemoryContext {
         }
 
         String mode = agent.memoryMode == null || agent.memoryMode.isEmpty()
-                ? OxMemoryStore.MODE_NORMAL : agent.memoryMode;
-        if (OxMemoryStore.MODE_OFF.equals(mode) || !isMemoryOn()) return defaultFrom;
+                ? OxMemoryStoreApi.MODE_NORMAL : agent.memoryMode;
+        if (OxMemoryStoreApi.MODE_OFF.equals(mode) || !isMemoryOn()) return defaultFrom;
 
         int threshold = agent.memoryThreshold > 0 ? agent.memoryThreshold : 45;
         int estimatedTokens = OxContextCompactor.estimateTokens(history);
@@ -195,7 +198,7 @@ public final class OxMemoryContext {
                     && estimatedTokens > agent.contextLength * 45 / 100);
 
         int from = defaultFrom;
-        String digest = OxMemoryStore.digest(agent.id, DIGEST_MAX_CHARS);
+        String digest = OxMemoryStoreImpl.get().digest(agent.id, DIGEST_MAX_CHARS);
 
         if (size > threshold || tokenPressure) {
             int keep = Math.max(8, threshold / 3);
@@ -211,7 +214,7 @@ public final class OxMemoryContext {
             }
             keep = Math.min(keep, Math.max(1, size - 1));
             OxMemoryStore.CompressResult cr =
-                    OxMemoryStore.compressHistory(agent.id, history, keep);
+                    (OxMemoryStore.CompressResult) OxMemoryStoreImpl.get().compressHistory(agent.id, history, keep);
             from = Math.max(0, size - keep);
             if (cr.ingested > 0) {
                 if (system.length() > 0) system.append("\n\n");
@@ -232,9 +235,9 @@ public final class OxMemoryContext {
 
         if (digest != null && !digest.isEmpty()) {
             if (system.length() > 0) system.append("\n\n");
-            String modeLabel = OxMemoryStore.MODE_SEMANTIC.equals(mode)
+            String modeLabel = OxMemoryStoreApi.MODE_SEMANTIC.equals(mode)
                     ? "本地语义（LSA 离线模型）"
-                    : (OxMemoryStore.MODE_VECTOR.equals(mode)
+                    : (OxMemoryStoreApi.MODE_VECTOR.equals(mode)
                             ? "词面混合（哈希投影，非语义向量）" : "普通模式");
             system.append("# 记忆库摘要（").append(modeLabel).append("）\n").append(digest);
         }
@@ -242,7 +245,7 @@ public final class OxMemoryContext {
         String q = query == null ? "" : query.trim();
         int recallLimit = agent.memoryRecall > 0
                 ? Math.max(1, Math.min(12, agent.memoryRecall)) : 6;
-        String recall = OxMemoryStore.recall(agent.id, q, recallLimit, mode);
+        String recall = OxMemoryStoreImpl.get().recall(agent.id, q, recallLimit, mode);
         if (recall != null && !recall.isEmpty()) {
             if (system.length() > 0) system.append("\n\n");
             system.append("# 与当前消息相关的记忆（按遗忘曲线排序）\n").append(recall);

@@ -18,6 +18,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.ox.ui.icon.OxIconDrawable;
+import org.telegram.ox.memory.OxMemoryStoreImpl;
 import org.telegram.ox.ui.icon.OxIcons;
 import org.telegram.ox.ui.motion.OxMotion;
 import org.telegram.ox.ui.shell.OxInsets;
@@ -2412,8 +2413,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         //
         // 做法：先导出成 JSON，写进目标目录的 oxmemory-export.json，
         // 写成功才改设置。任何一步失败就保留原数据、不改设置。
-        int before = org.telegram.ox.OxMemoryStore.count();
-        String dump = org.telegram.ox.OxMemoryStore.exportJson();
+        int before = OxMemoryStoreImpl.get().count();
+        String dump = OxMemoryStoreImpl.get().exportJson();
         if (dump == null) {
             toast("读不到现有记忆，已保留原数据，存储位置未改。");
             return;
@@ -2432,7 +2433,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             return;
         }
         // 回读对账：写进去的条数要跟导出前一致。
-        int after = org.telegram.ox.OxMemoryStore.count();
+        int after = OxMemoryStoreImpl.get().count();
         org.telegram.ox.OxMode.setMemoryStorage(tree.toString());
         toast("存储位置已更新，已导出 " + before + " 条记忆"
                 + (after == before ? "。" : "（当前库 " + after + " 条）。"));

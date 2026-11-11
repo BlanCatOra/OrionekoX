@@ -1,5 +1,8 @@
 package org.telegram.ox;
 
+import org.telegram.ox.memory.OxMemoryStoreImpl;
+import org.telegram.ox.memory.OxMemoryStoreApi;
+
 /**
  * Harness Memory Bridge (stage B, app 0.79).
  *
@@ -24,12 +27,12 @@ public final class OxMemoryBridge {
     /** Builds the harness-side memory context for a single turn. */
     public static String harnessContext(String agentId, String currentMessage) {
         if (agentId == null) return "";
-        OxMemoryStore.ensureOntology(agentId);
+        OxMemoryStoreImpl.get().ensureOntology(agentId);
         StringBuilder sb = new StringBuilder();
 
         // 1) Pinned always-read layers.
         for (String section : SECTIONS) {
-            String body = OxMemoryStore.coreSection(agentId, section);
+            String body = OxMemoryStoreImpl.get().coreSection(agentId, section);
             if (body == null || body.trim().isEmpty()) continue;
             if (sb.length() > 0) sb.append("\n\n");
             sb.append("# ").append(section).append("\n").append(body.trim());
@@ -38,7 +41,7 @@ public final class OxMemoryBridge {
         // 2) Query-driven recall against the current message (honest lexical mode).
         String q = currentMessage == null ? "" : currentMessage.trim();
         if (!q.isEmpty()) {
-            String recall = OxMemoryStore.recall(agentId, q, 4, OxMemoryStore.MODE_NORMAL);
+            String recall = OxMemoryStoreImpl.get().recall(agentId, q, 4, OxMemoryStoreApi.MODE_NORMAL);
             if (!recall.isEmpty()) {
                 if (sb.length() > 0) sb.append("\n\n");
                 sb.append("# 与当前消息相关的记忆（本地，按相关度）\n").append(recall);

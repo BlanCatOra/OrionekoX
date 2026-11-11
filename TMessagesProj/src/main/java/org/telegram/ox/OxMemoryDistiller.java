@@ -1,5 +1,7 @@
 package org.telegram.ox;
 
+import org.telegram.ox.memory.OxMemoryStoreImpl;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -110,7 +112,7 @@ public class OxMemoryDistiller {
                 OxRuntime.d("OxMemoryDistiller invalid JSON agent=" + agent.id);
                 return;
             }
-            int facts = OxMemoryStore.ingestModelMemory(agent.id, result, startedAt);
+            int facts = OxMemoryStoreImpl.get().ingestModelMemory(agent.id, result);
             OxRuntime.d("OxMemoryDistiller agent=" + agent.id + " facts=" + facts
                     + " summary=" + result.optString("summary", "").length());
         } finally {

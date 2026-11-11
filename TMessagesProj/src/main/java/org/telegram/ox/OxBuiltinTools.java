@@ -1,5 +1,8 @@
 package org.telegram.ox;
 
+import org.telegram.ox.memory.OxMemoryStoreImpl;
+import org.telegram.ox.memory.OxMemoryStoreApi;
+
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -239,7 +242,7 @@ public class OxBuiltinTools {
             @Override public String executeWithAgent(JSONObject args, OxAgent agent) throws Exception {
                 String text = args.optString("text", "").trim();
                 if (text.isEmpty()) throw new IllegalArgumentException("text is empty");
-                OxMemoryStore.rememberFact(agent.id, text);
+                OxMemoryStoreImpl.get().rememberFact(agent.id, text);
                 OxAgentStore.appendMemory(agent.id, text);
                 return "remembered (long-term): " + text;
             }
@@ -250,7 +253,7 @@ public class OxBuiltinTools {
                 }
                 // rememberFact 在 agentId/text 为空时返回空串而不是抛异常，
                 // 所以不能用「没抛就是成功」判断。这里看它的实际返回值。
-                String stored = OxMemoryStore.rememberFact(agent.id, text);
+                String stored = OxMemoryStoreImpl.get().rememberFact(agent.id, text);
                 if (stored == null || stored.isEmpty()) {
                     return OxToolResult.failed("error: 记忆库拒绝了这条内容（agent 或文本为空）",
                             "memory_store");
@@ -274,9 +277,9 @@ public class OxBuiltinTools {
             @Override public String execute(JSONObject args) { return "use executeWithAgent"; }
             @Override public String executeWithAgent(JSONObject args, OxAgent agent) {
                 String q = args.optString("query", "").trim();
-                String mode = agent.memoryMode == null ? OxMemoryStore.MODE_NORMAL : agent.memoryMode;
-                String r = OxMemoryStore.recall(agent.id, q, 8,
-                        OxMemoryStore.MODE_OFF.equals(mode) ? OxMemoryStore.MODE_NORMAL : mode);
+                String mode = agent.memoryMode == null ? OxMemoryStoreApi.MODE_NORMAL : agent.memoryMode;
+                String r = OxMemoryStoreImpl.get().recall(agent.id, q, 8,
+                        OxMemoryStoreApi.MODE_OFF.equals(mode) ? OxMemoryStoreApi.MODE_NORMAL : mode);
                 if (!r.isEmpty()) return r;
                 String legacy = OxAgentStore.searchMemory(agent.id, q, 30);
                 if (!legacy.isEmpty()) return legacy;
@@ -311,9 +314,9 @@ public class OxBuiltinTools {
             @Override public String executeWithAgent(JSONObject args, OxAgent agent) {
                 String q = args.optString("query", "").trim();
                 int limit = Math.max(1, Math.min(20, args.optInt("limit", 8)));
-                String mode = agent.memoryMode == null ? OxMemoryStore.MODE_NORMAL : agent.memoryMode;
-                String r = OxMemoryStore.recall(agent.id, q, limit,
-                        OxMemoryStore.MODE_OFF.equals(mode) ? OxMemoryStore.MODE_NORMAL : mode);
+                String mode = agent.memoryMode == null ? OxMemoryStoreApi.MODE_NORMAL : agent.memoryMode;
+                String r = OxMemoryStoreImpl.get().recall(agent.id, q, limit,
+                        OxMemoryStoreApi.MODE_OFF.equals(mode) ? OxMemoryStoreApi.MODE_NORMAL : mode);
                 return r.isEmpty() ? "no matching memory for: " + q : r;
             }
             @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
@@ -334,7 +337,7 @@ public class OxBuiltinTools {
             @Override public String executeWithAgent(JSONObject args, OxAgent agent) {
                 String q = args.optString("query", "").trim();
                 if (q.isEmpty()) return "query is empty";
-                return OxMemoryStore.verify(agent.id, q);
+                return OxMemoryStoreImpl.get().verify(agent.id, q);
             }
             @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
                 String q = args.optString("query", "").trim();
@@ -344,7 +347,7 @@ public class OxBuiltinTools {
                 try {
                     // verify 的「未找到」是它自己写明的结论，属于正常返回，
                     // 不能因为正文里有「未找到」就判失败。
-                    return OxToolResult.succeeded(OxMemoryStore.verify(agent.id, q));
+                    return OxToolResult.succeeded(OxMemoryStoreImpl.get().verify(agent.id, q));
                 } catch (Throwable failure) {
                     return OxToolResult.failed("error: 记忆校验失败: " + failure, "memory_verify");
                 }

@@ -10,6 +10,7 @@ import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
 import org.telegram.ox.ui.skin.SkinDocument;
+import org.telegram.ox.memory.OxMemoryStoreImpl;
 import org.telegram.ox.ui.skin.SkinEngine;
 
 import java.io.InputStream;
@@ -225,7 +226,7 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         }
         if (tools > 0) tags.add(tools + " 个工具");
         try {
-            int memories = org.telegram.ox.OxMemoryStore.count();
+            int memories = OxMemoryStoreImpl.get().count();
             if (memories > 0) tags.add(memories + " 条记忆");
         } catch (Throwable unavailable) {
             // 记忆库读不到就不显示这一项，不写 0 冒充「没有记忆」。

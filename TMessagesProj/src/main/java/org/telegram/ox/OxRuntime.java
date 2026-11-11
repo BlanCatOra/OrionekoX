@@ -1,5 +1,7 @@
 package org.telegram.ox;
 
+import org.telegram.ox.memory.OxMemoryStoreImpl;
+
 import android.app.Application;
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -66,7 +68,7 @@ public final class OxRuntime {
         if (ioPool != null) {
             ioPool.execute(() -> {
                 try {
-                    org.telegram.ox.OxMemoryStore.warmUp();
+                    OxMemoryStoreImpl.get().warmUp();
                 } catch (Throwable ignored) {
                     // 预热失败不影响启动
                 }
