@@ -1004,6 +1004,25 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
 
+    /**
+     * 全局透明度选择器（2026-11-12）。
+     *
+     * <p>用 5 档预设而不是滑块——滑块要自绘，成本高；
+     * 5 档已经够用（100 / 80 / 60 / 40 / 20）。
+     */
+    private void showOpacityPicker() {
+        String[] labels = {"100%（不透明）", "80%", "60%", "40%", "20%"};
+        int[] values = {100, 80, 60, 40, 20};
+        int cur = 0;
+        int now = org.telegram.ox.OxMode.getGlobalOpacity();
+        for (int i = 0; i < values.length; i++) if (values[i] == now) cur = i;
+        org.telegram.ox.ui.component.OxDialog.list(this, labels, i -> {
+            org.telegram.ox.OxMode.setGlobalOpacity(values[i]);
+            rebuild();
+        });
+    }
+
+
     /** 头像形状的中文名。 */
     @NonNull
     private String avatarShapeLabel() {
@@ -1784,6 +1803,15 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             });
         }), lp());
         col.addView(avatarCard, lp());
+        col.addView(gap(GROUP_GAP));
+
+        // 2026-11-12：全局透明度（UI-05/06/14 缺口之一）。
+        col.addView(groupTitle("透明度"), titleLp());
+        LinearLayout opacityCard = card();
+        opacityCard.addView(row("全局透明度", org.telegram.ox.OxMode.getGlobalOpacity() + "%",
+                this::showOpacityPicker), lp());
+        col.addView(opacityCard, lp());
+        col.addView(noteText("100% 不透明（默认）。调低后聊天页背景变透，能看见下层。"), lp());
         col.addView(gap(GROUP_GAP));
 
         col.addView(groupTitle("皮肤"), titleLp());

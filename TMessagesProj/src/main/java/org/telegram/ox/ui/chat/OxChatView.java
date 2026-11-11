@@ -1571,6 +1571,15 @@ public class OxChatView extends FrameLayout {
         int secondary = page.color("secondary", 0xFF4C5C4F);
         int muted = page.color("muted", 0xFF666D60);
 
+        // 2026-11-12：全局透明度（UI-05/06/14）。
+        //
+        // 把用户设的百分比乘到背景色的 alpha 通道上。
+        // 100% = 原样（默认），50% = 半透明，0% = 全透明。
+        int opacity = org.telegram.ox.OxMode.getGlobalOpacity();
+        if (opacity < 100) {
+            int a = (int) (((bg >>> 24) & 0xFF) * (opacity / 100f));
+            bg = (a << 24) | (bg & 0x00FFFFFF);
+        }
         root.setBackgroundColor(bg);
 
         // 浮层处理：顶栏和输入区底下的消息怎么过渡。

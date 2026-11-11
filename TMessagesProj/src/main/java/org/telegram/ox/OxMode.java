@@ -661,6 +661,17 @@ public class OxMode {
      *
      * <p>打开后 {@code OxMemoryStore.recall} 走向量检索而不是关键词。
      */
+    public static int getGlobalOpacity() {
+        int v = prefs().getInt("ox.ui.globalOpacity", 100);
+        return Math.max(0, Math.min(100, v));
+    }
+
+    /** 2026-11-12：设全局透明度（0–100）。 */
+    public static void setGlobalOpacity(int percent) {
+        prefs().edit().putInt("ox.ui.globalOpacity",
+                Math.max(0, Math.min(100, percent))).apply();
+    }
+
     /**
      * 2026-11-12：头像形状（UI-05/06/14 缺口之一）。
      *
