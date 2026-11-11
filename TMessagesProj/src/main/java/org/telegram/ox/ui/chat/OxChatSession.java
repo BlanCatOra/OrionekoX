@@ -326,17 +326,13 @@ public final class OxChatSession {
         // 原来 setStage 零调用方，粒子永远停在 IDLE——用户开了效果看不到
         // 形态切换。这里接上真实事件。
         try{
-            boolean hasCalls = wire.has("tool_calls");
-            boolean isHarness = "harness_event".equals(wire.optString("role"));
-            if (hasCalls || isHarness) {
-                toolStage = org.telegram.ox.ui.shell.OxToolStageView.Stage.CALLING;
-            } else if (outcome != null) {
-                toolStage = outcome.failed()
-                        ? org.telegram.ox.ui.shell.OxToolStageView.Stage.FAILED
-                        : org.telegram.ox.ui.shell.OxToolStageView.Stage.SUCCEEDED;
-            } else if ("assistant".equals(wire.optString("role"))) {
-                toolStage = org.telegram.ox.ui.shell.OxToolStageView.Stage.IDLE;
-            }
+            // X-05：调抽出的纯函数 OxToolStageRules，测试测的也是这一份。
+            org.telegram.ox.ui.shell.OxToolStageView.Stage next = OxToolStageRules.stageForWire(
+                    wire.has("tool_calls"),
+                    wire.optString("role"),
+                    outcome != null,
+                    outcome != null && outcome.failed());
+            if (next != null) toolStage = next;
             List<OxChatEntry> rows=new ArrayList<>();long now=System.currentTimeMillis();
             boolean reply="assistant".equals(wire.getString("role"))&&!wire.has("tool_calls");
             if(reply){

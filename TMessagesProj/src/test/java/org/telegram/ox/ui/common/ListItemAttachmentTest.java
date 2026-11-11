@@ -122,6 +122,21 @@ public class ListItemAttachmentTest {
     }
 
     /** 追加后的串能数出正确条数——这是副标题显示的依据。 */
+    /** X-05：describeAttachments 的文本格式。 */
+    @Test
+    public void describeAttachmentsText() {
+        assertEquals("空应是「还没有附件。」", "还没有附件。",
+                OxListCardActivity.describeAttachments(""));
+        assertEquals("空白应是「还没有附件。」", "还没有附件。",
+                OxListCardActivity.describeAttachments("   "));
+        assertEquals("一个附件", "1 个附件",
+                OxListCardActivity.describeAttachments("/a/1.jpg"));
+        assertEquals("三个附件", "3 个附件",
+                OxListCardActivity.describeAttachments("/a/1.jpg,/a/2.jpg,/a/3.jpg"));
+        assertEquals("多余逗号应被忽略", "2 个附件",
+                OxListCardActivity.describeAttachments("/a/1.jpg,,/a/2.jpg,"));
+    }
+
     @Test
     public void appendedListCountsCorrectly() {
         String list = OxListCardActivity.appendAttachment("", "/a/1.jpg");
@@ -130,13 +145,23 @@ public class ListItemAttachmentTest {
         assertEquals("三个附件", 3, countAttachments(list));
     }
 
-    /** 跟 describeAttachments 同逻辑的计数（测试内联，避免依赖私有方法）。 */
+    /**
+     * X-05：直接调真实的 {@code describeAttachments}，不再复制计数逻辑。
+     *
+     * <p>原来这里内联了一份「跟 describeAttachments 同逻辑」的计数，
+     * 重构出问题测不出来。现在 describeAttachments 是包私有 static，
+     * 测试调的就是生产代码。
+     */
     private static int countAttachments(String raw) {
-        if (raw == null || raw.trim().isEmpty()) return 0;
-        int n = 0;
-        for (String part : raw.split(",")) {
-            if (!part.trim().isEmpty()) n++;
+        String text = OxListCardActivity.describeAttachments(raw == null ? "" : raw);
+        if (text.startsWith("还没有附件")) return 0;
+        // "N 个附件" → N
+        int sp = text.indexOf(' ');
+        if (sp <= 0) return -1;
+        try {
+            return Integer.parseInt(text.substring(0, sp));
+        } catch (NumberFormatException e) {
+            return -1;
         }
-        return n;
     }
 }
