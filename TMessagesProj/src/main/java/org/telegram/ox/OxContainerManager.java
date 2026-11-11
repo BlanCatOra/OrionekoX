@@ -411,6 +411,27 @@ public class OxContainerManager {
                 //
                 // 修法：在 rootfs 里补上这个链接（相对路径，proot 才能正确解析）。
                 fixInterpreterLinks(dir);
+                // 2026-11-12 修：解包后修文件权限。
+                //
+                // 真机实测（Redmi K70 / Android 16 / arm64）：
+                //   proot error: execve("/usr/bin/dash"): No such file or directory
+                //   proot info: possible causes:
+                //     * the program is a script but its interpreter (eg. /bin/sh) was not found;
+                //     * the program is an ELF but its interpreter (eg. ld-linux.so) was not found;
+                //   fatal error: see `libproot.so --help`.
+                //   [终端已退出, 状态 1]
+                //
+                // 根因：Android 的 toybox tar 解包后，所有文件权限被 umask
+                // 压成 700（只有 owner 可执行）。而 proot 在容器里以 root
+                // （uid 0）身份跑，不是 owner（u0_a586）——所以 execve 失败。
+                //
+                // 实测证据（run-as ls -la）：
+                //   -rwx------ 1 u0_a586 u0_a586 121312 bin/dash
+                //   -rwx------ 1 u0_a586 u0_a586 1399416 bin/bash
+                //   两个都是 700，root 读不了。
+                //
+                // 修法：遍历 rootfs，目录 → 755，可执行文件 → 755，其余 → 644。
+                fixPermissions(dir);
 
                 if (!isRootfsReady()) {
                     throw new IllegalStateException("rootfs unpacked but no shell binary");
@@ -438,6 +459,72 @@ public class OxContainerManager {
      *
      * @return 修了多少个
      */
+    /**
+     * 修 rootfs 里的文件权限（2026-11-12）。
+     *
+     * <p><b>为什么需要这个</b>：Android 的 toybox {@code tar} 解包后，
+     * 所有文件权限被 umask 压成 {@code 700}（只有 owner 可执行）。
+     * 而 proot 在容器里以 root（uid 0）身份跑，不是 owner——
+     * {@code execve("/usr/bin/dash")} 直接失败。
+     *
+     * <p>真机实测（Redmi K70 / Android 16 / arm64）：
+     * <pre>
+     *   proot error: execve("/usr/bin/dash"): No such file or directory
+     *   proot info: possible causes:
+     *     * the program is a script but its interpreter (eg. /bin/sh) was not found;
+     *     * the program is an ELF but its interpreter (eg. ld-linux.so) was not found;
+     *   fatal error: see `libproot.so --help`.
+     *   [终端已退出, 状态 1]
+     * </pre>
+     *
+     * <p>实测证据（{@code run-as ls -la}）：
+     * <pre>
+     *   -rwx------ 1 u0_a586 u0_a586  121312 bin/dash
+     *   -rwx------ 1 u0_a586 u0_a586 1399416 bin/bash
+     * </pre>
+     * 两个都是 700，root 读不了。
+     *
+     * <p>修法：目录 → 755，可执行文件 → 755，其余 → 644。
+     * 用 {@code /system/bin/chmod} 批量跑，比 Java 逐个 setExecutable 快得多
+     * （rootfs 有约 2 万个文件）。
+     *
+     * @param root rootfs 根目录
+     * @return -1 表示批量模式（不精确计数），0 表示失败
+     */
+    private static int fixPermissions(@NonNull File root) {
+        try {
+            // 三条 find + chmod：
+            //   1. 所有目录 → 755
+            //   2. 有 u+x 位的文件 → 755（tar 解包后 x 位还在，700 有 x）
+            //   3. 没有 u+x 位的文件 → 644
+            String script =
+                    "cd '" + root.getAbsolutePath() + "' && "
+                    + "find . -type d -exec /system/bin/chmod 755 {} + 2>/dev/null; "
+                    + "find . -type f -perm -u+x -exec /system/bin/chmod 755 {} + 2>/dev/null; "
+                    + "find . -type f ! -perm -u+x -exec /system/bin/chmod 644 {} + 2>/dev/null; "
+                    + "echo done";
+            Process p = Runtime.getRuntime().exec(new String[]{
+                    "/system/bin/sh", "-c", script});
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            StringBuilder out = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) out.append(line);
+            r.close();
+            int code = p.waitFor();
+            if (code == 0 && out.toString().contains("done")) {
+                OxLog.i("OxContainer", "修了 rootfs 文件权限（目录 755 / 可执行 755 / 其余 644）");
+                return -1;
+            }
+            OxLog.w("OxContainer", "修权限失败 code=" + code + " out=" + out);
+            return 0;
+        } catch (Throwable t) {
+            OxLog.w("OxContainer", "修权限异常: " + t.getMessage());
+            return 0;
+        }
+    }
+
+
     /**
      * 补 ELF 解释器软链接。
      *
