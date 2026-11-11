@@ -126,7 +126,13 @@ public class OxDialog {
     private static final float MENU_MAX_W = 280f;
 
     /** 底部面板顶部圆角。M3 bottom-sheets: 28dp。 */
-    private static final float SHEET_RADIUS = 28f;
+    /**
+     * I-04：底部弹层圆角 16dp。
+     *
+     * <p>原来 28dp——和 Chatbox / RikkaHub / Operit 的底部 sheet 都不一样，
+     * 而且和卡片（14dp）、按钮（999dp）对不上。统一到 16dp。
+     */
+    private static final float SHEET_RADIUS = 16f;
     /** 底部面板抓手宽。M3: 32dp。 */
     private static final float GRAB_W = 32f;
     /** 底部面板抓手高。M3: 4dp。 */
@@ -168,7 +174,12 @@ public class OxDialog {
     private static final float TOAST_BOTTOM = 14f;
 
     /** 遮罩不透明度。模态 32%，弱模态 16%。 */
-    private static final float SCRIM_ALPHA = 0.32f;
+    /**
+     * I-04：底部弹层遮罩 0.5。
+     *
+     * <p>原来 0.32 太浅，弹层和背景分不开。I-04 明确要求 rgba(0,0,0,0.5)。
+     */
+    private static final float SCRIM_ALPHA = 0.5f;
     private static final float SCRIM_ALPHA_SOFT = 0.16f;
 
     /** 内联提示条圆角。 */
@@ -1078,6 +1089,9 @@ public class OxDialog {
             w.setAttributes(lp);
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
+        // I-04：点击遮罩关闭，走退场动画。
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.setOnCancelListener(d -> dismissSheetWithAnim(col, dialog));
         dialog.show();
         if (w != null) w.setLayout(Math.min(availableWidth(activity) - dp(activity, 24f), dp(activity, DIALOG_MAX_W)),
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1143,7 +1157,9 @@ public class OxDialog {
         tvTitle.setTypeface(org.telegram.ox.ui.font.OxFonts.medium(activity));
         tvTitle.setTextColor(c.fg);
         tvTitle.setIncludeFontPadding(false);
-        tvTitle.setPadding(dp(activity, 20), 0, dp(activity, 20), dp(activity, 12));
+        // I-04：标题内边距和列表项/按钮统一。
+        tvTitle.setPadding(dp(activity, SHEET_PAD_H), 0,
+                dp(activity, SHEET_PAD_H), dp(activity, 12));
         col.addView(tvTitle, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1178,8 +1194,9 @@ public class OxDialog {
             org.telegram.ox.ui.motion.OxMotion.press(ok);
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            olp.leftMargin = dp(activity, 20);
-            olp.rightMargin = dp(activity, 20);
+            // I-04：和 sheet() 的取消按钮用同一个内边距，宽度才对得齐。
+            olp.leftMargin = dp(activity, SHEET_PAD_H);
+            olp.rightMargin = dp(activity, SHEET_PAD_H);
             olp.topMargin = dp(activity, 12);
             col.addView(ok, olp);
         }
@@ -1196,6 +1213,9 @@ public class OxDialog {
             lp.dimAmount = SCRIM_ALPHA;
             w.setAttributes(lp);
         }
+        // I-04：点击遮罩关闭，走退场动画（不是直接 dismiss）。
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.setOnCancelListener(d -> dismissSheetWithAnim(col, dialog));
         dialog.setOnShowListener(d -> {
             org.telegram.ox.ui.motion.OxMotion.sheetIn(col);
             bindSheetDrag(activity, col, dialog, w);
