@@ -76,11 +76,39 @@ public final class ChatMessage {
      */
     @NonNull
     public static ChatMessage of(@NonNull OxChatEntry entry, @Nullable String dialogId) {
+        return of(entry, dialogId, null);
+    }
+
+    /**
+     * 从原始条目构造，显式指定所属 agent（2026-11-12，UI-14）。
+     *
+     * <p><b>为什么需要这个重载</b>：{@link OxChatEntry#sender} 的注释是
+     * 「agent id that produced this entry (group chats)」——<b>单聊里是空的</b>。
+     *
+     * <p>而 {@code ScopeKey.ofMessage(dialogId, agentId, messageId)} 的 agent
+     * 层靠这个值。单聊时 agentId 为 null，第 6 层（{@code scopes.agent}）
+     * 永远匹配不上——用户给某个 agent 单独配色，聊天页不会有任何变化。
+     *
+     * <p>这个重载让调用方把「当前会话是哪个 agent」传进来，单聊也能命中
+     * agent 作用域。群聊里 {@code entry.sender} 优先（那条消息确实是某个
+     * 特定 agent 发的），没有才用会话级的 agent id。
+     *
+     * @param entry    原始数据
+     * @param dialogId 会话 id
+     * @param agentId  当前会话的 agent id，可空
+     */
+    @NonNull
+    public static ChatMessage of(@NonNull OxChatEntry entry,
+                                 @Nullable String dialogId,
+                                 @Nullable String agentId) {
         String role = entry.role == null ? "unknown" : entry.role;
         String id = entry.id==null?ScopeKey.deriveMessageId(role, entry.ts, entry.content):entry.id;
         Kind kind = inferKind(entry);
-        String agentId = entry.sender;
-        ScopeKey scope = ScopeKey.ofMessage(dialogId, agentId, id);
+        // 群聊：entry.sender 是那条消息的发送者，优先。
+        // 单聊：entry.sender 为空，回落到会话级 agentId。
+        String scopeAgent = (entry.sender != null && !entry.sender.isEmpty())
+                ? entry.sender : agentId;
+        ScopeKey scope = ScopeKey.ofMessage(dialogId, scopeAgent, id);
         return new ChatMessage(id, entry, kind, scope);
     }
 

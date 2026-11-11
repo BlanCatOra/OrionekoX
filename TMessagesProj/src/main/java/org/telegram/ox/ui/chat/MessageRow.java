@@ -369,6 +369,26 @@ final class MessageRow extends FrameLayout {
     }
 
     @Nullable String boundId(){return bound==null?null:bound.id;}
+
+    /**
+     * 当前消息的作用域（2026-11-12，UI-14）。
+     *
+     * <p><b>为什么需要这个方法</b>：ChatMessage.scope 从 2026-11-11 就算出来了
+     * （ScopeKey.ofMessage(dialogId, agentId, messageId)），但 MessageRow 里
+     * 所有 SkinEngine.resolve(...) 的第 4 个参数都硬编码 null——等于永远用
+     * ScopeKey.GLOBAL。
+     *
+     * <p>结果：七层合并链的第 5-7 层（会话 / agent / 单条消息）在渲染路径上
+     * 是死代码。用户给某个 agent 单独配色，界面上不会有任何变化。
+     *
+     * <p>这个方法把 bound 的 scope 接进解析调用。bound 为 null 时回落 GLOBAL
+     * （resolve 内部会把 null 当 GLOBAL，所以直接返回 null 也安全）。
+     */
+    @Nullable
+    private org.telegram.ox.ui.skin.ScopeKey scopeOf() {
+        return bound == null ? null : bound.scope;
+    }
+
     boolean isExpanded(){return expanded;}
     private void updateExpandDescription(){
         flatRow.setContentDescription(flatLabel.getText()+" · "+flatMeta.getText()+" · "+(expanded?"收起详情":"展开详情"));
@@ -754,7 +774,7 @@ final class MessageRow extends FrameLayout {
     void reapplyStyle() {
         if (bound == null) return;
 
-        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, scopeOf());
         int text = page.color("foreground", 0xFF0A251F);
         int secondary = page.color("secondary", 0xFF4C5C4F);
         int muted = page.color("muted", 0xFF666D60);
@@ -825,7 +845,7 @@ final class MessageRow extends FrameLayout {
         org.telegram.ox.ui.shell.OxAction.apply(openOutput,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
 
         // 头像：入向用 surface，出向用 accentSoft
-        ResolvedStyle av = SkinEngine.resolve("avatar", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle av = SkinEngine.resolve("avatar", null, SkinEngine.STATE_DEFAULT, scopeOf());
         int avBg = bound.isOut() ? page.color("accentSoft", 0xFFF6F0DC)
                 : av.color("background", 0xFFFFFCF3);
         int avFg = bound.isOut() ? page.color("accentText", 0xFF567500)
@@ -873,6 +893,12 @@ final class MessageRow extends FrameLayout {
      * 按 surface 算出来的颜色在这里会差一截，所以按真实卡片底再提。
      */
     private static int legibleOnCard(int color, boolean dark) {
+        // 2026-11-12：这里保持 null（= GLOBAL）。
+        //
+        // 这个方法是 static，拿不到 bound 的 scope。它只用来把标签色提到
+        // 在卡片底上能读——卡片底是页面底色的 0x14/0x0A 叠加，作用域对
+        // 它的影响远小于对正文的影响。为了一处可读性调整把整个方法改成
+        // 实例方法，代价大于收益。
         ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
         int bg = page.color("background", dark ? 0xFF101318 : 0xFFFFFFFF);
         int alpha = dark ? 0x14 : 0x0A;

@@ -51,6 +51,22 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
 
     /** 当前 agent。setupRuntime 里赋值，Sink 回调里读。 */
     @Nullable private org.telegram.ox.OxAgent currentAgent;
+
+    /**
+     * 构造消息，带上当前会话的 agent id（2026-11-12，UI-14）。
+     *
+     * <p>之前所有调用点都是 {@code ChatMessage.of(e, "perf-dialog")}——
+     * dialogId 硬编码成 "perf-dialog"，agentId 靠 {@code entry.sender}，
+     * 而单聊里 sender 是空的。结果 {@code ScopeKey} 的 agent 层永远是 null，
+     * {@code scopes.agent} 匹配不上。
+     *
+     * <p>现在把 currentAgent.id 传进去，单聊也能命中 agent 作用域。
+     */
+    @NonNull
+    private ChatMessage chatMessage(@NonNull org.telegram.ox.OxChatEntry e) {
+        return ChatMessage.of(e, "perf-dialog",
+                currentAgent == null ? null : currentAgent.id);
+    }
     @Nullable private android.window.OnBackInvokedCallback systemBack;
     @Nullable private OxAttachPanel attachments;
     @Nullable private OxAttachmentController attachmentDraft;
@@ -158,6 +174,18 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         if (currentAgent != null) {
             ChatMessage.setInboundName(currentAgent.name);
         }
+
+        // 2026-11-12（UI-14）：把会话级作用域交给 chat 视图。
+        //
+        // 之前 OxChatView 里所有 SkinEngine.resolve(...) 都传 null（= GLOBAL），
+        // 所以用户给某个 agent 单独配的页面底色 / 顶栏 / 输入区样式在聊天页上
+        // 完全看不到——scopes.agent 那条链路是死的。
+        //
+        // 现在按当前 agent 建一个 ScopeKey，页面级解析都吃它。
+        // 必须在 setupRuntime 之后（currentAgent 在那里才解析出来）。
+        chat.setScope(currentAgent == null
+                ? org.telegram.ox.ui.skin.ScopeKey.GLOBAL
+                : org.telegram.ox.ui.skin.ScopeKey.ofAgent("perf-dialog", currentAgent.id));
 
         // 磁盘草稿优先于 Bundle（D02）。
         //
@@ -370,7 +398,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         }
         List<ChatMessage> out = new ArrayList<>(entries.size());
         for (OxChatEntry e : entries) {
-            ChatMessage m = ChatMessage.of(e, "perf-dialog");
+            ChatMessage m = chatMessage(e);
             if (m.kind == ChatMessage.Kind.TOOL) {
                 // 折叠卡：从 payload 还原工具名和输出。
                 // 老记录（payload 为空）仍按扁平行显示，只是展开体是空的。
@@ -474,7 +502,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
 
             OxChatEntry e = new OxChatEntry(role, content, ts);
             e.sender = sender;
-            out.add(ChatMessage.of(e, "perf-dialog"));
+            out.add(chatMessage(e));
         }
         return out;
     }
@@ -595,7 +623,9 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                                    @NonNull String content, long ts) {
         OxChatEntry e = new OxChatEntry(role, content, ts);
         e.sender = sender;
-        return ChatMessage.of(e, "perf-dialog");
+        // 这是 static 的演示数据构造器，拿不到 currentAgent。
+        // sender 已经显式给了，直接用它当 agent 作用域。
+        return ChatMessage.of(e, "perf-dialog", sender);
     }
 
     /**
@@ -722,13 +752,13 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         if(state.version!=sessionVersion||!java.util.Objects.equals(lastSessionError,state.error)){
             List<ChatMessage> rows=new ArrayList<>();
             for(OxChatEntry entry:state.entries){
-                ChatMessage message=ChatMessage.of(entry,"perf-dialog");
+                ChatMessage message=chatMessage(entry);
                 if(message.kind==ChatMessage.Kind.TOOL){String[] payload=parseFlatPayload(entry.payload);message.flatTitle=payload==null?null:payload[0];message.flatBody=payload==null?null:payload[1];}
                 rows.add(message);
             }
             if(!state.error.isEmpty()){
                 OxChatEntry notice=new OxChatEntry("system",state.error,0);notice.sender="系统";notice.id="session-error:"+state.error;
-                rows.add(ChatMessage.of(notice,"perf-dialog"));
+                rows.add(chatMessage(notice));
             }
             chat.replaceConversation(rows,state.streaming);replaced=true;sessionVersion=state.version;lastSessionError=state.error;
         }
@@ -803,7 +833,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
     /** 往聊天里插一条系统提示。 */
     private void appendSystemLine(@NonNull String text) {
         OxChatEntry e = new OxChatEntry("system", text, System.currentTimeMillis());
-        chat.adapter().append(ChatMessage.of(e, "perf-dialog"));
+        chat.adapter().append(chatMessage(e));
         chat.scrollToBottom();
     }
 
@@ -813,11 +843,44 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         return s.length() <= max ? s : s.substring(0, max) + "…";
     }
 
+    /**
+     * 按当前会话作用域解析页面底色（2026-11-12，UI-14）。
+     *
+     * <p>0 表示「没有作用域覆盖，用默认」。非 0 时调用方用它当 DecorView 底色。
+     *
+     * <p>为什么要有这个判断：现代材质模式下 DecorView 底色是
+     * {@code OxMaterial.background(dark)} 硬编码的，完全绕过 SkinEngine。
+     * 只有真的存在作用域覆盖时才值得覆盖它——否则全局解析结果也会被
+     * 当成「作用域色」，语义就混了。
+     */
+    private int scopedPageBackground() {
+        try {
+            if (org.telegram.ox.ui.skin.SkinEngine.document() == null) return 0;
+            org.telegram.ox.ui.skin.ScopeKey sk = currentAgent == null
+                    ? org.telegram.ox.ui.skin.ScopeKey.GLOBAL
+                    : org.telegram.ox.ui.skin.ScopeKey.ofAgent("perf-dialog", currentAgent.id);
+            if (org.telegram.ox.ui.skin.SkinEngine.document().scopeChain(sk).isEmpty()) {
+                return 0;
+            }
+            org.telegram.ox.ui.skin.ResolvedStyle page =
+                    org.telegram.ox.ui.skin.SkinEngine.resolve(
+                            "page", null, org.telegram.ox.ui.skin.SkinEngine.STATE_DEFAULT, sk);
+            return page.color("background", 0);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     private void applyBarColors() {
         int bg = 0xFFF6F2E9;
         if (SkinEngine.document() != null) {
+            // 2026-11-12（UI-14）：状态栏/导航栏也跟着会话作用域走，
+            // 否则页面变红了、状态栏还是全局色，接缝处会露馅。
+            org.telegram.ox.ui.skin.ScopeKey sk = currentAgent == null
+                    ? org.telegram.ox.ui.skin.ScopeKey.GLOBAL
+                    : org.telegram.ox.ui.skin.ScopeKey.ofAgent("perf-dialog", currentAgent.id);
             org.telegram.ox.ui.skin.ResolvedStyle page =
-                    SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+                    SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, sk);
             bg = page.color("background", 0xFFF6F2E9);
         }
         getWindow().setStatusBarColor(bg);
@@ -838,7 +901,11 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
      */
     private void applyLightSystemBars() {
         if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
-            org.telegram.ox.ui.shell.OxMaterialScene.styleSystemBars(this, org.telegram.ox.ui.skin.SkinEngine.isDark());
+            // 2026-11-12（UI-14）：把作用域解析出的页面底色传进去。
+            // 不传的话 styleSystemBars 会用 OxMaterial.background(dark) 硬编码色，
+            // 把 applyBarColors() 里算好的作用域色覆盖掉。
+            org.telegram.ox.ui.shell.OxMaterialScene.styleSystemBars(
+                    this, org.telegram.ox.ui.skin.SkinEngine.isDark(), scopedPageBackground());
             return;
         }
         if (android.os.Build.VERSION.SDK_INT < 30) return;

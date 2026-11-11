@@ -122,6 +122,18 @@ public class OxChatView extends FrameLayout {
     @Nullable private View topFade;
     @Nullable private View bottomFade;
 
+    /**
+     * 页面级作用域（2026-11-12，UI-14）。
+     *
+     * <p>聊天页的整体背景、顶栏、输入区都按这个作用域解析。
+     * 之前这些 resolve 全传 null（= GLOBAL），所以用户给某个 agent
+     * 单独配的页面底色在聊天页上看不到。
+     *
+     * <p>由 {@code OxChatActivity} 在解析出 currentAgent 后设置。
+     * null = GLOBAL（默认）。
+     */
+    @Nullable private org.telegram.ox.ui.skin.ScopeKey scope;
+
     @Nullable private OnSend onSend;
     @Nullable private OnSendAttachment onSendAttachment;
     private final OxDraftIdentity draftIdentity=new OxDraftIdentity();
@@ -154,6 +166,23 @@ public class OxChatView extends FrameLayout {
     /** LB29：权限胶囊（顶栏右侧，点开展开真实授权状态）。 */
     @Nullable private org.telegram.ox.ui.shell.OxPermissionPillView permissionPill;
     public void setOnAttach(@Nullable Runnable action){onAttach=action;}
+
+    /**
+     * 设置页面级作用域并重刷样式（2026-11-12，UI-14）。
+     *
+     * @param scope 会话级作用域（{@code ScopeKey.ofAgent(dialogId, agentId)}），
+     *              null = GLOBAL
+     */
+    public void setScope(@Nullable org.telegram.ox.ui.skin.ScopeKey scope) {
+        this.scope = scope;
+        applyStyle();
+    }
+
+    /** 页面级作用域，null = GLOBAL。 */
+    @Nullable
+    public org.telegram.ox.ui.skin.ScopeKey getScope() {
+        return scope;
+    }
     public View attachmentAnchor(){return attachBtn;}
     public String draftText(){return input.getText().toString();}
 
@@ -1565,7 +1594,7 @@ public class OxChatView extends FrameLayout {
 
     private void applyStyle() {
         if (org.telegram.ox.ui.shell.OxMaterial.enabled()) { applyModernStyle(); return; }
-        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, scope);
         int bg = page.color("background", 0xFFF6F2E9);
         int fg = page.color("foreground", 0xFF0A251F);
         int secondary = page.color("secondary", 0xFF4C5C4F);
@@ -1586,7 +1615,7 @@ public class OxChatView extends FrameLayout {
         applyOverlay();
 
         // 顶栏胶囊
-        ResolvedStyle hd = SkinEngine.resolve("header", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle hd = SkinEngine.resolve("header", null, SkinEngine.STATE_DEFAULT, scope);
         int hdBg = hd.color("background", 0xFFFFFCF3);
         int hdBorder = hd.color("borderColor", 0xFFDAD9CD);
         float hdRadius = hd.dimen("radius", OxChatSpec.HEADER_PILL_RADIUS);
@@ -1605,7 +1634,7 @@ public class OxChatView extends FrameLayout {
 
         // 输入区：按当前形态上样式。SPLIT 是三个控件各自悬浮，
         // CAPSULE 是整条一个胶囊。两者都在这里统一处理，避免互相覆盖。
-        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, scope);
 
         if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) {
             GradientDrawable composerDraw = new GradientDrawable();
@@ -1751,7 +1780,7 @@ public class OxChatView extends FrameLayout {
             if (bottomFade != null) bottomFade.setVisibility(GONE);
             return;
         }
-        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, scope);
         int bg = page.color("background", 0xFFF6F2E9);
 
         if (OxChatSpec.overlayForm == OxChatSpec.OVERLAY_BLUR) {
@@ -1863,7 +1892,7 @@ public class OxChatView extends FrameLayout {
     /** 独立悬浮的圆形按钮底。 */
     @NonNull
     private GradientDrawable floatingCircle() {
-        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, scope);
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);
         d.setColor(cp.color("fieldBackground", 0xFFFFFCF3));
@@ -2039,7 +2068,7 @@ public class OxChatView extends FrameLayout {
     /** 独立悬浮的输入框底。 */
     @NonNull
     private GradientDrawable floatingField() {
-        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle cp = SkinEngine.resolve("composer", null, SkinEngine.STATE_DEFAULT, scope);
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setColor(cp.color("fieldBackground", 0xFFFFFCF3));
@@ -2057,7 +2086,7 @@ public class OxChatView extends FrameLayout {
      */
     @NonNull
     private GradientDrawable composerBackground() {
-        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, scope);
         int surface = page.color("surface", 0xFFFFFCF3);
         int border = page.color("borderColor", 0xFFDAD9CD);
 

@@ -56,10 +56,28 @@ public final class OxMaterialScene extends FrameLayout {
     }
 
     public static void styleSystemBars(android.app.Activity activity, boolean dark) {
+        styleSystemBars(activity, dark, 0);
+    }
+
+    /**
+     * 同 {@link #styleSystemBars(Activity, boolean)}，但允许指定 DecorView 底色。
+     *
+     * <p><b>为什么需要这个重载</b>（2026-11-12，UI-14）：原来 DecorView 底色
+     * 硬编码 {@code OxMaterial.background(dark)}，完全绕过 {@code SkinEngine}。
+     * 结果：用户给某个 agent 单独配的页面底色（{@code scopes.agent}）在
+     * 聊天页上看不到——{@code OxChatActivity.applyBarColors()} 里算出来的
+     * 作用域色被这一行覆盖掉。
+     *
+     * @param decorBackground 0 = 用默认 {@code OxMaterial.background(dark)}；
+     *                        非 0 = 用这个颜色（带作用域的解析结果）
+     */
+    public static void styleSystemBars(android.app.Activity activity, boolean dark,
+                                       int decorBackground) {
         android.view.Window window = activity.getWindow();
         window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
         window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
-        window.getDecorView().setBackgroundColor(OxMaterial.background(dark));
+        window.getDecorView().setBackgroundColor(
+                decorBackground == 0 ? OxMaterial.background(dark) : decorBackground);
         int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         if (Build.VERSION.SDK_INT >= 26) mask |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         int flags = window.getDecorView().getSystemUiVisibility();
