@@ -59,6 +59,19 @@ public final class OxRuntime {
                 return t;
             });
         }
+        // P1-1：后台预热 memory 数据库，让 v4 → v5 迁移在启动时就跑完。
+        //
+        // 原来 OxMemoryStore 只在工具调用时才初始化，数据库一直是旧版本。
+        // 放后台线程：迁移要建 13 张表，不能卡启动。
+        if (ioPool != null) {
+            ioPool.execute(() -> {
+                try {
+                    org.telegram.ox.OxMemoryStore.warmUp();
+                } catch (Throwable ignored) {
+                    // 预热失败不影响启动
+                }
+            });
+        }
     }
 
     /**

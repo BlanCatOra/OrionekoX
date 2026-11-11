@@ -37,7 +37,8 @@ import java.util.Set;
 public class OxMemoryStore {
 
     private static final String DB_NAME = "oxmemory.db";
-    private static final int DB_VERSION = 4;
+    /** P1-1：v4 → v5，加 13 张 v4 表。 */
+    private static final int DB_VERSION = 5;
     private static final int VEC_DIM = 128;
     private static final int MAX_ROWS_PER_AGENT = 4000;
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
@@ -129,9 +130,15 @@ public class OxMemoryStore {
                     + "dim INTEGER NOT NULL,"
                     + "built_at INTEGER NOT NULL,"
                     + "PRIMARY KEY(agent_id, mem_id))");
+            // P1-1：建 13 张 v4 表（ox_turns / ox_memory_notes / ...）。
+            org.telegram.ox.memory.OxDatabase.createAllTablesFor(d);
         }
 
         @Override public void onUpgrade(SQLiteDatabase d, int oldVersion, int newVersion) {
+            // P1-1：v4 → v5 建 13 张新表 + 迁向量。只建不删，旧数据保留。
+            if (oldVersion < 5) {
+                org.telegram.ox.memory.OxDatabase.migrateToV5(d);
+            }
             if (oldVersion < 2) {
                 d.execSQL("ALTER TABLE memories ADD COLUMN difficulty REAL NOT NULL DEFAULT 5");
                 d.execSQL("ALTER TABLE memories ADD COLUMN valid_from INTEGER NOT NULL DEFAULT 0");
@@ -158,6 +165,20 @@ public class OxMemoryStore {
                         + "built_at INTEGER NOT NULL,"
                         + "PRIMARY KEY(agent_id, mem_id))");
             }
+        }
+    }
+
+    /**
+     * P1-1：启动时预热数据库。
+     *
+     * <p>只做一件事：打开数据库，触发 {@code onCreate} / {@code onUpgrade}，
+     * 让 13 张 v4 表在启动时就建好。不读不写业务数据。
+     */
+    public static void warmUp() {
+        try {
+            db();
+        } catch (Throwable ignored) {
+            // 预热失败不影响启动
         }
     }
 
