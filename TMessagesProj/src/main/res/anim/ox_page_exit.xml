@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  页面退场：淡出 + 向右 8dp。
+  J-06 前进转场：旧页左移 + 淡出。
 
-  时长 200ms，曲线 emphasizedAccelerate cubic-bezier(0.3, 0, 0.8, 0.15)。
-  退场比进场快一倍，让旧页面先让位，符合 M3 的 accelerate 语义。
+  shared axis X：translationX 0 → -30%，300ms。
+  与 ox_page_enter 同时跑，两页一起动，形成「推走」的感觉。
 -->
 <set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:interpolator="@android:interpolator/accelerate_cubic">
+    android:interpolator="@android:interpolator/decelerate_cubic">
     <alpha
         android:fromAlpha="1.0"
         android:toAlpha="0.0"
-        android:duration="200" />
+        android:duration="300" />
     <translate
         android:fromXDelta="0"
-        android:toXDelta="8dp"
-        android:duration="200" />
+        android:toXDelta="-30%p"
+        android:duration="300" />
 </set>

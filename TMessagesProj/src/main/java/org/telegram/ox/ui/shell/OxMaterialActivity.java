@@ -19,6 +19,22 @@ public abstract class OxMaterialActivity extends Activity {
         org.telegram.ox.ui.skin.SkinSwitcher.followSystem(this);
     }
 
+    /**
+     * J-06：返回转场统一。
+     *
+     * <p>所有 OxUI 页面都继承这个类，重写 finish() 后每个页面的返回
+     * 都走反向 shared axis（当前页右滑走、上一页左滑回，250ms）。
+     *
+     * <p>首页（OxHomeActivity）没有「上一页」，返回就是退出应用，
+     * 用 isTaskRoot() 判断，避免退出时播一个没有目标的转场。
+     */
+    @Override public void finish() {
+        super.finish();
+        if (!isTaskRoot()) {
+            org.telegram.ox.ui.motion.OxMotion.applyPageTransitionBack(this);
+        }
+    }
+
     @Override public void setContentView(View view) {
         setContentView(view, new ViewGroup.LayoutParams(-1, -1));
     }

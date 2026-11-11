@@ -575,6 +575,46 @@ public final class OxMotion {
         }
     }
 
+    /**
+     * J-06：返回转场。
+     *
+     * <p>反向 shared axis X：当前页向右滑走，上一页从左滑回。
+     * 250ms，比前进的 300ms 快——退出要干脆。
+     */
+    public static void applyPageTransitionBack(@NonNull android.app.Activity a) {
+        if (reduced()) {
+            a.overridePendingTransition(0, 0);
+            return;
+        }
+        int in = animRes(a, "ox_page_enter_back");
+        int out = animRes(a, "ox_page_exit_back");
+        if (in != 0 && out != 0) {
+            a.overridePendingTransition(in, out);
+        }
+    }
+
+    /**
+     * J-06：同级切换（tab）转场。
+     *
+     * <p>同级没有前后关系，只做 200ms 淡入淡出，不做位移。
+     */
+    public static void applyPageTransitionFade(@NonNull android.app.Activity a) {
+        if (reduced()) {
+            a.overridePendingTransition(0, 0);
+            return;
+        }
+        int in = animRes(a, "ox_page_fade_in");
+        int out = animRes(a, "ox_page_fade_out");
+        if (in != 0 && out != 0) {
+            a.overridePendingTransition(in, out);
+        }
+    }
+
+    /** 按名字取 anim 资源 id，取不到返回 0。 */
+    private static int animRes(@NonNull Context c, @NonNull String name) {
+        return c.getResources().getIdentifier(name, "anim", c.getPackageName());
+    }
+
     /** 页面出场的动画资源。 */
     public static int pageExitAnim(@NonNull Context c) {
         if (reduced()) return 0;

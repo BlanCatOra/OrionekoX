@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  J-06 返回转场：上一页从左滑回 + 淡入。
+
+  反向 shared axis X：translationX -30% → 0，250ms。
+  返回比前进快（250 < 300），符合「退出要干脆」的惯例。
+-->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/decelerate_cubic">
+    <alpha
+        android:fromAlpha="0.0"
+        android:toAlpha="1.0"
+        android:duration="250" />
+    <translate
+        android:fromXDelta="-30%p"
+        android:toXDelta="0"
+        android:duration="250" />
+</set>
