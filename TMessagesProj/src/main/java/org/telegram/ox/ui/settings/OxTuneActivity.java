@@ -254,22 +254,43 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         }
 
         final java.util.List<org.telegram.ox.OxAgent> list = agents;
-        String[] labels = new String[list.size() + 1];
+
+        // 2026-11-12（UI-14 第二轮）：加会话层。
+        //
+        // 之前只列 agent。但七层合并链有 5/6/7 三层：会话 / agent / 消息。
+        // 会话层的 id 就是 agent id（OxAgentStore 一个 agent 一个 chat.json），
+        // 所以这里两类都列出来，用户能明确选「改这个会话」还是「改这个 agent」。
+        //
+        // 区别：会话层只影响这个会话的页面；agent 层影响这个 agent 出现的
+        // 所有地方（包括群聊里它发的消息）。
+        String[] labels = new String[list.size() * 2 + 1];
         labels[0] = "\u5168\u5c40\uff08\u6240\u6709\u4f1a\u8bdd\uff09";
         for (int i = 0; i < list.size(); i++) {
             String n = list.get(i).name;
-            labels[i + 1] = "Agent\uff1a" + (n == null || n.isEmpty() ? list.get(i).id : n);
+            String shown = (n == null || n.isEmpty()) ? list.get(i).id : n;
+            labels[1 + i] = "\u4f1a\u8bdd\uff1a" + shown;
+            labels[1 + list.size() + i] = "Agent\uff1a" + shown;
         }
 
         org.telegram.ox.ui.component.OxDialog.list(this, labels, idx -> {
             if (idx == 0) {
                 currentScope = null;
                 view.setScope(null, null);
-            } else {
+                return;
+            }
+            int n = list.size();
+            if (idx <= n) {
+                // 会话层（第 5 层）
                 org.telegram.ox.OxAgent a = list.get(idx - 1);
+                currentScope = "dialog:" + a.id;
+                String name = a.name == null || a.name.isEmpty() ? a.id : a.name;
+                view.setScope(currentScope, "\u4f1a\u8bdd\u00b7" + name);
+            } else {
+                // agent 层（第 6 层）
+                org.telegram.ox.OxAgent a = list.get(idx - 1 - n);
                 currentScope = "agent:" + a.id;
-                String n = a.name == null || a.name.isEmpty() ? a.id : a.name;
-                view.setScope(currentScope, n);
+                String name = a.name == null || a.name.isEmpty() ? a.id : a.name;
+                view.setScope(currentScope, name);
             }
         });
     }
@@ -280,6 +301,39 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
      * <p>写的是 SkinDocument.scopes.agent.<agentId>，走
      * putAgentScope。七层合并链的第 6 层，只对这个 agent 生效。
      */
+    /**
+     * 把元素覆盖写进会话作用域（2026-11-12，UI-14 第二轮）。
+     *
+     * <p>写的是 SkinDocument.scopes.dialog.<dialogId>，走 putDialogScope。
+     * 七层合并链的第 5 层，只对这个会话生效。
+     */
+    private void saveDialogScopeOverride(@NonNull String dialogId,
+            @NonNull String key,
+            @NonNull org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props props) {
+        try {
+            org.telegram.ox.ui.skin.SkinDocument doc =
+                    org.telegram.ox.ui.skin.SkinEngine.document();
+            if (doc == null) return;
+
+            org.json.JSONObject existing = doc.dialogScope(dialogId);
+            org.json.JSONObject merged = existing == null
+                    ? new org.json.JSONObject()
+                    : new org.json.JSONObject(existing.toString());
+            merged.put(key, props.toJson());
+            doc.putDialogScope(dialogId, merged);
+
+            org.telegram.ox.ui.skin.SkinStore store =
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+            boolean ok = store.saveCurrent(doc);
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    ok ? "\u5df2\u4fdd\u5b58\u5230\u4f1a\u8bdd\u4f5c\u7528\u57df"
+                       : "\u4fdd\u5b58\u5931\u8d25");
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    "\u4fdd\u5b58\u5931\u8d25\uff1a" + t.getMessage());
+        }
+    }
+
     private void saveAgentScopeOverride(@NonNull String agentId,
             @NonNull String key,
             @NonNull org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props props) {
@@ -317,6 +371,10 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         // SkinDocument 的 scopes.agent.<id>，别的 agent 和全局都不受影响。
         if (currentScope != null && currentScope.startsWith("agent:")) {
             saveAgentScopeOverride(currentScope.substring("agent:".length()), key, props);
+            return;
+        }
+        if (currentScope != null && currentScope.startsWith("dialog:")) {
+            saveDialogScopeOverride(currentScope.substring("dialog:".length()), key, props);
             return;
         }
         try {
