@@ -115,6 +115,42 @@ public final class OxChatSession {
      *
      * @return 释放的 MB；每个会话按 1 MB 估
      */
+    /**
+     * P7：插件进程表（进程内单例）。
+     *
+     * <p>不落盘——崩溃计数只在本次进程有效。重启后清零是合理的：
+     * 用户重启应用说明愿意再试一次。
+     */
+    private static org.telegram.ox.perf.OxProcessManager.Registry pluginRegistry() {
+        if (sPluginRegistry == null) {
+            synchronized (OxChatSession.class) {
+                if (sPluginRegistry == null) {
+                    sPluginRegistry = org.telegram.ox.perf.OxProcessManager.newRegistry();
+                }
+            }
+        }
+        return sPluginRegistry;
+    }
+
+    /** P7：插件进程表单例。 */
+    private static volatile org.telegram.ox.perf.OxProcessManager.Registry sPluginRegistry;
+
+    /**
+     * P7：插件是否已放弃（连续崩 3 次）。
+     *
+     * <p>调用方可以据此跳过插件，避免每次发消息都白等一次。
+     */
+    static boolean isPluginGivenUp(@NonNull String agentId) {
+        try {
+            org.telegram.ox.perf.OxProcessManager.Entry e =
+                    pluginRegistry().get("plugin:" + agentId);
+            return e != null
+                    && org.telegram.ox.perf.OxProcessManager.STATE_GIVEN_UP.equals(e.state);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     static int evictIdle() {
         int removed = 0;
         synchronized (OxChatSession.class) {
@@ -375,6 +411,29 @@ public final class OxChatSession {
             }
         }catch(Throwable pluginFailure){
             org.telegram.ox.OxRuntime.e("OxChatSession.plugins",pluginFailure);
+            // P7 接线：插件崩溃记进进程表。
+            //
+            // 为什么需要这一步：v4 P7 写了 OxProcessManager
+            // （三类进程隔离 + 崩溃计数 + 重起决策 + 放弃阈值），
+            // 但一处都没被调用。插件崩了只记一行日志，
+            // 下次还会崩，用户每次发消息都白等一次。
+            //
+            // 这里把「插件崩了」记进进程表。连续崩 3 次后
+            // OxProcessManager 会标记 given_up，下次可以据此跳过插件。
+            //
+            // 失败不影响聊天——记录崩溃本身不该再抛。
+            try{
+                org.telegram.ox.perf.OxProcessManager.Registry reg=
+                        pluginRegistry();
+                String pid="plugin:"+config.id;
+                if(reg.get(pid)==null)reg.register(pid,org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN);
+                org.telegram.ox.perf.OxProcessManager.CrashEvent ev=
+                        reg.onCrash(pid,String.valueOf(pluginFailure.getMessage()),
+                                android.os.SystemClock.uptimeMillis());
+                org.telegram.ox.OxRuntime.d("OxChatSession.pluginCrash: "+ev);
+            }catch(Throwable ignored){
+                // 记录崩溃失败不该影响聊天
+            }
         }
         if(groupId!=0)system+="\n\n每个成员独立回复当前消息；标为其他群成员的历史发言来自对方，不是你。当前轮其他成员的回复尚不可见。";
         if(!system.trim().isEmpty()){
