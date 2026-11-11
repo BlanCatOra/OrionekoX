@@ -277,6 +277,76 @@ class Registry:
 # deterministic fake harness (tests only; exposed when --enable-fake)
 
 
+def _describe_attachment(a: dict) -> str:
+    """Harness protocol behavior."""
+    path = a.get("path") or ""
+    name = os.path.basename(path) if path else "?"
+    try:
+        size = os.path.getsize(path)
+    except OSError as exc:
+        return f"{name}(unreadable:{type(exc).__name__})"
+
+    if size == 0:
+        return f"{name}(empty)"
+
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(64)
+    except OSError as exc:
+        return f"{name}(unreadable:{type(exc).__name__})"
+
+    # PNG: magic + IHDR width/height
+    if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+        w = int.from_bytes(head[16:20], "big")
+        h = int.from_bytes(head[20:24], "big")
+        return f"{name}(png:{w}x{h},{size}B)"
+
+    # JPEG: FFD8FF, scan SOF segment for width/height
+    if head[:3] == b"\xff\xd8\xff":
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read(65536)
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = data[i + 1]
+                if marker in (0xC0, 0xC1, 0xC2, 0xC3):
+                    h = int.from_bytes(data[i + 5:i + 7], "big")
+                    w = int.from_bytes(data[i + 7:i + 9], "big")
+                    return f"{name}(jpeg:{w}x{h},{size}B)"
+                seg = int.from_bytes(data[i + 2:i + 4], "big")
+                i += 2 + seg
+        except OSError:
+            pass
+        return f"{name}(jpeg:{size}B)"
+
+    # GIF: GIF87a / GIF89a, little-endian width/height
+    if head[:4] == b"GIF8" and len(head) >= 10:
+        w = int.from_bytes(head[6:8], "little")
+        h = int.from_bytes(head[8:10], "little")
+        return f"{name}(gif:{w}x{h},{size}B)"
+
+    # WebP: RIFF....WEBP
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return f"{name}(webp:{size}B)"
+
+    # Text: decodable as UTF-8 -> first line + line count
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read(4096)
+        lines_n = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+        first = text.split("\n", 1)[0][:60]
+        return f"{name}(text:{lines_n}lines,{size}B,first={first!r})"
+    except (UnicodeDecodeError, OSError):
+        pass
+
+    # Other: size + first 8 magic bytes
+    return f"{name}(bin:{size}B,magic={head[:8].hex()})"
+
+
+
 def fake_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int):
     yield {"type": "session", "session_id": sess.id, "native_session": sess.id}
     yield {"type": "status", "state": "thinking", "harness": "fake"}
@@ -290,7 +360,10 @@ def fake_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int)
         time.sleep(1.0)
     parts = [f"fake:{prompt}"]
     if attachments:
-        parts.append("attachments=" + ",".join(a["path"] for a in attachments))
+        descs = []
+        for a in attachments:
+            descs.append(_describe_attachment(a))
+        parts.append("attachments=" + ";".join(descs))
     yield {"type": "text", "text": parts[0]}
     yield {"type": "tool_call", "id": "fake-1", "name": "echo",
            "arguments": json.dumps({"text": prompt[:200]}, ensure_ascii=False)}

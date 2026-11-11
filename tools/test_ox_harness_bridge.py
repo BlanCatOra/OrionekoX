@@ -584,5 +584,165 @@ class HarnessRegistryTest(unittest.TestCase):
         self.assertNotIn("not-a-harness", bridge.HARNESSES)
 
 
+class MediaAttachmentTest(unittest.TestCase):
+    """Harness protocol behavior."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    # ── 造测试文件 ──
+
+    def _png(self, name="a.png", w=800, h=600):
+        # 最小 PNG 头：magic + IHDR 长度/类型 + 宽高
+        data = (b"\x89PNG\r\n\x1a\n"
+                + b"\x00\x00\x00\x0dIHDR"
+                + w.to_bytes(4, "big") + h.to_bytes(4, "big")
+                + b"\x08\x02\x00\x00\x00"
+                + b"\x00" * 16)
+        p = self.dir / name
+        p.write_bytes(data)
+        return p
+
+    def _gif(self, name="a.gif", w=320, h=240):
+        data = (b"GIF89a"
+                + w.to_bytes(2, "little") + h.to_bytes(2, "little")
+                + b"\x00" * 16)
+        p = self.dir / name
+        p.write_bytes(data)
+        return p
+
+    def _webp(self, name="a.webp"):
+        data = b"RIFF" + (100).to_bytes(4, "little") + b"WEBPVP8 " + b"\x00" * 32
+        p = self.dir / name
+        p.write_bytes(data)
+        return p
+
+    def _text(self, name="a.txt", body="第一行\n第二行\n第三行"):
+        p = self.dir / name
+        p.write_text(body, encoding="utf-8")
+        return p
+
+    def _binary(self, name="a.bin", body=b"\xff\xfe\xfd\xfc\xfb\xfa\xf9\xf8rest"):
+        # 用非法 UTF-8 字节（0xFF 0xFE 是 UTF-16 BOM 但单独出现不合法）
+        # 这样才会落到「二进制」分支，而不是被当文本读
+        p = self.dir / name
+        p.write_bytes(body)
+        return p
+
+    # ── 断言 ──
+
+    def test_png_dimensions_are_read(self):
+        p = self._png(w=800, h=600)
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("png:800x600", d,
+                      f"应读出真实宽高，实际 {d!r}")
+
+    def test_png_different_size(self):
+        # 换一组尺寸，证明不是硬编码
+        p = self._png(name="b.png", w=1920, h=1080)
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("png:1920x1080", d)
+
+    def test_gif_dimensions_are_read(self):
+        p = self._gif(w=320, h=240)
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("gif:320x240", d)
+
+    def test_webp_is_detected(self):
+        p = self._webp()
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("webp", d)
+
+    def test_text_first_line_and_line_count(self):
+        p = self._text(body="第一行\n第二行\n第三行")
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("text:3lines", d, f"应数出行数，实际 {d!r}")
+        self.assertIn("第一行", d, f"应读出首行，实际 {d!r}")
+
+    def test_text_single_line(self):
+        p = self._text(name="one.txt", body="只有一行")
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("text:1lines", d)
+
+    def test_binary_magic_is_read(self):
+        p = self._binary()
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("bin:", d)
+        self.assertIn("magic=fffefdfcfbfaf9f8", d,
+                      f"应读出前 8 字节，实际 {d!r}")
+
+    def test_missing_file_reports_unreadable(self):
+        d = bridge._describe_attachment({"path": str(self.dir / "nope.bin")})
+        self.assertIn("unreadable", d, f"缺失文件应报 unreadable，实际 {d!r}")
+        self.assertIn("FileNotFoundError", d)
+
+    def test_empty_file_reports_empty(self):
+        p = self.dir / "empty.txt"
+        p.write_bytes(b"")
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("empty", d, f"空文件应报 empty，实际 {d!r}")
+
+    def test_size_is_real(self):
+        p = self._text(body="abc")
+        d = bridge._describe_attachment({"path": str(p)})
+        size = p.stat().st_size
+        self.assertIn(f"{size}B", d, f"应含真实字节数 {size}，实际 {d!r}")
+
+    def test_filename_is_included(self):
+        p = self._png(name="screenshot.png")
+        d = bridge._describe_attachment({"path": str(p)})
+        self.assertIn("screenshot.png", d)
+
+    def test_no_path_does_not_crash(self):
+        d = bridge._describe_attachment({})
+        self.assertIn("unreadable", d)
+
+    def test_fake_turn_uses_describe(self):
+        # fake_turn 必须调 _describe_attachment，不是只拼路径
+        src = (ROOT / "ox-harness-bridge.py").read_text(encoding="utf-8")
+        self.assertIn("_describe_attachment(a)", src,
+                      "fake_turn 应调用 _describe_attachment")
+
+    def test_fake_turn_reports_attachment_features(self):
+        # 端到端：造一个 PNG，跑 fake_turn，断言回复里含真实宽高
+        p = self._png(w=640, h=480)
+        sess = bridge.Session("oxs_media", "fake", str(self.dir))
+        events = list(bridge.fake_turn(
+            sess, "看看这张图", [{"path": str(p)}], 10))
+        text = "".join(e.get("text", "") for e in events)
+        self.assertIn("png:640x480", text,
+                      f"Agent 回复应含真实图片尺寸，实际 {text!r}")
+
+    def test_fake_turn_text_attachment(self):
+        p = self._text(name="note.txt", body="会议纪要\n第二行")
+        sess = bridge.Session("oxs_media2", "fake", str(self.dir))
+        events = list(bridge.fake_turn(
+            sess, "读一下", [{"path": str(p)}], 10))
+        text = "".join(e.get("text", "") for e in events)
+        self.assertIn("会议纪要", text,
+                      f"Agent 回复应含文本首行，实际 {text!r}")
+
+    def test_fake_turn_multiple_attachments(self):
+        p1 = self._png(name="one.png", w=100, h=200)
+        p2 = self._text(name="two.txt", body="内容")
+        sess = bridge.Session("oxs_media3", "fake", str(self.dir))
+        events = list(bridge.fake_turn(
+            sess, "两个附件", [{"path": str(p1)}, {"path": str(p2)}], 10))
+        text = "".join(e.get("text", "") for e in events)
+        self.assertIn("png:100x200", text)
+        self.assertIn("text:1lines", text)
+
+    def test_no_attachment_no_attachment_text(self):
+        sess = bridge.Session("oxs_media4", "fake", str(self.dir))
+        events = list(bridge.fake_turn(sess, "纯文字", [], 10))
+        text = "".join(e.get("text", "") for e in events)
+        self.assertNotIn("attachments=", text,
+                         "没附件时不该出现 attachments 段")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -105,12 +105,26 @@ public class OxHarnessAdapterTest {
      * 少算一种会让已经能跑通的 harness 掉进「还没有可用的接入方式」。
      */
     @Test
-    public void transportSupportsExactlyTheFourBridgedHarnesses() {
+    public void transportSupportsEveryBridgedHarness() {
+        // 2026-11-12：bridge 从 4 个扩到 9 个（+fake = 10），
+        // App 侧 supports() 必须同步。
+        //
+        // 模拟器实测发现的 bug：agent.harness 设成 fake 发消息，
+        // App 回「「fake」还没有可用的接入方式」——bridge 明明支持。
         String[] bridged = {
+                // 原生 CLI harness
                 OxHarnessAdapter.CLAUDE,
                 OxHarnessAdapter.OPENCODE,
                 OxHarnessAdapter.COMMANDCODE,
                 OxHarnessAdapter.OPENCLAW,
+                // 通用 CLI 模板 harness（2026-11-12 新增）
+                OxHarnessAdapter.HERMES,
+                OxHarnessAdapter.CODEBUDDY,
+                OxHarnessAdapter.DSH,
+                OxHarnessAdapter.PI,
+                OxHarnessAdapter.GENERIC,
+                // bridge 的测试 harness
+                "fake",
         };
         for (String id : bridged) {
             assertTrue("应该支持：" + id, OxHarnessTransport.supports(id));

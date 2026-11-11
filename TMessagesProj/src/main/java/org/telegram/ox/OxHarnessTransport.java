@@ -64,11 +64,46 @@ public class OxHarnessTransport {
     private static final int TURN_READ_TIMEOUT_MS = 900_000;
     private static final int COMPACT_READ_TIMEOUT_MS = 300_000;
 
+    /**
+     * 这个 harness 能不能走 host bridge。
+     *
+     * <p><b>2026-11-12 修</b>：原来只列 4 个（claude / commandcode /
+     * opencode / openclaw），但 bridge 侧已经扩到 9 个。结果用户在
+     * Agent 里选 hermes / codebuddy / dsh / pi / generic 时，App 报
+     * 「还没有可用的接入方式」——bridge 明明支持，App 不认。
+     *
+     * <p>模拟器实测发现的：把 agent.harness 设成 fake 发消息，
+     * 回的是「「fake」还没有可用的接入方式」。
+     *
+     * <p>现在跟 bridge 的 {@code HARNESSES} 对齐：
+     * claude / commandcode / opencode / openclaw /
+     * hermes / codebuddy / dsh / pi / generic / fake。
+     *
+     * <p>不进 bridge 的 4 个（各有通道）：
+     * {@code api}（OpenAI 直连）、{@code lan}（内网服务）、
+     * {@code oxlinux}（容器 shell）、{@code device}（需传输层）。
+     */
     public static boolean supports(String harness) {
-        return OxHarnessAdapter.CLAUDE.equals(harness)
-                || OxHarnessAdapter.COMMANDCODE.equals(harness)
-                || OxHarnessAdapter.OPENCODE.equals(harness)
-                || OxHarnessAdapter.OPENCLAW.equals(harness);
+        if (harness == null) return false;
+        switch (harness) {
+            // 原生 CLI harness（各写一个 turn 函数）
+            case OxHarnessAdapter.CLAUDE:
+            case OxHarnessAdapter.COMMANDCODE:
+            case OxHarnessAdapter.OPENCODE:
+            case OxHarnessAdapter.OPENCLAW:
+            // 通用 CLI 模板 harness（2026-11-12 新增）
+            case OxHarnessAdapter.HERMES:
+            case OxHarnessAdapter.CODEBUDDY:
+            case OxHarnessAdapter.DSH:
+            case OxHarnessAdapter.PI:
+            case OxHarnessAdapter.GENERIC:
+                return true;
+            default:
+                // fake 是 bridge 的测试 harness，只在 --enable-fake 时可用。
+                // App 侧允许它走 bridge——bridge 没开 fake 会返回明确错误，
+                // 比 App 直接拒绝好（用户能看到真实原因）。
+                return "fake".equals(harness);
+        }
     }
 
     public static boolean isConfigured(OxAgent agent) {
