@@ -180,6 +180,127 @@ public final class SkinDocument {
         return entry == null ? null : entry.optJSONObject("components");
     }
 
+    // ---------- 作用域写入（2026-11-12 补，UI-14）----------
+    //
+    // 之前只有 getter，没有任何代码能写 scopes.dialog / scopes.agent /
+    // instances.message。七层合并链的第 5–7 层实现完整，但没有写入入口，
+    // 等于「能读不能写」——用户没法给单个会话或单个 agent 单独配色。
+    //
+    // 这三个方法补上写入侧。约定：
+    //   · 传 null 或空 JSONObject = 删掉这一层覆盖（回到继承）
+    //   · 写入后空壳（{}）会被清掉，不留垃圾键
+    //   · 不碰其它层
+
+    /**
+     * 写会话作用域覆盖。
+     *
+     * @param dialogId 会话 id，空则忽略
+     * @param components 该会话的组件覆盖，null 或空 = 删除
+     */
+    public void putDialogScope(@Nullable String dialogId,
+                               @Nullable JSONObject components) {
+        scopes = putScope(scopes, "dialog", dialogId, components);
+    }
+
+    /**
+     * 写 agent 作用域覆盖。优先级高于会话作用域。
+     *
+     * @param agentId agent id，空则忽略
+     * @param components 该 agent 的组件覆盖，null 或空 = 删除
+     */
+    public void putAgentScope(@Nullable String agentId,
+                              @Nullable JSONObject components) {
+        scopes = putScope(scopes, "agent", agentId, components);
+    }
+
+    /**
+     * 写实例（单条消息）覆盖。优先级最高。
+     *
+     * @param messageId 消息 id，空则忽略
+     * @param components 该消息的组件覆盖，null 或空 = 删除
+     */
+    public void putInstanceScope(@Nullable String messageId,
+                                 @Nullable JSONObject components) {
+        // 注意：实例作用域比会话/agent 多一层包装。
+        // 读取侧 instanceScope() 取的是 instances.message.<id>.components，
+        // 因为 <id> 那层还要放别的东西（时间戳等），不能直接当组件表。
+        JSONObject wrapped = null;
+        if (components != null && components.length() > 0) {
+            wrapped = new JSONObject();
+            try {
+                wrapped.put("components", new JSONObject(components.toString()));
+            } catch (Exception t) {
+                org.telegram.ox.OxLog.e("SkinDocument", "包装实例覆盖失败", t);
+                return;
+            }
+        }
+        instances = putScope(instances, "message", messageId, wrapped);
+    }
+
+    /**
+     * 往 {@code {kind: {id: components}}} 结构里写一层，空壳自动清理。
+     *
+     * <p>抽出来是因为三个作用域结构完全一样，只有外层键名不同。
+     */
+    @NonNull
+    private static JSONObject putScope(@NonNull JSONObject root,
+                                       @NonNull String kind,
+                                       @Nullable String id,
+                                       @Nullable JSONObject components) {
+        if (id == null || id.isEmpty()) return root;
+        JSONObject out = new JSONObject();
+        try {
+            // 先整体拷贝，避免改到调用方持有的对象
+            java.util.Iterator<String> it = root.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONObject v = root.optJSONObject(k);
+                out.put(k, v == null ? root.opt(k) : new JSONObject(v.toString()));
+            }
+
+            boolean remove = components == null || components.length() == 0;
+            JSONObject bucket = out.optJSONObject(kind);
+            if (bucket == null) {
+                if (remove) return out;   // 本来就没有，删也白删
+                bucket = new JSONObject();
+            } else {
+                bucket = new JSONObject(bucket.toString());
+            }
+
+            if (remove) {
+                bucket.remove(id);
+            } else {
+                bucket.put(id, new JSONObject(components.toString()));
+            }
+
+            if (bucket.length() == 0) {
+                out.remove(kind);
+            } else {
+                out.put(kind, bucket);
+            }
+        } catch (Exception t) {
+            org.telegram.ox.OxLog.e("SkinDocument", "写作用域失败", t);
+        }
+        return out;
+    }
+
+    /**
+     * 列出某个作用域下所有已覆盖的 id。
+     *
+     * <p>给 UI 用：显示「这个会话 / 这个 agent 有没有单独配色」。
+     */
+    @NonNull
+    public java.util.List<String> scopeIds(@NonNull String kind) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        JSONObject src = "message".equals(kind) ? instances : scopes;
+        JSONObject bucket = src.optJSONObject(kind);
+        if (bucket == null) return out;
+        java.util.Iterator<String> it = bucket.keys();
+        while (it.hasNext()) out.add(it.next());
+        java.util.Collections.sort(out);
+        return out;
+    }
+
     /**
      * 按作用域链取出第 5–7 层，顺序：dialog → agent → instance。
      * 每层包装成 {@code {components: ...}} 形态，和文档结构一致。
