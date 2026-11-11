@@ -942,6 +942,68 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         col.addView(gap(GROUP_GAP));
     }
 
+    /**
+     * 恢复原生默认（2026-11-12）。
+     *
+     * <p>清空 {@code files/oxskin/} 下所有皮肤文件 + {@code element-overrides.json}。
+     * 不动对话、记忆、Agent 配置。
+     *
+     * @return 清了几项
+     */
+    private int restoreNativeDefaults() {
+        int n = 0;
+        try {
+            // 1. 删文件（presets / backups / 元素覆盖）
+            java.io.File oxskin = new java.io.File(getFilesDir(), "oxskin");
+            n += deleteChildren(oxskin);
+
+            // 2. 清 prefs
+            getSharedPreferences("oxskin", 0).edit().clear().apply();
+
+            // 3. 真正把 SkinEngine 切回出厂文档
+            //
+            // 2026-11-12 修：原来只删文件，`SkinEngine.sDocument` 还是内存里
+            // 那份旧皮肤——真机实测点了「恢复」皮肤名还是「青墨 · 骨纸荧光 · 深」。
+            // 必须显式 setDocument 到内置的第一套预设（qingmo-light）。
+            org.telegram.ox.ui.skin.SkinDocument fresh =
+                    new org.telegram.ox.ui.skin.SkinDocument();
+            try {
+                java.io.InputStream in = getAssets().open("oxskin/all-skins.json");
+                byte[] buf = new byte[in.available()];
+                int read = in.read(buf);
+                in.close();
+                org.json.JSONObject all = new org.json.JSONObject(
+                        new String(buf, 0, read, "UTF-8"));
+                org.json.JSONObject first = all.optJSONObject("qingmo-light");
+                if (first != null) fresh = org.telegram.ox.ui.skin.SkinDocument.fromJson(first);
+            } catch (Throwable ignored) {
+                // 读不到就用空文档——SkinEngine 会退回默认令牌
+            }
+            org.telegram.ox.ui.skin.SkinEngine.setDocument(
+                    fresh, fresh.tokens, fresh.isDark());
+            n++;
+        } catch (Throwable ignored) { }
+        return n;
+    }
+
+    /** 递归删一个目录下的所有内容（保留目录本身）。 */
+    private int deleteChildren(@NonNull java.io.File dir) {
+        if (!dir.isDirectory()) return 0;
+        int n = 0;
+        java.io.File[] kids = dir.listFiles();
+        if (kids == null) return 0;
+        for (java.io.File f : kids) {
+            if (f.isDirectory()) {
+                n += deleteChildren(f);
+                if (f.delete()) n++;
+            } else if (f.delete()) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+
     /** 首页布局模式的中文名。 */
     @NonNull
     private String homeLayoutLabel() {
@@ -1701,6 +1763,21 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         LinearLayout c1 = card();
         c1.addView(row("皮肤", skinName(), () -> {
             startActivity(new Intent(this, OxSkinEditorActivity.class));
+        }), lp());
+        // 2026-11-12：恢复原生默认（UI-05/06/14 缺口之一）。
+        //
+        // 之前只有「恢复到导入前皮肤」（P03），那是撤销一次导入；
+        // 这个是把所有皮肤改动清空回出厂状态。
+        c1.addView(divider());
+        c1.addView(row("恢复原生默认", "", () -> {
+            org.telegram.ox.ui.component.OxDialog.confirm(this, "恢复原生默认",
+                    "清空所有皮肤改动（配色、微调、元素覆盖），回到出厂外观。"
+                            + "对话、记忆、Agent 配置不受影响。",
+                    "恢复", () -> {
+                        int n = restoreNativeDefaults();
+                        toast("已恢复原生默认" + (n > 0 ? "，清了 " + n + " 项" : ""));
+                        rebuild();
+                    });
         }), lp());
         c1.addView(divider());
         if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
