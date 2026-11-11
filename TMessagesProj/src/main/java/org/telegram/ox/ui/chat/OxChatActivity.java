@@ -371,6 +371,10 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 case "label":
                     toggleTag(msg.entry);
                     break;
+                case "style_one":
+                    // 2026-11-12（UI-14）：第 7 层——只改这一条消息的样式。
+                    showInstanceStylePicker(msg);
+                    break;
                 default:
                     break;
             }
@@ -427,6 +431,139 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
      * 读不到 agent 或文件不存在时返回空表，页面就是空状态。
      */
     @NonNull
+    /**
+     * 第 7 层入口：只改这一条消息的样式（2026-11-12，UI-14）。
+     *
+     * <p>七层合并链最高层是 {@code instances.message}。写入 API
+     * （{@link org.telegram.ox.ui.skin.SkinDocument#putInstanceScope}）
+     * 早就有了，但没有任何 UI 入口——用户想「只把这一条气泡改个色」做不到。
+     *
+     * <p>这里给一个最小可用的入口：选几个常用属性（气泡底色 / 文字色 /
+     * 圆角），写进 {@code instances.message.<messageId>.components}。
+     * 只影响这一条，别的消息和全局都不动。
+     */
+    private void showInstanceStylePicker(@NonNull ChatMessage msg) {
+        // 用真实被读取的组件，不是凭空造的。
+        //
+        // 踩过的坑：第一版写 "bubble.in"，但 MessageRow 里根本没有气泡背景
+        // ——3-7 布局是竖线 + 头像 + 文字，没有气泡底。写了没人读。
+        //
+        // 实际被 resolve 的是这两个：
+        //   page.foreground   → 正文文字色（reapplyStyle 里 body.setTextColor）
+        //   avatar.background → 头像底色
+        //   avatar.radius     → 头像圆角
+        String[] labels = {
+                "\u6587\u5b57\u8272\uff1a\u6df1\u58a8",
+                "\u6587\u5b57\u8272\uff1a\u6731\u7ea2",
+                "\u6587\u5b57\u8272\uff1a\u5b9d\u84dd",
+                "\u5934\u50cf\u5e95\u8272\uff1a\u6696\u9ec4",
+                "\u5934\u50cf\u5706\u89d2\uff1a4dp",
+                "\u6e05\u9664\u8fd9\u4e00\u6761\u7684\u8986\u76d6"
+        };
+        org.telegram.ox.ui.component.OxDialog.list(this, labels, idx -> {
+            try {
+                org.json.JSONObject comp = new org.json.JSONObject();
+                switch (idx) {
+                    case 0: comp.put("page", tint("#0A251F")); break;
+                    case 1: comp.put("page", tint("#A32B22")); break;
+                    case 2: comp.put("page", tint("#1B4F9C")); break;
+                    case 3: comp.put("avatar", tint("#FFF3D6")); break;
+                    case 4: comp.put("avatar", radius(4)); break;
+                    default:
+                        // 清除：传 null 会删掉这一层
+                        saveInstanceScopeOverride(msg.id, null);
+                        return;
+                }
+                saveInstanceScopeOverride(msg.id, comp);
+            } catch (Throwable t) {
+                org.telegram.ox.ui.component.OxDialog.toast(this,
+                        "\u5199\u5165\u5931\u8d25\uff1a" + t.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 拼一个只有颜色的组件覆盖。
+     *
+     * <p>page 用 {@code foreground}（正文色），avatar 用 {@code background}
+     * （头像底色）。两个都写，多余的键在合并时会被忽略，不会出错。
+     */
+    @NonNull
+    private static org.json.JSONObject tint(@NonNull String hex) {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            o.put("foreground", hex);
+            o.put("background", hex);
+        } catch (Throwable ignored) { }
+        return o;
+    }
+
+    /** 拼一个只有圆角的组件覆盖。 */
+    @NonNull
+    private static org.json.JSONObject radius(int dp) {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            o.put("radius", dp + "dp");
+        } catch (Throwable ignored) { }
+        return o;
+    }
+
+    /**
+     * 把覆盖写进 {@code instances.message.<messageId>}（2026-11-12，UI-14）。
+     *
+     * @param components null 或空 = 删掉这一条的覆盖
+     */
+    private void saveInstanceScopeOverride(@NonNull String messageId,
+            @Nullable org.json.JSONObject components) {
+        try {
+            org.telegram.ox.ui.skin.SkinDocument doc =
+                    org.telegram.ox.ui.skin.SkinEngine.document();
+            if (doc == null) {
+                org.telegram.ox.ui.component.OxDialog.toast(this,
+                        "\u6ca1\u6709\u53ef\u7528\u7684\u76ae\u80a4");
+                return;
+            }
+            org.json.JSONObject merged = null;
+            if (components != null && components.length() > 0) {
+                org.json.JSONObject existing = doc.instanceScope(messageId);
+                merged = existing == null
+                        ? new org.json.JSONObject()
+                        : new org.json.JSONObject(existing.toString());
+                java.util.Iterator<String> it = components.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    org.json.JSONObject cur = merged.optJSONObject(k);
+                    org.json.JSONObject add = components.optJSONObject(k);
+                    if (cur != null && add != null) {
+                        java.util.Iterator<String> it2 = add.keys();
+                        while (it2.hasNext()) {
+                            String k2 = it2.next();
+                            cur.put(k2, add.opt(k2));
+                        }
+                    } else if (add != null) {
+                        merged.put(k, new org.json.JSONObject(add.toString()));
+                    }
+                }
+            }
+            doc.putInstanceScope(messageId, merged);
+
+            org.telegram.ox.ui.skin.SkinStore store =
+                    new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
+            boolean ok = store.saveCurrent(doc);
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    ok ? "\u5df2\u4fdd\u5b58\u5230\u8fd9\u4e00\u6761"
+                       : "\u4fdd\u5b58\u5931\u8d25");
+            // 重刷列表，让新样式立刻生效
+            if (ok) {
+                chat.adapter().notifyDataSetChanged();
+            }
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    "\u4fdd\u5b58\u5931\u8d25\uff1a" + t.getMessage());
+        }
+    }
+
+
     private List<ChatMessage> loadHistory() {
         if (currentAgent == null || currentAgent.id == null || currentAgent.id.isEmpty()) {
             return new ArrayList<>();

@@ -117,6 +117,12 @@ public class OxChatMenu {
         out.add(new Item("quote", "reply", "\u5f15\u7528"));
         out.add(new Item("copy", "copy", "\u590d\u5236"));
         out.add(new Item("label", "pin", "\u6807\u7b7e"));
+        // 2026-11-12（UI-14）：第 7 层入口——只改这一条消息的样式。
+        //
+        // 七层合并链最高层是 instances.message，写入 API 早就有了
+        // （SkinDocument.putInstanceScope），但没有任何 UI 入口。
+        // 用户想「只把这一条气泡改个色」做不到。
+        out.add(new Item("style_one", "tune", "\u53ea\u6539\u8fd9\u4e00\u6761"));
         out.add(new Item("delete", "delete", "\u5220\u9664").danger());
         return out;
     }
