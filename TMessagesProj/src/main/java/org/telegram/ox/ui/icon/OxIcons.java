@@ -254,6 +254,20 @@ public final class OxIcons {
         });
 
         // 危险动作的语义标识（B05.研究1 契约第 1 条：不能只换颜色）。
+        // 2026-11-12 补：info 图标。
+        //
+        // 真机/代码审查发现 `OxTerminalView:748` 用了 `OxIcons.get("info")`，
+        // 但注册表里没有 "info"——fallback 成圆角方块，横幅左侧显示成一个
+        // 无意义的方框（用户报的「夜间菜单显示成日历」是同一类问题：
+        // 图标名拼错或未注册，静默 fallback）。
+        //
+        // 图形：圆圈 + 中间竖线 + 上方点（i 的标准画法）。
+        reg("info", (c, s, f, t) -> {
+            circle(c, s, 12, 12, 8.5f);
+            line(c, s, 12, 11, 12, 17);
+            circle(c, f, 12, 7.8f, 1.1f);
+        });
+
         reg("warning", (c, s, f, t) -> {
             Path p = new Path();
             p.moveTo(12, 3.5f);
