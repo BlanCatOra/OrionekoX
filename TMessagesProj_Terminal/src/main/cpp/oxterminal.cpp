@@ -165,6 +165,11 @@ struct Terminal {
     }
     ~Terminal(){vterm_free(vt);}
     void resize(int rows,int cols) {
+        // N-02：夹到合法范围。rows/cols 为 0 会让下面的 reflow 除零
+        // （col+width>cols 恒真 → current[col] 越界 → SIGFPE）。
+        // 上限 1000x1000 防止恶意调用分配巨量内存。
+        if(rows<1)rows=1;if(rows>1000)rows=1000;
+        if(cols<1)cols=1;if(cols>1000)cols=1000;
         int oldRows,oldCols;vterm_get_size(vt,&oldRows,&oldCols);
         if(oldCols!=cols){
             std::deque<std::vector<VTermScreenCell>> reflowed;

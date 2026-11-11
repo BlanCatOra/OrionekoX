@@ -39,6 +39,17 @@ jobs:
             --tests "org.telegram.ox.*" \
             --no-daemon
 
+      # N-02：C++ 终端测试。terminal_test.cpp 覆盖 libvterm 的 UTF-8 拆分、
+      # 宽字符、真彩色、光标寻址、备用屏、粘贴、回滚、resize 压力，
+      # 以及 PTY 会话里后台作业的清理。
+      - name: 装 clang
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang
+
+      - name: C++ 终端测试
+        run: ./tools/run-terminal-tests.sh
+
       - name: 编译 debug
         run: |
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatDebug \

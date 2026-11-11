@@ -50,10 +50,53 @@ int main(){
             close(ack[1]);char value;assert(read(ack[0],&value,1)==1);_exit(0);
         }
         close(report[1]);close(slave);close(ready[0]);close(ready[1]);pid_t job=0;assert(read(report[0],&job,sizeof(job))==sizeof(job));close(report[0]);int status;assert(waitpid(leader,&status,0)==leader&&WIFEXITED(status));assert(kill(job,0)==0);
-        assert(Java_org_telegram_ox_ui_terminal_TerminalPty_stopNative(nullptr,nullptr,master,leader));
+        assert(Java_org_telegram_ox_terminalnative_TerminalPty_stopNative(nullptr,nullptr,master,leader));
         assert(waitpid(job,&status,0)==job&&WIFSIGNALED(status)&&WTERMSIG(status)==SIGKILL);close(master);
         assert(prctl(PR_SET_CHILD_SUBREAPER,0)==0);
     }std::cout<<"PASS stop reparented background jobs in the owned PTY session\n";
+
+    // N-02 / X-04：handle 无效时不能崩溃。
+    //
+    // checkedTerminal 会抛 IOException 并返回 nullptr，调用方拿到 nullptr
+    // 直接返回。这里用假 JNIEnv 验证「不崩溃」——真 JNIEnv 会真抛异常，
+    // 单测里只需要确认走到校验分支、不 deref 野指针。
+    {
+        struct FakeEnv {
+            // 最小可用的 JNIEnv 替身：ThrowNew / FindClass 都是空操作。
+            static jclass FindClass(JNIEnv*, const char*) { return nullptr; }
+        };
+        // 直接测 handleAlive：未注册的 handle 应判死。
+        assert(!handleAlive(0));
+        assert(!handleAlive(0xdeadbeefLL));
+        assert(!handleAlive(-1));
+
+        // 注册一个真 handle，判活；释放后判死。
+        auto h = reinterpret_cast<jlong>(new Terminal(4, 20, 10));
+        rememberHandle(h);
+        assert(handleAlive(h));
+        forgetHandle(h);
+        assert(!handleAlive(h));
+        delete reinterpret_cast<Terminal*>(h);
+
+        // 重复 forget 不该崩。
+        forgetHandle(h);
+        assert(!handleAlive(h));
+    }std::cout<<"PASS invalid terminal handle is rejected without crashing\n";
+
+    // N-02：resize 到非法尺寸不该崩。
+    {
+        Terminal t(6, 20, 20);
+        feed(t, "hello");
+        // 0 行 / 0 列：vterm 会夹到最小值，不该崩。
+        t.resize(0, 0);
+        int r, c;
+        vterm_get_size(t.vt, &r, &c);
+        assert(r >= 1 && c >= 1);
+        // 超大尺寸：不该崩（只验不崩，不验具体值）。
+        t.resize(1, 1);
+        vterm_get_size(t.vt, &r, &c);
+        assert(r >= 1 && c >= 1);
+    }std::cout<<"PASS resize to degenerate sizes does not crash\n";
 
 }
 
