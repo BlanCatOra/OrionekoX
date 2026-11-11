@@ -58,6 +58,8 @@ public final class OxMemoryStoreImpl implements OxMemoryStoreApi {
             v.put("tokens", tokens);
             v.put("created_at", System.currentTimeMillis());
             v.put("sealed", 0);
+            // P1-3：L0 的 INSERT 永远合法，这里只是让调用点语义对称。
+            OxL0Guard.checkInsert("ox_turns");
             return d.insert("ox_turns", null, v);
         } catch (Throwable t) {
             return -1L;
@@ -119,7 +121,8 @@ public final class OxMemoryStoreImpl implements OxMemoryStoreApi {
 
     @Override
     public void clear(@NonNull String agentId) {
-        OxMemoryStore.clear(agentId);
+        // P1-3：清空是用户主动删除，走授权窗口。
+        OxL0Guard.allowUserDelete(() -> OxMemoryStore.clear(agentId));
     }
 
     @Override
