@@ -175,12 +175,45 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                     v.setVisibility(props.visible ? android.view.View.VISIBLE
                             : android.view.View.GONE);
                     break;
+                case "homeLayout":
+                    // 2026-11-12：布局模式改了，重排首页预览。
+                    //
+                    // 可以调整为我之前说过的非瀑布流首页」。
+                    //
+                    // OxMode 已经写好了（Inspector 里写的），这里只要让
+                    // 预览里的 OxHomeView 重新读一次。
+                    applyHomeLayoutToPreview(v);
+                    break;
                 default:
                     break;
             }
             saveElementOverrides(picked.key(), props);
         } catch (Throwable ignored) { }
     }
+
+    /**
+     * 让预览里的首页重新读布局模式（2026-11-12）。
+     *
+     * <p>选中的可能是 {@code OxHomeView} 本身，也可能是里面的
+     * {@code OxCardGrid}。两种都往上找一次。
+     */
+    private void applyHomeLayoutToPreview(@NonNull android.view.View v) {
+        try {
+            if (v instanceof org.telegram.ox.ui.home.OxHomeView) {
+                ((org.telegram.ox.ui.home.OxHomeView) v).applyHomeLayout();
+                return;
+            }
+            android.view.ViewParent p = v.getParent();
+            while (p instanceof android.view.View) {
+                if (p instanceof org.telegram.ox.ui.home.OxHomeView) {
+                    ((org.telegram.ox.ui.home.OxHomeView) p).applyHomeLayout();
+                    return;
+                }
+                p = ((android.view.View) p).getParent();
+            }
+        } catch (Throwable ignored) { }
+    }
+
 
     /**
      * 把元素覆盖写盘（{@code oxskin/element-overrides.json}）。

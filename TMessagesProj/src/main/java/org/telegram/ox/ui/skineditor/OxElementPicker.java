@@ -211,6 +211,33 @@ public final class OxElementPicker {
             return sb.toString();
         }
 
+        public boolean isHomeRoot() {
+            // 1. 类名直接命中
+            if (fullClassName.endsWith(".OxHomeView")
+                    || fullClassName.endsWith(".OxCardGrid")
+                    || className.equals("OxHomeView")
+                    || className.equals("OxCardGrid")) {
+                return true;
+            }
+            // 2. 尺寸接近整屏的容器也算「整个页面」。
+            //
+            // 真机实测：点首页空白处，最深的 View 是外层 LinearLayout
+            // （1440×2516），不是 OxHomeView。用户想改的是「整个页面」，
+            // 不该因为他点在容器上就看不到布局选项。
+            //
+            // 判定：宽度 ≥ 屏幕 90% 且高度 ≥ 屏幕 60%，且是 ViewGroup 系。
+            // 高度门槛比宽度低，因为页面可能有顶栏占位。
+            if (depth <= 3 && width > 0 && height > 0) {
+                try {
+                    android.util.DisplayMetrics dm =
+                            android.content.res.Resources.getSystem().getDisplayMetrics();
+                    int sw = dm.widthPixels, sh = dm.heightPixels;
+                    if (width >= sw * 0.9f && height >= sh * 0.6f) return true;
+                } catch (Throwable ignored) { }
+            }
+            return false;
+        }
+
         /** 用作微调页的 key（稳定、可存盘）。 */
         @NonNull
         public String key() {

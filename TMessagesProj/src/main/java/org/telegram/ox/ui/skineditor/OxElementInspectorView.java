@@ -117,8 +117,15 @@ public final class OxElementInspectorView extends LinearLayout {
         props = picked.props;
         headerBase = picked.describe();
         updateHeaderText();
-        // 默认折叠——选中后先只占一行，用户点开才展开
-        setExpanded(false);
+        // 2026-11-12：默认展开条件。
+        //
+        // 原来一律折叠，真机实测发现：选中首页根容器后，用户看不到
+        // 「布局」这一行——因为折叠时 rows 是 GONE，而 OxTuneView 自己的
+        // 「已选中」行也在屏幕上，两者混在一起，用户以为面板没出来。
+        //
+        // 现在：首页根容器默认展开（它的可改项少，展开不占多少高度）；
+        // 其他元素仍默认折叠（可改项多，展开会挡预览）。
+        setExpanded(picked.isHomeRoot());
 
         // ── 文字内容 ──
         if (props.hasText()) {
@@ -145,6 +152,16 @@ public final class OxElementInspectorView extends LinearLayout {
                 props.textColor = c;
                 notifyChange("textColor");
             });
+        }
+
+        // ── 布局模式（2026-11-12）──
+        //
+        // 可以调整为我之前说过的非瀑布流首页」。
+        //
+        // 只有选中首页根容器（OxHomeView / OxCardGrid）时才显示这行——
+        // 别的元素没有「布局」这个概念。
+        if (picked.isHomeRoot()) {
+            addLayoutRow();
         }
 
         // ── 背景色 ──
@@ -191,6 +208,45 @@ public final class OxElementInspectorView extends LinearLayout {
     }
 
     // ── 行构建 ──
+
+    /**
+     * 布局模式行（2026-11-12）。
+     *
+     * <p>只对首页根容器显示。三档：瀑布流 / 列表 / 紧凑。
+     */
+    private void addLayoutRow() {
+        LinearLayout row = rowShell("\u5e03\u5c40");
+        TextView val = new TextView(getContext());
+        val.setText(homeLayoutLabel());
+        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        val.setTextColor(0xFF7BD88F);
+        val.setIncludeFontPadding(false);
+        val.setGravity(Gravity.END);
+        row.addView(val, new LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.setOnClickListener(v -> {
+            String[] labels = {"\u7011\u5e03\u6d41", "\u5217\u8868", "\u7d27\u51d1"};
+            String[] keys = {"waterfall", "list", "compact"};
+            android.app.Activity act = activity();
+            if (act == null) return;
+            OxDialog.list(act, labels, i -> {
+                org.telegram.ox.OxMode.setHomeLayout(keys[i]);
+                val.setText(labels[i]);
+                if (props != null) notifyChange("homeLayout");
+            });
+        });
+        rows.addView(row);
+    }
+
+    /** 当前布局模式的中文名。 */
+    @NonNull
+    private String homeLayoutLabel() {
+        String m = org.telegram.ox.OxMode.getHomeLayout();
+        if ("list".equals(m)) return "\u5217\u8868";
+        if ("compact".equals(m)) return "\u7d27\u51d1";
+        return "\u7011\u5e03\u6d41";
+    }
+
 
     private void addTextRow(@NonNull String label, @NonNull String value,
                             @NonNull OnValue<String> onSet) {
