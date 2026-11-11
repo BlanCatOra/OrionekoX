@@ -33,9 +33,23 @@ public final class OxBreezeTtsClient {
     /** 路径 C：离线本地。 */
     public static final String PATH_C = "C";
 
-    /** 官方 WebSocket 端点。 */
+    /**
+     * 默认 WebSocket 端点——<b>空串，必须用户自填</b>。
+     *
+     * <p><b>为什么不是写死的地址</b>：原来这里写的是
+     * {@code wss://breezett2.example.com/v1/stream}，但
+     * {@code example.com} 是 IANA 保留的示例域名，<b>永远解析不到</b>。
+     * 用户填了 API Key 点合成，只会得到「连接失败」——
+     * 而且看不出是端点没配还是服务商挂了。
+     *
+     * <p>BreezeTTS2 的官方端点由服务商提供，会随版本变。
+     * 写死一个假地址比留空更糟：用户以为能用。
+     *
+     * <p>所以默认空串，{@link Config#validate()} 会报「端点未填」，
+     * 设置页显示「请填服务商给的 WebSocket 地址」。
+     */
     @NonNull
-    public static final String WS_ENDPOINT = "wss://breezett2.example.com/v1/stream";
+    public static final String WS_ENDPOINT = "";
 
     /** HTTP 409：忙碌。 */
     public static final int HTTP_BUSY = 409;
@@ -56,6 +70,16 @@ public final class OxBreezeTtsClient {
                     + "不会上传到任何服务器，也不会打包进安装包。\n"
                     + "· 服务商可能调整价格、限制并发或停止服务，届时本功能可能不可用。\n"
                     + "· 合成内容会发送到服务商服务器，请自行判断是否适合。";
+
+    /**
+     * 端点未填时的提示。
+     *
+     * <p>比「连接失败」有用——用户知道该去服务商控制台找地址。
+     */
+    @NonNull
+    public static final String ENDPOINT_MISSING_HINT =
+            "端点未填。请到 BreezeTTS2 服务商控制台复制 WebSocket 地址（形如 wss://...），"
+                    + "填到下面的输入框。地址由服务商决定，本应用不预置。";
 
     /** 单并发限制说明。 */
     @NonNull

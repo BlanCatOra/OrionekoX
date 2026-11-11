@@ -310,7 +310,33 @@ public class OxVoicePipelineTest {
     @Test
     public void configAcceptsValidKey() {
         OxBreezeTtsClient.Config c = new OxBreezeTtsClient.Config("sk-1234567890abcdef");
+        c.endpoint = "wss://test.example.invalid/v1/stream";  // 测试用假端点
         assertNull("合法 Key 应通过", c.validate());
+    }
+
+    @Test
+    public void configRejectsEmptyEndpoint() {
+        // 端点默认空串——必须用户自填，不能预置假地址
+        OxBreezeTtsClient.Config c = new OxBreezeTtsClient.Config("sk-1234567890abcdef");
+        String err = c.validate();
+        assertNotNull("空端点应报错", err);
+        assertTrue("错误应提到端点", err.contains("端点"));
+    }
+
+    @Test
+    public void defaultEndpointIsEmptyNotFake() {
+        // 原来写的是 wss://breezett2.example.com/... —— example.com 永远解析不到
+        assertEquals("默认端点应是空串", "", OxBreezeTtsClient.WS_ENDPOINT);
+        assertFalse("不该含 example.com",
+                OxBreezeTtsClient.WS_ENDPOINT.contains("example.com"));
+    }
+
+    @Test
+    public void endpointMissingHintIsUseful() {
+        String hint = OxBreezeTtsClient.ENDPOINT_MISSING_HINT;
+        assertTrue("应提到端点未填", hint.contains("端点未填"));
+        assertTrue("应告诉用户去哪找", hint.contains("服务商"));
+        assertTrue("应说明不预置", hint.contains("不预置"));
     }
 
     @Test
@@ -336,6 +362,7 @@ public class OxVoicePipelineTest {
     public void busy409RetriesAndSucceeds() {
         // P6-2：处理 409 忙碌——退避重试。
         OxBreezeTtsClient.Config c = new OxBreezeTtsClient.Config("sk-1234567890abcdef");
+        c.endpoint = "wss://test.example.invalid/v1/stream";  // 测试用假端点
         final int[] calls = {0};
         OxBreezeTtsClient.Transport t = (cfg, text) -> {
             calls[0]++;
@@ -357,6 +384,7 @@ public class OxVoicePipelineTest {
     @Test
     public void busy409GivesUpAfterMaxRetry() {
         OxBreezeTtsClient.Config c = new OxBreezeTtsClient.Config("sk-1234567890abcdef");
+        c.endpoint = "wss://test.example.invalid/v1/stream";  // 测试用假端点
         OxBreezeTtsClient.Transport t = (cfg, text) ->
                 new OxBreezeTtsClient.Response(409, 0, 0, 0);
 
@@ -376,6 +404,7 @@ public class OxVoicePipelineTest {
     @Test
     public void httpErrorFails() {
         OxBreezeTtsClient.Config c = new OxBreezeTtsClient.Config("sk-1234567890abcdef");
+        c.endpoint = "wss://test.example.invalid/v1/stream";  // 测试用假端点
         OxBreezeTtsClient.Transport t = (cfg, text) ->
                 new OxBreezeTtsClient.Response(500, 0, 0, 0);
 
@@ -388,6 +417,7 @@ public class OxVoicePipelineTest {
     @Test
     public void transportExceptionFails() {
         OxBreezeTtsClient.Config c = new OxBreezeTtsClient.Config("sk-1234567890abcdef");
+        c.endpoint = "wss://test.example.invalid/v1/stream";  // 测试用假端点
         OxBreezeTtsClient.Transport t = (cfg, text) -> {
             throw new java.io.IOException("网络断了");
         };
@@ -400,6 +430,7 @@ public class OxVoicePipelineTest {
     @Test
     public void noTransportFails() {
         OxBreezeTtsClient.Config c = new OxBreezeTtsClient.Config("sk-1234567890abcdef");
+        c.endpoint = "wss://test.example.invalid/v1/stream";  // 测试用假端点
         OxBreezeTtsClient.Client client = OxBreezeTtsClient.newClient(c, null);
         OxBreezeTtsClient.Result r = client.synthesize("测试");
         assertFalse("没传输层应失败", r.ok);
