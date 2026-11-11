@@ -68,6 +68,14 @@ final class RichTextView extends LinearLayout {
     @Nullable private String bound;
 
     private int textColor = 0xFF1D1D1F;
+
+    /**
+     * 当前消息的作用域（2026-11-12，UI-14）。
+     *
+     * <p>之前 resolveColors 传 null，正文永远用全局色——
+     * 用户给某条消息单独配的文字色看不到。
+     */
+    @Nullable private org.telegram.ox.ui.skin.ScopeKey scope;
     private int secondaryColor = 0xFF51545B;
     private int mutedColor = 0xFF72767F;
     private int accentColor = 0xFF486A24;
@@ -261,8 +269,14 @@ final class RichTextView extends LinearLayout {
         rebuild();
     }
 
+    /** 设置作用域并重取颜色（2026-11-12，UI-14）。 */
+    void setScope(@Nullable org.telegram.ox.ui.skin.ScopeKey s) {
+        this.scope = s;
+        restyle();
+    }
+
     private void resolveColors() {
-        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, scope);
         textColor = page.color("foreground", 0xFF0A251F);
         secondaryColor = page.color("secondary", 0xFF4C5C4F);
         mutedColor = page.color("muted", 0xFF666D60);

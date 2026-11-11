@@ -325,6 +325,11 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             org.telegram.ox.ui.skin.SkinStore store =
                     new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
             boolean ok = store.saveCurrent(doc);
+            if (ok) {
+                // 重设文档清缓存，否则 resolve 命中旧值
+                org.telegram.ox.ui.skin.SkinEngine.setDocument(
+                        doc, doc.tokens, doc.isDark());
+            }
             org.telegram.ox.ui.component.OxDialog.toast(this,
                     ok ? "\u5df2\u4fdd\u5b58\u5230\u4f1a\u8bdd\u4f5c\u7528\u57df"
                        : "\u4fdd\u5b58\u5931\u8d25");
@@ -353,6 +358,11 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             org.telegram.ox.ui.skin.SkinStore store =
                     new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
             boolean ok = store.saveCurrent(doc);
+            if (ok) {
+                // 重设文档清缓存，否则 resolve 命中旧值
+                org.telegram.ox.ui.skin.SkinEngine.setDocument(
+                        doc, doc.tokens, doc.isDark());
+            }
             org.telegram.ox.ui.component.OxDialog.toast(this,
                     ok ? "\u5df2\u4fdd\u5b58\u5230 Agent\u4f5c\u7528\u57df"
                        : "\u4fdd\u5b58\u5931\u8d25");

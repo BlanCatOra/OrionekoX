@@ -793,6 +793,10 @@ final class MessageRow extends FrameLayout {
         body.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.bodySp());
         body.setTypeface(OxFonts.body(getContext()));
 
+        // 2026-11-12（UI-14）：正文走 RichTextView 时，它自己 resolve 颜色。
+        // 之前它传 null scope，消息级作用域对它无效。
+        rich.setScope(scopeOf());
+
         name.setTextColor(secondary);
         time.setTextColor(muted);
         body.setTextColor(text);

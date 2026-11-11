@@ -550,13 +550,17 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             org.telegram.ox.ui.skin.SkinStore store =
                     new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
             boolean ok = store.saveCurrent(doc);
+            if (ok) {
+                // 必须重设文档，SkinEngine 的样式缓存才会清。
+                // 只 saveCurrent 不清缓存的话，resolve 命中旧值，
+                // 界面上看不到任何变化。
+                org.telegram.ox.ui.skin.SkinEngine.setDocument(
+                        doc, doc.tokens, doc.isDark());
+                chat.adapter().notifyDataSetChanged();
+            }
             org.telegram.ox.ui.component.OxDialog.toast(this,
                     ok ? "\u5df2\u4fdd\u5b58\u5230\u8fd9\u4e00\u6761"
                        : "\u4fdd\u5b58\u5931\u8d25");
-            // 重刷列表，让新样式立刻生效
-            if (ok) {
-                chat.adapter().notifyDataSetChanged();
-            }
         } catch (Throwable t) {
             org.telegram.ox.ui.component.OxDialog.toast(this,
                     "\u4fdd\u5b58\u5931\u8d25\uff1a" + t.getMessage());
