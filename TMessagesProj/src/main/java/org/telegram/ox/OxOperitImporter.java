@@ -34,6 +34,32 @@ import java.util.zip.ZipInputStream;
  */
 public class OxOperitImporter {
 
+    //
+    // 之前这个 importer 一个上限都没有——刚加的 room_db 导入会无限制地
+    // 读 zip、读 SQLite、读消息。Kelivo 有 16 个上限、Rikka 有 5 个，
+    // Operit 是唯一裸奔的。
+    //
+    // 上限参照 Kelivo：同样的量级，同样的理由（恶意/损坏的备份不该
+    // 把内存吃光或把 UI 卡死）。
+
+    /** 单个 zip 最大字节数。room_db 实测 207 KB，留 50 倍余量。 */
+    private static final long MAX_ZIP_BYTES = 64L * 1024 * 1024;
+
+    /** 单个 SQLite 库最大字节数。实测 716 KB，留 64 倍余量。 */
+    private static final long MAX_DB_BYTES = 48L * 1024 * 1024;
+
+    /** 最多导入多少个会话。 */
+    private static final int MAX_CHATS = 200;
+
+    /** 单个会话最多导入多少条消息。 */
+    private static final int MAX_MESSAGES_PER_CHAT = 2000;
+
+    /** 单条消息最大字符数。 */
+    private static final int MAX_MESSAGE_CHARS = 20000;
+
+    /** 最多自动建多少个 agent（防止恶意备份造出几千个角色）。 */
+    private static final int MAX_AUTO_AGENTS = 100;
+
     public static class Result {
         public int agents;
         public int messages;
@@ -86,7 +112,16 @@ public class OxOperitImporter {
                 }
                 byte[] buf = new byte[8192];
                 int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                long total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > MAX_ZIP_BYTES) {
+                        r.error = "zip 太大（超过 " + (MAX_ZIP_BYTES / 1024 / 1024)
+                                + " MB），不导入";
+                        return r;
+                    }
+                    out.write(buf, 0, n);
+                }
             }
 
             Map<String, OxAgent> byName = new HashMap<>();
@@ -437,6 +472,11 @@ public class OxOperitImporter {
             r.notes.add("room_db 文件不存在");
             return;
         }
+        if (dbFile.length() > MAX_DB_BYTES) {
+            r.notes.add("room_db 太大（" + (dbFile.length() / 1024 / 1024)
+                    + " MB），跳过");
+            return;
+        }
         android.database.sqlite.SQLiteDatabase db = null;
         android.database.Cursor c = null;
         try {
@@ -449,6 +489,10 @@ public class OxOperitImporter {
                 c = db.rawQuery(
                         "SELECT id, title, characterCardName FROM chats", null);
                 while (c.moveToNext()) {
+                    if (chatToAgent.size() >= MAX_CHATS) {
+                        r.notes.add("会话数超过上限 " + MAX_CHATS + "，其余跳过");
+                        break;
+                    }
                     String chatId = c.getString(0);
                     String title = c.getString(1);
                     String card = c.isNull(2) ? "" : c.getString(2);
@@ -478,13 +522,22 @@ public class OxOperitImporter {
                 c = db.rawQuery(
                         "SELECT chatId, sender, content, timestamp FROM messages "
                                 + "WHERE sender IN ('user','ai') ORDER BY messageId", null);
+                Map<String, Integer> perChat = new HashMap<>();
                 while (c.moveToNext()) {
                     String chatId = c.getString(0);
                     OxAgent a = chatToAgent.get(chatId);
                     if (a == null) continue;
+                    // 2026-11-12：单会话消息上限（防止单个会话几万条把 UI 卡死）
+                    Integer seen = perChat.get(chatId);
+                    int n = seen == null ? 0 : seen;
+                    if (n >= MAX_MESSAGES_PER_CHAT) continue;
+                    perChat.put(chatId, n + 1);
                     String sender = c.getString(1);
                     String content = clean(c.isNull(2) ? "" : c.getString(2));
                     if (content.isEmpty()) continue;
+                    if (content.length() > MAX_MESSAGE_CHARS) {
+                        content = content.substring(0, MAX_MESSAGE_CHARS);
+                    }
                     long ts = c.isNull(3) ? System.currentTimeMillis() : c.getLong(3);
                     String role = "ai".equals(sender) ? "assistant" : "user";
                     List<OxChatEntry> list = byAgent.get(a.id);
@@ -543,6 +596,10 @@ public class OxOperitImporter {
      */
     private static OxAgent createAgentForCard(String name, Result r) {
         if (name == null || name.trim().isEmpty()) return null;
+        if (r.agents >= MAX_AUTO_AGENTS) {
+            r.notes.add("自动建 agent 已达上限 " + MAX_AUTO_AGENTS + "，跳过：" + name);
+            return null;
+        }
         try {
             OxAgent a = new OxAgent();
             a.id = "operit-" + Math.abs(name.hashCode());
