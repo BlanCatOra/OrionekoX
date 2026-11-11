@@ -1,4 +1,4 @@
-package org.telegram.ox.ui.terminal;
+package org.telegram.ox.terminalnative;
 
 import android.os.ParcelFileDescriptor;
 import android.system.ErrnoException;
@@ -54,7 +54,8 @@ public final class TerminalPty implements Closeable {
             return text.toString();
         }
     }
-    static int scalar(int cp){return cp>0x10ffff||cp>=0xd800&&cp<=0xdfff?0xfffd:cp;}
+    /** 把码点规整到合法范围（跨包调用，需要 public）。 */
+    public static int scalar(int cp){return cp>0x10ffff||cp>=0xd800&&cp<=0xdfff?0xfffd:cp;}
     public final int pid;
     private final ParcelFileDescriptor master;
     private final ParcelFileDescriptor readDescriptor;

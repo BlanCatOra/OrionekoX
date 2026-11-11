@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.terminal;
 
+import org.telegram.ox.terminalnative.TerminalPty;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import org.json.JSONArray;

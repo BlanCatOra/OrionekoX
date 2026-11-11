@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.terminal;
 
+import org.telegram.ox.terminalnative.TerminalPty;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;

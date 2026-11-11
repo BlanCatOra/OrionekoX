@@ -1,5 +1,6 @@
 package org.telegram.ox.ui.terminal;
 
+import org.telegram.ox.terminalnative.TerminalPty;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
