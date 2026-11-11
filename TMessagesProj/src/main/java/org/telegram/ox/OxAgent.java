@@ -13,7 +13,8 @@ public class OxAgent {
 
     public String id;
     public String name;
-    public String emoji;
+    /** N-04：新建 agent 时给默认 emoji，不然 UI 拿到 null。 */
+    public String emoji = "🤖";
     public String agentsMd;
     /**
      * M-01：五类人格模块的开关。
