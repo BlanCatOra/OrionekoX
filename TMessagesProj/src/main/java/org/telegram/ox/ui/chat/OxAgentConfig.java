@@ -470,6 +470,59 @@ public final class OxAgentConfig {
         EditText endpoint = field(activity, agent.harnessEndpoint, "http://127.0.0.1:8765", surface, fg, muted);
         col.addView(endpoint, fieldLp(activity));
 
+        //
+        // 点一下扫局域网，找到的 bridge 直接填进上面的地址框。
+        TextView scanButton = button(activity, "扫描局域网", surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(scanButton,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        scanButton.setOnClickListener(v -> {
+            org.telegram.ox.OxDeviceDiscovery disc =
+                    new org.telegram.ox.OxDeviceDiscovery(activity);
+            if (!disc.isSupported()) {
+                OxDialog.alert(activity, "本机不支持局域网发现",
+                        "这个系统没有 NsdManager 服务。请手动填 Harness 桥接地址。");
+                return;
+            }
+            scanButton.setEnabled(false);
+            scanButton.setText("扫描中…");
+            disc.start(new org.telegram.ox.OxDeviceDiscovery.Listener() {
+                @Override public void onChanged(@NonNull java.util.List<
+                        org.telegram.ox.OxDeviceDiscovery.Device> devices) {
+                    if (devices.isEmpty()) return;
+                    String[] labels = new String[devices.size()];
+                    for (int i = 0; i < devices.size(); i++) {
+                        labels[i] = devices.get(i).toString();
+                    }
+                    disc.stop();
+                    scanButton.setEnabled(true);
+                    scanButton.setText("扫描局域网");
+                    OxDialog.list(activity, labels, i -> {
+                        endpoint.setText(devices.get(i).endpoint());
+                        OxDialog.toast(activity, "已填入 " + devices.get(i).endpoint());
+                    });
+                }
+
+                @Override public void onError(@NonNull String message) {
+                    disc.stop();
+                    scanButton.setEnabled(true);
+                    scanButton.setText("扫描局域网");
+                    OxDialog.alert(activity, "扫描失败", message);
+                }
+            });
+            // 8 秒后没结果就收工，别让用户一直等
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed(() -> {
+                        if (!disc.isRunning()) return;
+                        disc.stop();
+                        scanButton.setEnabled(true);
+                        scanButton.setText("扫描局域网");
+                        OxDialog.alert(activity, "没找到设备",
+                                "局域网里没有广播 _orionekox-harness._tcp 的机器。\n"
+                                        + "确认 bridge 已启动，或手动填地址。");
+                    }, 8000);
+        });
+        col.addView(scanButton, fieldLp(activity));
+
         col.addView(label(activity, "Harness Token", muted));
         EditText token = field(activity, agent.harnessToken, "可选", surface, fg, muted);
         // B-02：同上。
