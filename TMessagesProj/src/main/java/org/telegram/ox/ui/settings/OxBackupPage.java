@@ -160,6 +160,14 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         inBox.addView(OxRows.row(this, "Operit 数据", "读 Download/Operit 目录",
                 this::importOperit), OxRows.lp(this));
         inBox.addView(OxRows.divider(this));
+        // 2026-11-12：选 zip 导入 Operit（不需要「所有文件访问」权限）。
+        //
+        // 上面那行走固定目录，Android 11+ 要 MANAGE_EXTERNAL_STORAGE；
+        // 真机实测（Redmi K70 / HyperOS）appops 改不动，权限卡死。
+        // 这行走 ACTION_OPEN_DOCUMENT，选文件就行。
+        inBox.addView(OxRows.row(this, "Operit zip", "选 room_db 备份 zip",
+                this::importOperitZip), OxRows.lp(this));
+        inBox.addView(OxRows.divider(this));
         inBox.addView(OxRows.row(this, "单个 Agent", ".oxagent 文件",
                 () -> pick(REQ_OXAGENT_IN, "*/*")), OxRows.lp(this));
         column.addView(inBox, OxRows.lp(this));
@@ -261,6 +269,23 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
     // ══════════════════════════════════════════════════════════
     // 导入
     // ══════════════════════════════════════════════════════════
+
+    /** 2026-11-12：选 Operit zip 的请求码。 */
+    private static final int REQ_OPERIT_ZIP = 0x0F31;
+
+    private void importOperitZip() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES,
+                    new String[]{"application/zip", "application/x-zip-compressed",
+                            "application/octet-stream"});
+            startActivityForResult(i, REQ_OPERIT_ZIP);
+        } catch (Throwable t) {
+            OxDialog.toast(this, "打不开文件选择器");
+        }
+    }
 
     private void importOperit() {
         if (android.os.Build.VERSION.SDK_INT >= 30 && !OxOperitImporter.storageReady()) {
@@ -603,6 +628,16 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
                 break;
             case REQ_OXAGENT_IN:
                 importOxAgent(uri);
+                break;
+            case REQ_OPERIT_ZIP:
+                // 2026-11-12：Operit zip 导入（不需要「所有文件访问」权限）
+                runAsync("导入 Operit zip", () -> {
+                    OxOperitImporter.Result r = OxOperitImporter.importFrom(this, uri);
+                    rebuildSoon();
+                    return r.error == null
+                            ? r.summary()
+                            : ("导入完成，但有问题：\n" + r.error);
+                });
                 break;
             case REQ_KELIVO_OUT:
                 exportKelivo(uri, null);

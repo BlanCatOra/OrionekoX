@@ -69,6 +69,144 @@ public class OxOperitImporter {
         return true;
     }
 
+    public static Result importFrom(android.content.Context context,
+                                    android.net.Uri uri) {
+        Result r = new Result();
+        File tmp = null;
+        try {
+            Provider provider = existingProvider();
+            // 把 Uri 内容拷到临时文件（ZipInputStream 要能随机读）
+            tmp = new File(context.getCacheDir(),
+                    "operit-import-" + System.currentTimeMillis() + ".zip");
+            try (java.io.InputStream in = context.getContentResolver().openInputStream(uri);
+                 java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                if (in == null) {
+                    r.error = "打不开选中的文件";
+                    return r;
+                }
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+
+            Map<String, OxAgent> byName = new HashMap<>();
+            // 先看 zip 里有什么
+            boolean hasRoomDb = false;
+            boolean hasCards = false;
+            try (java.util.zip.ZipInputStream zin =
+                         new java.util.zip.ZipInputStream(new java.io.FileInputStream(tmp))) {
+                java.util.zip.ZipEntry e;
+                while ((e = zin.getNextEntry()) != null) {
+                    String name = e.getName();
+                    if (name.endsWith("app_database")) hasRoomDb = true;
+                    if (name.contains("character_cards/") && name.endsWith(".json")) hasCards = true;
+                }
+            }
+
+            if (hasRoomDb) {
+                // 单文件 room_db zip：直接解 app_database 读
+                importRoomDbFromZip(tmp, provider, r, byName);
+            } else if (hasCards) {
+                // 整个 backup 目录打的 zip：解到临时目录再走老路径
+                File dir = new File(context.getCacheDir(),
+                        "operit-unzip-" + System.currentTimeMillis());
+                dir.mkdirs();
+                unzipTo(tmp, dir);
+                File cardsDir = findDir(dir, "character_cards");
+                if (cardsDir != null) {
+                    for (File f : listJson(cardsDir)) {
+                        importOperitCards(f, provider, r, byName, new HashSet<>());
+                    }
+                }
+                File roomDir = findDir(dir, "room_db");
+                if (roomDir != null) {
+                    importOperitRoomDb(roomDir, provider, r, byName);
+                }
+            } else {
+                r.error = "这个 zip 里没有 Operit 数据（既没有 app_database，"
+                        + "也没有 character_cards/）";
+                return r;
+            }
+
+            if (r.agents == 0 && r.messages == 0 && r.error == null) {
+                r.error = "zip 读到了，但没有可导入的内容";
+            }
+        } catch (Throwable t) {
+            OxRuntime.e("OxOperitImporter", t);
+            r.error = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+        } finally {
+            if (tmp != null) try { tmp.delete(); } catch (Throwable ignored) { }
+        }
+        return r;
+    }
+
+    /** 从单个 room_db zip 读（不依赖外部目录）。 */
+    private static void importRoomDbFromZip(File zip, Provider provider, Result r,
+                                            Map<String, OxAgent> byName) {
+        File tmpDb = null;
+        try {
+            tmpDb = new File(OxRuntime.app().getCacheDir(),
+                    "operit-db-" + System.currentTimeMillis() + ".db");
+            try (java.util.zip.ZipInputStream zin =
+                         new java.util.zip.ZipInputStream(new java.io.FileInputStream(zip))) {
+                java.util.zip.ZipEntry e;
+                while ((e = zin.getNextEntry()) != null) {
+                    if (!e.getName().endsWith("app_database")) continue;
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmpDb)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = zin.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    break;
+                }
+            }
+            readRoomDb(tmpDb, r, byName, zip.getName());
+        } catch (Throwable t) {
+            r.notes.add("读 room_db zip 失败：" + t.getClass().getSimpleName());
+        } finally {
+            if (tmpDb != null) try { tmpDb.delete(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** 把 zip 解到目录（只解需要的）。 */
+    private static void unzipTo(File zip, File dir) {
+        try (java.util.zip.ZipInputStream zin =
+                     new java.util.zip.ZipInputStream(new java.io.FileInputStream(zip))) {
+            java.util.zip.ZipEntry e;
+            byte[] buf = new byte[8192];
+            while ((e = zin.getNextEntry()) != null) {
+                File out = new File(dir, e.getName());
+                if (e.isDirectory()) {
+                    out.mkdirs();
+                    continue;
+                }
+                File parent = out.getParentFile();
+                if (parent != null) parent.mkdirs();
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                    int n;
+                    while ((n = zin.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+            }
+        } catch (Throwable t) {
+            OxRuntime.e("OxOperitImporter", t);
+        }
+    }
+
+    /** 在解开的目录里找某个名字的目录（可能嵌套）。 */
+    private static File findDir(File root, String name) {
+        if (root == null || !root.isDirectory()) return null;
+        if (name.equals(root.getName())) return root;
+        File[] kids = root.listFiles();
+        if (kids == null) return null;
+        for (File f : kids) {
+            if (f.isDirectory()) {
+                File hit = findDir(f, name);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
     public static Result importAll() {
         Result r = new Result();
         try {
@@ -90,6 +228,19 @@ public class OxOperitImporter {
                 importOperitChats(f, byName, r);
             }
             importOperitMcp(new File(op, "mcp_plugins/mcp_config.json"), r);
+            // 2026-11-12 新增：读 room_db 备份。
+            //
+            // （角色卡、waifu、MCP、历史）」。
+            //
+            // 之前的 importer 只读 character_cards/*.json 和 chat/*.json，
+            // 但真机上这两个目录是空的——Operit 把聊天历史存在
+            // backup/room_db/room_db_backup_YYYY-MM-DD.zip 里，
+            // 里面是 app_database（SQLite）+ WAL + SHM。
+            //
+            // 真机实测（Redmi K70）：room_db 里有 4 个 chat、1080 条消息，
+            // 而 character_cards/ 和 chat/ 都是空的。不读 room_db 等于
+            // 一条历史都导不进来。
+            importOperitRoomDb(new File(op, "backup/room_db"), finalProvider, r, byName);
 
             // ---- Operit2 snapshot ----
             File op2 = new File(downloads, "Operit2");
@@ -218,6 +369,212 @@ public class OxOperitImporter {
             r.notes.add("读取 Operit 聊天失败：" + f.getName());
         }
     }
+
+    private static void importOperitRoomDb(File dir, Provider provider, Result r,
+                                           Map<String, OxAgent> byName) {
+        if (!dir.isDirectory()) {
+            r.notes.add("未找到 Operit room_db 备份目录");
+            return;
+        }
+        // 取最新的一个 zip（文件名带日期，字典序即时间序）
+        File[] zips = dir.listFiles((d, name) ->
+                name.startsWith("room_db_backup_") && name.endsWith(".zip"));
+        if (zips == null || zips.length == 0) {
+            r.notes.add("Operit room_db 目录里没有 zip");
+            return;
+        }
+        java.util.Arrays.sort(zips, (a, b) -> a.getName().compareTo(b.getName()));
+        File latest = zips[zips.length - 1];
+
+        File tmpDb = null;
+        try {
+            // 解 zip 里的 app_database（SQLite 主文件）
+            tmpDb = new File(OxRuntime.app().getCacheDir(),
+                    "operit-room-" + System.currentTimeMillis() + ".db");
+            boolean found = false;
+            try (java.util.zip.ZipInputStream zin =
+                         new java.util.zip.ZipInputStream(new java.io.FileInputStream(latest))) {
+                java.util.zip.ZipEntry e;
+                while ((e = zin.getNextEntry()) != null) {
+                    if (!"app_database".equals(e.getName())) continue;
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmpDb)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = zin.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                r.notes.add("room_db zip 里没有 app_database：" + latest.getName());
+                return;
+            }
+
+            readRoomDb(tmpDb, r, byName, latest.getName());
+        } catch (Throwable t) {
+            r.notes.add("读取 Operit room_db 失败：" + t.getClass().getSimpleName());
+        } finally {
+            if (tmpDb != null) try { tmpDb.delete(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /**
+     * 读一个已经解出来的 Operit SQLite 库（2026-11-12 抽出）。
+     *
+     * <p>从 {@link #importOperitRoomDb} 里抽出来，让
+     * {@link #importRoomDbFromZip} 也能复用——两者只是「怎么拿到 db 文件」
+     * 不同，读库逻辑完全一样。
+     *
+     * @param dbFile 解出来的 app_database 文件
+     * @param r      结果累加器
+     * @param byName 已导入的角色卡
+     * @param label  来源标签（zip 名），写进 note
+     */
+    private static void readRoomDb(File dbFile, Result r,
+                                   Map<String, OxAgent> byName, String label) {
+        if (dbFile == null || !dbFile.isFile()) {
+            r.notes.add("room_db 文件不存在");
+            return;
+        }
+        android.database.sqlite.SQLiteDatabase db = null;
+        android.database.Cursor c = null;
+        try {
+            db = android.database.sqlite.SQLiteDatabase.openDatabase(
+                    dbFile.getAbsolutePath(), null,
+                    android.database.sqlite.SQLiteDatabase.OPEN_READONLY);
+
+                // 先读 chats，按 characterCardName 匹配 agent
+                Map<String, OxAgent> chatToAgent = new HashMap<>();
+                c = db.rawQuery(
+                        "SELECT id, title, characterCardName FROM chats", null);
+                while (c.moveToNext()) {
+                    String chatId = c.getString(0);
+                    String title = c.getString(1);
+                    String card = c.isNull(2) ? "" : c.getString(2);
+                    OxAgent a = matchAgent(byName, card);
+                    if (a == null) {
+                        // 2026-11-12 修：room_db 里的角色卡名在
+                        // character_cards/ 目录里可能根本没有（真机实测：
+                        // 那个目录是空的）。之前直接跳过，结果一条历史都
+                        // 导不进来，用户看到「zip 读到了，但没有可导入的内容」。
+                        //
+                        // 现在：按 characterCardName 自动建一个 agent。
+                        // 名字就是卡片名（空的话用 title），不编造人设。
+                        a = createAgentForCard(card.isEmpty() ? title : card, r);
+                        if (a == null) {
+                            r.notes.add("跳过无法建角色的 room_db 会话：" + title);
+                            continue;
+                        }
+                        byName.put(a.name.toLowerCase(), a);
+                    }
+                    chatToAgent.put(chatId, a);
+                }
+                c.close();
+                c = null;
+
+                // 再读 messages，按 chatId 归到 agent
+                Map<String, List<OxChatEntry>> byAgent = new HashMap<>();
+                c = db.rawQuery(
+                        "SELECT chatId, sender, content, timestamp FROM messages "
+                                + "WHERE sender IN ('user','ai') ORDER BY messageId", null);
+                while (c.moveToNext()) {
+                    String chatId = c.getString(0);
+                    OxAgent a = chatToAgent.get(chatId);
+                    if (a == null) continue;
+                    String sender = c.getString(1);
+                    String content = clean(c.isNull(2) ? "" : c.getString(2));
+                    if (content.isEmpty()) continue;
+                    long ts = c.isNull(3) ? System.currentTimeMillis() : c.getLong(3);
+                    String role = "ai".equals(sender) ? "assistant" : "user";
+                    List<OxChatEntry> list = byAgent.get(a.id);
+                    if (list == null) {
+                        list = new ArrayList<>();
+                        byAgent.put(a.id, list);
+                    }
+                    list.add(new OxChatEntry(role, content, ts));
+                }
+                c.close();
+                c = null;
+
+                // 写进 OxAgentStore（去重后合并到已有历史）
+                for (Map.Entry<String, List<OxChatEntry>> e : byAgent.entrySet()) {
+                    String agentId = e.getKey();
+                    List<OxChatEntry> incoming = e.getValue();
+                    List<OxChatEntry> existing = OxAgentStore.loadChat(agentId);
+                    int start = existing.size();
+                    existing.addAll(incoming);
+                    // 去重（重复导入不会翻倍）
+                    List<OxChatEntry> dedup = new ArrayList<>();
+                    Set<String> seen = new HashSet<>();
+                    for (OxChatEntry x : existing) {
+                        String k = x.role + "\u0000" + x.content + "\u0000" + x.ts;
+                        if (seen.add(k)) dedup.add(x);
+                    }
+                    OxAgentStore.saveChat(agentId, dedup);
+                    r.messages += Math.max(0, dedup.size() - start);
+                }
+                if (!byAgent.isEmpty()) {
+                    r.notes.add("从 room_db 导入 " + byAgent.size() + " 个会话（"
+                            + label + "）");
+                }
+        } catch (Throwable t) {
+            r.notes.add("读 room_db 库失败：" + t.getClass().getSimpleName());
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) { }
+            if (db != null) try { db.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /**
+     * 按角色卡名建一个 agent（2026-11-12 新增）。
+     *
+     * <p>真机实测：Operit 的 {@code backup/character_cards/} 目录是空的，
+     * 但 {@code room_db} 的 {@code chats.characterCardName} 有值
+     * （「Operit」「小宇」）。之前 importer 要求「先有角色卡才导历史」，
+     * 结果一条都导不进来。
+     *
+     * <p>这个函数按卡片名建一个最小 agent：名字 = 卡片名，
+     * 不编造人设、不填 system prompt——只保证历史有地方落。
+     *
+     * @param name 角色卡名
+     * @param r    结果累加器
+     * @return 建好的 agent，失败返回 null
+     */
+    private static OxAgent createAgentForCard(String name, Result r) {
+        if (name == null || name.trim().isEmpty()) return null;
+        try {
+            OxAgent a = new OxAgent();
+            a.id = "operit-" + Math.abs(name.hashCode());
+            a.name = name.trim();
+            a.harness = OxHarnessAdapter.API;
+            a.emoji = "\uD83E\uDD16";   // 🤖
+            OxAgentStore.saveAgent(a);
+            r.agents++;
+            r.importedAgentIds.add(a.id);
+            r.notes.add("按 room_db 角色卡名建了 agent：" + a.name);
+            return a;
+        } catch (Throwable t) {
+            r.notes.add("建 agent 失败：" + name);
+            return null;
+        }
+    }
+
+
+    /** 按角色卡名字找 agent（精确 → 包含 → 反向包含）。 */
+    private static OxAgent matchAgent(Map<String, OxAgent> byName, String card) {
+        if (card == null || card.isEmpty()) return null;
+        OxAgent a = byName.get(card.toLowerCase());
+        if (a != null) return a;
+        String lower = card.toLowerCase();
+        for (OxAgent cand : byName.values()) {
+            if (cand.name == null) continue;
+            String n = cand.name.toLowerCase();
+            if (lower.contains(n) || n.contains(lower)) return cand;
+        }
+        return null;
+    }
+
 
     private static void importOperitMcp(File f, Result r) {
         if (!f.exists()) return;
