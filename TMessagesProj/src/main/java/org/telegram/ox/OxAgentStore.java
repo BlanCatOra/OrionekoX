@@ -1,5 +1,6 @@
 package org.telegram.ox;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import android.content.Context;
@@ -168,6 +169,42 @@ public class OxAgentStore {
         }
     }
 
+    /**
+     * M-03：只保存 persona，不碰 agentsMd。
+     *
+     * <p>用户手写的 AGENTS.md 不能被程序改——这是硬约束。
+     * 这个方法只写 {@code agent.json} 里的 {@code persona} 字段，
+     * 不重写 {@code AGENTS.md} 文件。
+     *
+     * <p>同步写 + fsync，不用 apply()。
+     */
+    public static void savePersona(@NonNull String id, @Nullable JSONObject persona) {
+        try {
+            File dir = agentDir(id);
+            dir.mkdirs();
+            File f = new File(dir, "agent.json");
+            // 读现有 JSON，只改 persona 字段
+            JSONObject o;
+            if (f.exists()) {
+                String raw = readFile(f);
+                o = new JSONObject(raw);
+            } else {
+                o = new JSONObject();
+                o.put("spec", OxAgent.SPEC);
+                o.put("id", id);
+            }
+            if (persona == null) {
+                o.remove("persona");
+            } else {
+                o.put("persona", persona);
+            }
+            writeFile(f, o.toString());
+            // 注意：不写 AGENTS.md —— 那是用户手写的，程序不能动
+        } catch (Exception e) {
+            OxRuntime.e(TAG + ".savePersona", e);
+        }
+    }
+
     public static void deleteAgent(String id) {
         // Agents may carry subdirectories (media/), so remove the whole tree;
         // otherwise a half-deleted folder survives with no agent.json.
@@ -293,9 +330,18 @@ public class OxAgentStore {
         }
     }
 
+    /**
+     * 写文件并 fsync。
+     *
+     * <p>M-03：用同步写而不是 {@code SharedPreferences.apply()}——后者是异步的，
+     * 进程被杀会丢数据（{@code OxGroupStore} 踩过这个坑）。这里连 fsync 一起做，
+     * 掉电也不丢。
+     */
     private static void writeFile(File f, String s) throws IOException {
         try (FileOutputStream out = new FileOutputStream(f)) {
             out.write(s.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            out.getFD().sync();
         }
     }
 
