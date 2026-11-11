@@ -149,8 +149,42 @@ public final class OxTerminalScreen extends View {
             public boolean finishComposingText(){if(!current())return false;super.finishComposingText();flush();return true;}
             public boolean deleteSurroundingText(int before,int after){
                 if(!current())return false;
-                if(editable.length()>0)return super.deleteSurroundingText(before,after);
-                if(target!=null){for(int i=0;i<Math.min(1000,before);i++)target.key(3,0,false);for(int i=0;i<Math.min(1000,after);i++)target.key(10,0,false);}toBottom();return true;
+                // 2026-11-12 修（UI-18 删除键失灵）：
+                //
+                // 原来：editable 非空就走 super.deleteSurroundingText，
+                // 但 super 只改 editable，**不 flush 到终端**——删掉的字符
+                // 还留在屏幕上，用户看到的是「删除键没反应」。
+                //
+                // 而且 IME 可能发 before=0/after=0（某些输入法在
+                // composing 状态下这么发），super 什么都不做，但也没
+                // 转发到终端。
+                //
+                // 现在：先让 super 处理本地 editable，然后：
+                //   - 如果 editable 变空了但之前有内容 → flush 掉（把删除
+                //     同步到终端）
+                //   - 如果 editable 本来就是空 → 直接往终端发 DEL
+                int had = editable.length();
+                boolean handled = false;
+                if (had > 0) {
+                    handled = super.deleteSurroundingText(before, after);
+                    // super 删完后如果 editable 空了，说明用户把本地缓冲
+                    // 删光了——这时要把「删除」这个动作同步到终端。
+                    if (editable.length() == 0 && had > 0) {
+                        // 本地缓冲是「还没提交的输入」，删光等于取消输入，
+                        // 不需要往终端发 DEL（终端那边本来就没收到这些字符）。
+                        // 但要把 composing 状态清掉，否则输入法会一直显示候选。
+                        composing = "";
+                        invalidate();
+                    }
+                    return handled;
+                }
+                // editable 为空：删除键直接作用于终端
+                if (target != null) {
+                    for (int i = 0; i < Math.min(1000, before); i++) target.key(3, 0, false);
+                    for (int i = 0; i < Math.min(1000, after); i++) target.key(10, 0, false);
+                }
+                toBottom();
+                return true;
             }
             public boolean performEditorAction(int action){if(!current())return false;flush();target.key(1,0,false);toBottom();return true;}
             public boolean sendKeyEvent(KeyEvent event){return current()&&key(target,event);}
