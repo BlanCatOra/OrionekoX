@@ -153,6 +153,10 @@ public class OxMemoryStore {
             if (oldVersion >= 6 && oldVersion < 7) {
                 org.telegram.ox.memory.OxDatabase.migrateToV7(d);
             }
+            // P6-3：v7 → v8，语音表加分段延迟字段。
+            if (oldVersion >= 7 && oldVersion < 8) {
+                org.telegram.ox.memory.OxDatabase.migrateToV8(d);
+            }
             if (oldVersion < 2) {
                 d.execSQL("ALTER TABLE memories ADD COLUMN difficulty REAL NOT NULL DEFAULT 5");
                 d.execSQL("ALTER TABLE memories ADD COLUMN valid_from INTEGER NOT NULL DEFAULT 0");

@@ -11,8 +11,8 @@ public final class OxDatabase extends SQLiteOpenHelper {
     /** 数据库文件名，与现有 OxMemoryStore 一致。 */
     public static final String DB_NAME = "oxmemory.db";
 
-    /** P5-2：v6 → v7，加 ox_wiki 表（Dreaming 步骤 5）。 */
-    public static final int DB_VERSION = 7;
+    /** P6-3：v7 → v8，语音会话表加分段延迟字段。 */
+    public static final int DB_VERSION = 8;
 
     /** 13 张表的表名，顺序固定。 */
     @NonNull
@@ -72,6 +72,10 @@ public final class OxDatabase extends SQLiteOpenHelper {
         // P5-2：v6 → v7，加 ox_wiki 表。
         if (oldVersion >= 6 && oldVersion < 7) {
             createWikiTable(d);
+        }
+        // P6-3：v7 → v8，语音表加分段延迟字段。
+        if (oldVersion >= 7 && oldVersion < 8) {
+            addV8Columns(d);
         }
     }
 
@@ -265,7 +269,17 @@ public final class OxDatabase extends SQLiteOpenHelper {
                 + "ended_at INTEGER NOT NULL DEFAULT 0,"
                 + "turn_count INTEGER NOT NULL DEFAULT 0,"
                 + "pipeline_state TEXT,"
-                + "error TEXT)");
+                + "error TEXT,"
+                // P6-3：分段延迟（毫秒）
+                + "stt_ms INTEGER NOT NULL DEFAULT 0,"
+                + "llm_first_token_ms INTEGER NOT NULL DEFAULT 0,"
+                + "tts_first_chunk_ms INTEGER NOT NULL DEFAULT 0,"
+                + "playback_ms INTEGER NOT NULL DEFAULT 0,"
+                + "e2e_ms INTEGER NOT NULL DEFAULT 0,"
+                // P6-2：走的哪条路径（A 托管 / B 自托管 / C 离线）
+                + "path TEXT NOT NULL DEFAULT 'A',"
+                // P6-1：被打断次数
+                + "interrupt_count INTEGER NOT NULL DEFAULT 0)");
         d.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS uq_voice_session "
                 + "ON ox_voice_sessions(agent_id, session_id)");
         d.execSQL("CREATE INDEX IF NOT EXISTS idx_voice_time "
@@ -294,6 +308,30 @@ public final class OxDatabase extends SQLiteOpenHelper {
                 + "probed_at INTEGER NOT NULL)");
         d.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS uq_device "
                 + "ON ox_device_profile(device_key)");
+    }
+
+    /**
+     * P6-3：v7 → v8，语音会话表加分段延迟字段。
+     *
+     * <p>SQLite 的 ALTER TABLE 不支持 IF NOT EXISTS，逐条 try-catch。
+     */
+    private static void addV8Columns(@NonNull SQLiteDatabase d) {
+        String[] cols = {
+                "stt_ms INTEGER NOT NULL DEFAULT 0",
+                "llm_first_token_ms INTEGER NOT NULL DEFAULT 0",
+                "tts_first_chunk_ms INTEGER NOT NULL DEFAULT 0",
+                "playback_ms INTEGER NOT NULL DEFAULT 0",
+                "e2e_ms INTEGER NOT NULL DEFAULT 0",
+                "path TEXT NOT NULL DEFAULT 'A'",
+                "interrupt_count INTEGER NOT NULL DEFAULT 0",
+        };
+        for (String col : cols) {
+            try {
+                d.execSQL("ALTER TABLE ox_voice_sessions ADD COLUMN " + col);
+            } catch (Throwable ignored) {
+                // 字段已存在
+            }
+        }
     }
 
     /**
@@ -399,6 +437,7 @@ public final class OxDatabase extends SQLiteOpenHelper {
         // 已经带了这些列，但老库（v5 建的表）没有。逐条 try-catch 幂等。
         addV6Columns(d);
         createWikiTable(d);
+        addV8Columns(d);
     }
 
     /**
@@ -426,6 +465,13 @@ public final class OxDatabase extends SQLiteOpenHelper {
      */
     public static void migrateToV7(@NonNull SQLiteDatabase d) {
         createWikiTable(d);
+    }
+
+    /**
+     * P6-3：v7 → v8 迁移入口。
+     */
+    public static void migrateToV8(@NonNull SQLiteDatabase d) {
+        addV8Columns(d);
     }
 
     /** 13 张表都建好了吗（测试和诊断用）。 */

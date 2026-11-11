@@ -141,9 +141,26 @@ public class OxDatabaseTest {
     // ── 4. 迁移 ──
 
     @Test
-    public void dbVersionIsSeven() {
-        // P5-2：v6 → v7，加 ox_wiki 表。
-        assertEquals("P5-2 后应是 v7", 7, OxDatabase.DB_VERSION);
+    public void dbVersionIsEight() {
+        // P6-3：v7 → v8，语音表加分段延迟字段。
+        assertEquals("P6-3 后应是 v8", 8, OxDatabase.DB_VERSION);
+    }
+
+    @Test
+    public void v8AddsVoiceLatencyColumns() {
+        // P6-3：分段延迟字段。
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/memory/OxDatabase.java");
+        assertTrue("应有 stt_ms", src.contains("stt_ms INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 llm_first_token_ms",
+                src.contains("llm_first_token_ms INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 tts_first_chunk_ms",
+                src.contains("tts_first_chunk_ms INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 playback_ms", src.contains("playback_ms INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 e2e_ms", src.contains("e2e_ms INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 path", src.contains("path TEXT NOT NULL DEFAULT 'A'"));
+        assertTrue("应有 interrupt_count",
+                src.contains("interrupt_count INTEGER NOT NULL DEFAULT 0"));
+        assertTrue("应有 addV8Columns", src.contains("addV8Columns"));
     }
 
     @Test
