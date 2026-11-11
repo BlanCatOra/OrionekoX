@@ -81,8 +81,11 @@ public class OxLegalCopyTest {
 
     @Test
     public void bothBodiesMentionAgpl() {
-        assertTrue("中文正文应提 AGPL", zhBody().contains("AGPL"));
-        assertTrue("英文正文应提 AGPL", enBody().contains("AGPL"));
+        // K-04：法律正文用完整名称 GNU Affero General Public License v3.0。
+        assertTrue("中文正文应提完整许可证名",
+                zhBody().contains("GNU Affero General Public License v3.0"));
+        assertTrue("英文正文应提完整许可证名",
+                enBody().contains("GNU Affero General Public License v3.0"));
     }
 
     // ---------- 从源码读字符串 ----------

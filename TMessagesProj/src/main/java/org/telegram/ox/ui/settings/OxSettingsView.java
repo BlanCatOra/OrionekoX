@@ -897,7 +897,7 @@ public class OxSettingsView extends FrameLayout {
             case "version":
                 return org.telegram.ox.OxMode.versionName();
             case "license":
-                return "AGPL-3.0";
+                return "AGPLv3";
             case "repo":
                 return "BlanCatOra/OrionekoX";
             default:

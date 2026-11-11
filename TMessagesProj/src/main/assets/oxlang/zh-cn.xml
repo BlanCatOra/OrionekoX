@@ -6872,7 +6872,7 @@
     <string name="OxObAgentLinuxTitle">在 OxLinux 容器中运行 Agent</string>
     <string name="OxObAgentSubtitle">先选一种接入方式，之后可以随时增加。</string>
     <string name="OxObAgentTitle">配置你的 Agent</string>
-    <string name="OxObAiNote">本项目含大量 AI Coding 代码，采用 AGPL-3.0-or-later 授权，完整源码公开。</string>
+    <string name="OxObAiNote">本项目含大量 AI Coding 代码，采用 AGPLv3 授权，完整源码公开。</string>
     <string name="OxObContainerComponents">勾选要安装的组件</string>
     <string name="OxObContainerEnable">启用 OxLinux 容器</string>
     <string name="OxObContainerEnableSub">可选，为智能体准备一个离线 Ubuntu 环境。</string>
@@ -6886,7 +6886,7 @@
     <string name="OxObExitText">将以 Ox 模式启动。之后可在 Ox 设置中重新运行本引导。</string>
     <string name="OxObExitTitle">退出引导？</string>
     <string name="OxObLegalAgree">我已阅读并同意上述声明</string>
-    <string name="OxObLegalBody">OrionekoX 采用 GNU AGPL 第 3 版（或任何更新版本）授权。你可以自由使用、修改、再分发，再分发时需同样开源并保留版权与许可声明。
+    <string name="OxObLegalBody">OrionekoX 采用 GNU Affero General Public License v3.0（或任何更新版本）授权。你可以自由使用、修改、再分发，再分发时需同样开源并保留版权与许可声明。
 
 完整源码与各组件许可全文在「设定 › 开源协议」里，离线可读。</string>
     <string name="OxObLegalRequired">请先勾选同意上述法律声明。</string>
@@ -6900,7 +6900,7 @@
     <string name="OxObModeTgSub">Agent 进驻你的好友列表，同时可使用 Telegram 聊天与群组。</string>
     <string name="OxObModeTgTitle">登录 Telegram</string>
     <string name="OxObNext">下一步</string>
-    <string name="OxObOpenBody">OrionekoX 是独立开源作品，采用 AGPL-3.0-or-later 授权；完整源码公开，再分发需同样开源。</string>
+    <string name="OxObOpenBody">OrionekoX 是独立开源作品，采用 AGPLv3 授权；完整源码公开，再分发需同样开源。</string>
     <string name="OxObOpenTitle">开源与 AI 编码</string>
     <string name="OxObPermAccessibility">无障碍服务权限</string>
     <string name="OxObPermAdb">应用内 ADB 无线调试权限（尝试不通过 Shizuku）</string>

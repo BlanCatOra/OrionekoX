@@ -1,9 +1,9 @@
 # Licensing
 
 OrionekoX is licensed under the **GNU Affero General Public License, version 3
-or (at your option) any later version** (AAGPL-3.0-or-later).
+or (at your option) any later version** (AGPLv3).
 
-## Why AAGPL-3.0-or-later
+## Why AGPLv3
 
 The project's UI layer was originally derived from Telegram for Android,
 which is distributed under GPL-2.0-or-later. That "or later" clause is what
@@ -27,13 +27,13 @@ whose licenses are all v3-compatible:
 | Component | License | v3-compatible |
 |---|---|---|
 | PRoot | GPL-2.0-or-later | yes (the "or later" clause) |
-| talloc | LAGPL-3.0-or-later | yes |
+| talloc | LGPL-3.0-or-later | yes |
 | libandroid-shmem | BSD-3-Clause | yes |
 | libvterm | MIT | yes |
 | AndroidX | Apache-2.0 | yes |
 | Google Play Services Vision | proprietary | yes (separate work, no linking restriction) |
 
-We stay on AAGPL-3.0-or-later rather than dropping to GPL-2.0 because:
+We stay on AGPLv3 rather than dropping to GPL-2.0 because:
 
 - PRoot is GPL-2.0-or-later, so a v3-family combination is clean.
 - v3 closes the "TiVoisation" gap: a device that ships the app must let the
@@ -45,14 +45,14 @@ We stay on AAGPL-3.0-or-later rather than dropping to GPL-2.0 because:
 
 ## What you must do if you distribute or host
 
-- Publish the corresponding source under AAGPL-3.0-or-later.
+- Publish the corresponding source under AGPLv3.
 - Keep the copyright, license and attribution notices intact.
-- Do not add restrictions on top of the license (AAGPLv3 §10, via AGPLv3 §7).
+- Do not add restrictions on top of the license (AGPLv3 §10, via AGPLv3 §7).
 - If you ship hardware with the app preinstalled, provide installation
   information for modified versions (AGPLv3 §6, the anti-Tivoisation term,
-  incorporated by AAGPLv3 §13).
+  incorporated by AGPLv3 §13).
 - If you let users interact with a modified version over a network, offer
-  them that version's source (AAGPLv3 §13).
+  them that version's source (AGPLv3 §13).
 
 ## Third-party assets and data
 
