@@ -170,29 +170,42 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
     /** 新建文件。 */
     private void newFile(@NonNull OxFilesView view) {
         if(agentId==null){chooseAgent();return;}
-        org.telegram.ox.ui.component.OxDialog.prompt(this, "\u65b0\u5efa\u6587\u4ef6",
-                "", name -> {
+        // H-07：新建也走底部 sheet——文件名 + 内容一起填，不是先起名再点进去。
+        //
+        // 原来用 OxDialog.prompt 只问文件名，用户建完点进去才看到单行输入框。
+        // 现在一步到位：sheet 里同时有文件名和多行内容框。
+        org.telegram.ox.ui.files.OxFileEditorSheet.open(this, "notes.md", "", true,
+                (name, content, renamed) -> {
                     if (name == null) return;
                     String n = name.trim();
                     if (n.isEmpty()) return;
                     // 没写扩展名就补 .md
-                    if (!n.contains(".")) n = n + ".md";
+                    n = org.telegram.ox.ui.files.OxFileEditorSheet.ensureMarkdownExtension(n);
                     if(org.telegram.ox.OxWaifuStore.NAME.equalsIgnoreCase(n)){openEditor(org.telegram.ox.OxWaifuStore.NAME);return;}
                     try {
                         java.io.File dir=workspaceDir();if(!dir.isDirectory()&&!dir.mkdirs())throw new java.io.IOException("无法创建工作区");
                         java.io.File f=workspaceFile(n);
-                        if (!f.exists()) {
-                            f.createNewFile();
-                            // H-06：新建时预填模板，用户能看到结构再改。
-                            //
-                            // 照 Chatbox 的 Soul 模板做法：结构用 markdown 标题，
-                            // 写法提示放 HTML 注释里——用户看到的是骨架，
-                            // 注释里有「这里该写什么」。
+                        if (f.exists()) {
+                            org.telegram.ox.ui.component.OxDialog.toast(this,
+                                    "\u5df2\u5b58\u5728\u540c\u540d\u6587\u4ef6");
+                            return;
+                        }
+                        f.createNewFile();
+                        // H-06：内容为空时预填模板，用户能看到结构再改。
+                        //
+                        // 照 Chatbox 的 Soul 模板做法：结构用 markdown 标题，
+                        // 写法提示放 HTML 注释里——用户看到的是骨架，
+                        // 注释里有「这里该写什么」。
+                        if (content == null || content.trim().isEmpty()) {
                             writeTemplate(f, n);
+                        } else {
+                            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+                            out.write(content.getBytes("UTF-8"));
+                            out.close();
                         }
                         refreshFiles();
                     } catch (Throwable t) {
-                        org.telegram.ox.ui.component.OxDialog.toast(this, 
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
                                 "\u521b\u5efa\u5931\u8d25\uff1a" + t.getMessage());
                     }
                 });
@@ -384,18 +397,36 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
                     "\u8bfb\u53d6\u5931\u8d25\uff1a" + t.getMessage());
             return;
         }
+        // H-07：改用底部 sheet 多行编辑器，不再用单行 prompt。
+        //
+        // 原来用 OxDialog.prompt——那是单行输入框，用户点进去看到的是
+        // 一条横线，markdown 结构全挤在一起。现在换成 OxFileEditorSheet：
+        // 多行 + 等宽字体 + 文件名可改（重命名入口）。
         final String initial = content;
-        // prompt 接受初始文本，editText 要传 EditText 对象。
-        // 这里用 prompt，它自带输入框。
-        org.telegram.ox.ui.component.OxDialog.prompt(this, name, initial, text -> {
+        org.telegram.ox.ui.files.OxFileEditorSheet.open(this, name, initial, false,
+                (newName, newContent, renamed) -> {
                     try {
-                        java.io.FileOutputStream out = new java.io.FileOutputStream(f);
-                        out.write(text.getBytes("UTF-8"));
+                        java.io.File target = f;
+                        if (renamed) {
+                            // 重命名：写到新文件，删掉旧的
+                            target = workspaceFile(newName);
+                            if (target.exists() && !target.equals(f)) {
+                                org.telegram.ox.ui.component.OxDialog.toast(this,
+                                        "\u5df2\u5b58\u5728\u540c\u540d\u6587\u4ef6");
+                                return;
+                            }
+                        }
+                        java.io.FileOutputStream out = new java.io.FileOutputStream(target);
+                        out.write(newContent.getBytes("UTF-8"));
                         out.close();
+                        if (renamed && !target.equals(f) && f.exists()) {
+                            f.delete();
+                        }
                         refreshFiles();
-                        org.telegram.ox.ui.component.OxDialog.toast(this,  "\u5df2\u4fdd\u5b58");
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
+                                renamed ? "\u5df2\u4fdd\u5b58\u5e76\u91cd\u547d\u540d" : "\u5df2\u4fdd\u5b58");
                     } catch (Throwable t) {
-                        org.telegram.ox.ui.component.OxDialog.toast(this, 
+                        org.telegram.ox.ui.component.OxDialog.toast(this,
                                 "\u4fdd\u5b58\u5931\u8d25\uff1a" + t.getMessage());
                     }
                 });
