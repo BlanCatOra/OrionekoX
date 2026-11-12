@@ -94,6 +94,12 @@
         android:enableOnBackInvokedCallback="true"
     >
 
+    <!-- R13：插件宿主独立进程。插件崩溃只终止 :plugin，主进程不受影响。 -->
+    <service
+        android:name="org.telegram.ox.pluginhost.OxPluginHostService"
+        android:process=":plugin"
+        android:exported="false" />
+
         <!-- 桌面图标：6 个可切换别名，默认启用第一个 -->
         <activity-alias
             android:enabled="true"

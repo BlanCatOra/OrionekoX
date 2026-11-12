@@ -84,6 +84,20 @@ public final class OxProcessStore {
         return event;
     }
 
+    /**
+     * 保存一次调用的输入快照（例如插件请求配置），崩溃后仍可复现/恢复。
+     *
+     * <p>条目不存在时按给定类型登记——第一次调用就留下快照，而不是等崩了才有记录。
+     */
+    public static synchronized void snapshot(@NonNull String processId,
+                                             @NonNull String type,
+                                             @NonNull String snapshot) {
+        OxProcessManager.Registry reg = shared();
+        if (reg.get(processId) == null) reg.register(processId, type);
+        reg.saveSnapshot(processId, snapshot);
+        save();
+    }
+
     /** 一次成功运行后恢复健康并落盘（已经是健康态时不重复写盘）。 */
     public static synchronized void healthy(@NonNull String processId) {
         OxProcessManager.Registry reg = shared();

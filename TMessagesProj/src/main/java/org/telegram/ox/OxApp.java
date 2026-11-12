@@ -34,6 +34,13 @@ public class OxApp extends Application {
         // 1) 运行时。必须最先装 —— 后面所有东西都依赖它拿 Context。
         OxRuntime.install(this);
 
+        // R13：插件宿主是独立进程，只做最小初始化。
+        // 不建通知渠道、不跑 dreaming / 性能降档 / 模型下载——那些属于主进程，
+        // 在副进程里跑一遍等于白耗一次启动开销，还可能和主进程抢同一份文件。
+        if (OxRuntime.isPluginProcess()) {
+            return;
+        }
+
         // 2) 通知渠道。Android 8 之后不建渠道发通知会被静默丢弃。
         createChannels();
 

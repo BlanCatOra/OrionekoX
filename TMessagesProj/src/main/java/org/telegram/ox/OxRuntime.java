@@ -51,6 +51,39 @@ public final class OxRuntime {
      * <p>所有 OxUI 的存储、日志、资源读取都从这里拿 Context，
      * 不用再问 Telegram 的 ApplicationLoader。
      */
+    /**
+     * R13：当前进程名与「是否插件宿主进程」。
+     *
+     * <p>插件宿主跑在 {@code :plugin} 里，它只需要最小初始化——不建通知渠道、
+     * 不跑 dreaming / 性能降档 / 模型下载，否则等于把主进程的启动开销复制一份。
+     */
+    @NonNull
+    public static String processName() {
+        if (processName != null) return processName;
+        String name = "";
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                name = Application.getProcessName();
+            }
+        } catch (Throwable ignored) { }
+        if (name == null || name.isEmpty()) {
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.FileReader("/proc/self/cmdline"))) {
+                String line = reader.readLine();
+                if (line != null) name = line.trim();
+            } catch (Throwable ignored) { }
+        }
+        processName = name == null ? "" : name;
+        return processName;
+    }
+
+    /** 当前是否插件宿主进程（{@code :plugin}）。 */
+    public static boolean isPluginProcess() {
+        return processName().endsWith(":plugin");
+    }
+
+    @Nullable private static volatile String processName;
+
     public static void install(@NonNull Context context) {
         appContext = context.getApplicationContext();
         if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());

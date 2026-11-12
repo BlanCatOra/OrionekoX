@@ -408,7 +408,35 @@ public final class OxChatSession {
                     styleEnabled.put(p.pluginId,strength);
                 }
                 if(!styleEnabled.isEmpty()){
-                    String injection=org.telegram.ox.prompt.plugins.OxStylePlugin.buildInjection(styleEnabled);
+                    // R13：插件在独立 :plugin 进程执行。崩了只死宿主进程，
+                    // 主进程记一次崩溃并跳过本轮，不会带着聊天一起崩。
+                    String injection=null;
+                    android.content.Context hostContext=org.telegram.ox.OxRuntime.appOrNull();
+                    if(hostContext==null){
+                        injection=org.telegram.ox.prompt.plugins.OxStylePlugin.buildInjection(styleEnabled);
+                    }else{
+                        String pid="plugin:"+config.id;
+                        try{
+                            org.telegram.ox.perf.OxProcessStore.snapshot(
+                                    pid,org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN,
+                                    org.telegram.ox.pluginhost.OxPluginHostClient.encodePlugins(styleEnabled));
+                        }catch(Throwable ignored){}
+                        org.telegram.ox.pluginhost.OxPluginHostClient.Result hosted=
+                                org.telegram.ox.pluginhost.OxPluginHostClient.buildStyleInjection(
+                                        hostContext,config.id,styleEnabled,
+                                        org.telegram.ox.pluginhost.OxPluginHostClient.DEFAULT_TIMEOUT_MS);
+                        if(hosted.ok){
+                            injection=hosted.text;
+                        }else if(hosted.unreachable){
+                            // 宿主拉不起来（进程上限/系统限制）→ 退回进程内，功能不丢；
+                            // 这种情况不计崩溃，避免把「资源不足」记成插件缺陷。
+                            org.telegram.ox.OxLog.w("OxChatSession",
+                                    "插件宿主不可达，退回进程内执行："+hosted.error,null);
+                            injection=org.telegram.ox.prompt.plugins.OxStylePlugin.buildInjection(styleEnabled);
+                        }else{
+                            throw new IllegalStateException("插件宿主崩溃："+hosted.error);
+                        }
+                    }
                     if(injection!=null&&!injection.trim().isEmpty()){
                         system=system+"\n\n"+injection;
                     }
