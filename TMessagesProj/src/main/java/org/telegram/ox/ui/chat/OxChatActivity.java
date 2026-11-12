@@ -978,7 +978,18 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 failureText=lastUser.deliveryError==null?"":lastUser.deliveryError;
                 retryTargetId=lastUser.id;
             }
-            if(failureText.isEmpty()&&!state.busy&&state.error!=null&&!state.error.isEmpty())failureText=state.error;
+            if(failureText.isEmpty()&&!state.busy&&state.error!=null&&!state.error.isEmpty()){
+                failureText=state.error;
+                // 失败可能发生在更早的一条消息上（例如重试历史消息失败），
+                // 这时最新一条用户消息是完成的，但仍应给出可点的「重试」目标。
+                org.telegram.ox.OxChatEntry failedEntry=null;
+                for(OxChatEntry entry:state.entries){
+                    if(!"user".equals(entry.role))continue;
+                    String delivery=entry.delivery==null?"":entry.delivery;
+                    if("failed".equals(delivery)||"interrupted".equals(delivery)||"partial".equals(delivery))failedEntry=entry;
+                }
+                if(failedEntry!=null)retryTargetId=failedEntry.id;
+            }
             if(failureText.isEmpty()){
                 chat.bindErrorBanner(null,null,null,null);
             }else{

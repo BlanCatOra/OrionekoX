@@ -186,21 +186,27 @@ public final class OxModelErrorClassifier {
                     redacted, false, true);
         }
 
-        // 6. 网络断连 / DNS / 超时 / TLS
+        // 6. 网络断连 / DNS / 超时 / TLS / 连接被中途关闭
         if (lower.contains("timeout") || lower.contains("timed out")
                 || lower.contains("unknownhost") || lower.contains("unable to resolve host")
                 || lower.contains("connectexception") || lower.contains("connection refused")
+                || lower.contains("failed to connect")
                 || lower.contains("network is unreachable") || lower.contains("ssl")
-                || lower.contains("eofexception") || lower.contains("reset")) {
+                || lower.contains("eofexception") || lower.contains("reset")
+                || lower.contains("unexpected end of stream") || lower.contains("end of stream")
+                || lower.contains("stream was reset") || lower.contains("broken pipe")
+                || lower.contains("socketexception") || lower.contains("socket closed")
+                || lower.contains("connection closed") || lower.contains("connection abort")) {
             return new Diagnosis(Kind.NETWORK_TIMEOUT, 0, "网络连接失败或超时",
                     "无法连接到模型服务器（请检查网络、局域网服务状态或地址端口）",
                     "恢复网络或确认地址后点击「重试」",
                     redacted, false, true);
         }
 
+        // 兜底：不再把原始技术报文塞进标题/摘要，只保留在脱敏详情里。
         return new Diagnosis(Kind.LOCAL_ERROR, code, "发送未成功",
-                redacted.length() <= 72 ? redacted : (redacted.substring(0, 72) + "…"),
-                "点击「重试」或查看诊断详情",
+                "请求未能完成，具体原因见脱敏详情",
+                "可点击「重试」；反复失败时查看诊断详情再改配置",
                 redacted, false, true);
     }
 

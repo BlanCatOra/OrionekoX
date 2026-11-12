@@ -215,6 +215,29 @@ public class OxV5GuardErrorRegressionTest {
     }
 
     @Test
+    public void okhttpMidStreamCloseIsReadableNetworkError() {
+        // 真机实测：后端（或反向隧道）中途断开时 OkHttp 抛的原文，不该直接当摘要显示。
+        OxModelErrorClassifier.Diagnosis d = OxModelErrorClassifier.classify(
+                "unexpected end of stream on com.android.okhttp.Address@3fafefca");
+        assertEquals(OxModelErrorClassifier.Kind.NETWORK_TIMEOUT, d.kind);
+        assertEquals("网络连接失败或超时", d.title);
+        assertFalse("摘要不能是原始技术报文", d.summary.contains("okhttp"));
+        assertTrue("原始报文仍可在脱敏详情里查", d.redactedRaw.contains("unexpected end of stream"));
+        assertTrue(d.retryable);
+    }
+
+    @Test
+    public void unknownFailureKeepsRawOnlyInDetails() {
+        OxModelErrorClassifier.Diagnosis d = OxModelErrorClassifier.classify(
+                "some brand new transport failure #42");
+        assertEquals(OxModelErrorClassifier.Kind.LOCAL_ERROR, d.kind);
+        assertEquals("发送未成功", d.title);
+        assertFalse("摘要不能回显原文", d.summary.contains("transport failure"));
+        assertTrue(d.redactedRaw.contains("transport failure"));
+        assertTrue(d.retryable);
+    }
+
+    @Test
     public void unconfiguredAndEmptyAreReadable() {
         OxModelErrorClassifier.Diagnosis unset = OxModelErrorClassifier.classify(
                 "echo mode: no model backend configured");
@@ -306,6 +329,10 @@ public class OxV5GuardErrorRegressionTest {
                 src.contains("if(\"user\".equals(entry.role))lastUser=entry;"));
         assertTrue("进行中不该当成错误",
                 src.contains("!state.busy&&state.error!=null"));
+        // 真机实测：重试历史消息失败时，最新一条用户消息是完成的，仍要给重试入口。
+        assertTrue("应回退到最近一条失败消息作为重试目标",
+                src.contains("failedEntry"));
+        assertTrue(src.contains("retryTargetId=failedEntry.id"));
     }
 
     @Test
