@@ -131,19 +131,21 @@ public final class OxMemoryContext {
             }
         }
 
-        // ---- 4. 长期记忆文件 ----
-        String memoryFile = "";
+        // ---- 4. L3 常驻核心记忆（R01 / D04：严格按 L3 -> L2 -> L1 顺序注入，淘汰孤立 memory.txt 双轨分叉） ----
+        String l3Block = "";
         try {
-            memoryFile = OxAgentStore.loadMemory(agent.id, 4000);
+            if (isMemoryOn() && !OxMemoryStoreApi.MODE_OFF.equals(agent.memoryMode)) {
+                l3Block = org.telegram.ox.memory.OxMemoryLayers.buildL3PromptBlock(agent.id);
+            }
         } catch (Throwable t) {
-            OxRuntime.w(TAG + ".loadMemory", t);
+            OxRuntime.w(TAG + ".l3Block", t);
         }
-        if (!memoryFile.isEmpty()) {
+        if (!l3Block.isEmpty()) {
             if (sb.length() > 0) sb.append("\n\n");
-            sb.append("# 长期记忆\n").append(memoryFile);
+            sb.append("# 常驻核心记忆（L3）\n").append(l3Block);
         }
 
-        // ---- 5. 记忆库注入 ----
+        // ---- 5. L2 结构化事实与 L1 摘要召回 ----
         int from = injectLibrary(sb, agent, userText, history);
 
         return new Built(sb.toString(), from);

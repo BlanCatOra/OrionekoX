@@ -23,8 +23,20 @@ public class OxAgentStore {
 
     private static final String TAG = "OxAgentStore";
     private static volatile Boolean seeded;
+    @Nullable private static volatile File testRootOverride;
+
+    /** 供纯 JVM 单元测试注入临时目录，隔离真实磁盘数据。 */
+    public static void setTestRoot(@Nullable File dir) {
+        testRootOverride = dir;
+        if (dir == null) seeded = null;
+    }
 
     public static File root() {
+        File override = testRootOverride;
+        if (override != null) {
+            if (!override.exists()) override.mkdirs();
+            return override;
+        }
         File f = new File(OxRuntime.app().getFilesDir(), "oxagents");
         if (!f.exists()) {
             f.mkdirs();

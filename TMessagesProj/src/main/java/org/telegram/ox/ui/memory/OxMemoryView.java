@@ -131,11 +131,21 @@ public class OxMemoryView extends FrameLayout {
         void onSection(@NonNull String id);
     }
 
+    /** 单条记忆点击回调。 */
+    public interface OnEntryClick {
+        void onEntryClick(@NonNull org.telegram.ox.OxMemoryOntology.Entry entry);
+    }
+
     @Nullable private OnBack onBack;
     @Nullable private OnSection onSection;
+    @Nullable private Runnable onSwitchAgent;
+    @Nullable private Runnable onAddMemory;
+    @Nullable private OnEntryClick onEntryClick;
 
     @NonNull private final LinearLayout root;
     @NonNull private final LinearLayout content;
+    @NonNull private final LinearLayout ctxRow;
+    @NonNull private final LinearLayout sectionsHost;
     @NonNull private final RingView ring;
     @NonNull private final TextView ringLabel;
     @NonNull private final TextView ctxLabel;
@@ -148,6 +158,7 @@ public class OxMemoryView extends FrameLayout {
     @NonNull private final TextView summaryFoot;
     @NonNull private final TextView summaryMore;
     @NonNull private final TextView title;
+    @NonNull private final TextView addBtn;
 
     /** 顶栏「更多」回调。 */
     @Nullable private Runnable onMore;
@@ -179,15 +190,41 @@ public class OxMemoryView extends FrameLayout {
 
         title = new TextView(context);
         title.setText("\u8bb0\u5fc6");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, HEADER_SP);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         title.setTypeface(OxFonts.medium(context));
         title.setIncludeFontPadding(false);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setGravity(Gravity.CENTER);
+        title.setTag("memoryAgentTitle");
+        title.setClickable(true);
+        title.setFocusable(true);
+        title.setMinHeight(dp(40));
+        title.setOnClickListener(v -> {
+            if (onSwitchAgent != null) onSwitchAgent.run();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(title);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // M5.1：顶栏「＋」新增记忆入口
+        addBtn = new TextView(context);
+        addBtn.setText("\uff0b");
+        addBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        addBtn.setTypeface(OxFonts.medium(context));
+        addBtn.setIncludeFontPadding(false);
+        addBtn.setGravity(Gravity.CENTER);
+        addBtn.setTag("addMemory");
+        addBtn.setClickable(true);
+        addBtn.setFocusable(true);
+        addBtn.setContentDescription("\u65b0\u589e\u8bb0\u5fc6");
+        addBtn.setOnClickListener(v -> {
+            if (onAddMemory != null) onAddMemory.run();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(addBtn);
+        header.addView(addBtn, new LinearLayout.LayoutParams(dp(HEADER_BTN), dp(HEADER_BTN)));
+
         // 右侧「更多」：跳设置·记忆子页。
-        // 原来这里是个空占位 View，纯装饰，点了没反应。
         ImageView more = new ImageView(context);
         more.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         more.setImageDrawable(new OxIconDrawable(OxIcons.get("more")));
@@ -207,12 +244,13 @@ public class OxMemoryView extends FrameLayout {
 
         // ---------- 滚动区 ----------
         ScrollView scroll = new ScrollView(context);
-        scroll.setFillViewport(true);
+        scroll.setFillViewport(false);
         content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
 
-        // 上下文区
+        // 上下文 / L3 常驻预算区
         LinearLayout ctx = new LinearLayout(context);
+        ctxRow = ctx;
         ctx.setOrientation(LinearLayout.HORIZONTAL);
         ctx.setGravity(Gravity.CENTER_VERTICAL);
         ctx.setPadding(dp(PAD_H), dp(CTX_PAD_TOP), dp(PAD_H), 0);
@@ -354,30 +392,34 @@ public class OxMemoryView extends FrameLayout {
         footLp.topMargin = dp(12);
         summaryInner.addView(summaryFootRow, footLp);
 
-        // 左侧 3dp 绿条：用 FrameLayout 叠在卡片左边
-        FrameLayout summaryFrame = new FrameLayout(context);
-        summaryFrame.addView(summaryInner, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(SUMMARY_H)));
+        // 左侧 3dp 绿条 + 右侧内容自适应高度（不用 FrameLayout MATCH_PARENT 子项，避免在 ScrollView 中被撑满整屏）
+        LinearLayout summaryFrame = new LinearLayout(context);
+        summaryFrame.setOrientation(LinearLayout.HORIZONTAL);
 
         View accentBar = new View(context);
         accentBar.setTag("summaryBar");
-        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
-                dp(ACCENT_BAR_W), dp(SUMMARY_H), Gravity.START);
-        summaryFrame.addView(accentBar, barLp);
+        summaryFrame.addView(accentBar, new LinearLayout.LayoutParams(
+                dp(ACCENT_BAR_W), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        summaryFrame.addView(summaryInner, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         summaryCard.addView(summaryFrame, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(SUMMARY_H)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         summaryWrap.addView(summaryCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(SUMMARY_H)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(summaryWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // No fabricated diary, activity or recall history on a real user's page.
-        content.addView(buildSection("activity", "已保存的记忆",
-                new String[][]{{"查看记忆内容", "读取当前 Agent 已保存的摘要与事实"}}, "查看全部"));
-        content.addView(buildSection("surface", "记忆浮现",
-                new String[][]{{"查看可召回的内容", "使用当前记忆检索设置"}}, "查看全部"));
-        // Token use is not connected to a live session here. Do not invent utilization.
+        sectionsHost = new LinearLayout(context);
+        sectionsHost.setOrientation(LinearLayout.VERTICAL);
+        sectionsHost.setPadding(0, 0, 0, dp(28));
+        sectionsHost.addView(buildSection("l3", "\u5e38\u9a7b\u6838\u5fc3\u8bb0\u5fc6\uff08L3\uff09",
+                new String[][]{{"\u6682\u65e0\u5e38\u9a7b\u6838\u5fc3\u8bb0\u5fc6", "\u53ef\u5c06\u91cd\u8981 L2 \u8bb0\u5fc6\u664b\u7ea7\u4e3a\u5e38\u9a7b\uff08\u4e0a\u9650 20 \u6761 \u00b7 2000 tok\uff09"}}, null));
+        sectionsHost.addView(buildSection("l2", "\u7ed3\u6784\u5316\u8bb0\u5fc6\uff08L2 \u00b7 memory.md\uff09",
+                new String[][]{{"\u6682\u65e0\u7ed3\u6784\u5316\u8bb0\u5fc6", "\u70b9\u53f3\u4e0a\u89d2 \uff0b \u624b\u52a8\u6dfb\u52a0\uff0c\u6216\u5728\u5bf9\u8bdd\u4e2d\u8bb0\u5f55"}}, null));
+        content.addView(sectionsHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         ctx.setVisibility(GONE);
 
         scroll.addView(content, new FrameLayout.LayoutParams(
@@ -412,6 +454,171 @@ public class OxMemoryView extends FrameLayout {
 
     public void setOnSection(@Nullable OnSection l) {
         this.onSection = l;
+    }
+
+    public void setOnSwitchAgent(@Nullable Runnable r) {
+        this.onSwitchAgent = r;
+    }
+
+    public void setOnAddMemory(@Nullable Runnable r) {
+        this.onAddMemory = r;
+    }
+
+    public void setOnEntryClick(@Nullable OnEntryClick l) {
+        this.onEntryClick = l;
+    }
+
+    public void setAgentHeader(@NonNull String agentName) {
+        title.setText("\u8bb0\u5fc6 \u00b7 " + agentName + " \u25be");
+        title.setContentDescription("\u5f53\u524d Agent\uff1a" + agentName + "\uff0c\u70b9\u51fb\u5207\u6362");
+    }
+
+    /** 设置真实的 L3 常驻预算与存储目录状态并显示顶部环形概览（M5.1 / R01）。 */
+    public void setL3BudgetStatus(int count, int maxCount, int tokens, int maxTokens,
+                                  @NonNull String storageDesc) {
+        ctxRow.setVisibility(VISIBLE);
+        int pctCount = maxCount > 0 ? Math.round(count * 100f / maxCount) : 0;
+        int pctTok = maxTokens > 0 ? Math.round(tokens * 100f / maxTokens) : 0;
+        int pct = Math.min(100, Math.max(pctCount, pctTok));
+        ctxLabel.setText("L3 \u5e38\u9a7b\u9884\u7b97");
+        ring.setPercent(pct);
+        ringLabel.setText(pct + "%");
+        ctxNum.setText(count + "/" + maxCount + " \u6761 \u00b7 " + tokens + "/" + maxTokens + " tok");
+        ctxSub.setText(storageDesc);
+    }
+
+    /** 渲染真实 L3 常驻与 L2 结构化记忆条目列表（每行可点击编辑/晋级/回源/删除）。 */
+    public void setMemoryLayers(
+            @NonNull java.util.List<org.telegram.ox.OxMemoryOntology.Entry> l3,
+            @NonNull java.util.List<org.telegram.ox.OxMemoryOntology.Entry> l2) {
+        sectionsHost.removeAllViews();
+        sectionsHost.addView(buildEntrySection(
+                "l3",
+                "\u5e38\u9a7b\u6838\u5fc3\u8bb0\u5fc6\uff08L3 \u00b7 \u6bcf\u6b21\u5bf9\u8bdd\u6ce8\u5165 \u00b7 " + l3.size() + " \u6761\uff09",
+                l3,
+                6,
+                "\u6682\u65e0\u5e38\u9a7b\u6838\u5fc3\u8bb0\u5fc6",
+                "\u70b9\u51fb\u65b0\u589e\u6216\u4ece\u4e0b\u65b9 L2 \u8bb0\u5fc6\u664b\u7ea7\uff08\u4e0a\u9650 20 \u6761 / 2000 tok\uff09",
+                l3.size() > 6 ? ("\u67e5\u770b\u5168\u90e8 L3 (" + l3.size() + ")") : null));
+
+        sectionsHost.addView(buildEntrySection(
+                "l2",
+                "\u7ed3\u6784\u5316\u8bb0\u5fc6\uff08L2 \u00b7 memory.md \u4e8b\u5b9e\u6e90 \u00b7 " + l2.size() + " \u6761\uff09",
+                l2,
+                8,
+                "\u6682\u65e0 L2 \u7ed3\u6784\u5316\u8bb0\u5fc6",
+                "\u70b9\u51fb\u624b\u52a8\u6dfb\u52a0\u4e00\u6761\u8bb0\u5fc6\uff0c\u6216\u5728\u5bf9\u8bdd\u4e2d\u81ea\u52a8\u63d0\u70bc",
+                l2.isEmpty() ? null : ("\u67e5\u770b\u5168\u90e8\u4e0e\u641c\u7d22 (" + (l2.size() + l3.size()) + ")")));
+        applyStyle();
+    }
+
+    @NonNull
+    private View buildEntrySection(
+            @NonNull String sectionId,
+            @NonNull String heading,
+            @NonNull java.util.List<org.telegram.ox.OxMemoryOntology.Entry> entries,
+            int maxInline,
+            @NonNull String emptyTitle,
+            @NonNull String emptySub,
+            @Nullable String moreLabel) {
+        LinearLayout block = new LinearLayout(getContext());
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(dp(CARD_MARGIN_H), dp(BLOCK_GAP), dp(CARD_MARGIN_H), 0);
+
+        TextView head = new TextView(getContext());
+        head.setText(heading);
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, SECTION_SP);
+        head.setTypeface(OxFonts.regular(getContext()));
+        head.setIncludeFontPadding(false);
+        head.setTag("sectionTitle");
+        block.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(SECTION_H)));
+
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setTag("sectionCard");
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.topMargin = dp(SECTION_GAP);
+
+        if (entries.isEmpty()) {
+            View emptyRow = buildRow(emptyTitle, emptySub);
+            emptyRow.setClickable(true);
+            emptyRow.setFocusable(true);
+            emptyRow.setOnClickListener(v -> {
+                if (onAddMemory != null) onAddMemory.run();
+            });
+            org.telegram.ox.ui.motion.OxMotion.press(emptyRow);
+            card.addView(emptyRow);
+        } else {
+            int limit = Math.min(maxInline, entries.size());
+            for (int i = 0; i < limit; i++) {
+                if (i > 0) {
+                    View line = new View(getContext());
+                    line.setTag("rowDivider");
+                    LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+                    lineLp.leftMargin = dp(ROW_DIVIDER_PAD);
+                    lineLp.rightMargin = dp(ROW_DIVIDER_PAD);
+                    card.addView(line, lineLp);
+                }
+                final org.telegram.ox.OxMemoryOntology.Entry item = entries.get(i);
+                String text = item.content == null ? "" : item.content.trim();
+                String secTag = (item.section != null && !item.section.isEmpty())
+                        ? ("[" + sectionShortLabel(item.section) + "] ") : "";
+                String warn = item.sourceDeleted ? "\u26a0 \u539f\u5bf9\u8bdd\u5df2\u5220\u00b7\u5f85\u6838\u5b9e \u00b7 " : "";
+                String sub = warn + secTag + "v" + Math.max(1, item.version) + " \u00b7 "
+                        + org.telegram.ox.memory.OxMemoryLayers.humanSourceLabel(item.source);
+                View r = buildRow(text, sub);
+                r.setClickable(true);
+                r.setFocusable(true);
+                r.setOnClickListener(v -> {
+                    if (onEntryClick != null) onEntryClick.onEntryClick(item);
+                });
+                org.telegram.ox.ui.motion.OxMotion.press(r);
+                card.addView(r);
+            }
+        }
+
+        if (moreLabel != null) {
+            View line = new View(getContext());
+            line.setTag("rowDivider");
+            LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+            lineLp.leftMargin = dp(ROW_DIVIDER_PAD);
+            lineLp.rightMargin = dp(ROW_DIVIDER_PAD);
+            card.addView(line, lineLp);
+
+            TextView more = new TextView(getContext());
+            more.setText(moreLabel + "  \u203a");
+            more.setTextSize(TypedValue.COMPLEX_UNIT_SP, MORE_SP);
+            more.setTypeface(OxFonts.medium(getContext()));
+            more.setIncludeFontPadding(false);
+            more.setGravity(Gravity.CENTER);
+            more.setClickable(true);
+            more.setFocusable(true);
+            more.setTag("sectionMore");
+            more.setOnClickListener(v -> {
+                if (onSection != null) onSection.onSection(sectionId);
+            });
+            org.telegram.ox.ui.motion.OxMotion.press(more);
+            card.addView(more, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(MORE_H)));
+        }
+
+        block.addView(card, cardLp);
+        return block;
+    }
+
+    @NonNull
+    private static String sectionShortLabel(@NonNull String sec) {
+        switch (sec) {
+            case "ABOUT_USER": return "\u5173\u4e8e\u6211";
+            case "ABOUT_AGENT": return "\u5173\u4e8e\u52a9\u624b";
+            case "CURRENT": return "\u5f53\u524d\u4e8b\u9879";
+            case "CORE": return "\u6838\u5fc3";
+            default: return sec;
+        }
     }
 
     /** 设置上下文环。 */
@@ -560,6 +767,11 @@ public class OxMemoryView extends FrameLayout {
 
         root.setBackgroundColor(bg);
         title.setTextColor(fg);
+        addBtn.setTextColor(accentText);
+        View backView = root.findViewWithTag("back");
+        if (backView instanceof ImageView) ((ImageView) backView).setColorFilter(fg);
+        View moreView = root.findViewWithTag("more");
+        if (moreView instanceof ImageView) ((ImageView) moreView).setColorFilter(fg);
 
         // 上下文
         ctxLabel.setTextColor(muted);

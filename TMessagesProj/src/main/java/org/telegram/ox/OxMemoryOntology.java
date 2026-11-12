@@ -34,8 +34,15 @@ public final class OxMemoryOntology {
     public static final String SENTINEL = "⟦oxmem⟧";
     public static final String STATUS_ACTIVE = "active";
     public static final String STATUS_SUPERSEDED = "superseded";
+    public static final String STATUS_ARCHIVED = "archived";
 
-    private OxMemoryOntology() {}
+    private static void logError(Throwable t) {
+        try {
+            if (OxRuntime.appOrNull() != null) {
+                logError(t);
+            }
+        } catch (Throwable ignored) { }
+    }
 
     public static File memoryMd(String agentId) {
         File dir = new File(OxAgentStore.root(), agentId);
@@ -57,6 +64,18 @@ public final class OxMemoryOntology {
         /** Pinned read-always section: CORE / ABOUT_USER / ABOUT_AGENT / CURRENT.
          *  Empty for ordinary retrievable memory. */
         public String section = "";
+        /** R01 / M5.1：是否已由 L2 晋级到 L3 常驻核心层。 */
+        public boolean promoted = false;
+        /** R01：编辑版本号（1 为初版，每次编辑递增并保留旧版于 history）。 */
+        public int version = 1;
+        /** R01：置信度 / 重要度（0..1）。 */
+        public double confidence = 0.85;
+        /** R01：关联的 L0 原始对话轮次/消息 ID（用于回源与原对话删除失效检测）。 */
+        public String sourceTurnId = "";
+        /** R01：原始 L0 对话已被用户删除时置 true（保留条目供核实，停止常驻自动注入）。 */
+        public boolean sourceDeleted = false;
+        /** R02 / M5.1：历史版本数组（OxNoteVersionStore.Version JSON）。 */
+        public org.json.JSONArray history = new org.json.JSONArray();
 
         public JSONObject toMeta() {
             JSONObject o = new JSONObject();
@@ -71,8 +90,20 @@ public final class OxMemoryOntology {
                 o.put("supersedes", supersedes);
                 o.put("section", section);
                 o.put("hash", contentHash);
+                o.put("promoted", promoted);
+                o.put("version", Math.max(1, version));
+                o.put("confidence", confidence);
+                if (sourceTurnId != null && !sourceTurnId.isEmpty()) {
+                    o.put("source_turn", sourceTurnId);
+                }
+                if (sourceDeleted) {
+                    o.put("source_deleted", true);
+                }
+                if (history != null && history.length() > 0) {
+                    o.put("history", history);
+                }
             } catch (Throwable t) {
-                OxRuntime.e("OxMemoryOntology", t);
+                logError(t);
             }
             return o;
         }
@@ -108,35 +139,55 @@ public final class OxMemoryOntology {
 
     /** Append one entry to the markdown file (atomic enough: append + fsync). */
     public static synchronized void appendEntry(String agentId, Entry e) {
-        if (e == null || e.content == null || e.content.trim().isEmpty()) return;
+        appendEntryChecked(agentId, e);
+    }
+
+    /** D05：带 fsync 成功屏障的追加写入，仅在磁盘落盘成功后返回 true。 */
+    public static synchronized boolean appendEntryChecked(String agentId, Entry e) {
+        if (agentId == null || agentId.isEmpty()) return false;
+        if (e == null || e.content == null || e.content.trim().isEmpty()) return false;
         if (e.id == null || e.id.isEmpty()) e.id = newPublicId();
         if (e.createdAt <= 0) e.createdAt = System.currentTimeMillis();
         if (e.contentHash == null || e.contentHash.isEmpty()) e.contentHash = contentHash(e.content);
         if (e.status == null || e.status.isEmpty()) e.status = STATUS_ACTIVE;
+        if (e.version <= 0) e.version = 1;
         String block = SENTINEL + e.toMeta().toString() + "\n" + e.content.trim() + "\n";
         File f = memoryMd(agentId);
         File parent = f.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory()) {
+            return false;
+        }
         try (FileOutputStream fos = new FileOutputStream(f, true);
              OutputStreamWriter w = new OutputStreamWriter(fos, StandardCharsets.UTF_8)) {
             w.write(block);
             w.flush();
             fos.getFD().sync();
+            return true;
         } catch (Throwable t) {
-            OxRuntime.e("OxMemoryOntology", t);
+            logError(t);
+            return false;
         }
     }
 
     /** Replace the whole file with the given entries (temp + fsync + rename). */
     public static synchronized void rewriteAll(String agentId, List<Entry> entries) {
+        rewriteAllChecked(agentId, entries);
+    }
+
+    /** D05：带 fsync 与原子替换成功屏障的重写，失败时原 memory.md 保持完好并返回 false。 */
+    public static synchronized boolean rewriteAllChecked(String agentId, List<Entry> entries) {
+        if (agentId == null || agentId.isEmpty() || entries == null) return false;
         StringBuilder sb = new StringBuilder();
         for (Entry e : entries) {
+            if (e == null || e.content == null) continue;
+            if (e.id == null || e.id.isEmpty()) e.id = newPublicId();
+            if (e.contentHash == null || e.contentHash.isEmpty()) e.contentHash = contentHash(e.content);
             sb.append(SENTINEL).append(e.toMeta().toString())
                     .append("\n").append(e.content.trim()).append("\n");
         }
         File f = memoryMd(agentId);
         File dir = f.getParentFile();
-        if (dir != null && !dir.exists()) dir.mkdirs();
+        if (dir != null && !dir.exists() && !dir.mkdirs() && !dir.isDirectory()) return false;
         File tmp = new File(dir, f.getName() + ".tmp");
         try (FileOutputStream fos = new FileOutputStream(tmp);
              OutputStreamWriter w = new OutputStreamWriter(fos, StandardCharsets.UTF_8)) {
@@ -144,13 +195,12 @@ public final class OxMemoryOntology {
             w.flush();
             fos.getFD().sync();
         } catch (Throwable t) {
-            OxRuntime.e("OxMemoryOntology", t);
-            return;
+            logError(t);
+            return false;
         }
-        if (!tmp.renameTo(f)) {
-            f.delete();
-            tmp.renameTo(f);
-        }
+        if (tmp.renameTo(f)) return true;
+        if (f.exists() && !f.delete()) return false;
+        return tmp.renameTo(f);
     }
 
     /** Mark an existing entry superseded and append a new version linking back. */
@@ -202,7 +252,15 @@ public final class OxMemoryOntology {
                     cur.topics = o.optString("topics", "");
                     cur.source = o.optString("source", "tool");
                     cur.supersedes = o.optString("supersedes", "");
+                    cur.section = o.optString("section", "");
                     cur.contentHash = o.optString("hash", "");
+                    cur.promoted = o.optBoolean("promoted", false);
+                    cur.version = Math.max(1, o.optInt("version", 1));
+                    cur.confidence = o.optDouble("confidence", 0.85);
+                    cur.sourceTurnId = o.optString("source_turn", "");
+                    cur.sourceDeleted = o.optBoolean("source_deleted", false);
+                    org.json.JSONArray hist = o.optJSONArray("history");
+                    cur.history = hist == null ? new org.json.JSONArray() : hist;
                 } catch (Throwable t) {
                     cur = null;
                 }
@@ -222,39 +280,88 @@ public final class OxMemoryOntology {
         OxMemoryStoreImpl.get().upsertFromOntology(agentId, parse(agentId));
     }
 
-    /** Migrate legacy SQLite rows + memory.txt into markdown (idempotent). */
+    /** Migrate legacy SQLite rows + memory.txt into markdown (idempotent, eliminates memory.txt fork). */
     public static synchronized int migrateLegacy(String agentId) {
         File f = memoryMd(agentId);
-        if (f.exists() && f.length() > 0) return 0; // already migrated
-        List<Entry> entries = new ArrayList<>();
-        for (LegacyRow r : OxMemoryStoreImpl.get().exportLegacyRows(agentId)) {
-            Entry e = new Entry();
-            e.id = newPublicId();
-            e.createdAt = r.createdAt;
-            e.type = r.kind == null ? "note" : r.kind;
-            e.status = r.invalidAt > 0 ? STATUS_SUPERSEDED : STATUS_ACTIVE;
-            e.source = r.source == null || r.source.isEmpty() ? "migrated" : r.source;
-            e.content = r.text == null ? "" : r.text;
-            e.contentHash = (r.hash == null || r.hash.isEmpty()) ? contentHash(e.content) : r.hash;
-            entries.add(e);
+        List<Entry> existing = (f.exists() && f.length() > 0) ? parse(agentId) : new ArrayList<>();
+        java.util.Set<String> seenHashes = new java.util.HashSet<>();
+        for (Entry e : existing) {
+            if (e.contentHash != null && !e.contentHash.isEmpty()) seenHashes.add(e.contentHash);
+            seenHashes.add(contentHash(e.content));
         }
-        String memTxt = OxAgentStore.loadMemory(agentId, Integer.MAX_VALUE);
-        if (memTxt != null) {
-            for (String line : memTxt.split("\n")) {
-                line = line.trim();
+
+        int added = 0;
+        if (existing.isEmpty()) {
+            for (LegacyRow r : OxMemoryStoreImpl.get().exportLegacyRows(agentId)) {
+                String text = r.text == null ? "" : r.text.trim();
+                if (text.isEmpty()) continue;
+                String h = (r.hash == null || r.hash.isEmpty()) ? contentHash(text) : r.hash;
+                if (!seenHashes.add(h)) continue;
+                Entry e = new Entry();
+                e.id = newPublicId();
+                e.createdAt = r.createdAt > 0 ? r.createdAt : System.currentTimeMillis();
+                e.type = r.kind == null ? "note" : r.kind;
+                e.status = r.invalidAt > 0 ? STATUS_SUPERSEDED : STATUS_ACTIVE;
+                e.source = r.source == null || r.source.isEmpty() ? "migrated" : r.source;
+                e.content = text;
+                e.contentHash = h;
+                existing.add(e);
+                added++;
+            }
+        }
+
+        // D04：无损归并孤立的 memory.txt 并归档重命名，彻底消除双份写入/注入分叉
+        File legacyTxt = new File(new File(OxAgentStore.root(), agentId), "memory.txt");
+        if (legacyTxt.isFile() && legacyTxt.length() > 0) {
+            String memTxt = readFile(legacyTxt);
+            for (String rawLine : memTxt.split("\n")) {
+                String line = rawLine.trim();
                 if (line.isEmpty()) continue;
+                // 剥离旧 appendMemory 前缀 "yyyy-MM-dd HH:mm  "
+                String body = line.replaceFirst("^\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}\\s{1,2}", "").trim();
+                if (body.isEmpty()) body = line;
+                String h = contentHash(body);
+                if (!seenHashes.add(h) || !seenHashes.add(contentHash("用户：" + body))) continue;
                 Entry e = new Entry();
                 e.id = newPublicId();
                 e.createdAt = System.currentTimeMillis();
-                e.type = "note";
-                e.source = "migrated-memory-txt";
-                e.content = line;
-                e.contentHash = contentHash(line);
-                entries.add(e);
+                e.type = "fact";
+                e.section = "ABOUT_USER";
+                e.source = "migrated:memory.txt";
+                e.content = body;
+                e.contentHash = h;
+                existing.add(e);
+                added++;
+            }
+            if (added == 0 || rewriteAllChecked(agentId, existing)) {
+                File bak = new File(legacyTxt.getParentFile(), "memory.txt.migrated");
+                if (bak.exists()) bak.delete();
+                legacyTxt.renameTo(bak);
+                return added;
             }
         }
-        if (!entries.isEmpty()) rewriteAll(agentId, entries);
-        return entries.size();
+
+        if (added > 0) rewriteAllChecked(agentId, existing);
+        return added;
+    }
+
+    /** D04 / R01：将 memory.md 中所有有效 L3 常驻条目同步写回 core.md 的 PROMOTED_L3 节（带 fsync）。 */
+    public static synchronized boolean syncCorePromoted(String agentId, List<Entry> entries) {
+        ensureCore(agentId);
+        StringBuilder sb = new StringBuilder();
+        if (entries != null) {
+            for (Entry e : entries) {
+                if (e == null || !STATUS_ACTIVE.equals(e.status) || !e.promoted || e.sourceDeleted) continue;
+                String line = e.content == null ? "" : e.content.trim();
+                if (line.isEmpty()) continue;
+                sb.append("- [").append(e.id).append("] ").append(line).append('\n');
+            }
+        }
+        if (sb.length() == 0) {
+            sb.append("（暂无常驻核心记忆；可在记忆页将重要 L2 记忆晋级为常驻）\n");
+        }
+        writeSection(agentId, "PROMOTED_L3", sb.toString().trim());
+        return coreFile(agentId).exists();
     }
 
     private static String readAll(String agentId) {
@@ -267,7 +374,7 @@ public final class OxMemoryOntology {
             while ((line = r.readLine()) != null) sb.append(line).append('\n');
             return sb.toString();
         } catch (Throwable t) {
-            OxRuntime.e("OxMemoryOntology", t);
+            logError(t);
             return "";
         }
     }
@@ -384,7 +491,7 @@ public final class OxMemoryOntology {
             while ((line = r.readLine()) != null) sb.append(line).append('\n');
             return sb.toString();
         } catch (Throwable t) {
-            OxRuntime.e("OxMemoryOntology", t);
+            logError(t);
             return "";
         }
     }
@@ -399,7 +506,7 @@ public final class OxMemoryOntology {
             w.flush();
             fos.getFD().sync();
         } catch (Throwable t) {
-            OxRuntime.e("OxMemoryOntology", t);
+            logError(t);
             return;
         }
         if (!tmp.renameTo(f)) {

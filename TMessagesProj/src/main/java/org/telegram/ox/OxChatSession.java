@@ -221,7 +221,10 @@ public final class OxChatSession {
             if(groupId!=0)OxGroupConversation.prepare(entry,members);
             entries.add(entry);
         });
-        if(saved)IO.execute(this::refreshAndStart);else report("发送记录保存失败，正文与附件已保留。");
+        if(saved){
+            if(groupId==0&&agentId!=null)org.telegram.ox.memory.OxMemoryLayers.recordL0Turn(agentId,key,entry.id,"user",entry.content);
+            IO.execute(this::refreshAndStart);
+        }else report("发送记录保存失败，正文与附件已保留。");
         return saved;
     }
     public void decide(String id,boolean allowed){
@@ -289,6 +292,9 @@ public final class OxChatSession {
                     entries.removeIf(row->target.id.equals(row.id)||turns.contains(row.turnId));
                 }else OxConversation.delete(entries,target);
             }))report("删除记录保存失败，历史未被覆盖。");
+            else if(agentId!=null&&target!=null&&target.id!=null){
+                org.telegram.ox.memory.OxMemoryLayers.onL0Deleted(agentId,target.id);
+            }
             refreshAndStart();
         });
     }
@@ -476,12 +482,14 @@ public final class OxChatSession {
                 final boolean durable=ok;OxRuntime.runOnUi(()->saved.onDecision(durable));
             }));
             runtime=running;if(!token.equals(activeToken)){running.cancel();return;}
+            org.telegram.ox.memory.OxMemoryLayers.bindAgentTurn(config.id, job.userId);
             publish();running.startPrepared(request);
         });
     }
     private void finish(String token,String failure){
         if(!token.equals(activeToken))return;
         Request job=activeRequest;activeToken=null;activeId=null;activeRequest=null;runtime=null;
+        if(job!=null&&job.agentId!=null)org.telegram.ox.memory.OxMemoryLayers.bindAgentTurn(job.agentId,null);
         if(failure!=null&&!mutate(entries->status(entries,job,"failed",failure)))report("无法保存失败状态："+failure);
         OxRuntime.runOnUi(()->{question=null;clearStream();if(failure!=null)error=failure;publish();});refreshAndStart();
     }
@@ -532,7 +540,12 @@ public final class OxChatSession {
                 row.payload=payload.toString();rows.add(row);
             }
             if(!"harness_event".equals(wire.optString("role")))rows.get(0).contextMessage=wire.toString();
-            return mutate(entries->{entries.addAll(rows);if(reply)status(entries,job,"complete",null);});
+            boolean ok = mutate(entries->{entries.addAll(rows);if(reply)status(entries,job,"complete",null);});
+            if (ok && reply && config != null && config.id != null) {
+                org.telegram.ox.memory.OxMemoryLayers.recordL0Turn(
+                        config.id, key, job.id, "assistant", wire.optString("content", ""));
+            }
+            return ok;
         }catch(Exception failure){return false;}
     }
     private static OxChatEntry entry(String role,String body,Request job,OxAgent config){OxChatEntry row=new OxChatEntry(role,body,System.currentTimeMillis());row.id=UUID.randomUUID().toString();row.turnId=job.id;row.ownerId=config.id;row.sender=config.name;return row;}

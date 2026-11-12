@@ -242,30 +242,24 @@ public class OxBuiltinTools {
             @Override public String executeWithAgent(JSONObject args, OxAgent agent) throws Exception {
                 String text = args.optString("text", "").trim();
                 if (text.isEmpty()) throw new IllegalArgumentException("text is empty");
-                OxMemoryStoreImpl.get().rememberFact(agent.id, text);
-                OxAgentStore.appendMemory(agent.id, text);
-                return "remembered (long-term): " + text;
+                String stored = OxMemoryStoreImpl.get().rememberFact(agent.id, text);
+                if (stored == null || stored.isEmpty()) {
+                    throw new java.io.IOException("记忆落盘失败（memory.md 写入未完成）");
+                }
+                return "remembered (long-term): " + stored;
             }
             @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) {
                 String text = args.optString("text", "").trim();
                 if (text.isEmpty()) {
                     return OxToolResult.failed("error: text is empty", "argument");
                 }
-                // rememberFact 在 agentId/text 为空时返回空串而不是抛异常，
-                // 所以不能用「没抛就是成功」判断。这里看它的实际返回值。
+                // D04 + D05：统一写入 memory.md 唯一事实源并校验 fsync 成功屏障，不再双写孤立的 memory.txt
                 String stored = OxMemoryStoreImpl.get().rememberFact(agent.id, text);
                 if (stored == null || stored.isEmpty()) {
-                    return OxToolResult.failed("error: 记忆库拒绝了这条内容（agent 或文本为空）",
+                    return OxToolResult.failed("error: 记忆写入失败（未通过持久化校验，原数据已保留）",
                             "memory_store");
                 }
-                try {
-                    OxAgentStore.appendMemory(agent.id, text);
-                } catch (Throwable failure) {
-                    // 索引写失败但事实源已写：明确说清楚哪一半成功。
-                    return OxToolResult.failed("error: 已写入记忆库，但追加到会话记忆失败: " + failure,
-                            "agent_memory_append");
-                }
-                return OxToolResult.succeeded("remembered (long-term): " + text);
+                return OxToolResult.succeeded("remembered (long-term): " + stored);
             }
         });
 

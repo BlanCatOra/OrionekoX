@@ -182,6 +182,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
     /** X-02：待执行的雾清理。onDestroy 时移除，避免销毁后回调。 */
     private Runnable mistCleanup;
+    /** M5.2 / M5.3：子页选中的目标 Agent ID（优先取 Intent "agent_id"，支持页内切换）。 */
+    @Nullable private String selectedSubAgentId;
 
     @Override
     protected void onDestroy() {
@@ -225,7 +227,11 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
     @Override protected void onResume() {
         super.onResume();
-        if (PAGE_LOOK.equals(page) || PAGE_BACKGROUND.equals(page)) rebuild();
+        if (PAGE_LOOK.equals(page) || PAGE_BACKGROUND.equals(page)
+                || PAGE_PERSONA.equals(page) || PAGE_CHAT.equals(page)
+                || PAGE_MEMORY.equals(page)) {
+            rebuild();
+        }
     }
 
     /** 顶栏：返回 + 标题。 */
@@ -1075,9 +1081,22 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     rebuild();
                 }), lp());
         c1.addView(divider());
-        c1.addView(row("存储位置",
-                org.telegram.ox.OxMode.getMemoryStorage(),
+        String rawMemStorage = org.telegram.ox.OxMode.getMemoryStorage();
+        String shownMemStorage = ("本地".equals(rawMemStorage) || rawMemStorage.isEmpty())
+                ? "应用目录" : rawMemStorage;
+        c1.addView(OxRows.pickerRow(this, "存储位置",
+                shownMemStorage,
                 () -> pickStorage(c1)), lp());
+        c1.addView(divider());
+        org.telegram.ox.OxAgent memAgent = firstAgent();
+        int totalActiveNotes = memAgent == null ? 0
+                : org.telegram.ox.memory.OxMemoryLayers.countActiveNotes(memAgent.id);
+        c1.addView(row("查看与编辑记忆（L1–L3）", totalActiveNotes + " 条", () -> {
+            android.content.Intent mi = new android.content.Intent(
+                    this, org.telegram.ox.ui.memory.OxMemoryActivity.class);
+            if (memAgent != null) mi.putExtra("agent_id", memAgent.id);
+            startActivity(mi);
+        }), lp());
         col.addView(c1, lp());
         col.addView(gap(GROUP_GAP));
 
@@ -1126,11 +1145,13 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 org.telegram.ox.ui.component.OxDialog.alert(this, "重建索引", "没有可用的 agent");
                 return;
             }
+            org.telegram.ox.memory.OxMemoryLayers.rebuildAllDerived(rebuildAgent.id);
             org.telegram.ox.memory.OxRebuildJob.Result r =
                     org.telegram.ox.memory.OxRebuildRunner.run(
                             this, rebuildAgent.id, null);
             org.telegram.ox.ui.component.OxDialog.alert(this, "重建索引",
-                    org.telegram.ox.memory.OxRebuildRunner.describe(r));
+                    "已从 memory.md 重建 L2/L3 派生表（保留 L0 原始对话）。\n"
+                            + org.telegram.ox.memory.OxRebuildRunner.describe(r));
             rebuild();
         }), lp());
         col.addView(cIdx, lp());
@@ -1153,50 +1174,48 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 agent == null ? null : agent.persona
         };
 
-        // 顶部预览
-        String preview = OxPersonaSettingsPage.previewText(personaRef[0]);
+        // 0. 目标 Agent 选择与简版性格测评（M5.2 / M5.3 / Q8=A+简版测评问卷）
+        col.addView(groupTitle("配置对象与快速生成"), titleLp());
+        LinearLayout cTop = card();
+        String agentTitle = agent == null ? "未选择"
+                : (((agent.emoji != null && !agent.emoji.trim().isEmpty()) ? agent.emoji.trim() + " " : "")
+                   + (agent.name == null || agent.name.isEmpty() ? agent.id : agent.name));
+        cTop.addView(OxRows.pickerRow(this, "当前 Agent", agentTitle, this::pickPersonaAgent), lp());
+        cTop.addView(divider());
+        cTop.addView(OxRows.actionRow(this, "简版性格测评（12 题）", "生成推荐初值",
+                () -> showPersonaQuizDialog(agentId, personaRef)), lp());
+        if (!org.telegram.ox.OxPersonaModule.allOff(personaRef[0])) {
+            cTop.addView(divider());
+            cTop.addView(OxRows.actionRow(this, "清空全部人设模块", "恢复全关", () -> {
+                personaRef[0] = new org.json.JSONObject();
+                if (agentId != null) {
+                    org.telegram.ox.OxAgentStore.savePersona(agentId, personaRef[0]);
+                }
+                toast("已关闭当前 Agent 的全部人设模块");
+                rebuild();
+            }), lp());
+        }
+        col.addView(cTop, lp());
+        col.addView(gap(GROUP_GAP));
+
+        // 1. 实时系统提示词注入预览（M4.2 / M5.2 / M5.3：与实际请求完全同源）
+        col.addView(groupTitle("实时注入预览（不改动 AGENTS.md 原文）"), titleLp());
+        LinearLayout cPreview = card();
+        String rendered = org.telegram.ox.OxPersonaModule.render(personaRef[0]);
         TextView previewView = new TextView(this);
-        previewView.setText(preview);
-        previewView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
-        previewView.setTextColor(org.telegram.ox.ui.shell.OxMaterial.muted(
-                org.telegram.ox.ui.skin.SkinEngine.isDark()));
-        previewView.setPadding(dp(4), dp(4), dp(4), dp(12));
-        col.addView(previewView);
-
-        // 1. 行为
-        col.addView(groupTitle("行为"), titleLp());
-        LinearLayout c1 = card();
-        final boolean[] smart = {org.telegram.ox.OxMode.isSmartSwitching()};
-        c1.addView(row("Smart Switching", smart[0] ? "开启" : "关闭", () -> {
-            smart[0] = !smart[0];
-            org.telegram.ox.OxMode.setSmartSwitching(smart[0]);
-            rebuild();
-        }), lp());
-        col.addView(c1, lp());
+        previewView.setText(rendered.isEmpty()
+                ? "当前未启用任何人设模块，不会向系统提示词额外注入性格指令。"
+                : rendered);
+        previewView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        previewView.setLineSpacing(dp(3), 1f);
+        previewView.setTextColor(rendered.isEmpty()
+                ? color("muted", 0xFF8A918C) : color("foreground", 0xFFF2F4F5));
+        previewView.setPadding(dp(16), dp(14), dp(16), dp(14));
+        cPreview.addView(previewView, lp());
+        col.addView(cPreview, lp());
         col.addView(gap(GROUP_GAP));
 
-        // 2. 记忆
-        col.addView(groupTitle("记忆"), titleLp());
-        LinearLayout c2 = card();
-        final boolean[] memOn = {org.telegram.ox.OxMode.isVectorMemoryEnabled()};
-        c2.addView(row("记忆", memOn[0] ? "开启" : "关闭", () -> {
-            memOn[0] = !memOn[0];
-            org.telegram.ox.OxMode.setVectorMemoryEnabled(memOn[0]);
-            rebuild();
-        }), lp());
-        c2.addView(divider());
-        final int[] limit = {OxPersonaSettingsPage.DEFAULT_MEMORY_LIMIT};
-        c2.addView(row("上限", limit[0] + " 条", () -> {
-            // 循环切换档位
-            java.util.List<Integer> opts = OxPersonaSettingsPage.MEMORY_LIMIT_OPTIONS;
-            int idx = opts.indexOf(limit[0]);
-            limit[0] = opts.get((idx + 1) % opts.size());
-            rebuild();
-        }), lp());
-        col.addView(c2, lp());
-        col.addView(gap(GROUP_GAP));
-
-        // 3. 人设（M5.3：修复点关闭强行启用第一个 INTJ 枚举的缺陷，改为弹出完整选项选择器，且支持关闭）
+        // 2. 五类人设模块（进入页面绝不自动切换状态；大五支持五维档位细调）
         col.addView(groupTitle("人设"), titleLp());
         for (String moduleId : org.telegram.ox.OxPersonaModule.ORDER) {
             org.telegram.ox.OxPersonaModule.Module m =
@@ -1214,18 +1233,349 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             }
             final String mid = moduleId;
             final org.json.JSONObject[] pref = personaRef;
-            card.addView(org.telegram.ox.ui.settings.OxRows.pickerRow(this, m.title, summary,
-                    () -> showPersonaModulePicker(m, mid, pref, agentId)), lp());
+            card.addView(OxRows.pickerRow(this, m.title, summary, () -> {
+                if (org.telegram.ox.OxPersonaModule.BIGFIVE.equals(mid)) {
+                    showBigFiveDimensionsDialog(m, pref, agentId);
+                } else {
+                    showPersonaModulePicker(m, mid, pref, agentId);
+                }
+            }), lp());
             col.addView(card, lp());
             col.addView(gap(8));
         }
         col.addView(gap(GROUP_GAP - 8));
 
-        // 4. 记忆列表（纯状态展示，不传 null 触发崩溃）
+        // 3. 行为
+        col.addView(groupTitle("行为"), titleLp());
+        LinearLayout cBeh = card();
+        cBeh.addView(OxRows.switchRow(this, "Smart Switching",
+                "根据对话语境自动调整人设表达比重",
+                org.telegram.ox.OxMode.isSmartSwitching(), on -> {
+                    org.telegram.ox.OxMode.setSmartSwitching(on);
+                }), lp());
+        col.addView(cBeh, lp());
+        col.addView(gap(GROUP_GAP));
+
+        // 4. 记忆与记忆列表
+        int realMemCount = agentId == null ? 0
+                : org.telegram.ox.memory.OxMemoryLayers.countActiveNotes(agentId);
+        int memLimit = getPersonaMemoryLimit(agentId);
+        col.addView(groupTitle("记忆"), titleLp());
+        LinearLayout cMem = card();
+        cMem.addView(OxRows.pickerRow(this, "记忆条数上限",
+                memLimit + " 条", () -> {
+                    java.util.List<Integer> opts = OxPersonaSettingsPage.MEMORY_LIMIT_OPTIONS;
+                    String[] labels = new String[opts.size()];
+                    for (int i = 0; i < opts.size(); i++) labels[i] = opts.get(i) + " 条";
+                    org.telegram.ox.ui.component.OxDialog.list(this, labels, idx -> {
+                        setPersonaMemoryLimit(agentId, opts.get(idx));
+                        rebuild();
+                    });
+                }), lp());
+        col.addView(cMem, lp());
+        col.addView(gap(GROUP_GAP));
+
         col.addView(groupTitle("记忆列表"), titleLp());
-        LinearLayout c4 = card();
-        c4.addView(statusRow("条数", OxPersonaSettingsPage.memoryCounter(0, limit[0])), lp());
-        col.addView(c4, lp());
+        LinearLayout cList = card();
+        cList.addView(statusRow("当前计数",
+                OxPersonaSettingsPage.memoryCounter(realMemCount, memLimit)), lp());
+        cList.addView(divider());
+        cList.addView(row("打开该 Agent 的记忆页", realMemCount + " 条", () -> {
+            android.content.Intent mi = new android.content.Intent(
+                    this, org.telegram.ox.ui.memory.OxMemoryActivity.class);
+            if (agentId != null) mi.putExtra("agent_id", agentId);
+            startActivity(mi);
+        }), lp());
+        col.addView(cList, lp());
+    }
+
+    private int getPersonaMemoryLimit(@Nullable String agentId) {
+        String key = "persona_mem_limit_" + (agentId == null ? "default" : agentId);
+        int v = getSharedPreferences("orioneko_config", MODE_PRIVATE)
+                .getInt(key, OxPersonaSettingsPage.DEFAULT_MEMORY_LIMIT);
+        return OxPersonaSettingsPage.clampMemoryLimit(v);
+    }
+
+    private void setPersonaMemoryLimit(@Nullable String agentId, int limit) {
+        String key = "persona_mem_limit_" + (agentId == null ? "default" : agentId);
+        getSharedPreferences("orioneko_config", MODE_PRIVATE).edit()
+                .putInt(key, OxPersonaSettingsPage.clampMemoryLimit(limit)).apply();
+    }
+
+    private void pickPersonaAgent() {
+        java.util.List<org.telegram.ox.OxAgent> all = new java.util.ArrayList<>();
+        for (org.telegram.ox.OxAgent a : org.telegram.ox.OxAgentStore.listAgents()) {
+            if (a != null && !a.archived) all.add(a);
+        }
+        if (all.isEmpty()) return;
+        org.telegram.ox.OxAgent cur = firstAgent();
+        String curId = cur == null ? "" : cur.id;
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[all.size()];
+        for (int i = 0; i < all.size(); i++) {
+            org.telegram.ox.OxAgent a = all.get(i);
+            String emoji = (a.emoji != null && !a.emoji.trim().isEmpty()) ? a.emoji.trim() + " " : "";
+            String name = (a.name != null && !a.name.trim().isEmpty()) ? a.name.trim() : a.id;
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    emoji + name, false, a.id.equals(curId));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "选择要配置人设的 Agent", items, idx -> {
+            if (idx >= 0 && idx < all.size()) {
+                selectedSubAgentId = all.get(idx).id;
+                rebuild();
+            }
+        });
+    }
+
+    /** M5.3：大五人格 5 维档位细调弹层（每维独立可选：未突出/低、均衡、突出/高）。 */
+    private void showBigFiveDimensionsDialog(
+            @NonNull org.telegram.ox.OxPersonaModule.Module m,
+            @NonNull org.json.JSONObject[] pref,
+            @Nullable String agentId) {
+        java.util.List<String> enabled =
+                new java.util.ArrayList<>(org.telegram.ox.OxPersonaModule.enabledOf(
+                        pref[0], org.telegram.ox.OxPersonaModule.BIGFIVE));
+        org.json.JSONObject levelsObj = null;
+        if (pref[0] != null) {
+            org.json.JSONObject slots = pref[0].optJSONObject("slots");
+            org.json.JSONObject b5 = slots == null ? null : slots.optJSONObject(org.telegram.ox.OxPersonaModule.BIGFIVE);
+            levelsObj = b5 == null ? null : b5.optJSONObject("levels");
+        }
+        final java.util.Map<String, String> levels = new java.util.LinkedHashMap<>();
+        for (String k : m.slots.keySet()) {
+            String lv = levelsObj != null ? levelsObj.optString(k, "") : "";
+            if (lv.isEmpty()) lv = enabled.contains(k) ? "high" : "balanced";
+            levels.put(k, lv);
+        }
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int fg = org.telegram.ox.ui.component.OxDialog.cardForeground(this);
+        int muted = org.telegram.ox.ui.component.OxDialog.cardSecondary(this);
+
+        TextView desc = new TextView(this);
+        desc.setText("为五个维度选择倾向：「突出」将纳入大五突出维度注入提示词；全部设为「均衡」则关闭大五模块。");
+        desc.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        desc.setTextColor(muted);
+        desc.setPadding(0, 0, 0, dp(10));
+        root.addView(desc);
+
+        final String[] stateKeys = {"low", "balanced", "high"};
+        final String[] stateNames = {"偏低", "均衡", "突出"};
+        for (java.util.Map.Entry<String, String> entry : m.slots.entrySet()) {
+            final String dimKey = entry.getKey();
+            final String dimName = entry.getValue();
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(46));
+
+            TextView nameTv = new TextView(this);
+            nameTv.setText(dimName);
+            nameTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+            nameTv.setTextColor(fg);
+            row.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final TextView[] pills = new TextView[3];
+            Runnable refreshPills = () -> {
+                String curLv = levels.get(dimKey);
+                for (int i = 0; i < 3; i++) {
+                    boolean sel = stateKeys[i].equals(curLv);
+                    android.graphics.drawable.GradientDrawable bg =
+                            new android.graphics.drawable.GradientDrawable();
+                    bg.setCornerRadius(dp(12));
+                    bg.setColor(sel ? color("accent", 0xFFC8EF6A) : 0x22888888);
+                    pills[i].setBackground(bg);
+                    pills[i].setTextColor(sel ? color("accentOn", 0xFF141210) : fg);
+                }
+            };
+            for (int i = 0; i < 3; i++) {
+                final int idx = i;
+                TextView p = new TextView(this);
+                p.setText(stateNames[i]);
+                p.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+                p.setGravity(Gravity.CENTER);
+                p.setPadding(dp(10), dp(6), dp(10), dp(6));
+                p.setClickable(true);
+                p.setFocusable(true);
+                p.setOnClickListener(v -> {
+                    levels.put(dimKey, stateKeys[idx]);
+                    refreshPills.run();
+                });
+                LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) pLp.leftMargin = dp(6);
+                pills[i] = p;
+                row.addView(p, pLp);
+            }
+            refreshPills.run();
+            root.addView(row);
+        }
+
+        org.telegram.ox.ui.component.OxDialog.formDialogValidated(
+                this, "大五人格维度设置", root, "保存", () -> {
+                    try {
+                        org.json.JSONObject next = pref[0] == null
+                                ? new org.json.JSONObject()
+                                : new org.json.JSONObject(pref[0].toString());
+                        org.json.JSONObject slots = next.optJSONObject("slots");
+                        if (slots == null) {
+                            slots = new org.json.JSONObject();
+                            next.put("slots", slots);
+                        }
+                        org.json.JSONArray en = new org.json.JSONArray();
+                        org.json.JSONObject lv = new org.json.JSONObject();
+                        for (String k : m.slots.keySet()) {
+                            String v = levels.get(k);
+                            lv.put(k, v == null ? "balanced" : v);
+                            if ("high".equals(v)) en.put(k);
+                        }
+                        org.json.JSONObject b5 = new org.json.JSONObject();
+                        b5.put("enabled", en);
+                        b5.put("levels", lv);
+                        slots.put(org.telegram.ox.OxPersonaModule.BIGFIVE, b5);
+                        pref[0] = next;
+                        if (agentId != null) {
+                            org.telegram.ox.OxAgentStore.savePersona(agentId, pref[0]);
+                        }
+                        rebuild();
+                    } catch (Throwable ignored) { }
+                    return true;
+                }, null);
+    }
+
+    /** Q8=A+简版测评问卷：12 题情境双极简版测评，实时显示推算依据与推荐结果，确认后写入当前 Agent。 */
+    private void showPersonaQuizDialog(@Nullable String agentId,
+                                       @NonNull org.json.JSONObject[] pref) {
+        final int n = org.telegram.ox.OxPersonaQuiz.QUESTIONS.size();
+        final int[] answers = new int[n];
+        int fg = org.telegram.ox.ui.component.OxDialog.cardForeground(this);
+        int muted = org.telegram.ox.ui.component.OxDialog.cardSecondary(this);
+
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+
+        TextView intro = new TextView(this);
+        intro.setText("共 12 题情境偏好，用于快速生成 MBTI 与大五初始推荐值（非临床心理诊断）。未点「应用推荐」前不会修改现有配置。");
+        intro.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        intro.setTextColor(muted);
+        intro.setPadding(0, 0, 0, dp(8));
+        outer.addView(intro);
+
+        final TextView liveResult = new TextView(this);
+        liveResult.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        liveResult.setTextColor(fg);
+        liveResult.setLineSpacing(dp(2), 1f);
+        liveResult.setPadding(dp(10), dp(8), dp(10), dp(8));
+        android.graphics.drawable.GradientDrawable resBg =
+                new android.graphics.drawable.GradientDrawable();
+        resBg.setCornerRadius(dp(10));
+        resBg.setColor(0x22C8EF6A);
+        liveResult.setBackground(resBg);
+        outer.addView(liveResult, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Runnable updateSummary = () -> {
+            org.telegram.ox.OxPersonaQuiz.Result r =
+                    org.telegram.ox.OxPersonaQuiz.evaluate(answers);
+            liveResult.setText(r.rationale);
+        };
+
+        ScrollView sc = new ScrollView(this);
+        LinearLayout qCol = new LinearLayout(this);
+        qCol.setOrientation(LinearLayout.VERTICAL);
+        qCol.setPadding(0, dp(8), 0, dp(8));
+        sc.addView(qCol, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(310));
+        scLp.topMargin = dp(8);
+        outer.addView(sc, scLp);
+
+        final int[] scoreValues = {-2, -1, 0, 1, 2};
+        final String[] scoreLabels = {"很偏左", "略偏左", "均衡", "略偏右", "很偏右"};
+
+        for (int qi = 0; qi < n; qi++) {
+            final int qIndex = qi;
+            org.telegram.ox.OxPersonaQuiz.Question q =
+                    org.telegram.ox.OxPersonaQuiz.QUESTIONS.get(qi);
+
+            TextView qTitle = new TextView(this);
+            qTitle.setText(q.prompt);
+            qTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            qTitle.setTypeface(OxFonts.medium(this));
+            qTitle.setTextColor(fg);
+            LinearLayout.LayoutParams qtLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            qtLp.topMargin = qi == 0 ? 0 : dp(14);
+            qCol.addView(qTitle, qtLp);
+
+            TextView poles = new TextView(this);
+            poles.setText("左：" + q.leftPole + "\n右：" + q.rightPole);
+            poles.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+            poles.setTextColor(muted);
+            poles.setPadding(0, dp(3), 0, dp(6));
+            qCol.addView(poles);
+
+            LinearLayout optRow = new LinearLayout(this);
+            optRow.setOrientation(LinearLayout.HORIZONTAL);
+            final TextView[] btns = new TextView[5];
+            Runnable syncRow = () -> {
+                int cur = answers[qIndex];
+                for (int bi = 0; bi < 5; bi++) {
+                    boolean on = scoreValues[bi] == cur;
+                    android.graphics.drawable.GradientDrawable bg =
+                            new android.graphics.drawable.GradientDrawable();
+                    bg.setCornerRadius(dp(10));
+                    bg.setColor(on ? color("accent", 0xFFC8EF6A) : 0x22888888);
+                    btns[bi].setBackground(bg);
+                    btns[bi].setTextColor(on ? color("accentOn", 0xFF141210) : fg);
+                }
+            };
+            for (int bi = 0; bi < 5; bi++) {
+                final int bIdx = bi;
+                TextView b = new TextView(this);
+                b.setText(scoreLabels[bi]);
+                b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                b.setGravity(Gravity.CENTER);
+                b.setPadding(0, dp(7), 0, dp(7));
+                b.setClickable(true);
+                b.setFocusable(true);
+                b.setOnClickListener(v -> {
+                    answers[qIndex] = scoreValues[bIdx];
+                    syncRow.run();
+                    updateSummary.run();
+                });
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (bi > 0) bLp.leftMargin = dp(4);
+                btns[bi] = b;
+                optRow.addView(b, bLp);
+            }
+            syncRow.run();
+            qCol.addView(optRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        updateSummary.run();
+
+        org.telegram.ox.ui.component.OxDialog.formDialogValidated(
+                this,
+                "简版性格测评（MBTI + 大五）",
+                outer,
+                "应用推荐",
+                () -> {
+                    org.telegram.ox.OxPersonaQuiz.Result res =
+                            org.telegram.ox.OxPersonaQuiz.evaluate(answers);
+                    pref[0] = res.applyToPersona(pref[0]);
+                    if (agentId != null) {
+                        org.telegram.ox.OxAgentStore.savePersona(agentId, pref[0]);
+                    }
+                    toast("已应用测评推荐：" + res.mbtiLabel);
+                    rebuild();
+                    return true;
+                },
+                null);
     }
 
     /** M5.3：弹出人设子模块选择器（含「关闭此模块」及全部真实槽位，MBTI 单选、其余多选切换）。 */
@@ -3231,10 +3581,21 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         });
     }
 
-    /** 取第一个 Agent。 */
+    /** 解析当前子页作用的目标 Agent：页内切换 > Intent "agent_id" > 当前活跃 Agent > 第一个 Agent。 */
     @Nullable
     private org.telegram.ox.OxAgent firstAgent() {
         try {
+            if (selectedSubAgentId == null || selectedSubAgentId.isEmpty()) {
+                String extra = getIntent() == null ? null : getIntent().getStringExtra("agent_id");
+                if (extra != null && !extra.isEmpty()) selectedSubAgentId = extra;
+            }
+            if (selectedSubAgentId != null && !selectedSubAgentId.isEmpty()) {
+                org.telegram.ox.OxAgent exact =
+                        org.telegram.ox.OxAgentStore.loadAgent(selectedSubAgentId);
+                if (exact != null) return exact;
+            }
+            org.telegram.ox.OxAgent active = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+            if (active != null) return active;
             java.util.List<org.telegram.ox.OxAgent> all =
                     org.telegram.ox.OxAgentStore.listAgents();
             if (all != null && !all.isEmpty()) return all.get(0);

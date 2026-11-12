@@ -204,8 +204,10 @@ public class OxMemoryStore {
 
     private static synchronized SQLiteDatabase db() {
         if (db != null && db.isOpen()) return db;
+        android.content.Context ctx = OxRuntime.appOrNull();
+        if (ctx == null) return null;
         if (helper == null) {
-            helper = new Helper(OxRuntime.app());
+            helper = new Helper(ctx);
         }
         db = helper.getWritableDatabase();
         return db;
@@ -799,9 +801,10 @@ public class OxMemoryStore {
     public static synchronized String rememberFact(String agentId, String text) {
         if (agentId == null || text == null || text.trim().isEmpty()) return "";
         String t = text.trim();
-        insert(agentId, "fact", "user", "用户：" + t, System.currentTimeMillis(),
-                0.9, "long", "tool", true);
-        return t;
+        boolean ok = insertChecked(agentId, "fact", "user", "用户：" + t,
+                System.currentTimeMillis(), 0.9, "long", "tool:remember", true,
+                org.telegram.ox.memory.OxMemoryLayers.turnForAgent(agentId));
+        return ok ? t : "";
     }
 
     /** Stores an abstractive summary/facts produced by the agent's own model.
@@ -933,6 +936,8 @@ public class OxMemoryStore {
         try {
             db().delete("memories", "agent_id=?", new String[]{agentId});
             db().delete("memory_state", "agent_id=?", new String[]{agentId});
+            org.telegram.ox.memory.OxNoteStore.deleteAll(agentId);
+            org.telegram.ox.memory.OxPromotedStore.clear(agentId);
         } catch (Throwable t) {
             OxRuntime.e("OxMemoryStore", t);
         }
@@ -968,23 +973,25 @@ public class OxMemoryStore {
 
     private static void insert(String agentId, String kind, String role, String text,
             long createdAt, double importance, String type, String source, boolean withVector) {
-        if (text == null || text.trim().isEmpty()) return;
+        insertChecked(agentId, kind, role, text, createdAt, importance, type, source, withVector, "");
+    }
+
+    private static boolean insertChecked(String agentId, String kind, String role, String text,
+            long createdAt, double importance, String type, String source, boolean withVector,
+            String sourceTurnId) {
+        if (agentId == null || agentId.isEmpty() || text == null || text.trim().isEmpty()) return false;
         ensureOntology(agentId);
         try {
             String normalized = text.trim();
             String subject = "fact".equals(kind) ? subjectKey(normalized) : "";
             if ("fact".equals(kind) && consolidateFact(agentId, normalized, subject,
-                    createdAt, importance)) return;
+                    createdAt, importance)) return true;
             String hash = source != null && source.startsWith("harness-mirror")
                     ? sha256("mirror\n" + kind + "\n" + role + "\n" + normalized)
                     : sha256(kind + "\n" + role + "\n" + normalized
                             + ("turn".equals(kind) ? "\n" + createdAt : ""));
-            // Stage B (0.79): extract people/topics locally so the 6.3 filters
-            // operate on real data instead of always-empty columns.
             String people = extractPeople(normalized);
             String topics = extractTopics(normalized);
-            // Stage A (0.78): Markdown is the single source of truth. Persist the
-            // entry to memory.md first; SQLite stays a rebuildable derived index.
             String publicId = OxMemoryOntology.newPublicId();
             OxMemoryOntology.Entry ont = new OxMemoryOntology.Entry();
             ont.id = publicId;
@@ -992,18 +999,21 @@ public class OxMemoryStore {
             ont.type = kind;
             ont.status = "active";
             ont.source = source == null ? "tool" : source;
+            ont.sourceTurnId = sourceTurnId == null ? "" : sourceTurnId;
+            ont.confidence = Math.max(0.0, Math.min(1.0, importance));
             ont.contentHash = hash;
             ont.people = people;
             ont.topics = topics;
-            // A fact that supersedes a just-invalidated one records the link so
-            // the Markdown source of truth carries the version chain.
             String pend = pendingSupersedes.get();
             if (pend != null && "fact".equals(kind)) {
                 ont.supersedes = pend;
                 pendingSupersedes.remove();
             }
             ont.content = normalized;
-            OxMemoryOntology.appendEntry(agentId, ont);
+            // D05 持久化屏障：必须先成功写入并 fsync memory.md 事实源
+            if (!OxMemoryOntology.appendEntryChecked(agentId, ont)) {
+                return false;
+            }
             ContentValues v = new ContentValues();
             v.put("agent_id", agentId);
             v.put("kind", kind);
@@ -1027,13 +1037,29 @@ public class OxMemoryStore {
             v.put("people", people);
             v.put("topics", topics);
             v.put("status", "active");
-            v.put("supersedes", "");
+            v.put("supersedes", ont.supersedes);
             if (withVector) v.put("vec", bytes(embed(normalized)));
             db().insertWithOnConflict("memories", null, v, SQLiteDatabase.CONFLICT_IGNORE);
-            // Corpus grew: the LSA latent space must be rebuilt lazily (7.2).
+            if ("fact".equals(kind) || "note".equals(kind)) {
+                org.telegram.ox.memory.OxNoteStore.Note n = new org.telegram.ox.memory.OxNoteStore.Note();
+                n.agentId = agentId;
+                n.publicId = publicId;
+                n.text = clip(normalized, 8000);
+                n.people = people.isEmpty() ? "[]" : people;
+                n.topics = topics.isEmpty() ? "[]" : topics;
+                n.provenance = ont.sourceTurnId.isEmpty() ? ont.source : (ont.source + "#" + ont.sourceTurnId);
+                n.importance = ont.confidence;
+                n.validFrom = createdAt;
+                n.createdAt = createdAt;
+                n.status = org.telegram.ox.memory.OxNoteStore.STATUS_ACTIVE;
+                n.supersedes = ont.supersedes;
+                org.telegram.ox.memory.OxNoteStore.insert(n);
+            }
             OxEmbeddingProvider.markDirty(agentId);
+            return true;
         } catch (Throwable t) {
             OxRuntime.e("OxMemoryStore", t);
+            return false;
         }
     }
 
@@ -1719,6 +1745,11 @@ public class OxMemoryStore {
      *  record it in supersedes (consolidateFact -> insert, same thread/call). */
     private static final ThreadLocal<String> pendingSupersedes = new ThreadLocal<>();
 
+    /** 供测试清理一次性迁移标记缓存。 */
+    public static void resetMigrationCacheForTest() {
+        migratedAgents.clear();
+    }
+
     /** Lazy one-time migration of legacy SQLite + memory.txt into memory.md. */
     public static synchronized void ensureOntology(String agentId) {
         if (agentId == null || migratedAgents.contains(agentId)) return;
@@ -1736,9 +1767,9 @@ public class OxMemoryStore {
         return OxMemoryOntology.readSection(agentId, section);
     }
 
-    /** Rebuild the derived SQLite index from the markdown source of truth. */
+    /** Rebuild the derived SQLite index (memories + L2 notes + L3 promoted) from memory.md. */
     public static synchronized void rebuildFromMarkdown(String agentId) {
-        OxMemoryOntology.rebuildIndex(agentId);
+        org.telegram.ox.memory.OxMemoryLayers.rebuildAllDerived(agentId);
     }
 
     /** Export every legacy row for migration into the ontology (idempotent via hash). */
@@ -1746,7 +1777,9 @@ public class OxMemoryStore {
     public static synchronized List<OxMemoryOntology.LegacyRow> exportLegacyRows(String agentId) {
         List<OxMemoryOntology.LegacyRow> out = new ArrayList<>();
         try {
-            Cursor c = db().rawQuery(
+            SQLiteDatabase d = db();
+            if (d == null) return out;
+            Cursor c = d.rawQuery(
                     "SELECT kind,role,text,created_at,invalid_at,source,hash FROM memories "
                             + "WHERE agent_id=?", new String[]{agentId});
             try {

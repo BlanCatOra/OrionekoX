@@ -73,15 +73,12 @@ public final class OxHomeData {
     // 记忆
     // ══════════════════════════════════════════════════════
 
-    /** 记忆条数。 */
+    /** 记忆条数（M5.1 / R01：读取当前活跃 Agent 的真实 L2/L3 有效记忆数，修复原先读不存在的 memory.json）。 */
     public static int memoryCount(@NonNull Context ctx) {
         try {
             String agentId = firstAgentId();
             if (agentId == null) return 0;
-            File f = new File(OxAgentStore.workspaceDir(agentId), "memory.json");
-            if (!f.exists()) return 0;
-            JSONArray arr = new JSONArray(readFile(f));
-            return arr.length();
+            return org.telegram.ox.memory.OxMemoryLayers.countActiveNotes(agentId);
         } catch (Throwable t) {
             OxLog.w("OxHomeData", "读记忆失败", t);
             return 0;
@@ -94,14 +91,7 @@ public final class OxHomeData {
         try {
             String agentId = firstAgentId();
             if (agentId == null) return "";
-            File f = new File(OxAgentStore.workspaceDir(agentId), "memory.json");
-            if (!f.exists()) return "";
-            JSONArray arr = new JSONArray(readFile(f));
-            if (arr.length() == 0) return "";
-            JSONObject o = arr.optJSONObject(arr.length() - 1);
-            if (o == null) return "";
-            String text = o.optString("text", o.optString("content", ""));
-            return text.length() > 24 ? text.substring(0, 24) + "…" : text;
+            return org.telegram.ox.memory.OxMemoryLayers.latestNotePreview(agentId, 24);
         } catch (Throwable t) {
             return "";
         }

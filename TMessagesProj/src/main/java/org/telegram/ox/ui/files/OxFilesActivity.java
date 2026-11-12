@@ -35,6 +35,10 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
         loadSkinIfNeeded();
         agentId=savedInstanceState==null?getIntent().getStringExtra("agent_id"):savedInstanceState.getString("files.agent");
         if(agentId!=null&&org.telegram.ox.OxAgentStore.loadAgent(agentId)==null)agentId=null;
+        if(agentId==null){
+            org.telegram.ox.OxAgent active=org.telegram.ox.OxAgentStore.resolveActiveAgent();
+            if(active!=null)agentId=active.id;
+        }
 
         OxFilesView view = new OxFilesView(this);
         view.setOnBack(this::finish);
@@ -154,7 +158,13 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
                 status=humanSize(rules.raw.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
             }
         }catch(Exception invalid){status="\u89c4\u5219\u6709\u8bef \u00b7 \u70b9\u5f00\u4fee\u6b63";}
-        filesView.setAgentFiles(names,sizes,status);
+        int enabledPersona = org.telegram.ox.ui.settings.OxPersonaSettingsPage.countEnabledModules(owner.persona);
+        String personaStatus = enabledPersona == 0 ? "\u672a\u542f\u7528" : ("\u5df2\u542f\u7528 " + enabledPersona + " \u7c7b");
+        String agentsMdStatus = humanSize((owner.agentsMd == null ? "" : owner.agentsMd)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        int memCount = org.telegram.ox.memory.OxMemoryLayers.countActiveNotes(agentId);
+        String memoryStatus = memCount + " \u6761";
+        filesView.setAgentFiles(names, sizes, status, personaStatus, agentsMdStatus, memoryStatus);
     }
 
     /** 字节数转可读大小。 */
@@ -267,6 +277,12 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
      * 文件不存在、目录非空），不能静默什么都不发生。
      */
     private void confirmDelete(@NonNull String name) {
+        if ("人设与性格".equals(name) || "AGENTS.md".equals(name)
+                || "长期记忆 (memory.md)".equals(name)
+                || org.telegram.ox.OxWaifuStore.NAME.equals(name)) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "内置核心设定项不可直接删除文件，请点开后编辑或清空");
+            return;
+        }
         if (agentId == null) {
             org.telegram.ox.ui.component.OxDialog.toast(this, "先选一个 Agent");
             return;
@@ -374,6 +390,32 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
 
     private void openEditor(@NonNull String name) {
         if(agentId==null){chooseAgent();return;}
+        if("人设与性格".equals(name)){
+            android.content.Intent i=new android.content.Intent(this,org.telegram.ox.ui.settings.OxSettingsSubActivity.class);
+            i.putExtra(org.telegram.ox.ui.settings.OxSettingsSubActivity.EXTRA_PAGE,
+                    org.telegram.ox.ui.settings.OxSettingsSubActivity.PAGE_PERSONA);
+            i.putExtra("agent_id",agentId);
+            startActivity(i);
+            return;
+        }
+        if("长期记忆 (memory.md)".equals(name)){
+            startActivity(new android.content.Intent(this,org.telegram.ox.ui.memory.OxMemoryActivity.class)
+                    .putExtra("agent_id",agentId));
+            return;
+        }
+        if("AGENTS.md".equals(name)){
+            final org.telegram.ox.OxAgent owner=org.telegram.ox.OxAgentStore.loadAgent(agentId);
+            if(owner==null)return;
+            String cur=owner.agentsMd==null?"":owner.agentsMd;
+            org.telegram.ox.ui.files.OxFileEditorSheet.open(this,"AGENTS.md",cur,false,
+                    (newName,newContent,renamed)->{
+                        owner.agentsMd=newContent==null?"":newContent;
+                        org.telegram.ox.OxAgentStore.saveAgent(owner);
+                        org.telegram.ox.ui.component.OxDialog.toast(this,"已保存 AGENTS.md");
+                        refreshFiles();
+                    });
+            return;
+        }
         if(org.telegram.ox.OxWaifuStore.NAME.equals(name)){startActivity(new android.content.Intent(this,OxWaifuActivity.class).putExtra("agent_id",agentId));return;}
         final java.io.File f;
         String content = "";

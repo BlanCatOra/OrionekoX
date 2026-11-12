@@ -335,14 +335,47 @@ public class OxFilesView extends FrameLayout {
     }
     public void setNoAgent(){newRow.setEnabled(false);renderEmpty("先选择一个Agent","点右上角选择需要管理设定文件的Agent。");}
     public void setAgentFiles(java.util.List<String> names,java.util.List<String> sizes,String waifuStatus){
-        newRow.setEnabled(true);java.util.List<String> data=new java.util.ArrayList<>();data.add("工作区文件");
-        for(int i=0;i<names.size();i++)if(!org.telegram.ox.OxWaifuStore.NAME.equals(names.get(i))){data.add(names.get(i));data.add(sizes.get(i));}
-        String[] rules={"回复与切句","waifu.md",waifuStatus};
-        renderGroups(data.size()==1?new String[][]{rules}:new String[][]{rules,data.toArray(new String[0])});
-        // LB35：扇形预览喂真实文件数。
-        //
-        // 扇开的张数就是工作区里的文件数（不含 waifu.md 那一行）——
-        // 不是写死的装饰。文件多了扇面自然变密，少了就稀疏。
+        setAgentFiles(names, sizes, waifuStatus, null, null, null);
+    }
+
+    /** M5.2 / D1 7-3：将人设与性格、AGENTS.md、长期记忆（memory.md）、waifu.md 统一纳入设定文件页分组。 */
+    public void setAgentFiles(java.util.List<String> names,
+                              java.util.List<String> sizes,
+                              String waifuStatus,
+                              @Nullable String personaStatus,
+                              @Nullable String agentsMdStatus,
+                              @Nullable String memoryStatus) {
+        newRow.setEnabled(true);
+        java.util.List<String> data = new java.util.ArrayList<>();
+        data.add("工作区文件");
+        for (int i = 0; i < names.size(); i++) {
+            String n = names.get(i);
+            if (!org.telegram.ox.OxWaifuStore.NAME.equals(n)) {
+                data.add(n);
+                data.add(sizes.get(i));
+            }
+        }
+        java.util.List<String[]> groups = new java.util.ArrayList<>();
+        if (personaStatus != null || agentsMdStatus != null) {
+            groups.add(new String[]{
+                    "人设与指令",
+                    "人设与性格", personaStatus == null ? "未启用" : personaStatus,
+                    "AGENTS.md", agentsMdStatus == null ? "0 B" : agentsMdStatus
+            });
+        }
+        if (memoryStatus != null) {
+            groups.add(new String[]{
+                    "记忆与切句",
+                    "长期记忆 (memory.md)", memoryStatus,
+                    "waifu.md", waifuStatus
+            });
+        } else {
+            groups.add(new String[]{"回复与切句", "waifu.md", waifuStatus});
+        }
+        if (data.size() > 1) {
+            groups.add(data.toArray(new String[0]));
+        }
+        renderGroups(groups.toArray(new String[0][]));
         int fileCount = Math.max(0, (data.size() - 1) / 2);
         android.view.View fan = findViewWithTag("ox.effect.fan_preview");
         if (fan instanceof org.telegram.ox.ui.shell.OxFanPreviewView) {
@@ -350,7 +383,6 @@ public class OxFilesView extends FrameLayout {
                     (org.telegram.ox.ui.shell.OxFanPreviewView) fan;
             preview.setCount(fileCount);
             preview.setOpen(true);
-            // 扇形预览显示的是真实文件数，读屏用户也要能拿到。
             preview.setImportantForAccessibility(
                     android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             preview.setClickable(true);
