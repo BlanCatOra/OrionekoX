@@ -200,6 +200,9 @@ public class OxHomeView extends FrameLayout {
     @NonNull private final FrameLayout headerBar;
     @NonNull private final FrameLayout moreButton;
     @NonNull private final ImageView moreIcon;
+    /** M3.4：首页搜索入口。 */
+    @NonNull private final ImageView searchIcon;
+    @NonNull private final FrameLayout searchButton;
     @NonNull private final TextView doneButton;
     @NonNull private final LinearLayout editButton;
 
@@ -280,6 +283,31 @@ public class OxHomeView extends FrameLayout {
                 dp(HEADER_MORE), dp(HEADER_MORE), Gravity.CENTER));
         header.addView(moreButton, new FrameLayout.LayoutParams(
                 dp(HEADER_MORE_BTN), dp(HEADER_MORE_BTN), Gravity.END | Gravity.CENTER_VERTICAL));
+
+        // M3.4：搜索放在「更多」左边，同样是 40dp 触摸区。
+        searchButton = new FrameLayout(context);
+        searchButton.setClickable(true);
+        searchButton.setContentDescription("搜索");
+        searchButton.setFocusable(true);
+        searchButton.setTag("home-search");
+        searchIcon = new ImageView(context);
+        searchIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        searchIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("search")));
+        searchIcon.setTag("searchIcon");
+        searchButton.addView(searchIcon, new FrameLayout.LayoutParams(
+                dp(HEADER_MORE), dp(HEADER_MORE), Gravity.CENTER));
+        FrameLayout.LayoutParams searchLp = new FrameLayout.LayoutParams(
+                dp(HEADER_MORE_BTN), dp(HEADER_MORE_BTN), Gravity.END | Gravity.CENTER_VERTICAL);
+        searchLp.rightMargin = dp(HEADER_MORE_BTN);
+        header.addView(searchButton, searchLp);
+        searchButton.setOnClickListener(v -> {
+            android.app.Activity activity = activityOf();
+            if (activity == null) return;
+            activity.startActivity(new android.content.Intent(activity,
+                    org.telegram.ox.ui.home.OxHomeSearchActivity.class));
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(searchButton,
+                org.telegram.ox.ui.motion.OxMotion.PRESS_SCALE_SMALL);
 
         moreButton.setOnClickListener(v -> {
             if (onMore != null) onMore.onMore();
@@ -494,7 +522,7 @@ public class OxHomeView extends FrameLayout {
         if(on)editBefore=snapshot();
         editing=on;
         if(!on){stopJiggle();cancelDrag(false);}
-        moreButton.setVisibility(on?GONE:VISIBLE);doneButton.setVisibility(on?VISIBLE:GONE);
+        moreButton.setVisibility(on?GONE:VISIBLE);searchButton.setVisibility(on?GONE:VISIBLE);doneButton.setVisibility(on?VISIBLE:GONE);
         addButton.setVisibility(on?VISIBLE:GONE);editActions.setVisibility(on?VISIBLE:GONE);editButton.setVisibility(on?GONE:VISIBLE);
         rebuildCards();if(on)expandEditActions();
     }
@@ -1742,6 +1770,9 @@ public class OxHomeView extends FrameLayout {
                 dragCurY = dragDownY + frame[0] * 12f;
                 dragGhost.setTranslationX(dragCurX - dragDownX);
                 dragGhost.setTranslationY(dragCurY - dragDownY);
+                // 走一遍真实的挤压判定，让基准跑的是「拖拽 + 落位」整条路径，
+                // 而不是只平移一张图。
+                updateDragTarget();
                 invalidateDragLens();
                 frame[0]++;
                 if (frame[0] % 30 == 0) {
@@ -1758,6 +1789,65 @@ public class OxHomeView extends FrameLayout {
             }
         };
         cb.postFrameCallback(loop[0]);
+    }
+
+    /**
+     * E-05 调试钩子：用真实拖拽管线跑一次「跨槽位」拖放。
+     *
+     * <p>为什么需要：adb 注入的 swipe/draganddrop 进不了本视图的 400ms 长按判定，
+     * 只能在设备上验证「长按松手」这一半。这个方法复用 liftGhost → updateDragTarget
+     * → dropGhost 的同一条路径（含挤压交换、落盘、撤销条），仅 debug 构建可触发。
+     */
+    void runDragSwapForTest(@Nullable String fromId) {
+        if (!editing || dragActive) return;
+        OxCardData from = fromId == null ? null : findCard(fromId);
+        if (from == null) {
+            for (OxCardData d : cardData) {
+                if (!d.hidden) { from = d; break; }
+            }
+        }
+        if (from == null) return;
+        OxCardData target = null;
+        int idx = cardData.indexOf(from);
+        for (int i = idx + 1; i < cardData.size(); i++) {
+            OxCardData d = cardData.get(i);
+            if (!d.hidden && !d.id.equals(from.id)) { target = d; break; }
+        }
+        if (target == null) {
+            for (OxCardData d : cardData) {
+                if (!d.hidden && !d.id.equals(from.id)) { target = d; break; }
+            }
+        }
+        if (target == null) return;
+        View fromView = cardViews.get(from.id), targetView = cardViews.get(target.id);
+        if (fromView == null || targetView == null) return;
+        int[] at = new int[2];
+        cards.getLocationOnScreen(at);
+        final float fromX = at[0] + fromView.getLeft() + fromView.getWidth() / 2f;
+        final float fromY = at[1] + fromView.getTop() + fromView.getHeight() / 2f;
+        final float toX = at[0] + targetView.getLeft() + targetView.getWidth() / 2f;
+        final float toY = at[1] + targetView.getTop() + targetView.getHeight() / 2f;
+        dragId = from.id;
+        dragDownX = dragCurX = fromX;
+        dragDownY = dragCurY = fromY;
+        dragBefore = snapshot();
+        liftGhost();
+        if (!dragActive) { dragId = null; return; }
+        final int[] step = {0};
+        final Runnable[] loop = new Runnable[1];
+        loop[0] = () -> {
+            step[0]++;
+            float t = Math.min(1f, step[0] / 4f);
+            dragCurX = fromX + (toX - fromX) * t;
+            dragCurY = fromY + (toY - fromY) * t;
+            dragGhost.setTranslationX(dragCurX - dragDownX);
+            dragGhost.setTranslationY(dragCurY - dragDownY);
+            updateDragTarget();
+            invalidateDragLens();
+            if (step[0] < 9) postDelayed(loop[0], 100);
+            else dropGhost();
+        };
+        postDelayed(loop[0], 100);
     }
 
     /** E-05：重置统计。 */
@@ -1927,11 +2017,32 @@ public class OxHomeView extends FrameLayout {
                     // 原来只有「编辑模式点保存」才写盘——用户拖完卡片直接
                     // 退出，顺序就丢了。拖拽是真实操作，落盘要跟着走。
                     persistOrder();
+                    // M3.3：落盘不等于不可逆——给一次撤销机会，恢复拖拽前的槽位。
+                    final List<OxCardStore.Entry> before = dragBefore;
+                    dragBefore = null;
+                    if (before != null) offerOrderUndo(before);
                     org.telegram.ox.ui.shell.OxMaterialScene scene=org.telegram.ox.ui.shell.OxMaterialScene.find(this);
                     if(scene!=null)scene.setMovingOverlay(null);
                 }).start();
         org.telegram.ox.ui.motion.OxHaptic.play(this, org.telegram.ox.ui.motion.OxHaptic.Kind.DRAG_END);
     }
+    /**
+     * M3.3：拖拽落位后的撤销条。
+     *
+     * <p>拖动会即时交换槽位并落盘；给 4 秒「撤销」，恢复拖拽开始时的完整快照
+     * （顺序 + 尺寸 + 隐藏状态），并同步落盘，避免"界面回去了、下次启动又变回来"。
+     */
+    private void offerOrderUndo(@NonNull final List<OxCardStore.Entry> before) {
+        final android.app.Activity activity = activityOf();
+        if (activity == null || activity.isFinishing()) return;
+        final List<OxCardStore.Entry> snapshot = new ArrayList<>(before);
+        org.telegram.ox.ui.component.OxDialog.snackbar(activity, "顺序已更新", "撤销", () -> {
+            restoreSnapshot(snapshot);
+            rebuildCards();
+            persistOrder();
+        });
+    }
+
     /**
      * 把当前卡片顺序写盘（LB42）。
      *
@@ -2046,6 +2157,7 @@ public class OxHomeView extends FrameLayout {
         titleView.setTextColor(topFg);
         // 更多按钮现在是 FrameLayout 包着 ImageView，取里面的图标上色。
         moreIcon.setColorFilter(topFg);
+        searchIcon.setColorFilter(topFg);
         doneButton.setTextColor(modernBg ? topFg : accentText);
 
         // Reading protection belongs to the title lens, not a full-width strip.
@@ -2108,6 +2220,7 @@ public class OxHomeView extends FrameLayout {
         headerBar.setBackground(null);
         titleView.setTextColor(fg);
         moreIcon.setColorFilter(fg);
+        searchIcon.setColorFilter(fg);
         doneButton.setTextColor(fg);
         org.telegram.ox.ui.shell.OxMaterial.Spec control = org.telegram.ox.ui.shell.OxMaterial.resolve(
                 org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL,

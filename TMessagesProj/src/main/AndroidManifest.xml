@@ -363,6 +363,13 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
+        <!-- M3.4：首页搜索与过滤（结果按列表展示，不塞回卡片网格）。 -->
+        <activity
+            android:name="org.telegram.ox.ui.home.OxHomeSearchActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
         <!-- 验收 / 调试页（exported，可用 adb 直接起） -->
         <activity
             android:name="org.telegram.ox.ui.shell.OxShellActivity"

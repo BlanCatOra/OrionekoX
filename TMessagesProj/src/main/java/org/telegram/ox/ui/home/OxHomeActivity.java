@@ -87,13 +87,19 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         dragPerfReceiver = new android.content.BroadcastReceiver() {
             @Override public void onReceive(android.content.Context c, android.content.Intent i) {
                 android.util.Log.i("OxDragPerf", "broadcast received, view=" + (view != null));
-                if (view != null) view.runDragPerfBenchmark();
+                if (view == null) return;
+                if ("org.telegram.ox.DRAG_SWAP".equals(i.getAction())) {
+                    view.runDragSwapForTest(i.getStringExtra("from"));
+                } else {
+                    view.runDragPerfBenchmark();
+                }
             }
         };
         // E-05：RECEIVER_EXPORTED 是 API 33 才有的常量。minSdk 23，
         // 低版本走两参数版本（那时默认就是 exported）。
         android.content.IntentFilter filter =
                 new android.content.IntentFilter("org.telegram.ox.DRAG_PERF");
+        filter.addAction("org.telegram.ox.DRAG_SWAP");
         try {
             // N-01 lint 要求显式声明 flag。这里是 debug 专用 receiver，
             // 必须 EXPORTED 才能被 adb 的 `am broadcast` 触发——这是它

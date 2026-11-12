@@ -191,6 +191,112 @@ public final class OxHomeData {
     }
 
     // ══════════════════════════════════════════════════════
+    // 首页检索（M3.4）
+    // ══════════════════════════════════════════════════════
+
+    /** 首页可检索的生活模块。顺序即筛选条顺序。 */
+    @NonNull
+    public static final String[] SEARCH_KINDS = {
+            "todo", "notes", "diary", "letter", "anniversary", "week",
+    };
+
+    /** 一条检索结果。 */
+    public static final class Hit {
+        @NonNull public final String kind;
+        @NonNull public final String label;
+        @NonNull public final String title;
+        @NonNull public final String body;
+        public final boolean done;
+
+        Hit(@NonNull String kind, @NonNull String label, @NonNull String title,
+            @NonNull String body, boolean done) {
+            this.kind = kind;
+            this.label = label;
+            this.title = title;
+            this.body = body;
+            this.done = done;
+        }
+    }
+
+    /** 模块 id 的中文名。 */
+    @NonNull
+    public static String kindLabel(@NonNull String kind) {
+        switch (kind) {
+            case "notes": return "便签";
+            case "diary": return "日记";
+            case "anniversary": return "纪念日";
+            case "week": return "这周";
+            case "letter": return "信件";
+            case "todo": default: return "待办";
+        }
+    }
+
+    /**
+     * 在生活模块里按关键词检索标题与正文。
+     *
+     * <p>只读：直接扫 {@code oxcards/<kind>.json}，不改任何数据。
+     * 空关键词返回空列表（由界面显示「输入关键词」提示，而不是把所有记录列出来）。
+     *
+     * @param kinds 限定模块；null 表示全部。空集合同样表示全部。
+     */
+    @NonNull
+    public static List<Hit> search(@NonNull Context ctx, @Nullable String query,
+                                   @Nullable java.util.Set<String> kinds) {
+        String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        List<Hit> out = new ArrayList<>();
+        if (q.isEmpty()) return out;
+        for (String kind : SEARCH_KINDS) {
+            if (kinds != null && !kinds.isEmpty() && !kinds.contains(kind)) continue;
+            try {
+                File f = new File(ctx.getFilesDir(), "oxcards/" + kind + ".json");
+                if (!f.exists()) continue;
+                String json = readFile(f);
+                for (Hit hit : match(json, kind, kindLabel(kind), q)) {
+                    if (out.size() >= 200) break;
+                    out.add(hit);
+                }
+            } catch (Throwable t) {
+                OxLog.w("OxHomeData", "检索失败：" + kind, t);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 纯函数版匹配：从一类模块的 JSON 数组里挑出命中项。
+     *
+     * <p>抽出来是为了单测能直接喂 JSON，不依赖 Context/文件系统。
+     *
+     * @param json   {@code oxcards/<kind>.json} 的内容
+     * @param query  已 trim + 小写的关键词；空串返回空列表
+     * @return 最多 200 条，按文件内顺序
+     */
+    @NonNull
+    static List<Hit> match(@Nullable String json, @NonNull String kind,
+                           @NonNull String label, @Nullable String query) {
+        List<Hit> out = new ArrayList<>();
+        String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        if (json == null || json.isEmpty() || q.isEmpty()) return out;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length() && out.size() < 200; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (o.optBoolean("ar", false)) continue;
+                String title = o.optString("t", "");
+                String body = o.optString("s", "");
+                String hay = (title + "\n" + body).toLowerCase(java.util.Locale.ROOT);
+                if (!hay.contains(q)) continue;
+                out.add(new Hit(kind, label, title, body, o.optBoolean("d", false)));
+            }
+        } catch (Throwable ignored) {
+            // 解析失败按「这一类没有命中」处理：搜索是只读旁路，不能因为
+            // 某一类文件损坏就让整个检索抛错。日志由调用方（文件读取层）记录。
+        }
+        return out;
+    }
+
+    // ══════════════════════════════════════════════════════
     // 在一起
     // ══════════════════════════════════════════════════════
 
