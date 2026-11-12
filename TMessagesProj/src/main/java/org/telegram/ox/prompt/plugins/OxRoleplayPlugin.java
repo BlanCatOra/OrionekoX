@@ -3,6 +3,7 @@ package org.telegram.ox.prompt.plugins;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -224,6 +225,32 @@ public final class OxRoleplayPlugin {
             }
             return o;
         }
+    }
+
+    /**
+     * R13：从 JSON 还原实例（宿主进程只拿到配置，不共享主进程的对象）。
+     *
+     * <p>未知字段被忽略；字段值按 key 回填到内置模板上，因此在宿主里
+     * 得到的注入文本与主进程构建的一致。
+     */
+    @NonNull
+    public static Instance fromJson(@NonNull JSONObject o) {
+        String pluginId = o.optString("plugin_id", ID_MASTER_PET);
+        Instance base = create(pluginId);
+        if (base == null) base = newMasterPet();
+        base.enabled = o.optBoolean("enabled", true);
+        JSONArray fields = o.optJSONArray("fields");
+        if (fields != null) {
+            for (int i = 0; i < fields.length(); i++) {
+                JSONObject item = fields.optJSONObject(i);
+                if (item == null) continue;
+                String key = item.optString("key", "");
+                if (key.isEmpty()) continue;
+                Field f = base.field(key);
+                if (f != null) f.value = item.optString("value", "");
+            }
+        }
+        return base;
     }
 
     /** 新建主宠插件实例。 */

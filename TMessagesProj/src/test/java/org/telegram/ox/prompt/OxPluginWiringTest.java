@@ -40,8 +40,11 @@ public class OxPluginWiringTest {
         if (src.isEmpty()) return;
         assertTrue("应从 OxPluginRegistry 读启用的插件",
                 src.contains("org.telegram.ox.prompt.OxPluginRegistry.listEnabled("));
-        assertTrue("应调 OxStylePlugin.buildInjection",
-                src.contains("org.telegram.ox.prompt.plugins.OxStylePlugin.buildInjection("));
+        // R13：风格插件改为在 :plugin 宿主进程构建，聊天只发协议请求；
+        // 宿主不可达时才退回同一套纯函数（OxPluginHostService.build）。
+        assertTrue("应通过宿主协议构建风格注入",
+                src.contains("OxPluginHostService.MSG_BUILD_STYLE"));
+        assertTrue("应复用统一的构建入口", src.contains("buildPluginSection("));
         assertTrue("应只取 KIND_STYLE",
                 src.contains("OxPluginRegistry.KIND_STYLE.equals(p.kind)"));
     }

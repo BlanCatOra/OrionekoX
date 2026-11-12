@@ -102,13 +102,90 @@ public final class OxPluginHostClient {
         return arr.toString();
     }
 
+    /** 单块注入文本的长度上限（超出截断并标注）。 */
+    public static final int MAX_INJECTION_CHARS = 6000;
+
+    /** 插件文本块的定界符；插件输出里出现同样的标记会被转义，避免提前闭合。 */
+    public static final String BLOCK_OPEN_PREFIX = "\u27e6ox-plugin:";
+    public static final String BLOCK_CLOSE = "\u27e6/ox-plugin\u27e7";
+
+    /**
+     * 把插件输出包成「不可信参考块」。
+     *
+     * <p>插件文本（尤其角色扮演字段）来自用户配置，不能当成系统指令。
+     * 用定界符包起来，并在聊天侧配一句说明：只能当写作参考。
+     */
+    @NonNull
+    public static String wrapUntrusted(@NonNull String kind, @NonNull String text) {
+        return BLOCK_OPEN_PREFIX + kind + "\u27e7\n" + text + "\n" + BLOCK_CLOSE;
+    }
+
+    /**
+     * 净化插件输出：去 NUL/控制字符、转义定界符、限制长度。
+     *
+     * <p>这是主进程侧的信任边界——宿主进程返回什么都按不可信处理。
+     */
+    @NonNull
+    public static String sanitize(@Nullable String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(Math.min(raw.length(), MAX_INJECTION_CHARS) + 32);
+        for (int i = 0; i < raw.length() && out.length() < MAX_INJECTION_CHARS; i++) {
+            char c = raw.charAt(i);
+            if (c == 0) continue;
+            if (c < 0x20 && c != '\n' && c != '\t' && c != '\r') continue;
+            if (c == '\u2028' || c == '\u2029') {
+                out.append('\n');
+                continue;
+            }
+            out.append(c);
+        }
+        String text = out.toString()
+                .replace("\u27e6ox-plugin", "\uff3box-plugin")
+                .replace("\u27e6/ox-plugin", "\uff3b/ox-plugin");
+        if (raw.length() > MAX_INJECTION_CHARS) {
+            text = text + "\n…（插件输出过长，已截断）";
+        }
+        return text;
+    }
+
     /** 同步调用宿主；阻塞到超时为止（调用方应在 IO 线程）。 */
     @NonNull
     public static Result buildStyleInjection(@NonNull Context context,
                                              @NonNull String agentId,
                                              @NonNull Map<String, String> enabled,
                                              long timeoutMs) {
-        final String pluginsJson = encodePlugins(enabled);
+        return build(context, agentId, OxPluginHostService.MSG_BUILD_STYLE,
+                encodePlugins(enabled), timeoutMs);
+    }
+
+    /** 设置类（safety）：payload 是 switch 的 JSON。 */
+    @NonNull
+    public static Result buildSafetyInjection(@NonNull Context context,
+                                              @NonNull String agentId,
+                                              @NonNull String switchesJson,
+                                              long timeoutMs) {
+        return build(context, agentId, OxPluginHostService.MSG_BUILD_SAFETY,
+                switchesJson, timeoutMs);
+    }
+
+    /** 角色扮演：payload 是实例 JSON 数组（0–2 个）。 */
+    @NonNull
+    public static Result buildRoleplayInjection(@NonNull Context context,
+                                                @NonNull String agentId,
+                                                @NonNull String instancesJson,
+                                                long timeoutMs) {
+        return build(context, agentId, OxPluginHostService.MSG_BUILD_ROLEPLAY,
+                instancesJson, timeoutMs);
+    }
+
+    /** 通用构建调用；所有文本都在返回前过 {@link #sanitize(String)}。 */
+    @NonNull
+    public static Result build(@NonNull Context context,
+                               @NonNull String agentId,
+                               int kind,
+                               @NonNull String payloadJson,
+                               long timeoutMs) {
+        final String pluginsJson = payloadJson;
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Result> result = new AtomicReference<>();
         final AtomicReference<Boolean> crashed = new AtomicReference<>(false);
@@ -121,7 +198,7 @@ public final class OxPluginHostClient {
             }
             boolean ok = data.getBoolean(OxPluginHostService.KEY_OK, false);
             result.set(new Result(ok,
-                    data.getString(OxPluginHostService.KEY_TEXT, ""),
+                    sanitize(data.getString(OxPluginHostService.KEY_TEXT, "")),
                     data.getString(OxPluginHostService.KEY_ERROR, ""),
                     false, false));
             done.countDown();
@@ -132,7 +209,7 @@ public final class OxPluginHostClient {
             @Override public void onServiceConnected(ComponentName name, IBinder binder) {
                 try {
                     Message msg = Message.obtain();
-                    msg.what = OxPluginHostService.MSG_BUILD_STYLE;
+                    msg.what = kind;
                     msg.replyTo = replyTo;
                     Bundle args = new Bundle();
                     args.putString(OxPluginHostService.KEY_REQUEST_ID, requestId);

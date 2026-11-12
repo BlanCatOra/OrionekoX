@@ -16,6 +16,8 @@ import androidx.annotation.Nullable;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.ox.OxLog;
+import org.telegram.ox.prompt.plugins.OxRoleplayPlugin;
+import org.telegram.ox.prompt.plugins.OxSafetyPlugin;
 import org.telegram.ox.prompt.plugins.OxStylePlugin;
 
 import java.util.LinkedHashMap;
@@ -43,6 +45,10 @@ public final class OxPluginHostService extends Service {
 
     /** 请求：构建风格插件注入文本。 */
     public static final int MSG_BUILD_STYLE = 1;
+    /** 请求：构建设置类（safety）注入文本。 */
+    public static final int MSG_BUILD_SAFETY = 2;
+    /** 请求：构建角色扮演类注入文本。 */
+    public static final int MSG_BUILD_ROLEPLAY = 3;
 
     /** Bundle key：请求 id。 */
     public static final String KEY_REQUEST_ID = "request_id";
@@ -62,12 +68,13 @@ public final class OxPluginHostService extends Service {
     @Nullable private Handler workerHandler;
 
     private final Messenger inbox = new Messenger(new Handler(msg -> {
-        if (msg.what != MSG_BUILD_STYLE || msg.replyTo == null) return false;
+        if (msg.replyTo == null || !isBuildRequest(msg.what)) return false;
+        final int kind = msg.what;
         final Messenger replyTo = msg.replyTo;
         final Bundle args = msg.getData();
         final String requestId = args.getString(KEY_REQUEST_ID, "");
         final String agentId = args.getString(KEY_AGENT_ID, "");
-        final String plugins = args.getString(KEY_PLUGINS, "[]");
+        final String plugins = args.getString(KEY_PLUGINS, "");
         Handler h = workerHandler;
         if (h == null) {
             reply(replyTo, requestId, false, "", "宿主线程未就绪");
@@ -78,7 +85,7 @@ public final class OxPluginHostService extends Service {
             String error = "";
             boolean ok = false;
             try {
-                text = OxStylePlugin.buildInjection(parse(plugins));
+                text = build(kind, plugins);
                 ok = true;
             } catch (Throwable failure) {
                 error = failure.getClass().getSimpleName() + ": " + failure.getMessage();
@@ -125,6 +132,67 @@ public final class OxPluginHostService extends Service {
             to.send(reply);
         } catch (RemoteException ignored) {
             // 主进程已经走了，结果没人要
+        }
+    }
+
+    /** 这是不是一条构建请求。 */
+    public static boolean isBuildRequest(int what) {
+        return what == MSG_BUILD_STYLE || what == MSG_BUILD_SAFETY || what == MSG_BUILD_ROLEPLAY;
+    }
+
+    /**
+     * 按 kind 构建注入文本。
+     *
+     * <p>三类共用一条协议：请求体都是 JSON，宿主只做纯字符串构建，
+     * 不读主进程的数据库/prefs。
+     */
+    @NonNull
+    public static String build(int kind, @NonNull String payload) {
+        switch (kind) {
+            case MSG_BUILD_SAFETY:
+                return OxSafetyPlugin.buildInjection(OxSafetyPlugin.Switches.fromJson(json(payload)));
+            case MSG_BUILD_ROLEPLAY:
+                return buildRoleplay(payload);
+            case MSG_BUILD_STYLE:
+            default:
+                return OxStylePlugin.buildInjection(parse(payload));
+        }
+    }
+
+    /** 角色扮演：0/1/2 个实例都支持；两个同时开启时取更严格的那套。 */
+    @NonNull
+    private static String buildRoleplay(@NonNull String payload) {
+        JSONArray arr = jsonArray(payload);
+        OxRoleplayPlugin.Instance first = null;
+        OxRoleplayPlugin.Instance second = null;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject item = arr.optJSONObject(i);
+            if (item == null) continue;
+            OxRoleplayPlugin.Instance instance = OxRoleplayPlugin.fromJson(item);
+            if (!instance.enabled) continue;
+            if (first == null) first = instance;
+            else if (second == null) second = instance;
+        }
+        if (first == null) return "";
+        if (second == null) return first.buildInjection();
+        return OxRoleplayPlugin.buildMergedInjection(first, second);
+    }
+
+    @Nullable
+    private static JSONObject json(@NonNull String text) {
+        try {
+            return new JSONObject(text);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @NonNull
+    private static JSONArray jsonArray(@NonNull String text) {
+        try {
+            return new JSONArray(text);
+        } catch (Throwable ignored) {
+            return new JSONArray();
         }
     }
 
