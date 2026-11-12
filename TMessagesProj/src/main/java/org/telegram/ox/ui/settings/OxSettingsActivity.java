@@ -28,13 +28,28 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     /** 选头像的请求码。 */
     private static final int REQ_AVATAR = 0x0A71;
     private static final int REQ_CROP = 0x0A72;
-    /** 供 onActivityResult 刷新用。 */
+    /** 供 onActivityResult 与身份变更事件刷新用。 */
     private OxSettingsView currentView;
+    /** M3.5：本机昵称/头像在别处被改时，这一页也要跟上。 */
+    private final org.telegram.ox.OxIdentityEvents.Listener identityListener = change -> {
+        if (change.agentId != null) return;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || currentView == null) return;
+            currentView.refreshValues();
+        });
+    };
 
     private static final String ASSET = "oxskin/all-skins.json";
 
     @Override
+    protected void onDestroy() {
+        org.telegram.ox.OxIdentityEvents.removeListener(identityListener);
+        super.onDestroy();
+    }
+
+    @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        org.telegram.ox.OxIdentityEvents.addListener(identityListener);
         super.onCreate(savedInstanceState);
         loadSkinIfNeeded(this);
 

@@ -653,6 +653,14 @@ public class OxHomeView extends FrameLayout {
         applyStyle();
     }
 
+    /** M3.5：当前 Agent 改名/换头像后，胶囊立刻更新（不相关的变化忽略）。 */
+    private final org.telegram.ox.OxIdentityEvents.Listener identityListener = change -> {
+        if (change.agentId == null) return; // 胶囊显示的是 Agent，不是本机资料
+        org.telegram.ox.OxAgent active = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+        if (active == null || !change.agentId.equals(active.id)) return;
+        post(this::updateAgentCapsuleText);
+    };
+
     private void updateAgentCapsuleText() {
         org.telegram.ox.OxAgent active = org.telegram.ox.OxAgentStore.resolveActiveAgent();
         String name = (active != null && active.name != null && !active.name.trim().isEmpty())
@@ -1481,6 +1489,7 @@ public class OxHomeView extends FrameLayout {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        org.telegram.ox.OxIdentityEvents.addListener(identityListener);
         post(this::refreshEffectLayers);
     }
 
@@ -1534,6 +1543,7 @@ public class OxHomeView extends FrameLayout {
         // 粒子层各持 4 个 float[80]，看着不大，但首页会被反复创建销毁；
         // 不释放的话每次重建都留一份等 GC。只释放数组，不销毁 View。
         releaseEffectLayers();
+        org.telegram.ox.OxIdentityEvents.removeListener(identityListener);
         super.onDetachedFromWindow();
     }
 

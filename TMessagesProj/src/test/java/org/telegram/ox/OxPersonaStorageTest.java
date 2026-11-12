@@ -117,7 +117,7 @@ public class OxPersonaStorageTest {
     public void saveAgentStillWritesAgentsMd() {
         // saveAgent（完整保存）仍然写 AGENTS.md——那是用户主动改的路径。
         String s = store();
-        int at = s.indexOf("public static void saveAgent(");
+        int at = s.indexOf("public static boolean saveAgent(");
         String body = s.substring(at, Math.min(at + 2000, s.length()));
         assertTrue("saveAgent 应写 AGENTS.md", body.contains("\"AGENTS.md\""));
     }

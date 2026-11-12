@@ -265,7 +265,10 @@ public class OxMode {
         }
         // 改名要通知所有正在显示的页面：首页卡片、聊天页标题、设置页
         // 账户栏都读同一个值，只刷设置页会让其它地方停在旧名字上。
-        if (!before.equals(next)) notifyNicknameChanged();
+        if (!before.equals(next)) {
+            notifyNicknameChanged();
+            org.telegram.ox.OxIdentityEvents.publishUser();
+        }
     }
 
     /**
@@ -298,6 +301,8 @@ public class OxMode {
             return;
         }
         notifyNicknameChanged();
+        org.telegram.ox.OxIdentityEvents.publishUser();
+        org.telegram.ox.OxAvatar.invalidate(org.telegram.ox.OxMode.getAvatarPath());
     }
 
     /** 昵称变化监听。 */

@@ -36,6 +36,8 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
     @NonNull private FrameLayout host = null;
     @NonNull private OxAgentListView listView = null;
     @Nullable private String profileId;
+    /** M3.5：资料页当前副标题与头像，改名事件到达时一起回填。 */
+    @NonNull private String profileSubtitle = "";
     @Nullable private OxAgentProfileView profileView;
     @Nullable private Bundle listState;
     @Nullable private android.window.OnBackInvokedCallback systemBack;
@@ -91,7 +93,20 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         if(profileId==null && listView!=null){listState=new Bundle();listView.saveState(listState);}
         out.putString("ox.agents.profile",profileId);out.putBundle("ox.agents.list",listState);super.onSaveInstanceState(out);
     }
+    /** M3.5：资料页/列表与存储实时同步（改名、换头像）。 */
+    private final org.telegram.ox.OxIdentityEvents.Listener identityListener = change -> {
+        if (change.agentId == null) return;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (profileId != null && profileId.equals(change.agentId) && profileView != null) {
+                profileView.setProfile(change.name, profileSubtitle, change.avatarPath);
+            }
+            if (listView != null) listView.reload();
+        });
+    };
+
     @Override protected void onDestroy(){
+        org.telegram.ox.OxIdentityEvents.removeListener(identityListener);
         if(android.os.Build.VERSION.SDK_INT>=33 && systemBack!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
         super.onDestroy();
     }
@@ -108,6 +123,7 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
     private void showProfile(@NonNull OxAgentListView.Agent agent) {
         if(profileId==null && listView!=null){listState=new Bundle();listView.saveState(listState);}
         profileId=agent.id;
+        profileSubtitle = agent.subtitle == null ? "" : agent.subtitle;
         host.removeAllViews();
         OxAgentProfileView profile = new OxAgentProfileView(this);profileView=profile;
         // 带上 avatarPath（E01）——资料页要能显示自定义头像。
@@ -291,10 +307,17 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                                 "\u6635\u79f0\u4e0d\u80fd\u4e3a\u7a7a");
                         return;
                     }
+                    String before = a.name;
                     a.name = trimmed;
-                    org.telegram.ox.OxAgentStore.saveAgent(a);
-                    // 立即更新当前页显示。
-                    profile.setProfile(trimmed, "");
+                    boolean saved = org.telegram.ox.OxAgentStore.saveAgent(a);
+                    if (!saved) {
+                        // M3.5：写盘失败不提示成功，也不改界面上的旧名字。
+                        a.name = before;
+                        org.telegram.ox.ui.component.OxDialog.toast(this, "保存失败，请重试");
+                        return;
+                    }
+                    // 立即更新当前页显示（其它页面由身份事件驱动）。
+                    profile.setProfile(trimmed, profileSubtitle);
                 });
     }
 

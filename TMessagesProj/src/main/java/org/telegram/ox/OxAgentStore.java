@@ -229,7 +229,13 @@ public class OxAgentStore {
         }
     }
 
-    public static void saveAgent(OxAgent a) {
+    /**
+     * 保存 Agent。
+     *
+     * <p>M3.5：返回是否真的写盘成功——界面只在成功时提示，并且只在这里
+     * 发布身份变更事件，保证「失败不提示成功」和四处显示同步。
+     */
+    public static boolean saveAgent(OxAgent a) {
         try {
             File dir = agentDir(a.id);
             dir.mkdirs();
@@ -253,8 +259,15 @@ public class OxAgentStore {
             a.apiKey = live;
             a.harnessToken = liveHarness;
             writeFile(new File(dir, "AGENTS.md"), a.agentsMd == null ? "" : a.agentsMd);
+            try {
+                OxIdentityEvents.publishAgent(a);
+            } catch (Throwable t) {
+                OxRuntime.e(TAG, t);
+            }
+            return true;
         } catch (Exception e) {
             OxRuntime.e(TAG, e);
+            return false;
         }
     }
 

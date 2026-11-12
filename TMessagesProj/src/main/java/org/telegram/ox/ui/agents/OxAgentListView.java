@@ -75,6 +75,18 @@ public class OxAgentListView extends FrameLayout {
     public void setOnAgentLongClick(@Nullable OnAgentLongClick listener){longClickListener=listener;callbacks();}
     private void callbacks(){collection.callbacks(clickListener,longClickListener);}
     public void setAgents(@NonNull List<Agent> list){agents.clear();agents.addAll(list);refresh();}
+    /** M3.5：从存储重新读一遍并重排（改名/换头像后调用）。 */
+    public void reload(){loadAgents();refresh();}
+    private final org.telegram.ox.OxIdentityEvents.Listener identityListener =
+            change -> { if (change.agentId != null) post(this::reload); };
+    @Override protected void onAttachedToWindow(){
+        super.onAttachedToWindow();
+        org.telegram.ox.OxIdentityEvents.addListener(identityListener);
+    }
+    @Override protected void onDetachedFromWindow(){
+        org.telegram.ox.OxIdentityEvents.removeListener(identityListener);
+        super.onDetachedFromWindow();
+    }
     public void onSkinChanged(){style();collection.restyle();}
     public void saveState(android.os.Bundle state){state.putBoolean("archived",showArchived);state.putInt("scroll",scroll.getScrollY());collection.saveViewport(state);}
     public void restoreState(android.os.Bundle state){if(state==null)return;showArchived=state.getBoolean("archived");refresh();if(!collection.restoreViewport(state))scroll.post(()->scroll.scrollTo(0,state.getInt("scroll")));}

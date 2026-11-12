@@ -121,7 +121,20 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         finish();
     }
     @Override public void onBackPressed(){handleSystemBack();}
+    /** M3.5：同一个 Agent 改名后，顶栏标题就地更新。 */
+    private final org.telegram.ox.OxIdentityEvents.Listener identityListener = change -> {
+        if (change.agentId == null) return;
+        final org.telegram.ox.OxAgent agent = currentAgent;
+        if (agent == null || !change.agentId.equals(agent.id)) return;
+        final String name = change.name;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || chat == null) return;
+            chat.setTitle(name.trim().isEmpty() ? "对话" : name);
+        });
+    };
+
     @Override protected void onDestroy(){
+        org.telegram.ox.OxIdentityEvents.removeListener(identityListener);
         if(android.os.Build.VERSION.SDK_INT>=33 && systemBack!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
         if(attachments!=null)attachments.dispose();
         if(attachmentDraft!=null)attachmentDraft.dispose(isChangingConfigurations());
@@ -161,6 +174,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
 
         loadSkinIfNeeded();
         applyBarColors();
+        org.telegram.ox.OxIdentityEvents.addListener(identityListener);
 
         chat = new OxChatView(this);
         chat.restoreDraft(savedInstanceState);

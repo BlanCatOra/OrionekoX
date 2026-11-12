@@ -34,6 +34,16 @@ public final class OxAvatar {
     /** 单文件上限。超过多半是原图直接丢进来，不接。 */
     private static final long MAX_BYTES = 8L * 1024 * 1024;
 
+    /** 头像缓存：最多 8 张，避免每个页面各解一遍同一张图。 */
+    private static final int CACHE_MAX = 8;
+    private static final java.util.LinkedHashMap<String, Bitmap> CACHE =
+            new java.util.LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(
+                        java.util.Map.Entry<String, Bitmap> eldest) {
+                    return size() > CACHE_MAX;
+                }
+            };
+
     private OxAvatar() {
     }
 
@@ -48,14 +58,44 @@ public final class OxAvatar {
         try {
             File f = new File(path);
             if (!f.isFile() || f.length() <= 0 || f.length() > MAX_BYTES) return null;
+            final String key = cacheKey(path, f.lastModified(), f.length());
+            synchronized (CACHE) {
+                Bitmap cached = CACHE.get(key);
+                if (cached != null && !cached.isRecycled()) return cached;
+            }
             Bitmap raw = BitmapFactory.decodeFile(path);
             if (raw == null) return null;
             Bitmap scaled = scaleDown(raw, MAX_SIDE);
             if (scaled != raw) raw.recycle();
-            return circle(scaled);
+            Bitmap out = circle(scaled);
+            synchronized (CACHE) {
+                CACHE.put(key, out);
+            }
+            return out;
         } catch (Throwable t) {
             OxLog.ignorable("OxAvatar", "读头像失败", t);
             return null;
+        }
+    }
+
+    /**
+     * M3.5：缓存键 = 路径 + 修改时间 + 文件大小。
+     *
+     * <p>用 mtime/size 而不是手动版本号：重新裁剪会覆盖同一个文件，
+     * 键自然变化，不需要调用方记得来清缓存；同时又能对「只更新这张头像」
+     * 做精确失效，而不是清空所有图。
+     */
+    @NonNull
+    static String cacheKey(@NonNull String path, long modified, long length) {
+        return path + "|" + modified + "|" + length;
+    }
+
+    /** 只失效某个路径的缓存（换了头像时调用；不清其它图）。 */
+    public static void invalidate(@Nullable String path) {
+        if (path == null || path.isEmpty()) return;
+        String prefix = path + "|";
+        synchronized (CACHE) {
+            CACHE.keySet().removeIf(key -> key.startsWith(prefix));
         }
     }
 
