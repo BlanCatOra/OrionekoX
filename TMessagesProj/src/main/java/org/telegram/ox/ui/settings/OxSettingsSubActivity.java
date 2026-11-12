@@ -1894,7 +1894,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         material.addView(OxRows.switchRow(this, "现代材质", "开启 Apple Liquid Glass 背景散射与玻璃表面",
                 org.telegram.ox.OxMode.isModernMaterialEnabled(), on -> {
                     org.telegram.ox.OxMode.setModernMaterialEnabled(on);
-                    recreate();
+                    org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
+                    rebuild();
                 }), lp());
         material.addView(divider());
         material.addView(OxRows.pickerRow(this, "玻璃调校", materialName(), () -> pickMaterialStudy()), lp());
@@ -1902,7 +1903,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         material.addView(OxRows.switchRow(this, "背景折射", "实时采样控件下方的背景细节",
                 org.telegram.ox.OxMode.isMaterialRefractionEnabled(), on -> {
                     org.telegram.ox.OxMode.setMaterialRefractionEnabled(on);
-                    recreate();
+                    org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
                 }), lp());
         material.addView(divider());
         material.addView(row("背景图片", org.telegram.ox.ui.shell.OxWallpaper.selectedName(),
@@ -1913,6 +1914,26 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         col.addView(material, lp());
         col.addView(gap(GROUP_GAP));
 
+        // Q4 / M7.1 / R13：性能四档与光学实时联动 + 档位锁定（即时刷新，不丢位置或草稿）
+        col.addView(groupTitle("性能与光学调度"), titleLp());
+        LinearLayout perfCard = card();
+        String effTier = org.telegram.ox.ui.shell.OxOpticsPolicy.effectiveTier();
+        boolean isLocked = !org.telegram.ox.OxMode.perfTierLocked().isEmpty();
+        perfCard.addView(OxRows.pickerRow(this, "光学与性能档位",
+                org.telegram.ox.ui.shell.OxOpticsPolicy.tierLabel(effTier),
+                this::pickOpticsPerfTier), lp());
+        perfCard.addView(divider());
+        perfCard.addView(OxRows.switchRow(this, "锁定当前性能档位",
+                "开启后高温或低电量不自动降档",
+                isLocked, on -> {
+                    org.telegram.ox.OxMode.setPerfTierLocked(
+                            on ? org.telegram.ox.OxMode.perfTier() : "");
+                    org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
+                    rebuild();
+                }), lp());
+        col.addView(perfCard, lp());
+        col.addView(gap(GROUP_GAP));
+
         col.addView(groupTitle("可选特效"), titleLp());
         LinearLayout effects = card();
         effects.addView(row("可选特效", org.telegram.ox.ui.shell.OxEffect.enabledCount() + " 项已开启",
@@ -1921,10 +1942,9 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         col.addView(effects, lp());
         col.addView(gap(GROUP_GAP));
 
-        // 触感：全局入口，覆盖点击/选择/步进/拖放（Q02 / Q05）。
         col.addView(groupTitle("触感"), titleLp());
         LinearLayout haptic = card();
-        haptic.addView(row("震动强度", hapticName(), this::pickHapticLevel), lp());
+        haptic.addView(OxRows.pickerRow(this, "震动强度", hapticName(), this::pickHapticLevel), lp());
         haptic.addView(divider());
         haptic.addView(statusRow("当前状态", org.telegram.ox.ui.motion.OxHaptic.enabled(this)
                 ? "会震动" : "不震动"), lp());
@@ -1933,22 +1953,22 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("可读性与光学"), titleLp());
         LinearLayout accessibility = card();
-        accessibility.addView(OxRows.switchRow(this, "高精度折射", "开启边缘折射光学计算",
+        accessibility.addView(OxRows.switchRow(this, "高精度折射", "开启多重边缘折射光学计算",
                 org.telegram.ox.OxMode.isHighQualityOptics(), on -> {
                     org.telegram.ox.OxMode.setHighQualityOptics(on);
-                    recreate();
+                    org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
                 }), lp());
         accessibility.addView(divider());
-        accessibility.addView(OxRows.switchRow(this, "减少透明", "提高前景面板不透明度",
+        accessibility.addView(OxRows.switchRow(this, "减少透明", "提高前景面板不透明度并停用实时模糊",
                 org.telegram.ox.OxMode.isReducedTransparency(), on -> {
                     org.telegram.ox.OxMode.setReducedTransparency(on);
-                    recreate();
+                    org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
                 }), lp());
         accessibility.addView(divider());
         accessibility.addView(OxRows.switchRow(this, "增强对比", "加深边框与文字对比度",
                 org.telegram.ox.OxMode.isIncreasedContrast(), on -> {
                     org.telegram.ox.OxMode.setIncreasedContrast(on);
-                    recreate();
+                    org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
                 }), lp());
         accessibility.addView(divider());
         // 动效模式走两档 + 预览（Q04）。
@@ -1968,6 +1988,33 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 this::openAccessibilitySettings), lp());
         col.addView(accessibility, lp());
         col.addView(gap(GROUP_GAP));
+    }
+
+    private void pickOpticsPerfTier() {
+        final String[] tiers = {
+                org.telegram.ox.perf.OxPerformanceProfile.TIER_SAVER,
+                org.telegram.ox.perf.OxPerformanceProfile.TIER_BALANCED,
+                org.telegram.ox.perf.OxPerformanceProfile.TIER_PERFORMANCE,
+                org.telegram.ox.perf.OxPerformanceProfile.TIER_EXTREME
+        };
+        String cur = org.telegram.ox.ui.shell.OxOpticsPolicy.effectiveTier();
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[tiers.length];
+        for (int i = 0; i < tiers.length; i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    org.telegram.ox.ui.shell.OxOpticsPolicy.tierLabel(tiers[i]),
+                    false, tiers[i].equals(cur));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "光学与性能档位", items, idx -> {
+            if (idx < 0 || idx >= tiers.length) return;
+            String chosen = tiers[idx];
+            org.telegram.ox.OxMode.setPerfTier(chosen);
+            if (!org.telegram.ox.OxMode.perfTierLocked().isEmpty()) {
+                org.telegram.ox.OxMode.setPerfTierLocked(chosen);
+            }
+            org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
+            rebuild();
+        });
     }
 
     // ══════════════════════════════════════════════════════

@@ -158,6 +158,8 @@ public final class OxPerfRunner {
                     + (d.suspendContainer ? " +挂起容器" : "")
                     + (d.yieldAudioFocus ? " +让音频" : "")
                     + (d.pauseHeavyWork ? " +暂停重活" : ""));
+            org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(
+                    true, d.tier, d.reason);
             return true;
         } catch (Throwable t) {
             OxRuntime.e("OxPerfRunner.maybeDowngrade failed", t);

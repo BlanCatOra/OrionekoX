@@ -157,6 +157,10 @@ public final class OxEffect {
         // 设置，预览也不该绕过。
         if (previewing) return true;
         if (org.telegram.ox.OxMode.isReducedMotion()) return false;
+        Spec s = SPECS.get(id);
+        if (s != null && s.continuous && !OxOpticsPolicy.allowContinuousEffects()) {
+            return false;
+        }
         return enabled(id);
     }
 

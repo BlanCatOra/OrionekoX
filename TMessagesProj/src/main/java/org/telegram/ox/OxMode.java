@@ -915,8 +915,7 @@ public class OxMode {
     }
 
     private static boolean visualFlag(String key){
-        // appOrNull：JVM 单元测试里没有 Android 上下文，app() 会抛。
-        return OxRuntime.appOrNull() != null && prefs().getBoolean(key, false);
+        return prefs().getBoolean(key, false);
     }
     public static boolean isHighQualityOptics(){return visualFlag("material_high_quality");}
     public static void setHighQualityOptics(boolean value){prefs().edit().putBoolean("material_high_quality",value).apply();}

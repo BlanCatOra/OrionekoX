@@ -97,7 +97,8 @@ final class OxSurfaceDrawable extends android.graphics.drawable.Drawable {
             updateTransform(scene);localToScene.getValues(transform);
             float x=transform[Matrix.MTRANS_X],y=transform[Matrix.MTRANS_Y];
             if (glass && !scene.isRecording() && Build.VERSION.SDK_INT >= 31
-                    && canvas.isHardwareAccelerated() && scene.contentNode() != null) {
+                    && canvas.isHardwareAccelerated() && scene.contentNode() != null
+                    && OxOpticsPolicy.allowLiveBackdropBlur(view.getContext())) {
                 drawLive(canvas, scene, x, y, radius, density);
             } else {
                 int backgroundSave=canvas.save();canvas.concat(sceneToLocal);
@@ -160,16 +161,18 @@ final class OxSurfaceDrawable extends android.graphics.drawable.Drawable {
         // Only filter the local rectangle with enough overscan for the blur kernel.
         int pad = Math.max(2, (int) Math.ceil((spec.blur * 3 + spec.edge) * density));
         int width = getBounds().width() + pad * 2, height = getBounds().height() + pad * 2;
+        android.content.Context ctx = view.getContext();
         String next = width + "/" + height + "/" + spec.kind + "/" + spec.blur + "/" + spec.strength
                 + "/" + radius + "/" + press + "/" + Math.round(x/density)+"/"+Math.round(y/density)
-                +"/"+org.telegram.ox.OxMode.isHighQualityOptics()+"/"+org.telegram.ox.OxMode.isMaterialRefractionEnabled();
+                +"/"+OxOpticsPolicy.signatureToken(ctx);
         if (!next.equals(signature)) {
             effectNode.setPosition(0, 0, width, height);
             RenderEffect blur = spec.blur > 0 ? RenderEffect.createBlurEffect(
                     spec.blur * density, spec.blur * density, Shader.TileMode.CLAMP) : null;
             RenderEffect result = blur;
-            if (Build.VERSION.SDK_INT >= 33 && spec.strength > 0 && !shaderFailed
-                    && org.telegram.ox.OxMode.isMaterialRefractionEnabled()) {
+            boolean useRefract = Build.VERSION.SDK_INT >= 33 && spec.strength > 0 && !shaderFailed
+                    && OxOpticsPolicy.allowRealtimeRefraction(ctx);
+            if (useRefract) {
                 try {
                     if (shader == null) {
                         shader = new RuntimeShader(REFRACTION);
@@ -179,11 +182,9 @@ final class OxSurfaceDrawable extends android.graphics.drawable.Drawable {
                     shader.setFloatUniform("size", getBounds().width(), getBounds().height());
                     shader.setFloatUniform("radius", radius);
                     shader.setFloatUniform("edge", spec.edge * density);
-                    // SVG maps its normal into [0,1]: half the signed displacement.
-                    shader.setFloatUniform("trace",org.telegram.ox.OxMode.isHighQualityOptics()?1:0);
+                    shader.setFloatUniform("trace", OxOpticsPolicy.allowRaymarchTrace(ctx) ? 1 : 0);
                     shader.setFloatUniform("strength", spec.strength * spec.edge * .007f * density * (1 + press * .28f));
                     RenderEffect refract = RenderEffect.createRuntimeShaderEffect(shader, "image");
-                    // CSS filter order: displacement -> blur -> saturation.
                     result = blur == null ? refract : RenderEffect.createChainEffect(blur, refract);
                 } catch (RuntimeException e) {
                     shaderFailed = true;
@@ -194,7 +195,7 @@ final class OxSurfaceDrawable extends android.graphics.drawable.Drawable {
             saturation.setSaturation(1.1f);
             RenderEffect color = RenderEffect.createColorFilterEffect(new android.graphics.ColorMatrixColorFilter(saturation));
             result = result == null ? color : RenderEffect.createChainEffect(color, result);
-            if(Build.VERSION.SDK_INT>=33 && !shaderFailed){
+            if(Build.VERSION.SDK_INT>=33 && !shaderFailed && useRefract){
                 try{
                     if(lighting==null)lighting=new RuntimeShader(OxOptics.LIGHTING);
                     lighting.setFloatUniform("origin",pad,pad);lighting.setFloatUniform("size",getBounds().width(),getBounds().height());

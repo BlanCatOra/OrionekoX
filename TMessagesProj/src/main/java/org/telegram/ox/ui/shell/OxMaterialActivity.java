@@ -9,11 +9,55 @@ import org.telegram.ox.ui.skin.SkinEngine;
 
 /** Shared native page host. It does not replace page controllers, content or insets. */
 public abstract class OxMaterialActivity extends Activity {
+    private static final java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<OxMaterialActivity>>
+            LIVE_ACTIVITIES = new java.util.concurrent.CopyOnWriteArrayList<>();
     private OxMaterialScene materialScene;
     private OxMaterialStyler styler;
 
+    /**
+     * M2.13 / Q4 / M7.1：在材质开关或性能档位变化时就地刷新所有存活页面的光学与样式，
+     * 绝不调用 recreate() 清空用户正在编辑的输入框草稿或列表滚动位置。
+     */
+    public static void refreshAllLiveScenes(boolean autoDowngradeNotice,
+                                            @androidx.annotation.Nullable String newTier,
+                                            @androidx.annotation.Nullable String reason) {
+        org.telegram.ox.OxRuntime.runOnUi(() -> {
+            boolean notified = false;
+            for (java.lang.ref.WeakReference<OxMaterialActivity> ref : LIVE_ACTIVITIES) {
+                OxMaterialActivity act = ref.get();
+                if (act == null || act.isFinishing() || act.isDestroyed()) continue;
+                act.refreshMaterialInPlace();
+                if (autoDowngradeNotice && !notified
+                        && act == org.telegram.ox.OxEmailApprovalGate.currentForegroundActivity()) {
+                    notified = true;
+                    String label = OxOpticsPolicy.tierLabel(newTier);
+                    String why = (reason == null || reason.isEmpty()) ? "系统资源紧张" : reason;
+                    org.telegram.ox.ui.component.OxDialog.toast(act,
+                            "已自动切至「" + label + "」（" + why + "），可在现代材质页锁定档位");
+                }
+            }
+            LIVE_ACTIVITIES.removeIf(r -> {
+                OxMaterialActivity a = r.get();
+                return a == null || a.isDestroyed();
+            });
+        });
+    }
+
+    public void refreshMaterialInPlace() {
+        if (materialScene == null) return;
+        if (OxMaterial.enabled()) {
+            if (styler != null) styler.refresh();
+            OxMaterialScene.styleSystemBars(this, SkinEngine.isDark());
+        } else if (styler != null) {
+            styler.restore();
+        }
+        materialScene.invalidateBackdrop();
+        materialScene.refreshBackdrop();
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        LIVE_ACTIVITIES.add(new java.lang.ref.WeakReference<>(this));
         org.telegram.ox.ui.settings.OxSettingsActivity.loadSkinIfNeeded(this);
         // E-12：跟随系统深浅色（用户手动切过就不覆盖）。
         org.telegram.ox.ui.skin.SkinSwitcher.followSystem(this);
