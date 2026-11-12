@@ -231,6 +231,114 @@ public class OxChatView extends FrameLayout {
     public void setOnMore(@Nullable OnMore l) {
         onMore = l;
     }
+
+    /**
+     * LIVE07 / M4.19：绑定或隐藏底部可恢复错误诊断卡（不清空当前输入框草稿）。
+     *
+     * <p>关闭按钮只在「同一类错误」期间生效：换了一类错误会重新出现，
+     * 成功一轮后自动复位。
+     */
+    public void bindErrorBanner(
+            @Nullable org.telegram.ox.OxModelErrorClassifier.Diagnosis diag,
+            @Nullable Runnable onRetry,
+            @Nullable Runnable onOpenConfig,
+            @Nullable Runnable onShowDetails) {
+        this.onErrorRetry = onRetry;
+        this.onErrorOpenConfig = onOpenConfig;
+        this.onErrorShowDetails = onShowDetails;
+        if (diag == null) {
+            activeErrorKey = null;
+            dismissedErrorKey = null;
+            errorBanner.setVisibility(GONE);
+            return;
+        }
+        String key = diag.kind.name() + ':' + diag.httpStatus + ':' + diag.title;
+        activeErrorKey = key;
+
+        boolean dark = SkinEngine.isDark();
+        int fg = org.telegram.ox.ui.shell.OxMaterial.foreground(dark);
+        int muted = org.telegram.ox.ui.shell.OxMaterial.muted(dark);
+        int danger = dark ? 0xFFFF8A80 : 0xFFA32B22;
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(dp(16));
+        cardBg.setColor(dark ? 0xEB221819 : 0xF5FFF6F5);
+        cardBg.setStroke(Math.max(1, dp(1)), dark ? 0x55FF8A80 : 0x44A32B22);
+        errorBanner.setBackground(cardBg);
+
+        errorTitleView.setText(diag.title);
+        errorTitleView.setTextColor(danger);
+        errorBodyView.setText(diag.summary + "\n" + diag.actionHint);
+        errorBodyView.setTextColor(fg);
+        if (errorBanner.getChildCount() > 0 && errorBanner.getChildAt(0) instanceof ViewGroup) {
+            ViewGroup head = (ViewGroup) errorBanner.getChildAt(0);
+            if (head.getChildCount() > 1 && head.getChildAt(1) instanceof TextView) {
+                ((TextView) head.getChildAt(1)).setTextColor(muted);
+            }
+        }
+
+        errorDetailBtn.setVisibility(diag.redactedRaw.isEmpty() ? GONE : VISIBLE);
+        errorConfigBtn.setVisibility(onOpenConfig != null ? VISIBLE : GONE);
+        errorRetryBtn.setVisibility((diag.retryable && onRetry != null) ? VISIBLE : GONE);
+        styleErrorActionChip(errorDetailBtn, false, dark, fg);
+        styleErrorActionChip(errorConfigBtn, diag.needsConfigFix && !diag.retryable, dark, fg);
+        styleErrorActionChip(errorRetryBtn, true, dark, fg);
+        if (key.equals(dismissedErrorKey)) {
+            errorBanner.setVisibility(GONE);
+            return;
+        }
+        errorBanner.setVisibility(VISIBLE);
+        errorBanner.post(this::positionErrorBanner);
+    }
+
+    /** 让错误卡叠在引用条/附件条之上，而不是和它们抢同一块位置。 */
+    private void positionErrorBanner() {
+        if (errorBanner.getVisibility() != VISIBLE) return;
+        int extra = 0;
+        if (quoteBar.getVisibility() == VISIBLE) extra = Math.max(extra, quoteBar.getHeight());
+        if (attachBar.getVisibility() == VISIBLE) extra = Math.max(extra, attachBar.getHeight());
+        if (extra > 0) extra += dp(6);
+        ViewGroup.LayoutParams params = errorBanner.getLayoutParams();
+        if (!(params instanceof FrameLayout.LayoutParams)) return;
+        int target = dp(OxChatSpec.COMPOSER_H + OxChatSpec.COMPOSER_MARGIN_B + 10) + extra;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) params;
+        if (lp.bottomMargin != target) {
+            lp.bottomMargin = target;
+            errorBanner.setLayoutParams(lp);
+        }
+    }
+
+    @NonNull
+    private TextView makeErrorActionChip(@NonNull Context ctx, @NonNull String text, boolean primary) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tv.setTypeface(OxFonts.medium(ctx));
+        tv.setGravity(Gravity.CENTER);
+        tv.setIncludeFontPadding(false);
+        tv.setPadding(dp(12), dp(7), dp(12), dp(7));
+        tv.setClickable(true);
+        tv.setFocusable(true);
+        org.telegram.ox.ui.motion.OxMotion.press(tv);
+        styleErrorActionChip(tv, primary, SkinEngine.isDark(),
+                org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark()));
+        return tv;
+    }
+
+    private void styleErrorActionChip(@NonNull TextView tv, boolean primary, boolean dark, int fg) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(999));
+        if (primary) {
+            ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, scope);
+            bg.setColor(page.color("accent", 0xFFC8EF6A));
+            tv.setTextColor(page.color("accentOn", 0xFF141210));
+        } else {
+            bg.setColor(dark ? 0x26FFFFFF : 0x14000000);
+            bg.setStroke(Math.max(1, dp(1)), dark ? 0x38FFFFFF : 0x28000000);
+            tv.setTextColor(fg);
+        }
+        tv.setBackground(bg);
+    }
     @Nullable private OnMessageAction onMessageAction;
     @NonNull private final OxChatMenu menu;
 
@@ -240,15 +348,19 @@ public class OxChatView extends FrameLayout {
     @Nullable private OxChatEntry pendingQuote;
     /** 输入区上方的引用条。没有引用时 GONE。 */
     @NonNull private final LinearLayout quoteBar;
-    /**
-     * F-03：待发送附件的缩略条。挂在 bottomStack 里、输入胶囊上方。
-     *
-     * <p>原来选完图弹一个「发送附件」对话框——用户要先在弹窗里确认，
-     * 弹窗里还有附言框，等于把输入框复制了一份。改成微信/Telegram 的做法：
-     * 缩略图条直接出现在输入框上方，带文件名和叉，下面照常打字，点发送
-     * 一起发出去。
-     */
     @NonNull private final LinearLayout attachBar;
+    /** LIVE07 / M4.19：可恢复的聊天请求错误横幅（可读原因 + 重试 + 修改配置 + 按需查看脱敏详情）。 */
+    @NonNull private final LinearLayout errorBanner;
+    @NonNull private final TextView errorTitleView;
+    @NonNull private final TextView errorBodyView;
+    @NonNull private final TextView errorRetryBtn;
+    @NonNull private final TextView errorConfigBtn;
+    @NonNull private final TextView errorDetailBtn;
+    @Nullable private Runnable onErrorRetry;
+    @Nullable private Runnable onErrorOpenConfig;
+    @Nullable private Runnable onErrorShowDetails;
+    @Nullable private String activeErrorKey;
+    @Nullable private String dismissedErrorKey;
     @NonNull private final TextView quoteText;
     @NonNull private final TextView quoteWho;
     /** 会话内搜索栏。默认 GONE，点顶栏搜索才显示。 */
@@ -683,6 +795,88 @@ public class OxChatView extends FrameLayout {
         attachLp.bottomMargin = dp(OxChatSpec.COMPOSER_H + OxChatSpec.COMPOSER_MARGIN_B + 8);
         attachLp.gravity = Gravity.BOTTOM;
         bottomStack.addView(attachBar, attachLp);
+
+        // LIVE07 / M4.19：可理解、可恢复的错误反馈卡（浮在输入区上方，不丢输入框草稿）
+        errorBanner = new LinearLayout(context);
+        errorBanner.setOrientation(LinearLayout.VERTICAL);
+        errorBanner.setVisibility(GONE);
+        errorBanner.setTag("chatErrorBanner");
+        errorBanner.setPadding(dp(14), dp(11), dp(14), dp(11));
+
+        LinearLayout errHead = new LinearLayout(context);
+        errHead.setOrientation(LinearLayout.HORIZONTAL);
+        errHead.setGravity(Gravity.CENTER_VERTICAL);
+        errorTitleView = new TextView(context);
+        errorTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        errorTitleView.setTypeface(OxFonts.medium(context));
+        errorTitleView.setIncludeFontPadding(false);
+        errHead.addView(errorTitleView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView errClose = new TextView(context);
+        errClose.setText("\u00d7");
+        errClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        errClose.setGravity(Gravity.CENTER);
+        errClose.setPadding(dp(8), 0, dp(4), 0);
+        errClose.setClickable(true);
+        errClose.setFocusable(true);
+        errClose.setContentDescription("关闭错误提示");
+        errClose.setOnClickListener(v -> {
+            dismissedErrorKey = activeErrorKey;
+            errorBanner.setVisibility(GONE);
+        });
+        errHead.addView(errClose, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        errorBanner.addView(errHead, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        errorBodyView = new TextView(context);
+        errorBodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        errorBodyView.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ebLp.topMargin = dp(4);
+        errorBanner.addView(errorBodyView, ebLp);
+
+        LinearLayout errActions = new LinearLayout(context);
+        errActions.setOrientation(LinearLayout.HORIZONTAL);
+        errActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams eaLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        eaLp.topMargin = dp(9);
+
+        errorDetailBtn = makeErrorActionChip(context, "诊断详情", false);
+        errorDetailBtn.setOnClickListener(v -> {
+            if (onErrorShowDetails != null) onErrorShowDetails.run();
+        });
+        errActions.addView(errorDetailBtn);
+
+        errorConfigBtn = makeErrorActionChip(context, "修改配置", false);
+        LinearLayout.LayoutParams cfgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cfgLp.leftMargin = dp(8);
+        errorConfigBtn.setOnClickListener(v -> {
+            if (onErrorOpenConfig != null) onErrorOpenConfig.run();
+        });
+        errActions.addView(errorConfigBtn, cfgLp);
+
+        errorRetryBtn = makeErrorActionChip(context, "重试", true);
+        LinearLayout.LayoutParams rtyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rtyLp.leftMargin = dp(8);
+        errorRetryBtn.setOnClickListener(v -> {
+            if (onErrorRetry != null) onErrorRetry.run();
+        });
+        errActions.addView(errorRetryBtn, rtyLp);
+
+        errorBanner.addView(errActions, eaLp);
+
+        FrameLayout.LayoutParams errBannerLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        errBannerLp.leftMargin = dp(OxChatSpec.COMPOSER_MARGIN_H);
+        errBannerLp.rightMargin = dp(OxChatSpec.COMPOSER_MARGIN_H);
+        errBannerLp.bottomMargin = dp(OxChatSpec.COMPOSER_H + OxChatSpec.COMPOSER_MARGIN_B + 10);
+        errBannerLp.gravity = Gravity.BOTTOM;
+        bottomStack.addView(errorBanner, errBannerLp);
 
         // 透明容器按当前可见控件测量；引用条、间距和输入胶囊均占真实高度。
         FrameLayout.LayoutParams bottomLp = new FrameLayout.LayoutParams(

@@ -86,7 +86,9 @@ public final class OxChatSession {
      * <p>null 表示「本轮没启用输出控制」（没配规则或建管道失败），
      * 此时行为与接线前完全一致。
      */
-    private org.telegram.ox.guard.OxOutputGuardPipeline guardPipeline;
+    private volatile org.telegram.ox.guard.OxOutputGuardPipeline guardPipeline;
+    private volatile java.util.List<org.telegram.ox.guard.OxOutputGuard.CompiledRule> activeCompiledRules =
+            java.util.Collections.emptyList();
     private final Runnable emitStream=()->{streamPosted=false;if(activeToken!=null){stream=streamBuffer.toString();publish();}};
     private Question question;
     private int owners;
@@ -325,30 +327,27 @@ public final class OxChatSession {
         OxAgent selected=OxAgentStore.loadAgent(job.agentId);
         if(selected==null)throw new IOException("Agent 已不存在："+job.agentId);
         final OxAgent config=OxAgent.fromJson(selected.toJson());
-        // P4 接线：为本轮建输出控制管道。
+        // P4 / R04 / D06：为本轮准备三档输出控制（内置硬边界自动播种 + 轻量正则快路 -> 灰区向量 -> 慢判 + ox_output_events 回流）。
         //
-        // 规则从 ox_output_rules 读（listEnabled 只取启用的），
-        // 快 gate 用规则向量，慢判暂不接（slowJudge=null，走快 gate）。
-        //
-        // 建管道失败或没规则时 guardPipeline=null，onDelta 走直通——
-        // 行为与接线前完全一致，不会因为接线把聊天搞挂。
+        // 规则读取与向量编译放在 IO 线程做；管道本身在下面的 UI 块里、
+        // clearStream() 之后再挂上——clearStream() 曾经会把管道清成 null，
+        // 导致整轮守卫静默失效（R04 断点之一）。
+        // 建管道失败时退化为「本轮无规则」，绝不把聊天本身搞挂。
+        java.util.List<org.telegram.ox.guard.OxOutputGuard.CompiledRule> compiledRules;
         try{
             java.util.List<org.telegram.ox.guard.OxRuleStore.Rule> rules=
-                    org.telegram.ox.guard.OxRuleStore.listEnabled(config.id);
-            if(rules!=null&&!rules.isEmpty()){
-                java.util.List<org.telegram.ox.guard.OxOutputGuard.CompiledRule> compiled=
-                        org.telegram.ox.guard.OxOutputGuard.compileAll(rules);
-                guardPipeline=org.telegram.ox.guard.OxOutputGuardPipeline.withDefaults(
-                        config.id,token,
-                        org.telegram.ox.guard.OxOutputGuardPipeline.judgeFromRules(compiled,null,null),
-                        null);
-            }else{
-                guardPipeline=null;
+                    org.telegram.ox.guard.OxOutputEventStore.ensureAndLoadEnabledRules(config.id);
+            if(rules==null||rules.isEmpty()){
+                rules=org.telegram.ox.guard.OxOutputEventStore.defaultBuiltinRules(config.id);
             }
+            compiledRules=rules.isEmpty()
+                    ?java.util.Collections.<org.telegram.ox.guard.OxOutputGuard.CompiledRule>emptyList()
+                    :org.telegram.ox.guard.OxOutputEventStore.compileWithVectors(rules);
         }catch(Throwable guardFailure){
-            guardPipeline=null;
             org.telegram.ox.OxRuntime.e("OxChatSession.guard",guardFailure);
+            compiledRules=java.util.Collections.emptyList();
         }
+        final java.util.List<org.telegram.ox.guard.OxOutputGuard.CompiledRule> compiled=compiledRules;
         final OxChatEntry user=find(source,job.userId);
         final org.telegram.ox.OxWaifuConfig splitRules=org.telegram.ox.OxWaifuStore.rules(config.id);
         final String splitMode=splitRules.effectiveMode(OxMode.getSplitMode());
@@ -453,22 +452,44 @@ public final class OxChatSession {
         OxRuntime.runOnUi(()->{
             if(!token.equals(activeToken))return;
             clearStream();error="";question=null;speaker=config.name==null?config.id:config.name;
+            // R04 / D06：管道必须在 clearStream() 之后挂载，否则会被清成 null。
+            activeCompiledRules=compiled;
+            guardPipeline=compiled.isEmpty()?null
+                    :org.telegram.ox.guard.OxOutputGuardPipeline.withDefaults(
+                            config.id,job.userId,
+                            text->org.telegram.ox.guard.OxOutputEventStore.evaluateThreeTier(
+                                    text,compiled,null,org.telegram.ox.guard.OxOutputGuard.SLOW_TIMEOUT_MS),
+                            (verdict,original,tid)->org.telegram.ox.guard.OxOutputEventStore.recordEvent(
+                                    config.id,job.userId,verdict,original));
             OxAgentRuntime running=new OxAgentRuntime(config,new OxAgentRuntime.Sink(){
+                final org.telegram.ox.guard.OxOutputGuardPipeline.Sink streamSink =
+                        new org.telegram.ox.guard.OxOutputGuardPipeline.Sink(){
+                            public void show(String text){
+                                if("off".equals(splitMode)||splitMode.isEmpty()){
+                                    streamBuffer.append(text);
+                                    if(!streamPosted){streamPosted=true;TIMER.postDelayed(emitStream,32);}
+                                }
+                            }
+                            public void rollback(){
+                                streamBuffer.setLength(0);stream="";publish();
+                            }
+                            public void flag(String reason){/* 打标已由 EventSink 持久化至 ox_output_events */}
+                        };
                 public void onDelta(String piece){
                     if(!token.equals(activeToken))return;
-                    if(!("off".equals(splitMode)||splitMode.isEmpty()))return;
-                    // P4 接线：有管道就走判定，没管道就直通（行为与接线前一致）。
+                    // R04 / D06：即使开启了切句（splitMode != off），流式片段仍须经过 guardPipeline 做聚合增量判定
                     if(guardPipeline!=null){
-                        guardPipeline.onDelta(piece,new org.telegram.ox.guard.OxOutputGuardPipeline.Sink(){
-                            public void show(String text){streamBuffer.append(text);if(!streamPosted){streamPosted=true;TIMER.postDelayed(emitStream,32);}}
-                            public void rollback(){streamBuffer.setLength(0);stream="";publish();}
-                            public void flag(String reason){/* 打标：慢判超时/灰区，不阻塞展示 */}
-                        },android.os.SystemClock.uptimeMillis());
-                    }else{
+                        guardPipeline.onDelta(piece,streamSink,android.os.SystemClock.uptimeMillis());
+                    }else if("off".equals(splitMode)||splitMode.isEmpty()){
                         streamBuffer.append(piece);if(!streamPosted){streamPosted=true;TIMER.postDelayed(emitStream,32);}
                     }
                 }
-                public void onFinal(String text){IO.execute(()->finish(token,null));}
+                public void onFinal(String text){
+                    if(token.equals(activeToken)&&guardPipeline!=null){
+                        guardPipeline.onEnd(streamSink);
+                    }
+                    IO.execute(()->finish(token,null));
+                }
                 public void onStatus(String text){if(token.equals(activeToken)){error=text;publish();}}
                 public void onError(String message){IO.execute(()->finish(token,message));}
             },(name,args,decision)->{
@@ -495,7 +516,7 @@ public final class OxChatSession {
         Request job=activeRequest;activeToken=null;activeId=null;activeRequest=null;runtime=null;
         if(job!=null&&job.agentId!=null)org.telegram.ox.memory.OxMemoryLayers.bindAgentTurn(job.agentId,null);
         if(failure!=null&&!mutate(entries->status(entries,job,"failed",failure)))report("无法保存失败状态："+failure);
-        OxRuntime.runOnUi(()->{question=null;clearStream();if(failure!=null)error=failure;publish();});refreshAndStart();
+        OxRuntime.runOnUi(()->{question=null;clearStream();if(activeToken==null){guardPipeline=null;activeCompiledRules=java.util.Collections.emptyList();}if(failure!=null)error=failure;publish();});refreshAndStart();
     }
     private boolean saveWire(Request job,OxAgent config,JSONObject wire,org.telegram.ox.OxToolResult outcome,String toolName,String splitMode,org.telegram.ox.OxWaifuConfig splitRules){
         // 真实工具阶段（LB34）。
@@ -519,9 +540,40 @@ public final class OxChatSession {
             List<OxChatEntry> rows=new ArrayList<>();long now=System.currentTimeMillis();
             boolean reply="assistant".equals(wire.getString("role"))&&!wire.has("tool_calls");
             if(reply){
-                String body=wire.optString("content","");List<OxSplitter.Segment> split="off".equals(splitMode)||splitMode.isEmpty()?Collections.emptyList():splitRules.split(body,splitMode,null);long time=now;
+                String rawBody=wire.optString("content","");
+                // R04 / D06 断点三：切句与最终落盘前必须再过一次权威三档核验，
+                // 未展示的原文完整保留在 payload/context_message，绝不静默丢弃。
+                org.telegram.ox.guard.OxOutputEventStore.FinalizedOutput guarded=
+                        org.telegram.ox.guard.OxOutputEventStore.finalizeTurnOutput(
+                                config.id==null?"":config.id,job.userId,rawBody,activeCompiledRules,null);
+                // 流式阶段已经拦过（回滚/标注替换）的本轮，落盘同样必须保持拦截，
+                // 否则重新加载会话会把被拦原文当成正常回复显示出来。
+                boolean liveBlocked=guardPipeline!=null&&guardPipeline.wasBlocked();
+                boolean guardedApplied=guarded.modified||liveBlocked;
+                String body=liveBlocked?org.telegram.ox.guard.OxStreamPolicy.BLOCK_MARK:guarded.displayContent;
+                String guardedVerdict=liveBlocked
+                        ?org.telegram.ox.guard.OxOutputGuard.VERDICT_BLOCK:guarded.verdict.verdict;
+                String guardedRule=guarded.verdict.ruleId;
+                if(guardedApplied){
+                    wire.put("content",body);
+                    wire.put("ox_guard_raw_original",guarded.rawOriginalContent);
+                    wire.put("ox_guard_verdict",guardedVerdict);
+                    wire.put("ox_guard_rule",guardedRule);
+                }
+                List<OxSplitter.Segment> split="off".equals(splitMode)||splitMode.isEmpty()?Collections.emptyList():splitRules.split(body,splitMode,null);long time=now;
                 if(split.size()>1){for(OxSplitter.Segment part:split){time+=Math.max(0,part.delayMs);OxChatEntry row=entry("assistant",part.text,job,config);row.kind="reply_segment";row.availableAt=time;row.ts=time;row.contextSkip=!rows.isEmpty();rows.add(row);}}
                 else{OxChatEntry row=entry("assistant",body,job,config);row.kind="reply";rows.add(row);}
+                if(guardedApplied){
+                    JSONObject gMeta=new JSONObject()
+                            .put("guarded",true)
+                            .put("verdict",guardedVerdict)
+                            .put("rule_id",guardedRule)
+                            .put("turn_id",job.userId)
+                            .put("tier",guarded.verdict.tier)
+                            .put("raw_len",guarded.rawOriginalContent.length())
+                            .put("raw",org.telegram.ox.guard.OxOutputGuard.truncate(guarded.rawOriginalContent,4000));
+                    for(OxChatEntry r:rows)r.payload=gMeta.toString();
+                }
             }else if("harness_event".equals(wire.optString("role"))){
                 JSONObject event=wire.getJSONObject("event");String type=event.getString("type"),title=event.optString("name",type);
                 boolean failed=event.optBoolean("is_error",false);OxChatEntry row=entry("assistant",("tool_call".equals(type)?"↗":failed?"✗":"↳")+" tool_calling · "+title,job,config);
@@ -580,7 +632,7 @@ public final class OxChatSession {
         });
     }
     private void report(String message){OxRuntime.runOnUi(()->{error=message;publish();});}
-    private void clearStream(){stream="";streamPosted=false;TIMER.removeCallbacks(emitStream);if(streamBuffer.capacity()>65536)streamBuffer=new StringBuilder();else streamBuffer.setLength(0);guardPipeline=null;}
+    private void clearStream(){stream="";streamPosted=false;TIMER.removeCallbacks(emitStream);if(streamBuffer.capacity()>65536)streamBuffer=new StringBuilder();else streamBuffer.setLength(0);}
     private void publish(){
         state=new State(new ArrayList<>(state.entries),new LinkedHashMap<>(state.receipts),stream,error,question,ready,activeToken!=null||outputPending,version,speaker,toolStage);
         for(WeakReference<Observer> ref:new ArrayList<>(observers)){Observer observer=ref.get();if(observer!=null)observer.changed(state);}observers.removeIf(ref->ref.get()==null);

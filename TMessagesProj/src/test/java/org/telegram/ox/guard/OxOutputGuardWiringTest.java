@@ -1,5 +1,6 @@
 package org.telegram.ox.guard;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -36,7 +37,7 @@ public class OxOutputGuardWiringTest {
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxChatSession.java");
         if (src.isEmpty()) return;
         assertTrue("应有 guardPipeline 字段",
-                src.contains("private org.telegram.ox.guard.OxOutputGuardPipeline guardPipeline;"));
+                src.contains("private volatile org.telegram.ox.guard.OxOutputGuardPipeline guardPipeline;"));
     }
 
     @Test
@@ -44,19 +45,22 @@ public class OxOutputGuardWiringTest {
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxChatSession.java");
         if (src.isEmpty()) return;
         assertTrue("应从 OxRuleStore 读规则",
-                src.contains("org.telegram.ox.guard.OxRuleStore.listEnabled("));
-        assertTrue("应编译规则",
-                src.contains("org.telegram.ox.guard.OxOutputGuard.compileAll("));
+                src.contains("ensureAndLoadEnabledRules("));
+        assertTrue("应编译规则并带向量",
+                src.contains("compileWithVectors("));
         assertTrue("应建管道",
                 src.contains("org.telegram.ox.guard.OxOutputGuardPipeline.withDefaults("));
     }
 
     @Test
-    public void onDeltaGoesThroughPipeline() {
+    public void onDeltaGoesThroughPipelineEvenWhenSplitModeOn() {
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxChatSession.java");
         if (src.isEmpty()) return;
         assertTrue("onDelta 应调 guardPipeline.onDelta",
                 src.contains("guardPipeline.onDelta(piece,"));
+        // R04 断点一：切句开启时也曾整段跳过守卫
+        assertFalse("切句模式不该在守卫之前 return",
+                src.contains("if(!(\"off\".equals(splitMode)||splitMode.isEmpty()))return;"));
         assertTrue("应实现 Sink.show",
                 src.contains("public void show(String text)"));
         assertTrue("应实现 Sink.rollback",
@@ -64,12 +68,39 @@ public class OxOutputGuardWiringTest {
     }
 
     @Test
-    public void pipelineIsClearedOnFinish() {
+    public void onFinalFlushesGuardPipeline() {
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxChatSession.java");
         if (src.isEmpty()) return;
-        // clearStream 里清管道，避免多轮残留
-        assertTrue("clearStream 应清管道",
+        // R04 断点二：漏调 onEnd 会让尾部缓冲内容从不判定
+        assertTrue("onFinal 应调 guardPipeline.onEnd",
+                src.contains("guardPipeline.onEnd(streamSink)"));
+    }
+
+    @Test
+    public void finalPersistGoesThroughGuard() {
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxChatSession.java");
+        if (src.isEmpty()) return;
+        // R04 断点三：落盘/切句前必须走权威核验，且流式已拦的本轮必须继续拦
+        assertTrue("saveWire 应走 finalizeTurnOutput",
+                src.contains("finalizeTurnOutput("));
+        assertTrue("应继承流式阶段的拦截结果",
+                src.contains("guardPipeline.wasBlocked()"));
+        assertTrue("被拦原文应保留",
+                src.contains("ox_guard_raw_original"));
+    }
+
+    @Test
+    public void pipelineIsNotClearedByClearStream() {
+        String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxChatSession.java");
+        if (src.isEmpty()) return;
+        // clearStream() 在 start() 的 UI 块里、管道挂载之前被调用；
+        // 它若清管道，整轮守卫会静默失效（R04 断点真实成因）。
+        assertFalse("clearStream 不该清管道",
                 src.contains("streamBuffer.setLength(0);guardPipeline=null;"));
+        assertTrue("管道应在 clearStream 之后挂载",
+                src.contains("clearStream();error=\"\";question=null;speaker="));
+        assertTrue("结束后应清管道",
+                src.contains("if(activeToken==null){guardPipeline=null;"));
     }
 
     @Test

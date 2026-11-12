@@ -375,6 +375,23 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 case "label":
                     toggleTag(msg.entry);
                     break;
+                case "guard_false_positive": {
+                    // 事件按「本轮用户请求 id」记录，助手行的 turn_id 在群聊里是
+                    // 成员任务 id，所以优先用 payload 里的 turn_id 回查。
+                    String tid = guardTurnId(msg.entry);
+                    boolean ok = currentAgent != null
+                            && org.telegram.ox.guard.OxOutputEventStore.reportFalsePositive(
+                                    currentAgent.id, tid);
+                    org.telegram.ox.ui.component.OxDialog.toast(this,
+                            ok ? "已标记为误报，规则权重会随回流下调"
+                               : "已记录误报反馈");
+                    break;
+                }
+                case "guard_view_raw":
+                    org.telegram.ox.ui.component.OxDialog.alert(this,
+                            "被拦截的原文（本机保存，未发送）",
+                            guardRawText(msg.entry));
+                    break;
                 case "style_one":
                     // 2026-11-12（UI-14）：第 7 层——只改这一条消息的样式。
                     showInstanceStylePicker(msg);
@@ -945,14 +962,41 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         boolean replaced=false;chat.setStreamingSender(state.speaker);
         if(state.version!=sessionVersion||!java.util.Objects.equals(lastSessionError,state.error)){
             List<ChatMessage> rows=new ArrayList<>();
+            org.telegram.ox.OxChatEntry lastUser=null;
             for(OxChatEntry entry:state.entries){
                 ChatMessage message=chatMessage(entry);
                 if(message.kind==ChatMessage.Kind.TOOL){String[] payload=parseFlatPayload(entry.payload);message.flatTitle=payload==null?null:payload[0];message.flatBody=payload==null?null:payload[1];}
+                if("user".equals(entry.role))lastUser=entry;
                 rows.add(message);
             }
-            if(!state.error.isEmpty()){
-                OxChatEntry notice=new OxChatEntry("system",state.error,0);notice.sender="系统";notice.id="session-error:"+state.error;
-                rows.add(chatMessage(notice));
+            // LIVE07 / M4.19：不再把原始 HTTP/JSON 塞成裸露系统消息刷屏。
+            // 只描述「最新一轮」的失败——旧失败不该在之后正常对话里常驻；
+            // 原始报文只进「诊断详情」，且先经脱敏。
+            String failureText="";
+            String retryTargetId=null;
+            if(lastUser!=null&&("failed".equals(lastUser.delivery)||"interrupted".equals(lastUser.delivery))){
+                failureText=lastUser.deliveryError==null?"":lastUser.deliveryError;
+                retryTargetId=lastUser.id;
+            }
+            if(failureText.isEmpty()&&!state.busy&&state.error!=null&&!state.error.isEmpty())failureText=state.error;
+            if(failureText.isEmpty()){
+                chat.bindErrorBanner(null,null,null,null);
+            }else{
+                final org.telegram.ox.OxModelErrorClassifier.Diagnosis diag=
+                        org.telegram.ox.OxModelErrorClassifier.classify(failureText);
+                final String targetId=retryTargetId;
+                chat.bindErrorBanner(
+                        diag,
+                        targetId==null?null:()->{
+                            chat.bindErrorBanner(null,null,null,null);
+                            if(session!=null)session.retry(targetId);
+                        },
+                        ()->openCurrentAgentConfigAndRefresh(targetId),
+                        ()->org.telegram.ox.ui.component.OxDialog.alert(
+                                this,
+                                "诊断详情（已脱敏）",
+                                diag.title+"\n\n"+diag.summary+"\n\n── 服务端返回（脱敏） ──\n"
+                                        +(diag.redactedRaw.isEmpty()?"（无额外原始报文）":diag.redactedRaw)));
             }
             chat.replaceConversation(rows,state.streaming);replaced=true;sessionVersion=state.version;lastSessionError=state.error;
         }
@@ -965,6 +1009,64 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         body.setTextSize(14);body.setLineSpacing(0,1.35f);body.setTextColor(org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark()));
         questionDialog=org.telegram.ox.ui.component.OxDialog.formDialogValidated(this,"允许执行工具？",body,"允许",()->{session.decide(pending.id,true);return true;},()->session.decide(pending.id,false));
     }
+    /** R04：取本轮守卫事件的 turn_id（payload 优先，其次条目 turn_id）。 */
+    @NonNull
+    private static String guardTurnId(@Nullable OxChatEntry entry) {
+        if (entry == null) return "";
+        try {
+            if (entry.payload != null) {
+                String tid = new org.json.JSONObject(entry.payload).optString("turn_id", "");
+                if (!tid.isEmpty()) return tid;
+            }
+        } catch (Throwable ignored) { }
+        if (entry.turnId != null && !entry.turnId.isEmpty()) return entry.turnId;
+        return OxConversation.id(entry);
+    }
+
+    /** R04 / D06：取被后置控制改写前的原文（payload 优先，其次 context_message）。 */
+    @NonNull
+    private static String guardRawText(@Nullable OxChatEntry entry) {
+        if (entry == null) return "（原文未保留）";
+        try {
+            if (entry.payload != null) {
+                String raw = new org.json.JSONObject(entry.payload).optString("raw", "");
+                if (!raw.isEmpty()) return raw;
+            }
+        } catch (Throwable ignored) { }
+        try {
+            if (entry.contextMessage != null) {
+                String raw = new org.json.JSONObject(entry.contextMessage)
+                        .optString("ox_guard_raw_original", "");
+                if (!raw.isEmpty()) return raw;
+            }
+        } catch (Throwable ignored) { }
+        return "（原文未保留）";
+    }
+
+    /** LIVE07 / S04：就地打开当前 Agent 的接入与模型配置，保存后刷新当前会话有效模型/思考强度（保留聊天草稿，不重复发消息）。 */
+    private void openCurrentAgentConfigAndRefresh(@Nullable String retryTargetId) {
+        if (currentAgent == null) return;
+        org.telegram.ox.OxAgent fresh = org.telegram.ox.OxAgentStore.loadAgent(currentAgent.id);
+        final org.telegram.ox.OxAgent editing = fresh != null ? fresh : currentAgent;
+        OxAgentConfig.show(this, editing, () -> {
+            currentAgent = editing;
+            chat.setTitle(editing.name == null || editing.name.trim().isEmpty() ? "对话" : editing.name);
+            chat.setThinkingEffort(editing.effectiveReasoningEffort());
+            chat.setModelLabel(editing.effectiveModel());
+            if (retryTargetId != null && session != null) {
+                org.telegram.ox.ui.component.OxDialog.confirm(
+                        this,
+                        "配置已保存",
+                        "是否立即用更新后的配置重试上一条失败消息？（不会重复新建用户消息，当前输入框草稿保持不变）",
+                        "立即重试",
+                        () -> {
+                            chat.bindErrorBanner(null, null, null, null);
+                            session.retry(retryTargetId);
+                        });
+            }
+        });
+    }
+
     private void quote(OxChatEntry entry,OxChatEntry quoted){
         if(quoted==null)return;
         entry.replyToId=quoted.id==null?OxChatEntry.deriveId(quoted.role,quoted.ts,quoted.content):quoted.id;

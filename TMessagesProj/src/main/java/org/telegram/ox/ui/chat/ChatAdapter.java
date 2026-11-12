@@ -159,6 +159,12 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         MessageRow row = new MessageRow(parent.getContext());
+        // 行必须铺满列表宽度：头像/时间靠右（出向）、竖线贴右、正文靠右都依赖整行宽度。
+        // 不给 LayoutParams 时 RecyclerView 会退回 wrap_content，整行缩成正文宽度，
+        // 出向消息的时间被裁到屏幕外（左边缘只剩半截「19:50」）。
+        row.setLayoutParams(new RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         row.setAvatarInColumn(avatarInColumn);
         row.setPlainMode(plainMode);
         row.setLongPress((msg, anchor) -> {

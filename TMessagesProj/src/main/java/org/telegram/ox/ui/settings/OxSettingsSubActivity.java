@@ -1644,6 +1644,81 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         c2.addView(row("群组", groupCountName(), () -> startActivity(
                 new Intent(this, org.telegram.ox.ui.agents.OxGroupPage.class))), lp());
         col.addView(c2, lp());
+
+        // R04 / D06：后置输出控制（三档）的事件可查性。
+        // 这里只做「只读审计 + 状态」，规则本身的编辑不属于本轮范围。
+        col.addView(gap(GROUP_GAP));
+        col.addView(groupTitle("输出控制"), titleLp());
+        org.telegram.ox.OxAgent guardAgent = firstAgent();
+        final String guardAgentId = guardAgent == null || guardAgent.id == null ? "" : guardAgent.id;
+        LinearLayout c3 = card();
+        c3.addView(OxRows.statusRow(this, "内置硬边界",
+                "私钥块拦截 · 凭据脱敏（不可禁用）"), lp());
+        c3.addView(divider());
+        c3.addView(row("最近判定", guardEventSummary(guardAgentId),
+                () -> showGuardEvents(guardAgentId)), lp());
+        col.addView(c3, lp());
+    }
+
+    /** R04：最近一条后置判定的一句话摘要。 */
+    @NonNull
+    private String guardEventSummary(@NonNull String agentId) {
+        if (agentId.isEmpty()) return "未选择 Agent";
+        java.util.List<org.telegram.ox.guard.OxOutputEventStore.EventRecord> events =
+                org.telegram.ox.guard.OxOutputEventStore.listRecentEvents(agentId, 1);
+        if (events.isEmpty()) return "还没有判定记录";
+        org.telegram.ox.guard.OxOutputEventStore.EventRecord e = events.get(0);
+        return guardVerdictLabel(e.verdict) + " · " + guardTierLabel(e.tier) + " · " + e.elapsedMs + "ms";
+    }
+
+    /** R04：列出最近 20 条判定，含误报是否已回流。 */
+    private void showGuardEvents(@NonNull String agentId) {
+        if (agentId.isEmpty()) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "输出控制", "还没有可用的 Agent。");
+            return;
+        }
+        java.util.List<org.telegram.ox.guard.OxOutputEventStore.EventRecord> events =
+                org.telegram.ox.guard.OxOutputEventStore.listRecentEvents(agentId, 20);
+        if (events.isEmpty()) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "最近判定",
+                    "还没有判定记录。\n\n只在内置硬边界或自定义规则命中时才会记录，"
+                            + "正常通过的内容不会留下日志。");
+            return;
+        }
+        StringBuilder body = new StringBuilder();
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US);
+        for (org.telegram.ox.guard.OxOutputEventStore.EventRecord e : events) {
+            body.append(fmt.format(new java.util.Date(e.createdAt)))
+                    .append(" · ").append(guardVerdictLabel(e.verdict))
+                    .append(" · ").append(guardTierLabel(e.tier))
+                    .append(" · ").append(e.elapsedMs).append("ms");
+            if (!e.ruleId.isEmpty()) body.append(" · ").append(e.ruleId);
+            if (e.degraded) body.append(" · 慢判超时");
+            if (e.feedback == -1) body.append(" · 已标误报");
+            body.append('\n');
+        }
+        body.append("\n共 ").append(events.size()).append(" 条。误报可在聊天里长按被拦截的消息标记。");
+        org.telegram.ox.ui.component.OxDialog.alert(this, "最近判定（最多 20 条）", body.toString());
+    }
+
+    @NonNull
+    private static String guardVerdictLabel(@NonNull String verdict) {
+        switch (verdict) {
+            case org.telegram.ox.guard.OxOutputGuard.VERDICT_BLOCK: return "已拦截";
+            case org.telegram.ox.guard.OxOutputGuard.VERDICT_REWRITE: return "已脱敏";
+            case org.telegram.ox.guard.OxOutputGuard.VERDICT_PASS_FLAGGED: return "放行打标";
+            default: return "放行";
+        }
+    }
+
+    @NonNull
+    private static String guardTierLabel(@NonNull String tier) {
+        switch (tier) {
+            case org.telegram.ox.guard.OxOutputGuard.TIER_FAST: return "快路";
+            case org.telegram.ox.guard.OxOutputGuard.TIER_SLOW: return "慢判";
+            default: return "跳过";
+        }
     }
 
     // ══════════════════════════════════════════════════════
@@ -3577,7 +3652,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             setConnectionState("没有可测试的 Agent", color("danger", 0xFFB42332));
             return;
         }
-        if (agent.baseUrl == null || agent.baseUrl.trim().isEmpty()) {
+        if (agent.effectiveBaseUrl().isEmpty()) {
             setConnectionState("Base URL 为空", color("danger", 0xFFB42332));
             return;
         }
@@ -3590,9 +3665,12 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             if (ok) {
                 setConnectionState("成功 · " + ms + " ms", color("success", 0xFF1F7A4C));
             } else {
-                String reason = message == null || message.isEmpty() ? "未知错误" : message;
-                // 错误信息可能很长，行上截断，完整内容仍可长按复制。
-                setConnectionState("失败 · " + reason, color("danger", 0xFFB42332));
+                org.telegram.ox.OxModelErrorClassifier.Diagnosis diag =
+                        org.telegram.ox.OxModelErrorClassifier.classify(message);
+                setConnectionState("失败 · " + diag.title, color("danger", 0xFFB42332));
+                org.telegram.ox.ui.component.OxDialog.alert(this, diag.title,
+                        diag.summary + "\n\n建议操作：" + diag.actionHint
+                                + (diag.redactedRaw.isEmpty() ? "" : ("\n\n诊断摘要（已脱敏）：\n" + diag.redactedRaw)));
             }
         });
     }

@@ -135,6 +135,14 @@ public class OxChatMenu {
                 items.add(0, new Item("retry", "reply", "重试发送"));
             if ("queued".equals(delivery) || "sending".equals(delivery))
                 items.add(0, new Item("cancel_send", "close", "取消发送"));
+        } else if ("assistant".equals(message.entry.role)
+                && message.entry.payload != null
+                && message.entry.payload.contains("\"guarded\":true")) {
+            // R04 / D06：被后置控制改写过（拦截 / 脱敏 / 打标）的回复，
+            // 原文不丢弃——可随时查看，也允许标记误报回流到规则权重。
+            if (message.entry.payload.contains("\"raw\":"))
+                items.add(0, new Item("guard_view_raw", "copy", "查看被拦截原文"));
+            items.add(0, new Item("guard_false_positive", "check", "标记误报"));
         }
         return items;
     }
