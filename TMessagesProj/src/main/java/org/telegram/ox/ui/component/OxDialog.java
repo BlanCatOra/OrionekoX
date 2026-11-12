@@ -435,7 +435,8 @@ public class OxDialog {
     private static Palette palette(@Nullable android.content.Context ctx) {
         ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
         Palette p = new Palette();
-        p.raised = pick(ctx, page, "raised", 0xFFFFFCF3);
+        p.raised = pick(ctx, page, "surfaceRaised",
+                SkinEngine.isDark() ? 0xFF1A1F1D : 0xFFFFFCF3);
         p.surface = pick(ctx, page, "surface", 0xFFF1EEE5);
         p.fg = pick(ctx, page, "foreground", 0xFF0A251F);
         p.text2 = pick(ctx, page, "secondary", 0xFF4C5C4F);

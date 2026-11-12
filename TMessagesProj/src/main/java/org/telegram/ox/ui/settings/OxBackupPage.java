@@ -115,24 +115,23 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         org.telegram.ox.OxLocalBackup.Snapshot latest =
                 org.telegram.ox.OxLocalBackup.latest(this);
         LinearLayout stateBox = OxRows.card(this);
-        stateBox.addView(OxRows.row(this, "最近一次",
-                latest == null ? "还没有备份" : latest.timeText() + " · " + latest.sizeText(),
-                () -> {
-                    if (latest == null) {
-                        doBackup();
-                    } else {
-                        showBackupDetail(latest);
-                    }
-                }), OxRows.lp(this));
+        if (latest == null) {
+            // M5.11：无备份时纯状态左对齐展示，不可假点击
+            stateBox.addView(OxRows.statusRow(this, "最近一次", "还没有备份"));
+        } else {
+            stateBox.addView(OxRows.pickerRow(this, "最近一次",
+                    latest.timeText() + " · " + latest.sizeText(),
+                    () -> showBackupDetail(latest)));
+        }
         stateBox.addView(OxRows.divider(this));
-        stateBox.addView(OxRows.actionRow(this, "备份", "", this::doBackup));
+        stateBox.addView(OxRows.actionRow(this, "备份", "立即备份", this::doBackup));
         stateBox.addView(OxRows.divider(this));
-        stateBox.addView(OxRows.actionRow(this, "恢复", "", this::restoreFromBackup));
+        stateBox.addView(OxRows.actionRow(this, "恢复", "选择备份", this::restoreFromBackup));
         column.addView(stateBox, OxRows.lp(this));
 
         column.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 
-        // G-05：备份内容列表，每项带大小。
+        // M5.10：备份内容数据大小列表改为纯状态行，修复点击「内容 -> 设置」等行触发 null NPE 崩溃及多余缩进
         column.addView(OxRows.groupTitle(this, "内容"), OxRows.lp(this));
         LinearLayout partsBox = OxRows.card(this);
         List<org.telegram.ox.OxLocalBackup.Part> parts =
@@ -140,57 +139,46 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         for (int i = 0; i < parts.size(); i++) {
             if (i > 0) partsBox.addView(OxRows.divider(this));
             org.telegram.ox.OxLocalBackup.Part part = parts.get(i);
-            partsBox.addView(OxRows.row(this, part.name, part.sizeText(), null),
-                    OxRows.lp(this));
+            partsBox.addView(OxRows.statusRow(this, part.name, part.sizeText()));
         }
         column.addView(partsBox, OxRows.lp(this));
 
         column.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 
         column.addView(OxRows.groupTitle(this, "导入"), OxRows.lp(this));
-        column.addView(OxRows.note(this, "从其他备份恢复"), OxRows.lp(this));
 
         LinearLayout inBox = OxRows.card(this);
-        inBox.addView(OxRows.row(this, "Kelivo 备份", "chatbox 格式 zip",
-                () -> pick(REQ_KELIVO_IN, "application/zip")), OxRows.lp(this));
+        inBox.addView(OxRows.actionRow(this, "Kelivo 备份", "导入",
+                () -> pick(REQ_KELIVO_IN, "application/zip")));
         inBox.addView(OxRows.divider(this));
-        inBox.addView(OxRows.row(this, "RikkaHub 备份", "zip / 角色卡 json",
-                () -> pick(REQ_RIKKA, "*/*")), OxRows.lp(this));
+        inBox.addView(OxRows.actionRow(this, "RikkaHub 备份", "导入",
+                () -> pick(REQ_RIKKA, "*/*")));
         inBox.addView(OxRows.divider(this));
-        inBox.addView(OxRows.row(this, "Operit 数据", "读 Download/Operit 目录",
-                this::importOperit), OxRows.lp(this));
+        inBox.addView(OxRows.actionRow(this, "Operit 目录", "导入",
+                this::importOperit));
         inBox.addView(OxRows.divider(this));
-        // 2026-11-12：选 zip 导入 Operit（不需要「所有文件访问」权限）。
-        //
-        // 上面那行走固定目录，Android 11+ 要 MANAGE_EXTERNAL_STORAGE；
-        // 真机实测（Redmi K70 / HyperOS）appops 改不动，权限卡死。
-        // 这行走 ACTION_OPEN_DOCUMENT，选文件就行。
-        inBox.addView(OxRows.row(this, "Operit zip", "选 room_db 备份 zip",
-                this::importOperitZip), OxRows.lp(this));
+        inBox.addView(OxRows.actionRow(this, "Operit 压缩包", "导入",
+                this::importOperitZip));
         inBox.addView(OxRows.divider(this));
-        inBox.addView(OxRows.row(this, "单个 Agent", ".oxagent 文件",
-                () -> pick(REQ_OXAGENT_IN, "*/*")), OxRows.lp(this));
+        inBox.addView(OxRows.actionRow(this, "单个 Agent (.oxagent)", "导入",
+                () -> pick(REQ_OXAGENT_IN, "*/*")));
         column.addView(inBox, OxRows.lp(this));
 
         column.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 
         column.addView(OxRows.groupTitle(this, "导出"), OxRows.lp(this));
         column.addView(OxRows.note(this,
-                agents + " 个 Agent。导出配置、对话、技能、记忆、文件。"
-                        + "API Key 不导出。"), OxRows.lp(this));
+                agents + " 个 Agent。导出配置、对话、技能、记忆、文件；默认排除 API Key。"), OxRows.lp(this));
 
         LinearLayout outBox = OxRows.card(this);
-        outBox.addView(OxRows.row(this, "全部 Agent", "Kelivo zip",
-                this::exportAll), OxRows.lp(this));
+        outBox.addView(OxRows.actionRow(this, "全部 Agent", "导出",
+                this::exportAll));
         outBox.addView(OxRows.divider(this));
-        outBox.addView(OxRows.row(this, "选择 Agent", "Kelivo zip",
-                this::selectThenExport), OxRows.lp(this));
+        outBox.addView(OxRows.actionRow(this, "选择 Agent", "导出",
+                this::selectThenExport));
         outBox.addView(OxRows.divider(this));
-        outBox.addView(OxRows.row(this, "单个 Agent", ".oxagent 文件",
-                this::selectThenOxagent), OxRows.lp(this));
-        outBox.addView(OxRows.divider(this));
-        outBox.addView(OxRows.row(this, "角色卡 V2", "SillyTavern json",
-                this::selectThenCard), OxRows.lp(this));
+        outBox.addView(OxRows.actionRow(this, "角色卡 V2", "导出",
+                this::selectThenCard));
         column.addView(outBox, OxRows.lp(this));
 
         // 2026-11-11：删掉页脚声明。

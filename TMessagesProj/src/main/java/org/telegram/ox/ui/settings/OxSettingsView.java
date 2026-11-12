@@ -1577,6 +1577,7 @@ public class OxSettingsView extends FrameLayout {
             case "low": return 1;
             case "medium": return 2;
             case "high": return 3;
+            case "xhigh": return 4;
             default: return 0;
         }
     }
@@ -1588,6 +1589,7 @@ public class OxSettingsView extends FrameLayout {
             case 1: return "low";
             case 2: return "medium";
             case 3: return "high";
+            case 4: return "xhigh";
             default: return "auto";
         }
     }

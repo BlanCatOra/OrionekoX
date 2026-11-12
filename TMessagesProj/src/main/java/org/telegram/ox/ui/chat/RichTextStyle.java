@@ -21,7 +21,15 @@ final class RichTextStyle {
      * 就定死了，改设置不会生效。
      */
     static float BODY_SP() {
-        return OxChatSpec.bodySp();
+        return OxChatSpec.bodySp(null);
+    }
+
+    static float BODY_SP(@androidx.annotation.Nullable org.telegram.ox.ui.skin.ScopeKey scope) {
+        return OxChatSpec.bodySp(scope);
+    }
+
+    static float BODY_LINE_MULT(@androidx.annotation.Nullable org.telegram.ox.ui.skin.ScopeKey scope) {
+        return OxChatSpec.bodyLineMult(scope);
     }
 
     /** 正文行高倍数。 */

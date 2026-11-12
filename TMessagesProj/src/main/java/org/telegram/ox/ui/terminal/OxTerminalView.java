@@ -443,9 +443,8 @@ public class OxTerminalView extends FrameLayout {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         inputField = new android.widget.EditText(context);
-        // Commands are literal text; IME spelling/composition must not rewrite them.
+        // Q2=A：常规命令输入不带 VISIBLE_PASSWORD 变体，防止在 HyperOS 上唤起系统安全键盘禁用剪贴板。
         inputField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         inputField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         inputField.setTypeface(OxFonts.mono());
@@ -1116,14 +1115,20 @@ public class OxTerminalView extends FrameLayout {
         inputField.append(text);
     }
 
-    /** 切换密码模式：输入框内容显示为圆点。 */
+    /** 切换密码模式：输入框内容显示为圆点，并在开启安全键盘请求时同步 PTY 输入连接。 */
     public void togglePasswordMode() {
+        boolean next = !terminalScreen.isPasswordMode();
+        terminalScreen.setPasswordMode(next);
         if (inputField == null) return;
-        boolean now = inputField.getTransformationMethod()
-                instanceof android.text.method.PasswordTransformationMethod;
-        inputField.setTransformationMethod(now
-                ? null
-                : new android.text.method.PasswordTransformationMethod());
+        int type = android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        if (next && org.telegram.ox.OxMode.isSecureKeyboardEnabled()) {
+            type |= android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        }
+        inputField.setInputType(type);
+        inputField.setTransformationMethod(next
+                ? new android.text.method.PasswordTransformationMethod()
+                : null);
         inputField.setSelection(inputField.getText().length());
     }
 

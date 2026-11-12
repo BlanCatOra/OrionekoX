@@ -265,12 +265,61 @@ public class OxAgent {
         return p == null || p.isEmpty() ? tool.defaultPolicy() : p;
     }
 
+    /** 是否已配置该 Agent 专属 API 凭据（非全局继承）。 */
+    public boolean hasDedicatedApiConfig() {
+        return (apiKey != null && !apiKey.trim().isEmpty())
+                || (!builtIn && baseUrl != null && !baseUrl.trim().isEmpty());
+    }
+
+    /** 有效 Base URL：专属配置优先；未配置专属凭据的非 echo Agent 继承全局 Provider。 */
+    @androidx.annotation.NonNull
+    public String effectiveBaseUrl() {
+        if ("echo".equals(id) && (apiKey == null || apiKey.trim().isEmpty())) {
+            return baseUrl == null ? "" : baseUrl.trim();
+        }
+        if (hasDedicatedApiConfig() && baseUrl != null && !baseUrl.trim().isEmpty()) {
+            return baseUrl.trim();
+        }
+        String gUrl = OxMode.getGlobalBaseUrl();
+        if (!gUrl.isEmpty()) return gUrl;
+        return baseUrl == null ? "" : baseUrl.trim();
+    }
+
+    /** 有效 API Key：专属 Key 优先，空时继承全局 Provider Key。 */
+    @androidx.annotation.NonNull
+    public String effectiveApiKey() {
+        if (apiKey != null && !apiKey.trim().isEmpty()) return apiKey.trim();
+        if ("echo".equals(id)) return "";
+        return OxMode.getGlobalApiKey();
+    }
+
+    /** 有效模型 ID：专属配置优先，未配置专属凭据时优先继承全局默认模型。 */
+    @androidx.annotation.NonNull
+    public String effectiveModel() {
+        if (hasDedicatedApiConfig() && model != null && !model.trim().isEmpty()) {
+            return model.trim();
+        }
+        String gModel = OxMode.getGlobalModel();
+        if (!gModel.isEmpty()) return gModel;
+        return model == null ? "" : model.trim();
+    }
+
+    /** 有效思考强度：Agent 显式指定（非 auto）优先，否则继承全局思考强度。 */
+    @androidx.annotation.NonNull
+    public String effectiveReasoningEffort() {
+        if (reasoningEffort != null && !reasoningEffort.trim().isEmpty()
+                && !"auto".equals(reasoningEffort.trim())) {
+            return reasoningEffort.trim();
+        }
+        return OxMode.getReasoningEffort();
+    }
+
     // Echo mode only when no backend at all. External harnesses deliberately
     // have no baseUrl - the host bridge owns the model - so they must never be
     // treated as offline echo mode.
     public boolean isEchoMode() {
         if (!OxHarnessAdapter.isLocalApi(this)) return false;
-        return baseUrl == null || baseUrl.trim().isEmpty();
+        return effectiveBaseUrl().isEmpty();
     }
 
     public String statusLine() {
@@ -283,6 +332,8 @@ public class OxAgent {
         if (isEchoMode()) {
             return "offline · echo mode";
         }
-        return model == null || model.isEmpty() ? baseUrl : model + " · " + baseUrl;
+        String u = effectiveBaseUrl();
+        String m = effectiveModel();
+        return m.isEmpty() ? u : m + " · " + u;
     }
 }

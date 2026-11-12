@@ -161,16 +161,14 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         }
         col.addView(OxRows.groupTitle(this, "概览"), OxRows.lp(this));
         LinearLayout sum = OxRows.card(this);
-        sum.addView(OxRows.row(this, "已启用工具",
-                enabled + " / " + builtin.size() + " 个", null));
+        sum.addView(OxRows.statusRow(this, "已启用工具",
+                enabled + " / " + builtin.size() + " 个"));
         sum.addView(OxRows.divider(this));
-        // G-09：点开要能看到「有哪些工具」，不是只说一句「共 N 个」。
-        // 没有任何清单。现在按策略分组列出全部工具名 + 一句说明。
-        sum.addView(OxRows.row(this, "内置工具", String.valueOf(builtin.size()),
+        sum.addView(OxRows.pickerRow(this, "内置工具", String.valueOf(builtin.size()),
                 () -> OxDialog.form(this, "内置工具",
                         buildToolList(builtin), "知道了", () -> {})));
         sum.addView(OxRows.divider(this));
-        sum.addView(OxRows.row(this, "远端 MCP 工具",
+        sum.addView(OxRows.pickerRow(this, "远端 MCP 工具",
                 mcpCount < 0 ? "未知" : String.valueOf(mcpCount),
                 () -> OxDialog.alert(this, "远端 MCP 工具",
                         mcpCount <= 0

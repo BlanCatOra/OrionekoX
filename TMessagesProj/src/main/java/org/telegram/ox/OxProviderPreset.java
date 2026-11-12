@@ -53,7 +53,7 @@ public class OxProviderPreset {
 
     public static final List<OxProviderPreset> ALL = new ArrayList<>(Arrays.asList(
             new OxProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com",
-                    "deepseek-v4-flash", new String[]{"deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4-flash-vision-exp"},
+                    "deepseek-v4.1-flash", new String[]{"deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4-flash-vision-exp"},
                     "https://platform.deepseek.com/api_keys", R.drawable.ox_provider_deepseek, 0xff4D6BFE),
             new OxProviderPreset("openai", "OpenAI", "https://api.openai.com/v1",
                     "gpt-5.5", new String[]{"gpt-5.5", "gpt-6-luna", "gpt-5.4-mini", "gpt-5.3-codex"},

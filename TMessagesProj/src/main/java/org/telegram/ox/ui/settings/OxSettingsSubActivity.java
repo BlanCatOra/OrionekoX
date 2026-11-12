@@ -828,8 +828,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         //
         // 改成 VISIBLE_PASSWORD：仍然是密码语义（不回显、不参与联想、
         // 不进输入历史），但用普通键盘——剪贴板可用。
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        // Q2=A：仅在隐私页开启「请求系统安全键盘」时附加密码输入变体；默认仅使用圆点掩码以便自由粘贴。
+        int secType = android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        if (org.telegram.ox.OxMode.isSecureKeyboardEnabled()) {
+            secType |= android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        }
+        input.setInputType(secType);
+        input.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setTextColor(color("foreground",0xfff5f5f7));
         content.addView(input,new LinearLayout.LayoutParams(-1,dp(52)));
@@ -887,16 +893,15 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     // 记忆
     // ══════════════════════════════════════════════════════
     private void buildPrivacy(@NonNull LinearLayout col) {
-        // ── 输入 ──
+        // ── 输入（Q2=A：改为真实开关，并与全部密钥/密码输入框接线） ──
         col.addView(groupTitle("输入"));
         LinearLayout cInput = card();
-        cInput.addView(row("安全键盘",
-                org.telegram.ox.OxMode.isSecureKeyboardEnabled() ? "已启用" : "已关闭",
-                () -> {
-                    boolean next = !org.telegram.ox.OxMode.isSecureKeyboardEnabled();
-                    org.telegram.ox.OxMode.setSecureKeyboardEnabled(next);
-                    rebuild();
-                }), lp());
+        cInput.addView(org.telegram.ox.ui.settings.OxRows.switchRow(
+                this,
+                "敏感字段请求系统安全键盘",
+                null,
+                org.telegram.ox.OxMode.isSecureKeyboardEnabled(),
+                next -> org.telegram.ox.OxMode.setSecureKeyboardEnabled(next)));
         col.addView(cInput, lp());
         col.addView(noteText("关闭时用普通键盘，剪贴板可自由粘贴。"
                 + "开启后密码类输入框会拉起系统安全键盘——"
@@ -1191,7 +1196,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         col.addView(c2, lp());
         col.addView(gap(GROUP_GAP));
 
-        // 3. 人设（5 类模块）
+        // 3. 人设（M5.3：修复点关闭强行启用第一个 INTJ 枚举的缺陷，改为弹出完整选项选择器，且支持关闭）
         col.addView(groupTitle("人设"), titleLp());
         for (String moduleId : org.telegram.ox.OxPersonaModule.ORDER) {
             org.telegram.ox.OxPersonaModule.Module m =
@@ -1201,36 +1206,69 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             java.util.List<String> enabled =
                     org.telegram.ox.OxPersonaModule.enabledOf(personaRef[0], moduleId);
             boolean anyOn = !enabled.isEmpty();
+            String summary = "关闭";
+            if (anyOn) {
+                String firstName = m.slots.get(enabled.get(0));
+                if (firstName == null) firstName = enabled.get(0);
+                summary = enabled.size() == 1 ? firstName : (firstName + " 等 " + enabled.size() + " 项");
+            }
             final String mid = moduleId;
             final org.json.JSONObject[] pref = personaRef;
-            card.addView(row(m.title, anyOn ? "已启用 " + enabled.size() + " 项" : "关闭",
-                    () -> {
-                        // 点标题：全开第一个 / 全关
-                        java.util.List<String> cur =
-                                org.telegram.ox.OxPersonaModule.enabledOf(pref[0], mid);
-                        if (cur.isEmpty()) {
-                            String first = m.slots.keySet().iterator().next();
-                            pref[0] = OxPersonaSettingsPage.toggleSlot(pref[0], mid, first, true);
-                        } else {
-                            for (String k : new java.util.ArrayList<>(cur)) {
-                                pref[0] = OxPersonaSettingsPage.toggleSlot(pref[0], mid, k, false);
-                            }
-                        }
-                        if (agentId != null) {
-                            org.telegram.ox.OxAgentStore.savePersona(agentId, pref[0]);
-                        }
-                        rebuild();
-                    }), lp());
+            card.addView(org.telegram.ox.ui.settings.OxRows.pickerRow(this, m.title, summary,
+                    () -> showPersonaModulePicker(m, mid, pref, agentId)), lp());
             col.addView(card, lp());
             col.addView(gap(8));
         }
         col.addView(gap(GROUP_GAP - 8));
 
-        // 4. 记忆列表
+        // 4. 记忆列表（纯状态展示，不传 null 触发崩溃）
         col.addView(groupTitle("记忆列表"), titleLp());
         LinearLayout c4 = card();
-        c4.addView(row("条数", OxPersonaSettingsPage.memoryCounter(0, limit[0]), null), lp());
+        c4.addView(statusRow("条数", OxPersonaSettingsPage.memoryCounter(0, limit[0])), lp());
         col.addView(c4, lp());
+    }
+
+    /** M5.3：弹出人设子模块选择器（含「关闭此模块」及全部真实槽位，MBTI 单选、其余多选切换）。 */
+    private void showPersonaModulePicker(
+            @NonNull org.telegram.ox.OxPersonaModule.Module m,
+            @NonNull String mid,
+            @NonNull org.json.JSONObject[] pref,
+            @Nullable String agentId) {
+        java.util.List<String> cur = org.telegram.ox.OxPersonaModule.enabledOf(pref[0], mid);
+        java.util.List<String> keys = new java.util.ArrayList<>(m.slots.keySet());
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[keys.size() + 1];
+        items[0] = new org.telegram.ox.ui.component.OxDialog.Item(
+                "关闭（不启用）", false, cur.isEmpty());
+        for (int i = 0; i < keys.size(); i++) {
+            String k = keys.get(i);
+            String label = m.slots.get(k);
+            if (label == null) label = k;
+            items[i + 1] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    label, false, cur.contains(k));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, m.title, items, idx -> {
+            if (idx == 0) {
+                for (String k : new java.util.ArrayList<>(cur)) {
+                    pref[0] = OxPersonaSettingsPage.toggleSlot(pref[0], mid, k, false);
+                }
+            } else if (idx > 0 && idx <= keys.size()) {
+                String pickedKey = keys.get(idx - 1);
+                if ("mbti".equals(mid)) {
+                    for (String k : new java.util.ArrayList<>(cur)) {
+                        pref[0] = OxPersonaSettingsPage.toggleSlot(pref[0], mid, k, false);
+                    }
+                    pref[0] = OxPersonaSettingsPage.toggleSlot(pref[0], mid, pickedKey, true);
+                } else {
+                    boolean nextOn = !cur.contains(pickedKey);
+                    pref[0] = OxPersonaSettingsPage.toggleSlot(pref[0], mid, pickedKey, nextOn);
+                }
+            }
+            if (agentId != null) {
+                org.telegram.ox.OxAgentStore.savePersona(agentId, pref[0]);
+            }
+            rebuild();
+        });
     }
 
     private void buildChat(@NonNull LinearLayout col) {
@@ -1577,8 +1615,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         LinearLayout haptic = card();
         haptic.addView(row("震动强度", hapticName(), this::pickHapticLevel), lp());
         haptic.addView(divider());
-        haptic.addView(row("当前状态", org.telegram.ox.ui.motion.OxHaptic.enabled(this)
-                ? "会震动" : "不震动", () -> {}), lp());
+        haptic.addView(statusRow("当前状态", org.telegram.ox.ui.motion.OxHaptic.enabled(this)
+                ? "会震动" : "不震动"), lp());
         col.addView(haptic, lp());
         col.addView(gap(GROUP_GAP));
 
@@ -1689,13 +1727,11 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("状态"), titleLp());
         LinearLayout status = card();
-        status.addView(row("已开启", org.telegram.ox.ui.shell.OxEffect.enabledCount()
-                + " / " + org.telegram.ox.ui.shell.OxEffect.all().size(), () -> {}), lp());
+        status.addView(statusRow("已开启", org.telegram.ox.ui.shell.OxEffect.enabledCount()
+                + " / " + org.telegram.ox.ui.shell.OxEffect.all().size()), lp());
         if (reduced) {
             status.addView(divider());
-            // H-02：副标题「全部特效停用」只是把标题换个说法。删掉。
-            status.addView(row("减少动态已开启", null,
-                    () -> toast("关闭「减少动态」后才能开启特效。")), lp());
+            status.addView(statusRow("减少动态已开启", "特效已停用"), lp());
         }
         col.addView(status, lp());
         col.addView(gap(GROUP_GAP));
@@ -1736,11 +1772,11 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("说明"), titleLp());
         LinearLayout note = card();
-        note.addView(row("作用范围", "只改装饰层", () -> {}), lp());
+        note.addView(statusRow("作用范围", "只改装饰层"), lp());
         note.addView(divider());
-        note.addView(row("正文与终端", "永不参与", () -> {}), lp());
+        note.addView(statusRow("正文与终端", "永不参与"), lp());
         note.addView(divider());
-        note.addView(row("离页与后台", "停止绘制", () -> {}), lp());
+        note.addView(statusRow("离页与后台", "停止绘制"), lp());
         col.addView(note, lp());
         col.addView(gap(GROUP_GAP));
     }
@@ -1836,10 +1872,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         }), lp());
         c1.addView(divider());
         if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
-            // 现代材质下这套设置不生效：显示「—」且不可点，点进去只会
-            // 让人以为改了会变。
-            c1.addView(row("深色风格", "—", () -> toast(
-                    "现代材质开启时使用自己的配色。关闭现代材质后可设置深色风格。")), lp());
+            c1.addView(statusRow("深色风格", "—"), lp());
         } else {
             c1.addView(row("深色风格", darkStyleName(), () -> org.telegram.ox.ui.skin.DarkStylePicker.show(this,
                     org.telegram.ox.ui.skin.SkinSwitcher.getStyle(this),style->{
@@ -2471,10 +2504,20 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
     /** 一行：名称 + 当前值 + 右箭头。 */
+    /** D09=A / M1.4：纯状态行（不可点、无右箭头、无按压高亮）。 */
     @NonNull
-    /** value 可以为 null——H-02 之后有些行不需要右侧值/副标题。 */
+    private View statusRow(@NonNull String label, @Nullable String value) {
+        return org.telegram.ox.ui.settings.OxRows.statusRow(
+                this, label, value == null ? "" : value);
+    }
+
+    @NonNull
+    /** value 可以为 null——若 onClick 为空自动降级为纯状态行，绝不抛 NPE。 */
     private View row(@NonNull String label, @Nullable String value,
-                     @NonNull Runnable onClick) {
+                     @Nullable Runnable onClick) {
+        if (onClick == null) {
+            return statusRow(label, value);
+        }
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
         line.setGravity(Gravity.CENTER_VERTICAL);

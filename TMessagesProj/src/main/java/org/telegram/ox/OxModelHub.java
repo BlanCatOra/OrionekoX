@@ -79,8 +79,12 @@ public class OxModelHub {
             HttpURLConnection conn = null;
             try {
                 if (call.cancelled) return;
+                String effectiveModel = agent.effectiveModel();
+                String effectiveBaseUrl = agent.effectiveBaseUrl();
+                String effectiveApiKey = agent.effectiveApiKey();
+                String effectiveEffort = agent.effectiveReasoningEffort();
                 JSONObject body = new JSONObject();
-                body.put("model", agent.model == null ? "" : agent.model);
+                body.put("model", effectiveModel);
                 body.put("messages", messages);
                 body.put("stream", true);
                 if (agent.temperature >= 0) body.put("temperature", agent.temperature);
@@ -97,9 +101,8 @@ public class OxModelHub {
                     }
                     if (stop.length() > 0) body.put("stop", stop);
                 }
-                if (agent.reasoningEffort != null && !agent.reasoningEffort.isEmpty()
-                        && !"auto".equals(agent.reasoningEffort)) {
-                    body.put("reasoning_effort", agent.reasoningEffort);
+                if (!effectiveEffort.isEmpty() && !"auto".equals(effectiveEffort)) {
+                    body.put("reasoning_effort", effectiveEffort);
                 }
                 java.util.Collection<OxTool> availableTools;
                 if (withTools && OxMcpManager.hasEnabledServers() && OxMcpManager.mcpToolCount() == 0) {
@@ -144,15 +147,15 @@ public class OxModelHub {
                     }
                 }
 
-                String url = agent.baseUrl.replaceAll("/+$", "") + "/chat/completions";
+                String url = effectiveBaseUrl.replaceAll("/+$", "") + "/chat/completions";
                 if (call.cancelled) return;
                 conn = (HttpURLConnection) new URL(url).openConnection();
                 call.connection = conn;
                 if (call.cancelled) return;
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", "application/json");
-                if (agent.apiKey != null && !agent.apiKey.trim().isEmpty()) {
-                    conn.setRequestProperty("Authorization", "Bearer " + agent.apiKey);
+                if (!effectiveApiKey.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + effectiveApiKey);
                 }
                 conn.setRequestProperty("Accept", "text/event-stream");
                 applyHeaders(conn, agent);

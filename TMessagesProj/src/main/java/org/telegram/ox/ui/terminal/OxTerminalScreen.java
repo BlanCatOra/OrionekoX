@@ -125,10 +125,19 @@ public final class OxTerminalScreen extends View {
     private void invalidateInput(){inputEpoch++;if(inputConnection!=null)inputConnection.invalidateConnection();inputConnection=null;composing="";}
     @Override protected void onDetachedFromWindow(){invalidateInput();super.onDetachedFromWindow();}
     public void toBottom(){scroll=0;refresh();}
+    private boolean passwordMode;
+    public void setPasswordMode(boolean on){if(passwordMode==on)return;passwordMode=on;restartInput();}
+    public boolean isPasswordMode(){return passwordMode;}
     @Override public boolean onCheckIsTextEditor(){return true;}
     @Override public InputConnection onCreateInputConnection(EditorInfo info){
         if(inputConnection!=null)inputConnection.invalidateConnection();
-        info.inputType=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        // Q2=A：常规终端输入使用非密码无联想文本，避免在 HyperOS 常规敲命令时强拉系统 SECURE 安全键盘；
+        // 仅在点击「密码模式」且开启系统安全键盘请求时附加密码输入变体。
+        int type=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        if(passwordMode&&org.telegram.ox.OxMode.isSecureKeyboardEnabled()){
+            type|=InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        }
+        info.inputType=type;
         info.imeOptions=EditorInfo.IME_ACTION_NONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN;
         info.initialSelStart=info.initialSelEnd=0;
         inputConnection=new TerminalConnection();return inputConnection;

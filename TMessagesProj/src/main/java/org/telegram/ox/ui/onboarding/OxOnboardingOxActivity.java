@@ -151,7 +151,10 @@ public class OxOnboardingOxActivity extends org.telegram.ox.ui.shell.OxMaterialA
             int read = in.read(buf);
             in.close();
             JSONObject all = new JSONObject(new String(buf, 0, read, "UTF-8"));
-            JSONObject first = all.optJSONObject("qingmo-light");
+            String defSkin = org.telegram.ox.OxMode.isModernMaterialEnabled()
+                    ? "qingmo-dark" : "qingmo-light";
+            JSONObject first = all.optJSONObject(defSkin);
+            if (first == null) first = all.optJSONObject("qingmo-light");
             if (first != null) {
                 SkinDocument doc = SkinDocument.fromJson(first);
                 SkinEngine.setDocument(doc, doc.tokens, doc.isDark());

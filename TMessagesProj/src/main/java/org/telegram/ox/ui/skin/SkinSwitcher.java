@@ -98,6 +98,13 @@ public final class SkinSwitcher {
     public static boolean followSystem(@NonNull Context ctx) {
         // 用户手动切过就不覆盖。
         if (userChoseExplicitly(ctx)) return false;
+        // U03 / Q4：现代材质默认深色（解决自动文字反差观感，首页与全局初始一致），
+        // 不能因为手机系统处于浅色模式就在未手动选择时把默认深色覆写成浅色并落盘。
+        if (org.telegram.ox.OxMode.isModernMaterialEnabled()) {
+            SkinDocument cur = SkinEngine.document();
+            if (cur != null && cur.isDark()) return false;
+            return setDark(ctx, true);
+        }
         boolean systemDark = isSystemDark(ctx);
         SkinDocument cur = SkinEngine.document();
         if (cur != null && cur.isDark() == systemDark) return false;

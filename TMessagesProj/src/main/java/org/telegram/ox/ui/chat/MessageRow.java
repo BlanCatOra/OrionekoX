@@ -790,12 +790,13 @@ final class MessageRow extends FrameLayout {
         // MessageRow 是复用的：setTextSize 只在构造时调一次，用户改了
         // 字号后旧行不会跟着变（Q03 实测：改成「特大」聊天正文行高不变）。
         // reapplyStyle 每次 bind 都跑，把字号和字体放这里才对。
-        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.bodySp());
+        org.telegram.ox.ui.skin.ScopeKey rowScope = scopeOf();
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.bodySp(rowScope));
+        body.setLineSpacing(0, OxChatSpec.bodyLineMult(rowScope));
         body.setTypeface(OxFonts.body(getContext()));
 
-        // 2026-11-12（UI-14）：正文走 RichTextView 时，它自己 resolve 颜色。
-        // 之前它传 null scope，消息级作用域对它无效。
-        rich.setScope(scopeOf());
+        // 2026-11-12（UI-14）：正文走 RichTextView 时，它自己 resolve 颜色与字号。
+        rich.setScope(rowScope);
 
         name.setTextColor(secondary);
         time.setTextColor(muted);

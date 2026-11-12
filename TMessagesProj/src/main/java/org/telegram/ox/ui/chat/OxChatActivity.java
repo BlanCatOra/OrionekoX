@@ -876,20 +876,17 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             java.util.List<org.telegram.ox.OxAgent> all =
                     org.telegram.ox.OxAgentStore.listAgents();
             if (all != null && !all.isEmpty()) {
-                String requested=getIntent().getStringExtra("agent_id");
-                if(requested!=null)for(org.telegram.ox.OxAgent a:all)if(requested.equals(a.id)){agent=a;break;}
-                // 优先选配了 baseUrl 的 agent。
-                //
-                // 原来直接取 get(0)，那是内置的 echo —— baseUrl 为空，
-                // 走离线回显模式，用户发消息永远收不到真实回复。
-                // 内置 agent 里 translator / summarizer 都带 baseUrl，
-                // 优先用它们；一个都没配才退回第一个。
-                for (org.telegram.ox.OxAgent a : all) {
-                    if(agent!=null)break;
-                    if (a.baseUrl != null && !a.baseUrl.trim().isEmpty()) {
-                        agent = a;
-                        break;
+                String requested = getIntent().getStringExtra("agent_id");
+                if (requested != null && !requested.isEmpty()) {
+                    for (org.telegram.ox.OxAgent a : all) {
+                        if (requested.equals(a.id)) {
+                            agent = a;
+                            break;
+                        }
                     }
+                }
+                if (agent == null) {
+                    agent = org.telegram.ox.OxAgentStore.resolveActiveAgent();
                 }
                 if (agent == null) agent = all.get(0);
             }
@@ -897,20 +894,19 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             android.util.Log.w(TAG, "读 agent 失败", t);
         }
         if (agent == null) {
-            // OxAgent 只有无参构造，字段是 public 的，直接赋
             agent = new org.telegram.ox.OxAgent();
-            agent.id = "puppy";
-            agent.name = "Puppy";
+            agent.id = org.telegram.ox.OxAgentStore.DEFAULT_AGENT_ID;
+            agent.name = "Ox 助手";
+        }
+        if (agent.id != null && !agent.id.isEmpty()) {
+            org.telegram.ox.OxMode.setActiveAgentId(agent.id);
         }
         currentAgent = agent;
         chat.setTitle(agent.name == null || agent.name.trim().isEmpty() ? "对话" : agent.name);
-        // LB21：思考强度的图形复杂度跟这个 Agent 的真实档位走。
-        //
-        // reasoningEffort 是后端参数（auto/low/medium/high），不是界面自己
-        // 编的进度。auto 显示最简——后端会自己决定，界面不该假装知道。
-        chat.setThinkingEffort(agent.reasoningEffort);
-        // LB20：模型胶囊显示真实模型名，点击从真实列表切换。
-        chat.setModelLabel(agent.model);
+        // LB21 + LIVE08：思考强度的图形复杂度与请求同源，使用继承全局后的有效档位。
+        chat.setThinkingEffort(agent.effectiveReasoningEffort());
+        // LB20：模型胶囊显示有效模型名，点击从真实列表切换。
+        chat.setModelLabel(agent.effectiveModel());
         final org.telegram.ox.OxAgent modelAgent = agent;
         chat.setOnModelClick(() -> pickModel(modelAgent));
 

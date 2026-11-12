@@ -243,12 +243,14 @@ public final class OxAgentConfig {
 
         lanBox.addView(label(activity, "访问凭证（可留空）", muted));
         lanToken.setVisibility("none".equals(authType[0]) ? View.GONE : View.VISIBLE);
-        // B-02：不要用 TYPE_TEXT_VARIATION_PASSWORD——那会触发系统安全键盘
-        // （部分 ROM 上是全屏数字键盘，粘贴按钮消失，用户只能手打 40 位 key）。
-        // VISIBLE_PASSWORD 保持掩码显示但用普通键盘，配 Show 切换看明文。
-        lanToken.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        int secretBaseType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | (org.telegram.ox.OxMode.isSecureKeyboardEnabled()
+                ? InputType.TYPE_TEXT_VARIATION_PASSWORD : 0);
+        lanToken.setInputType(secretBaseType);
+        lanToken.setTransformationMethod(new android.text.method.PasswordTransformationMethod());
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            lanToken.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
         lanBox.addView(lanToken, fieldLp(activity));
 
         // 测试：真的发一次请求，成功显示模型数，失败显示具体原因。
@@ -289,10 +291,10 @@ public final class OxAgentConfig {
 
         col.addView(label(activity, "API Key", muted));
         EditText apiKey = field(activity, agent.apiKey, "sk-...", surface, fg, muted);
-        // B-02：同上，用普通键盘 + VISIBLE_PASSWORD 掩码。
-        apiKey.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        apiKey.setInputType(secretBaseType);
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            apiKey.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
         // B-02：配一个 Show/Hide 切换。用户要核对 key 末尾几位时不用重新粘贴。
         LinearLayout keyRow = new LinearLayout(activity);
         keyRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -550,10 +552,11 @@ public final class OxAgentConfig {
 
         col.addView(label(activity, "Harness Token", muted));
         EditText token = field(activity, agent.harnessToken, "可选", surface, fg, muted);
-        // B-02：同上。
-        token.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        token.setInputType(secretBaseType);
+        token.setTransformationMethod(new android.text.method.PasswordTransformationMethod());
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            token.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
         col.addView(token, fieldLp(activity));
 
         // 探测桥接能力：NX07 要求「连接/鉴权/恢复/能力协商逐项有真实状态」。
@@ -613,8 +616,10 @@ public final class OxAgentConfig {
                 agent.harnessKeyPool = lanKeyPool.getText().toString().trim();
             }
             agent.model = model.getText().toString().trim();
-            agent.harnessEndpoint = endpoint.getText().toString().trim();
-            agent.harnessToken = token.getText().toString().trim();
+            if (!OxHarnessAdapter.LAN.equals(harness[0])) {
+                agent.harnessEndpoint = endpoint.getText().toString().trim();
+                agent.harnessToken = token.getText().toString().trim();
+            }
             // 参数只在合法时写入；非法值保留原值，不静默变成 0。
             if (temperatureField.valid()) agent.temperature = temperatureField.value();
             if (topPField.valid()) agent.topP = topPField.value();

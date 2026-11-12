@@ -73,8 +73,8 @@ public class OxOnboardingOxView extends FrameLayout {
     /** 设备管理员授权请求码。 */
     static final int REQ_DEVICE_ADMIN = 7303;
 
-    /** 引导页配置的 agent。translator 是内置的 API 直连样板。 */
-    private static final String ONBOARD_AGENT_ID = "translator";
+    /** 引导页默认配置的通用主对话 Agent（Q1=A / LIVE01）。 */
+    private static final String ONBOARD_AGENT_ID = OxAgentStore.DEFAULT_AGENT_ID;
 
     private static final float PAGE_PAD_H = 24f;
     private static final float PAGE_PAD_TOP = 24f;
@@ -136,6 +136,16 @@ public class OxOnboardingOxView extends FrameLayout {
     private int selectedUi = OxMode.UI_OX;
     private boolean legalAccepted;
     private int selectedAgent = -1;
+
+    // 引导期草稿（M2.3：回退到接入方式列表时不丢已填草稿，离开本页时只提交最终选择）
+    @NonNull private String draftProviderId = "deepseek";
+    @NonNull private String draftApiBase = "https://api.deepseek.com";
+    @NonNull private String draftApiKey = "";
+    @NonNull private String draftApiModel = "deepseek-chat";
+    /** lan = OpenAI 兼容局域网服务；bridge = Ox Harness HTTP 桥接。 */
+    @NonNull private String draftLanProtocol = "lan";
+    @NonNull private String draftLanAddr = "";
+    @NonNull private String draftLanToken = "";
 
     @Nullable private OnFinish onFinish;
 
@@ -276,6 +286,10 @@ public class OxOnboardingOxView extends FrameLayout {
         // 原来写成 page = target 之后才判断 page == 4，
         // 那时 page 已经是新页了，提交永远不会执行。
         int leaving = page;
+        if (leaving == 3) {
+            stashAgentDraft();
+            commitAgentConfig();
+        }
         // A-05：把离开的页压栈，供「上一步」弹栈用。
         // 只在真正换页时压，避免 previewStep 之类重复压同一页。
         if (leaving != target) {
@@ -284,7 +298,6 @@ public class OxOnboardingOxView extends FrameLayout {
             while (stepStack.size() > 32) stepStack.removeLast();
         }
         page = target;
-        if (leaving == 4) commitAgentConfig();
 
         uiCard = null;
         agentContent = null;
@@ -463,6 +476,10 @@ public class OxOnboardingOxView extends FrameLayout {
             toast("\u8bf7\u5148\u52fe\u9009\u540c\u610f\u4e0a\u8ff0\u58f0\u660e");
             return;
         }
+        if (page == 3) {
+            stashAgentDraft();
+            commitAgentConfig();
+        }
         if (page == PAGES - 1) {
             if (onFinish != null) onFinish.onFinish();
             return;
@@ -471,14 +488,14 @@ public class OxOnboardingOxView extends FrameLayout {
     }
 
     /**
-     * A-05：「上一步」= 弹栈。
-     *
-     * <p>原来用 {@code page - 1} 硬编码，跳转一旦非线性就落错地方。
-     * 现在弹 {@link #stepStack}，永远回到真正来过的上一页。
-     *
-     * <p>栈空说明这是第一页，退出引导。
+     * A-05 + M2.3：「上一步」在接入子流程中优先回到三种接入方式选择列表，
+     * 与「换一种接入方式」共用同一动作且保留输入草稿；否则弹访问栈。
      */
     private void onSecondary() {
+        if (page == 3 && selectedAgent >= 0) {
+            backToAgentPicker();
+            return;
+        }
         if (stepStack.isEmpty()) {
             if (getContext() instanceof Activity) {
                 ((Activity) getContext()).finish();
@@ -700,12 +717,8 @@ public class OxOnboardingOxView extends FrameLayout {
             // 现在这个 View 自己画圆环和勾，勾用 PathMeasure 从 0 长到 1。
             OxCheckView check = new OxCheckView(getContext());
             check.setTag("rowCheck");
-            // A-01 明确要求「未选中态中间填充白色/米色，不要黑色」。
-            //
-            // 不能用 color("surface")——它在深色皮肤下返回深灰，实测圆环
-            // 中间是黑的，正是用户说的「有点丑」。这里用固定的米白，
-            // 跟引导页卡片的米色底一致，不跟随皮肤。
-            check.setColors(accent, 0xFFF5F2EA, accentOn);
+            // LIVE06：未选中态使用全透明空心描边环（0x00000000），避免在深色卡片上画出实心亮白圆点造成「三项均已选中」误解。
+            check.setColors(accent, 0x00000000, accentOn);
             check.setChecked(checked, false);
             check.setContentDescription(checked ? "已勾选" : "未勾选");
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
@@ -859,7 +872,7 @@ public class OxOnboardingOxView extends FrameLayout {
         // 原来调 goTo(1, false)，那会把 content 全部 removeAllViews 再重建，
         // 整页闪一下（R01 实测）。勾选是个局部状态变化，不该动整页。
         final View[] consentRow = new View[1];
-        consentRow[0] = row("我已阅读并同意上述声明",
+        consentRow[0] = row("我已阅读并同意",
                 null, null, legalAccepted, () -> {
                     legalAccepted = !legalAccepted;
                     OxMode.setLegalAccepted(legalAccepted);
@@ -880,15 +893,7 @@ public class OxOnboardingOxView extends FrameLayout {
     // ==================================================================
 
     private void buildOxModelPage(@NonNull LinearLayout col) {
-        // #3 序号
-        TextView step = body("#3");
-        step.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
-        step.setTextColor(color("muted", 0xFF666D60));
-        col.addView(step, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
-
-        // 大标题 20sp 粗
+        // M2.1：移除冗余的「#3」静态序号，直接展示大标题
         TextView headline = title("Ox Model");
         headline.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f);
         headline.setTypeface(android.graphics.Typeface.create(
@@ -1021,29 +1026,48 @@ public class OxOnboardingOxView extends FrameLayout {
         });
     }
 
-    /** 三种接入方式的选择列表。 */
+    /** 把当前子表单里的草稿暂存到内存（回退重选时不丢已填内容）。 */
+    private void stashAgentDraft() {
+        if (apiBaseField != null) draftApiBase = text(apiBaseField);
+        if (apiKeyField != null) draftApiKey = text(apiKeyField);
+        if (apiModelField != null) draftApiModel = text(apiModelField);
+        if (lanAddrField != null) draftLanAddr = text(lanAddrField);
+        if (lanTokenField != null) draftLanToken = text(lanTokenField);
+    }
+
+    /** M2.3：从子配置回退到三种接入方式列表，保留草稿并恢复底部按钮可用性。 */
+    private void backToAgentPicker() {
+        stashAgentDraft();
+        apiBaseField = null;
+        apiKeyField = null;
+        apiModelField = null;
+        lanAddrField = null;
+        lanTokenField = null;
+        selectedAgent = -1;
+        renderAgentPicker();
+        updateBottom();
+    }
+
+    /** 三种接入方式的选择列表（LIVE06 选中态清晰可辨 + Q1=A 显式暂不配置入口）。 */
     private void renderAgentPicker() {
         if (agentContent == null) return;
         agentContent.removeAllViews();
 
         LinearLayout picker = card();
         picker.addView(row("API Key",
-                "OpenAI \u517c\u5bb9\uff0c\u9700 Base URL \u4e0e Key",
+                "OpenAI \u517c\u5bb9\uff08\u9ed8\u8ba4 DeepSeek\uff09\uff0c\u586b\u5199 Base URL \u4e0e Key",
                 null, selectedAgent == 0,
                 () -> pickAgent(0)), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         picker.addView(divider());
-        // K-02：标题从「在 OxLinux 中运行 Agent」压到「容器中运行」。
-        // 副标题说清是什么容器。
         picker.addView(row("\u5bb9\u5668\u4e2d\u8fd0\u884c",
-                "OxLinux\uff08Ubuntu\uff09\uff0c\u9700\u8981\u914d\u7f6e Harness",
+                "OxLinux\uff08Ubuntu\uff09\uff0c\u672c\u673a\u7ec8\u7aef\u4e0e Harness",
                 null, selectedAgent == 1,
                 () -> pickAgent(1)), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         picker.addView(divider());
-        // K-02：标题从「连接局域网内其他设备内的 Agent」压到「局域网 Agent」。
         picker.addView(row("\u5c40\u57df\u7f51 Agent",
-                "\u8fde\u63a5\u540c\u4e00\u7f51\u7edc\u4e0b\u7684\u8bbe\u5907",
+                "OpenAI \u517c\u5bb9\u670d\u52a1\uff08Ollama / LM Studio\uff09\u6216 Ox Harness \u6865\u63a5",
                 null, selectedAgent == 2,
                 () -> pickAgent(2)), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1053,6 +1077,15 @@ public class OxOnboardingOxView extends FrameLayout {
         agentContent.addView(body("\u4f60\u4e5f\u53ef\u4ee5\u7a0d\u540e\u5728\u8bbe\u7f6e\u4e2d\u914d\u7f6e"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
+        TextView skipNow = link("\u6682\u4e0d\u914d\u7f6e\uff0c\u5148\u8fdb\u5165\u4e3b\u9875");
+        skipNow.setOnClickListener(v -> {
+            selectedAgent = -1;
+            OxMode.setActiveAgentId(ONBOARD_AGENT_ID);
+            if (onFinish != null) onFinish.onFinish();
+        });
+        agentContent.addView(skipNow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     /** 点了某个接入方式：先弹提示，点「我知道了」再切内容。 */
@@ -1169,117 +1202,251 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    /** API 直连配置。 */
+    /** API 直连配置（Q1=A 默认 DeepSeek 预设 + Q2=A 单行掩码与显隐切换 + Q1=A 跳过入口）。 */
     private void renderApiConfig() {
         if (agentContent == null) return;
 
-        // 回填已存的值，没有就用占位提示
         OxAgent saved = OxAgentStore.loadAgent(ONBOARD_AGENT_ID);
-        String savedBase = saved != null && saved.baseUrl != null ? saved.baseUrl : "";
-        String savedKey = saved != null && saved.apiKey != null ? saved.apiKey : "";
-        String savedModel = saved != null && saved.model != null ? saved.model : "";
+        if (draftApiKey.isEmpty() && saved != null && saved.apiKey != null && !saved.apiKey.isEmpty()) {
+            draftProviderId = saved.providerId == null || saved.providerId.isEmpty() ? "deepseek" : saved.providerId;
+            draftApiBase = saved.baseUrl == null || saved.baseUrl.isEmpty() ? "https://api.deepseek.com" : saved.baseUrl;
+            draftApiKey = saved.apiKey;
+            draftApiModel = saved.model == null || saved.model.isEmpty() ? "deepseek-v4.1-flash" : saved.model;
+        } else if (draftApiKey.isEmpty() && !OxMode.getGlobalApiKey().isEmpty()) {
+            draftProviderId = OxMode.getGlobalProviderId();
+            draftApiBase = OxMode.getGlobalBaseUrl().isEmpty() ? "https://api.deepseek.com" : OxMode.getGlobalBaseUrl();
+            draftApiKey = OxMode.getGlobalApiKey();
+            draftApiModel = OxMode.getGlobalModel().isEmpty() ? "deepseek-v4.1-flash" : OxMode.getGlobalModel();
+        } else {
+            org.telegram.ox.OxProviderPreset def = org.telegram.ox.OxProviderPreset.byId(draftProviderId);
+            if (draftApiBase.isEmpty() && def != null && !def.baseUrl.isEmpty()) draftApiBase = def.baseUrl;
+            if (("deepseek-chat".equals(draftApiModel) || draftApiModel.isEmpty()) && def != null && !def.defaultModel.isEmpty()) {
+                draftApiModel = def.defaultModel;
+            }
+        }
 
         LinearLayout apiCard = card();
+        org.telegram.ox.OxProviderPreset currentPreset = org.telegram.ox.OxProviderPreset.byId(draftProviderId);
+        View providerRow = row("服务商", currentPreset.name, "▾", null, () -> {
+            if (!(getContext() instanceof Activity)) return;
+            java.util.List<org.telegram.ox.OxProviderPreset> presets = org.telegram.ox.OxProviderPreset.ALL;
+            String[] names = new String[presets.size()];
+            for (int i = 0; i < presets.size(); i++) names[i] = presets.get(i).name;
+            OxDialog.list((Activity) getContext(), names, idx -> {
+                if (idx < 0 || idx >= presets.size()) return;
+                org.telegram.ox.OxProviderPreset picked = presets.get(idx);
+                stashAgentDraft();
+                draftProviderId = picked.id;
+                if (!picked.baseUrl.isEmpty()) draftApiBase = picked.baseUrl;
+                if (!picked.defaultModel.isEmpty()) draftApiModel = picked.defaultModel;
+                applyAgent(0);
+            });
+        });
+        apiCard.addView(providerRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        apiCard.addView(divider());
+
         apiCard.addView(fieldLabel("Base URL"));
-        apiBaseField = field("https://api.deepseek.com", savedBase);
+        apiBaseField = field("https://api.deepseek.com", draftApiBase);
         apiCard.addView(apiBaseField, fieldLp());
-        apiCard.addView(fieldLabel("API Key"));
-        apiKeyField = field("sk-...", savedKey);
+
+        LinearLayout keyHead = new LinearLayout(getContext());
+        keyHead.setOrientation(LinearLayout.HORIZONTAL);
+        keyHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView keyLbl = fieldLabel("API Key");
+        keyHead.addView(keyLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final boolean[] masked = {true};
+        TextView revealBtn = link("显示");
+        revealBtn.setPadding(dp(12), dp(10), dp(16), dp(4));
+        keyHead.addView(revealBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        apiCard.addView(keyHead, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        apiKeyField = secretField("sk-...", draftApiKey, true);
+        revealBtn.setOnClickListener(v -> {
+            masked[0] = !masked[0];
+            applySecretMask(apiKeyField, masked[0]);
+            revealBtn.setText(masked[0] ? "显示" : "隐藏");
+        });
         apiCard.addView(apiKeyField, fieldLp());
+
         apiCard.addView(fieldLabel("\u6a21\u578b\u540d"));
-        apiModelField = field("model name", savedModel);
+        apiModelField = field("deepseek-v4.1-flash", draftApiModel);
         apiCard.addView(apiModelField, fieldLp());
-        // A-06：三个字段任一变化都刷新按钮。
+
         watchForRequired(apiBaseField);
         watchForRequired(apiKeyField);
         watchForRequired(apiModelField);
         agentContent.addView(apiCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-        agentContent.addView(body("\u70b9\u51fb\u4e0b\u4e00\u6b65\u4ee5\u7ee7\u7eed\uff1b\u4f60\u4ecd\u53ef\u4ee5\u5728\u8bbe\u7f6e\u4e2d\u66f4\u6539"),
+        agentContent.addView(body("\u914d\u7f6e\u5c06\u4f5c\u4e3a\u5168\u5c40\u9ed8\u8ba4\u63a5\u5165\u5e76\u542f\u7528 Ox \u52a9\u624b\uff1b\u5404 Agent \u7684\u4e13\u5c5e\u51ed\u636e\u4e0d\u4f1a\u88ab\u8986\u76d6\u3002"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         TextView back = link("\u6362\u4e00\u79cd\u63a5\u5165\u65b9\u5f0f");
-        back.setOnClickListener(v -> {
-            selectedAgent = -1;
-            renderAgentPicker();
-        });
+        back.setOnClickListener(v -> backToAgentPicker());
         agentContent.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.TIGHT));
+        TextView skipNow = link("\u6682\u4e0d\u914d\u7f6e\uff0c\u5148\u8fdb\u5165\u4e3b\u9875");
+        skipNow.setOnClickListener(v -> {
+            selectedAgent = -1;
+            OxMode.setActiveAgentId(ONBOARD_AGENT_ID);
+            if (onFinish != null) onFinish.onFinish();
+        });
+        agentContent.addView(skipNow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    /** 局域网配置。 */
+    /** 局域网配置（Q1=A：收敛为 OpenAI 兼容服务与 Ox Harness HTTP 桥接）。 */
     private void renderLanConfig() {
         if (agentContent == null) return;
 
         OxAgent saved = OxAgentStore.loadAgent(ONBOARD_AGENT_ID);
-        String savedAddr = saved != null && saved.harnessEndpoint != null
-                ? saved.harnessEndpoint : "";
-        String savedToken = saved != null && saved.harnessToken != null
-                ? saved.harnessToken : "";
+        if (draftLanAddr.isEmpty() && saved != null && saved.harnessEndpoint != null
+                && !saved.harnessEndpoint.isEmpty()) {
+            draftLanAddr = saved.harnessEndpoint;
+            draftLanToken = saved.harnessToken == null ? "" : saved.harnessToken;
+            draftLanProtocol = "lan".equals(saved.harness) ? "lan" : "bridge";
+        }
 
         LinearLayout lanCard = card();
-        lanCard.addView(fieldLabel("\u8bbe\u5907\u5730\u5740"));
-        lanAddrField = field("http://192.168.1.10:11434", savedAddr);
+        String protoLabel = "lan".equals(draftLanProtocol)
+                ? "OpenAI \u517c\u5bb9 HTTP\uff08Ollama / LM Studio\uff09"
+                : "Ox Harness \u6865\u63a5\uff08HTTP\uff09";
+        lanCard.addView(row("\u534f\u8bae\u7c7b\u578b", protoLabel, "▾", null, () -> {
+            if (!(getContext() instanceof Activity)) return;
+            String[] opts = {
+                    "OpenAI \u517c\u5bb9 HTTP\uff08Ollama / LM Studio / vLLM\uff09",
+                    "Ox Harness \u6865\u63a5\uff08HTTP + mDNS\uff09"
+            };
+            OxDialog.list((Activity) getContext(), opts, idx -> {
+                stashAgentDraft();
+                draftLanProtocol = (idx == 1) ? "bridge" : "lan";
+                applyAgent(2);
+            });
+        }), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        lanCard.addView(divider());
+
+        lanCard.addView(fieldLabel("\u670d\u52a1\u5730\u5740"));
+        String addrHint = "lan".equals(draftLanProtocol)
+                ? "http://192.168.1.10:11434/v1"
+                : "http://192.168.1.10:8765";
+        lanAddrField = field(addrHint, draftLanAddr);
         lanCard.addView(lanAddrField, fieldLp());
-        lanCard.addView(fieldLabel("Token\uff08\u53ef\u9009\uff09"));
-        lanTokenField = field("", savedToken);
+
+        lanCard.addView(fieldLabel("Token / API Key\uff08\u53ef\u9009\uff09"));
+        lanTokenField = secretField("", draftLanToken, true);
         lanCard.addView(lanTokenField, fieldLp());
-        // A-06：地址变化刷新按钮。
+
         watchForRequired(lanAddrField);
         agentContent.addView(lanCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-        agentContent.addView(body("\u586b\u5199 URL \u5730\u5740\uff0cToken \u548c API Key \u4ee5\u7ee7\u7eed"),
+        agentContent.addView(body("\u586b\u5199\u5c40\u57df\u7f51\u670d\u52a1\u5730\u5740\u540e\u70b9\u51fb\u4e0b\u4e00\u6b65\u7ee7\u7eed"),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         TextView back = link("\u6362\u4e00\u79cd\u63a5\u5165\u65b9\u5f0f");
-        back.setOnClickListener(v -> {
-            selectedAgent = -1;
-            renderAgentPicker();
-        });
+        back.setOnClickListener(v -> backToAgentPicker());
         agentContent.addView(back, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
+    /** Q2=A：敏感输入框统一禁自动填充；仅在用户开启隐私「请求系统安全键盘」时附加密码输入变体。 */
+    @NonNull
+    private EditText secretField(@NonNull String hint, @Nullable String value, boolean masked) {
+        EditText e = field(hint, value);
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
+        applySecretMask(e, masked);
+        return e;
+    }
+
+    private static void applySecretMask(@NonNull EditText e, boolean masked) {
+        int sel = Math.max(0, e.getSelectionEnd());
+        boolean requestSysSecure = OxMode.isSecureKeyboardEnabled();
+        int type = android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        if (requestSysSecure) {
+            type |= masked
+                    ? android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    : android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+        }
+        e.setInputType(type);
+        e.setTransformationMethod(masked
+                ? android.text.method.PasswordTransformationMethod.getInstance()
+                : null);
+        if (e.getText() != null) {
+            e.setSelection(Math.min(sel, e.getText().length()));
+        }
+    }
+
     /**
-     * 把第 4 页输入框里的值写进 agent。
-     *
-     * <p>引导页不新建 agent，直接配置内置的 translator：
-     * 它本来就是 API 直连的样板，用户填完就能用。
-     * 三种接入方式落到同一个 agent 的不同字段：
-     * <ul>
-     *   <li>API 直连 → baseUrl / apiKey / model，harness = api</li>
-     *   <li>局域网 → harnessEndpoint / harnessToken，harness = device</li>
-     *   <li>OxLinux → 只置容器开关，harness 由第 6 步决定</li>
-     * </ul>
+     * 把第 3 页（索引 3）配置写入全局 Provider 与主默认对话 Agent（ox），
+     * 并将其标记为当前活跃 Agent（修复 LIVE01 三处错位，且不批量覆盖其他 Agent 专属凭据）。
      */
     private void commitAgentConfig() {
         if (selectedAgent < 0) return;
         try {
+            OxAgentStore.seedBuiltInsIfNeeded();
             OxAgent a = OxAgentStore.loadAgent(ONBOARD_AGENT_ID);
-            if (a == null) return;
+            if (a == null) {
+                a = new OxAgent();
+                a.id = ONBOARD_AGENT_ID;
+                a.name = "Ox 助手";
+                a.emoji = "✨";
+                a.builtIn = true;
+                a.pinned = true;
+            }
             boolean dirty = false;
 
             if (selectedAgent == 0) {
-                String base = text(apiBaseField);
-                String key = text(apiKeyField);
-                String model = text(apiModelField);
-                if (!base.isEmpty()) { a.baseUrl = base; dirty = true; }
-                if (!key.isEmpty()) { a.apiKey = key; dirty = true; }
-                if (!model.isEmpty()) { a.model = model; dirty = true; }
-                if (dirty) { a.harness = "api"; }
+                String base = !text(apiBaseField).isEmpty() ? text(apiBaseField) : draftApiBase;
+                String key = !text(apiKeyField).isEmpty() ? text(apiKeyField) : draftApiKey;
+                String model = !text(apiModelField).isEmpty() ? text(apiModelField) : draftApiModel;
+                if (!base.isEmpty() && !key.isEmpty()) {
+                    a.providerId = draftProviderId;
+                    a.baseUrl = base;
+                    a.apiKey = key;
+                    if (!model.isEmpty()) a.model = model;
+                    a.harness = "api";
+                    dirty = true;
+                    OxMode.saveGlobalProvider(draftProviderId, base, key, model);
+                }
+            } else if (selectedAgent == 1) {
+                OxMode.setContainerEnabled(true);
+                a.harness = "oxlinux";
+                dirty = true;
             } else if (selectedAgent == 2) {
-                String addr = text(lanAddrField);
-                String token = text(lanTokenField);
-                if (!addr.isEmpty()) { a.harnessEndpoint = addr; dirty = true; }
-                if (!token.isEmpty()) { a.harnessToken = token; dirty = true; }
-                if (dirty) { a.harness = "device"; }
+                String addr = !text(lanAddrField).isEmpty() ? text(lanAddrField) : draftLanAddr;
+                String token = !text(lanTokenField).isEmpty() ? text(lanTokenField) : draftLanToken;
+                if (!addr.isEmpty()) {
+                    if ("lan".equals(draftLanProtocol)) {
+                        a.harness = "lan";
+                        a.baseUrl = addr;
+                        a.apiKey = token;
+                        a.harnessEndpoint = addr;
+                        a.harnessToken = token;
+                        OxMode.saveGlobalProvider("custom", addr, token, a.model);
+                    } else {
+                        a.harness = "generic";
+                        a.harnessTransport = "http";
+                        a.harnessEndpoint = addr;
+                        a.harnessToken = token;
+                    }
+                    dirty = true;
+                }
             }
 
-            if (dirty) OxAgentStore.saveAgent(a);
+            if (dirty) {
+                OxAgentStore.saveAgent(a);
+                OxMode.setActiveAgentId(a.id);
+            }
         } catch (Throwable t) {
             OxRuntime.e("OxOnboardingOx", t);
         }

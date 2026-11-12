@@ -43,17 +43,28 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
      * 不污染全局。
      */
     @Nullable private String currentScope;
+    /** U14 / S05：进入页面或最近一次成功保存时的皮肤快照，未点「保存」返回时回滚内存草稿。 */
+    @Nullable private SkinDocument savedSnapshot;
+    private boolean navigatingToPicker;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         loadSkinIfNeeded();
+        SkinDocument initial = SkinEngine.document();
+        if (initial != null) savedSnapshot = initial.copy();
+
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    this::cancelAndFinish);
+        }
 
         OxTuneView view = new OxTuneView(this);
-        view.setOnBack(this::finish);
+        view.setOnBack(this::cancelAndFinish);
         view.setOnSave(this::saveCurrentSkin);
         view.setOnPicker(() -> {
-            // 点「选择器」进全流程预览页，能翻遍所有页面 + 选元素
+            navigatingToPicker = true;
             startActivity(new android.content.Intent(this, OxFlowPreviewActivity.class));
         });
 
@@ -147,62 +158,57 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             @NonNull org.telegram.ox.ui.skineditor.OxElementPicker.Picked.Props props,
             @NonNull String field) {
         if (picked == null) return;
-        android.view.View v = picked.view();
-        if (v == null) return;
         try {
-            switch (field) {
-                case "text":
-                    if (v instanceof android.widget.TextView) {
-                        ((android.widget.TextView) v).setText(props.text);
+            android.view.View v = picked.view();
+            if (v != null) {
+                switch (field) {
+                    case "text":
+                        if (v instanceof android.widget.TextView) {
+                            ((android.widget.TextView) v).setText(props.text);
+                        }
+                        break;
+                    case "textSizeSp":
+                        if (v instanceof android.widget.TextView) {
+                            ((android.widget.TextView) v).setTextSize(
+                                    android.util.TypedValue.COMPLEX_UNIT_SP, props.textSizeSp);
+                        }
+                        break;
+                    case "textColor":
+                        if (v instanceof android.widget.TextView) {
+                            ((android.widget.TextView) v).setTextColor(props.textColor);
+                        }
+                        break;
+                    case "backgroundColor":
+                        v.setBackgroundColor(props.backgroundColor);
+                        break;
+                    case "cornerRadius": {
+                        android.graphics.drawable.GradientDrawable g =
+                                new android.graphics.drawable.GradientDrawable();
+                        g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+                        g.setCornerRadius(props.cornerRadius);
+                        g.setColor(props.backgroundColor);
+                        v.setBackground(g);
+                        break;
                     }
-                    break;
-                case "textSizeSp":
-                    if (v instanceof android.widget.TextView) {
-                        ((android.widget.TextView) v).setTextSize(
-                                android.util.TypedValue.COMPLEX_UNIT_SP, props.textSizeSp);
-                    }
-                    break;
-                case "textColor":
-                    if (v instanceof android.widget.TextView) {
-                        ((android.widget.TextView) v).setTextColor(props.textColor);
-                    }
-                    break;
-                case "backgroundColor":
-                    v.setBackgroundColor(props.backgroundColor);
-                    break;
-                case "cornerRadius": {
-                    android.graphics.drawable.GradientDrawable g =
-                            new android.graphics.drawable.GradientDrawable();
-                    g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-                    g.setCornerRadius(props.cornerRadius);
-                    g.setColor(props.backgroundColor);
-                    v.setBackground(g);
-                    break;
+                    case "bold":
+                        if (v instanceof android.widget.TextView) {
+                            android.graphics.Typeface cur =
+                                    ((android.widget.TextView) v).getTypeface();
+                            ((android.widget.TextView) v).setTypeface(cur,
+                                    props.bold ? android.graphics.Typeface.BOLD
+                                            : android.graphics.Typeface.NORMAL);
+                        }
+                        break;
+                    case "visible":
+                        v.setVisibility(props.visible ? android.view.View.VISIBLE
+                                : android.view.View.GONE);
+                        break;
+                    case "homeLayout":
+                        applyHomeLayoutToPreview(v);
+                        break;
+                    default:
+                        break;
                 }
-                case "bold":
-                    if (v instanceof android.widget.TextView) {
-                        android.graphics.Typeface cur =
-                                ((android.widget.TextView) v).getTypeface();
-                        ((android.widget.TextView) v).setTypeface(cur,
-                                props.bold ? android.graphics.Typeface.BOLD
-                                        : android.graphics.Typeface.NORMAL);
-                    }
-                    break;
-                case "visible":
-                    v.setVisibility(props.visible ? android.view.View.VISIBLE
-                            : android.view.View.GONE);
-                    break;
-                case "homeLayout":
-                    // 2026-11-12：布局模式改了，重排首页预览。
-                    //
-                    // 可以调整为我之前说过的非瀑布流首页」。
-                    //
-                    // OxMode 已经写好了（Inspector 里写的），这里只要让
-                    // 预览里的 OxHomeView 重新读一次。
-                    applyHomeLayoutToPreview(v);
-                    break;
-                default:
-                    break;
             }
             saveElementOverrides(picked.key(), props);
         } catch (Throwable ignored) { }
@@ -263,7 +269,8 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         //
         // 区别：会话层只影响这个会话的页面；agent 层影响这个 agent 出现的
         // 所有地方（包括群聊里它发的消息）。
-        String[] labels = new String[list.size() * 2 + 1];
+        boolean hasReset = currentScope != null;
+        String[] labels = new String[list.size() * 2 + 1 + (hasReset ? 1 : 0)];
         labels[0] = "\u5168\u5c40\uff08\u6240\u6709\u4f1a\u8bdd\uff09";
         for (int i = 0; i < list.size(); i++) {
             String n = list.get(i).name;
@@ -271,8 +278,25 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             labels[1 + i] = "\u4f1a\u8bdd\uff1a" + shown;
             labels[1 + list.size() + i] = "Agent\uff1a" + shown;
         }
+        if (hasReset) {
+            labels[labels.length - 1] = "\u6062\u590d\u5f53\u524d\u4f5c\u7528\u57df\u7ee7\u627f\uff08\u6e05\u9664\u8986\u76d6\uff09";
+        }
 
         org.telegram.ox.ui.component.OxDialog.list(this, labels, idx -> {
+            if (hasReset && idx == labels.length - 1) {
+                SkinDocument doc = SkinEngine.document();
+                if (doc != null && currentScope != null) {
+                    if (currentScope.startsWith("dialog:")) {
+                        doc.putDialogScope(currentScope.substring("dialog:".length()), null);
+                    } else if (currentScope.startsWith("agent:")) {
+                        doc.putAgentScope(currentScope.substring("agent:".length()), null);
+                    }
+                    SkinEngine.invalidateCache();
+                    view.syncFromDocument();
+                    view.onSkinChanged();
+                }
+                return;
+            }
             if (idx == 0) {
                 currentScope = null;
                 view.setScope(null, null);
@@ -280,13 +304,11 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             }
             int n = list.size();
             if (idx <= n) {
-                // 会话层（第 5 层）
                 org.telegram.ox.OxAgent a = list.get(idx - 1);
                 currentScope = "dialog:" + a.id;
                 String name = a.name == null || a.name.isEmpty() ? a.id : a.name;
                 view.setScope(currentScope, "\u4f1a\u8bdd\u00b7" + name);
             } else {
-                // agent 层（第 6 层）
                 org.telegram.ox.OxAgent a = list.get(idx - 1 - n);
                 currentScope = "agent:" + a.id;
                 String name = a.name == null || a.name.isEmpty() ? a.id : a.name;
@@ -432,11 +454,32 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         }
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        navigatingToPicker = false;
+    }
+
+    /** U14 / S05：未保存退出时回滚内存草稿到最近一次已保存快照。 */
+    private void cancelAndFinish() {
+        if (!navigatingToPicker && savedSnapshot != null) {
+            SkinEngine.setDocument(savedSnapshot.copy(),
+                    savedSnapshot.tokens, savedSnapshot.isDark());
+        }
+        finish();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            super.onBackPressed();
+            return;
+        }
+        cancelAndFinish();
+    }
+
     /**
-     * 把当前皮肤写盘。
-     *
-     * <p>微调页的令牌修改是实时的（setToken 直接改 document），
-     * 但只存在内存里。不落盘的话退出就丢。
+     * 把当前皮肤写盘（持久化成功屏障：写盘成功后才更新已保存快照并反馈成功）。
      */
     private void saveCurrentSkin() {
         try {
@@ -450,6 +493,10 @@ public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             org.telegram.ox.ui.skin.SkinStore store =
                     new org.telegram.ox.ui.skin.SkinStore(getFilesDir());
             boolean ok = store.saveCurrent(doc);
+            if (ok) {
+                SkinEngine.setDocument(doc, doc.tokens, doc.isDark());
+                savedSnapshot = doc.copy();
+            }
             org.telegram.ox.ui.component.OxDialog.toast(this,
                     ok ? "\u5df2\u4fdd\u5b58" : "\u4fdd\u5b58\u5931\u8d25");
         } catch (Throwable t) {

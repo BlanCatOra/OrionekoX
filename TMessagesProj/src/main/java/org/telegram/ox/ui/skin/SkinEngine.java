@@ -231,6 +231,7 @@ public final class SkinEngine {
             alias(effective, colorTokens, "accentOn", "onAccent");
             alias(effective, colorTokens, "accentInk", "text");
             alias(effective, colorTokens, "borderColor", "border");
+            alias(effective, colorTokens, "raised", "surfaceRaised");
             alias(effective, colorTokens, "fieldBackground", "surfaceRaised");
             // 状态色的前景色：皮肤里叫 onError / onSuccess / onWarning，
             // 代码里取 onError 等，名字一致但可能缺失，补一层兜底

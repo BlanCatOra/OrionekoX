@@ -185,8 +185,9 @@ public class OxHomeView extends FrameLayout {
     private List<OxCardStore.Entry> editBefore;
     private List<OxCardStore.Entry> dragBefore;
     @NonNull private final TextView titleView;
-    /** E-07：左上角汉堡图标。 */
-    @NonNull private final OxMenuIconView menuIcon;
+    /** Q6=B：标题「家」旁的当前活跃 Agent 胶囊（点击切换 Agent，移除无响应的左上汉堡图标）。 */
+    @NonNull private final TextView agentCapsule;
+    @Nullable private Runnable onSwitchAgent;
 
     /**
      * 当前视图（LB16）：false = 家，true = Agent。
@@ -216,17 +217,16 @@ public class OxHomeView extends FrameLayout {
         header.setClipToPadding(false);
         headerBar = header;
 
+        LinearLayout leftGroup = new LinearLayout(context);
+        leftGroup.setOrientation(LinearLayout.HORIZONTAL);
+        leftGroup.setGravity(Gravity.CENTER_VERTICAL);
+
         titleView = new TextView(context);
         titleView.setText("\u5bb6");
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, HEADER_SP);
         titleView.setTypeface(OxFonts.medium(context));
         titleView.setIncludeFontPadding(false);
         titleView.setTag("home-title");
-        // G-06：点标题 = 回到列表最顶部（iOS 惯例）。
-        //
-        // 原来点标题会切成 Agent 视图——用户以为「点一下回去看看」，
-        // 结果整个布局变了。现在点标题只滚动，不改布局。
-        // Agent 视图切换挪到「⋯」菜单里。
         titleView.setClickable(true);
         titleView.setFocusable(true);
         titleView.setContentDescription("\u56de\u5230\u9876\u90e8");
@@ -237,23 +237,33 @@ public class OxHomeView extends FrameLayout {
         });
         titleView.setGravity(Gravity.CENTER);
         titleView.setMinHeight(dp(44));
-        // E-07：titleView 现在只放视图名（家 / Agent），左移让位给汉堡图标。
-        titleView.setPadding(dp(48), dp(4), dp(12), dp(4));
-        header.addView(titleView, new FrameLayout.LayoutParams(
+        // Q6=B / LIVE02：对齐 Compare-v3 去掉左上角无响应汉堡图标，标题左对齐并在右侧紧跟当前 Agent 切换胶囊。
+        titleView.setPadding(dp(16), dp(4), dp(10), dp(4));
+        leftGroup.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        agentCapsule = new TextView(context);
+        agentCapsule.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        agentCapsule.setTypeface(OxFonts.medium(context));
+        agentCapsule.setIncludeFontPadding(false);
+        agentCapsule.setGravity(Gravity.CENTER);
+        agentCapsule.setSingleLine(true);
+        agentCapsule.setMinHeight(dp(34));
+        agentCapsule.setPadding(dp(12), dp(6), dp(12), dp(6));
+        agentCapsule.setTag("home-agent-capsule");
+        agentCapsule.setClickable(true);
+        agentCapsule.setFocusable(true);
+        agentCapsule.setOnClickListener(v -> {
+            if (onSwitchAgent != null) onSwitchAgent.run();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(agentCapsule);
+        updateAgentCapsuleText();
+        leftGroup.addView(agentCapsule, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        header.addView(leftGroup, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.START | Gravity.CENTER_VERTICAL));
-
-        // E-07：左上角放标准汉堡图标，24dp。
-        //
-        // 套了 Layer.CONTAINER 材质，一个圆角描边把「家」字圈起来。
-        // 现在照 Chatbox / RikkaHub / Operit：三条横线，图标本身说明
-        // 「点开有菜单」，不需要文字也不需要圆圈。
-        menuIcon = new OxMenuIconView(context);
-        menuIcon.setContentDescription("切换视图");
-        FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(
-                dp(24), dp(24), Gravity.START | Gravity.CENTER_VERTICAL);
-        menuLp.leftMargin = dp(16);
-        header.addView(menuIcon, menuLp);
 
         // 右上角更多：做成真按钮，有触摸区域和点击反馈。
         // 图标本身 16dp，外面包一层 40dp 的触摸区，手指好点。
@@ -601,6 +611,30 @@ public class OxHomeView extends FrameLayout {
         }
     }
 
+    public void setOnSwitchAgent(@Nullable Runnable l) {
+        this.onSwitchAgent = l;
+    }
+
+    /** 刷新顶栏当前 Agent 胶囊文案，并在非编辑态下同步刷新各卡片真实数据。 */
+    public void refreshActiveAgentData() {
+        updateAgentCapsuleText();
+        if (editing) return;
+        cardData.clear();
+        cards.removeAllViews();
+        buildCards();
+        applyStyle();
+    }
+
+    private void updateAgentCapsuleText() {
+        org.telegram.ox.OxAgent active = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+        String name = (active != null && active.name != null && !active.name.trim().isEmpty())
+                ? active.name.trim() : "Ox 助手";
+        String emoji = (active != null && active.emoji != null && !active.emoji.trim().isEmpty())
+                ? active.emoji.trim() + " " : "";
+        agentCapsule.setText(emoji + name + " \u25be");
+        agentCapsule.setContentDescription("\u5f53\u524d Agent\uff1a" + name + "\uff0c\u70b9\u51fb\u5207\u6362");
+    }
+
     public void onSkinChanged() {
         applyStyle();
     }
@@ -712,10 +746,11 @@ public class OxHomeView extends FrameLayout {
         // ── 消息 ──
         int unread = OxHomeData.unreadCount(ctx);
         String lastAgent = OxHomeData.lastChatAgent(ctx);
+        boolean hasHistory = OxHomeData.hasActiveChatHistory(ctx);
         String msgFoot = unread > 0
                 ? unread + " \u672a\u8bfb"
                 : (lastAgent.isEmpty() ? "\u8fd8\u6ca1\u6709\u5bf9\u8bdd"
-                : "\u6700\u8fd1\u4e0e " + lastAgent);
+                : (hasHistory ? "\u6700\u8fd1\u4e0e " + lastAgent : "\u5f53\u524d \u00b7 " + lastAgent));
         out.add(new OxCardData("messages", "\u6d88\u606f", null,
                 unread > 0 ? String.valueOf(unread) : null,
                 msgFoot, "cardAccent", false, OxCardSize.S2x1));
@@ -2015,11 +2050,20 @@ public class OxHomeView extends FrameLayout {
 
         // Reading protection belongs to the title lens, not a full-width strip.
         headerBar.setBackground(null);
-        // E-07：标题不套材质——原来这里给 titleView 套 Layer.CONTAINER，
-        // 画出一个圆角描边把「家」字圈起来，用户说「画蛇添足」。
-        // 现在标题是纯文字，图标由 menuIcon 负责。
         titleView.setBackground(null);
-        menuIcon.setTint(topFg);
+        agentCapsule.setVisibility(editing ? GONE : VISIBLE);
+        if (modernBg) {
+            org.telegram.ox.ui.shell.OxAction.apply(agentCapsule,
+                    org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        } else {
+            GradientDrawable capBg = new GradientDrawable();
+            capBg.setShape(GradientDrawable.RECTANGLE);
+            capBg.setColor(surface);
+            capBg.setCornerRadius(dp(18));
+            capBg.setStroke(Math.max(1, dp(1)), page.color("borderColor", 0xFFDAD9CD));
+            agentCapsule.setBackground(capBg);
+            agentCapsule.setTextColor(fg);
+        }
 
         // 卡片底色按 contentDescription 里的样式名
         for (int i = 0; i < cards.getChildCount(); i++) {

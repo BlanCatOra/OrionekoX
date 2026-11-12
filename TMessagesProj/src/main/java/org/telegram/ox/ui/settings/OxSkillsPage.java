@@ -98,8 +98,8 @@ public class OxSkillsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         int total = list.size();
         col.addView(OxRows.groupTitle(this, "概览"), OxRows.lp(this));
         LinearLayout overview = OxRows.card(this);
-        overview.addView(OxRows.row(this, "已安装技能",
-                total + " 个", null));
+        overview.addView(OxRows.statusRow(this, "已安装技能",
+                total + " 个"));
         col.addView(overview, OxRows.lp(this));
         col.addView(OxRows.gap(this, OxRows.GROUP_GAP));
 

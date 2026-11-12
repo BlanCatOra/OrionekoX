@@ -36,12 +36,28 @@ public class OxAgentStore {
         return new File(root(), id);
     }
 
+    public static final String DEFAULT_AGENT_ID = "ox";
+
     public static synchronized void seedBuiltInsIfNeeded() {
         if (seeded != null) return;
         seeded = true;
         try {
-            Context ctx = OxRuntime.app();
-            if (agentDir("echo").exists()) return;
+            Context ctx = OxRuntime.appOrNull();
+            // 补齐主默认通用对话 Agent（ox），不覆盖已有数据，兼容老用户原地升级
+            if (!agentDir(DEFAULT_AGENT_ID).exists()) {
+                OxAgent ox = new OxAgent();
+                ox.id = DEFAULT_AGENT_ID;
+                ox.name = "Ox 助手";
+                ox.emoji = "✨";
+                ox.builtIn = true;
+                ox.pinned = true;
+                ox.providerId = "deepseek";
+                ox.baseUrl = "";
+                ox.model = "";
+                ox.agentsMd = "# Ox 助手\n\n你是 OrionekoX 本地优先的智能助手，回答清晰、诚实、直接。";
+                saveAgent(ox);
+            }
+            if (ctx == null || agentDir("echo").exists()) return;
 
             OxAgent echo = new OxAgent();
             echo.id = "echo"; echo.name = ctx.getString(ctx.getResources().getIdentifier("OxAgentEchoName", "string", ctx.getPackageName()));
@@ -54,8 +70,9 @@ public class OxAgentStore {
             translator.id = "translator"; translator.name = ctx.getString(ctx.getResources().getIdentifier("OxAgentTranslatorName", "string", ctx.getPackageName()));
             translator.emoji = "🌐";
             translator.builtIn = true;
+            translator.providerId = "deepseek";
             translator.baseUrl = "https://api.deepseek.com";
-            translator.model = "deepseek-flash";
+            translator.model = "deepseek-chat";
             translator.agentsMd = "# Translator\n\nYou are a professional translator. Detect the input language and translate it into:\n- English if it is Chinese\n- Simplified Chinese otherwise\n\nOutput ONLY the translation, no explanations.";
             saveAgent(translator);
 
@@ -63,8 +80,9 @@ public class OxAgentStore {
             summarizer.id = "summarizer"; summarizer.name = ctx.getString(ctx.getResources().getIdentifier("OxAgentSummarizerName", "string", ctx.getPackageName()));
             summarizer.emoji = "📝";
             summarizer.builtIn = true;
+            summarizer.providerId = "deepseek";
             summarizer.baseUrl = "https://api.deepseek.com";
-            summarizer.model = "deepseek-flash";
+            summarizer.model = "deepseek-chat";
             // H-06：清掉 Telegram 遗留内容。
             //
             // 原来这段让 Agent 调 tg_list_chats / tg_read_chat——那是
@@ -77,6 +95,65 @@ public class OxAgentStore {
             saveAgent(summarizer);
         } catch (Throwable t) {
             OxRuntime.e(TAG, t);
+        }
+    }
+
+    /**
+     * 解析当前活跃默认对话 Agent（Q1=A / LIVE01）。
+     *
+     * <p>优先级：
+     * <ol>
+     *   <li>用户/引导显式选中的 {@link OxMode#getActiveAgentId()}（且未归档）</li>
+     *   <li>已有真实对话记录（{@code chat.json} 最近修改）或已配专属 Key 的 Agent（兼容原地升级）</li>
+     *   <li>内置主助手 {@code ox}</li>
+     *   <li>第一个非归档 Agent</li>
+     * </ol>
+     */
+    @Nullable
+    public static OxAgent resolveActiveAgent() {
+        List<OxAgent> all = listAgents();
+        if (all.isEmpty()) return null;
+        String activeId = OxMode.getActiveAgentId();
+        if (!activeId.isEmpty()) {
+            for (OxAgent a : all) {
+                if (!a.archived && activeId.equals(a.id)) return a;
+            }
+        }
+        OxAgent latestChatted = null;
+        long latestMtime = 0L;
+        OxAgent configured = null;
+        for (OxAgent a : all) {
+            if (a.archived) continue;
+            File chatFile = new File(agentDir(a.id), "chat.json");
+            if (chatFile.isFile() && chatFile.length() > 4 && chatFile.lastModified() > latestMtime) {
+                latestMtime = chatFile.lastModified();
+                latestChatted = a;
+            }
+            if (configured == null && a.apiKey != null && !a.apiKey.trim().isEmpty()) {
+                configured = a;
+            }
+        }
+        if (latestChatted != null) return latestChatted;
+        if (configured != null) return configured;
+        for (OxAgent a : all) {
+            if (!a.archived && DEFAULT_AGENT_ID.equals(a.id)) return a;
+        }
+        for (OxAgent a : all) {
+            if (!a.archived) return a;
+        }
+        return all.get(0);
+    }
+
+    /** 该 Agent 是否已有持久化对话条目（区分真实对话与新装空态）。 */
+    public static boolean hasChatHistory(@Nullable String agentId) {
+        if (agentId == null || agentId.isEmpty()) return false;
+        try {
+            File f = new File(agentDir(agentId), "chat.json");
+            if (!f.isFile() || f.length() <= 2) return false;
+            JSONArray arr = new JSONArray(readFile(f));
+            return arr.length() > 0;
+        } catch (Throwable t) {
+            return false;
         }
     }
 

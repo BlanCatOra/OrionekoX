@@ -151,10 +151,13 @@ public final class OxRows {
     // 行
     // ══════════════════════════════════════════════════════
 
-    /** 一行：名称 + 当前值 + 右箭头。点击进下一页。 */
+    /** 一行：名称 + 当前值 + 右箭头。点击进下一页（null onClick 自动退化为纯状态行防崩溃）。 */
     @NonNull
     public static View row(@NonNull Context c, @NonNull String label,
-                           @NonNull String value, @NonNull Runnable onClick) {
+                           @NonNull String value, @Nullable Runnable onClick) {
+        if (onClick == null) {
+            return statusRow(c, label, value);
+        }
         LinearLayout line = shell(c);
         // F-09：设置行。
         line.setContentDescription("\u8bbe\u7f6e\u884c");
@@ -172,6 +175,33 @@ public final class OxRows {
         // J-03：整行背景色变化 + 箭头右移，替代缩放。
         hoverHighlight(line);
         return line;
+    }
+
+    /** D09=A / M1.4 / M5.10：纯状态展示行（不可点击、无右箭头、无按压高亮、绝不抛 NPE）。 */
+    @NonNull
+    public static View statusRow(@NonNull Context c, @NonNull String label,
+                                 @NonNull String value) {
+        LinearLayout line = shell(c);
+        line.setClickable(false);
+        line.setFocusable(false);
+        line.setContentDescription(value.isEmpty() ? label : (label + "：" + value));
+
+        line.addView(nameView(c, label), new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (!value.isEmpty()) {
+            line.addView(valueView(c, value), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return line;
+    }
+
+    /** D09=A：本页弹出选择/详情面板行（使用 ▾ 轻指示，与推新子页的 › 区分）。 */
+    @NonNull
+    public static View pickerRow(@NonNull Context c, @NonNull String label,
+                                 @NonNull String value, @NonNull Runnable onClick) {
+        String shown = value.isEmpty() ? "\u25be" : (value + "  \u25be");
+        return actionRow(c, label, shown, onClick);
     }
 
     /** 一行：名称 + 值，无箭头，点了直接执行。 */

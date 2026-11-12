@@ -139,14 +139,50 @@ public final class OxChatSpec {
     public static final float BODY_SP = 17f;
 
     /**
-     * 按用户设置缩放后的正文字号。
-     *
-     * <p>Q03 的字号设置原来只改了排版页的预览，聊天正文仍用写死的
-     * {@link #BODY_SP}——设置改了看不到任何变化。这里统一走
-     * {@code OxMode.getBodyScale()}，纯文本与结构化两条路径都用它。
+     * 按微调皮肤（含全局/会话/Agent 作用域覆盖）与用户缩放计算正文字号（LIVE09 / S05 / Q03）。
      */
     public static float bodySp() {
-        return BODY_SP * org.telegram.ox.OxMode.getBodyScale();
+        return bodySp(null);
+    }
+
+    public static float bodySp(@androidx.annotation.Nullable org.telegram.ox.ui.skin.ScopeKey scope) {
+        float base = BODY_SP;
+        org.telegram.ox.ui.skin.SkinDocument doc = org.telegram.ox.ui.skin.SkinEngine.document();
+        if (doc != null) {
+            org.telegram.ox.ui.skin.ResolvedStyle chatStyle = org.telegram.ox.ui.skin.SkinEngine.resolve(
+                    "chat", null, org.telegram.ox.ui.skin.SkinEngine.STATE_DEFAULT, scope);
+            float scoped = chatStyle.dimen("bodySize", -1f);
+            if (scoped >= 10f && scoped <= 36f) {
+                base = scoped;
+            } else {
+                double legacyFlat = doc.tokens.optDouble("bodySize", -1.0);
+                if (legacyFlat >= 10.0 && legacyFlat <= 36.0) {
+                    base = (float) legacyFlat;
+                } else {
+                    org.json.JSONObject typeObj = doc.tokens.optJSONObject("type");
+                    org.json.JSONObject bodyObj = typeObj == null ? null : typeObj.optJSONObject("body");
+                    if (bodyObj != null && bodyObj.has("size")) {
+                        double sz = bodyObj.optDouble("size", BODY_SP);
+                        if (sz >= 10.0 && sz <= 36.0) base = (float) sz;
+                    }
+                }
+            }
+        }
+        return base * org.telegram.ox.OxMode.getBodyScale();
+    }
+
+    /** 按微调皮肤（含作用域覆盖）计算正文行高倍数。 */
+    public static float bodyLineMult(@androidx.annotation.Nullable org.telegram.ox.ui.skin.ScopeKey scope) {
+        org.telegram.ox.ui.skin.SkinDocument doc = org.telegram.ox.ui.skin.SkinEngine.document();
+        if (doc != null) {
+            org.telegram.ox.ui.skin.ResolvedStyle chatStyle = org.telegram.ox.ui.skin.SkinEngine.resolve(
+                    "chat", null, org.telegram.ox.ui.skin.SkinEngine.STATE_DEFAULT, scope);
+            float scoped = chatStyle.dimen("lineHeight", -1f);
+            if (scoped >= 1.0f && scoped <= 3.0f) return scoped;
+            double legacyFlat = doc.tokens.optDouble("lineHeight", -1.0);
+            if (legacyFlat >= 1.0 && legacyFlat <= 3.0) return (float) legacyFlat;
+        }
+        return BODY_LINE_MULT;
     }
 
     /** 按用户设置缩放后的扁平正文（工具卡等）字号。 */

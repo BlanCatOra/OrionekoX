@@ -164,7 +164,7 @@ public final class OxParamSpec {
 
     // ── 思考等级的「勾选可用集」 ──
 
-    /** 默认勾选的等级（B-04：快速选择只显示勾选过的）。 */
+    /** 默认勾选的等级（B-04：快速选择默认显示这三档，xhigh/max 由 EFFORT_VALUES 提供可勾选与全局设置）。 */
     @NonNull
     public static final List<String> DEFAULT_ENABLED_EFFORTS =
             Collections.unmodifiableList(Arrays.asList("low", "medium", "high"));

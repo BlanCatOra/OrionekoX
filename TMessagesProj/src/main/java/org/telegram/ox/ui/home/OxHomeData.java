@@ -45,20 +45,28 @@ public final class OxHomeData {
         return 0;
     }
 
-    /** 最近对话的 Agent 名。没有返回空串。 */
+    /** 当前活跃对话 Agent 名（Q1=A / LIVE01：与首页胶囊及点击进入的聊天对象严格同源）。 */
     @NonNull
     public static String lastChatAgent(@NonNull Context ctx) {
         try {
-            List<OxAgent> all = OxAgentStore.listAgents();
-            if (all == null || all.isEmpty()) return "";
-            // 取第一个非 archived 的
-            for (OxAgent a : all) {
-                if (!a.archived && a.name != null && !a.name.isEmpty()) return a.name;
+            OxAgent active = OxAgentStore.resolveActiveAgent();
+            if (active != null && active.name != null && !active.name.isEmpty()) {
+                return active.name;
             }
         } catch (Throwable t) {
             OxLog.w("OxHomeData", "读 agent 失败", t);
         }
         return "";
+    }
+
+    /** 当前活跃对话 Agent 是否已有真实对话记录（U13：新装无消息时不伪造「最近与…」）。 */
+    public static boolean hasActiveChatHistory(@NonNull Context ctx) {
+        try {
+            OxAgent active = OxAgentStore.resolveActiveAgent();
+            return active != null && OxAgentStore.hasChatHistory(active.id);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     // ══════════════════════════════════════════════════════
@@ -223,10 +231,13 @@ public final class OxHomeData {
     // 天气
     // ══════════════════════════════════════════════════════
 
-    /** 天气是否已配置。 */
+    /** 天气是否已配置（Q9=A：兼容免 Key 的 Open-Meteo 已选城市/缓存及 weather_api_key）。 */
     public static boolean weatherConfigured(@NonNull Context ctx) {
-        String key = ctx.getSharedPreferences("ox_weather", Context.MODE_PRIVATE)
-                .getString("api_key", "");
+        android.content.SharedPreferences sp =
+                ctx.getSharedPreferences("ox_weather", Context.MODE_PRIVATE);
+        String city = sp.getString("city", "");
+        if (city != null && !city.trim().isEmpty()) return true;
+        String key = sp.getString("weather_api_key", sp.getString("api_key", ""));
         return key != null && !key.trim().isEmpty();
     }
 
@@ -251,6 +262,8 @@ public final class OxHomeData {
     @Nullable
     private static String firstAgentId() {
         try {
+            OxAgent active = OxAgentStore.resolveActiveAgent();
+            if (active != null) return active.id;
             List<OxAgent> all = OxAgentStore.listAgents();
             if (all == null || all.isEmpty()) return null;
             return all.get(0).id;

@@ -1087,11 +1087,159 @@ public class OxMode {
                 Math.max(0f, Math.min(2f, v))).apply();
     }
 
+    // ══════════════════════════════════════════════════════
+    // 全局 Provider 与当前活跃 Agent（Q1=A / LIVE01 / LIVE08）
+    // ══════════════════════════════════════════════════════
+
+    /** 当前默认打开/对话的活跃 Agent ID。空串表示尚未显式指定。 */
+    @NonNull
+    public static String getActiveAgentId() {
+        try {
+            String v = prefs().getString("ox.active_agent_id", "");
+            return v == null ? "" : v.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static void setActiveAgentId(@Nullable String agentId) {
+        try {
+            prefs().edit().putString("ox.active_agent_id",
+                    agentId == null ? "" : agentId.trim()).apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写活跃 Agent 失败", t);
+        }
+    }
+
+    /** 全局默认 Provider 预设 ID（Q1=A 默认 deepseek）。 */
+    @NonNull
+    public static String getGlobalProviderId() {
+        try {
+            String v = prefs().getString("ox.provider.id", "deepseek");
+            return (v == null || v.trim().isEmpty()) ? "deepseek" : v.trim();
+        } catch (Throwable t) {
+            return "deepseek";
+        }
+    }
+
+    public static void setGlobalProviderId(@Nullable String providerId) {
+        try {
+            String next = (providerId == null || providerId.trim().isEmpty())
+                    ? "deepseek" : providerId.trim();
+            prefs().edit().putString("ox.provider.id", next).apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写全局 Provider 失败", t);
+        }
+    }
+
+    /** 全局默认 Base URL。空串表示未配置全局接入。 */
+    @NonNull
+    public static String getGlobalBaseUrl() {
+        try {
+            String v = prefs().getString("ox.provider.base_url", "");
+            return v == null ? "" : v.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static void setGlobalBaseUrl(@Nullable String baseUrl) {
+        try {
+            prefs().edit().putString("ox.provider.base_url",
+                    baseUrl == null ? "" : baseUrl.trim()).apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写全局 Base URL 失败", t);
+        }
+    }
+
+    /** 全局默认 API Key（经 OxVault 封装落盘，不在明文配置里裸存）。 */
+    @NonNull
+    public static String getGlobalApiKey() {
+        try {
+            String raw = prefs().getString("ox.provider.api_key", "");
+            if (raw == null || raw.isEmpty()) return "";
+            String unwrapped = OxVault.unwrap(raw);
+            return unwrapped == null ? "" : unwrapped.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static void setGlobalApiKey(@Nullable String apiKey) {
+        try {
+            String clean = apiKey == null ? "" : apiKey.trim();
+            String stored = clean;
+            if (!clean.isEmpty() && !OxVault.isWrapped(clean)) {
+                String wrapped = OxVault.wrap(clean);
+                if (wrapped != null) stored = wrapped;
+            }
+            prefs().edit().putString("ox.provider.api_key", stored).apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写全局 API Key 失败", t);
+        }
+    }
+
+    /** 全局默认模型 ID。 */
+    @NonNull
+    public static String getGlobalModel() {
+        try {
+            String v = prefs().getString("ox.provider.model", "");
+            if (v != null && !v.trim().isEmpty()) return v.trim();
+            String legacy = prefs().getString("model_label", "");
+            if (legacy != null && !legacy.trim().isEmpty() && !"默认".equals(legacy.trim())) {
+                return legacy.trim();
+            }
+            return "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static void setGlobalModel(@Nullable String model) {
+        try {
+            String clean = model == null ? "" : model.trim();
+            SharedPreferences.Editor ed = prefs().edit().putString("ox.provider.model", clean);
+            if (!clean.isEmpty()) ed.putString("model_label", clean);
+            ed.apply();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "读写全局模型失败", t);
+        }
+    }
+
+    /** 一次性原子更新全局 Provider 四元组。 */
+    public static boolean saveGlobalProvider(@Nullable String providerId,
+                                             @Nullable String baseUrl,
+                                             @Nullable String apiKey,
+                                             @Nullable String model) {
+        try {
+            String pId = (providerId == null || providerId.trim().isEmpty())
+                    ? "deepseek" : providerId.trim();
+            String url = baseUrl == null ? "" : baseUrl.trim();
+            String cleanKey = apiKey == null ? "" : apiKey.trim();
+            String storedKey = cleanKey;
+            if (!cleanKey.isEmpty() && !OxVault.isWrapped(cleanKey)) {
+                String wrapped = OxVault.wrap(cleanKey);
+                if (wrapped != null) storedKey = wrapped;
+            }
+            String mdl = model == null ? "" : model.trim();
+            SharedPreferences.Editor ed = prefs().edit()
+                    .putString("ox.provider.id", pId)
+                    .putString("ox.provider.base_url", url)
+                    .putString("ox.provider.api_key", storedKey)
+                    .putString("ox.provider.model", mdl);
+            if (!mdl.isEmpty()) ed.putString("model_label", mdl);
+            return ed.commit();
+        } catch (Throwable t) {
+            org.telegram.ox.OxLog.e("OxMode", "保存全局 Provider 失败", t);
+            return false;
+        }
+    }
+
     /**
-     * 全局思考强度（LB28）。
+     * 全局思考强度（LB28 / LIVE08）。
      *
-     * <p>auto / low / medium / high。Agent 自己配了就用 Agent 的，没配
-     * 就落回这里——和 chat_temperature 一个模式。
+     * <p>auto / low / medium / high / xhigh / max。Agent 自己配了就用 Agent 的，
+     * 没配（auto）就继承这里。
      */
     @NonNull
     public static String getReasoningEffort() {
@@ -1101,6 +1249,8 @@ public class OxMode {
             case "low":
             case "medium":
             case "high":
+            case "xhigh":
+            case "max":
                 return v;
             default:
                 return "auto";
@@ -1113,6 +1263,8 @@ public class OxMode {
             case "low":
             case "medium":
             case "high":
+            case "xhigh":
+            case "max":
                 break;
             default:
                 next = "auto";

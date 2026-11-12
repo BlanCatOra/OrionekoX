@@ -105,9 +105,9 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         // 2026-11-11：右下角两个按钮 + 元素选择器。
         installPicker(wrap);
-        // 状态栏留白。用系统给的真实高度，不写死 48dp。
+        // 状态栏与手势条安全区：防止底部主按钮与手势区挤压重叠（LIVE03）。
         org.telegram.ox.ui.shell.OxInsets.edgeToEdge(this);
-        org.telegram.ox.ui.shell.OxInsets.applyTop(wrap);
+        org.telegram.ox.ui.shell.OxInsets.applyBoth(wrap);
         org.telegram.ox.ui.motion.OxMotion.fadeSlideInX(wrap,
                 org.telegram.ox.ui.motion.OxMotion.PAGE_ENTER_DX);
 
@@ -134,25 +134,28 @@ public class OxFlowPreviewActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         int size = (int) (44 * dp);
         int margin = (int) (16 * dp);
         int gap = (int) (10 * dp);
+        // LIVE03：将「边界」「选中」抬到 110dp 高度并与右侧 48dp 微调按钮水平错开，彻底消除与底部「进入主页」「设置」的重叠
+        int bottomClearance = (int) (110 * dp);
+        int editFabOffset = (int) ((48 + 10) * dp);
 
         boundsBtn = makeRoundButton("\u8fb9\u754c");
         FrameLayout.LayoutParams lp1 = new FrameLayout.LayoutParams(size, size);
         lp1.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
-        lp1.bottomMargin = margin;
-        lp1.rightMargin = margin + size + gap;
+        lp1.bottomMargin = bottomClearance;
+        lp1.rightMargin = margin + editFabOffset + size + gap;
         wrap.addView(boundsBtn, lp1);
         boundsBtn.setOnClickListener(v -> {
             if (picker == null) return;
             boolean next = !picker.isShowingBounds();
             picker.setShowBounds(next);
-            boundsBtn.setAlpha(next ? 1f : 0.55f);
+            boundsBtn.setAlpha(next ? 1f : 0.78f);
         });
 
         pickBtn = makeRoundButton("\u9009\u4e2d");
         FrameLayout.LayoutParams lp2 = new FrameLayout.LayoutParams(size, size);
         lp2.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
-        lp2.bottomMargin = margin;
-        lp2.rightMargin = margin;
+        lp2.bottomMargin = bottomClearance;
+        lp2.rightMargin = margin + editFabOffset;
         wrap.addView(pickBtn, lp2);
         pickBtn.setOnClickListener(v -> {
             if (picker == null) return;

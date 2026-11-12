@@ -100,30 +100,43 @@ public class OxFlowPreviewView extends FrameLayout {
         addView(root, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ---------- 右下角两个浮动按钮 ----------
+        // U13 / LIVE03：顶部常驻显著「示例」徽章，防止把预览页演示数字误认作真实历史数据
+        TextView demoBanner = new TextView(context);
+        demoBanner.setText("\u793a\u4f8b\u9884\u89c8 \u00b7 \u4ec5\u4f9b\u5916\u89c2\u4e0e\u5143\u7d20\u9009\u62e9");
+        demoBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        demoBanner.setTypeface(OxFonts.medium(context));
+        demoBanner.setIncludeFontPadding(false);
+        demoBanner.setGravity(Gravity.CENTER);
+        demoBanner.setPadding(dp(12), dp(5), dp(12), dp(5));
+        demoBanner.setTag("demoBanner");
+        GradientDrawable bannerBg = new GradientDrawable();
+        bannerBg.setShape(GradientDrawable.RECTANGLE);
+        bannerBg.setCornerRadius(dp(14));
+        bannerBg.setColor(0xCC1E2420);
+        bannerBg.setStroke(Math.max(1, dp(1)), 0x55C8EF6A);
+        demoBanner.setBackground(bannerBg);
+        demoBanner.setTextColor(0xFFEAF7C8);
+        LayoutParams bannerLp = new LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        bannerLp.topMargin = dp(8);
+        addView(demoBanner, bannerLp);
+
+        // ---------- 右下角微调浮动按钮（移除无动作的占位搜索圆钮，抬高避开底部主按钮） ----------
         fabCol = new LinearLayout(context);
         fabCol.setOrientation(LinearLayout.VERTICAL);
         fabCol.setGravity(Gravity.END);
 
-        FrameLayout viewFab = fab("view");
         FrameLayout editFab = fab("edit");
-
-        LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(dp(FAB), dp(FAB));
-        vLp.bottomMargin = dp(FAB_GAP);
-        fabCol.addView(viewFab, vLp);
+        editFab.setContentDescription("\u5fae\u8c03\u5f53\u524d\u9875\u9762");
         fabCol.addView(editFab, new LinearLayout.LayoutParams(dp(FAB), dp(FAB)));
 
         LayoutParams fabLp = new LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.END | Gravity.BOTTOM);
         fabLp.rightMargin = dp(FAB_MARGIN_R);
-        fabLp.bottomMargin = dp(FAB_MARGIN_B);
+        fabLp.bottomMargin = dp(108);
         addView(fabCol, fabLp);
-
-        viewFab.setOnClickListener(v -> {
-            // 预览：什么都不做，保留按钮位置
-        });
-        OxMotion.press(viewFab);
 
         editFab.setOnClickListener(v -> {
             if (onEdit != null) onEdit.onEdit(currentKey());
@@ -204,12 +217,14 @@ public class OxFlowPreviewView extends FrameLayout {
      * 页面没有时贴底，不挡内容。
      */
     private void adjustFabPosition(@NonNull View page) {
-        // 找页面自带的浮动按钮（主页的「编辑」胶囊，tag 是 "edit"）。
-        // 页面 View 里 setTag("edit") 走默认 key，这里能找到。
-        boolean hasOwnFab = page.findViewWithTag("edit") != null;
+        boolean hasBottomBar = page.findViewWithTag("edit") != null
+                || page.findViewWithTag("splashSettings") != null
+                || page.findViewWithTag("splashEnter") != null
+                || "chat".equals(currentKey())
+                || "terminal".equals(currentKey());
         LayoutParams lp = (LayoutParams) fabCol.getLayoutParams();
         if (lp == null) return;
-        lp.bottomMargin = dp(hasOwnFab ? FAB_MARGIN_B : FAB_MARGIN_B_NORMAL);
+        lp.bottomMargin = dp(hasBottomBar ? 108f : 24f);
         fabCol.setLayoutParams(lp);
     }
 
@@ -293,9 +308,9 @@ public class OxFlowPreviewView extends FrameLayout {
         stack.setOrientation(LinearLayout.VERTICAL);
         stack.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        // 在一起
+        // 示例 · 在一起（U13 / LIVE03：显著标明示例，不冒充真实天数）
         TextView label = new TextView(getContext());
-        label.setText("\u5728\u4e00\u8d77");
+        label.setText("\u793a\u4f8b \u00b7 \u5728\u4e00\u8d77");
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         label.setTypeface(OxFonts.regular(getContext()));
         label.setIncludeFontPadding(false);
@@ -350,9 +365,9 @@ public class OxFlowPreviewView extends FrameLayout {
         qLp.topMargin = dp(26);
         stack.addView(quote, qLp);
 
-        // 页码
+        // 页码（显著标注示例）
         TextView page = new TextView(getContext());
-        page.setText("\u65e5\u8bb0 \u00b7 \u7b2c 348 \u9875");
+        page.setText("\u793a\u4f8b \u00b7 \u65e5\u8bb0\u7b2c 348 \u9875");
         page.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         page.setTypeface(OxFonts.regular(getContext()));
         page.setIncludeFontPadding(false);
@@ -422,14 +437,14 @@ public class OxFlowPreviewView extends FrameLayout {
         sLp.leftMargin = dp(12);
         bottom.addView(settings, sLp);
 
-        bottom.setTranslationY(dp(24.7f));
+        // LIVE03：移除导致主按钮与浮动控件挤到底部重叠的 24.7dp 下移偏移
         center.addView(bottom, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(84)));
 
         root.addView(center, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(new View(getContext()), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(24)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(16)));
 
         return root;
     }
@@ -465,8 +480,8 @@ public class OxFlowPreviewView extends FrameLayout {
         org.telegram.ox.ui.chat.OxChatView chat =
                 new org.telegram.ox.ui.chat.OxChatView(getContext());
         chat.setOnBack(this::goBack);
-        chat.setTitle("Puppy");
-        chat.setJumpLabel("3 \u6761\u65b0\u6d88\u606f", "09:41");
+        chat.setTitle("\u793a\u4f8b \u00b7 Puppy");
+        chat.setJumpLabel("\u793a\u4f8b \u00b7 3 \u6761\u65b0\u6d88\u606f", "09:41");
         chat.adapter().setDialogId("preview-dialog");
         chat.adapter().submit(previewMessages());
         return chat;
@@ -574,11 +589,9 @@ public class OxFlowPreviewView extends FrameLayout {
         org.telegram.ox.ui.terminal.OxTerminalView v =
                 new org.telegram.ox.ui.terminal.OxTerminalView(getContext());
         v.setOnBack(this::goBack);
-        v.appendLine("~/OrionekoX $ ./gradlew assembleAfatDebug", 0xFFD8DED9);
-        v.appendLine("Starting a Gradle Daemon", 0xFF7A857C);
-        v.appendLine("> Task :TMessagesProj:compileAfatDebug", 0xFFD8DED9);
-        v.appendLine("FAILED", 0xFFE05252);
-        v.appendLine("Caused by: File google-services.json is missing", 0xFFE05252);
+        v.appendLine("# [\u793a\u4f8b\u7ec8\u7aef\u9884\u89c8\uff0c\u975e\u771f\u5b9e\u4f1a\u8bdd]", 0xFF7A857C);
+        v.appendLine("~/OrionekoX $ echo preview_ok", 0xFFD8DED9);
+        v.appendLine("preview_ok", 0xFF45F08C);
         v.appendLine("~/OrionekoX $ ", 0xFF45F08C);
         return v;
     }

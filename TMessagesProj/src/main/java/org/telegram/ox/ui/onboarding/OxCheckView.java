@@ -170,10 +170,12 @@ public class OxCheckView extends View {
             canvas.drawCircle(cx, cy, r - dp(3f), ringPaint);
             ringPaint.setStrokeWidth(stroke);
         } else {
-            // 未选中：中间填 surface（米白），描边用强调色
-            fillPaint.setColor(surface);
-            canvas.drawCircle(cx, cy, r, fillPaint);
-            ringPaint.setColor(accent);
+            // LIVE06：未选中态使用次要灰描边空心环（不用亮强调色描边），与已选中实心勾明确区分
+            if ((surface >>> 24) != 0) {
+                fillPaint.setColor(surface);
+                canvas.drawCircle(cx, cy, r, fillPaint);
+            }
+            ringPaint.setColor(0x998A928A);
             canvas.drawCircle(cx, cy, r, ringPaint);
         }
 

@@ -46,8 +46,10 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         // 编辑按钮进编辑态：卡片上出现显隐开关和尺寸手柄。
         view.setOnEdit(() -> view.setEditing(true));
 
-        // 右上角更多：弹菜单。三项按用户定：日夜模式、设置、实验性功能。
+        // 右上角更多：弹菜单。四项统一：日夜模式、设置、排布切换、实验性功能。
         view.setOnMore(() -> showMoreMenu(view));
+        // Q6=B：点标题「家」旁的当前 Agent 胶囊切换 Agent 或进入 Agent 管理列表。
+        view.setOnSwitchAgent(() -> showAgentSwitcher(view));
 
         FrameLayout wrap = new org.telegram.ox.ui.shell.OxMaterialScene(this, "home");
         wrap.addView(view, new FrameLayout.LayoutParams(
@@ -120,12 +122,11 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         // 从设置页切了深色风格再返回，这里要重载皮肤。
         // 不重载的话主页还停在旧风格（实测：设置页切暖夜，主页还是纯黑）。
         loadSkinIfNeeded();
-        if (view != null) view.onSkinChanged();
-        // 2026-11-12：从设置页切了首页布局再返回，这里要重新应用。
-        //
-        // 可以调整为我之前说过的非瀑布流首页」。
-        // 不加这行的话设置里选了「列表」，回首页还是瀑布流（实测）。
-        if (view != null) view.applyHomeLayout();
+        if (view != null) {
+            view.refreshActiveAgentData();
+            view.onSkinChanged();
+            view.applyHomeLayout();
+        }
         applySystemBars();
     }
 
@@ -258,7 +259,12 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         }
 
         if (target != null) {
-            startActivity(new android.content.Intent(this, target));
+            android.content.Intent intent = new android.content.Intent(this, target);
+            org.telegram.ox.OxAgent active = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+            if (active != null && ("messages".equals(id) || "memory".equals(id) || "files".equals(id))) {
+                intent.putExtra("agent_id", active.id);
+            }
+            startActivity(intent);
             // 页面进场：淡入 + 从右侧 16dp 滑入。
             overridePendingTransition(
                     org.telegram.ox.ui.motion.OxMotion.pageEnterAnim(this),
@@ -298,13 +304,13 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             moreAnchor.getLocationInWindow(loc);
             float ax = loc[0] + moreAnchor.getWidth() / 2f;
             float ay = loc[1] + moreAnchor.getHeight() / 2f;
-            // G-06：Agent 视图切换从「点标题」挪到这里。
-            String[] softLabels = {"\u6d45\u8272\u6a21\u5f0f", "\u8bbe\u7f6e",
-                    "\u5207\u6362 Agent \u89c6\u56fe", "\u5b9e\u9a8c\u6027\u529f\u80fd"};
+            String[] softLabels = {
+                    dark ? "\u6d45\u8272\u6a21\u5f0f" : "\u6df1\u8272\u6a21\u5f0f",
+                    "\u8bbe\u7f6e",
+                    view.isAgentView() ? "\u5207\u56de\u5bb6\u6392\u5e03" : "\u5207\u6362 Agent \u6392\u5e03",
+                    "\u5b9e\u9a8c\u6027\u529f\u80fd"};
             boolean shown = view.showSoftMenu(softLabels, ax, ay, index -> {
                 if (index == 0) {
-                    // 切深色是换整套皮肤文档，不是只改标志位。
-                    // E-12：用户手动切过就标记，之后不再跟随系统。
                     org.telegram.ox.ui.skin.SkinSwitcher.markUserChose(this);
                     org.telegram.ox.ui.skin.SkinSwitcher.setDark(this, !dark);
                     view.onSkinChanged();
@@ -329,9 +335,11 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         items.add(new org.telegram.ox.ui.chat.OxChatMenu.Item(
                 "settings", "settings", "\u8bbe\u7f6e"));
         items.add(new org.telegram.ox.ui.chat.OxChatMenu.Item(
+                "layout", "grid",
+                view.isAgentView() ? "\u5207\u56de\u5bb6\u6392\u5e03" : "\u5207\u6362 Agent \u6392\u5e03"));
+        items.add(new org.telegram.ox.ui.chat.OxChatMenu.Item(
                 "lab", "palette", "\u5b9e\u9a8c\u6027\u529f\u80fd"));
 
-        // lambda 里要用，先定成 final
         View found = view.findViewWithTag("more");
         final View anchor = found == null ? view : found;
 
@@ -339,15 +347,65 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 new org.telegram.ox.ui.chat.OxChatMenu(this);
         menu.show(anchor, items, id -> {
             if ("theme".equals(id)) {
-                // 切深色是换整套皮肤文档，不是只改标志位
+                org.telegram.ox.ui.skin.SkinSwitcher.markUserChose(this);
                 org.telegram.ox.ui.skin.SkinSwitcher.setDark(this, !dark);
                 view.onSkinChanged();
                 applySystemBars();
             } else if ("settings".equals(id)) {
                 startActivity(new android.content.Intent(this,
                         org.telegram.ox.ui.settings.OxSettingsActivity.class));
+            } else if ("layout".equals(id)) {
+                view.setAgentView(!view.isAgentView());
             } else {
                 showExperimental(anchor);
+            }
+        });
+    }
+
+    /** Q6=B：首页当前 Agent 胶囊点击弹层（切换当前对话 Agent、新建 Agent、进入全部 Agent 管理）。 */
+    private void showAgentSwitcher(@NonNull org.telegram.ox.ui.home.OxHomeView view) {
+        java.util.List<org.telegram.ox.OxAgent> all =
+                new java.util.ArrayList<>();
+        for (org.telegram.ox.OxAgent a : org.telegram.ox.OxAgentStore.listAgents()) {
+            if (a != null && !a.archived) all.add(a);
+        }
+        org.telegram.ox.OxAgent active = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+        String activeId = active == null ? "" : active.id;
+
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[all.size() + 2];
+        for (int i = 0; i < all.size(); i++) {
+            org.telegram.ox.OxAgent a = all.get(i);
+            String emoji = (a.emoji != null && !a.emoji.trim().isEmpty()) ? a.emoji.trim() + " " : "";
+            String name = (a.name != null && !a.name.trim().isEmpty()) ? a.name.trim() : a.id;
+            String model = a.effectiveModel();
+            String sub = a.isEchoMode() ? "\u79bb\u7ebf\u56de\u663e"
+                    : (model.isEmpty() ? "\u5df2\u914d\u7f6e\u63a5\u5165" : model);
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    emoji + name + "  \u00b7  " + sub, false, a.id.equals(activeId));
+        }
+        items[all.size()] = new org.telegram.ox.ui.component.OxDialog.Item(
+                "\uff0b \u65b0\u5efa Agent", false, false);
+        items[all.size() + 1] = new org.telegram.ox.ui.component.OxDialog.Item(
+                "\u7ba1\u7406\u5168\u90e8 Agent", false, false);
+
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "\u5207\u6362 Agent", items, idx -> {
+            if (idx >= 0 && idx < all.size()) {
+                org.telegram.ox.OxAgent picked = all.get(idx);
+                org.telegram.ox.OxMode.setActiveAgentId(picked.id);
+                view.refreshActiveAgentData();
+            } else if (idx == all.size()) {
+                org.telegram.ox.OxAgent created = new org.telegram.ox.OxAgent();
+                created.id = "agent_" + System.currentTimeMillis();
+                created.name = "\u65b0 Agent";
+                created.providerId = org.telegram.ox.OxMode.getGlobalProviderId();
+                org.telegram.ox.ui.chat.OxAgentConfig.show(this, created, () -> {
+                    org.telegram.ox.OxMode.setActiveAgentId(created.id);
+                    view.refreshActiveAgentData();
+                });
+            } else if (idx == all.size() + 1) {
+                startActivity(new android.content.Intent(this,
+                        org.telegram.ox.ui.agents.OxAgentsActivity.class));
             }
         });
     }

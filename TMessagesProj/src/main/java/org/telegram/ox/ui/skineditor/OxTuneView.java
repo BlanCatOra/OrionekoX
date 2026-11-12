@@ -194,27 +194,112 @@ public class OxTuneView extends FrameLayout {
     /** 当前选中的元素 id，决定文本组改的是哪一项。 */
     @NonNull private String pickedId = "";
 
+    /** 各滑块与颜色行的引用，用于进入页面或切换作用域时精确回填（LIVE09 / S05）。 */
+    private final java.util.Map<String, View> sliderRowsByKey = new java.util.HashMap<>();
+    private final java.util.Map<String, View> colorRowsByKey = new java.util.HashMap<>();
+
+    @NonNull
+    private org.telegram.ox.ui.skin.ScopeKey resolveScopeKey() {
+        if (currentScope == null || currentScope.isEmpty()) {
+            return org.telegram.ox.ui.skin.ScopeKey.GLOBAL;
+        }
+        if (currentScope.startsWith("dialog:")) {
+            return org.telegram.ox.ui.skin.ScopeKey.ofDialog(
+                    currentScope.substring("dialog:".length()));
+        }
+        if (currentScope.startsWith("agent:")) {
+            return org.telegram.ox.ui.skin.ScopeKey.ofAgent(
+                    null, currentScope.substring("agent:".length()));
+        }
+        return org.telegram.ox.ui.skin.ScopeKey.GLOBAL;
+    }
+
     /**
-     * 改一个令牌的值，立刻生效。
-     *
-     * <p>写进当前皮肤的 tokens，清引擎缓存，重绘自己。
-     * 值没变就不动，避免拖动时每像素都重绘整页。
+     * 改一个令牌的值，按当前选中的作用域写入并实时刷新预览（LIVE09 / S05）。
      */
     void setToken(@NonNull String key, @NonNull Object value) {
         org.telegram.ox.ui.skin.SkinDocument doc =
                 org.telegram.ox.ui.skin.SkinEngine.document();
         if (doc == null) return;
         try {
-            Object old = doc.tokens.opt(key);
-            if (old != null && old.toString().equals(value.toString())) return;
-            doc.tokens.put(key, value);
+            if (currentScope != null && (currentScope.startsWith("dialog:")
+                    || currentScope.startsWith("agent:"))) {
+                boolean isDialog = currentScope.startsWith("dialog:");
+                String id = currentScope.substring(isDialog ? "dialog:".length() : "agent:".length());
+                org.json.JSONObject existing = isDialog ? doc.dialogScope(id) : doc.agentScope(id);
+                org.json.JSONObject comps = existing == null
+                        ? new org.json.JSONObject()
+                        : new org.json.JSONObject(existing.toString());
+                putComponentField(comps, "chat", key, value);
+                if ("background".equals(key) || "surface".equals(key) || "accent".equals(key)) {
+                    putComponentField(comps, "page", key, value);
+                } else if ("radius".equals(key) || "borderWidth".equals(key)) {
+                    putComponentField(comps, "header", key, value);
+                    putComponentField(comps, "composer", key, value);
+                }
+                if (isDialog) doc.putDialogScope(id, comps);
+                else doc.putAgentScope(id, comps);
+            } else {
+                // 全局作用域：同时写入标准 schema 路径、components.chat 与顶层兼容键
+                doc.tokens.put(key, value);
+                putComponentField(doc.components, "chat", key, value);
+                if ("background".equals(key) || "surface".equals(key) || "accent".equals(key)) {
+                    org.json.JSONObject colorObj = ensureObject(doc.tokens, "color");
+                    colorObj.put(key, value);
+                    if ("background".equals(key)) colorObj.put("bg", value);
+                } else if ("bodySize".equals(key) && value instanceof Number) {
+                    org.json.JSONObject typeObj = ensureObject(doc.tokens, "type");
+                    org.json.JSONObject bodyObj = ensureObject(typeObj, "body");
+                    bodyObj.put("size", ((Number) value).intValue());
+                } else if ("lineHeight".equals(key) && value instanceof Number) {
+                    org.json.JSONObject typeObj = ensureObject(doc.tokens, "type");
+                    org.json.JSONObject bodyObj = ensureObject(typeObj, "body");
+                    double lh = ((Number) value).doubleValue();
+                    bodyObj.put("lineHeight", lh);
+                    bodyObj.put("lineHeightCjk", lh);
+                } else if ("radius".equals(key) && value instanceof Number) {
+                    int rv = ((Number) value).intValue();
+                    org.json.JSONObject radObj = ensureObject(doc.tokens, "radius");
+                    ensureObject(radObj, "md").put("value", rv);
+                    ensureObject(radObj, "lg").put("value", rv);
+                    putComponentField(doc.components, "header", "radius", rv);
+                    putComponentField(doc.components, "composer", "radius", rv);
+                } else if ("borderWidth".equals(key) && value instanceof Number) {
+                    double bw = ((Number) value).doubleValue();
+                    putComponentField(doc.components, "header", "borderWidth", bw);
+                    putComponentField(doc.components, "composer", "borderWidth", bw);
+                } else if ("duration".equals(key) && value instanceof Number) {
+                    org.json.JSONObject motionObj = ensureObject(doc.tokens, "motion");
+                    org.json.JSONObject durObj = ensureObject(motionObj, "duration");
+                    ensureObject(durObj, "base").put("ms", ((Number) value).intValue());
+                }
+            }
             org.telegram.ox.ui.skin.SkinEngine.invalidateCache();
+            updateColorRowDisplay(key, value);
             applyStyle();
-            // 通知外面皮肤变了
             if (onTokenChanged != null) onTokenChanged.onTokenChanged(key, value);
         } catch (Throwable t) {
-        org.telegram.ox.OxLog.w("OxTuneView", "操作失败", t);
+            org.telegram.ox.OxLog.w("OxTuneView", "操作失败", t);
         }
+    }
+
+    private static org.json.JSONObject ensureObject(
+            @NonNull org.json.JSONObject parent, @NonNull String key) throws org.json.JSONException {
+        org.json.JSONObject child = parent.optJSONObject(key);
+        if (child == null) {
+            child = new org.json.JSONObject();
+            parent.put(key, child);
+        }
+        return child;
+    }
+
+    private static void putComponentField(
+            @NonNull org.json.JSONObject components,
+            @NonNull String componentId,
+            @NonNull String field,
+            @NonNull Object value) throws org.json.JSONException {
+        org.json.JSONObject comp = ensureObject(components, componentId);
+        comp.put(field, value);
     }
 
     /** 改一个颜色令牌，立刻生效。 */
@@ -457,10 +542,16 @@ public class OxTuneView extends FrameLayout {
 
         // ---------- 颜色组 ----------
         // 每行绑一个令牌名，点行把它设成当前编辑目标。
-        LinearLayout colorCard = groupCard("color", "\u989c\u8272", 6, true);
-        groupBody(colorCard).addView(colorRow("\u80cc\u666f", "#F6F2E9", 0xFFF6F2E9, "background"));
-        groupBody(colorCard).addView(colorRow("\u8868\u9762", "#FFFCF3", 0xFFFFFCF3, "surface"));
-        groupBody(colorCard).addView(colorRow("\u5f3a\u8c03", "#C8EF6A", 0xFFC8EF6A, "accent"));
+        LinearLayout colorCard = groupCard("color", "\u989c\u8272", 3, true);
+        View bgRow = colorRow("\u80cc\u666f", "#F6F2E9", 0xFFF6F2E9, "background");
+        View sfRow = colorRow("\u8868\u9762", "#FFFCF3", 0xFFFFFCF3, "surface");
+        View acRow = colorRow("\u5f3a\u8c03", "#C8EF6A", 0xFFC8EF6A, "accent");
+        colorRowsByKey.put("background", bgRow);
+        colorRowsByKey.put("surface", sfRow);
+        colorRowsByKey.put("accent", acRow);
+        groupBody(colorCard).addView(bgRow);
+        groupBody(colorCard).addView(sfRow);
+        groupBody(colorCard).addView(acRow);
         content.addView(colorCard, cardLp(-1f, CARD_GAP));
 
         // ---------- 文本组 ----------
@@ -618,41 +709,53 @@ public class OxTuneView extends FrameLayout {
 
         // ---------- 排版组 ----------
         // 正文字号 12..22sp，行高 1.2..2.2x
-        LinearLayout typeCard = groupCard("type", "\u6392\u7248", 4, true);
-        groupBody(typeCard).addView(sliderRow("\u6b63\u6587\u5b57\u53f7",
+        LinearLayout typeCard = groupCard("type", "\u6392\u7248", 2, true);
+        View bodySizeSlider = sliderRow("\u6b63\u6587\u5b57\u53f7",
                 "16sp", "12sp", "22sp", 0.4f,
                 p -> Math.round(12 + p * 10) + "sp",
-                p -> setToken("bodySize", Math.round(12 + p * 10))));
-        groupBody(typeCard).addView(sliderRow("\u884c\u9ad8",
+                p -> setToken("bodySize", Math.round(12 + p * 10)));
+        View lineHeightSlider = sliderRow("\u884c\u9ad8",
                 "1.7x", "1.2x", "2.2x", 0.5f,
                 p -> String.format(java.util.Locale.US, "%.1fx", 1.2f + p),
-                p -> setToken("lineHeight", Math.round((1.2f + p) * 10) / 10f)));
+                p -> setToken("lineHeight", Math.round((1.2f + p) * 10) / 10f));
+        sliderRowsByKey.put("bodySize", bodySizeSlider);
+        sliderRowsByKey.put("lineHeight", lineHeightSlider);
+        groupBody(typeCard).addView(bodySizeSlider);
+        groupBody(typeCard).addView(lineHeightSlider);
         content.addView(typeCard, cardLp(-1f, CARD_GAP));
 
         // ---------- 形状组 ----------
         // 圆角 0..32dp，边框 0..4dp
-        LinearLayout shapeCard = groupCard("shape", "\u5f62\u72b6", 3, false);
-        groupBody(shapeCard).addView(sliderRow("\u5706\u89d2",
+        LinearLayout shapeCard = groupCard("shape", "\u5f62\u72b6", 2, false);
+        View radiusSlider = sliderRow("\u5706\u89d2",
                 "23dp", "0dp", "32dp", 0.72f,
                 p -> Math.round(p * 32) + "dp",
-                p -> setToken("radius", Math.round(p * 32))));
-        groupBody(shapeCard).addView(sliderRow("\u8fb9\u6846",
-                "1dp", "0dp", "4dp", 0.25f,
+                p -> setToken("radius", Math.round(p * 32)));
+        View borderSlider = sliderRow("\u8fb9\u6846",
+                "1.0dp", "0dp", "4dp", 0.25f,
                 p -> String.format(java.util.Locale.US, "%.1fdp", p * 4),
-                p -> setToken("borderWidth", Math.round(p * 40) / 10f)));
+                p -> setToken("borderWidth", Math.round(p * 40) / 10f));
+        sliderRowsByKey.put("radius", radiusSlider);
+        sliderRowsByKey.put("borderWidth", borderSlider);
+        groupBody(shapeCard).addView(radiusSlider);
+        groupBody(shapeCard).addView(borderSlider);
         content.addView(shapeCard, cardLp(-1f, CARD_GAP));
 
         // ---------- 动效组 ----------
         // 时长 0..600ms，缓动 0..1
         LinearLayout motionCard = groupCard("motion", "\u52a8\u6548", 2, false);
-        groupBody(motionCard).addView(sliderRow("\u65f6\u957f",
+        View durationSlider = sliderRow("\u65f6\u957f",
                 "240ms", "0ms", "600ms", 0.4f,
                 p -> Math.round(p * 600) + "ms",
-                p -> setToken("duration", Math.round(p * 600))));
-        groupBody(motionCard).addView(sliderRow("\u7f13\u52a8",
-                "0.3", "0", "1", 0.3f,
+                p -> setToken("duration", Math.round(p * 600)));
+        View easingSlider = sliderRow("\u7f13\u52a8",
+                "0.30", "0", "1", 0.3f,
                 p -> String.format(java.util.Locale.US, "%.2f", p),
-                p -> setToken("easing", Math.round(p * 100) / 100f)));
+                p -> setToken("easing", Math.round(p * 100) / 100f));
+        sliderRowsByKey.put("duration", durationSlider);
+        sliderRowsByKey.put("easing", easingSlider);
+        groupBody(motionCard).addView(durationSlider);
+        groupBody(motionCard).addView(easingSlider);
         content.addView(motionCard, cardLp(-1f, CARD_GAP));
 
         scroll.addView(content, new FrameLayout.LayoutParams(
@@ -688,8 +791,23 @@ public class OxTuneView extends FrameLayout {
         org.telegram.ox.ui.motion.OxMotion.press(applyBtn);
 
         setPicked("\u5df2\u9009\u4e2d \u00b7 \u6d88\u606f\u6c14\u6ce1\u5706\u89d2");
-        setAccent("#C8EF6A", 0xFFC8EF6A);
-
+        hueBar.setOnPickHue(color -> {
+            String hex = String.format("#%06X", 0xFFFFFF & color);
+            setAccent(hex, color);
+            setColorToken(editingToken, color);
+        });
+        valueBar.setOnPickValue(color -> {
+            String hex = String.format("#%06X", 0xFFFFFF & color);
+            accentHex.setText(hex);
+            if (hexInput != null) hexInput.setText(hex);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.RECTANGLE);
+            d.setColor(color);
+            d.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_SMALL));
+            accentSwatch.setBackground(d);
+            setColorToken(editingToken, color);
+        });
+        syncFromDocument();
         applyStyle();
     }
 
@@ -726,6 +844,142 @@ public class OxTuneView extends FrameLayout {
         currentScope = scope;
         if (scopeView != null) {
             scopeView.setText(label == null || label.isEmpty() ? "\u5168\u5c40" : label);
+        }
+        syncFromDocument();
+        applyStyle();
+    }
+
+    /**
+     * 从当前 SkinEngine 文档及当前选中作用域回填全部滑块、色块和预览卡（LIVE09 / S05）。
+     */
+    public void syncFromDocument() {
+        org.telegram.ox.ui.skin.SkinDocument doc =
+                org.telegram.ox.ui.skin.SkinEngine.document();
+        org.telegram.ox.ui.skin.ScopeKey sk = resolveScopeKey();
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, sk);
+        ResolvedStyle chat = SkinEngine.resolve("chat", null, SkinEngine.STATE_DEFAULT, sk);
+        ResolvedStyle header = SkinEngine.resolve("header", null, SkinEngine.STATE_DEFAULT, sk);
+
+        int bg = page.color("background", 0xFFF6F2E9);
+        int sf = page.color("surface", 0xFFFFFCF3);
+        int ac = page.color("accent", 0xFFC8EF6A);
+        updateColorRowView(colorRowsByKey.get("background"), bg);
+        updateColorRowView(colorRowsByKey.get("surface"), sf);
+        updateColorRowView(colorRowsByKey.get("accent"), ac);
+        int activeColor = "background".equals(editingToken) ? bg
+                : ("surface".equals(editingToken) ? sf : ac);
+        setAccent(String.format("#%06X", 0xFFFFFF & activeColor), activeColor);
+
+        float bodySize = chat.dimen("bodySize", -1f);
+        if (bodySize <= 0f && doc != null) {
+            double flat = doc.tokens.optDouble("bodySize", -1.0);
+            if (flat > 0) bodySize = (float) flat;
+            else {
+                org.json.JSONObject t = doc.tokens.optJSONObject("type");
+                org.json.JSONObject b = t == null ? null : t.optJSONObject("body");
+                if (b != null) bodySize = (float) b.optDouble("size", 16.0);
+            }
+        }
+        if (bodySize <= 0f) bodySize = 16f;
+        bodySize = Math.max(12f, Math.min(22f, bodySize));
+        updateSliderRowView(sliderRowsByKey.get("bodySize"),
+                (bodySize - 12f) / 10f, Math.round(bodySize) + "sp");
+
+        float lineHeight = chat.dimen("lineHeight", -1f);
+        if (lineHeight <= 0f && doc != null) {
+            double flat = doc.tokens.optDouble("lineHeight", -1.0);
+            if (flat > 0) lineHeight = (float) flat;
+            else {
+                org.json.JSONObject t = doc.tokens.optJSONObject("type");
+                org.json.JSONObject b = t == null ? null : t.optJSONObject("body");
+                if (b != null) lineHeight = (float) b.optDouble("lineHeightCjk",
+                        b.optDouble("lineHeight", 1.7));
+            }
+        }
+        if (lineHeight <= 0f) lineHeight = 1.7f;
+        lineHeight = Math.max(1.2f, Math.min(2.2f, lineHeight));
+        updateSliderRowView(sliderRowsByKey.get("lineHeight"),
+                lineHeight - 1.2f, String.format(java.util.Locale.US, "%.1fx", lineHeight));
+
+        float radius = chat.dimen("radius", header.dimen("radius", -1f));
+        if (radius < 0f && doc != null) {
+            radius = (float) doc.tokens.optDouble("radius", 23.0);
+        }
+        if (radius < 0f) radius = 23f;
+        radius = Math.max(0f, Math.min(32f, radius));
+        updateSliderRowView(sliderRowsByKey.get("radius"),
+                radius / 32f, Math.round(radius) + "dp");
+
+        float borderW = chat.dimen("borderWidth", header.dimen("borderWidth", -1f));
+        if (borderW < 0f && doc != null) {
+            borderW = (float) doc.tokens.optDouble("borderWidth", 1.0);
+        }
+        if (borderW < 0f) borderW = 1f;
+        borderW = Math.max(0f, Math.min(4f, borderW));
+        updateSliderRowView(sliderRowsByKey.get("borderWidth"),
+                borderW / 4f, String.format(java.util.Locale.US, "%.1fdp", borderW));
+
+        float duration = chat.dimen("duration", -1f);
+        if (duration < 0f && doc != null) {
+            double flat = doc.tokens.optDouble("duration", -1.0);
+            if (flat >= 0) duration = (float) flat;
+            else {
+                org.json.JSONObject m = doc.tokens.optJSONObject("motion");
+                org.json.JSONObject d = m == null ? null : m.optJSONObject("duration");
+                org.json.JSONObject base = d == null ? null : d.optJSONObject("base");
+                if (base != null) duration = (float) base.optDouble("ms", 240.0);
+            }
+        }
+        if (duration < 0f) duration = 240f;
+        duration = Math.max(0f, Math.min(600f, duration));
+        updateSliderRowView(sliderRowsByKey.get("duration"),
+                duration / 600f, Math.round(duration) + "ms");
+
+        float easing = chat.dimen("easing", -1f);
+        if (easing < 0f && doc != null) {
+            easing = (float) doc.tokens.optDouble("easing", 0.3);
+        }
+        if (easing < 0f) easing = 0.3f;
+        easing = Math.max(0f, Math.min(1f, easing));
+        updateSliderRowView(sliderRowsByKey.get("easing"),
+                easing, String.format(java.util.Locale.US, "%.2f", easing));
+    }
+
+    private void updateColorRowDisplay(@NonNull String key, @NonNull Object value) {
+        View row = colorRowsByKey.get(key);
+        if (row == null) return;
+        int parsed = parseHex(value.toString(), 0xFFC8EF6A);
+        updateColorRowView(row, parsed);
+    }
+
+    private void updateColorRowView(@Nullable View row, int color) {
+        if (row == null) return;
+        String hex = String.format("#%06X", 0xFFFFFF & color);
+        View h = row.findViewWithTag("rowHex");
+        if (h instanceof TextView) ((TextView) h).setText(hex);
+        View sw = row.findViewWithTag("rowSwatch");
+        if (sw != null) {
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.RECTANGLE);
+            d.setColor(color);
+            d.setCornerRadius(dp(SWATCH_RADIUS));
+            d.setStroke(dp(1), 0x2E000000);
+            sw.setBackground(d);
+        }
+    }
+
+    private static void updateSliderRowView(@Nullable View row, float progress, @NonNull String text) {
+        if (row == null) return;
+        View val = row.findViewWithTag("sliderValue");
+        if (val instanceof TextView) ((TextView) val).setText(text);
+        if (row instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) row;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View c = g.getChildAt(i);
+                if (c instanceof SliderTrack) {
+                    ((SliderTrack) c).setProgress(progress);
+                }
+            }
         }
     }
 
@@ -1059,7 +1313,9 @@ public class OxTuneView extends FrameLayout {
                 editingToken = token;
                 editingLabel = name;
                 setPicked("\u5df2\u9009\u4e2d \u00b7 " + name);
-                setAccent(hex, color);
+                String curHex = h.getText() == null ? hex : h.getText().toString();
+                int curColor = parseHex(curHex, color);
+                setAccent(curHex, curColor);
                 org.telegram.ox.ui.motion.OxMotion.press(row);
             });
         }
@@ -1174,7 +1430,9 @@ public class OxTuneView extends FrameLayout {
     }
 
     private void applyStyle() {
-        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null);
+        org.telegram.ox.ui.skin.ScopeKey sk = resolveScopeKey();
+        ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, sk);
+        ResolvedStyle chatStyle = SkinEngine.resolve("chat", null, SkinEngine.STATE_DEFAULT, sk);
         int bg = page.color("background", 0xFFF6F2E9);
         int fg = page.color("foreground", 0xFF0A251F);
         int muted = page.color("muted", 0xFF666D60);
@@ -1193,12 +1451,14 @@ public class OxTuneView extends FrameLayout {
         View back = root.findViewWithTag("back");
         if (back != null) ((ImageView) back).setColorFilter(fg);
 
-        // 预览卡
+        // 预览卡（实时预览字号、行高、圆角与描边宽度）
+        float pvRadius = chatStyle.dimen("radius", CARD_RADIUS);
+        float pvStroke = chatStyle.dimen("borderWidth", 1f);
         GradientDrawable pvDraw = new GradientDrawable();
         pvDraw.setShape(GradientDrawable.RECTANGLE);
         pvDraw.setColor(bg);
-        pvDraw.setCornerRadius(dp(CARD_RADIUS));
-        pvDraw.setStroke(dp(1), border);
+        pvDraw.setCornerRadius(dp(Math.max(0f, pvRadius)));
+        pvDraw.setStroke(Math.max(0, dp(pvStroke)), border);
         previewCard.setBackground(pvDraw);
 
         for (String tag : new String[]{"previewAvatarIn", "previewAvatarOut"}) {
@@ -1211,9 +1471,16 @@ public class OxTuneView extends FrameLayout {
             v.setBackground(d);
             ((TextView) v).setTextColor(tag.endsWith("Out") ? accentText : muted);
         }
+        float pvSp = org.telegram.ox.ui.chat.OxChatSpec.bodySp(sk);
+        float pvLh = org.telegram.ox.ui.chat.OxChatSpec.bodyLineMult(sk);
         for (String tag : new String[]{"previewTextIn", "previewTextOut"}) {
             View v = previewCard.findViewWithTag(tag);
-            if (v != null) ((TextView) v).setTextColor(fg);
+            if (v instanceof TextView) {
+                TextView tv = (TextView) v;
+                tv.setTextColor(fg);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, pvSp);
+                tv.setLineSpacing(0f, pvLh);
+            }
         }
 
         // 已选中行
@@ -1336,11 +1603,33 @@ public class OxTuneView extends FrameLayout {
         @NonNull private final RectF rect = new RectF();
         private final float radius;
 
+        @Nullable private java.util.function.IntConsumer onPickHue;
+
         HueBar(@NonNull Context context) {
             super(context);
             radius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, BAR_RADIUS,
                     getResources().getDisplayMetrics());
             paint.setStyle(Paint.Style.FILL);
+            setClickable(true);
+        }
+
+        void setOnPickHue(@Nullable java.util.function.IntConsumer l) {
+            onPickHue = l;
+        }
+
+        @Override
+        public boolean onTouchEvent(@NonNull android.view.MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN
+                    || action == android.view.MotionEvent.ACTION_MOVE) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                int w = Math.max(1, getWidth());
+                float ratio = Math.max(0f, Math.min(1f, event.getX() / w));
+                int rgb = 0xFF000000 | hsvToRgb(ratio * 360f, 0.85f, 0.95f);
+                if (onPickHue != null) onPickHue.accept(rgb);
+                return true;
+            }
+            return super.onTouchEvent(event);
         }
 
         @Override
@@ -1403,11 +1692,46 @@ public class OxTuneView extends FrameLayout {
         private final float radius;
         private int base = 0xFFC8EF6A;
 
+        @Nullable private java.util.function.IntConsumer onPickValue;
+
         ValueBar(@NonNull Context context) {
             super(context);
             radius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, BAR_RADIUS,
                     getResources().getDisplayMetrics());
             paint.setStyle(Paint.Style.FILL);
+            setClickable(true);
+        }
+
+        void setOnPickValue(@Nullable java.util.function.IntConsumer l) {
+            onPickValue = l;
+        }
+
+        @Override
+        public boolean onTouchEvent(@NonNull android.view.MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN
+                    || action == android.view.MotionEvent.ACTION_MOVE) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                int w = Math.max(1, getWidth());
+                float ratio = Math.max(0f, Math.min(1f, event.getX() / w));
+                int c;
+                if (ratio <= 0.5f) {
+                    c = blendColor(0xFFFFFFFF, base, ratio * 2f);
+                } else {
+                    c = blendColor(base, 0xFF000000, (ratio - 0.5f) * 2f);
+                }
+                if (onPickValue != null) onPickValue.accept(c);
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
+
+        private static int blendColor(int a, int b, float t) {
+            float r = Math.max(0f, Math.min(1f, t));
+            int rr = Math.round(android.graphics.Color.red(a) * (1f - r) + android.graphics.Color.red(b) * r);
+            int gg = Math.round(android.graphics.Color.green(a) * (1f - r) + android.graphics.Color.green(b) * r);
+            int bb = Math.round(android.graphics.Color.blue(a) * (1f - r) + android.graphics.Color.blue(b) * r);
+            return 0xFF000000 | (rr << 16) | (gg << 8) | bb;
         }
 
         @Override
