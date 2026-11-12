@@ -222,7 +222,10 @@ public final class OxChatSession {
             entries.add(entry);
         });
         if(saved){
-            if(groupId==0&&agentId!=null)org.telegram.ox.memory.OxMemoryLayers.recordL0Turn(agentId,key,entry.id,"user",entry.content);
+            if(groupId==0&&agentId!=null){
+                org.telegram.ox.memory.OxMemoryLayers.recordL0Turn(agentId,key,entry.id,"user",entry.content);
+                if(!entry.unattended)OxAutoWakePolicy.onUserReplied(agentId);
+            }
             IO.execute(this::refreshAndStart);
         }else report("发送记录保存失败，正文与附件已保留。");
         return saved;
@@ -474,6 +477,7 @@ public final class OxChatSession {
                 question=new Question(name,args,config.name==null?config.id:config.name,decision);publish();
             });
             if(harness)running.setHarnessConversation(harnessOwner,job.userId,harnessRows,harnessFiles);
+            running.setUnattended(user.unattended);
             running.setCheckpoint((wire,outcome,toolName,saved)->IO.execute(()->{
                 if(!token.equals(activeToken)){OxRuntime.runOnUi(()->saved.onDecision(false));return;}
                 boolean ok=saveWire(job,config,wire,outcome,toolName,splitMode,splitRules);

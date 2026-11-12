@@ -93,9 +93,45 @@ public class OxWorkflowPage extends org.telegram.ox.ui.shell.OxMaterialActivity 
             list = new ArrayList<>();
         }
 
+        // M6.6 / M6.7 / Q10=A：自动唤醒总控、夜间安静时段、频次上限、Token 预算与分项动作授权
+        col.addView(OxRows.groupTitle(this, "自动唤醒与安全边界"), OxRows.lp(this));
+        LinearLayout policyCard = OxRows.card(this);
+        boolean wakeOn = org.telegram.ox.OxMode.isAutoWakeEnabled();
+        policyCard.addView(OxRows.switchRow(this, "启用后台自动唤醒",
+                "默认关闭；关闭时不自动执行定时唤醒（不影响手动立即运行与正在运行的终端）",
+                wakeOn, next -> {
+                    org.telegram.ox.OxMode.setAutoWakeEnabled(next);
+                    if (next) OxWorkflowScheduler.rescheduleAll(this);
+                    rebuild();
+                }));
+        policyCard.addView(OxRows.divider(this));
+        String quietText = String.format(java.util.Locale.US, "%02d:00–%02d:00",
+                org.telegram.ox.OxMode.getAutoWakeQuietStart(),
+                org.telegram.ox.OxMode.getAutoWakeQuietEnd());
+        policyCard.addView(OxRows.pickerRow(this, "夜间安静时段", quietText, this::pickQuietHours));
+        policyCard.addView(OxRows.divider(this));
+        String freqText = "每日 " + org.telegram.ox.OxMode.getAutoWakeDailyCap()
+                + " 次 · 间隔 " + org.telegram.ox.OxMode.getAutoWakeMinIntervalHours()
+                + "h · 未回 " + org.telegram.ox.OxMode.getAutoWakeUnansweredLimit() + " 次暂停";
+        policyCard.addView(OxRows.pickerRow(this, "频次与打扰上限", freqText, this::pickRhythmCaps));
+        policyCard.addView(OxRows.divider(this));
+        policyCard.addView(OxRows.pickerRow(this, "单次预估 Token 预算",
+                org.telegram.ox.OxMode.getAutoWakeTokenBudget() + " tok", this::pickTokenBudget));
+        policyCard.addView(OxRows.divider(this));
+        policyCard.addView(OxRows.switchRow(this, "允许写入信件草稿",
+                "后台仅写带 [自动草稿] 标记的本地信箱，严禁自动外发邮件",
+                org.telegram.ox.OxMode.isAutoWakeAllowDrafts(),
+                org.telegram.ox.OxMode::setAutoWakeAllowDrafts));
+        policyCard.addView(OxRows.divider(this));
+        policyCard.addView(OxRows.switchRow(this, "允许落会话消息并通知",
+                "关闭时仅记录工作流日志，不弹本地通知；后台永不执行跨应用无障碍操作",
+                org.telegram.ox.OxMode.isAutoWakeAllowChatMessage(),
+                org.telegram.ox.OxMode::setAutoWakeAllowChatMessage));
+        col.addView(policyCard, OxRows.lp(this));
+
         col.addView(OxRows.note(this,
-                "到点自动让某个 Agent 跑一段提示词。时间到之前进程被杀也没关系，"
-                        + "排程存在系统闹钟里，开机后会自动恢复。"), OxRows.lp(this));
+                "受系统省电与 Doze 策略约束，系统闹钟不承诺秒级精确或永不被回收；"
+                        + "本页调度与正在运行的终端任务独立，不会关闭你的活跃终端会话。"), OxRows.lp(this));
         col.addView(OxRows.gap(this, 6));
 
         if (list.isEmpty()) {
@@ -350,7 +386,8 @@ public class OxWorkflowPage extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 android.content.Intent svc = new android.content.Intent(
                         app, org.telegram.ox.OxWorkflowService.class)
                         .setAction(org.telegram.ox.OxWorkflowScheduler.ACTION_RUN)
-                        .putExtra(org.telegram.ox.OxWorkflowScheduler.EXTRA_ID, w.id);
+                        .putExtra(org.telegram.ox.OxWorkflowScheduler.EXTRA_ID, w.id)
+                        .putExtra("manual_run", true);
                 if (android.os.Build.VERSION.SDK_INT >= 26) {
                     app.startForegroundService(svc);
                 } else {
@@ -375,6 +412,59 @@ public class OxWorkflowPage extends org.telegram.ox.ui.shell.OxMaterialActivity 
     }
 
     /** H-01：播放三角 / 运行中转圈。 */
+    private void pickQuietHours() {
+        final int[][] presets = {
+                {23, 8},
+                {22, 7},
+                {0, 7},
+                {23, 9}
+        };
+        String[] labels = {
+                "23:00–08:00（默认）",
+                "22:00–07:00（早睡）",
+                "00:00–07:00（晚睡）",
+                "23:00–09:00（长休）"
+        };
+        OxDialog.list(this, labels, idx -> {
+            if (idx < 0 || idx >= presets.length) return;
+            org.telegram.ox.OxMode.setAutoWakeQuietStart(presets[idx][0]);
+            org.telegram.ox.OxMode.setAutoWakeQuietEnd(presets[idx][1]);
+            rebuild();
+        });
+    }
+
+    private void pickRhythmCaps() {
+        final int[][] presets = {
+                {5, 2, 3},
+                {3, 4, 2},
+                {8, 1, 4},
+                {1, 12, 1}
+        };
+        String[] labels = {
+                "每日 5 次 · 间隔 2h · 未回 3 次暂停（默认）",
+                "每日 3 次 · 间隔 4h · 未回 2 次暂停（低打扰）",
+                "每日 8 次 · 间隔 1h · 未回 4 次暂停（高频）",
+                "每日 1 次 · 间隔 12h · 未回 1 次暂停（极简）"
+        };
+        OxDialog.list(this, labels, idx -> {
+            if (idx < 0 || idx >= presets.length) return;
+            org.telegram.ox.OxMode.setAutoWakeDailyCap(presets[idx][0]);
+            org.telegram.ox.OxMode.setAutoWakeMinIntervalHours(presets[idx][1]);
+            org.telegram.ox.OxMode.setAutoWakeUnansweredLimit(presets[idx][2]);
+            rebuild();
+        });
+    }
+
+    private void pickTokenBudget() {
+        final int[] budgets = {2000, 4000, 8000, 16000};
+        String[] labels = {"2000 tok（轻量）", "4000 tok（默认）", "8000 tok（中长）", "16000 tok（深度）"};
+        OxDialog.list(this, labels, idx -> {
+            if (idx < 0 || idx >= budgets.length) return;
+            org.telegram.ox.OxMode.setAutoWakeTokenBudget(budgets[idx]);
+            rebuild();
+        });
+    }
+
     private static final class PlayTriangleView extends View {
         private final android.graphics.Paint paint = new android.graphics.Paint(
                 android.graphics.Paint.ANTI_ALIAS_FLAG);

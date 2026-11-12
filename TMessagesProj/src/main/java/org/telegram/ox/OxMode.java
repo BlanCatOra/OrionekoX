@@ -1298,4 +1298,115 @@ public class OxMode {
     public static void setShowRail(boolean v) {
         prefs().edit().putBoolean("chat_show_rail", v).apply();
     }
+
+    // ══════════════════════════════════════════════════════
+    // 自动唤醒与夜间/频次政策（M6.6 / M6.7 / Q10=A）
+    // ══════════════════════════════════════════════════════
+
+    /** 自动唤醒总开关：严格默认关闭（Q10=A）。 */
+    public static boolean isAutoWakeEnabled() {
+        return prefs().getBoolean("ox.autowake.enabled", false);
+    }
+
+    public static void setAutoWakeEnabled(boolean on) {
+        prefs().edit().putBoolean("ox.autowake.enabled", on).apply();
+    }
+
+    public static int getAutoWakeQuietStart() {
+        return OxPersonaDefaults.clampHour(
+                prefs().getInt("ox.autowake.quiet_start", OxPersonaDefaults.QUIET_START_HOUR));
+    }
+
+    public static void setAutoWakeQuietStart(int hour) {
+        prefs().edit().putInt("ox.autowake.quiet_start",
+                OxPersonaDefaults.clampHour(hour)).apply();
+    }
+
+    public static int getAutoWakeQuietEnd() {
+        return OxPersonaDefaults.clampHour(
+                prefs().getInt("ox.autowake.quiet_end", OxPersonaDefaults.QUIET_END_HOUR));
+    }
+
+    public static void setAutoWakeQuietEnd(int hour) {
+        prefs().edit().putInt("ox.autowake.quiet_end",
+                OxPersonaDefaults.clampHour(hour)).apply();
+    }
+
+    public static int getAutoWakeDailyCap() {
+        return OxPersonaDefaults.clampDailyCap(
+                prefs().getInt("ox.autowake.daily_cap", OxPersonaDefaults.DAILY_CAP));
+    }
+
+    public static void setAutoWakeDailyCap(int cap) {
+        prefs().edit().putInt("ox.autowake.daily_cap",
+                OxPersonaDefaults.clampDailyCap(cap)).apply();
+    }
+
+    public static int getAutoWakeMinIntervalHours() {
+        return OxPersonaDefaults.clampMinInterval(
+                prefs().getInt("ox.autowake.min_interval_h", OxPersonaDefaults.MIN_INTERVAL_HOURS));
+    }
+
+    public static void setAutoWakeMinIntervalHours(int hours) {
+        prefs().edit().putInt("ox.autowake.min_interval_h",
+                OxPersonaDefaults.clampMinInterval(hours)).apply();
+    }
+
+    public static int getAutoWakeUnansweredLimit() {
+        return Math.max(1, Math.min(20,
+                prefs().getInt("ox.autowake.unanswered_limit", OxPersonaDefaults.UNANSWERED_LIMIT)));
+    }
+
+    public static void setAutoWakeUnansweredLimit(int limit) {
+        prefs().edit().putInt("ox.autowake.unanswered_limit",
+                Math.max(1, Math.min(20, limit))).apply();
+    }
+
+    /** 单次自动唤醒预估/约束 token 预算（成本可见）。 */
+    public static int getAutoWakeTokenBudget() {
+        return Math.max(512, Math.min(32000,
+                prefs().getInt("ox.autowake.token_budget", 4000)));
+    }
+
+    public static void setAutoWakeTokenBudget(int tokens) {
+        prefs().edit().putInt("ox.autowake.token_budget",
+                Math.max(512, Math.min(32000, tokens))).apply();
+    }
+
+    /** 分项授权：是否允许后台唤醒生成带 [自动草稿] 标记的应用内信件草稿。 */
+    public static boolean isAutoWakeAllowDrafts() {
+        return prefs().getBoolean("ox.autowake.allow_drafts", true);
+    }
+
+    public static void setAutoWakeAllowDrafts(boolean allow) {
+        prefs().edit().putBoolean("ox.autowake.allow_drafts", allow).apply();
+    }
+
+    /** 分项授权：是否允许后台唤醒直接落会话消息并发本地通知。 */
+    public static boolean isAutoWakeAllowChatMessage() {
+        return prefs().getBoolean("ox.autowake.allow_chat", true);
+    }
+
+    public static void setAutoWakeAllowChatMessage(boolean allow) {
+        prefs().edit().putBoolean("ox.autowake.allow_chat", allow).apply();
+    }
+
+    @NonNull
+    public static String getAutoWakeSentTimestampsCsv(@NonNull String agentId) {
+        String v = prefs().getString("ox.autowake.sent." + agentId, "");
+        return v == null ? "" : v;
+    }
+
+    public static int getAutoWakeUnanswered(@NonNull String agentId) {
+        return Math.max(0, prefs().getInt("ox.autowake.unans." + agentId, 0));
+    }
+
+    public static void setAutoWakeState(@NonNull String agentId,
+                                        @NonNull String sentCsv,
+                                        int unanswered) {
+        prefs().edit()
+                .putString("ox.autowake.sent." + agentId, sentCsv)
+                .putInt("ox.autowake.unans." + agentId, Math.max(0, unanswered))
+                .apply();
+    }
 }

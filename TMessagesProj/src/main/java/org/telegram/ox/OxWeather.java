@@ -84,6 +84,172 @@ public final class OxWeather {
 
     /** Open-Meteo 的署名（CC BY 4.0 要求）。 */
     public static final String OPEN_METEO_ATTRIBUTION = "Open-Meteo (CC BY 4.0)";
+    /** M6.2：超过 3 小时视为过期缓存（显示过期标记，不伪装实时）。 */
+    public static final long STALE_AFTER_MS = 3L * 3600_000L;
+    /** M6.2：自动取数失败后的最小重试冷却（10 分钟去重）。 */
+    public static final long RETRY_COOLDOWN_MS = 10L * 60_000L;
+
+    /** M6.2 / Q9=A：带缓存状态、过期标记与可理解摘要的受控只读天气快照。 */
+    public static final class Snapshot {
+        @NonNull public final Reading reading;
+        public final long updatedAtMs;
+        public final boolean stale;
+        public final boolean fromCache;
+
+        Snapshot(@NonNull Reading reading, long updatedAtMs, boolean stale, boolean fromCache) {
+            this.reading = reading;
+            this.updatedAtMs = updatedAtMs;
+            this.stale = stale;
+            this.fromCache = fromCache;
+        }
+
+        @NonNull
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("state", reading.state.name());
+                o.put("city", reading.city);
+                if (reading.state == State.OK) {
+                    o.put("temperature_c", reading.temperature);
+                    o.put("humidity_percent", reading.humidity);
+                    o.put("wind_kmh", reading.wind);
+                    o.put("weather_code", reading.code);
+                    o.put("condition", wmoLabel(reading.code));
+                    o.put("observed_at", reading.observedAt);
+                    o.put("source", reading.source);
+                    o.put("updated_at_ms", updatedAtMs);
+                    o.put("stale", stale);
+                    o.put("from_cache", fromCache);
+                }
+            } catch (Throwable ignored) { }
+            return o;
+        }
+    }
+
+    @NonNull
+    public static String wmoLabel(int code) {
+        if (code == 0) return "晴";
+        if (code == 1 || code == 2) return "少云";
+        if (code == 3) return "阴";
+        if (code == 45 || code == 48) return "雾";
+        if (code >= 51 && code <= 57) return "毛毛雨";
+        if (code >= 61 && code <= 67) return "雨";
+        if (code >= 71 && code <= 77) return "雪";
+        if (code >= 80 && code <= 82) return "阵雨";
+        if (code >= 95) return "雷阵雨";
+        return "未知天气代码(" + code + ")";
+    }
+
+    /**
+     * M6.2 / Q9=A：受控只读天气查询（优先复用有效缓存；网络失败时返回明确错误或带 stale=true 的旧缓存，绝不虚构城市或温度）。
+     */
+    @NonNull
+    public static Snapshot queryControlled(@NonNull Context ctx,
+                                           @Nullable String requestedCity,
+                                           boolean backgroundAuto) {
+        android.content.SharedPreferences sp =
+                ctx.getSharedPreferences("ox_weather", Context.MODE_PRIVATE);
+        String savedCity = sp.getString("city", "");
+        String targetCity = (requestedCity != null && !requestedCity.trim().isEmpty())
+                ? requestedCity.trim() : (savedCity == null ? "" : savedCity.trim());
+        String customKey = sp.getString("weather_api_key", sp.getString("api_key", ""));
+
+        long now = System.currentTimeMillis();
+        long lastUpdated = sp.getLong("last_updated_ms", 0L);
+        long lastFail = sp.getLong("last_fail_ms", 0L);
+        String cachedCity = sp.getString("cached_city", "");
+
+        // 后台自动刷新遵守每天一次（或缓存未过期）与失败 10 分钟冷却
+        if (backgroundAuto) {
+            if (lastUpdated > 0 && (now - lastUpdated) < 24L * 3600_000L
+                    && (targetCity.isEmpty() || targetCity.equalsIgnoreCase(cachedCity))) {
+                Snapshot cached = readCachedSnapshot(sp, now);
+                if (cached != null) return cached;
+            }
+            if (lastFail > 0 && (now - lastFail) < RETRY_COOLDOWN_MS) {
+                Snapshot cached = readCachedSnapshot(sp, now);
+                if (cached != null) return cached;
+                return new Snapshot(Reading.fail(State.SOURCE_UNAVAILABLE, targetCity), 0L, false, false);
+            }
+        } else if (lastUpdated > 0 && (now - lastUpdated) < 15L * 60_000L
+                && !cachedCity.isEmpty()
+                && (targetCity.isEmpty() || targetCity.equalsIgnoreCase(cachedCity))) {
+            Snapshot cached = readCachedSnapshot(sp, now);
+            if (cached != null) return cached;
+        }
+
+        Reading live = (customKey != null && !customKey.trim().isEmpty() && !targetCity.isEmpty())
+                ? custom(ctx, targetCity, customKey)
+                : byCity(ctx, targetCity);
+
+        if (live.state == State.OK) {
+            sp.edit()
+                    .putString("cached_city", live.city)
+                    .putFloat("cached_temp", (float) live.temperature)
+                    .putInt("cached_humidity", live.humidity)
+                    .putFloat("cached_wind", (float) live.wind)
+                    .putInt("cached_code", live.code)
+                    .putString("cached_obs", live.observedAt)
+                    .putString("cached_src", live.source)
+                    .putLong("last_updated_ms", now)
+                    .remove("last_fail_ms")
+                    .apply();
+            if (requestedCity == null || requestedCity.trim().isEmpty()) {
+                if (!live.city.isEmpty() && !"当前位置".equals(live.city) && (savedCity == null || savedCity.isEmpty())) {
+                    sp.edit().putString("city", live.city).apply();
+                }
+            }
+            return new Snapshot(live, now, false, false);
+        }
+
+        sp.edit().putLong("last_fail_ms", now).apply();
+        // 断网/上游不可用时：若有同城历史缓存，返回带 stale=true 的旧读数并标明来源时间
+        if ((live.state == State.NO_NETWORK || live.state == State.SOURCE_UNAVAILABLE)
+                && lastUpdated > 0
+                && (targetCity.isEmpty() || targetCity.equalsIgnoreCase(cachedCity))) {
+            Snapshot staleSnap = readCachedSnapshot(sp, now);
+            if (staleSnap != null) {
+                return new Snapshot(staleSnap.reading, staleSnap.updatedAtMs, true, true);
+            }
+        }
+        return new Snapshot(live, 0L, false, false);
+    }
+
+    @Nullable
+    public static Snapshot readCachedSnapshot(@NonNull android.content.SharedPreferences sp, long nowMs) {
+        String c = sp.getString("cached_city", "");
+        long ts = sp.getLong("last_updated_ms", 0L);
+        if (c == null || c.isEmpty() || ts <= 0L) return null;
+        Reading r = new Reading(
+                State.OK,
+                c,
+                sp.getFloat("cached_temp", 0f),
+                sp.getInt("cached_humidity", -1),
+                sp.getFloat("cached_wind", 0f),
+                sp.getInt("cached_code", -1),
+                sp.getString("cached_obs", ""),
+                sp.getString("cached_src", OPEN_METEO_ATTRIBUTION));
+        boolean isStale = (nowMs - ts) > STALE_AFTER_MS;
+        return new Snapshot(r, ts, isStale, true);
+    }
+
+    /** 供生活页/首页快速展示已缓存或已配置的城市状态，绝不虚构数据。 */
+    @NonNull
+    public static String summaryForUi(@NonNull Context ctx) {
+        android.content.SharedPreferences sp =
+                ctx.getSharedPreferences("ox_weather", Context.MODE_PRIVATE);
+        Snapshot snap = readCachedSnapshot(sp, System.currentTimeMillis());
+        if (snap != null) {
+            String temp = String.format(java.util.Locale.US, "%.0f°C", snap.reading.temperature);
+            return snap.reading.city + " · " + temp + " " + wmoLabel(snap.reading.code)
+                    + (snap.stale ? "（已过期）" : "");
+        }
+        String city = sp.getString("city", "");
+        if (city != null && !city.trim().isEmpty()) {
+            return city.trim() + " · 点击刷新";
+        }
+        return "未配置";
+    }
 
     private OxWeather() {
     }

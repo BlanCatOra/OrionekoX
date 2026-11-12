@@ -83,6 +83,17 @@ public class OxAgentRuntime {
     public interface Checkpoint { void append(JSONObject message,@Nullable OxToolResult outcome,@Nullable String toolName,PermissionGate.Decision saved); }
     @Nullable private Checkpoint checkpoint;
 
+    private volatile boolean unattended;
+
+    /** M6.5 / D08：标记当前轮次是否为后台无人值守运行（执行层硬拦截高危与跨应用无障碍动作）。 */
+    public void setUnattended(boolean value) {
+        this.unattended = value;
+    }
+
+    public boolean isUnattended() {
+        return unattended;
+    }
+
     public void setCheckpoint(@Nullable Checkpoint value){checkpoint=value;}
     public void startPrepared(@NonNull JSONArray prepared){
         if(cancelled)return;
@@ -344,25 +355,47 @@ public class OxAgentRuntime {
             return;
         }
 
+        // M6.4 / M6.5 / D08：执行层硬安全门先于用户策略执行（即便 toolsPolicy=auto，在 unattended 或越界参数下仍强制拦截）
+        JSONObject parsedArgsForGate;
+        try {
+            parsedArgsForGate = (call.arguments == null || call.arguments.trim().isEmpty())
+                    ? new JSONObject() : new JSONObject(call.arguments);
+        } catch (Exception badJson) {
+            finishTool(calls, i, call, OxToolResult.failed(
+                    "error: invalid tool JSON arguments: " + badJson.getMessage(), "argument_parse"));
+            return;
+        }
+        OxToolResult blockedByGate = OxToolSecurityGate.checkBeforeExecute(
+                call.name, parsedArgsForGate, agent, unattended);
+        if (blockedByGate != null) {
+            finishTool(calls, i, call, blockedByGate);
+            return;
+        }
+
         String policy = agent.toolPolicy(tool);
         if (OxTool.POLICY_DENY.equals(policy)) {
             finishTool(calls,i,call,OxToolResult.denied("denied: tool policy is 'deny'","policy"));
             return;
         }
+        // 在后台无人值守下，被 OxToolSecurityGate 放行的 letter_draft 不卡死在缺失的前台弹窗上
+        final boolean autoApprovedDraft = unattended
+                && "letter_draft".equals(call.name)
+                && OxMode.isAutoWakeAllowDrafts();
 
         Runnable run = () -> {
             if(cancelled)return;
             sink.onToolCall(call.name, call.arguments == null ? "{}" : call.arguments);
+            final boolean runUnattended = this.unattended;
             Thread worker=new Thread(() -> {
                 if(cancelled){activeToolThread=null;return;}
                 OxToolResult result;
+                OxToolSecurityGate.bindThreadUnattended(runUnattended);
                 try {
-                    JSONObject args = call.arguments == null || call.arguments.trim().isEmpty()
-                            ? new JSONObject() : new JSONObject(call.arguments);
-                    result=tool.invoke(args,agent);
+                    result=tool.invoke(parsedArgsForGate,agent);
                 } catch (Exception e) {
                     result=OxToolResult.thrown(e);
                 }finally{
+                    OxToolSecurityGate.bindThreadUnattended(false);
                     if(activeToolThread==Thread.currentThread())activeToolThread=null;
                 }
                 final OxToolResult completed=result;
@@ -374,7 +407,7 @@ public class OxAgentRuntime {
             activeToolThread=worker;worker.start();if(cancelled)worker.interrupt();
         };
 
-        if (OxTool.POLICY_ASK.equals(policy)) {
+        if (OxTool.POLICY_ASK.equals(policy) && !autoApprovedDraft) {
             if(gate==null){finishTool(calls,i,call,OxToolResult.denied("denied: permission confirmation is unavailable","missing_gate"));return;}
             java.util.concurrent.atomic.AtomicBoolean decided=new java.util.concurrent.atomic.AtomicBoolean();
             gate.ask(call.name, call.arguments == null ? "{}" : call.arguments, granted -> {

@@ -222,10 +222,11 @@ public class OxTogetherActivity extends OxCardPageActivity {
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout weather = card();
-        weather.addView(row("天气", "未配置"));
+        String wxSummary = org.telegram.ox.OxWeather.summaryForUi(this);
+        weather.addView(row("天气", wxSummary));
         weather.setClickable(true);
         weather.setFocusable(true);
-        weather.setContentDescription("天气，未配置，点一下去设置");
+        weather.setContentDescription("天气，" + wxSummary + "，点一下查看或设置");
         weather.setOnClickListener(v -> {
             startActivity(new Intent(this, OxWeatherActivity.class));
         });

@@ -426,30 +426,137 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      *
      * <p>没有可用的 Agent 时明确说，不静默失败。
      */
-    private void askAgentToReply(@NonNull Item item) {
-        java.util.List<org.telegram.ox.OxAgent> agents = null;
-        try {
-            agents = org.telegram.ox.OxAgentStore.listAgents();
-        } catch (Throwable t) {
-            org.telegram.ox.OxLog.w("OxListCard", "读 agent 失败", t);
+    /**
+     * L04 / S08 / Q9=A：真实异步请求 Agent 生成书信回信并原子写入 letter.json 收件箱（received），
+     * 支持取消、明确未配置提示与失败重试。
+     */
+    private static boolean hasUsableReplyBackend(@NonNull org.telegram.ox.OxAgent a) {
+        if (!org.telegram.ox.OxHarnessAdapter.isLocalApi(a)) return true;
+        String url = a.effectiveBaseUrl();
+        if (url.isEmpty()) return false;
+        if (url.startsWith("http://127.") || url.startsWith("http://localhost")
+                || url.startsWith("http://192.168.") || url.startsWith("http://10.")) {
+            return true;
         }
-        if (agents == null || agents.isEmpty()) {
-            org.telegram.ox.ui.component.OxDialog.toast(this, "还没有 Agent，先去建一个");
+        return !a.effectiveApiKey().isEmpty();
+    }
+
+    private void askAgentToReply(@NonNull Item item) {
+        org.telegram.ox.OxAgent pick = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+        if (pick == null || !hasUsableReplyBackend(pick)) {
+            java.util.List<org.telegram.ox.OxAgent> agents = org.telegram.ox.OxAgentStore.listAgents();
+            for (org.telegram.ox.OxAgent a : agents) {
+                if (a != null && !a.archived && hasUsableReplyBackend(a)) {
+                    pick = a;
+                    break;
+                }
+            }
+        }
+        if (pick == null) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "无法请求回信",
+                    "当前没有可用的 Agent。请先在首页或设置中创建并配置 Agent。");
             return;
         }
-        // 优先选配了 baseUrl 的——没配的走离线回显，回信没有意义。
-        org.telegram.ox.OxAgent pick = null;
-        for (org.telegram.ox.OxAgent a : agents) {
-            if (a.baseUrl != null && !a.baseUrl.trim().isEmpty()) { pick = a; break; }
+        if (!hasUsableReplyBackend(pick)) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "Agent 尚未配置模型凭据",
+                    "当前选中的「" + (pick.name == null ? pick.id : pick.name)
+                            + "」尚未配置可用的 API Key，无法生成真实回信。\n\n请先在设置或 Agent 配置中填写 Base URL 与 API Key。");
+            return;
         }
-        if (pick == null) pick = agents.get(0);
 
-        String body = item.sub == null || item.sub.trim().isEmpty() ? item.title : item.sub;
-        android.content.Intent i = new android.content.Intent(this,
-                org.telegram.ox.ui.chat.OxChatActivity.class);
-        i.putExtra("agent_id", pick.id);
-        i.putExtra("draft", body);
-        startActivity(i);
+        final org.telegram.ox.OxAgent agent = pick;
+        final String agentLabel = (agent.name == null || agent.name.trim().isEmpty())
+                ? agent.id : agent.name.trim();
+        final String letterTitle = item.title == null ? "" : item.title.trim();
+        final String letterBody = (item.sub == null || item.sub.trim().isEmpty())
+                ? letterTitle : item.sub.trim();
+
+        org.json.JSONArray msgs = new org.json.JSONArray();
+        try {
+            String sys = org.telegram.ox.OxPersonaModule.compose(agent.agentsMd, agent.persona);
+            if (!sys.isEmpty()) {
+                msgs.put(new org.json.JSONObject().put("role", "system").put("content", sys));
+            }
+            msgs.put(new org.json.JSONObject().put("role", "user").put("content",
+                    "你收到了用户寄来的一封应用内信件。\n标题："
+                            + (letterTitle.isEmpty() ? "（无标题）" : letterTitle)
+                            + "\n正文：\n" + letterBody
+                            + "\n\n请直接写一封真诚、自然的回信正文（不要输出多余解释）："));
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "构造信件请求失败");
+            return;
+        }
+
+        TextView statusTv = new TextView(this);
+        statusTv.setText("正在等待「" + agentLabel + "」写回信…");
+        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        statusTv.setTextColor(org.telegram.ox.ui.component.OxDialog.cardForeground(this));
+
+        final org.telegram.ox.OxModelHub.Call[] callRef = new org.telegram.ox.OxModelHub.Call[1];
+        final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final android.app.Dialog[] dlgRef = new android.app.Dialog[1];
+
+        dlgRef[0] = org.telegram.ox.ui.component.OxDialog.formDialogValidated(
+                this,
+                "请求 Agent 回信",
+                statusTv,
+                "取消请求",
+                () -> {
+                    done.set(true);
+                    if (callRef[0] != null) callRef[0].cancel();
+                    return true;
+                },
+                () -> {
+                    done.set(true);
+                    if (callRef[0] != null) callRef[0].cancel();
+                });
+
+        callRef[0] = org.telegram.ox.OxModelHub.completeRound(agent, msgs, false,
+                new org.telegram.ox.OxModelHub.RoundCallback() {
+                    @Override public void onDelta(String text) {}
+                    @Override public void onRound(org.telegram.ox.OxModelHub.Round round) {
+                        if (!done.compareAndSet(false, true)) return;
+                        String replyText = round.content == null ? "" : round.content.trim();
+                        String savedId = replyText.isEmpty() ? ""
+                                : org.telegram.ox.OxLetterBox.appendReceivedReply(
+                                        agentLabel, letterTitle, replyText);
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (dlgRef[0] != null && dlgRef[0].isShowing()) dlgRef[0].dismiss();
+                            if (savedId.isEmpty()) {
+                                org.telegram.ox.ui.component.OxDialog.confirm(
+                                        OxListCardActivity.this,
+                                        "回信未完成",
+                                        replyText.isEmpty() ? "模型返回了空内容，未写入收件箱。" : "回信写入磁盘失败，原信件已保留。",
+                                        "重试",
+                                        () -> askAgentToReply(item));
+                                return;
+                            }
+                            if ("draft".equals(item.status)) {
+                                item.status = "sent";
+                                item.edited = System.currentTimeMillis();
+                                save();
+                            }
+                            load();
+                            render();
+                            org.telegram.ox.ui.component.OxDialog.toast(
+                                    OxListCardActivity.this, "已收到来自「" + agentLabel + "」的回信");
+                        });
+                    }
+                    @Override public void onError(String message) {
+                        if (!done.compareAndSet(false, true)) return;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (dlgRef[0] != null && dlgRef[0].isShowing()) dlgRef[0].dismiss();
+                            org.telegram.ox.ui.component.OxDialog.confirm(
+                                    OxListCardActivity.this,
+                                    "请求回信失败",
+                                    message == null || message.isEmpty() ? "网络或模型服务返回错误" : message,
+                                    "重试",
+                                    () -> askAgentToReply(item));
+                        });
+                    }
+                });
     }
 
     /**

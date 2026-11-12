@@ -840,6 +840,115 @@ public class OxBuiltinTools {
             @Override public String execute(JSONObject args) { return executeResultWithAgent(args,null).output; }
             @Override public OxToolResult executeResultWithAgent(JSONObject args,OxAgent agent) { return OxAccessibilityService.screenshotResult(); }
         });
+
+        // ── M6.1：Skill references 渐进按需读取（只读 + canonical 边界） ──
+        register(new OxTool() {
+            @Override public String name() { return "skill_read_ref"; }
+            @Override public String description() {
+                return "Read a reference file under a skill's references/ directory (progressive disclosure). Read-only.";
+            }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[]{"skill", "path"}); }
+            @Override public String execute(JSONObject args) {
+                return executeResultWithAgent(args, null).output;
+            }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args, OxAgent agent) {
+                String skill = args == null ? "" : args.optString("skill", "").trim();
+                String path = args == null ? "" : args.optString("path", "").trim();
+                String out = OxSkillStore.readReference(skill, path);
+                if (out.startsWith("error:")) {
+                    return OxToolResult.failed(out, "skill_read_ref");
+                }
+                return OxToolResult.succeeded(out);
+            }
+        });
+
+        // ── M6.2 / Q9=A：受控内置天气只读工具（不操作第三方天气 App UI，不编造城市与天气） ──
+        register(new OxTool() {
+            @Override public String name() { return "weather_get"; }
+            @Override public String description() {
+                return "Read-only weather query via built-in Open-Meteo or configured OpenWeather key. Optional 'city' parameter; falls back to user's saved city/location.";
+            }
+            @Override public String defaultPolicy() { return POLICY_AUTO; }
+            @Override public JSONObject parameters() { return schema(new String[0]); }
+            @Override public String execute(JSONObject args) {
+                return executeResultWithAgent(args, null).output;
+            }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args, OxAgent agent) {
+                android.content.Context ctx = OxRuntime.appOrNull();
+                if (ctx == null) {
+                    return OxToolResult.failed("error: runtime context unavailable", "weather_get");
+                }
+                String city = args == null ? "" : args.optString("city", "").trim();
+                boolean bg = OxToolSecurityGate.isCurrentThreadUnattended();
+                OxWeather.Snapshot snap = OxWeather.queryControlled(ctx, city, bg);
+                if (snap.reading.state != OxWeather.State.OK) {
+                    return OxToolResult.failed(
+                            "error: weather unavailable (" + snap.reading.state.name()
+                                    + (snap.reading.city.isEmpty() ? "" : " for " + snap.reading.city) + ")",
+                            "weather_get");
+                }
+                return OxToolResult.succeeded(snap.toJson().toString());
+            }
+        });
+
+        // ── M6.3 / Q9=A：应用内信箱草稿工具（与外发邮件彻底分离，仅写入本地 letter.json 草稿） ──
+        register(new OxTool() {
+            @Override public String name() { return "letter_draft"; }
+            @Override public String description() {
+                return "Create an in-app letter draft in the user's local letterbox (files/oxcards/letter.json). Never sends external email.";
+            }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"title", "body"}); }
+            @Override public String execute(JSONObject args) {
+                return executeResultWithAgent(args, null).output;
+            }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args, OxAgent agent) {
+                String title = args == null ? "" : args.optString("title", "").trim();
+                String body = args == null ? "" : args.optString("body", "").trim();
+                if (title.isEmpty() && body.isEmpty()) {
+                    return OxToolResult.failed("error: title and body cannot both be empty", "letter_draft");
+                }
+                boolean autoGen = OxToolSecurityGate.isCurrentThreadUnattended();
+                String id = OxLetterBox.createDraft(title, body, autoGen);
+                if (id.isEmpty()) {
+                    return OxToolResult.failed("error: failed to persist letter draft", "letter_draft");
+                }
+                return OxToolResult.succeeded("saved_in_app_letter_draft: id=" + id);
+            }
+        });
+
+        // ── M6.3 / Q9=A：对外邮件强审批门工具（前台弹窗展示收件人/主题/正文/附件并校验 SHA-256 摘要，禁后台外发） ──
+        register(new OxTool() {
+            @Override public String name() { return "email_send_external"; }
+            @Override public String description() {
+                return "Prepare an external email and show an interactive confirmation dialog displaying recipient, subject, body, and attachments before opening the system email client.";
+            }
+            @Override public String defaultPolicy() { return POLICY_ASK; }
+            @Override public JSONObject parameters() { return schema(new String[]{"to", "subject", "body"}); }
+            @Override public String execute(JSONObject args) {
+                return executeResultWithAgent(args, null).output;
+            }
+            @Override public OxToolResult executeResultWithAgent(JSONObject args, OxAgent agent) {
+                if (OxToolSecurityGate.isCurrentThreadUnattended()) {
+                    return OxToolResult.denied("blocked_unattended_email", "unattended_gate");
+                }
+                String to = args == null ? "" : args.optString("to", "");
+                String subject = args == null ? "" : args.optString("subject", "");
+                String body = args == null ? "" : args.optString("body", "");
+                java.util.List<String> att = new java.util.ArrayList<>();
+                if (args != null && args.has("attachments")) {
+                    org.json.JSONArray arr = args.optJSONArray("attachments");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            String item = arr.optString(i, "").trim();
+                            if (!item.isEmpty()) att.add(item);
+                        }
+                    }
+                }
+                return OxEmailApprovalGate.confirmAndSendViaSystemMail(to, subject, body, att);
+            }
+        });
     }
 
     private static int intArg(JSONObject args, String key) {

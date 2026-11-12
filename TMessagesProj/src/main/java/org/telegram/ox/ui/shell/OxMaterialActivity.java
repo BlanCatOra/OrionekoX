@@ -83,6 +83,7 @@ public abstract class OxMaterialActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        org.telegram.ox.OxEmailApprovalGate.trackForegroundActivity(this);
         if (materialScene != null) materialScene.post(() -> {
             if (isFinishing()) return;
             if (OxMaterial.enabled()) {
@@ -93,5 +94,12 @@ public abstract class OxMaterialActivity extends Activity {
             }
             materialScene.refreshBackdrop();
         });
+    }
+
+    @Override protected void onPause() {
+        if (org.telegram.ox.OxEmailApprovalGate.currentForegroundActivity() == this) {
+            org.telegram.ox.OxEmailApprovalGate.trackForegroundActivity(null);
+        }
+        super.onPause();
     }
 }

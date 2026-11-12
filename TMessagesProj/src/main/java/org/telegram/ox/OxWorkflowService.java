@@ -35,6 +35,7 @@ public class OxWorkflowService extends Service {
     private static final long POLL_MS = 2000L;
     private static final long TIMEOUT_MS = 5 * 60 * 1000L;
     private static final Set<String> active = Collections.synchronizedSet(new HashSet<>());
+    private static final Set<String> manualRuns = Collections.synchronizedSet(new HashSet<>());
 
     private final ArrayDeque<String> queue = new ArrayDeque<>();
     private Handler handler;
@@ -43,6 +44,7 @@ public class OxWorkflowService extends Service {
 
     private String currentId;
     private OxWorkflow current;
+    private boolean currentManualTrigger;
     private long startedAt;
     private long deadline;
 
@@ -93,6 +95,9 @@ public class OxWorkflowService extends Service {
             stopIfIdle();
             return START_NOT_STICKY;
         }
+        if (intent.getBooleanExtra("manual_run", false)) {
+            manualRuns.add(id);
+        }
         synchronized (queue) {
             queue.add(id);
         }
@@ -113,13 +118,38 @@ public class OxWorkflowService extends Service {
             closeService();
             return;
         }
+        // 顺手推进已到期的本地待寄信件（纯本地原子状态变更，零模型开销）
+        OxLetterBox.promoteDueQueuedLetters(System.currentTimeMillis());
+
         currentId = id;
+        boolean manual = manualRuns.remove(id);
         current = OxWorkflowStore.get(id);
         if (current == null) {
             active.remove(id);
             handler.post(this::next);
             return;
         }
+        // M6.6 / M6.7 / Q10=A：执行前检查自动唤醒总开关与 OxRhythm（23:00–08:00 静默、日限 5 次、最小间隔 2h、连续未回暂停）
+        long nowMs = System.currentTimeMillis();
+        OxRhythm.Decision gate = OxAutoWakePolicy.evaluate(current.agentId, nowMs, manual);
+        if (!gate.allowed) {
+            current.lastResult = "已按唤醒政策跳过：" + gate.reason;
+            if (current.isScheduled()) {
+                current.nextRunMs = Math.max(
+                        OxWorkflowScheduler.computeNextRun(current, nowMs),
+                        OxAutoWakePolicy.nextTimeAfterQuietHours(nowMs));
+            }
+            OxWorkflowStore.save(current);
+            if (OxMode.isAutoWakeEnabled() && current.isScheduled()) {
+                OxWorkflowScheduler.rearmSaved(current.id);
+            }
+            active.remove(id);
+            current = null;
+            currentId = null;
+            handler.post(this::next);
+            return;
+        }
+        this.currentManualTrigger = manual;
         if (!startForegroundNotification(current)) {
             active.remove(id);
             handler.post(this::next);
@@ -216,16 +246,19 @@ public class OxWorkflowService extends Service {
             snippet = OxWorkflowNotifier.snippet(text);
         }
         try{
-            w=OxWorkflowStore.finishRunChecked(current.id,finishedTurn,result,!error&&!timedOut,System.currentTimeMillis());
-            if(w!=null)OxWorkflowScheduler.rearmSaved(w.id);
+            boolean okRun = !error && !timedOut;
+            w=OxWorkflowStore.finishRunChecked(current.id,finishedTurn,result,okRun,System.currentTimeMillis());
+            if (okRun && !currentManualTrigger && current.agentId != null) {
+                OxAutoWakePolicy.recordAutoWakeSent(current.agentId, System.currentTimeMillis());
+            }
+            if(w!=null && OxMode.isAutoWakeEnabled())OxWorkflowScheduler.rearmSaved(w.id);
         }catch(Exception failure){
             OxRuntime.e(TAG+" result persistence",failure);w=current;snippet="回复记录已保留，但工作流结果保存失败。";
         }
         stopForegroundCompat();
         try {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm != null && w != null) {
-                // Remove the ongoing notification first: the result reuses its id.
+            if (nm != null && w != null && (currentManualTrigger || OxMode.isAutoWakeAllowChatMessage())) {
                 stopForegroundCompat();
                 nm.notify(OxWorkflowNotifier.notificationId(w.id),
                         OxWorkflowNotifier.result(this, w, snippet));

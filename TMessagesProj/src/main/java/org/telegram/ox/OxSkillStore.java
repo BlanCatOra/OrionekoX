@@ -31,11 +31,76 @@ import java.util.zip.ZipOutputStream;
  */
 public class OxSkillStore {
 
+    /** M6.1：项目推荐的单个 SKILL.md 正文行数参考阈值（超行仅提示渐进拆分到 references/，非规范硬拒绝）。 */
+    public static final int RECOMMENDED_MAX_LINES = 500;
+    public static final int MAX_SKILL_BYTES = 512 * 1024;
+
     public static class Skill {
         public String id;
         public String name;
         public String description;
         public File file;
+        public int lineCount;
+        public boolean hasReferences;
+    }
+
+    /** M6.1：Skill 格式、大小、编码与版本校验结果。 */
+    public static final class Validation {
+        public final boolean valid;
+        public final String error;
+        public final int lineCount;
+        public final boolean overRecommendedLines;
+
+        Validation(boolean valid, String error, int lineCount, boolean overRecommendedLines) {
+            this.valid = valid;
+            this.error = error;
+            this.lineCount = lineCount;
+            this.overRecommendedLines = overRecommendedLines;
+        }
+    }
+
+    public static Validation validateSkillBytes(byte[] body) {
+        if (body == null || body.length == 0) {
+            return new Validation(false, "empty skill", 0, false);
+        }
+        if (body.length > MAX_SKILL_BYTES) {
+            return new Validation(false, "skill too large (max 512KB)", 0, false);
+        }
+        for (byte b : body) {
+            if (b == 0) {
+                return new Validation(false, "invalid binary content in SKILL.md", 0, false);
+            }
+        }
+        String text = new String(body, StandardCharsets.UTF_8).trim();
+        if (text.isEmpty()) {
+            return new Validation(false, "blank skill content", 0, false);
+        }
+        String[] lines = text.split("\n", -1);
+        boolean inFront = false;
+        for (int i = 0; i < Math.min(lines.length, 60); i++) {
+            String l = lines[i].trim();
+            if ("---".equals(l)) {
+                inFront = !inFront;
+                continue;
+            }
+            if (inFront) {
+                int colon = l.indexOf(':');
+                if (colon > 0) {
+                    String k = l.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                    String v = l.substring(colon + 1).trim().replaceAll("^[\"']|[\"']$", "");
+                    if (("schema".equals(k) || "spec_version".equals(k) || "skill_spec".equals(k))
+                            && !v.isEmpty()) {
+                        // 仅支持 Agent Skills 1.x / 无版本声明；主版本 >= 2 明确拒绝
+                        if (!v.startsWith("1") && !"v1".equalsIgnoreCase(v)
+                                && !"agentskills/1".equalsIgnoreCase(v)) {
+                            return new Validation(false,
+                                    "unsupported skill schema version: " + v, lines.length, false);
+                        }
+                    }
+                }
+            }
+        }
+        return new Validation(true, "", lines.length, lines.length > RECOMMENDED_MAX_LINES);
     }
 
     private static long loadedAt;
@@ -133,25 +198,30 @@ public class OxSkillStore {
         return count;
     }
 
-    private static void writeSkill(String id, byte[] body) throws Exception {        File base = new File(OxRuntime.app().getFilesDir(), "oxskills");
+    private static void writeSkill(String id, byte[] body) throws Exception {
+        Validation val = validateSkillBytes(body);
+        if (!val.valid) throw new IllegalArgumentException(val.error);
+        File base = new File(OxRuntime.app().getFilesDir(), "oxskills");
         File dir = new File(base, id);
-        // Re-importing the same skill updates it instead of piling up
-        // `name_1`, `name_2` duplicates.
         if (dir.isDirectory()) {
             File old = new File(dir, "SKILL.md");
             if (old.exists()) old.delete();
         }
         if (!dir.exists() && !dir.mkdirs()) throw new java.io.IOException("cannot create skill dir");
         java.io.FileOutputStream out = new java.io.FileOutputStream(new File(dir, "SKILL.md"));
-        out.write(body);
-        out.close();
+        try {
+            out.write(body);
+            out.getFD().sync();
+        } finally {
+            out.close();
+        }
     }
 
     /** Adds one SKILL.md body (for example from a third-party backup) to the
      *  app-private skill library; an existing id is updated in place. */
     public static synchronized void importSkill(String id, byte[] body) throws Exception {
-        if (body == null || body.length == 0) throw new IllegalArgumentException("empty skill");
-        if (body.length > 512 * 1024) throw new IllegalArgumentException("skill too large");
+        Validation val = validateSkillBytes(body);
+        if (!val.valid) throw new IllegalArgumentException(val.error);
         writeSkill(sanitizeSkillId(id), body);
         loadedAt = 0;
     }
@@ -287,6 +357,9 @@ public class OxSkillStore {
                 String d = body.toString().trim();
                 s.description = d.isEmpty() ? "" : (d.length() > 200 ? d.substring(0, 200) + "…" : d);
             }
+            File parent = file.getParentFile();
+            File refsDir = parent == null ? null : new File(parent, "references");
+            s.hasReferences = refsDir != null && refsDir.isDirectory();
             return s;
         } catch (Throwable t) {
             return null;
@@ -303,13 +376,60 @@ public class OxSkillStore {
                     char[] buf = new char[4096];
                     int n;
                     while ((n = r.read(buf)) > 0 && sb.length() < 12000) sb.append(buf, 0, n);
-                    return sb.length() >= 12000 ? sb.substring(0, 12000) + "\n…(truncated)" : sb.toString();
+                    String content = sb.length() >= 12000 ? sb.substring(0, 12000) + "\n…(truncated)" : sb.toString();
+                    // M6.1：渐进披露——附列 references/ 子目录可用参考文件名，按需用 skill_read_ref 读取
+                    File parent = s.file.getParentFile();
+                    File refsDir = parent == null ? null : new File(parent, "references");
+                    if (refsDir != null && refsDir.isDirectory()) {
+                        File[] refFiles = refsDir.listFiles();
+                        if (refFiles != null && refFiles.length > 0) {
+                            StringBuilder rList = new StringBuilder("\n\n[Available references via skill_read_ref]:");
+                            for (File rf : refFiles) {
+                                if (rf.isFile()) rList.append("\n- references/").append(rf.getName());
+                            }
+                            content += rList.toString();
+                        }
+                    }
+                    return content;
                 } catch (Throwable t) {
                     return "error: " + t.getMessage();
                 }
             }
         }
         return "error: skill not found: " + key;
+    }
+
+    /**
+     * M6.1 + M6.4：渐进读取某个 Skill 目录下的 references/ 文档，严格 canonical 校验阻止 .. 或符号链接越界。
+     */
+    public static String readReference(String skillKey, String refPath) {
+        if (skillKey == null || skillKey.trim().isEmpty()) return "error: skill name is required";
+        if (refPath == null || refPath.trim().isEmpty()) return "error: ref path is required";
+        String cleanRef = refPath.trim();
+        if (cleanRef.startsWith("references/")) cleanRef = cleanRef.substring("references/".length());
+        if (cleanRef.isEmpty() || cleanRef.contains("..") || cleanRef.startsWith("/") || cleanRef.contains("\\")) {
+            return "error: path traversal blocked";
+        }
+        for (Skill s : list()) {
+            if (skillKey.trim().equalsIgnoreCase(s.name) || skillKey.trim().equalsIgnoreCase(s.id)) {
+                try {
+                    File skillDir = s.file.getParentFile();
+                    if (skillDir == null) return "error: invalid skill directory";
+                    File refsRoot = new File(skillDir, "references").getCanonicalFile();
+                    File target = new File(refsRoot, cleanRef).getCanonicalFile();
+                    String prefix = refsRoot.getPath() + File.separator;
+                    if (!target.getPath().startsWith(prefix)) {
+                        return "error: path escapes skill references directory";
+                    }
+                    if (!target.isFile()) return "error: reference file not found: " + cleanRef;
+                    byte[] raw = readAll(new FileInputStream(target), 64 * 1024);
+                    return new String(raw, StandardCharsets.UTF_8);
+                } catch (Throwable t) {
+                    return "error: " + t.getMessage();
+                }
+            }
+        }
+        return "error: skill not found: " + skillKey;
     }
 
     public static String listJson() {
