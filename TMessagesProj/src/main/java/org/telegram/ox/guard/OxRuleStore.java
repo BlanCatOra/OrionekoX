@@ -113,6 +113,38 @@ public final class OxRuleStore {
     }
 
     /**
+     * 校验匹配模式。
+     *
+     * <p>支持三种写法：{@code regex:表达式}（必须能编译）、{@code literal:字面量}，
+     * 以及不带前缀的纯文本（只参与向量比对，不做正则解释）。
+     *
+     * @return 错误信息；null 表示通过
+     */
+    @Nullable
+    public static String isValidPattern(@Nullable String pattern) {
+        if (pattern == null) return "匹配模式不能为空";
+        String p = pattern.trim();
+        if (p.isEmpty()) return "匹配模式不能为空";
+        if (p.length() > 300) return "匹配模式最多 300 个字符";
+        if (p.startsWith("regex:")) {
+            String expr = p.substring("regex:".length());
+            if (expr.trim().isEmpty()) return "正则内容不能为空";
+            if (expr.length() > 300) return "正则内容最多 300 个字符";
+            try {
+                java.util.regex.Pattern.compile(expr);
+            } catch (RuntimeException failure) {
+                String message = failure.getMessage();
+                return "正则语法错误：" + (message == null ? "无法编译" : message);
+            }
+            return null;
+        }
+        if (p.startsWith("literal:")) {
+            return p.substring("literal:".length()).trim().isEmpty() ? "字面内容不能为空" : null;
+        }
+        return null;
+    }
+
+    /**
      * 校验一条规则。
      *
      * @return 错误信息；null 表示通过
@@ -125,6 +157,8 @@ public final class OxRuleStore {
         if (!isValidKind(r.kind)) return "kind 非法：" + r.kind;
         if (!isValidAction(r.action)) return "action 非法：" + r.action;
         if (r.pattern.isEmpty()) return "pattern 不能为空";
+        String patternError = isValidPattern(r.pattern);
+        if (patternError != null) return patternError;
         return null;
     }
 

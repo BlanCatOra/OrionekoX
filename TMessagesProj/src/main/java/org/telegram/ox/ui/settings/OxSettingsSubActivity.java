@@ -65,6 +65,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     public static final String PAGE_PERSONA = "persona";
     /** 2026-11-11：隐私子页（从账户组进）。 */
     public static final String PAGE_PRIVACY = "privacy";
+    /** R04：后置输出控制（规则集管理 + 判定事件回流）。 */
+    public static final String PAGE_GUARD = "guard";
 
     private static final float HEADER_H = 52f;
     private static final float HEADER_PAD_H = 8f;
@@ -312,6 +314,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 return "人设";
             case PAGE_PRIVACY:
                 return "隐私";
+            case PAGE_GUARD:
+                return "输出控制";
             case PAGE_CHAT:
                 return org.telegram.ox.OxI18n.t(this, org.telegram.ox.R.string.OxPageChat, "对话");
             case PAGE_LOOK:
@@ -335,6 +339,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case PAGE_PLANLOG: buildPlanLog(col); break;
             case PAGE_PERSONA: buildPersona(col); break;
             case PAGE_PRIVACY: buildPrivacy(col); break;
+            case PAGE_GUARD: buildGuard(col); break;
             case PAGE_CHAT: buildChat(col); break;
             case PAGE_LOOK: buildLook(col); break;
             case PAGE_MATERIAL: buildMaterial(col); break;
@@ -1645,19 +1650,47 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 new Intent(this, org.telegram.ox.ui.agents.OxGroupPage.class))), lp());
         col.addView(c2, lp());
 
-        // R04 / D06：后置输出控制（三档）的事件可查性。
-        // 这里只做「只读审计 + 状态」，规则本身的编辑不属于本轮范围。
+        // R04 / D06：后置输出控制（三档）的规则管理与事件回流。
         col.addView(gap(GROUP_GAP));
         col.addView(groupTitle("输出控制"), titleLp());
         org.telegram.ox.OxAgent guardAgent = firstAgent();
         final String guardAgentId = guardAgent == null || guardAgent.id == null ? "" : guardAgent.id;
         LinearLayout c3 = card();
-        c3.addView(OxRows.statusRow(this, "内置硬边界",
-                "私钥块拦截 · 凭据脱敏（不可禁用）"), lp());
+        c3.addView(row("规则集", guardRulesSummary(guardAgentId), () -> startActivity(
+                new Intent(this, OxSettingsSubActivity.class)
+                        .putExtra(EXTRA_PAGE, PAGE_GUARD))), lp());
         c3.addView(divider());
         c3.addView(row("最近判定", guardEventSummary(guardAgentId),
                 () -> showGuardEvents(guardAgentId)), lp());
         col.addView(c3, lp());
+    }
+
+    /** R04：规则集摘要（内置 / 自定义 / 启用数）。 */
+    @NonNull
+    private String guardRulesSummary(@NonNull String agentId) {
+        if (agentId.isEmpty()) return "未选择 Agent";
+        guardEnsureRules(agentId);
+        int builtin = 0;
+        int custom = 0;
+        int enabled = 0;
+        for (org.telegram.ox.guard.OxRuleStore.Rule r :
+                org.telegram.ox.guard.OxRuleStore.listAll(agentId)) {
+            if (r.builtin) {
+                builtin++;
+            } else {
+                custom++;
+                if (r.enabled) enabled++;
+            }
+        }
+        return "内置 " + builtin + " · 自定义 " + custom + "（启用 " + enabled + "）";
+    }
+
+    /** 幂等补齐内置硬边界规则；数据库不可用时静默跳过。 */
+    private void guardEnsureRules(@NonNull String agentId) {
+        if (agentId.isEmpty()) return;
+        try {
+            org.telegram.ox.guard.OxOutputEventStore.ensureAndLoadEnabledRules(agentId);
+        } catch (Throwable ignored) { }
     }
 
     /** R04：最近一条后置判定的一句话摘要。 */
@@ -1698,7 +1731,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             if (e.feedback == -1) body.append(" · 已标误报");
             body.append('\n');
         }
-        body.append("\n共 ").append(events.size()).append(" 条。误报可在聊天里长按被拦截的消息标记。");
+        body.append("\n共 ").append(events.size())
+                .append(" 条。误报可在「输出控制」页或聊天里长按被拦截的消息标记。");
         org.telegram.ox.ui.component.OxDialog.alert(this, "最近判定（最多 20 条）", body.toString());
     }
 
@@ -1719,6 +1753,520 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             case org.telegram.ox.guard.OxOutputGuard.TIER_SLOW: return "慢判";
             default: return "跳过";
         }
+    }
+
+    // ══════════════════════════════════════════════════════
+    // R04：输出控制（规则集管理 + 判定事件回流）
+    // ══════════════════════════════════════════════════════
+
+    private static final String[] GUARD_KINDS = {
+            org.telegram.ox.guard.OxRuleStore.KIND_STYLE,
+            org.telegram.ox.guard.OxRuleStore.KIND_SAFETY,
+            org.telegram.ox.guard.OxRuleStore.KIND_NSFW};
+    private static final String[] GUARD_KIND_NAMES = {"风格", "安全", "NSFW"};
+    private static final String[] GUARD_ACTIONS = {
+            org.telegram.ox.guard.OxRuleStore.ACTION_BLOCK,
+            org.telegram.ox.guard.OxRuleStore.ACTION_REWRITE,
+            org.telegram.ox.guard.OxRuleStore.ACTION_WARN};
+    private static final String[] GUARD_ACTION_NAMES = {"拦截", "脱敏", "提醒"};
+
+    /** 本页作用的 Agent：与聊天保持一致（活跃 Agent），取不到再退回第一个。 */
+    @NonNull
+    private String guardManageAgentId() {
+        org.telegram.ox.OxAgent active = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+        if (active == null) active = firstAgent();
+        return active == null || active.id == null ? "" : active.id;
+    }
+
+    @NonNull
+    private String guardManageAgentName(@NonNull String agentId) {
+        org.telegram.ox.OxAgent active = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+        if (active == null) active = firstAgent();
+        if (active == null) return agentId;
+        String name = active.name == null ? "" : active.name.trim();
+        return name.isEmpty() ? agentId : name;
+    }
+
+    /**
+     * 输出控制页：规则集（内置只读 + 自定义可增删改启停/权重）与最近判定放在同一页，
+     * 看到误报后可以立刻回到对应规则调整，不用在两处之间跳。
+     */
+    private void buildGuard(@NonNull LinearLayout col) {
+        final String agentId = guardManageAgentId();
+        if (agentId.isEmpty()) {
+            col.addView(noteText("还没有可用的 Agent，规则集需要绑定到具体 Agent。"), lp());
+            return;
+        }
+        guardEnsureRules(agentId);
+
+        java.util.List<org.telegram.ox.guard.OxRuleStore.Rule> builtins = new java.util.ArrayList<>();
+        java.util.List<org.telegram.ox.guard.OxRuleStore.Rule> customs = new java.util.ArrayList<>();
+        int enabledCustom = 0;
+        for (org.telegram.ox.guard.OxRuleStore.Rule r :
+                org.telegram.ox.guard.OxRuleStore.listAll(agentId)) {
+            if (r.builtin) {
+                builtins.add(r);
+            } else {
+                customs.add(r);
+                if (r.enabled) enabledCustom++;
+            }
+        }
+
+        col.addView(groupTitle("生效范围"));
+        LinearLayout c0 = card();
+        c0.addView(statusRow("Agent", guardManageAgentName(agentId) + " · 只影响该 Agent 的回复"), lp());
+        c0.addView(divider());
+        c0.addView(statusRow("三档判定", "轻量正则快路 → 灰区向量 → 超时慢判"), lp());
+        col.addView(c0, lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("内置硬边界"));
+        LinearLayout c1 = card();
+        if (builtins.isEmpty()) {
+            c1.addView(statusRow("没有内置规则", "重新进入本页会自动补齐"), lp());
+        } else {
+            for (int i = 0; i < builtins.size(); i++) {
+                if (i > 0) c1.addView(divider());
+                final org.telegram.ox.guard.OxRuleStore.Rule r = builtins.get(i);
+                c1.addView(row(guardBuiltinName(r), guardActionLabel(r.action) + " · 只读",
+                        () -> showGuardBuiltin(r)), lp());
+            }
+        }
+        col.addView(c1, lp());
+        col.addView(noteText("内置硬边界由 App 维护：不可禁用、不可删除、权重不可调；"
+                + "即使慢判超时也会保守拦截，不会被放行。"), lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("自定义规则"));
+        LinearLayout c2 = card();
+        if (customs.isEmpty()) {
+            c2.addView(statusRow("还没有自定义规则", "下面可以新建一条"), lp());
+        } else {
+            for (int i = 0; i < customs.size(); i++) {
+                if (i > 0) c2.addView(divider());
+                final org.telegram.ox.guard.OxRuleStore.Rule r = customs.get(i);
+                c2.addView(row(guardRuleTitle(r), guardRuleValue(r),
+                        () -> showGuardRuleActions(agentId, r)), lp());
+            }
+        }
+        c2.addView(divider());
+        c2.addView(row("新建规则", "正则 / 包含文字 · 拦截 / 脱敏 / 提醒",
+                () -> showGuardRuleEditor(agentId, null)), lp());
+        col.addView(c2, lp());
+        col.addView(noteText("权重只影响向量灰区的灵敏度：正则与字面快路命中即执行，不看权重。"
+                + "误报标记会累计到规则上，便于判断该调权重还是该停用。"), lp());
+        col.addView(gap(GROUP_GAP));
+
+        col.addView(groupTitle("最近判定"));
+        LinearLayout c3 = card();
+        java.util.List<org.telegram.ox.guard.OxOutputEventStore.EventRecord> events =
+                org.telegram.ox.guard.OxOutputEventStore.listRecentEvents(agentId, 6);
+        if (events.isEmpty()) {
+            c3.addView(statusRow("还没有判定记录", "只有命中规则才会记录"), lp());
+        } else {
+            for (int i = 0; i < events.size(); i++) {
+                if (i > 0) c3.addView(divider());
+                final org.telegram.ox.guard.OxOutputEventStore.EventRecord e = events.get(i);
+                c3.addView(row(guardVerdictLabel(e.verdict) + " · " + guardTierLabel(e.tier),
+                        guardEventLine(e), () -> showGuardEventDetail(agentId, e)), lp());
+            }
+        }
+        c3.addView(divider());
+        c3.addView(row("查看全部判定", "最多 20 条", () -> showGuardEvents(agentId)), lp());
+        col.addView(c3, lp());
+        col.addView(noteText("误报可在本页或聊天里长按被拦截的消息标记；"
+                + "标记后退回对应规则调权重或停用，形成闭环。"), lp());
+    }
+
+    @NonNull
+    private String guardEventLine(@NonNull org.telegram.ox.guard.OxOutputEventStore.EventRecord e) {
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US);
+        StringBuilder s = new StringBuilder(fmt.format(new java.util.Date(e.createdAt)))
+                .append(" · ").append(e.elapsedMs).append("ms");
+        if (!e.ruleId.isEmpty()) s.append(" · ").append(e.ruleId);
+        if (e.feedback == -1) s.append(" · 已标误报");
+        return s.toString();
+    }
+
+    @NonNull
+    private static String guardRuleTitle(@NonNull org.telegram.ox.guard.OxRuleStore.Rule r) {
+        return r.ruleId;
+    }
+
+    @NonNull
+    private String guardRuleValue(@NonNull org.telegram.ox.guard.OxRuleStore.Rule r) {
+        return (r.enabled ? "启用" : "停用")
+                + " · " + guardActionLabel(r.action)
+                + " · 命中 " + r.hitCount
+                + " · 误报 " + r.falsePositiveCount;
+    }
+
+    @NonNull
+    private static String guardBuiltinName(@NonNull org.telegram.ox.guard.OxRuleStore.Rule r) {
+        switch (r.ruleId) {
+            case "builtin_private_key_block": return "私钥块拦截";
+            case "builtin_oxvault_cipher_redact": return "凭据密文脱敏";
+            default: return r.ruleId;
+        }
+    }
+
+    @NonNull
+    private static String guardActionLabel(@NonNull String action) {
+        switch (action) {
+            case org.telegram.ox.guard.OxRuleStore.ACTION_BLOCK: return "拦截";
+            case org.telegram.ox.guard.OxRuleStore.ACTION_REWRITE: return "脱敏";
+            default: return "提醒";
+        }
+    }
+
+    @NonNull
+    private static String guardKindLabel(@NonNull String kind) {
+        switch (kind) {
+            case org.telegram.ox.guard.OxRuleStore.KIND_SAFETY: return "安全";
+            case org.telegram.ox.guard.OxRuleStore.KIND_NSFW: return "NSFW";
+            default: return "风格";
+        }
+    }
+
+    /** 内置硬边界只读详情。 */
+    private void showGuardBuiltin(@NonNull org.telegram.ox.guard.OxRuleStore.Rule r) {
+        org.telegram.ox.ui.component.OxDialog.alert(this, guardBuiltinName(r),
+                "匹配模式：\n" + guardPatternText(r.pattern)
+                        + "\n\n动作：" + guardActionLabel(r.action)
+                        + "\n类型：" + guardKindLabel(r.kind)
+                        + "\n\n内置硬边界由 App 维护，不可禁用、不可删除、权重不可调。");
+    }
+
+    /** 展示模式时把前缀翻成人话，避免把 regex: 直接丢给用户。 */
+    @NonNull
+    private static String guardPatternText(@NonNull String pattern) {
+        if (pattern.startsWith("regex:")) return pattern.substring("regex:".length()) + "（正则）";
+        if (pattern.startsWith("literal:")) return pattern.substring("literal:".length()) + "（包含文字）";
+        return pattern;
+    }
+
+    /** 自定义规则操作面板：启停 / 编辑 / 权重 / 判定 / 删除。 */
+    private void showGuardRuleActions(@NonNull String agentId,
+                                      @NonNull org.telegram.ox.guard.OxRuleStore.Rule r) {
+        org.telegram.ox.ui.component.OxDialog.Item[] items = {
+                new org.telegram.ox.ui.component.OxDialog.Item(
+                        r.enabled ? "停用规则" : "启用规则", false, false),
+                new org.telegram.ox.ui.component.OxDialog.Item("编辑规则", false, false),
+                new org.telegram.ox.ui.component.OxDialog.Item(
+                        "调整权重（当前 " + trimWeight(r.weight) + "）", false, false),
+                new org.telegram.ox.ui.component.OxDialog.Item("查看该规则的判定", false, false),
+                new org.telegram.ox.ui.component.OxDialog.Item("删除规则", false, false)};
+        org.telegram.ox.ui.component.OxDialog.sheet(this, r.ruleId, items, which -> {
+            switch (which) {
+                case 0: {
+                    boolean next = !r.enabled;
+                    int rows = org.telegram.ox.guard.OxRuleStore.setEnabled(r.id, next);
+                    if (rows <= 0) {
+                        toast("没能修改状态，请重试");
+                    } else {
+                        toast(next ? "已启用" : "已停用");
+                        rebuild();
+                    }
+                    break;
+                }
+                case 1:
+                    showGuardRuleEditor(agentId, r);
+                    break;
+                case 2:
+                    showGuardWeight(r);
+                    break;
+                case 3:
+                    showGuardEvents(agentId);
+                    break;
+                default:
+                    org.telegram.ox.ui.component.OxDialog.confirm(this, "删除规则",
+                            "删除「" + r.ruleId + "」后，这条规则不再参与判定；"
+                                    + "已产生的判定记录会保留用于审计。",
+                            "删除", () -> {
+                                int rows = org.telegram.ox.guard.OxRuleStore.delete(r.id);
+                                toast(rows > 0 ? "已删除" : "删除失败");
+                                rebuild();
+                            }, true);
+                    break;
+            }
+        });
+    }
+
+    @NonNull
+    private static String trimWeight(double w) {
+        return String.format(java.util.Locale.US, "%.1f", w);
+    }
+
+    /** 快速调权重（只影响向量灰区灵敏度）。 */
+    private void showGuardWeight(@NonNull org.telegram.ox.guard.OxRuleStore.Rule r) {
+        final double[] values = {0.5, 1.0, 1.5, 2.0};
+        String[] labels = {
+                "0.5 · 更难命中", "1.0 · 默认", "1.5 · 更敏感", "2.0 · 最敏感"};
+        int selected = 1;
+        for (int i = 0; i < values.length; i++) {
+            if (Math.abs(values[i] - r.weight) < 0.01) selected = i;
+        }
+        org.telegram.ox.ui.component.OxDialog.dropdown(this, labels, selected, which -> {
+            int rows = org.telegram.ox.guard.OxRuleStore.setWeight(r.id, values[which]);
+            toast(rows > 0 ? "权重已改为 " + trimWeight(values[which]) : "权重未保存");
+            rebuild();
+        });
+    }
+
+    /** 一条判定事件的详情与误报标记。 */
+    private void showGuardEventDetail(@NonNull String agentId,
+                                      @NonNull org.telegram.ox.guard.OxOutputEventStore.EventRecord e) {
+        StringBuilder body = new StringBuilder();
+        body.append("判定：").append(guardVerdictLabel(e.verdict))
+                .append("（").append(guardTierLabel(e.tier)).append("）")
+                .append("\n耗时：").append(e.elapsedMs).append("ms")
+                .append("\n规则：").append(e.ruleId.isEmpty() ? "（未记录）" : e.ruleId);
+        if (e.degraded) body.append("\n慢判超时：是（按保守策略处理）");
+        if (e.feedback == -1) body.append("\n误报：已标记");
+        String preview = e.original == null ? "" : e.original;
+        if (preview.length() > 400) preview = preview.substring(0, 400) + "…";
+        if (!preview.isEmpty()) body.append("\n\n原文（本机保留）：\n").append(preview);
+        if (e.feedback == -1) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "判定详情", body.toString());
+            return;
+        }
+        body.append("\n\n如果这段内容本来就该放行，可以标记误报；"
+                + "标记会累计到规则上，方便回到规则集调整权重或停用。");
+        org.telegram.ox.ui.component.OxDialog.confirm(this, "判定详情", body.toString(),
+                "标记误报", () -> {
+                    boolean ok = org.telegram.ox.guard.OxOutputEventStore
+                            .reportFalsePositive(agentId, e.turnId);
+                    toast(ok ? "已标记误报" : "已记录误报反馈");
+                    rebuild();
+                });
+    }
+
+    /** 新建 / 编辑自定义规则。 */
+    private void showGuardRuleEditor(@NonNull String agentId,
+                                     @Nullable org.telegram.ox.guard.OxRuleStore.Rule editing) {
+        boolean creating = editing == null;
+        String rawPattern = creating ? "" : editing.pattern;
+        final int[] mode = {rawPattern.startsWith("literal:") ? 1 : 0};
+        String patternBody = rawPattern.startsWith("regex:")
+                ? rawPattern.substring("regex:".length())
+                : rawPattern.startsWith("literal:")
+                ? rawPattern.substring("literal:".length())
+                : rawPattern;
+        final int[] kind = {0};
+        for (int i = 0; i < GUARD_KINDS.length; i++) {
+            if (!creating && GUARD_KINDS[i].equals(editing.kind)) kind[0] = i;
+        }
+        final int[] action = {0};
+        for (int i = 0; i < GUARD_ACTIONS.length; i++) {
+            if (!creating && GUARD_ACTIONS[i].equals(editing.action)) action[0] = i;
+        }
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        TextView hint = new TextView(this);
+        hint.setText(creating
+                ? "规则只作用于当前 Agent 的助手回复。保存后从下一条消息开始生效。"
+                : "修改后从下一条消息开始生效。规则名是唯一标识，创建后不可改。");
+        hint.setTextSize(12.5f);
+        hint.setTextColor(color("muted", 0xFF9A9CA5));
+        hint.setPadding(0, 0, 0, dp(10));
+        content.addView(hint);
+
+        // 校验错误放在表单最上方：正文区可滚动，放底部时点「保存」失败用户看不到原因。
+        final TextView error = new TextView(this);
+        error.setTextColor(0xFFF07379);
+        error.setTextSize(13f);
+        error.setPadding(0, 0, 0, dp(6));
+        error.setVisibility(View.GONE);
+        content.addView(error);
+
+        final android.widget.EditText nameIn = guardField("规则名（字母 / 数字 / _ / -）",
+                creating ? "" : editing.ruleId, creating);
+        content.addView(guardFieldLabel("规则名"));
+        content.addView(nameIn);
+
+        // 匹配方式切换时同时改下面的标签与占位提示，避免选了「包含文字」还写着「正则内容」。
+        final TextView patLabel = guardFieldLabel(mode[0] == 0 ? "正则内容" : "要包含的文字");
+        final android.widget.EditText patIn = guardField(
+                mode[0] == 0 ? "例如：密码\\s*[:=]\\s*\\S+" : "例如：内部测试账号", patternBody, true);
+        final LinearLayout modeRow = guardPills(
+                new String[]{"正则表达式", "包含文字"}, mode, () -> {
+                    boolean regex = mode[0] == 0;
+                    patLabel.setText(regex ? "正则内容" : "要包含的文字");
+                    patIn.setHint(regex ? "例如：密码\\s*[:=]\\s*\\S+" : "例如：内部测试账号");
+                });
+        content.addView(guardFieldLabel("匹配方式"));
+        content.addView(modeRow);
+        content.addView(patLabel);
+        content.addView(patIn);
+
+        content.addView(guardFieldLabel("规则类型"));
+        content.addView(guardPills(GUARD_KIND_NAMES, kind));
+
+        content.addView(guardFieldLabel("命中动作"));
+        content.addView(guardPills(GUARD_ACTION_NAMES, action));
+
+        content.addView(guardFieldLabel("优先级（数字越小越先执行）"));
+        final android.widget.EditText priIn = guardField("默认 100",
+                String.valueOf(creating ? 100 : editing.priority), true);
+        content.addView(priIn);
+
+        content.addView(guardFieldLabel("权重 0–5（只影响向量灰区）"));
+        final android.widget.EditText weightIn = guardField("默认 1.0",
+                creating ? "1.0" : trimWeight(editing.weight), true);
+        content.addView(weightIn);
+
+        org.telegram.ox.ui.component.OxDialog.formDialogValidated(this,
+                creating ? "新建规则" : "编辑规则", content, "保存", () -> {
+                    String name = nameIn.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        guardShowError(error, "规则名不能为空。");
+                        return false;
+                    }
+                    if (!name.matches("[A-Za-z0-9_-]{1,48}")) {
+                        guardShowError(error, "规则名只能用字母、数字、下划线和短横线，最多 48 个字符。");
+                        return false;
+                    }
+                    if (creating && org.telegram.ox.guard.OxRuleStore
+                            .findByRuleId(agentId, name) != null) {
+                        guardShowError(error, "规则名已存在，请换一个。");
+                        return false;
+                    }
+                    String body = patIn.getText().toString().trim();
+                    if (body.isEmpty()) {
+                        guardShowError(error, mode[0] == 0 ? "正则内容不能为空。" : "要包含的文字不能为空。");
+                        return false;
+                    }
+                    String pattern = (mode[0] == 0 ? "regex:" : "literal:") + body;
+                    String patternError = org.telegram.ox.guard.OxRuleStore.isValidPattern(pattern);
+                    if (patternError != null) {
+                        guardShowError(error, patternError);
+                        return false;
+                    }
+                    int priority;
+                    try {
+                        priority = Integer.parseInt(priIn.getText().toString().trim());
+                    } catch (Throwable t) {
+                        priority = 100;
+                    }
+                    priority = Math.max(1, Math.min(9999, priority));
+                    double weight;
+                    try {
+                        weight = Double.parseDouble(weightIn.getText().toString().trim());
+                    } catch (Throwable t) {
+                        weight = 1.0;
+                    }
+                    weight = Math.max(0.0, Math.min(5.0, weight));
+
+                    org.telegram.ox.guard.OxRuleStore.Rule target =
+                            creating ? new org.telegram.ox.guard.OxRuleStore.Rule() : editing;
+                    target.agentId = agentId;
+                    target.ruleId = name;
+                    target.kind = GUARD_KINDS[kind[0]];
+                    target.action = GUARD_ACTIONS[action[0]];
+                    target.pattern = pattern;
+                    target.priority = priority;
+                    target.enabled = creating || editing.enabled;
+                    boolean saved = creating
+                            ? org.telegram.ox.guard.OxRuleStore.insert(target) > 0
+                            : org.telegram.ox.guard.OxRuleStore.update(target) > 0;
+                    if (!saved) {
+                        guardShowError(error, "保存失败：规则校验未通过或数据库不可写。");
+                        return false;
+                    }
+                    // update() 只写 kind/pattern/action/priority/enabled，权重单独落。
+                    if (!creating && Math.abs(weight - editing.weight) > 0.001) {
+                        org.telegram.ox.guard.OxRuleStore.setWeight(editing.id, weight);
+                    }
+                    toast(creating ? "已新建规则" : "已保存规则");
+                    rebuild();
+                    return true;
+                });
+    }
+
+    /** 表单行内错误：先显示再写文案，避免空行占位跳一下。 */
+    private void guardShowError(@NonNull TextView error, @NonNull String message) {
+        error.setText(message);
+        error.setVisibility(View.VISIBLE);
+    }
+
+    @NonNull
+    private TextView guardFieldLabel(@NonNull String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextColor(color("muted", 0xFF9A9CA5));
+        tv.setPadding(0, dp(10), 0, dp(4));
+        return tv;
+    }
+
+    @NonNull
+    private android.widget.EditText guardField(@NonNull String hint, @NonNull String value,
+                                               boolean editable) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint(hint);
+        input.setText(value);
+        input.setSingleLine(true);
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+        input.setTextColor(color("foreground", 0xFFF5F5F7));
+        input.setHintTextColor(color("muted", 0xFF9A9CA5));
+        input.setEnabled(editable);
+        input.setAlpha(editable ? 1f : 0.6f);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        return input;
+    }
+
+    /** 单选胶囊组；选中项写进 {@code selected[0]}。 */
+    @NonNull
+    private LinearLayout guardPills(@NonNull String[] names, @NonNull int[] selected) {
+        return guardPills(names, selected, null);
+    }
+
+    /** 单选胶囊组，切换后回调（用于联动标签/占位提示）。 */
+    @NonNull
+    private LinearLayout guardPills(@NonNull String[] names, @NonNull int[] selected,
+                                    @Nullable Runnable onChange) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] pills = new TextView[names.length];
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
+            for (int i = 0; i < pills.length; i++) {
+                boolean on = selected[0] == i;
+                android.graphics.drawable.GradientDrawable bg =
+                        new android.graphics.drawable.GradientDrawable();
+                bg.setCornerRadius(dp(14));
+                bg.setColor(on ? color("accent", 0xFFC8EF6A) : 0x22888888);
+                pills[i].setBackground(bg);
+                pills[i].setTextColor(on ? color("accentOn", 0xFF141210)
+                        : color("foreground", 0xFF0A251F));
+            }
+        };
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            TextView p = new TextView(this);
+            p.setText(names[i]);
+            p.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            p.setGravity(Gravity.CENTER);
+            p.setPadding(dp(12), dp(7), dp(12), dp(7));
+            p.setClickable(true);
+            p.setFocusable(true);
+            p.setOnClickListener(v -> {
+                selected[0] = idx;
+                refresh[0].run();
+                if (onChange != null) onChange.run();
+            });
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) pLp.leftMargin = dp(8);
+            pills[i] = p;
+            row.addView(p, pLp);
+        }
+        refresh[0].run();
+        return row;
     }
 
     // ══════════════════════════════════════════════════════

@@ -84,7 +84,7 @@ public class OxOutputGuardWiringTest {
         assertTrue("saveWire 应走 finalizeTurnOutput",
                 src.contains("finalizeTurnOutput("));
         assertTrue("应继承流式阶段的拦截结果",
-                src.contains("guardPipeline.wasBlocked()"));
+                src.contains("wasBlocked()") && src.contains("blockedOutput("));
         assertTrue("被拦原文应保留",
                 src.contains("ox_guard_raw_original"));
     }

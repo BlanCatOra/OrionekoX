@@ -251,6 +251,22 @@ public class OxV5GuardErrorRegressionTest {
         assertTrue("超长响应必须截断", redacted.length() <= 1220);
     }
 
+    @Test
+    public void liveBlockIsReusedWithoutSecondEvent() {
+        String raw = "已经展示过一部分，然后被流式判定拦下";
+        String agentId = "agent-g";
+        OxOutputEventStore.FinalizedOutput out = OxOutputEventStore.blockedOutput(
+                raw, "custom_rule", OxOutputGuard.TIER_FAST);
+
+        assertTrue(out.modified);
+        assertEquals(OxStreamPolicy.BLOCK_MARK, out.displayContent);
+        assertEquals("原文必须保留", raw, out.rawOriginalContent);
+        assertEquals(OxOutputGuard.VERDICT_BLOCK, out.verdict.verdict);
+        assertEquals("custom_rule", out.verdict.ruleId);
+        assertTrue("收尾不重复记事件",
+                OxOutputEventStore.listRecentEvents(agentId, 5).isEmpty());
+    }
+
     // ---------- UI 接线源码断言 ----------
 
     private String read(String rel) {

@@ -68,6 +68,10 @@ public final class OxOutputGuardPipeline {
     @NonNull private final StringBuilder judgeBuffer = new StringBuilder();
     /** 被拦过吗。 */
     private boolean blocked;
+    /** 本轮拦截最终命中的规则（落盘元数据用，避免留空）。 */
+    @NonNull private String blockedRuleId = "";
+    /** 本轮拦截时的档位。 */
+    @NonNull private String blockedTier = "";
     /** 打标过吗。 */
     private boolean flagged;
     /** 拦截次数。 */
@@ -162,6 +166,8 @@ public final class OxOutputGuardPipeline {
         // 拦了 / 改了
         blockCount++;
         blocked = true;
+        blockedRuleId = verdict.ruleId;
+        blockedTier = verdict.tier;
         record(verdict, toJudge);
 
         OxStreamPolicy.HandleResult handled = OxStreamPolicy.handleBlocked(
@@ -223,6 +229,8 @@ public final class OxOutputGuardPipeline {
 
         blockCount++;
         blocked = true;
+        blockedRuleId = verdict.ruleId;
+        blockedTier = verdict.tier;
         record(verdict, remaining);
 
         OxStreamPolicy.HandleResult handled = OxStreamPolicy.handleBlocked(
@@ -252,6 +260,18 @@ public final class OxOutputGuardPipeline {
     /** 被拦过吗。 */
     public boolean wasBlocked() {
         return blocked;
+    }
+
+    /** 本轮拦截命中的规则 id；没拦过为空。 */
+    @NonNull
+    public String blockedRuleId() {
+        return blockedRuleId;
+    }
+
+    /** 本轮拦截时的判定档位；没拦过为空。 */
+    @NonNull
+    public String blockedTier() {
+        return blockedTier;
     }
 
     /** 打标过吗。 */

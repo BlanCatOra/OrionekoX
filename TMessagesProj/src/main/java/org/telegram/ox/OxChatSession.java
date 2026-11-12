@@ -543,16 +543,18 @@ public final class OxChatSession {
                 String rawBody=wire.optString("content","");
                 // R04 / D06 断点三：切句与最终落盘前必须再过一次权威三档核验，
                 // 未展示的原文完整保留在 payload/context_message，绝不静默丢弃。
-                org.telegram.ox.guard.OxOutputEventStore.FinalizedOutput guarded=
-                        org.telegram.ox.guard.OxOutputEventStore.finalizeTurnOutput(
+                // 流式阶段已经拦过（回滚/标注替换）的本轮不再重复判定与重复记事件，
+                // 直接固定为拦截标注；否则重新加载会话会把被拦原文当成正常回复显示出来。
+                final org.telegram.ox.guard.OxOutputGuardPipeline livePipeline=guardPipeline;
+                boolean liveBlocked=livePipeline!=null&&livePipeline.wasBlocked();
+                org.telegram.ox.guard.OxOutputEventStore.FinalizedOutput guarded=liveBlocked
+                        ?org.telegram.ox.guard.OxOutputEventStore.blockedOutput(
+                                rawBody,livePipeline.blockedRuleId(),livePipeline.blockedTier())
+                        :org.telegram.ox.guard.OxOutputEventStore.finalizeTurnOutput(
                                 config.id==null?"":config.id,job.userId,rawBody,activeCompiledRules,null);
-                // 流式阶段已经拦过（回滚/标注替换）的本轮，落盘同样必须保持拦截，
-                // 否则重新加载会话会把被拦原文当成正常回复显示出来。
-                boolean liveBlocked=guardPipeline!=null&&guardPipeline.wasBlocked();
-                boolean guardedApplied=guarded.modified||liveBlocked;
-                String body=liveBlocked?org.telegram.ox.guard.OxStreamPolicy.BLOCK_MARK:guarded.displayContent;
-                String guardedVerdict=liveBlocked
-                        ?org.telegram.ox.guard.OxOutputGuard.VERDICT_BLOCK:guarded.verdict.verdict;
+                boolean guardedApplied=guarded.modified;
+                String body=guarded.displayContent;
+                String guardedVerdict=guarded.verdict.verdict;
                 String guardedRule=guarded.verdict.ruleId;
                 if(guardedApplied){
                     wire.put("content",body);

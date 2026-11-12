@@ -383,7 +383,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                             && org.telegram.ox.guard.OxOutputEventStore.reportFalsePositive(
                                     currentAgent.id, tid);
                     org.telegram.ox.ui.component.OxDialog.toast(this,
-                            ok ? "已标记为误报，规则权重会随回流下调"
+                            ok ? "已标记为误报，可在「设置 → 对话 → 输出控制」调整该规则"
                                : "已记录误报反馈");
                     break;
                 }

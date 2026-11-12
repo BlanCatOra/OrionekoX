@@ -254,20 +254,35 @@ public final class OxOutputEventStore {
                 raw, rules, slowJudge, OxOutputGuard.SLOW_TIMEOUT_MS);
         if (v.isBlock()) {
             recordEvent(agentId, turnId, v, raw);
-            bumpRuleHitByRuleId(agentId, v.ruleId);
             return new FinalizedOutput(OxStreamPolicy.BLOCK_MARK, raw, v, true);
         }
         if (v.isRewrite()) {
             String next = (v.rewritten != null && !v.rewritten.isEmpty())
                     ? v.rewritten : OxStreamPolicy.BLOCK_MARK;
             recordEvent(agentId, turnId, v, raw);
-            bumpRuleHitByRuleId(agentId, v.ruleId);
             return new FinalizedOutput(next, raw, v, !next.equals(raw));
         }
         if (v.degraded || OxOutputGuard.VERDICT_PASS_FLAGGED.equals(v.verdict)) {
             recordEvent(agentId, turnId, v, raw);
         }
         return new FinalizedOutput(raw, raw, v, false);
+    }
+
+    /**
+     * 流式阶段已经拦截时的收尾结果。
+     *
+     * <p>不重复判定、不重复记事件（拦截事件在流式判定时已经落库），
+     * 只把落盘内容固定为拦截标注，同时保留未展示原文。
+     */
+    @NonNull
+    public static FinalizedOutput blockedOutput(@NonNull String rawContent,
+                                                @NonNull String ruleId,
+                                                @NonNull String tier) {
+        OxOutputGuard.Verdict v = new OxOutputGuard.Verdict(
+                OxOutputGuard.VERDICT_BLOCK,
+                tier.isEmpty() ? OxOutputGuard.TIER_FAST : tier,
+                ruleId, 1f, 0L, false, null, "流式阶段已由输出控制拦截");
+        return new FinalizedOutput(OxStreamPolicy.BLOCK_MARK, rawContent, v, true);
     }
 
     /** 写入一条输出控制事件到 ox_output_events（并同步内存缓存以便查询与误报反馈）。 */
@@ -289,6 +304,14 @@ public final class OxOutputEventStore {
         rec.degraded = v.degraded;
         rec.feedback = 0;
         rec.createdAt = now;
+
+        // 命中计数在「记录事件」这一处统一 +1：流式拦截只走事件回流、
+        // 不走最终核验，放在这里才能保证两条路径都计数且只计一次。
+        if (!v.ruleId.isEmpty()
+                && (OxOutputGuard.VERDICT_BLOCK.equals(v.verdict)
+                || OxOutputGuard.VERDICT_REWRITE.equals(v.verdict))) {
+            bumpRuleHitByRuleId(agentId, v.ruleId);
+        }
 
         SQLiteDatabase d = OxMemoryStoreImpl.get().database();
         if (d != null) {
