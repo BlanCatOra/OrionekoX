@@ -119,9 +119,19 @@ public final class OxMaterial {
         public final float elastic;
         /** 圆角，dp。 */
         public final float radius;
+        /**
+         * 所属层。M7.1：均衡档只对局部控件做实时模糊，大面积卡片/面板走预模糊采样；
+         * 性能与极速档才把实时模糊铺到整块表面。
+         */
+        @NonNull public final Layer layer;
 
         Spec(@NonNull Kind kind, float blur, float alpha, float strength, float edge,
              float border, float rim, float elastic, float radius) {
+            this(kind, blur, alpha, strength, edge, border, rim, elastic, radius, Layer.CONTENT);
+        }
+
+        Spec(@NonNull Kind kind, float blur, float alpha, float strength, float edge,
+             float border, float rim, float elastic, float radius, @NonNull Layer layer) {
             this.kind = kind;
             this.blur = blur;
             this.alpha = alpha;
@@ -131,6 +141,14 @@ public final class OxMaterial {
             this.rim = rim;
             this.elastic = elastic;
             this.radius = radius;
+            this.layer = layer;
+        }
+
+        /** 换成另一个层，其余光学参数保持不变。 */
+        @NonNull
+        Spec withLayer(@NonNull Layer next) {
+            if (layer == next) return this;
+            return new Spec(kind, blur, alpha, strength, edge, border, rim, elastic, radius, next);
         }
     }
 
@@ -158,21 +176,21 @@ public final class OxMaterial {
 
     /** A 标准玻璃：均衡的 Regular。blur 22dp / alpha 0.13。 */
     private static final Spec A_CONTROL =
-            new Spec(Kind.GLASS, 22f, 0.24f, 34f, 14f, 0.40f, 0.24f, 0.12f, 20f);
+            new Spec(Kind.GLASS, 22f, 0.24f, 34f, 14f, 0.40f, 0.24f, 0.12f, 20f, Layer.CONTROL);
     private static final float A_CONTENT_BLUR = 22f;
     private static final float A_CONTENT_ALPHA = 0.13f;
     private static final float A_READING_ALPHA = 0.86f;
 
     /** B 柔雾玻璃：散射更柔和，优先文字清晰。blur 28dp / alpha 0.11。 */
     private static final Spec B_CONTROL =
-            new Spec(Kind.GLASS, 28f, 0.38f, 25f, 14f, 0.35f, 0.22f, 0.10f, 20f);
+            new Spec(Kind.GLASS, 28f, 0.38f, 25f, 14f, 0.35f, 0.22f, 0.10f, 20f, Layer.CONTROL);
     private static final float B_CONTENT_BLUR = 28f;
     private static final float B_CONTENT_ALPHA = 0.11f;
     private static final float B_READING_ALPHA = 0.89f;
 
     /** C 通透玻璃：Clear 用于媒体，Regular 用于文字。blur 20dp / alpha 0.09。 */
     private static final Spec C_CONTROL =
-            new Spec(Kind.GLASS, 20f, 0.18f, 50f, 16f, 0.40f, 0.28f, 0.18f, 20f);
+            new Spec(Kind.GLASS, 20f, 0.18f, 50f, 16f, 0.40f, 0.28f, 0.18f, 20f, Layer.CONTROL);
     private static final float C_CONTENT_BLUR = 20f;
     private static final float C_CONTENT_ALPHA = 0.09f;
     private static final float C_READING_ALPHA = 0.84f;
@@ -184,7 +202,7 @@ public final class OxMaterial {
      * 等于没玻璃。现在给最小但可见的厚度：blur 20dp / alpha 0.08。
      */
     private static final Spec CLEAR =
-            new Spec(Kind.CLEAR_GLASS, 20f, 0.08f, 64f, 18f, 0.35f, 0.32f, 0.18f, 20f);
+            new Spec(Kind.CLEAR_GLASS, 20f, 0.08f, 64f, 18f, 0.35f, 0.32f, 0.18f, 20f, Layer.LIFTED);
 
     /** 标准内容材质。blur 20dp / alpha 0.10。 */
     private static final Spec STANDARD =
@@ -225,7 +243,7 @@ public final class OxMaterial {
                 base = controlSpec(study);
                 break;
         }
-        return preferences(base,radiusDp);
+        return preferences(base,radiusDp).withLayer(layer);
     }
 
     private static Spec preferences(Spec base,float radiusDp){
@@ -241,7 +259,7 @@ public final class OxMaterial {
                 reducedTransparency?0:base.strength,base.edge,
                 increasedContrast?Math.max(1,base.border):base.border,
                 reducedTransparency?Math.min(.08f,base.rim):base.rim,
-                reducedMotion?0:base.elastic,radiusDp>=0?radiusDp:base.radius);
+                reducedMotion?0:base.elastic,radiusDp>=0?radiusDp:base.radius,base.layer);
     }
 
     /** Extra presentation tint must never reduce a readability modifier's opacity. */

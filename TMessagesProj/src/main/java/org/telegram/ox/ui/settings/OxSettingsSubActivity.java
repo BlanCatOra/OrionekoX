@@ -2555,6 +2555,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     rebuild();
                 }), lp());
         col.addView(perfCard, lp());
+        col.addView(noteText("均衡档只给按钮、输入框等局部控件做实时模糊，大面积卡片走预模糊采样；"
+                + "性能与极速档才把实时模糊铺满整块面板。省电档全部回退静态采样，布局与可读性不变。"), lp());
         col.addView(gap(GROUP_GAP));
 
         col.addView(groupTitle("可选特效"), titleLp());

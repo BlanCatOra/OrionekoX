@@ -83,7 +83,7 @@ final class OxSurfaceDrawable extends android.graphics.drawable.Drawable {
         OxMaterialScene scene = OxMaterialScene.find(view);
         spec = baseSpec.kind == OxMaterial.Kind.GLASS && scene != null && scene.clearContext()
                 && org.telegram.ox.OxMode.getMaterialStudy() == OxMaterial.Study.C
-                ? OxMaterial.clearSpec(baseSpec.radius) : baseSpec;
+                ? OxMaterial.clearSpec(baseSpec.radius).withLayer(baseSpec.layer) : baseSpec;
         float density = view.getResources().getDisplayMetrics().density;
         float radius = Math.min((radiusOverride>=0?radiusOverride:spec.radius) * density,
                 Math.min(getBounds().width(), getBounds().height()) / 2f);
@@ -98,7 +98,7 @@ final class OxSurfaceDrawable extends android.graphics.drawable.Drawable {
             float x=transform[Matrix.MTRANS_X],y=transform[Matrix.MTRANS_Y];
             if (glass && !scene.isRecording() && Build.VERSION.SDK_INT >= 31
                     && canvas.isHardwareAccelerated() && scene.contentNode() != null
-                    && OxOpticsPolicy.allowLiveBackdropBlur(view.getContext())) {
+                    && OxOpticsPolicy.allowLiveBackdropBlur(view.getContext(), spec.layer)) {
                 drawLive(canvas, scene, x, y, radius, density);
             } else {
                 int backgroundSave=canvas.save();canvas.concat(sceneToLocal);

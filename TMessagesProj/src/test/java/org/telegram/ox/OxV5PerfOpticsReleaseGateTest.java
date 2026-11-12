@@ -9,6 +9,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.telegram.ox.perf.OxPerformanceProfile;
 import org.telegram.ox.ui.shell.OxEffect;
+import org.telegram.ox.ui.shell.OxMaterial;
 import org.telegram.ox.ui.shell.OxOpticsPolicy;
 
 import java.nio.charset.StandardCharsets;
@@ -80,6 +81,63 @@ public class OxV5PerfOpticsReleaseGateTest {
         OxMode.setReducedTransparency(true);
         assertFalse(OxOpticsPolicy.allowLiveBackdropBlur(null));
         assertFalse(OxOpticsPolicy.allowRealtimeRefraction(null));
+    }
+
+    @Test
+    public void balancedKeepsLiveBlurLocalWhilePerformanceCoversLargeSurfaces() {
+        // 均衡：局部控件实时，大面积卡片/面板回退预模糊采样
+        assertFalse(OxOpticsPolicy.isLargeSurface(OxMaterial.Layer.CONTROL));
+        assertFalse(OxOpticsPolicy.isLargeSurface(OxMaterial.Layer.CHILD));
+        assertTrue(OxOpticsPolicy.isLargeSurface(OxMaterial.Layer.CONTENT));
+        assertTrue(OxOpticsPolicy.isLargeSurface(OxMaterial.Layer.PRESENTATION));
+        assertTrue(OxOpticsPolicy.isLargeSurface(OxMaterial.Layer.CONTAINER));
+        assertTrue("控件层实时模糊", OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTROL));
+        assertFalse("均衡档不给整块面板铺实时模糊",
+                OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTENT));
+        assertFalse(OxOpticsPolicy.allowLiveBlurForLargeSurface(null));
+
+        // 性能：大面积也实时
+        OxMode.setPerfTier(OxPerformanceProfile.TIER_PERFORMANCE);
+        assertTrue(OxOpticsPolicy.allowLiveBlurForLargeSurface(null));
+        assertTrue(OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTENT));
+        assertTrue(OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.PRESENTATION));
+
+        // 极速：同样铺满，并开多重追踪
+        OxMode.setPerfTier(OxPerformanceProfile.TIER_EXTREME);
+        assertTrue(OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTAINER));
+        assertTrue(OxOpticsPolicy.allowRaymarchTrace(null));
+
+        // 省电：两层都退回静态采样
+        OxMode.setPerfTier(OxPerformanceProfile.TIER_SAVER);
+        assertFalse(OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTROL));
+        assertFalse(OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTENT));
+
+        // 无障碍优先级高于档位
+        OxMode.setPerfTier(OxPerformanceProfile.TIER_PERFORMANCE);
+        OxMode.setReducedTransparency(true);
+        assertFalse(OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTROL));
+        assertFalse(OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTENT));
+    }
+
+    @Test
+    public void lockedPerformanceOverridesSaverForLargeSurfaces() {
+        OxMode.setPerfTier(OxPerformanceProfile.TIER_SAVER);
+        OxMode.setPerfTierLocked(OxPerformanceProfile.TIER_PERFORMANCE);
+        assertEquals(OxPerformanceProfile.TIER_PERFORMANCE, OxOpticsPolicy.effectiveTier());
+        assertTrue(OxOpticsPolicy.allowLiveBackdropBlur(null, OxMaterial.Layer.CONTENT));
+        OxMode.setPerfTierLocked("");
+    }
+
+    @Test
+    public void surfaceDrawableConsumesLayerAwareBlurPolicy() throws Exception {
+        String drawable = readRepoFile(
+                "TMessagesProj/src/main/java/org/telegram/ox/ui/shell/OxSurfaceDrawable.java");
+        assertTrue("绘制时必须按层判断实时模糊",
+                drawable.contains("allowLiveBackdropBlur(view.getContext(), spec.layer)"));
+        String material = readRepoFile(
+                "TMessagesProj/src/main/java/org/telegram/ox/ui/shell/OxMaterial.java");
+        assertTrue("Spec 必须携带所属层", material.contains("public final Layer layer;"));
+        assertTrue("resolve 必须把请求层写进 Spec", material.contains(".withLayer(layer)"));
     }
 
     private static String stripComments(String raw) {

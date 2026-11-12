@@ -77,6 +77,42 @@ public final class OxOpticsPolicy {
         return !isSystemBlurRestricted(context);
     }
 
+    /**
+     * 该层是否属于「大面积表面」。
+     *
+     * <p>内容卡片、菜单/弹层、容器条与拖起卡片覆盖整块区域；按钮、输入框、子控件只是局部小块。
+     */
+    public static boolean isLargeSurface(@NonNull OxMaterial.Layer layer) {
+        switch (layer) {
+            case CONTROL:
+            case CHILD:
+            case DEMO:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    /**
+     * 大面积表面是否也允许实时模糊。
+     *
+     * <p>均衡档只给局部控件做实时模糊，大面积表面回退预模糊静态采样（观感一致、开销更稳）；
+     * 性能与极速档才把实时模糊铺满整块面板——这正是「均衡局部、性能允许更多区域」的落点。
+     */
+    public static boolean allowLiveBlurForLargeSurface(@Nullable Context context) {
+        if (!allowLiveBackdropBlur(context)) return false;
+        String tier = effectiveTier();
+        return OxPerformanceProfile.TIER_PERFORMANCE.equals(tier)
+                || OxPerformanceProfile.TIER_EXTREME.equals(tier);
+    }
+
+    /** 按层判断实时模糊是否启用。 */
+    public static boolean allowLiveBackdropBlur(@Nullable Context context,
+                                                @NonNull OxMaterial.Layer layer) {
+        if (!allowLiveBackdropBlur(context)) return false;
+        return !isLargeSurface(layer) || allowLiveBlurForLargeSurface(context);
+    }
+
     /** 是否允许运行 AGSL 实时折射着色器（API 33+，省电档或折射开关关闭时停用）。 */
     public static boolean allowRealtimeRefraction(@Nullable Context context) {
         if (!allowLiveBackdropBlur(context)) return false;
@@ -102,6 +138,7 @@ public final class OxOpticsPolicy {
     public static String signatureToken(@Nullable Context context) {
         return effectiveTier()
                 + "/" + allowLiveBackdropBlur(context)
+                + "/" + allowLiveBlurForLargeSurface(context)
                 + "/" + allowRealtimeRefraction(context)
                 + "/" + allowRaymarchTrace(context)
                 + "/" + OxMode.isReducedTransparency()
