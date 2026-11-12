@@ -30,35 +30,18 @@ public final class OxPages {
 
     private OxPages() {}
 
-    /** 顶栏：返回 + 居中标题 + 右侧等宽占位。 */
+    /** 顶栏：无圆圈「‹ 来源页名」返回 + 严格光学居中标题（Q3=A / M1.8 / B01）。 */
     @NonNull
     public static View header(@NonNull Context c, @NonNull String title,
                        @NonNull Runnable onBack) {
-        LinearLayout h = new LinearLayout(c);
-        h.setOrientation(LinearLayout.HORIZONTAL);
-        h.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.FrameLayout h = new android.widget.FrameLayout(c);
+        h.setMinimumHeight(OxRows.dp(c, 52));
         h.setPadding(OxRows.dp(c, 8), 0, OxRows.dp(c, 8), 0);
 
-        ImageView back = new ImageView(c);
-        back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        back.setImageDrawable(new OxIconDrawable(OxIcons.get("back")));
-        back.setColorFilter(OxRows.foreground(c));
-        back.setBackground(null);
-        back.setClickable(true);
-        back.setFocusable(true);
-        back.setContentDescription("返回");
-        if (OxMaterial.enabled()) {
-            back.setPadding(OxRows.dp(c, 12), OxRows.dp(c, 12),
-                    OxRows.dp(c, 12), OxRows.dp(c, 12));
-            OxMaterial.apply(back,
-                    OxMaterial.resolve(OxMaterial.Layer.CONTROL,
-                            org.telegram.ox.OxMode.getMaterialStudy(), 22),
-                    OxMaterial.surface(SkinEngine.isDark()), 0);
-        }
-        back.setOnClickListener(v -> onBack.run());
-        OxMotion.press(back);
-        h.addView(back, new LinearLayout.LayoutParams(
-                OxRows.dp(c, 44), OxRows.dp(c, 44)));
+        LinearLayout back = org.telegram.ox.ui.shell.OxBackNav.createButton(c, null, onBack);
+        h.addView(back, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, OxRows.dp(c, 48),
+                Gravity.START | Gravity.CENTER_VERTICAL));
 
         TextView t = new TextView(c);
         t.setText(title);
@@ -68,13 +51,13 @@ public final class OxPages {
         t.setTextColor(OxRows.foreground(c));
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
-        h.addView(t, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // 右侧占位，让标题真正居中
-        View spacer = new View(c);
-        h.addView(spacer, new LinearLayout.LayoutParams(
-                OxRows.dp(c, 44), OxRows.dp(c, 44)));
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        android.widget.FrameLayout.LayoutParams tLp = new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        tLp.leftMargin = OxRows.dp(c, 96);
+        tLp.rightMargin = OxRows.dp(c, 96);
+        h.addView(t, tLp);
         return h;
     }
 

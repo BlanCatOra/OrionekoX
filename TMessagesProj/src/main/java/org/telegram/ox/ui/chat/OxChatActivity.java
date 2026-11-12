@@ -276,8 +276,8 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             return attachmentDraft.commit(text);
         });
         if(savedInstanceState!=null)attachmentDraft.restore(savedInstanceState);
-        // LB29：权限胶囊喂真实授权状态。
-        chat.setPermissionEntries(readPermissionEntries());
+        // M4.9：移除聊天界面常驻的 ADB/Shizuku 技术状态胶囊（诊断保留在权限与设置页，不占用对话阅读区）
+        chat.setPermissionEntries(null);
         chat.setOnBeforeEmoji(() -> { if (attachments.isShowing()) attachments.dismiss(); });
         chat.setOnAttach(() -> {
             // F-01：附件面板占输入法位置，不再是浮在输入框上方的卡片。
@@ -835,7 +835,18 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 return;
             }
             String[] labels = ids.toArray(new String[0]);
-            org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
+            String curModel = agent.effectiveModel();
+            boolean darkSheet = SkinEngine.isDark();
+            org.telegram.ox.ui.component.OxDialog.Item[] items =
+                    new org.telegram.ox.ui.component.OxDialog.Item[labels.length];
+            for (int i = 0; i < labels.length; i++) {
+                android.graphics.drawable.Drawable ic =
+                        org.telegram.ox.ui.icon.OxProviderIcons.loadModelIcon(
+                                this, labels[i], agent.providerId, darkSheet, 22f);
+                items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                        labels[i], false, labels[i].equals(curModel), ic);
+            }
+            org.telegram.ox.ui.component.OxDialog.sheet(this, "切换模型", items, which -> {
                 String picked = labels[which];
                 agent.model = picked;
                 org.telegram.ox.OxAgentStore.saveAgent(agent);

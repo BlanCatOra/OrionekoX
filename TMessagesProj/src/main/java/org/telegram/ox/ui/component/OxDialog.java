@@ -224,15 +224,23 @@ public class OxDialog {
         public final boolean danger;
         /** 是否选中，选中项加底色和对勾。 */
         public final boolean selected;
+        /** Q5=A：可选前置图标（Provider 或模型菜单使用；为 null 时不留空白洞）。 */
+        @Nullable public final android.graphics.drawable.Drawable icon;
 
         public Item(@NonNull String label) {
-            this(label, false, false);
+            this(label, false, false, null);
         }
 
         public Item(@NonNull String label, boolean danger, boolean selected) {
+            this(label, danger, selected, null);
+        }
+
+        public Item(@NonNull String label, boolean danger, boolean selected,
+                    @Nullable android.graphics.drawable.Drawable icon) {
             this.label = label;
             this.danger = danger;
             this.selected = selected;
+            this.icon = icon;
         }
     }
 
@@ -2500,6 +2508,16 @@ public class OxDialog {
         row.setContentDescription(it.label + (it.selected ? "，已选中" : ""));
         row.setSelected(it.selected);
         row.setFocusable(true);
+        if (it.icon != null) {
+            android.widget.ImageView iconView = new android.widget.ImageView(a);
+            iconView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            iconView.setImageDrawable(it.icon);
+            iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(
+                    dp(a, 22f), dp(a, 22f));
+            iLp.setMarginEnd(dp(a, 12f));
+            row.addView(iconView, iLp);
+        }
         TextView label = new TextView(a);
         label.setText(it.label);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);

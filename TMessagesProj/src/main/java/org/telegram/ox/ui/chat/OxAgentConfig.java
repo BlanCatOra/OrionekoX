@@ -139,25 +139,36 @@ public final class OxAgentConfig {
         TextView providerBtn = button(activity, providerLabel(providerId[0]), surface, fg);
         org.telegram.ox.ui.shell.OxAction.apply(providerBtn,
                 org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        Runnable syncProviderBtnIcon = () -> {
+            org.telegram.ox.OxProviderPreset curP =
+                    org.telegram.ox.OxProviderPreset.byId(providerId[0]);
+            android.graphics.drawable.Drawable ic =
+                    org.telegram.ox.ui.icon.OxProviderIcons.loadPresetIcon(
+                            activity, curP, SkinEngine.isDark(), 18f);
+            providerBtn.setCompoundDrawables(ic, null, null, null);
+            providerBtn.setCompoundDrawablePadding(dp(activity, 8));
+        };
+        syncProviderBtnIcon.run();
         providerBtn.setOnClickListener(v -> {
             java.util.List<org.telegram.ox.OxProviderPreset> presets =
                     org.telegram.ox.OxProviderPreset.ALL;
+            boolean darkSheet = SkinEngine.isDark();
             org.telegram.ox.ui.component.OxDialog.Item[] items =
                     new org.telegram.ox.ui.component.OxDialog.Item[presets.size()];
             for (int i = 0; i < presets.size(); i++) {
                 org.telegram.ox.OxProviderPreset preset = presets.get(i);
+                android.graphics.drawable.Drawable ic =
+                        org.telegram.ox.ui.icon.OxProviderIcons.loadPresetIcon(
+                                activity, preset, darkSheet, 22f);
                 items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
-                        preset.name, false, preset.id.equals(providerId[0]));
+                        preset.name, false, preset.id.equals(providerId[0]), ic);
             }
             OxDialog.sheet(activity, "Provider 预设", items, which -> {
                 org.telegram.ox.OxProviderPreset preset = presets.get(which);
                 String previousId = providerId[0];
                 providerId[0] = preset.id;
                 providerBtn.setText(preset.name);
-                // B-05：原来只在 baseUrl 为空时才填，导致「DeepSeek 切 OpenAI
-                // 后 URL 还是 deepseek.com」。改成：换到不同 provider 就覆盖，
-                // 但用户手改过当前 provider 的 URL 时保留——判断依据是
-                // 当前 URL 不等于旧 provider 的预设值，说明用户改过。
+                syncProviderBtnIcon.run();
                 String filled = org.telegram.ox.OxProviderPreset.baseUrlAfterSwitch(
                         baseUrl.getText().toString(), previousId, preset);
                 if (!filled.isEmpty()) baseUrl.setText(filled);

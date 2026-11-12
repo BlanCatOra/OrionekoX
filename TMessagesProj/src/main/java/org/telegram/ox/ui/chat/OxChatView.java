@@ -110,6 +110,8 @@ public class OxChatView extends FrameLayout {
     /** 当前模型名；空表示还没拿到。 */
     @NonNull private String modelLabel = "";
     @NonNull private final FrameLayout attachBtn;
+    /** D01=A / M4.5：输入框胶囊容器（内含文本输入与右侧内嵌表情入口，维持底部三独立悬浮胶囊结构）。 */
+    @NonNull private final LinearLayout inputPill;
     @NonNull private final EditText input;
     @NonNull private final FrameLayout sendBtn;
     @NonNull private final FrameLayout bottomStack;
@@ -496,37 +498,12 @@ public class OxChatView extends FrameLayout {
         composer.addView(attachBtn, new LinearLayout.LayoutParams(
                 dp(OxChatSpec.COMPOSER_BTN), dp(OxChatSpec.COMPOSER_BTN)));
 
-        // 表情按钮 34dp（LB12）。
-        //
-        // 原来输入区只有「加号（附件）」，没有表情入口——表情面板写了但
-        // 用户打不开。这里补一个真实入口：点开面板，选一个插进输入框。
-        emojiBtn = new FrameLayout(context);
-        emojiBtn.setTag(org.telegram.ox.R.id.ox_component, "emoji");
-        emojiBtn.setContentDescription("表情");
-        emojiBtn.setFocusable(true);
-        emojiBtn.setClickable(true);
-        ImageView emojiIcon = new ImageView(context);
-        emojiIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        // 图标要设色：OxIconDrawable 默认 tint 是纯黑，深色背景上看不见
-        // （实测表情按钮区域 0 个亮像素）。用皮肤前景色。
-        emojiIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("emoji"))
-                .tint(0xFFE7ECEF));
-        emojiBtn.addView(emojiIcon, new FrameLayout.LayoutParams(
-                dp(OxChatSpec.COMPOSER_ICON), dp(OxChatSpec.COMPOSER_ICON), Gravity.CENTER));
-        composer.addView(emojiBtn, new LinearLayout.LayoutParams(
-                dp(OxChatSpec.COMPOSER_BTN), dp(OxChatSpec.COMPOSER_BTN)));
-        // 默认点击行为：切面板。
-        //
-        // 原来只提供 setOnEmoji(Runnable)，没人调它——按钮没有监听，
-        // 点了什么都不发生（实测截图里面板不出现）。默认行为写在这里，
-        // 宿主想接管再覆盖。
-        emojiBtn.setOnClickListener(v -> {
-            // 开表情前先收附件面板——两个共用下半屏。
-            if (!emojiOpen && onBeforeEmoji != null) onBeforeEmoji.run();
-            setEmojiOpen(!emojiOpen);
-        });
+        // D01=A / M4.5：中间输入框胶囊（内部左为输入框、右为内嵌表情图标，消除原先第 4 个裸露无底色的 emojiBtn）
+        inputPill = new LinearLayout(context);
+        inputPill.setOrientation(LinearLayout.HORIZONTAL);
+        inputPill.setGravity(Gravity.CENTER_VERTICAL);
+        inputPill.setTag(org.telegram.ox.R.id.ox_component, "inputPill");
 
-        // 输入框
         input = OxInput.raw(context);
         input.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence text,int start,int count,int after){}
@@ -537,20 +514,39 @@ public class OxChatView extends FrameLayout {
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, OxChatSpec.COMPOSER_SP);
         input.setTypeface(OxFonts.regular(context));
         input.setBackground(null);
-        input.setPadding(dp(OxChatSpec.COMPOSER_FIELD_PAD_H), 0,
-                dp(OxChatSpec.COMPOSER_FIELD_PAD_H), 0);
+        input.setPadding(dp(OxChatSpec.COMPOSER_FIELD_PAD_H), 0, dp(4), 0);
         input.setSingleLine(true);
         input.setIncludeFontPadding(false);
-        // 长按输入框弹粘贴（H03）。
-        //
-        // 原来输入框没有任何长按处理——剪贴板只在「复制消息」时被写，
-        // 从来没被读过。用户复制了一段文字，想粘到输入框里，做不到。
         installPaste(input);
+        inputPill.addView(input, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        emojiBtn = new FrameLayout(context);
+        emojiBtn.setTag(org.telegram.ox.R.id.ox_component, "emoji");
+        emojiBtn.setContentDescription("表情");
+        emojiBtn.setFocusable(true);
+        emojiBtn.setClickable(true);
+        emojiBtn.setBackground(null);
+        ImageView emojiIcon = new ImageView(context);
+        emojiIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        emojiIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("emoji"))
+                .tint(0xFFE7ECEF));
+        emojiBtn.addView(emojiIcon, new FrameLayout.LayoutParams(
+                dp(OxChatSpec.COMPOSER_ICON), dp(OxChatSpec.COMPOSER_ICON), Gravity.CENTER));
+        LinearLayout.LayoutParams emLp = new LinearLayout.LayoutParams(
+                dp(36), dp(36));
+        emLp.rightMargin = dp(4);
+        inputPill.addView(emojiBtn, emLp);
+        emojiBtn.setOnClickListener(v -> {
+            if (!emojiOpen && onBeforeEmoji != null) onBeforeEmoji.run();
+            setEmojiOpen(!emojiOpen);
+        });
+
         LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
                 0, dp(OxChatSpec.COMPOSER_FIELD_H), 1f);
         inLp.leftMargin = dp(9);
         inLp.rightMargin = dp(9);
-        composer.addView(input, inLp);
+        composer.addView(inputPill, inLp);
 
         // 发送 34dp
         sendBtn = new FrameLayout(context);
@@ -1207,7 +1203,16 @@ public class OxChatView extends FrameLayout {
     public void setPermissionEntries(
             @Nullable org.telegram.ox.ui.shell.OxPermissionPillView.Entry[] entries) {
         if (permissionPill == null) return;
-        if (entries == null || entries.length == 0) {
+        if (entries == null || entries.length == 0
+                || !org.telegram.ox.ui.shell.OxEffect.enabled("permission_pill")) {
+            permissionPill.setVisibility(View.GONE);
+            return;
+        }
+        boolean anyGranted = false;
+        for (org.telegram.ox.ui.shell.OxPermissionPillView.Entry e : entries) {
+            if (e != null && e.granted) { anyGranted = true; break; }
+        }
+        if (!anyGranted) {
             permissionPill.setVisibility(View.GONE);
             return;
         }
@@ -1672,17 +1677,22 @@ public class OxChatView extends FrameLayout {
             if (cpStroke > 0) composerDraw.setStroke(dp(cpStroke), cpBorder);
             composer.setBackground(composerDraw);
             attachBtn.setBackground(null);
+            inputPill.setBackground(null);
             input.setBackground(null);
             sendBtn.setBackground(null);
         } else {
             composer.setBackground(null);
             attachBtn.setBackground(floatingCircle());
-            input.setBackground(floatingField());
+            inputPill.setBackground(floatingField());
+            input.setBackground(null);
             sendBtn.setBackground(floatingCircle());
         }
 
         if (attachBtn.getChildCount() > 0) {
             ((ImageView) attachBtn.getChildAt(0)).setColorFilter(muted);
+        }
+        if (emojiBtn.getChildCount() > 0 && emojiBtn.getChildAt(0) instanceof ImageView) {
+            ((ImageView) emojiBtn.getChildAt(0)).setColorFilter(muted);
         }
 
         input.setTextColor(fg);
@@ -1738,31 +1748,39 @@ public class OxChatView extends FrameLayout {
         int surface = org.telegram.ox.ui.shell.OxMaterial.surface(dark);
         root.setBackground(null);
         applyOverlay();
-        headerPill.setBackground(null);
-        headerPill.setElevation(0);
         org.telegram.ox.ui.shell.OxMaterial.Spec control = org.telegram.ox.ui.shell.OxMaterial.resolve(
                 org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL,
                 org.telegram.ox.OxMode.getMaterialStudy(), 22);
+        org.telegram.ox.ui.shell.OxMaterial.Spec headerSpec = org.telegram.ox.ui.shell.OxMaterial.resolve(
+                org.telegram.ox.ui.shell.OxMaterial.Layer.CONTROL,
+                org.telegram.ox.OxMode.getMaterialStudy(), OxChatSpec.HEADER_PILL_RADIUS);
+        // M4.4 / Q3=A / D1 3-4：返回、名字、更多位于同一个悬浮顶栏胶囊内，不拆成两个孤立小圆圈，也不铺整行顶遮罩
+        headerPill.setElevation(0);
+        org.telegram.ox.ui.shell.OxMaterial.apply(headerPill, headerSpec, surface, 0);
         for (ImageView icon : new ImageView[]{backIcon, moreIcon}) {
-            icon.setPadding(dp(12), dp(12), dp(12), dp(12));
+            icon.setPadding(dp(11), dp(11), dp(11), dp(11));
+            icon.setBackground(null);
             icon.setColorFilter(fg);
-            org.telegram.ox.ui.shell.OxMaterial.apply(icon, control, surface, 0);
         }
         title.setTextColor(fg);
         composer.setElevation(0);
-        attachBtn.setElevation(0);input.setElevation(0);sendBtn.setElevation(0);
+        attachBtn.setElevation(0);inputPill.setElevation(0);input.setElevation(0);sendBtn.setElevation(0);
+        input.setBackground(null);
         if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) {
             org.telegram.ox.ui.shell.OxMaterial.apply(composer, control, surface, 0);
-            attachBtn.setBackground(null);input.setBackground(null);
+            attachBtn.setBackground(null);inputPill.setBackground(null);
         } else {
             composer.setBackground(null);
             org.telegram.ox.ui.shell.OxMaterial.apply(attachBtn, control, surface, 0);
-            org.telegram.ox.ui.shell.OxMaterial.apply(input, control, surface, 0);
+            org.telegram.ox.ui.shell.OxMaterial.apply(inputPill, control, surface, 0);
         }
         if (attachBtn.getChildCount() > 0) ((ImageView) attachBtn.getChildAt(0)).setColorFilter(fg);
+        if (emojiBtn.getChildCount() > 0 && emojiBtn.getChildAt(0) instanceof ImageView) {
+            ((ImageView) emojiBtn.getChildAt(0)).setColorFilter(muted);
+        }
         input.setTextColor(fg);input.setHintTextColor(muted);
         org.telegram.ox.ui.shell.OxAction.apply(sendBtn,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
-        org.telegram.ox.ui.shell.OxAction.apply(attachBtn,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
+        org.telegram.ox.ui.shell.OxAction.apply(attachBtn,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
         org.telegram.ox.ui.shell.OxMaterial.apply(jumpPill, control, surface, 0);
         org.telegram.ox.ui.shell.OxMaterial.apply(jumpArrow, control, surface, 0);
         org.telegram.ox.ui.shell.OxMaterial.apply(quoteBar,org.telegram.ox.ui.shell.OxMaterial.resolve(
@@ -1901,6 +1919,7 @@ public class OxChatView extends FrameLayout {
             composer.setBackground(composerBackground());
             composer.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
             attachBtn.setBackground(null);
+            inputPill.setBackground(null);
             input.setBackground(null);
             sendBtn.setBackground(null);
             return;
@@ -1911,8 +1930,9 @@ public class OxChatView extends FrameLayout {
         composer.setElevation(0f);
         attachBtn.setBackground(floatingCircle());
         attachBtn.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
-        input.setBackground(floatingField());
-        input.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
+        inputPill.setBackground(floatingField());
+        inputPill.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
+        input.setBackground(null);
         sendBtn.setBackground(floatingCircle());
         sendBtn.setElevation(dp(OxChatSpec.COMPOSER_SHADOW_DY));
     }
@@ -2053,11 +2073,8 @@ public class OxChatView extends FrameLayout {
 
     private void installComposerFocus(@NonNull EditText field) {
         field.setOnFocusChangeListener((v, hasFocus) -> {
-            // 胶囊形态：整条胶囊换边框色（D01）。
-            //
-            // 原来这里直接 return，胶囊形态下聚焦完全没有反馈——输入框
-            // 自己没有背景（由外层胶囊统一处理），所以什么都不变。
-            // 用户点了输入框，界面没有任何反应，不知道焦点在不在。
+            // 现代材质下保持 inputPill 的实时玻璃采样表面，不用纯色 GradientDrawable 覆盖
+            if (org.telegram.ox.ui.shell.OxMaterial.enabled()) return;
             if (OxChatSpec.composerForm == OxChatSpec.COMPOSER_CAPSULE) {
                 ResolvedStyle cp = SkinEngine.resolve("composer", null,
                         SkinEngine.STATE_DEFAULT, null);
@@ -2089,7 +2106,8 @@ public class OxChatView extends FrameLayout {
                 d.setStroke(dp(OxChatSpec.COMPOSER_FIELD_STROKE),
                         cp.color("borderColor", 0xFFDAD9CD));
             }
-            field.setBackground(d);
+            inputPill.setBackground(d);
+            field.setBackground(null);
         });
     }
 

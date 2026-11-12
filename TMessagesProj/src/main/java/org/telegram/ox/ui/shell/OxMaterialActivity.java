@@ -28,6 +28,27 @@ public abstract class OxMaterialActivity extends Activity {
      * <p>首页（OxHomeActivity）没有「上一页」，返回就是退出应用，
      * 用 isTaskRoot() 判断，避免退出时播一个没有目标的转场。
      */
+    @Override public void startActivity(android.content.Intent intent) {
+        stampBackSource(intent);
+        super.startActivity(intent);
+        org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
+    }
+
+    @Override public void startActivity(android.content.Intent intent, Bundle options) {
+        stampBackSource(intent);
+        super.startActivity(intent, options);
+        org.telegram.ox.ui.motion.OxMotion.applyPageTransition(this);
+    }
+
+    private void stampBackSource(android.content.Intent intent) {
+        if (intent == null) return;
+        try {
+            if (!intent.hasExtra(OxBackNav.EXTRA_SOURCE_LABEL)) {
+                intent.putExtra(OxBackNav.EXTRA_SOURCE_LABEL, OxBackNav.pageLabelOf(this));
+            }
+        } catch (Throwable ignored) { }
+    }
+
     @Override public void finish() {
         super.finish();
         if (!isTaskRoot()) {
@@ -42,57 +63,22 @@ public abstract class OxMaterialActivity extends Activity {
     @Override public void setContentView(View view, ViewGroup.LayoutParams params) {
         if (view instanceof OxMaterialScene) {
             materialScene = (OxMaterialScene) view;
+            OxBackNav.upgradeLegacyBackButtons(this, view);
             super.setContentView(view, params);
             materialScene.getViewTreeObserver().addOnGlobalLayoutListener(()->OxTypography.fitTree(materialScene));
             return;
         }
+        OxBackNav.upgradeLegacyBackButtons(this, view);
         materialScene = new OxMaterialScene(this, OxMaterialPages.of(this));
         materialScene.addView(view, new FrameLayout.LayoutParams(params.width, params.height));
         styler = new OxMaterialStyler(view);
         super.setContentView(materialScene, new ViewGroup.LayoutParams(-1, -1));
         // Also covers content added after setContentView and Agent list/profile replacements.
         materialScene.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            OxBackNav.upgradeLegacyBackButtons(this, view);
             if (OxMaterial.enabled()) styler.apply();
         });
-        // P8 接线：入场圆形扩散。
-        //
-        // 为什么需要这一步：v4 P8 写了 OxReveal（circularReveal /
-        // maxRadius / setRippleHotspot / installHotspotFollower），
-        // 但一处都没被调用。页面切换是硬切——没有过渡，观感生硬。
-        //
-        // 这里在 setContentView 之后给 materialScene 做一次从中心扩散的
-        // 入场动画。所有 OxUI 页面都继承这个类，一处接线全部生效。
-        //
-        // 无障碍「减少动画」开启时跳过（OxMotion.reduced()）。
-        // 失败不影响页面显示——扩散只是装饰。
-        revealIn();
-    }
-
-    /**
-     * P8：入场圆形扩散。
-     *
-     * <p>从内容区中心扩散，半径取到最远角的距离（保证盖满）。
-     *
-     * <p>跳过条件：无障碍减少动画 / View 还没尺寸 / API 低于 21。
-     */
-    private void revealIn() {
-        try {
-            if (org.telegram.ox.ui.motion.OxMotion.reduced()) return;
-            if (materialScene == null) return;
-            materialScene.post(() -> {
-                try {
-                    int w = materialScene.getWidth();
-                    int h = materialScene.getHeight();
-                    if (w <= 0 || h <= 0) return;
-                    org.telegram.ox.ui.motion.OxReveal.revealAt(
-                            materialScene, w / 2f, h / 2f, true);
-                } catch (Throwable ignored) {
-                    // 扩散失败不影响页面
-                }
-            });
-        } catch (Throwable ignored) {
-            // 同上
-        }
+        // Q3=A / R11：不执行全屏中心圆形扩散（CircularReveal），统一走平滑共享轴过渡与系统预测性返回。
     }
 
     @Override protected void onResume() {

@@ -1229,10 +1229,17 @@ public class OxOnboardingOxView extends FrameLayout {
         org.telegram.ox.OxProviderPreset currentPreset = org.telegram.ox.OxProviderPreset.byId(draftProviderId);
         View providerRow = row("服务商", currentPreset.name, "▾", null, () -> {
             if (!(getContext() instanceof Activity)) return;
+            Activity act = (Activity) getContext();
             java.util.List<org.telegram.ox.OxProviderPreset> presets = org.telegram.ox.OxProviderPreset.ALL;
-            String[] names = new String[presets.size()];
-            for (int i = 0; i < presets.size(); i++) names[i] = presets.get(i).name;
-            OxDialog.list((Activity) getContext(), names, idx -> {
+            boolean darkSheet = SkinEngine.isDark();
+            OxDialog.Item[] items = new OxDialog.Item[presets.size()];
+            for (int i = 0; i < presets.size(); i++) {
+                org.telegram.ox.OxProviderPreset p = presets.get(i);
+                android.graphics.drawable.Drawable ic =
+                        org.telegram.ox.ui.icon.OxProviderIcons.loadPresetIcon(act, p, darkSheet, 22f);
+                items[i] = new OxDialog.Item(p.name, false, p.id.equals(draftProviderId), ic);
+            }
+            OxDialog.sheet(act, "选择服务商", items, idx -> {
                 if (idx < 0 || idx >= presets.size()) return;
                 org.telegram.ox.OxProviderPreset picked = presets.get(idx);
                 stashAgentDraft();

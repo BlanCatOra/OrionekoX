@@ -230,8 +230,24 @@ public final class OxRows {
     public static View switchRow(@NonNull Context c, @NonNull String label,
                                  @Nullable String sub, boolean checked,
                                  @NonNull Toggle onToggle) {
+        return switchRow(c, label, sub, checked, true, onToggle);
+    }
+
+    /**
+     * M1.2 / M1.4：统一开关行（共用 OxSwitch 滑块弹性动画与禁用态，整行唯一点击入口无双重触发）。
+     */
+    @NonNull
+    public static View switchRow(@NonNull Context c, @NonNull String label,
+                                 @Nullable String sub, boolean checked,
+                                 boolean enabled,
+                                 @NonNull Toggle onToggle) {
         LinearLayout line = shell(c);
-        line.setContentDescription("开关项");
+        line.setEnabled(enabled);
+        line.setClickable(enabled);
+        line.setFocusable(enabled);
+        line.setAlpha(enabled ? 1f : 0.52f);
+        line.setContentDescription(label + "，" + (checked ? "已开启" : "已关闭")
+                + (enabled ? "" : "，当前不可用"));
 
         LinearLayout texts = new LinearLayout(c);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -255,20 +271,40 @@ public final class OxRows {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final Switch sw = new Switch(c);
-        sw.setCheckedInternal(checked);
+        sw.setEnabled(enabled);
+        // 由整行 line 统一承接点击与无障碍焦点，彻底杜绝点开关与点整行双重执行（M1.4）
+        sw.setClickable(false);
+        sw.setFocusable(false);
+        sw.setCheckedInternal(checked, false);
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
                 dp(c, SW_W), dp(c, SW_H));
         swLp.leftMargin = dp(c, 12);
         line.addView(sw, swLp);
 
-        Runnable flip = () -> {
-            boolean next = !sw.isCheckedInternal();
-            sw.setCheckedInternal(next);
-            onToggle.onChanged(next);
-        };
-        sw.setOnClickListener(v -> flip.run());
-        // 整行可点，但开关自己先吃掉点击，所以这里只在点空白区触发
-        line.setOnClickListener(v -> flip.run());
+        line.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(
+                    @NonNull View host,
+                    @NonNull android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setCheckable(true);
+                info.setChecked(sw.isCheckedInternal());
+                info.setEnabled(enabled);
+                info.setClassName("android.widget.Switch");
+            }
+        });
+
+        if (enabled) {
+            line.setOnClickListener(v -> {
+                boolean next = !sw.isCheckedInternal();
+                sw.setCheckedInternal(next, true);
+                line.setContentDescription(label + "，" + (next ? "已开启" : "已关闭"));
+                org.telegram.ox.ui.motion.OxHaptic.play(line,
+                        org.telegram.ox.ui.motion.OxHaptic.Kind.SELECT);
+                onToggle.onChanged(next);
+            });
+            hoverHighlight(line);
+        }
         return line;
     }
 
@@ -413,57 +449,44 @@ public final class OxRows {
      * <p>为什么不用 {@code OxSwitch}：它的点击监听在构造里就绑给了
      * 自己的 toggle，外面套不上回调；要改它就得动已验收的组件。
      */
+    /**
+     * M1.2 / D02：复用 {@link org.telegram.ox.ui.component.OxSwitch.TrackView} 同一渲染与动画内核，
+     * 彻底收拢两套独立开关实现。
+     */
     public static final class Switch extends FrameLayout {
-        @NonNull private final View track;
-        @NonNull private final View thumb;
-        private boolean checked;
+        @NonNull private final org.telegram.ox.ui.component.OxSwitch.TrackView trackView;
 
         Switch(@NonNull Context c) {
             super(c);
             setClickable(true);
             setFocusable(true);
             setContentDescription("开关");
-
-            track = new View(c);
-            addView(track, new FrameLayout.LayoutParams(
+            trackView = new org.telegram.ox.ui.component.OxSwitch.TrackView(c);
+            trackView.applyThemeDefaults();
+            addView(trackView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
 
-            int size = dp(c, SW_H - SW_PAD * 2);
-            thumb = new View(c);
-            GradientDrawable td = new GradientDrawable();
-            td.setShape(GradientDrawable.OVAL);
-            td.setColor(0xFFFFFFFF);
-            thumb.setBackground(td);
-            FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(size, size);
-            tlp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
-            tlp.leftMargin = dp(c, SW_PAD);
-            addView(thumb, tlp);
+        @Override
+        public void setEnabled(boolean enabled) {
+            super.setEnabled(enabled);
+            trackView.setEnabled(enabled);
         }
 
         boolean isCheckedInternal() {
-            return checked;
+            return trackView.isShown() ? (trackView.isEnabled() ? checkedFlag : checkedFlag) : checkedFlag;
         }
+
+        private boolean checkedFlag;
 
         void setCheckedInternal(boolean v) {
-            if (checked == v) return;
-            checked = v;
-            paint();
+            setCheckedInternal(v, true);
         }
 
-        private void paint() {
-            Context c = getContext();
-            GradientDrawable d = new GradientDrawable();
-            d.setShape(GradientDrawable.RECTANGLE);
-            d.setCornerRadius(dp(c, SW_H / 2f));
-            d.setColor(checked ? accent(c) : border(c));
-            track.setBackground(d);
-            FrameLayout.LayoutParams tlp =
-                    (FrameLayout.LayoutParams) thumb.getLayoutParams();
-            tlp.gravity = Gravity.CENTER_VERTICAL | (checked ? Gravity.END : Gravity.START);
-            tlp.leftMargin = checked ? 0 : dp(c, SW_PAD);
-            tlp.rightMargin = checked ? dp(c, SW_PAD) : 0;
-            thumb.setLayoutParams(tlp);
-            thumb.setAlpha(checked ? 1f : 0.9f);
+        void setCheckedInternal(boolean v, boolean animate) {
+            checkedFlag = v;
+            trackView.applyThemeDefaults();
+            trackView.setCheckedState(v, animate);
         }
     }
 

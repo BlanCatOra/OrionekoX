@@ -63,8 +63,20 @@ final class OxMaterialStyler {
         float density = view.getResources().getDisplayMetrics().density;
         float h = view.getHeight() / density, w = view.getWidth() / density;
         Drawable background = view.getBackground();
+        if (OxBackNav.TAG_BACK_NAV.equals(tag)) {
+            OxBackNav.refreshColors(view, OxMaterial.foreground(dark));
+            return;
+        }
         boolean back = "back".equals(tag) || "backBtn".equals(tag);
-        boolean button = back || "fab".equals(tag) || (view.isClickable() && h >= 28 && h <= 64
+        if (back) {
+            // Q3=A / M1.8：左上角返回不套圆形玻璃底圈
+            view.setBackground(null);
+            if (view instanceof ImageView) {
+                ((ImageView) view).setColorFilter(OxMaterial.foreground(dark));
+            }
+            return;
+        }
+        boolean button = "fab".equals(tag) || (view.isClickable() && h >= 28 && h <= 64
                 && w >= 28 && w <= 170 && !(view instanceof android.widget.CompoundButton));
         OxAction.Role action=OxAction.role(view);
         if(action==null){

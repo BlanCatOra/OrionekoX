@@ -33,17 +33,14 @@ public class OxRevealNavWiringTest {
     // ── OxReveal ──
 
     @Test
-    public void materialActivityRevealsIn() {
+    public void materialActivityDoesNotUseCenterCircularRevealAndStampsBackSource() {
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/ui/shell/OxMaterialActivity.java");
         if (src.isEmpty()) return;
-        assertTrue("应有 revealIn 方法",
-                src.contains("private void revealIn()"));
-        assertTrue("应调 OxReveal.revealAt",
+        // Q3=A / R11：不照搬旧 v4 的全屏中心圆形扩散转场，统一走共享轴转场与无圆圈来源返回标签
+        assertFalse("页面切换不应触发全屏中心 CircularReveal",
                 src.contains("OxReveal.revealAt("));
-        assertTrue("应检查 reduced",
-                src.contains("OxMotion.reduced()"));
-        assertTrue("应在 setContentView 里调",
-                src.contains("revealIn();"));
+        assertTrue("应传递来源页名供子页返回展示",
+                src.contains("OxBackNav.EXTRA_SOURCE_LABEL"));
     }
 
     @Test
