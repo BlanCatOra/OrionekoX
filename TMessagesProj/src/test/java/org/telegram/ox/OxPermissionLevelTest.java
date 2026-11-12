@@ -17,9 +17,14 @@ import org.junit.Test;
 public class OxPermissionLevelTest {
 
     @Test
-    public void hasFiveLevels() {
-        // C-01 列了 5 档：普通 / 无障碍 / 无线调试 / 设备管理员 / Root。
-        assertEquals(5, OxPermissionLevel.ALL.length);
+    public void hasFourLevelsAndNoRootPromise() {
+        // M2.6：应用没有 root 执行通道，原来那档 Root 只是夸大宣传，已移除。
+        assertEquals(4, OxPermissionLevel.ALL.length);
+        for (OxPermissionLevel.Level l : OxPermissionLevel.ALL) {
+            assertFalse("不该再出现 Root 档", "root".equals(l.id));
+            assertFalse("不该承诺改分区/装模块",
+                    l.can.contains("改分区") || l.can.contains("Magisk"));
+        }
     }
 
     @Test
@@ -51,9 +56,9 @@ public class OxPermissionLevelTest {
     }
 
     @Test
-    public void rootIsLast() {
-        // 最危险的一档排最后，符合「越往下越重」的阅读顺序。
-        assertEquals(OxPermissionLevel.ROOT,
+    public void deviceAdminIsLast() {
+        // 最重的一档排最后，符合「越往下越重」的阅读顺序。
+        assertEquals(OxPermissionLevel.DEVICE_ADMIN,
                 OxPermissionLevel.ALL[OxPermissionLevel.ALL.length - 1].id);
     }
 
@@ -86,11 +91,11 @@ public class OxPermissionLevelTest {
 
     @Test
     public void specialLevelsUseMarkers() {
-        // 无障碍 / 无线调试 / 设备管理员 / Root 不在 OxPermissions.items() 里，
+        // 无障碍 / 无线调试 / 设备管理员不在 OxPermissions.items() 里，
         // 用 @ 开头的标记。
         for (String id : new String[]{
                 OxPermissionLevel.ACCESSIBILITY, OxPermissionLevel.WIRELESS,
-                OxPermissionLevel.DEVICE_ADMIN, OxPermissionLevel.ROOT}) {
+                OxPermissionLevel.DEVICE_ADMIN}) {
             OxPermissionLevel.Level l = OxPermissionLevel.byId(id);
             assertNotNull(l);
             assertTrue("等级 " + id + " 应该用 @ 标记", l.permissions.length > 0);

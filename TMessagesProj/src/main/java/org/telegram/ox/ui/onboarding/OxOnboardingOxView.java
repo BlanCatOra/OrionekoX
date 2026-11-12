@@ -65,7 +65,7 @@ public class OxOnboardingOxView extends FrameLayout {
     // 规格
     // ------------------------------------------------------------------
 
-    private static final int PAGES = 6;
+    private static final int PAGES = 5;
 
     /** 权限申请请求码。 */
     static final int REQ_PERMISSION = 7302;
@@ -183,9 +183,9 @@ public class OxOnboardingOxView extends FrameLayout {
     /** 第 5 页的权限计数。 */
     @Nullable private TextView permSummary;
     /** 第 6 页的容器状态标题。 */
-    @Nullable private TextView containerStatusTitle;
+
     /** 第 6 页的容器状态副标题。 */
-    @Nullable private TextView containerStatusSub;
+
 
     // ------------------------------------------------------------------
     // 构造
@@ -308,8 +308,6 @@ public class OxOnboardingOxView extends FrameLayout {
         lanTokenField = null;
         permList = null;
         permSummary = null;
-        containerStatusTitle = null;
-        containerStatusSub = null;
         content.removeAllViews();
         switch (page) {
             case 0: buildOpenSourcePage(content); break;
@@ -317,7 +315,7 @@ public class OxOnboardingOxView extends FrameLayout {
             case 2: buildOxModelPage(content); break;
             case 3: buildAgentPage(content); break;
             case 4: buildPermissionPage(content); break;
-            default: buildContainerPage(content); break;
+            default: buildOpenSourcePage(content); break;
         }
         updateDots();
         updateBottom();
@@ -514,8 +512,6 @@ public class OxOnboardingOxView extends FrameLayout {
         lanTokenField = null;
         permList = null;
         permSummary = null;
-        containerStatusTitle = null;
-        containerStatusSub = null;
         content.removeAllViews();
         switch (page) {
             case 0: buildOpenSourcePage(content); break;
@@ -523,7 +519,7 @@ public class OxOnboardingOxView extends FrameLayout {
             case 2: buildOxModelPage(content); break;
             case 3: buildAgentPage(content); break;
             case 4: buildPermissionPage(content); break;
-            default: buildContainerPage(content); break;
+            default: buildOpenSourcePage(content); break;
         }
         updateDots();
         updateBottom();
@@ -1170,24 +1166,78 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rbLp.topMargin = dp(6);
         infoCol.addView(resBody, rbLp);
-
         info.addView(infoCol, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(info, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
 
-        // 状态行：容器是否已就绪。
+        // 状态行：容器是否已就绪（同一份安装状态，与设置页实时一致）。
         TextView status = new TextView(getContext());
-        boolean ready = org.telegram.ox.OxContainerManager.getState()
-                == org.telegram.ox.OxContainerManager.STATE_READY;
-        status.setText(ready ? "\u5df2\u5c31\u7eea" : "\u5c1a\u672a\u5b89\u88c5\uff0c\u53ef\u7a0d\u540e\u5728\u8bbe\u7f6e\u91cc\u5b89\u88c5");
+        boolean ready = org.telegram.ox.OxContainerManager.isRootfsReady();
+        status.setText(ready ? "\u5df2\u5c31\u7eea" : "\u5c1a\u672a\u5b89\u88c5\uff0c\u53ef\u9009\u4e0b\u9762\u7684\u300c\u73b0\u5728\u5b89\u88c5\u300d\u6216\u7a0d\u540e\u5230\u8bbe\u7f6e\u91cc\u5b89\u88c5");
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         status.setTextColor(color(ready ? "accent" : "muted", 0xFF666D60));
         status.setPadding(dp(4), 0, dp(4), 0);
         col.addView(status, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
+
+        // M2.4：镜像源与系统版本就地配置，不再是孤立整页里的另一套入口。
+        LinearLayout configCard = card();
+        configCard.addView(row("\u955c\u50cf\u6e90", null, mirrorName(), null,
+                () -> pickMirror()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        configCard.addView(divider());
+        configCard.addView(row("\u7cfb\u7edf\u7248\u672c", null,
+                OxMode.getContainerVersion(), null,
+                () -> pickVersion()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(configCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
+
+        // 组件勾选：切一下就就地重绘，不再跳到别的页。
+        col.addView(groupTitle("\u52fe\u9009\u8981\u5b89\u88c5\u7684\u7ec4\u4ef6"),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout compCard = card();
+        String[][] comps = {
+                {"nodejs", "Node.js"},
+                {"python3", "Python 3"},
+                {"git", "Git"},
+                {"curl", "curl"},
+                {"tools", "\u547d\u4ee4\u884c\u5de5\u5177"},
+        };
+        for (int i = 0; i < comps.length; i++) {
+            if (i > 0) compCard.addView(divider());
+            final String key = comps[i][0];
+            compCard.addView(row(comps[i][1], null, null, componentOn(key),
+                    () -> {
+                        setComponent(key, !componentOn(key));
+                        applyAgent(1);
+                    }), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        col.addView(compCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
+
+        // 安装入口：现在装 / 稍后到设置装。两条路径与安装状态共用。
+        col.addView(groupTitle("\u5b89\u88c5"), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout installCard = card();
+        installCard.addView(row("\u73b0\u5728\u5b89\u88c5", "\u4e0b\u8f7d\u5e76\u89e3\u5305\uff0c\u7ea6 30 MB",
+                null, null, () -> installNow()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        installCard.addView(divider());
+        installCard.addView(row("\u7a0d\u540e\u5230\u8bbe\u7f6e\u5b89\u88c5",
+                "\u8bbe\u7f6e \u203a \u7ec8\u7aef \u203a \u5b89\u88c5 OxLinux \u5bb9\u5668",
+                null, null, () -> skipInstall()), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(installCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         // A-07 要求：加一句「随时可改」消除顾虑。
         TextView later = new TextView(getContext());
@@ -1197,6 +1247,12 @@ public class OxOnboardingOxView extends FrameLayout {
         later.setPadding(dp(4), 0, dp(4), 0);
         col.addView(later, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
+
+        TextView back = link("\u6362\u4e00\u79cd\u63a5\u5165\u65b9\u5f0f");
+        back.setOnClickListener(v -> backToAgentPicker());
+        col.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         agentContent.addView(col, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2113,103 +2169,6 @@ public class OxOnboardingOxView extends FrameLayout {
     // 第 6 页：OxLinux 容器环境
     // ==================================================================
 
-    private void buildContainerPage(@NonNull LinearLayout col) {
-        col.addView(title("\u914d\u7f6e OxLinux"),
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-
-        // 状态卡
-        LinearLayout statusCard = card();
-        LinearLayout statusRow = new LinearLayout(getContext());
-        statusRow.setOrientation(LinearLayout.VERTICAL);
-        statusRow.setPadding(dp(16), dp(16), dp(16), dp(16));
-
-        containerStatusTitle = new TextView(getContext());
-        containerStatusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        containerStatusTitle.setTypeface(OxFonts.medium(getContext()));
-        containerStatusTitle.setIncludeFontPadding(false);
-        statusRow.addView(containerStatusTitle, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        containerStatusSub = new TextView(getContext());
-        containerStatusSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        containerStatusSub.setTypeface(OxFonts.regular(getContext()));
-        containerStatusSub.setIncludeFontPadding(false);
-        containerStatusSub.setLineSpacing(0, 1.5f);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(4);
-        statusRow.addView(containerStatusSub, subLp);
-
-        statusCard.addView(statusRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(statusCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-
-        // 镜像源
-        LinearLayout configCard = card();
-        configCard.addView(row("\u955c\u50cf\u6e90", null, mirrorName(), null,
-                () -> pickMirror()), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        configCard.addView(divider());
-        configCard.addView(row("\u7cfb\u7edf\u7248\u672c", null,
-                OxMode.getContainerVersion(), null,
-                () -> pickVersion()), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(configCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-
-        // 组件
-        col.addView(groupTitle("\u52fe\u9009\u8981\u5b89\u88c5\u7684\u7ec4\u4ef6"),
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout compCard = card();
-        String[][] comps = {
-                {"nodejs", "Node.js"},
-                {"python3", "Python 3"},
-                {"git", "Git"},
-                {"curl", "curl"},
-                {"tools", "\u547d\u4ee4\u884c\u5de5\u5177"},
-        };
-        for (int i = 0; i < comps.length; i++) {
-            if (i > 0) compCard.addView(divider());
-            final String key = comps[i][0];
-            compCard.addView(row(comps[i][1], null, null, componentOn(key),
-                    () -> {
-                        setComponent(key, !componentOn(key));
-                        goTo(6, false);
-                    }), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-        col.addView(compCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-
-        // 安装入口（R03）：现在装 / 稍后到设置装。
-        //
-        // 原来这一页只有状态、镜像源、版本、组件勾选，没有任何安装入口——
-        // 用户勾完组件不知道下一步做什么，状态文案还写着「回到第 5 步」，
-        // 而第 5 步根本没有安装动作。
-        col.addView(groupTitle("安装"), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout installCard = card();
-        installCard.addView(row("现在安装", "下载并解包，约 30 MB", null, null,
-                () -> installNow()), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        installCard.addView(divider());
-        installCard.addView(row("稍后到设置安装", "设置 › 终端 › 安装 OxLinux 容器", null, null,
-                () -> skipInstall()), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(installCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-
-        updateContainerStatus();
-    }
-
     /**
      * 现在安装容器。
      *
@@ -2226,7 +2185,7 @@ public class OxOnboardingOxView extends FrameLayout {
         }
         if (org.telegram.ox.OxContainerManager.isRootfsReady()) {
             OxDialog.toast(act, "容器已经装好了");
-            updateContainerStatus();
+            applyAgent(1);
             return;
         }
         OxMode.setContainerEnabled(true);
@@ -2247,7 +2206,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 closer.run();
                 if (act.isFinishing() || act.isDestroyed()) return;
                 OxDialog.alert(act, "OxLinux 容器", text);
-                updateContainerStatus();
+                applyAgent(1);
             });
         });
     }
@@ -2263,33 +2222,10 @@ public class OxOnboardingOxView extends FrameLayout {
         Activity act = (Activity) getContext();
         OxMode.setContainerEnabled(false);
         OxDialog.toast(act, "已跳过。随时可在 设置 › 终端 里安装。");
-        updateContainerStatus();
+        applyAgent(1);
     }
 
-    /** 刷新容器状态。 */
-    private void updateContainerStatus() {
-        if (containerStatusTitle == null) return;
-        boolean on = OxMode.isContainerEnabled();
-        containerStatusTitle.setText(on
-                ? "OxLinux \u5bb9\u5668\u5df2\u542f\u7528"
-                : "OxLinux \u5bb9\u5668\u672a\u542f\u7528");
-        containerStatusTitle.setTextColor(on
-                ? color("foreground", 0xFF0A251F)
-                : color("muted", 0xFF666D60));
-        if (containerStatusSub != null) {
-            // 状态文案指向真实存在的操作。
-            // 原来写「回到第 5 步选择…以启用」，但第 5 步没有安装动作，
-            // 用户照着做只会迷路（R03）。
-            containerStatusSub.setText(on
-                    ? "\u5df2\u5b89\u88c5\u5e76\u542f\u7528\uff0c\u53ef\u4ee5\u5728\u8bbe\u7f6e\u91cc\u5173\u95ed"
-                    : "\u70b9\u4e0a\u9762\u7684\u300c\u73b0\u5728\u5b89\u88c5\u300d\u5f00\u59cb\uff0c"
-                        + "\u6216\u7a0d\u540e\u5230 \u8bbe\u7f6e \u203a \u7ec8\u7aef \u91cc\u5b89\u88c5");
-            containerStatusSub.setTextColor(color("muted", 0xFF666D60));
-        }
-    }
-
-    /** 镜像源名。 */
-    @NonNull
+    /** 镜像源显示名。 */
     private String mirrorName() {
         switch (OxMode.getContainerMirror()) {
             case "tuna": return "\u6e05\u534e TUNA";
@@ -2308,7 +2244,7 @@ public class OxOnboardingOxView extends FrameLayout {
                 toItems(labels, -1), which -> {
                     OxMode.setContainerMirror(
                             new String[]{"official", "tuna", "ustc", "aliyun"}[which]);
-                    goTo(6, false);
+                    applyAgent(1);
                 });
     }
 
@@ -2319,7 +2255,7 @@ public class OxOnboardingOxView extends FrameLayout {
         OxDialog.sheet((Activity) getContext(), "\u7cfb\u7edf\u7248\u672c",
                 toItems(labels, -1), which -> {
                     OxMode.setContainerVersion(which == 0 ? "22.04" : "24.04");
-                    goTo(6, false);
+                    applyAgent(1);
                 });
     }
 

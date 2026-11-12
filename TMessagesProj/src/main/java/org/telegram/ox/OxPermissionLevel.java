@@ -24,8 +24,6 @@ public final class OxPermissionLevel {
     public static final String WIRELESS = "wireless";
     /** 设备管理员：锁屏、清除数据等。 */
     public static final String DEVICE_ADMIN = "device_admin";
-    /** Root：任意系统操作。 */
-    public static final String ROOT = "root";
 
     /**
      * 一档等级。
@@ -68,7 +66,6 @@ public final class OxPermissionLevel {
     public static final String SPECIAL_ACCESSIBILITY = "@accessibility";
     public static final String SPECIAL_WIRELESS = "@wireless";
     public static final String SPECIAL_DEVICE_ADMIN = "@device_admin";
-    public static final String SPECIAL_ROOT = "@root";
 
     /**
      * 四档等级，从低到高。
@@ -99,74 +96,11 @@ public final class OxPermissionLevel {
                     "需开发者选项里开无线调试并配对，约 1 分钟。",
                     new String[]{SPECIAL_WIRELESS}),
             new Level(DEVICE_ADMIN, "设备管理员权限",
-                    "锁屏、清除数据、强制改密码。",
-                    "不能读应用数据、不能 root。",
-                    "需在系统设置 › 安全里激活设备管理员。",
+                    "仅用于识别本机是否已激活设备管理员；应用当前不调用锁屏、清数据或改密码。",
+                    "不能读应用数据，也不能因此获得 root。",
+                    "需在系统设置 › 安全里激活设备管理员；不激活不影响其他功能。",
                     new String[]{SPECIAL_DEVICE_ADMIN}),
-            new Level(ROOT, "Root 权限",
-                    "任意系统操作：改分区、装 Magisk 模块、抓全盘流量。",
-                    "没有限制。",
-                    "需设备已 root 并装 Magisk，误操作可能导致设备异常。",
-                    new String[]{SPECIAL_ROOT}),
     };
-
-    /**
-     * 探测是否有 root shell。
-     *
-     * <p>只跑 {@code su -c id}，看返回里有没有 {@code uid=0}。不写任何东西、
-     * 不改任何设置。超时 2 秒——有些 ROM 的 su 会弹授权框，卡住就判失败。
-     */
-    private static boolean hasRootShell() {
-        Process p = null;
-        try {
-            p = Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
-            final Process proc = p;
-            final StringBuilder sb = new StringBuilder();
-            Thread reader = new Thread(() -> {
-                try (java.io.BufferedReader br = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(proc.getInputStream()))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                } catch (Throwable ignored) {
-                    // 读不到就当没有 root。
-                }
-            });
-            reader.setDaemon(true);
-            reader.start();
-            // N-01 lint：waitFor(long, TimeUnit) 和 destroyForcibly() 都是
-            // API 26 才有的。minSdk 是 23，改用轮询 + destroy()。
-            //
-            // 轮询间隔 50ms、最多 2 秒——su 弹授权框时不会卡死。
-            final long deadline = android.os.SystemClock.uptimeMillis() + 2000;
-            while (android.os.SystemClock.uptimeMillis() < deadline) {
-                try {
-                    // exitValue() 不阻塞，抛 IllegalThreadStateException 说明还在跑。
-                    p.exitValue();
-                    break;
-                } catch (IllegalThreadStateException stillRunning) {
-                    try {
-                        Thread.sleep(50);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-            }
-            // 到点还没退出就强杀（destroy() 在 API 1 就有）。
-            try {
-                p.exitValue();
-            } catch (IllegalThreadStateException stillRunning) {
-                p.destroy();
-                return false;
-            }
-            reader.join(500);
-            return sb.toString().contains("uid=0");
-        } catch (Throwable t) {
-            return false;
-        } finally {
-            if (p != null) p.destroy();
-        }
-    }
 
     /** 按 id 查等级。找不到返回 null。 */
     @Nullable
@@ -257,11 +191,6 @@ public final class OxPermissionLevel {
                                     Context.DEVICE_POLICY_SERVICE);
                     if (dpm == null || !dpm.isAdminActive(new android.content.ComponentName(
                             ctx, OxDeviceAdminReceiver.class))) return false;
-                    break;
-                case SPECIAL_ROOT:
-                    // 没有现成的 Root 检测类，直接探 su。
-                    // 只探「能不能拿到 root shell」，不做任何写操作。
-                    if (!hasRootShell()) return false;
                     break;
                 default:
                     break;

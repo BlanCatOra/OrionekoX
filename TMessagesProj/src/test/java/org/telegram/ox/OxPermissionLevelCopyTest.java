@@ -10,13 +10,14 @@ import org.junit.Test;
  * C-04：每个权限等级都要有「能做什么 + 需要什么前提」。
  *
  * <p>照 Operit 的「动词 + 能做什么」和 DSH Go 的「连下载体积都写」，
- * 五档都要说清怎么才能开起来。
+ * 每一档都要说清怎么才能开起来。
  */
 public class OxPermissionLevelCopyTest {
 
     @Test
-    public void fiveLevelsExist() {
-        assertTrue("应有 5 档", OxPermissionLevel.ALL.length == 5);
+    public void fourLevelsExist() {
+        // M2.6：移除无实现支撑的 Root 档后共 4 档。
+        assertTrue("应有 4 档", OxPermissionLevel.ALL.length == 4);
     }
 
     @Test
@@ -80,13 +81,12 @@ public class OxPermissionLevelCopyTest {
     }
 
     @Test
-    public void rootMentionsRisk() {
-        // C-04：Root 档必须有风险提示。
-        OxPermissionLevel.Level lv = find(OxPermissionLevel.ROOT);
-        assertNotNull(lv);
-        assertTrue("Root 的 requires 应有风险提示：" + lv.requires,
-                lv.requires.contains("异常") || lv.requires.contains("误操作")
-                        || lv.requires.contains("root"));
+    public void rootLevelIsGone() {
+        // M2.6：应用没有 root 执行通道，这一档已移除，文案里也不该再出现 root 承诺。
+        for (OxPermissionLevel.Level lv : OxPermissionLevel.ALL) {
+            assertFalse("不该再有 root 档", "root".equals(lv.id));
+            assertFalse("不该承诺 root 能力", lv.can.contains("任意系统操作"));
+        }
     }
 
     @Test
