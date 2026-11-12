@@ -22,12 +22,14 @@ public class OxPerfSuiteTest {
     // ══════════ P7-1 进程隔离 ══════════
 
     @Test
-    public void threeProcessTypesAreDefined() {
-        assertEquals("应有 3 类进程", 3, OxProcessManager.TYPES.size());
+    public void fourIsolationUnitsAreDefined() {
+        // R13：在 main / terminal / plugin 之外补了「聊天轮次」，用来隔离单轮失败。
+        assertEquals("应有 4 类隔离单元", 4, OxProcessManager.TYPES.size());
         assertTrue("应含 main", OxProcessManager.TYPES.contains(OxProcessManager.TYPE_MAIN));
         assertTrue("应含 terminal",
                 OxProcessManager.TYPES.contains(OxProcessManager.TYPE_TERMINAL));
         assertTrue("应含 plugin", OxProcessManager.TYPES.contains(OxProcessManager.TYPE_PLUGIN));
+        assertTrue("应含 chat", OxProcessManager.TYPES.contains(OxProcessManager.TYPE_CHAT));
     }
 
     @Test

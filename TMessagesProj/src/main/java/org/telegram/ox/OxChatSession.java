@@ -118,24 +118,14 @@ public final class OxChatSession {
      * @return 释放的 MB；每个会话按 1 MB 估
      */
     /**
-     * P7：插件进程表（进程内单例）。
+     * P7 / R13：插件进程表。
      *
-     * <p>不落盘——崩溃计数只在本次进程有效。重启后清零是合理的：
-     * 用户重启应用说明愿意再试一次。
+     * <p>改用 {@link org.telegram.ox.perf.OxProcessStore}：崩溃计数与「已放弃」状态落盘，
+     * 应用被杀掉后仍然生效——否则每次重启又会对同一个坏插件连试三次，用户每轮都要白等。
      */
     private static org.telegram.ox.perf.OxProcessManager.Registry pluginRegistry() {
-        if (sPluginRegistry == null) {
-            synchronized (OxChatSession.class) {
-                if (sPluginRegistry == null) {
-                    sPluginRegistry = org.telegram.ox.perf.OxProcessManager.newRegistry();
-                }
-            }
-        }
-        return sPluginRegistry;
+        return org.telegram.ox.perf.OxProcessStore.shared();
     }
-
-    /** P7：插件进程表单例。 */
-    private static volatile org.telegram.ox.perf.OxProcessManager.Registry sPluginRegistry;
 
     /**
      * P7：插件是否已放弃（连续崩 3 次）。
@@ -394,9 +384,16 @@ public final class OxChatSession {
         // 更多上下文（年龄确认、CNC 开关），留给后续单独接。
         //
         // 失败时 system 保持原样——接线不会把聊天搞挂。
+        boolean pluginSkipped=false;
         try{
+            if(isPluginGivenUp(config.id)){
+                // R13：连续崩溃后跳过插件，避免每轮都白等一次；插件页可重置计数重新启用。
+                pluginSkipped=true;
+                org.telegram.ox.OxRuntime.d("OxChatSession.pluginGivenUp: plugin:"+config.id);
+            }
             java.util.List<org.telegram.ox.prompt.OxPluginRegistry.Plugin> plugins=
-                    org.telegram.ox.prompt.OxPluginRegistry.listEnabled(config.id);
+                    pluginSkipped?java.util.Collections.<org.telegram.ox.prompt.OxPluginRegistry.Plugin>emptyList()
+                            :org.telegram.ox.prompt.OxPluginRegistry.listEnabled(config.id);
             if(plugins!=null&&!plugins.isEmpty()){
                 java.util.Map<String,String> styleEnabled=new java.util.LinkedHashMap<>();
                 for(org.telegram.ox.prompt.OxPluginRegistry.Plugin p:plugins){
@@ -417,6 +414,8 @@ public final class OxChatSession {
                     }
                 }
             }
+            // R13：本轮插件加载成功 → 恢复健康（重起计数清零），崩溃次数保留用于诊断。
+            if(!pluginSkipped)org.telegram.ox.perf.OxProcessStore.healthy("plugin:"+config.id);
         }catch(Throwable pluginFailure){
             org.telegram.ox.OxRuntime.e("OxChatSession.plugins",pluginFailure);
             // P7 接线：插件崩溃记进进程表。
@@ -431,13 +430,15 @@ public final class OxChatSession {
             //
             // 失败不影响聊天——记录崩溃本身不该再抛。
             try{
-                org.telegram.ox.perf.OxProcessManager.Registry reg=
-                        pluginRegistry();
                 String pid="plugin:"+config.id;
-                if(reg.get(pid)==null)reg.register(pid,org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN);
+                // R13：崩溃前保存快照（启用中的插件与强度），重起后可据此恢复
+                if(pluginRegistry().get(pid)==null){
+                    pluginRegistry().register(pid,org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN);
+                }
                 org.telegram.ox.perf.OxProcessManager.CrashEvent ev=
-                        reg.onCrash(pid,String.valueOf(pluginFailure.getMessage()),
-                                android.os.SystemClock.uptimeMillis());
+                        org.telegram.ox.perf.OxProcessStore.crash(
+                                pid,org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN,
+                                String.valueOf(pluginFailure.getMessage()));
                 org.telegram.ox.OxRuntime.d("OxChatSession.pluginCrash: "+ev);
             }catch(Throwable ignored){
                 // 记录崩溃失败不该影响聊天
@@ -514,6 +515,13 @@ public final class OxChatSession {
     private void finish(String token,String failure){
         if(!token.equals(activeToken))return;
         Request job=activeRequest;activeToken=null;activeId=null;activeRequest=null;runtime=null;
+        // R13：本轮失败记进进程表（持久化）。聊天不自动重跑——历史已保留，由用户决定是否重试。
+        if(failure!=null&&job!=null&&job.agentId!=null){
+            try{
+                org.telegram.ox.perf.OxProcessStore.crash(
+                        "chat:"+job.agentId,org.telegram.ox.perf.OxProcessManager.TYPE_CHAT,failure);
+            }catch(Throwable ignored){}
+        }
         if(job!=null&&job.agentId!=null)org.telegram.ox.memory.OxMemoryLayers.bindAgentTurn(job.agentId,null);
         if(failure!=null&&!mutate(entries->status(entries,job,"failed",failure)))report("无法保存失败状态："+failure);
         OxRuntime.runOnUi(()->{question=null;clearStream();if(activeToken==null){guardPipeline=null;activeCompiledRules=java.util.Collections.emptyList();}if(failure!=null)error=failure;publish();});refreshAndStart();
@@ -599,6 +607,9 @@ public final class OxChatSession {
             }
             if(!"harness_event".equals(wire.optString("role")))rows.get(0).contextMessage=wire.toString();
             boolean ok = mutate(entries->{entries.addAll(rows);if(reply)status(entries,job,"complete",null);});
+            if(ok&&reply&&config!=null&&config.id!=null){
+                try{org.telegram.ox.perf.OxProcessStore.healthy("chat:"+config.id);}catch(Throwable ignored){}
+            }
             if (ok && reply && config != null && config.id != null) {
                 org.telegram.ox.memory.OxMemoryLayers.recordL0Turn(
                         config.id, key, job.id, "assistant", wire.optString("content", ""));

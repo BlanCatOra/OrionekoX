@@ -40,11 +40,13 @@ public final class OxProcessManager {
     public static final String TYPE_TERMINAL = "terminal";
     /** 进程类型：插件。 */
     public static final String TYPE_PLUGIN = "plugin";
+    /** 进程类型：聊天轮次（IPC 之外的「轮次级」隔离单元）。 */
+    public static final String TYPE_CHAT = "chat";
 
     /** 三类进程。 */
     @NonNull
     public static final List<String> TYPES = Collections.unmodifiableList(
-            java.util.Arrays.asList(TYPE_MAIN, TYPE_TERMINAL, TYPE_PLUGIN));
+            java.util.Arrays.asList(TYPE_MAIN, TYPE_TERMINAL, TYPE_PLUGIN, TYPE_CHAT));
 
     /** 插件最多重起几次。 */
     public static final int MAX_PLUGIN_RESTART = 3;
@@ -92,6 +94,17 @@ public final class OxProcessManager {
         /** 还能重起吗。 */
         public boolean canRestart() {
             return restartCount < MAX_PLUGIN_RESTART;
+        }
+
+        /** 已放弃自动重起吗。 */
+        public boolean givenUp() {
+            return STATE_GIVEN_UP.equals(state);
+        }
+
+        /** R13：一次成功运行后恢复健康——重起计数清零，崩溃次数保留用于诊断。 */
+        public void markHealthy() {
+            state = STATE_RUNNING;
+            restartCount = 0;
         }
 
         @NonNull
@@ -240,13 +253,25 @@ public final class OxProcessManager {
                         true, false, "主进程崩溃，应用需要重启");
             }
 
-            // 终端容器崩溃 → 主进程不受影响，重起
+            // 终端容器崩溃 → 主进程不受影响；与插件同一上限，避免坏 Shell/坏容器无限重连
             if (TYPE_TERMINAL.equals(e.type)) {
+                if (!e.canRestart()) {
+                    e.state = STATE_GIVEN_UP;
+                    return new CrashEvent(processId, e.type, error, nowMs,
+                            false, false,
+                            "终端连续崩溃 " + e.crashCount + " 次，已停止自动重连");
+                }
                 e.state = STATE_RESTARTING;
                 e.restartCount++;
                 e.lastRestartAt = nowMs;
                 return new CrashEvent(processId, e.type, error, nowMs,
                         false, true, "终端容器已崩溃，正在重起");
+            }
+
+            // 聊天轮次失败 → 只计数与提示，不自动重跑（是否重试由用户决定），历史不丢
+            if (TYPE_CHAT.equals(e.type)) {
+                return new CrashEvent(processId, e.type, error, nowMs,
+                        false, false, "本轮请求失败，历史已保留，可手动重试");
             }
 
             // 插件崩溃 → 主进程不受影响，按快照重起
@@ -280,6 +305,12 @@ public final class OxProcessManager {
             return e == null ? "" : e.snapshot;
         }
 
+        /** R13：成功运行一次 → 恢复健康（重起计数清零）。 */
+        public void markHealthy(@NonNull String processId) {
+            Entry e = entries.get(processId);
+            if (e != null) e.markHealthy();
+        }
+
         /** 清空重起计数（用户手动重起时）。 */
         public void resetRestartCount(@NonNull String processId) {
             Entry e = entries.get(processId);
@@ -308,6 +339,30 @@ public final class OxProcessManager {
     @NonNull
     public static Registry newRegistry() {
         return new Registry();
+    }
+
+    /** R13：从持久化 JSON 恢复进程表（计数与放弃状态跨进程存活）。 */
+    @NonNull
+    public static Registry fromJson(@Nullable JSONObject o) {
+        Registry reg = new Registry();
+        if (o == null) return reg;
+        org.json.JSONArray arr = o.optJSONArray("processes");
+        if (arr == null) return reg;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject item = arr.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("process_id", "");
+            if (id.isEmpty()) continue;
+            Entry e = new Entry(id, item.optString("type", TYPE_PLUGIN));
+            e.state = item.optString("state", STATE_STOPPED);
+            e.crashCount = item.optInt("crash_count", 0);
+            e.restartCount = item.optInt("restart_count", 0);
+            e.lastRestartAt = item.optLong("last_restart_at", 0L);
+            e.snapshot = item.optString("snapshot", "");
+            e.lastError = item.optString("last_error", "");
+            reg.entries.put(id, e);
+        }
+        return reg;
     }
 
     /**

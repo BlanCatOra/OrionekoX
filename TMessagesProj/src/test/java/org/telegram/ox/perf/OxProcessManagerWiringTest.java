@@ -35,10 +35,10 @@ public class OxProcessManagerWiringTest {
         if (src.isEmpty()) return;
         assertTrue("应有 pluginRegistry 辅助方法",
                 src.contains("private static org.telegram.ox.perf.OxProcessManager.Registry pluginRegistry()"));
-        assertTrue("应调 onCrash",
-                src.contains("reg.onCrash(pid,"));
-        assertTrue("应 register 插件",
-                src.contains("reg.register(pid,org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN)"));
+        assertTrue("崩溃应走持久化 store",
+                src.contains("OxProcessStore.crash("));
+        assertTrue("应登记插件类型",
+                src.contains("TYPE_PLUGIN"));
         assertTrue("应有 isPluginGivenUp",
                 src.contains("static boolean isPluginGivenUp("));
         assertTrue("应记日志",
@@ -46,13 +46,14 @@ public class OxProcessManagerWiringTest {
     }
 
     @Test
-    public void registryIsSingleton() {
+    public void registryIsSharedAndPersisted() {
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxChatSession.java");
         if (src.isEmpty()) return;
-        assertTrue("应有 volatile 单例字段",
-                src.contains("private static volatile org.telegram.ox.perf.OxProcessManager.Registry sPluginRegistry"));
-        assertTrue("应双重检查锁",
-                src.contains("synchronized (OxChatSession.class)"));
+        assertTrue("插件进程表应走共享持久化入口",
+                src.contains("OxProcessStore.shared()"));
+        String store = read("TMessagesProj/src/main/java/org/telegram/ox/perf/OxProcessStore.java");
+        assertTrue("进程表应落盘", store.contains("processes.json"));
+        assertTrue("写盘用临时文件 + 原子重命名", store.contains("renameTo("));
     }
 
     @Test
@@ -89,7 +90,7 @@ public class OxProcessManagerWiringTest {
     @Test
     public void maxRestartIsThree() {
         assertEquals("最多重起 3 次", 3, OxProcessManager.MAX_PLUGIN_RESTART);
-        assertEquals("三类进程", 3, OxProcessManager.TYPES.size());
+        assertEquals("四类隔离单元", 4, OxProcessManager.TYPES.size());
     }
 
     @Test

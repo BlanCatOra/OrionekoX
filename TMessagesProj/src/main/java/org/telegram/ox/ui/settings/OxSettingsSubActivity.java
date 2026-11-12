@@ -917,6 +917,9 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             it.putExtra("open", "diagnostics");
             startActivity(it);
         }), lp());
+        cLog.addView(divider());
+        cLog.addView(row("进程与故障恢复", processHealthSummary(),
+                this::showProcessHealth), lp());
         col.addView(cLog, lp());
         col.addView(noteText("诊断报告包含设备信息、崩溃日志、最近的错误记录。"
                 + "不包含对话内容、API Key 或任何文件内容。"));
@@ -3633,6 +3636,84 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         p.leftMargin = dp(GROUP_MARGIN_H);
         p.rightMargin = dp(GROUP_MARGIN_H);
         return p;
+    }
+
+    /** R13：进程表摘要（插件/终端/聊天的崩溃与自动重连状态）。 */
+    @NonNull
+    private String processHealthSummary() {
+        try {
+            java.util.List<org.telegram.ox.perf.OxProcessManager.Entry> all =
+                    org.telegram.ox.perf.OxProcessStore.shared().all();
+            if (all.isEmpty()) return "暂无记录";
+            int givenUp = 0;
+            for (org.telegram.ox.perf.OxProcessManager.Entry e : all) if (e.givenUp()) givenUp++;
+            return all.size() + " 个进程" + (givenUp > 0 ? " · " + givenUp + " 个已停止重连" : "");
+        } catch (Throwable t) {
+            return "读取失败";
+        }
+    }
+
+    /** R13：查看进程状态并重置自动重连计数。 */
+    private void showProcessHealth() {
+        java.util.List<org.telegram.ox.perf.OxProcessManager.Entry> all;
+        try {
+            all = org.telegram.ox.perf.OxProcessStore.shared().all();
+        } catch (Throwable t) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "进程与故障恢复", "读取失败：" + t.getMessage());
+            return;
+        }
+        if (all.isEmpty()) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "进程与故障恢复",
+                    "还没有崩溃或重连记录。\n\n这里只记录插件、终端与聊天轮次的故障计数，"
+                            + "不包含对话内容。");
+            return;
+        }
+        final boolean[] hasGivenUp = {false};
+        StringBuilder body = new StringBuilder();
+        for (org.telegram.ox.perf.OxProcessManager.Entry e : all) {
+            if (e.givenUp()) hasGivenUp[0] = true;
+            body.append(e.processId).append("（").append(e.type).append("）\n")
+                    .append("  状态：").append(processStateLabel(e.state))
+                    .append(" · 崩溃 ").append(e.crashCount)
+                    .append(" 次 · 重起 ").append(e.restartCount).append(" 次");
+            if (!e.lastError.isEmpty()) {
+                String err = e.lastError.length() > 120
+                        ? e.lastError.substring(0, 120) + "…" : e.lastError;
+                body.append("\n  最近错误：").append(err);
+            }
+            body.append("\n\n");
+        }
+        body.append("「已停止重连」表示连续崩溃已达上限。插件会暂时跳过；"
+                + "终端可手动重开，重开会清零计数。");
+        if (!hasGivenUp[0]) {
+            org.telegram.ox.ui.component.OxDialog.alert(this, "进程与故障恢复", body.toString());
+            return;
+        }
+        org.telegram.ox.ui.component.OxDialog.confirm(this, "进程与故障恢复", body.toString(),
+                "重置重连计数", () -> {
+                    try {
+                        for (org.telegram.ox.perf.OxProcessManager.Entry e : all) {
+                            if (e.givenUp()) {
+                                org.telegram.ox.perf.OxProcessStore.reset(e.processId);
+                            }
+                        }
+                        toast("已重置，下次会重新尝试");
+                    } catch (Throwable t) {
+                        toast("重置失败：" + t.getMessage());
+                    }
+                    rebuild();
+                });
+    }
+
+    @NonNull
+    private static String processStateLabel(@NonNull String state) {
+        switch (state) {
+            case org.telegram.ox.perf.OxProcessManager.STATE_RUNNING: return "运行中";
+            case org.telegram.ox.perf.OxProcessManager.STATE_CRASHED: return "已崩溃";
+            case org.telegram.ox.perf.OxProcessManager.STATE_RESTARTING: return "重连中";
+            case org.telegram.ox.perf.OxProcessManager.STATE_GIVEN_UP: return "已停止重连";
+            default: return "已停止";
+        }
     }
 
     private void toast(@NonNull String msg) {

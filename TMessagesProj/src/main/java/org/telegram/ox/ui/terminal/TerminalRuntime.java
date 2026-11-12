@@ -45,6 +45,8 @@ public final class TerminalRuntime {
     private volatile boolean saving;
     private boolean readOnly;
     private long saveRevision;
+    /** R13：同一会话只排一次自动重连，避免 failed 回调重复触发。 */
+    private final java.util.Set<String> restartScheduled=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final class CpuSample { int pid; long ticks,wall; double percent=Double.NaN; }
     private final ConcurrentHashMap<String,CpuSample> cpuSamples=new ConcurrentHashMap<>();
     public double cpu(TerminalEngine.Session session){CpuSample value=cpuSamples.get(session.id);return value==null?Double.NaN:value.percent;}
@@ -90,8 +92,9 @@ public final class TerminalRuntime {
                 Intent intent=new Intent(context,TerminalSessionService.class);
                 if(Build.VERSION.SDK_INT>=26)context.startForegroundService(intent);else context.startService(intent);
             }catch(RuntimeException failure){
-                errors.put(session.id,"系统未允许启动终端后台服务："+failure.getClass().getSimpleName());
-                engine.finishProcess(session,generation);changed();return;
+                engine.finishProcess(session,generation);
+                terminalFailure(session,"系统未允许启动终端后台服务："+failure.getClass().getSimpleName());
+                return;
             }
             jobs.execute(()->{
                 TerminalPty pty=null;
@@ -100,7 +103,7 @@ public final class TerminalRuntime {
                     final TerminalPty[] owner=new TerminalPty[1];
                     pty=new TerminalPty(launch,rows,columns,org.telegram.ox.OxMode.resolveTermBuffer(),previous,new TerminalPty.Listener(){
                         public void changed(){if(engine.isGeneration(session,generation)){scheduleSave();TerminalRuntime.this.changed();}}
-                        public void failed(String message){if(engine.isGeneration(session,generation)){errors.put(session.id,message);TerminalRuntime.this.changed();}}
+                        public void failed(String message){if(engine.isGeneration(session,generation)){terminalFailure(session,message);}}
                         public void exited(int status){finish(session,generation,owner[0],status);}
                     });
                     owner[0]=pty;
@@ -109,17 +112,18 @@ public final class TerminalRuntime {
                         session.directory=environment==TerminalEngine.Environment.HOST?launch.directory:(cwd.isEmpty()?"/root":cwd);
                         terminals.put(session.id,pty);pty.start();
                     }
+                    try{org.telegram.ox.perf.OxProcessStore.healthy("terminal:"+session.id);}catch(Throwable ignored){}
                     changed();
                 }catch(Exception|LinkageError failure){
                 synchronized(engine){
                     if(engine.isGeneration(session,generation)){
-                        errors.put(session.id,"终端启动失败："+failure.getMessage());
                         if(pty==null)engine.finishProcess(session,generation);
                     }
                     }
                 // Also remove a partially published PTY and consume/cancel its pending
                 // reopen; a failed reader startup may never deliver an exit callback.
-                if(pty!=null)finish(session,generation,pty,-1);else changed();
+                if(pty!=null)finish(session,generation,pty,-1);
+                terminalFailure(session,"终端启动失败："+(failure.getMessage()==null?failure.getClass().getSimpleName():failure.getMessage()));
                 }
             });
         }
@@ -200,9 +204,44 @@ public final class TerminalRuntime {
     }
     public boolean restartSession(TerminalEngine.Session session,boolean useCurrentSettings){
         synchronized(engine){
+            // R13：手动重开视为用户决定再试一次——清空自动重连计数与放弃状态。
+            try{org.telegram.ox.perf.OxProcessStore.reset("terminal:"+session.id);}catch(Throwable ignored){}
+            restartScheduled.remove(session.id);
             if(!stopSession(session))return false;
             start(session,useCurrentSettings);return true;
         }
+    }
+
+    /**
+     * R13：终端启动/运行失败 → 记进程表并按上限自动重连。
+     *
+     * <p>崩溃计数与「已放弃」状态落盘（{@link org.telegram.ox.perf.OxProcessStore}），
+     * 重启 App 不会重新猛试同一个坏配置；手动「重开」会清零计数。
+     */
+    private void terminalFailure(TerminalEngine.Session session,String message){
+        String pid="terminal:"+session.id;
+        org.telegram.ox.perf.OxProcessManager.CrashEvent event;
+        try{
+            event=org.telegram.ox.perf.OxProcessStore.crash(
+                    pid,org.telegram.ox.perf.OxProcessManager.TYPE_TERMINAL,message);
+        }catch(Throwable ignored){
+            errors.put(session.id,message);changed();return;
+        }
+        if(!event.willRestart){
+            errors.put(session.id,message+"（已连续失败，停止自动重连；可点重开或检查 Shell / 容器设置）");
+            changed();return;
+        }
+        errors.put(session.id,message+"（正在自动重连…）");
+        changed();
+        if(!restartScheduled.add(session.id))return;
+        jobs.schedule(()->{
+            restartScheduled.remove(session.id);
+            synchronized(engine){
+                if(!engine.contains(session))return;
+                if(session.running&&!stopSession(session))return;
+                if(!session.running)start(session,false);
+            }
+        },org.telegram.ox.perf.OxProcessManager.RESTART_BACKOFF_MS,java.util.concurrent.TimeUnit.MILLISECONDS);
     }
     public boolean closeSession(TerminalEngine.Session session){
         synchronized(engine){

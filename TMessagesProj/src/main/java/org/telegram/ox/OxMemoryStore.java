@@ -122,7 +122,12 @@ public class OxMemoryStore {
                     + "subject TEXT,"
                     + "source TEXT,"
                     + "hash TEXT NOT NULL,"
-                    + "vec BLOB)");
+                    + "vec BLOB,"
+                    + "public_id TEXT,"
+                    + "people TEXT,"
+                    + "topics TEXT,"
+                    + "status TEXT NOT NULL DEFAULT 'active',"
+                    + "supersedes TEXT)");
             d.execSQL("CREATE UNIQUE INDEX idx_mem_hash ON memories(agent_id, hash)");
             d.execSQL("CREATE INDEX idx_mem_agent ON memories(agent_id, created_at)");
             d.execSQL("CREATE TABLE memory_state ("
@@ -140,6 +145,17 @@ public class OxMemoryStore {
                     + "PRIMARY KEY(agent_id, mem_id))");
             // P1-1：建 13 张 v4 表（ox_turns / ox_memory_notes / ...）。
             org.telegram.ox.memory.OxDatabase.createAllTablesFor(d);
+        }
+
+        /**
+         * 打开即自愈：历史上有库的 user_version 已经是新版本，但 Stage A 的列没建
+         * （只有 oldVersion < 3 的升级路径会加），导致记忆召回每轮报
+         * "no such column: public_id" 并静默返回空。这里按 PRAGMA 实测补列，
+         * 不依赖版本号，也不动任何已有数据。
+         */
+        @Override public void onOpen(SQLiteDatabase d) {
+            super.onOpen(d);
+            ensureMemoriesColumns(d);
         }
 
         @Override public void onUpgrade(SQLiteDatabase d, int oldVersion, int newVersion) {
@@ -184,6 +200,47 @@ public class OxMemoryStore {
                         + "dim INTEGER NOT NULL,"
                         + "built_at INTEGER NOT NULL,"
                         + "PRIMARY KEY(agent_id, mem_id))");
+            }
+        }
+
+        /** memories 表必须具备的 Stage A/B 列；缺哪列补哪列。 */
+        private static void ensureMemoriesColumns(SQLiteDatabase d) {
+            java.util.Set<String> have = new java.util.HashSet<>();
+            Cursor c = null;
+            try {
+                c = d.rawQuery("PRAGMA table_info(memories)", null);
+                while (c != null && c.moveToNext()) {
+                    int idx = c.getColumnIndex("name");
+                    if (idx >= 0) {
+                        String name = c.getString(idx);
+                        if (name != null) have.add(name);
+                    }
+                }
+            } catch (Throwable ignored) {
+                return;
+            } finally {
+                if (c != null) c.close();
+            }
+            if (have.isEmpty()) return;
+            addIfMissing(d, have, "difficulty", "REAL NOT NULL DEFAULT 5");
+            addIfMissing(d, have, "valid_from", "INTEGER NOT NULL DEFAULT 0");
+            addIfMissing(d, have, "invalid_at", "INTEGER NOT NULL DEFAULT 0");
+            addIfMissing(d, have, "subject", "TEXT");
+            addIfMissing(d, have, "public_id", "TEXT");
+            addIfMissing(d, have, "people", "TEXT");
+            addIfMissing(d, have, "topics", "TEXT");
+            addIfMissing(d, have, "status", "TEXT NOT NULL DEFAULT 'active'");
+            addIfMissing(d, have, "supersedes", "TEXT");
+        }
+
+        private static void addIfMissing(SQLiteDatabase d, java.util.Set<String> have,
+                                         String column, String type) {
+            if (have.contains(column)) return;
+            try {
+                d.execSQL("ALTER TABLE memories ADD COLUMN " + column + " " + type);
+                have.add(column);
+            } catch (Throwable ignored) {
+                // 并发补列或只读库：下次打开再试
             }
         }
     }
