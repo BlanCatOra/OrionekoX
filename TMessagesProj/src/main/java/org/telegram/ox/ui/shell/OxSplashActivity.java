@@ -30,66 +30,26 @@ import org.telegram.ox.ui.skin.SkinEngine;
 /** Welcome content uses local days and diary data; no demonstration history is invented. */
 public class OxSplashActivity extends OxMaterialActivity {
     public static final String EXTRA_PREVIEW = "preview";
-    private static final String STATE_SKIP = "welcome_skip_draft";
-    private static final String STATE_DATE = "welcome_saved_date";
-    private static final String STATE_DAY = "welcome_draft_day";
-    private static final String STATE_DIRTY = "welcome_draft_changed";
-
-    private boolean skipChecked;
-    private boolean saving;
-    private String lastPersistedDate;
-    private String displayedDay;
-    private boolean skipDraftChanged;
     private OxMaterialScene scene;
     private LinearLayout center;
-    private View skipRow;
-    private FrameLayout skipBox;
-    private ImageView skipTick;
-    private TextView skipLabel;
     private TextView enter;
     private ImageView settings;
-    private TextView error;
     private long skinRevision = -1;
     private final Runnable refreshAtMidnight = () -> {
         if (isFinishing() || isDestroyed()) return;
-        refreshPersistedChoice();
+        // 跨日：日期/天数与「今天是否跳过」都按本地日历日重新算。
+        buildContent();
+        applyStyle();
         scheduleMidnight();
     };
 
     @Override protected void onCreate(@Nullable Bundle state) {
         super.onCreate(state);
-        lastPersistedDate = state == null ? OxMode.getSplashSkipDate()
-                : state.getString(STATE_DATE, OxMode.getSplashSkipDate());
-        skipChecked = state == null ? OxMode.isSplashSuppressedToday() : state.getBoolean(STATE_SKIP);
-        displayedDay = state == null ? OxMode.todayYmd() : state.getString(STATE_DAY, OxMode.todayYmd());
-        skipDraftChanged = state != null && state.getBoolean(STATE_DIRTY);
 
         scene = new OxMaterialScene(this, "onboarding");
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(24), 0, dp(24), 0);
-
-        // D-01：设置按钮在右上角，44dp 圆形，不和主按钮同排。
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        topBar.setPadding(0, dp(8), 0, 0);
-        settings = new ImageView(this);
-        settings.setImageDrawable(new OxIconDrawable(OxIcons.get("settings")));
-        settings.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        settings.setPadding(dp(11), dp(11), dp(11), dp(11));
-        settings.setContentDescription("启动页设置");
-        settings.setFocusable(true);
-        settings.setClickable(true);
-        settings.setOnClickListener(v -> startActivity(new Intent(this, OxStartupSettingsActivity.class)));
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(0x14FFFFFF);
-        settings.setBackground(circle);
-        settings.setColorFilter(OxMaterial.muted(SkinEngine.isDark()));
-        OxMotion.press(settings);
-        topBar.addView(settings, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        root.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
 
         center = new LinearLayout(this);
         center.setOrientation(LinearLayout.VERTICAL);
@@ -103,22 +63,13 @@ public class OxSplashActivity extends OxMaterialActivity {
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
         footer.setPadding(0, dp(8), 0, dp(16));
-        buildSkipRow(footer);
-        error = text("", 13, false);
-        error.setTextColor(0xFFFF8A85);
-        error.setVisibility(View.GONE);
-        error.setPadding(dp(16), dp(4), dp(16), dp(12));
-        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        footer.addView(error, new LinearLayout.LayoutParams(-1, -2));
 
-        // D-01：主按钮全宽、实心强调色、56dp 高、28dp 圆角。
-        //
-        // 原来 enter 和 settings 同排：enter 用 weight=1 被设置按钮挤掉
-        // 56+12dp，不是全宽；而且 OxAction.apply(PRIMARY) 走的是
-        // OxMaterial.surface 填充——实测是描边样式（绿字 + 细边框），
-        // 不是 D-01 要求的「实心强调色」。
-        //
-        // 现在：主按钮独占一行、全宽；设置按钮移到右上角（见 buildTopBar）。
+        // M2.8：设置入口回到「进入主页」右侧，不再是右上角的浮标；
+        // 欢迎页上也不再放「今日不再展示」勾选——显示政策统一在设置页里。
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+
         enter = text("进入主页", 16, true);
         enter.setContentDescription("进入主页");
         enter.setClickable(true);
@@ -129,13 +80,31 @@ public class OxSplashActivity extends OxMaterialActivity {
         enter.setMinHeight(dp(56));
         paintPrimary(enter);
         OxMotion.press(enter);
-        LinearLayout.LayoutParams enterLp = new LinearLayout.LayoutParams(-1, dp(56));
-        footer.addView(enter, enterLp);
+        actions.addView(enter, new LinearLayout.LayoutParams(0, dp(56), 1f));
+
+        settings = new ImageView(this);
+        settings.setImageDrawable(new OxIconDrawable(OxIcons.get("settings")));
+        settings.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        settings.setPadding(dp(16), dp(16), dp(16), dp(16));
+        settings.setContentDescription("启动页设置");
+        settings.setFocusable(true);
+        settings.setClickable(true);
+        settings.setOnClickListener(v -> startActivity(new Intent(this, OxStartupSettingsActivity.class)));
+        settings.setColorFilter(OxMaterial.muted(SkinEngine.isDark()));
+        OxMotion.press(settings);
+        LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        settingsLp.leftMargin = dp(12);
+        actions.addView(settings, settingsLp);
+
+        footer.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         root.addView(footer, new LinearLayout.LayoutParams(-1, -2));
         scene.addView(root, new FrameLayout.LayoutParams(-1, -1));
         setContentView(scene);
         OxInsets.edgeToEdge(this);
         OxInsets.applyBoth(scene);
+        // 骨架建好后必须立刻填内容：onResume 只在皮肤版本变化时才重建，
+        // 首次进入不保证命中（skinRevision 已在 applyStyle 里对齐），会出现空白欢迎页。
+        buildContent();
         applyStyle();
         OxMotion.fadeSlideIn(root, 12);
     }
@@ -177,29 +146,39 @@ public class OxSplashActivity extends OxMaterialActivity {
             TextView label = text(labelText, 13, false);
             label.setTextColor(muted);
             center.addView(label, spaced(0));
-            TextView num = text(String.valueOf(n), 88, false);
-            num.setTypeface(OxFonts.regular(this), Typeface.NORMAL);
-            num.setTextColor(fg);
-            num.setSingleLine(true);
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                num.setAutoSizeTextTypeUniformWithConfiguration(44, 104, 2,
-                        android.util.TypedValue.COMPLEX_UNIT_SP);
+            if (n == 0) {
+                // M2.10：0 不是一个「可理解的空态」——直接说明还没有内容。
+                TextView empty = text("还没有" + labelText, 24, true);
+                empty.setTextColor(fg);
+                empty.setGravity(Gravity.CENTER);
+                center.addView(empty, spaced(0));
+            } else {
+                TextView num = text(String.valueOf(n), 88, false);
+                num.setTypeface(OxFonts.regular(this), Typeface.NORMAL);
+                num.setTextColor(fg);
+                num.setSingleLine(true);
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    num.setAutoSizeTextTypeUniformWithConfiguration(44, 104, 2,
+                            android.util.TypedValue.COMPLEX_UNIT_SP);
+                }
+                center.addView(num, new LinearLayout.LayoutParams(-1, dp(136)));
+                TextView unit = text("条", 14, false);
+                unit.setTextColor(muted);
+                center.addView(unit, spaced(0));
             }
-            center.addView(num, new LinearLayout.LayoutParams(-1, dp(136)));
-            TextView unit = text("条", 14, false);
-            unit.setTextColor(muted);
-            center.addView(unit, spaced(0));
-        } else if ("together".equals(appId) || "recent".equals(appId)) {
-            // 一起听 / 最近在听：展示当前曲目。
-            String track = OxHomeData.togetherStart(this);
-            TextView label = text("together".equals(appId) ? "一起听" : "最近在听", 13, false);
+        } else if ("recent".equals(appId)) {
+            // M2.10：没有系统「正在播放」数据源，不再拿别的值冒充歌曲；
+            // 只展示可理解的真空态，等接入媒体监听后再显示真实曲目。
+            TextView label = text("最近在听", 13, false);
             label.setTextColor(muted);
             center.addView(label, spaced(0));
-            TextView song = text(track.isEmpty() ? "还没有记录" : track, 24, true);
+            TextView song = text("还没有记录", 24, true);
             song.setTextColor(fg);
-            song.setMaxLines(3);
-            song.setEllipsize(android.text.TextUtils.TruncateAt.END);
             center.addView(song, spaced(0));
+            TextView hint = text("授权通知使用权后可读取正在播放的曲目", 12, false);
+            hint.setTextColor(muted);
+            hint.setGravity(Gravity.CENTER);
+            center.addView(hint, spaced(12));
         } else {
             ImageView brand = new ImageView(this);
             brand.setImageResource(org.telegram.ox.R.drawable.ox_ears_white);
@@ -230,96 +209,9 @@ public class OxSplashActivity extends OxMaterialActivity {
         center.addView(page, spaced(14));
     }
 
-    private void buildSkipRow(LinearLayout footer) {
-        LinearLayout row = new LinearLayout(this) {
-            @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(info);
-                info.setClassName("android.widget.CheckBox");
-                info.setCheckable(true);
-                info.setChecked(skipChecked);
-            }
-        };
-        skipRow = row;
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        // 勾选框跟下方「进入主页」按钮的左边缘对齐（A02）。
-        //
-        // 原来这里是 16dp 内边距：勾选框从 16dp 处开始，而按钮外框从 0 处
-        // 开始——视觉上勾选框比按钮更靠右，两者左边缘差一个内边距。
-        // 改成 0 左内边距，勾选框直接贴行左边缘，跟按钮外框对齐。
-        row.setPadding(0, dp(12), dp(16), dp(12));
-        row.setMinimumHeight(dp(48));
-        row.setClickable(true);
-        row.setFocusable(true);
-        row.setOnClickListener(v -> {
-            skipChecked = !skipChecked;
-            skipDraftChanged = true;
-            error.setVisibility(View.GONE);
-            renderCheck();
-        });
-        skipBox = new FrameLayout(this);
-        skipBox.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        // D-01：勾选框 24dp（原来 20dp，比主按钮的视觉重量轻太多）。
-        row.addView(skipBox, new LinearLayout.LayoutParams(dp(24), dp(24)));
-        skipTick = new ImageView(this);
-        skipTick.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        skipTick.setImageDrawable(new OxIconDrawable(OxIcons.get("check")));
-        skipBox.addView(skipTick, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
-        skipLabel = text("今日不再展示此页面", 13, false);
-        skipLabel.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        skipLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(0, -2, 1);
-        labelLp.leftMargin = dp(10);
-        row.addView(skipLabel, labelLp);
-        footer.addView(row, new LinearLayout.LayoutParams(-1, -2));
-    }
-
-    private void renderCheck() {
-        boolean dark = SkinEngine.isDark();
-        int accent = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, null)
-                .color("accent", dark ? 0xFFC8EF6A : 0xFF4D6D2E);
-        GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(org.telegram.ox.ui.shell.OxDimens.R_HAIR));
-        background.setColor(skipChecked ? accent : 0);
-        background.setStroke(dp(1.5f), skipChecked ? accent : OxMaterial.muted(dark));
-        skipBox.setBackground(background);
-        skipTick.setVisibility(skipChecked ? View.VISIBLE : View.INVISIBLE);
-        skipTick.setColorFilter(OxMaterial.legibleOn(accent));
-        skipLabel.setTextColor(OxMaterial.muted(dark));
-        skipRow.setContentDescription("今日不再展示此页面");
-        skipRow.setSelected(skipChecked);
-    }
-
+    /** M2.8：显示政策在设置页保存，欢迎页只负责进入。 */
     private void enterHome() {
-        if (saving) return;
-        // Crossing midnight while this page is open applies the choice to the day of entry.
-        String oldDate = OxMode.getSplashSkipDate();
-        String targetDate = skipChecked ? OxMode.todayYmd()
-                : OxMode.isSplashSuppressedToday() ? "" : oldDate;
-        if (targetDate.equals(oldDate)) {
-            openHome();
-            return;
-        }
-        saving = true;
-        enter.setText("正在保存…");
-        enter.setEnabled(false);
-        settings.setEnabled(false);
-        skipRow.setEnabled(false);
-        OxRuntime.io().execute(() -> {
-            boolean saved = OxMode.saveSplashSkipDate(targetDate);
-            runOnUiThread(() -> {
-                saving = false;
-                if (isFinishing() || isDestroyed()) return;
-                enter.setText("进入主页");
-                enter.setEnabled(true);
-                settings.setEnabled(true);
-                skipRow.setEnabled(true);
-                if (saved) openHome();
-                else {
-                    error.setText("未能保存展示偏好，请重试。");
-                    error.setVisibility(View.VISIBLE);
-                }
-            });
-        });
+        openHome();
     }
 
     private void openHome() {
@@ -331,27 +223,11 @@ public class OxSplashActivity extends OxMaterialActivity {
     @Override protected void onResume() {
         super.onResume();
         if (scene == null) return;
-        refreshPersistedChoice();
         if (skinRevision != SkinEngine.revision()) {
             buildContent();
             applyStyle();
         }
         scheduleMidnight();
-    }
-
-    private void refreshPersistedChoice() {
-        String current = OxMode.getSplashSkipDate();
-        String today = OxMode.todayYmd();
-        if (!current.equals(lastPersistedDate)) {
-            // Settings may explicitly change the saved choice; untouched drafts survive navigation.
-            skipChecked = OxMode.isSplashSuppressedToday();
-            lastPersistedDate = current;
-            skipDraftChanged = false;
-        } else if (!today.equals(displayedDay) && !skipDraftChanged) {
-            skipChecked = OxMode.isSplashSuppressedToday();
-        }
-        displayedDay = today;
-        renderCheck();
     }
 
     private void scheduleMidnight() {
@@ -368,14 +244,6 @@ public class OxSplashActivity extends OxMaterialActivity {
     @Override protected void onPause() {
         super.onPause();
         if (scene != null) scene.removeCallbacks(refreshAtMidnight);
-    }
-
-    @Override protected void onSaveInstanceState(Bundle out) {
-        out.putBoolean(STATE_SKIP, skipChecked);
-        out.putString(STATE_DATE, lastPersistedDate);
-        out.putString(STATE_DAY, displayedDay);
-        out.putBoolean(STATE_DIRTY, skipDraftChanged);
-        super.onSaveInstanceState(out);
     }
 
     /**
@@ -410,7 +278,6 @@ public class OxSplashActivity extends OxMaterialActivity {
         // 抽成 paintPrimary()，onCreate 和 applyStyle 都调它。
         paintPrimary(enter);
         OxAction.apply(settings, OxAction.Role.SECONDARY);
-        renderCheck();
         OxMaterialScene.styleSystemBars(this, dark);
         skinRevision = SkinEngine.revision();
     }

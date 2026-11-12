@@ -33,9 +33,10 @@ public final class OxSplashApps {
     }
 
     /** 候选应用，顺序即设置页里的显示顺序。 */
+    // M2.10：「一起听」原来把「在一起的起始日」当歌曲名显示，属于伪造内容，已移除。
+    // 目前没有可用的系统「正在播放」数据源，最近在听只展示真实空态。
     @NonNull
     public static final App[] ALL = {
-            new App("together", "一起听"),
             new App("recent", "最近在听"),
             new App("days", "在一起多少天"),
             new App("notes", "便签"),

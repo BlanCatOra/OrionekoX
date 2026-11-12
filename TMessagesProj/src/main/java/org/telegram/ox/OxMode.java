@@ -144,14 +144,86 @@ public class OxMode {
         catch (Exception e) { return false; }
     }
 
+    /** 当前显示政策（每次都显示 / 仅今日 / 7 天 / 30 天 / 永久）。 */
+    @NonNull
+    public static String getSplashPolicy() {
+        String policy = prefs().getString("splash_policy", "");
+        if (OxStartupPolicy.isValidPolicy(policy)) return policy;
+        // 老版本只存了「今日不再展示」的日期：迁移成 today，不丢用户选择。
+        //
+        // 注意：这里必须直接查日期，不能调 isSplashSuppressedToday()——
+        // 那个方法反过来会调 getSplashPolicy()，没有 policy 时会无限递归。
+        return OxStartupPolicy.suppressedToday(getSplashSkipDate(),
+                System.currentTimeMillis(), java.util.TimeZone.getDefault())
+                ? OxStartupPolicy.POLICY_TODAY : OxStartupPolicy.POLICY_ON;
+    }
+
+    /** 测试用：清掉政策，回到「老版本只存日期」的状态，验证迁移分支。 */
+    static void clearSplashPolicyForTest() {
+        prefs().edit().remove("splash_policy").remove("splash_skip_until").apply();
+    }
+
+    /** 7/30 天模式的截止日期（含当天）；其它模式空串。 */
+    @NonNull
+    public static String getSplashSkipUntil() {
+        return prefs().getString("splash_skip_until", "");
+    }
+
+    /**
+     * 保存显示政策。7/30 天按今天起算写入截止日期；永久只记政策本身。
+     *
+     * <p>调用方在 IO 线程；失败回滚，避免「看起来保存了」。
+     */
+    public static synchronized boolean saveSplashPolicy(@NonNull String policy) {
+        if (!OxStartupPolicy.isValidPolicy(policy)) return false;
+        long now = System.currentTimeMillis();
+        java.util.TimeZone tz = java.util.TimeZone.getDefault();
+        String today = OxStartupPolicy.localDate(now, tz);
+        String until = "";
+        String skipDate = "";
+        if (OxStartupPolicy.POLICY_TODAY.equals(policy)) {
+            skipDate = today;
+        } else if (OxStartupPolicy.POLICY_7D.equals(policy)) {
+            until = OxStartupPolicy.untilDate(7, now, tz);
+        } else if (OxStartupPolicy.POLICY_30D.equals(policy)) {
+            until = OxStartupPolicy.untilDate(30, now, tz);
+        }
+        try {
+            SharedPreferences p = prefs();
+            String beforePolicy = p.getString("splash_policy", "");
+            String beforeSkip = p.getString("splash_skip_date", "");
+            String beforeUntil = p.getString("splash_skip_until", "");
+            boolean saved = p.edit()
+                    .putString("splash_policy", policy)
+                    .putString("splash_skip_date", skipDate)
+                    .putString("splash_skip_until", until)
+                    .commit();
+            if (!saved) {
+                p.edit().putString("splash_policy", beforePolicy)
+                        .putString("splash_skip_date", beforeSkip)
+                        .putString("splash_skip_until", beforeUntil).commit();
+            }
+            return saved;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 按当前政策判断现在是否应该跳过欢迎页。 */
     public static boolean isSplashSuppressedToday() {
-        return OxStartupPolicy.suppressedToday(getSplashSkipDate(), System.currentTimeMillis(),
+        return OxStartupPolicy.suppressed(getSplashPolicy(), getSplashSkipDate(),
+                getSplashSkipUntil(), System.currentTimeMillis(),
                 java.util.TimeZone.getDefault());
     }
 
-    /** 今天是否该跳过开屏页。 */
-    public static boolean shouldSkipSplashToday() {
+    /** 现在是否该跳过开屏页（关闭欢迎页或处于不展示期）。 */
+    public static boolean shouldSkipSplash() {
         return !isSplashEnabled() || isSplashSuppressedToday();
+    }
+
+    /** 兼容旧调用名。 */
+    public static boolean shouldSkipSplashToday() {
+        return shouldSkipSplash();
     }
 
     /** 今天的 yyyy-MM-dd。 */

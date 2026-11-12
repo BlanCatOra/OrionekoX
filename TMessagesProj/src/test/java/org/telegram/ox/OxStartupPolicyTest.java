@@ -59,6 +59,106 @@ public class OxStartupPolicyTest {
         }
     }
 
+    // ---------- M2.9：显示政策（每次 / 仅今日 / 7 天 / 30 天 / 永久） ----------
+
+    @Test public void policyOnNeverSuppresses() {
+        TimeZone zone = TimeZone.getTimeZone("UTC");
+        long now = utc(2026, 11, 6, 12, 0);
+        assertFalse(OxStartupPolicy.suppressed(
+                OxStartupPolicy.POLICY_ON, "2026-11-06", "2026-11-30", now, zone));
+        assertFalse(OxStartupPolicy.suppressed(null, "2026-11-06", "2026-11-30", now, zone));
+    }
+
+    @Test public void policyTodayUsesLocalCalendarDay() {
+        TimeZone zone = TimeZone.getTimeZone("Asia/Shanghai");
+        long now = utc(2026, 11, 6, 12, 0);
+        assertTrue(OxStartupPolicy.suppressed(
+                OxStartupPolicy.POLICY_TODAY, "2026-11-06", "", now, zone));
+        assertFalse(OxStartupPolicy.suppressed(
+                OxStartupPolicy.POLICY_TODAY, "2026-11-05", "", now, zone));
+    }
+
+    @Test public void policyDaysIsInclusiveUntilDate() {
+        TimeZone zone = TimeZone.getTimeZone("UTC");
+        long start = utc(2026, 11, 6, 9, 0);
+        String until = OxStartupPolicy.untilDate(7, start, zone);
+        assertEquals("2026-11-13", until);
+        assertTrue(OxStartupPolicy.suppressed(
+                OxStartupPolicy.POLICY_7D, "", until, utc(2026, 11, 13, 23, 0), zone));
+        assertFalse(OxStartupPolicy.suppressed(
+                OxStartupPolicy.POLICY_7D, "", until, utc(2026, 11, 14, 0, 1), zone));
+        assertEquals("2026-12-06",
+                OxStartupPolicy.untilDate(30, start, zone));
+    }
+
+    @Test public void policyForeverAlwaysSuppresses() {
+        TimeZone zone = TimeZone.getTimeZone("UTC");
+        assertTrue(OxStartupPolicy.suppressed(
+                OxStartupPolicy.POLICY_FOREVER, "", "", utc(2036, 1, 1, 0, 0), zone));
+    }
+
+    @Test public void invalidUntilNeverSuppresses() {
+        TimeZone zone = TimeZone.getTimeZone("UTC");
+        long now = utc(2026, 11, 6, 12, 0);
+        assertFalse(OxStartupPolicy.suppressed(
+                OxStartupPolicy.POLICY_7D, "", "2026-02-31", now, zone));
+        assertFalse(OxStartupPolicy.suppressed(
+                OxStartupPolicy.POLICY_30D, "", "", now, zone));
+    }
+
+    @Test public void policyLabelsAndValidity() {
+        assertEquals("每次都显示", OxStartupPolicy.policyLabel(OxStartupPolicy.POLICY_ON));
+        assertEquals("仅今日", OxStartupPolicy.policyLabel(OxStartupPolicy.POLICY_TODAY));
+        assertEquals("7 天", OxStartupPolicy.policyLabel(OxStartupPolicy.POLICY_7D));
+        assertEquals("30 天", OxStartupPolicy.policyLabel(OxStartupPolicy.POLICY_30D));
+        assertEquals("永久", OxStartupPolicy.policyLabel(OxStartupPolicy.POLICY_FOREVER));
+        assertEquals(5, OxStartupPolicy.POLICIES.size());
+        assertFalse(OxStartupPolicy.isValidPolicy("bogus"));
+        assertFalse(OxStartupPolicy.isValidPolicy(null));
+        assertTrue(OxStartupPolicy.isValidPolicy(OxStartupPolicy.POLICY_30D));
+    }
+
+    @Test public void legacySkipDateMigratesWithoutRecursion() {
+        // 回归：没有 splash_policy 时，getSplashPolicy() 曾与 isSplashSuppressedToday()
+        // 互相调用导致 StackOverflowError。
+        OxMode.clearSplashPolicyForTest();
+        OxMode.saveSplashSkipDate(OxMode.todayYmd());
+        assertEquals(OxStartupPolicy.POLICY_TODAY, OxMode.getSplashPolicy());
+        assertTrue(OxMode.shouldSkipSplash());
+
+        OxMode.saveSplashSkipDate("");
+        assertEquals(OxStartupPolicy.POLICY_ON, OxMode.getSplashPolicy());
+        assertFalse(OxMode.shouldSkipSplash());
+    }
+
+    @Test public void savedPolicyDrivesSkipFlag() {
+        // JVM 下 OxMode 用内存 prefs：保存后应能立刻读到并改变跳过判定。
+        OxMode.saveSplashEnabled(true);
+        assertTrue(OxMode.saveSplashPolicy(OxStartupPolicy.POLICY_FOREVER));
+        assertEquals(OxStartupPolicy.POLICY_FOREVER, OxMode.getSplashPolicy());
+        assertTrue(OxMode.shouldSkipSplash());
+
+        assertTrue(OxMode.saveSplashPolicy(OxStartupPolicy.POLICY_ON));
+        assertEquals(OxStartupPolicy.POLICY_ON, OxMode.getSplashPolicy());
+        assertFalse(OxMode.shouldSkipSplash());
+
+        assertTrue(OxMode.saveSplashPolicy(OxStartupPolicy.POLICY_7D));
+        assertEquals(OxStartupPolicy.POLICY_7D, OxMode.getSplashPolicy());
+        assertFalse("7 天的截止日期不能为空",
+                OxMode.getSplashSkipUntil().isEmpty());
+        assertTrue(OxMode.shouldSkipSplash());
+
+        assertTrue(OxMode.saveSplashPolicy(OxStartupPolicy.POLICY_TODAY));
+        assertEquals(OxMode.todayYmd(), OxMode.getSplashSkipDate());
+        assertTrue(OxMode.shouldSkipSplash());
+
+        // 关闭欢迎页与政策相互独立：关闭时一律跳过。
+        OxMode.saveSplashEnabled(false);
+        assertTrue(OxMode.shouldSkipSplash());
+        OxMode.saveSplashEnabled(true);
+        assertFalse(OxMode.saveSplashPolicy("bogus"));
+    }
+
     @Test public void staleFutureAndAbsentChoicesNeverSuppressToday() {
         TimeZone zone = TimeZone.getTimeZone("UTC");
         long now = utc(2026, 11, 6, 12, 0);

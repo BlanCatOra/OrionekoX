@@ -12,8 +12,10 @@ import org.junit.Test;
 public class OxSplashAppsTest {
 
     @Test
-    public void hasFiveApps() {
-        assertEquals(5, OxSplashApps.ALL.length);
+    public void hasFourAppsAfterRemovingFakeTogetherEntry() {
+        // M2.10：「一起听」原来拿「在一起的起始日」当歌曲名，属伪造内容，已移除。
+        assertEquals(4, OxSplashApps.ALL.length);
+        assertNull("不该再有假曲目入口", OxSplashApps.byId("together"));
     }
 
     @Test
@@ -49,8 +51,8 @@ public class OxSplashAppsTest {
 
     @Test
     public void expectedAppsPresent() {
-        // D-03 点名的五个候选。
-        String[] expected = {"together", "recent", "days", "notes", "todo"};
+        // 真实可展示的四个模块（日记固定展示在下方，不在此列）。
+        String[] expected = {"recent", "days", "notes", "todo"};
         for (String id : expected) {
             assertNotNull("缺少应用：" + id, OxSplashApps.byId(id));
         }
@@ -58,7 +60,6 @@ public class OxSplashAppsTest {
 
     @Test
     public void labelsMatchSpec() {
-        assertEquals("一起听", OxSplashApps.byId("together").label);
         assertEquals("最近在听", OxSplashApps.byId("recent").label);
         assertEquals("在一起多少天", OxSplashApps.byId("days").label);
         assertEquals("便签", OxSplashApps.byId("notes").label);

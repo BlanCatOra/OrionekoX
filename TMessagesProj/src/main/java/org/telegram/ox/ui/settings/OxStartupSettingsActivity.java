@@ -115,10 +115,9 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
         LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(-1, dp(1));
         dividerLp.setMargins(dp(16), 0, dp(16), 0);
         card.addView(divider, dividerLp);
-        // D-04：副标题删掉。原来写「只对本地日期的今天生效；跨日后自动恢复。」
-        // ——标题「今日不再展示」已经说清了，这句是功能说明伪装成副标题。
-        card.addView(toggle("今日不再展示", null,
-                OxMode.isSplashSuppressedToday(), checked -> save(true, checked)));
+        // M2.9：把「仅今日」升级成完整的显示政策（仅今日 / 7 天 / 30 天 / 永久），
+        // 并且只在这一页里存在——欢迎页上不再有第二个开关。
+        card.addView(policyRow(), new LinearLayout.LayoutParams(-1, -2));
         column.addView(card, new LinearLayout.LayoutParams(-1, -2));
 
         // D-03：勾选启动页展示哪些应用，每次随机展示其中一个。
@@ -166,9 +165,21 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
             }), new LinearLayout.LayoutParams(-1, -2));
         }
         column.addView(appsCard, new LinearLayout.LayoutParams(-1, -2));
+        String policy = OxMode.getSplashPolicy();
+        String until = OxMode.getSplashSkipUntil();
+        String suppressedText;
+        if (org.telegram.ox.OxStartupPolicy.POLICY_FOREVER.equals(policy)) {
+            suppressedText = "以后不再展示欢迎页；在这里改回「每次都显示」即可恢复。";
+        } else if (org.telegram.ox.OxStartupPolicy.POLICY_TODAY.equals(policy)) {
+            suppressedText = "今天将直接进入首页；本地日期跨天后自动恢复。";
+        } else if (until != null && !until.isEmpty()) {
+            suppressedText = "将不再展示到 " + until + "（含当天），按设备本地日期判定。";
+        } else {
+            suppressedText = "下次启动将展示欢迎页。";
+        }
         stateView = text(OxMode.isSplashEnabled()
-                ? OxMode.isSplashSuppressedToday() ? "今天将直接进入首页。明天恢复欢迎页。" : "下次启动将展示欢迎页。"
-                : "欢迎页已关闭。开启后继续按当天的展示偏好执行。", 13, false);
+                ? suppressedText
+                : "欢迎页已关闭。开启后继续按上面的展示政策执行。", 13, false);
         stateView.setTextColor(OxMaterial.muted(dark));
         stateView.setLineSpacing(dp(4), 1);
         stateView.setPadding(dp(4), dp(14), dp(4), dp(24));
@@ -236,6 +247,68 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
         row.setOnClickListener(v -> control.setChecked(!control.isChecked()));
         row.setEnabled(!saving);
         return row;
+    }
+
+    /** M2.9：显示政策选择行（值 + 箭头，点开底部面板）。 */
+    private View policyRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(16), dp(16), dp(16));
+        row.setMinimumHeight(dp(56));
+        TextView label = text("不再展示", 15, true);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView value = text(org.telegram.ox.OxStartupPolicy.policyLabel(
+                OxMode.getSplashPolicy()), 13, false);
+        value.setTextColor(OxMaterial.muted(SkinEngine.isDark()));
+        row.addView(value, new LinearLayout.LayoutParams(-2, -2));
+        ImageView chev = new ImageView(this);
+        chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
+        chev.setColorFilter(OxMaterial.muted(SkinEngine.isDark()));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        clp.leftMargin = dp(8);
+        row.addView(chev, clp);
+        row.setEnabled(!saving);
+        row.setContentDescription("不再展示：" + value.getText());
+        row.setOnClickListener(v -> pickPolicy());
+        OxMotion.press(row);
+        return row;
+    }
+
+    /** M2.9：选择显示政策。 */
+    private void pickPolicy() {
+        if (saving) return;
+        java.util.List<String> policies = org.telegram.ox.OxStartupPolicy.POLICIES;
+        String current = OxMode.getSplashPolicy();
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[policies.size()];
+        for (int i = 0; i < policies.size(); i++) {
+            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    org.telegram.ox.OxStartupPolicy.policyLabel(policies.get(i)),
+                    false, policies.get(i).equals(current));
+        }
+        org.telegram.ox.ui.component.OxDialog.sheet(this, "不再展示", items, which -> {
+            if (which < 0 || which >= policies.size()) return;
+            savePolicy(policies.get(which));
+        });
+    }
+
+    /** 保存政策；失败回滚提示，成功后刷新文案。 */
+    private void savePolicy(String policy) {
+        if (saving) return;
+        saving = true;
+        render();
+        OxRuntime.io().execute(() -> {
+            boolean saved = OxMode.saveSplashPolicy(policy);
+            runOnUiThread(() -> {
+                saving = false;
+                if (isFinishing() || isDestroyed()) return;
+                render();
+                if (!saved) {
+                    error.setText("未能保存展示偏好，请重试。");
+                    error.setVisibility(View.VISIBLE);
+                }
+            });
+        });
     }
 
     private void save(boolean dateChoice, boolean value) {
