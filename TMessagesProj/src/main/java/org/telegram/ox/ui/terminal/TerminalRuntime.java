@@ -98,7 +98,7 @@ public final class TerminalRuntime {
                 try{
                     TerminalPty.Launch launch=launch(environment,shell,cwd,session.id);
                     final TerminalPty[] owner=new TerminalPty[1];
-                    pty=new TerminalPty(launch,rows,columns,org.telegram.ox.OxMode.getTermBuffer(),previous,new TerminalPty.Listener(){
+                    pty=new TerminalPty(launch,rows,columns,org.telegram.ox.OxMode.resolveTermBuffer(),previous,new TerminalPty.Listener(){
                         public void changed(){if(engine.isGeneration(session,generation)){scheduleSave();TerminalRuntime.this.changed();}}
                         public void failed(String message){if(engine.isGeneration(session,generation)){errors.put(session.id,message);TerminalRuntime.this.changed();}}
                         public void exited(int status){finish(session,generation,owner[0],status);}
@@ -146,7 +146,7 @@ public final class TerminalRuntime {
         String safeId=id.replaceAll("[^a-zA-Z0-9-]","_");
         File rc=new File(home,safeId+".rc");
         try(FileOutputStream stream=new FileOutputStream(rc)){
-            String setup="PS1='$ '\nexport PS1\nHISTFILE='"+new File(home,safeId+".history").getAbsolutePath().replace("'","'\\''")+"'\nHISTSIZE="+org.telegram.ox.OxMode.getTermBuffer()+"\n";
+            String setup="PS1='$ '\nexport PS1\nHISTFILE='"+new File(home,safeId+".history").getAbsolutePath().replace("'","'\\''")+"'\nHISTSIZE="+org.telegram.ox.OxMode.resolveTermBuffer()+"\n";
             stream.write(setup.getBytes(StandardCharsets.UTF_8));
         }
         env.put("HOME",home.getAbsolutePath());env.put("ENV",rc.getAbsolutePath());env.put("TMPDIR",context.getCacheDir().getAbsolutePath());

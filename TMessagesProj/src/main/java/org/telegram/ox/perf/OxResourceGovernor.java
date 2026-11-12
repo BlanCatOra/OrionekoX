@@ -66,13 +66,16 @@ public final class OxResourceGovernor {
         }
     }
 
-    /** 按档位取上限。 */
+    /** 按档位取上限。R13：并发按设备档位与核数收敛（可强制），CPU/内存是目标值。 */
     @NonNull
     public static Limits limitsFor(@Nullable OxPerformanceProfile profile) {
         OxPerformanceProfile p = profile == null
                 ? OxPerformanceProfile.defaults() : profile;
-        return new Limits(p.terminalCpuPercent, p.terminalMemMb,
-                p.terminalConcurrency);
+        OxPerfBudget.Values v = OxPerfBudget.forTier(
+                p.tier,
+                OxPerfBudget.detectDeviceTier(org.telegram.ox.OxRuntime.appOrNull()),
+                Runtime.getRuntime().availableProcessors());
+        return new Limits(p.terminalCpuPercent, p.terminalMemMb, v.terminalConcurrency);
     }
 
     // ---------- onTrimMemory ----------
@@ -297,9 +300,10 @@ public final class OxResourceGovernor {
     @NonNull
     public static String noticeText() {
         return String.format(Locale.US,
-                "资源治理：按性能档位下发 CPU / 内存 / 并发上限；"
+                "资源治理：按性能档位下发并发上限（按设备档位与核数收敛，可强制）；"
+                        + "CPU / 内存为目标值，Android 不提供强制限额；"
                         + "系统内存紧张时立即释放图片、向量、非活跃会话缓存；"
-                        + "终端输出只保留最后 %d 行。",
+                        + "终端输出只保留最近设置的行数（默认 %d 行，跟随档位预算）。",
                 TERMINAL_BUFFER_LINES);
     }
 

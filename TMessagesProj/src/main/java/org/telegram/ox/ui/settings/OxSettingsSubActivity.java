@@ -358,9 +358,13 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         c1.addView(row("默认 Shell", shellName(),
                 () -> pickShell(c1)), lp());
         c1.addView(divider());
-        c1.addView(row("滚动缓冲行数",
-                String.valueOf(org.telegram.ox.OxMode.getTermBuffer()),
-                () -> pickBuffer(c1)), lp());
+        {
+            int effRows = org.telegram.ox.OxMode.resolveTermBuffer();
+            boolean explicit = org.telegram.ox.OxMode.hasTermBufferOverride();
+            c1.addView(row("滚动缓冲行数",
+                    effRows + " 行" + (explicit ? "" : " · 跟随档位"),
+                    () -> pickBuffer(c1)), lp());
+        }
         c1.addView(divider());
         c1.addView(row("字体大小",
                 org.telegram.ox.OxMode.getTermFontSize() + "sp",
@@ -1094,9 +1098,13 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 }), lp());
         c2.addView(divider());
         // 召回条数：数值输入，不是预设列表（M06）。
-        c2.addView(row("召回条数",
-                String.valueOf(org.telegram.ox.OxMode.getMemoryRecall()),
-                () -> editRecall()), lp());
+        {
+            int effRecall = org.telegram.ox.perf.OxPerfBudget.forAgentRecall(0);
+            boolean explicit = org.telegram.ox.OxMode.hasMemoryRecallOverride();
+            c2.addView(row("召回条数",
+                    effRecall + " 条" + (explicit ? "" : " · 跟随档位"),
+                    () -> editRecall()), lp());
+        }
         col.addView(c2, lp());
 
         // P2 接线：重建索引。
@@ -2554,6 +2562,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
                     rebuild();
                 }), lp());
+        perfCard.addView(divider());
+        perfCard.addView(row("实际生效数值", perfBudgetLine(), this::showPerfBudget), lp());
         col.addView(perfCard, lp());
         col.addView(noteText("均衡档只给按钮、输入框等局部控件做实时模糊，大面积卡片走预模糊采样；"
                 + "性能与极速档才把实时模糊铺满整块面板。省电档全部回退静态采样，布局与可读性不变。"), lp());
@@ -2613,6 +2623,32 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 this::openAccessibilitySettings), lp());
         col.addView(accessibility, lp());
         col.addView(gap(GROUP_GAP));
+    }
+
+    /** R13：一行摘要，避免用户只能看到档位名却不知道实际数值。 */
+    @NonNull
+    private String perfBudgetLine() {
+        org.telegram.ox.perf.OxPerfBudget.Values v = org.telegram.ox.perf.OxPerfBudget.current();
+        return "上下文 " + v.contextTokens + " · TopK " + v.vectorTopK
+                + " · 终端 " + v.terminalRows + " 行/" + v.terminalConcurrency + " 并发";
+    }
+
+    /** R13：完整生效数值与收敛原因；同时说明哪些值是目标而非硬限额。 */
+    private void showPerfBudget() {
+        org.telegram.ox.perf.OxPerfBudget.Values v = org.telegram.ox.perf.OxPerfBudget.current();
+        boolean recallExplicit = org.telegram.ox.OxMode.hasMemoryRecallOverride();
+        boolean rowsExplicit = org.telegram.ox.OxMode.hasTermBufferOverride();
+        String body = "性能档位：" + org.telegram.ox.ui.shell.OxOpticsPolicy.tierLabel(
+                org.telegram.ox.ui.shell.OxOpticsPolicy.effectiveTier())
+                + "\n" + v.summary()
+                + "\n\n召回条数：" + org.telegram.ox.perf.OxPerfBudget.forAgentRecall(0)
+                + (recallExplicit ? "（你在下方显式设置过）" : "（跟随档位）")
+                + "\n终端缓冲：" + org.telegram.ox.OxMode.resolveTermBuffer() + " 行"
+                + (rowsExplicit ? "（你在终端页显式设置过）" : "（跟随档位）")
+                + "\n\n说明：上下文、Top-K、缓冲行数与并发是真实生效值，会随设备档位与核数收敛；"
+                + "CPU 百分比与内存上限只是调度目标值——Android 不提供强制限额，"
+                + "这里不会假装拿到了系统级硬限额。";
+        org.telegram.ox.ui.component.OxDialog.alert(this, "实际生效数值", body);
     }
 
     private void pickOpticsPerfTier() {
@@ -3680,16 +3716,28 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     /** 选缓冲行数。 */
     private void pickBuffer(@NonNull LinearLayout card) {
         int[] opts = {1000, 3000, 5000, 10000, 20000};
-        org.telegram.ox.ui.component.OxDialog.Item[] items =
-                new org.telegram.ox.ui.component.OxDialog.Item[opts.length];
+        boolean explicit = org.telegram.ox.OxMode.hasTermBufferOverride();
+        boolean[] checked = new boolean[opts.length + 1];
+        checked[0] = !explicit;
         for (int i = 0; i < opts.length; i++) {
-            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
-                    String.valueOf(opts[i]), false,
-                    opts[i] == org.telegram.ox.OxMode.getTermBuffer());
+            checked[i + 1] = explicit && opts[i] == org.telegram.ox.OxMode.getTermBuffer();
+        }
+        org.telegram.ox.ui.component.OxDialog.Item[] items =
+                new org.telegram.ox.ui.component.OxDialog.Item[opts.length + 1];
+        items[0] = new org.telegram.ox.ui.component.OxDialog.Item(
+                "跟随性能档位（" + org.telegram.ox.perf.OxPerfBudget.current().terminalRows + " 行）",
+                false, checked[0]);
+        for (int i = 0; i < opts.length; i++) {
+            items[i + 1] = new org.telegram.ox.ui.component.OxDialog.Item(
+                    String.valueOf(opts[i]), false, checked[i + 1]);
         }
         org.telegram.ox.ui.component.OxDialog.sheet(this,
                 "\u6eda\u52a8\u7f13\u51b2\u884c\u6570", items, which -> {
-                    org.telegram.ox.OxMode.setTermBuffer(opts[which]);
+                    if (which == 0) {
+                        org.telegram.ox.OxMode.clearTermBufferOverride();
+                    } else {
+                        org.telegram.ox.OxMode.setTermBuffer(opts[which - 1]);
+                    }
                     rebuild();
                 });
     }
@@ -3903,7 +3951,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      * 3/6/10 里挑。范围夹在 1–50：0 条召回没意义，太多会把上下文塞满。
      */
     private void editRecall() {
-        int current = org.telegram.ox.OxMode.getMemoryRecall();
+        int current = org.telegram.ox.perf.OxPerfBudget.forAgentRecall(0);
         org.telegram.ox.ui.component.OxDialog.prompt(this, "召回条数",
                 String.valueOf(current), text -> {
                     if (text == null) return;
@@ -3911,14 +3959,19 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     try {
                         n = Integer.parseInt(text.trim());
                     } catch (Throwable t) {
-                        toast("请输入 1–50 之间的整数。");
+                        toast("请输入 0 或 1–50 的整数（0 = 跟随性能档位）。");
                         return;
                     }
-                    if (n < 1 || n > 50) {
-                        toast("请输入 1–50 之间的整数。");
+                    if (n < 0 || n > 50) {
+                        toast("请输入 0 或 1–50 的整数（0 = 跟随性能档位）。");
                         return;
                     }
-                    org.telegram.ox.OxMode.setMemoryRecall(n);
+                    if (n == 0) {
+                        org.telegram.ox.OxMode.clearMemoryRecallOverride();
+                        toast("已改为跟随性能档位");
+                    } else {
+                        org.telegram.ox.OxMode.setMemoryRecall(n);
+                    }
                     rebuild();
                 });
     }

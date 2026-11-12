@@ -80,7 +80,8 @@ public class OxAgent {
     /** Number of chat entries before older context is compressed into memory. */
     public int memoryThreshold = 45;
     /** Maximum number of recalled memory entries injected per turn. */
-    public int memoryRecall = 6;
+    // R13：0 = 继承全局设置/性能档位预算；老档案里的显式 6 继续按显式处理。
+    public int memoryRecall = 0;
     /** api | oxlinux | claude | opencode | commandcode | openclaw | hermes |
      *  codebuddy | dsh | pi | device | generic. Only api uses our local compact. */
     public String harness = "api";
@@ -174,7 +175,7 @@ public class OxAgent {
         a.extraBody = o.optString("extra_body", "");
         a.memoryMode = o.optString("memory_mode", "normal");
         a.memoryThreshold = o.optInt("memory_threshold", 45);
-        a.memoryRecall = o.optInt("memory_recall", 6);
+        a.memoryRecall = o.optInt("memory_recall", 0);
         a.harness = o.optString("harness", "api");
         a.harnessSession = o.optString("harness_session", "");
         a.harnessCompactCommand = o.optString("harness_compact_command", "");

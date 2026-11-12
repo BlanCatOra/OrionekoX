@@ -56,7 +56,7 @@ public final class TerminalEngine {
      * 现在读同一个设置，并夹到 [200, 50000]。
      */
     private static int maxLines(){
-        int configured=org.telegram.ox.OxMode.getTermBuffer();
+        int configured=org.telegram.ox.OxMode.resolveTermBuffer();
         return Math.max(200,Math.min(MAX_LINES_CAP,configured));
     }
     private final List<Session> sessions=new ArrayList<>();

@@ -593,8 +593,23 @@ public class OxMode {
         return prefs().getInt("term_buffer", 5000);
     }
 
+    /** R13：用户是否显式改过滚动缓冲行数（没改过则跟随性能档位预算）。 */
+    public static boolean hasTermBufferOverride() {
+        return prefs().contains("term_buffer");
+    }
+
+    /** R13：实际生效的滚动缓冲行数——显式设置优先，否则用档位/设备预算。 */
+    public static int resolveTermBuffer() {
+        return org.telegram.ox.perf.OxPerfBudget.forTerminalRows(getTermBuffer());
+    }
+
     public static void setTermBuffer(int v) {
         prefs().edit().putInt("term_buffer", Math.max(500, Math.min(50000, v))).apply();
+    }
+
+    /** R13：清掉显式设置，重新跟随性能档位预算。 */
+    public static void clearTermBufferOverride() {
+        prefs().edit().remove("term_buffer").apply();
     }
 
     /** 终端字号。 */
@@ -641,6 +656,16 @@ public class OxMode {
     /** 召回条数。 */
     public static int getMemoryRecall() {
         return prefs().getInt("mem_recall", 6);
+    }
+
+    /** R13：用户是否显式改过召回条数（没改过则跟随性能档位预算）。 */
+    public static boolean hasMemoryRecallOverride() {
+        return prefs().contains("mem_recall");
+    }
+
+    /** R13：清掉显式设置，重新跟随性能档位预算。 */
+    public static void clearMemoryRecallOverride() {
+        prefs().edit().remove("mem_recall").apply();
     }
 
     public static void setMemoryRecall(int v) {

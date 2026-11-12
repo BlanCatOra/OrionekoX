@@ -188,6 +188,10 @@ public final class OxMemoryContext {
         if (OxMemoryStoreApi.MODE_OFF.equals(mode) || !isMemoryOn()) return defaultFrom;
 
         int threshold = agent.memoryThreshold > 0 ? agent.memoryThreshold : 45;
+        // R13：没有显式上下文设置时，用性能档位 × 设备能力的预算，而不是"不限"。
+        org.telegram.ox.perf.OxPerfBudget.Values perf =
+                org.telegram.ox.perf.OxPerfBudget.current();
+        int window = agent.contextLength > 0 ? agent.contextLength : perf.contextTokens;
         int estimatedTokens = OxContextCompactor.estimateTokens(history);
         // 输入上限是硬约束（F02）：超了必须裁，不看记忆模式。
         //
@@ -196,8 +200,7 @@ public final class OxMemoryContext {
         // 后端会直接报错，所以优先级更高。
         boolean overInputLimit = agent.inputLimit > 0 && estimatedTokens > agent.inputLimit;
         boolean tokenPressure = overInputLimit
-                || (agent.contextLength > 0
-                    && estimatedTokens > agent.contextLength * 45 / 100);
+                || (window > 0 && estimatedTokens > window * 45 / 100);
 
         int from = defaultFrom;
         String digest = OxMemoryStoreImpl.get().digest(agent.id, DIGEST_MAX_CHARS);
@@ -205,12 +208,12 @@ public final class OxMemoryContext {
         if (size > threshold || tokenPressure) {
             int keep = Math.max(8, threshold / 3);
             if (tokenPressure) {
-                // 有硬上限就按硬上限算预算，否则用 contextLength 的 55%。
+                // 有硬上限就按硬上限算预算，否则用上下文窗口的 55%。
                 int budget;
                 if (overInputLimit) {
                     budget = Math.max(256, agent.inputLimit * 90 / 100);
                 } else {
-                    budget = Math.max(256, agent.contextLength * 55 / 100);
+                    budget = Math.max(256, window * 55 / 100);
                 }
                 keep = Math.max(4, OxContextCompactor.keepByTokens(history, budget));
             }
@@ -245,8 +248,8 @@ public final class OxMemoryContext {
         }
 
         String q = query == null ? "" : query.trim();
-        int recallLimit = agent.memoryRecall > 0
-                ? Math.max(1, Math.min(12, agent.memoryRecall)) : 6;
+        // R13：Agent 显式值 > 全局显式设置 > 性能档位/设备预算。
+        int recallLimit = org.telegram.ox.perf.OxPerfBudget.forAgentRecall(agent.memoryRecall);
         String recall = OxMemoryStoreImpl.get().recall(agent.id, q, recallLimit, mode);
         if (recall != null && !recall.isEmpty()) {
             if (system.length() > 0) system.append("\n\n");
