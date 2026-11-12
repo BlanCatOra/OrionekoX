@@ -57,6 +57,18 @@ public final class Contrast {
         return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
     }
 
+    /**
+     * 系统栏图标/手势条该用深色还是浅色。
+     *
+     * <p>M3.2：按**实际背景色**判定，而不是只看皮肤开关。亮底需要深色图标
+     * （{@code APPEARANCE_LIGHT_*_BARS}），暗底保留白色手势条。
+     *
+     * @return true 表示应该用深色图标（浅色系统栏）
+     */
+    public static boolean needsDarkSystemBars(@ColorInt int background) {
+        return luminance(background) >= 0.5;
+    }
+
     private static double lin(double v) {
         return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
     }

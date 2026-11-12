@@ -468,16 +468,32 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
         getWindow().getDecorView().setBackgroundColor(bg);
-        if (android.os.Build.VERSION.SDK_INT < 30) return;
-        try {
-            android.view.WindowInsetsController c = getWindow().getInsetsController();
-            if (c == null) return;
-            int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            c.setSystemBarsAppearance(mask, mask);
-        } catch (Throwable t) {
-        org.telegram.ox.OxLog.ignorable("OxHomeActivity", "低版本系统不支持该 API", t);
+        // M3.2：底部手势条的深浅跟着页面底色走。
+        //
+        // 原来这一支无条件要求「浅色系统栏」（深色图标/深色小白条），
+        // 在深色皮肤上等于把小白条压成和背景同色——桌面实测几乎看不见。
+        // 现在按背景相对亮度选：亮底用深色手势条，暗底保留白色手势条。
+        boolean lightBars = org.telegram.ox.ui.skin.Contrast.needsDarkSystemBars(bg);
+        int mask;
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            try {
+                android.view.WindowInsetsController c = getWindow().getInsetsController();
+                if (c == null) return;
+                mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(lightBars ? mask : 0, mask);
+            } catch (Throwable t) {
+                org.telegram.ox.OxLog.ignorable("OxHomeActivity", "低版本系统不支持该 API", t);
+            }
+            return;
         }
+        int legacyMask = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            legacyMask |= android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        int flags = getWindow().getDecorView().getSystemUiVisibility();
+        getWindow().getDecorView().setSystemUiVisibility(
+                lightBars ? (flags | legacyMask) : (flags & ~legacyMask));
     }
 
     private void loadSkinIfNeeded() {
