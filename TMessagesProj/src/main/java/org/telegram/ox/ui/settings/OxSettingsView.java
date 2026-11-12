@@ -1026,6 +1026,12 @@ public class OxSettingsView extends FrameLayout {
         if (nameView instanceof TextView) {
             ((TextView) nameView).setText(org.telegram.ox.OxMode.getNickname());
         }
+        // M3.4：选完头像要立刻显示图片。
+        //
+        // 原来这一支只改首字母：设了 avatar_path 之后头像仍停在字母，
+        // 只有整页 recreate()（旧流程）或换皮肤（applyStyle）才会画图。
+        // 现在刷新值就带上图片，且不碰其它页面的图片缓存。
+        refreshAvatarImage();
     }
 
     @Nullable

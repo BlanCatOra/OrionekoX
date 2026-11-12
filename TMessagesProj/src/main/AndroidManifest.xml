@@ -363,6 +363,13 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
+        <!-- M3.4：头像裁剪（1:1、捏合/拖动、EXIF、1024 上限）。 -->
+        <activity
+            android:name="org.telegram.ox.ui.settings.OxAvatarCropActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
         <!-- M3.4：首页搜索与过滤（结果按列表展示，不塞回卡片网格）。 -->
         <activity
             android:name="org.telegram.ox.ui.home.OxHomeSearchActivity"

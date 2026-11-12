@@ -27,6 +27,9 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
 
     /** 选头像的请求码。 */
     private static final int REQ_AVATAR = 0x0A71;
+    private static final int REQ_CROP = 0x0A72;
+    /** 供 onActivityResult 刷新用。 */
+    private OxSettingsView currentView;
 
     private static final String ASSET = "oxskin/all-skins.json";
 
@@ -38,6 +41,7 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         OxSettingsView view = new OxSettingsView(this);
         // G-03：点头像弹换头像的五选项（改昵称 / 相册 / Emoji / URL / 恢复默认）。
         view.setOnAvatarClick(() -> pickProfileAction(view));
+        currentView = view;
         view.setOnBack(this::finish);
         view.setOnRowClick((groupId, rowId, label) -> onRowClick(view, rowId, label));
         view.setOnFooterClick((index, title) -> showFooter(index, title));
@@ -584,100 +588,26 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      * <p>两项都能改，所以不能直接弹昵称框——用户点进来想换头像会找不到。
      */
     private void pickProfileAction(@NonNull OxSettingsView view) {
-        // G-03：照 RikkaHub 的 Change Avatar 四选项。
-        // 原来只有「换头像 / 清除头像」，缺「用 Emoji」和「输入 URL」——
-        // 用户不一定有合适的图片，用 emoji 或贴个链接更快。
-        String[] labels = {"改昵称", "从相册选", "用 Emoji", "输入图片地址", "恢复默认"};
+        // M3.3：这个弹层只负责头像本身。
+        // 「改昵称」有自己的行入口；Emoji 与图片地址是上一版遗留的替代入口，
+        // 既不符合「头像 = 一张真实图片」的模型，也和裁剪链路不一致，已移除。
+        String[] labels = {"从相册选择", "恢复默认"};
         org.telegram.ox.ui.component.OxDialog.list(this, labels, which -> {
-            switch (which) {
-                case 0: editNickname(view); break;
-                case 1: pickAvatar(); break;
-                case 2: pickEmojiAvatar(view); break;
-                case 3: inputAvatarUrl(view); break;
-                default:
-                    org.telegram.ox.OxMode.setAvatarPath("");
-                    view.refreshValues();
-                    break;
-            }
+            if (which == 0) pickAvatar();
+            else resetAvatar(view);
         });
     }
 
-    /**
-     * G-03：用 Emoji 当头像。
-     *
-     * <p>把 emoji 渲染成 256×256 PNG 存到私有目录，和相册头像走同一条路径——
-     * 这样渲染端不用区分「这是图片还是 emoji」，一个 decodeFile 就够。
-     */
-    private void pickEmojiAvatar(@NonNull OxSettingsView view) {
-        String[] emojis = {"\uD83D\uDE00", "\uD83D\uDE0E", "\uD83E\uDD16", "\uD83D\uDC31",
-                "\uD83D\uDC3B", "\uD83E\uDD80", "\uD83D\uDC38", "\uD83E\uDD8A",
-                "\uD83D\uDC2F", "\uD83C\uDF1F", "\u2B50", "\uD83D\uDD25"};
-        org.telegram.ox.ui.component.OxDialog.list(this, emojis, which -> {
-            java.io.File out = avatarFile();
-            if (out == null) return;
-            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
-                    256, 256, android.graphics.Bitmap.Config.ARGB_8888);
-            android.graphics.Canvas c = new android.graphics.Canvas(bmp);
-            // 底色用主题的 surface，emoji 用 200sp 居中画。
-            c.drawColor(org.telegram.ox.ui.shell.OxMaterial.surface(
-                    org.telegram.ox.ui.skin.SkinEngine.isDark()));
-            android.graphics.Paint paint = new android.graphics.Paint(
-                    android.graphics.Paint.ANTI_ALIAS_FLAG);
-            paint.setTextSize(200f);
-            paint.setTextAlign(android.graphics.Paint.Align.CENTER);
-            android.graphics.Paint.FontMetrics fm = paint.getFontMetrics();
-            float cy = 128f - (fm.ascent + fm.descent) / 2f;
-            c.drawText(emojis[which], 128f, cy, paint);
-            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
-                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos);
-            } catch (Throwable t) {
-                org.telegram.ox.OxLog.w("OxSettings", "保存 emoji 头像失败", t);
-                org.telegram.ox.ui.component.OxDialog.toast(this, "保存失败");
-                return;
-            } finally {
-                bmp.recycle();
-            }
-            org.telegram.ox.OxMode.setAvatarPath(out.getAbsolutePath());
-            view.refreshValues();
-            org.telegram.ox.ui.component.OxDialog.toast(this, "头像已更新");
-        });
-    }
-
-    /** G-03：输入图片地址当头像。下载后同样存成私有文件。 */
-    private void inputAvatarUrl(@NonNull OxSettingsView view) {
-        org.telegram.ox.ui.component.OxDialog.prompt(this, "输入图片地址", "", url -> {
-            String trimmed = url == null ? "" : url.trim();
-            if (trimmed.isEmpty()) return;
-            if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-                org.telegram.ox.ui.component.OxDialog.toast(this, "地址要以 http 开头");
-                return;
-            }
-            org.telegram.ox.OxRuntime.io().execute(() -> {
-                java.io.File out = avatarFile();
-                if (out == null) return;
-                boolean ok = false;
-                try (java.io.InputStream in = new java.net.URL(trimmed).openStream();
-                     java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
-                    ok = true;
-                } catch (Throwable t) {
-                    org.telegram.ox.OxLog.w("OxSettings", "下载头像失败", t);
-                }
-                final boolean done = ok;
-                org.telegram.ox.OxRuntime.runOnUi(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (!done) {
-                        org.telegram.ox.ui.component.OxDialog.toast(this, "下载失败");
-                        return;
-                    }
-                    org.telegram.ox.OxMode.setAvatarPath(out.getAbsolutePath());
-                    view.refreshValues();
-                    org.telegram.ox.ui.component.OxDialog.toast(this, "头像已更新");
-                });
-            });
-        });
+    /** M3.3：恢复默认——清掉路径同时删除落盘文件，避免下次又冒出一张旧头像。 */
+    private void resetAvatar(@NonNull OxSettingsView view) {
+        org.telegram.ox.OxMode.setAvatarPath("");
+        java.io.File dir = new java.io.File(getFilesDir(), "oxavatar");
+        java.io.File[] files = dir.listFiles();
+        if (files != null) {
+            for (java.io.File f : files) f.delete();
+        }
+        view.refreshValues();
+        org.telegram.ox.ui.component.OxDialog.toast(this, "已恢复默认头像");
     }
 
     /** 头像文件路径。目录建不出来时返回 null 并提示。 */
@@ -707,30 +637,22 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     @Override
     protected void onActivityResult(int req, int result, @Nullable android.content.Intent data) {
         super.onActivityResult(req, result, data);
-        if (req != REQ_AVATAR || result != RESULT_OK || data == null) return;
-        android.net.Uri uri = data.getData();
-        if (uri == null) return;
-        // 复制到应用私有目录：相册给的 URI 是临时的，重启后就读不到了。
-        java.io.File dir = new java.io.File(getFilesDir(), "oxavatar");
-        if (!dir.exists() && !dir.mkdirs()) {
-            org.telegram.ox.ui.component.OxDialog.toast(this, "建不了头像目录");
+        if (req == REQ_AVATAR) {
+            if (result != RESULT_OK || data == null || data.getData() == null) return;
+            // M3.4：选完图先进裁剪页，不直接把原图当头像。
+            startActivityForResult(new android.content.Intent(this,
+                            org.telegram.ox.ui.settings.OxAvatarCropActivity.class)
+                            .putExtra(org.telegram.ox.ui.settings.OxAvatarCropActivity.EXTRA_URI,
+                                    data.getData().toString()),
+                    REQ_CROP);
             return;
         }
-        java.io.File out = new java.io.File(dir, "avatar.jpg");
-        try (java.io.InputStream in = getContentResolver().openInputStream(uri);
-             java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
-            if (in == null) return;
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
-        } catch (Throwable t) {
-            org.telegram.ox.OxLog.w("OxSettings", "保存头像失败", t);
-            org.telegram.ox.ui.component.OxDialog.toast(this, "保存失败：" + t.getMessage());
-            return;
+        if (req == REQ_CROP && result == RESULT_OK) {
+            // 裁剪页已把文件写进私有目录并设置路径；这里不 recreate 整页，
+            // 只刷新值（头像 View 每次从文件解码，没有全局图片缓存要清）。
+            currentView.refreshValues();
+            org.telegram.ox.ui.component.OxDialog.toast(this, "头像已更新");
         }
-        org.telegram.ox.OxMode.setAvatarPath(out.getAbsolutePath());
-        org.telegram.ox.ui.component.OxDialog.toast(this, "头像已更新");
-        recreate();
     }
 
     /**
