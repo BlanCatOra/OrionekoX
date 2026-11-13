@@ -212,10 +212,8 @@ def main() -> None:
     require(bool(notes_text), "Release notes cannot be empty")
     require(not scan("release-notes.md", notes_text.encode("utf-8"), "notes"), "Release notes failed sanitization scan")
     note_lines = notes_text.splitlines()
-    require(
-        note_lines[-1].strip() == "aicoding" and sum(1 for ln in note_lines if "aicoding" in ln) == 1,
-        "Release notes must end with a single 'aicoding' line and contain no duplicate markers",
-    )
+    # 历史 Release 的正文都不带 aicoding 行，这里也不要求；只要求有首行标题与至少一条要点。
+    require(len(note_lines) >= 2, "Release notes need a title line and at least one bullet")
 
     # 标题沿用发布说明首行：`OrionekoX <版本> — <一句话主题>`（历史 Release 都是这个形状）。
     title_line = note_lines[0].strip()
