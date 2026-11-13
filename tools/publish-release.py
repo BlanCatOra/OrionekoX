@@ -217,8 +217,14 @@ def main() -> None:
         "Release notes must end with a single 'aicoding' line and contain no duplicate markers",
     )
 
+    # 标题沿用发布说明首行：`OrionekoX <版本> — <一句话主题>`（历史 Release 都是这个形状）。
+    title_line = note_lines[0].strip()
+    require(title_line.startswith(f"OrionekoX {args.version}"),
+            f"发布说明首行应以 'OrionekoX {args.version}' 开头，实际: {title_line[:60]}")
+
     summary = {
         "repository": REPOSITORY,
+        "title": title_line,
         "commit": head,
         "tag": tag,
         "baseVersionCode": next(iter(base_codes)),
@@ -278,7 +284,7 @@ def main() -> None:
         print(f"[resume] 继续未完成的草稿 {tag}", flush=True)
     else:
         gh("release", "create", tag, "--repo", REPOSITORY, "--draft",
-           "--target", head, "--title", f"OrionekoX {args.version}",
+           "--target", head, "--title", title_line,
            "--notes-file", str(args.notes))
 
     for attempt in range(3):
