@@ -1239,8 +1239,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 3. 行为
         col.addView(groupTitle("行为"), titleLp());
         LinearLayout cBeh = card();
-        cBeh.addView(OxRows.switchRow(this, "Smart Switching",
-                "根据对话语境自动调整人设表达比重",
+        cBeh.addView(OxRows.switchRow(this,
+                "人设自动切换", null,
                 org.telegram.ox.OxMode.isSmartSwitching(), on -> {
                     org.telegram.ox.OxMode.setSmartSwitching(on);
                 }), lp());
