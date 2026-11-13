@@ -193,11 +193,17 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         return localAgents().size();
     }
 
+    /**
+     * 可导出的 Agent 列表。
+     *
+     * <p>M5.13：选择列表必须包含内置 Agent——它们的 Provider/模型、人设和记忆也可能被用户改过，
+     * 导出时排除会让这些改动在换机后无处恢复。导出内容本身不含 API Key（见两个导出器）。
+     */
     private List<OxAgent> localAgents() {
         List<OxAgent> out = new ArrayList<>();
         try {
             for (OxAgent a : OxAgentStore.listAgents()) {
-                if (a != null && !a.builtIn && a.id != null && !a.id.isEmpty()) out.add(a);
+                if (a != null && a.id != null && !a.id.isEmpty()) out.add(a);
             }
         } catch (Throwable t) {
             OxRuntime.e("OxBackupPage.localAgents", t);
@@ -490,8 +496,7 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
     private void exportAll() {
         if (countLocalAgents() == 0) {
-            OxDialog.alert(this, "没有可导出的 Agent",
-                    "内置 Agent 不会导出。先建一个自建 Agent。");
+            OxDialog.alert(this, "没有可导出的 Agent", "当前没有 Agent，先创建一个。");
             return;
         }
         pendingIds = null;
@@ -501,13 +506,14 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
     private void selectThenExport() {
         List<OxAgent> agents = localAgents();
         if (agents.isEmpty()) {
-            OxDialog.alert(this, "没有可导出的 Agent", "内置 Agent 不会导出。");
+            OxDialog.alert(this, "没有可导出的 Agent", "当前没有 Agent。");
             return;
         }
         String[] labels = new String[agents.size()];
         for (int i = 0; i < agents.size(); i++) {
             OxAgent a = agents.get(i);
-            labels[i] = a.name == null || a.name.isEmpty() ? a.id : a.name;
+            String name = a.name == null || a.name.isEmpty() ? a.id : a.name;
+            labels[i] = a.builtIn ? name + "（内置）" : name;
         }
         OxDialog.list(this, labels, which -> {
             List<String> ids = new ArrayList<>();
