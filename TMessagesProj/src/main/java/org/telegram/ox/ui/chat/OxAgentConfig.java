@@ -388,13 +388,14 @@ public final class OxAgentConfig {
                     lanTest.setEnabled(true);
                     if (error != null) {
                         // M2.5：成功 / 鉴权失败 / 超时 / 断连要能区分，原始报文只放进脱敏详情。
-                        org.telegram.ox.OxModelErrorClassifier.Diagnosis d =
+                        org.telegram.ox.OxModelErrorClassifier.Diagnosis diag =
                                 org.telegram.ox.OxModelErrorClassifier.classify(error);
-                        lanTest.setText("测试失败：" + d.title);
-                        OxDialog.confirm(activity, d.title, d.summary + "\n\n" + d.actionHint,
+                        lanTest.setText("测试失败：" + diag.title);
+                        OxDialog.confirm(activity, diag.title,
+                                diag.summary + "\n\n" + diag.actionHint,
                                 "看诊断详情",
                                 () -> OxDialog.alert(activity, "诊断详情",
-                                        d.redactedRaw, "关闭"), true);
+                                        diag.redactedRaw, "关闭"), true);
                         return;
                     }
                     lanTest.setText("连接成功 · " + list.size() + " 个模型");
