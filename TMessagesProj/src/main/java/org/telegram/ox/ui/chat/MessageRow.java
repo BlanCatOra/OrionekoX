@@ -390,6 +390,23 @@ final class MessageRow extends FrameLayout {
     }
 
     boolean isExpanded(){return expanded;}
+
+    /**
+     * M4.1：静默折叠——用于「单展开」把其它已展开的组收起来。
+     *
+     * <p>不播动画、不回调 {@link #expandChanged}，避免在 adapter 的展开回调里
+     * 再触发一轮回调造成循环。
+     */
+    void collapseQuietly() {
+        if (!expanded) return;
+        expanded = false;
+        if (flatBody != null) {
+            flatBody.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            flatBody.setVisibility(GONE);
+        }
+        rotateChevron();
+        updateExpandDescription();
+    }
     private void updateExpandDescription(){
         flatRow.setContentDescription(flatLabel.getText()+" · "+flatMeta.getText()+" · "+(expanded?"收起详情":"展开详情"));
     }
@@ -755,6 +772,7 @@ final class MessageRow extends FrameLayout {
 
         // 默认展开状态
         expanded = savedExpanded==null?msg.defaultExpanded:savedExpanded;
+
         flatBody.setVisibility(expanded ? VISIBLE : GONE);
         flatChevron.setRotation(expanded ? 90f : 0f);
         updateExpandDescription();

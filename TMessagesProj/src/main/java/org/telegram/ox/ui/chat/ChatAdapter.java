@@ -175,9 +175,29 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         });
         row.setOnExpandChanged(() -> {
             String id=row.boundId();
-            if(id!=null)expandedRows.put(id,row.isExpanded());
+            if (id == null) return;
+            boolean now = row.isExpanded();
+            expandedRows.put(id, now);
+            // M4.1：单展开——同一个列表里只留一个展开的组，其余静默收起。
+            if (now) collapseOtherRows(id);
         });
         return new Holder(row);
+    }
+
+    /** M4.1：把除 keepId 之外已展开的行收起。 */
+    private void collapseOtherRows(@NonNull String keepId) {
+        if (expandedRows.isEmpty()) return;
+        java.util.List<String> toCollapse = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<String, Boolean> e : expandedRows.entrySet()) {
+            if (!keepId.equals(e.getKey()) && Boolean.TRUE.equals(e.getValue())) {
+                toCollapse.add(e.getKey());
+            }
+        }
+        if (toCollapse.isEmpty()) return;
+        for (String id : toCollapse) expandedRows.put(id, false);
+        for (int i = 0; i < items.size(); i++) {
+            if (toCollapse.contains(items.get(i).id)) notifyItemChanged(i);
+        }
     }
 
     @Override

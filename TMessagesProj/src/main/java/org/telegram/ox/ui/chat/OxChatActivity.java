@@ -89,6 +89,19 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
      *
      * <p>没有 agent 时回落到 "perf-dialog"，保持旧行为（演示数据用）。
      */
+    /**
+     * M4.1：折叠卡默认展开与否，由设置页的「工具调用 / 思考展示」开关决定。
+     *
+     * <p>两个开关此前只被设置页读、聊天页不消费：无论怎么切，折叠卡都硬编码折叠。
+     * 现在统一从这一个入口取，历史加载与 session 状态重建两条路径都用它，
+     * 否则后一次 replaceConversation 会用新对象覆盖掉前一次的默认值（实测过）。
+     */
+    private boolean defaultExpandedFor(@NonNull ChatMessage.Kind kind) {
+        if (kind == ChatMessage.Kind.TOOL) return org.telegram.ox.OxMode.isShowTools();
+        if (kind == ChatMessage.Kind.WORKING) return org.telegram.ox.OxMode.isShowThinking();
+        return false;
+    }
+
     @NonNull
     private String dialogId() {
         return currentAgent == null || currentAgent.id == null
@@ -624,7 +637,11 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 String[] flat = parseFlatPayload(e.payload);
                 m.flatTitle = flat == null ? null : flat[0];
                 m.flatBody = flat == null ? null : flat[1];
-                m.defaultExpanded = false;
+                // M4.1：这两个开关此前只被设置页读、聊天页不消费，等于空转。
+                // 「工具调用」开 = 新到的工具折叠卡默认展开；关 = 默认折叠（仍可点开）。
+                m.defaultExpanded = defaultExpandedFor(m.kind);
+            } else if (m.kind == ChatMessage.Kind.WORKING) {
+                m.defaultExpanded = defaultExpandedFor(m.kind);
             }
             out.add(m);
         }
@@ -980,6 +997,8 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             org.telegram.ox.OxChatEntry lastUser=null;
             for(OxChatEntry entry:state.entries){
                 ChatMessage message=chatMessage(entry);
+                // M4.1：这条路径每轮重建消息对象，必须同样套上默认展开，否则会覆盖历史加载时的值。
+                message.defaultExpanded=defaultExpandedFor(message.kind);
                 if(message.kind==ChatMessage.Kind.TOOL){String[] payload=parseFlatPayload(entry.payload);message.flatTitle=payload==null?null:payload[0];message.flatBody=payload==null?null:payload[1];}
                 if("user".equals(entry.role))lastUser=entry;
                 rows.add(message);

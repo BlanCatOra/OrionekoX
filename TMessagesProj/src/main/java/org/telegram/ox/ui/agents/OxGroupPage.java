@@ -379,6 +379,9 @@ public class OxGroupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             List<ChatMessage> messages=new ArrayList<>();
             for(OxChatEntry row:state.entries){
                 ChatMessage message=ChatMessage.of(row,"group:"+OxGroupStore.canonicalId(chatId));
+                // M4.1：群聊也按设置决定折叠卡默认展开。
+                if(message.kind==ChatMessage.Kind.TOOL)message.defaultExpanded=org.telegram.ox.OxMode.isShowTools();
+                else if(message.kind==ChatMessage.Kind.WORKING)message.defaultExpanded=org.telegram.ox.OxMode.isShowThinking();
                 if("tool".equals(row.kind)&&row.payload!=null)try{org.json.JSONObject payload=new org.json.JSONObject(row.payload);message.flatTitle=payload.optString("t","");message.flatBody=payload.optString("b","");}catch(Exception ignored){}
                 messages.add(message);
             }
