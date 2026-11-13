@@ -109,12 +109,16 @@ public final class OxAccessPlan {
         return BRIDGE;
     }
 
-    /** 配置页可选的全部接入方式：三种主线在前，桥接在后，空桩不出现。 */
+    /**
+     * 配置页可选的全部接入方式：只有三种。
+     *
+     * <p>桥接 CLI 不再作为独立入口出现——它属于「局域网服务」里的协议选项
+     * （OpenAI 兼容 HTTP / Ox Harness 桥接），见 {@code OxOnboardingOxView} 与
+     * Agent 配置页的协议行。旧配置里的 claude/opencode 等值仍能读出来，
+     * 但不再提供选择入口。
+     */
     @NonNull public static List<Entry> pickerEntries() {
-        List<Entry> all = new ArrayList<>(CORE.size() + BRIDGE.size());
-        all.addAll(CORE);
-        all.addAll(BRIDGE);
-        return all;
+        return CORE;
     }
 
     /** 真实可用：有执行路径，或者本来就由运行时接管（api/oxlinux/lan）。 */
@@ -142,6 +146,18 @@ public final class OxAccessPlan {
         String key = normalize(id);
         for (Entry e : CORE) if (e.id.equals(key)) return true;
         return false;
+    }
+
+    /**
+     * 旧配置里还保留的 CLI 桥接方式（claude / opencode / commandcode / dsh /
+     * openclaw / hermes / codebuddy / pi）：能用，但不再作为接入入口提供。
+     *
+     * <p>{@code generic}（Ox Harness 桥接）不算旧值——它是局域网服务的第二种协议。
+     */
+    public static boolean isLegacyBridge(@Nullable String id) {
+        String key = normalize(id);
+        if (isCore(key) || OxHarnessAdapter.GENERIC.equals(key)) return false;
+        return OxHarnessTransport.supports(key);
     }
 
     public static boolean isBridge(@Nullable String id) {
@@ -183,12 +199,10 @@ public final class OxAccessPlan {
         return OxHarnessAdapter.OXLINUX.equals(normalize(id));
     }
 
+    /** 局域网服务包含两种协议：OpenAI 兼容（{@code lan}）与 Ox Harness 桥接（{@code generic}）。 */
     public static boolean showsLanFields(@Nullable String id) {
-        return OxHarnessAdapter.LAN.equals(normalize(id));
-    }
-
-    public static boolean showsBridgeFields(@Nullable String id) {
-        return isBridge(id);
+        String key = normalize(id);
+        return OxHarnessAdapter.LAN.equals(key) || OxHarnessAdapter.GENERIC.equals(key);
     }
 
     /** 该接入方式必须填写的字段名（用于页面上的「还需要填 X」提示与保存前校验）。 */
@@ -198,7 +212,7 @@ public final class OxAccessPlan {
         if (OxHarnessAdapter.API.equals(key)) {
             return Arrays.asList("Base URL", "API Key");
         }
-        if (OxHarnessAdapter.LAN.equals(key)) {
+        if (OxHarnessAdapter.LAN.equals(key) || OxHarnessAdapter.GENERIC.equals(key)) {
             return Collections.singletonList("内网地址");
         }
         if (OxHarnessAdapter.OXLINUX.equals(key)) {
@@ -284,14 +298,6 @@ public final class OxAccessPlan {
         if (host.isEmpty()) return "缺少主机名";
         if (host.startsWith(":")) return "缺少主机名";
         return "";
-    }
-
-    /** 把校验失败原因拼成一行提示；通过时返回空串。 */
-    @NonNull
-    public static String hint(@Nullable String id) {
-        List<String> need = requiredFields(id);
-        if (need.isEmpty()) return "";
-        return "还需要：" + join(need);
     }
 
     @NonNull

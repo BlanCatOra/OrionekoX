@@ -96,111 +96,119 @@ public final class OxAgentConfig {
 
         // ── 接入方式（M3.8）──
         //
-        // 三种主线（API Key / OxLinux 容器 / 局域网服务）直接列出来；已打通传输层的
-        // 桥接 harness 放在二级面板。没有执行路径的 device 不再出现在任何列表里，
-        // 也不再有任何方式能选到它（由 OxAccessPlan 统一过滤）。
-        //
-        // 关键修复：原来不管选哪种接入方式，页面都摆着「Base URL（API 直连用）」和
-        // 「API Key」，保存时还无条件读这两个框——容器/局域网路径被当成 API 路径。
-        // 现在按方式显隐各自的字段容器，容器路径不出现任何 API 字段。
-        col.addView(label(activity, "接入方式", muted));
+        // 只有三种真实接入方式：API Key / OxLinux 容器 / 局域网服务。
+        // Ox Harness 桥接不是第四种接入方式，而是「局域网服务」里的协议选项
+        // （局域网服务的两种协议：OpenAI 兼容 HTTP、Ox Harness 桥接 HTTP）。
+        // 旧配置里的 claude/opencode 等 CLI 桥接值仍能读出来，但不再提供选择入口。
         final String[] harness = { OxAccessPlan.normalize(agent.harness) };
-        final LinearLayout apiBox = new LinearLayout(activity);
-        apiBox.setOrientation(LinearLayout.VERTICAL);
-        final LinearLayout containerBox = new LinearLayout(activity);
-        containerBox.setOrientation(LinearLayout.VERTICAL);
-        final LinearLayout lanBox = new LinearLayout(activity);
-        lanBox.setOrientation(LinearLayout.VERTICAL);
-        final LinearLayout bridgeBox = new LinearLayout(activity);
-        bridgeBox.setOrientation(LinearLayout.VERTICAL);
-        // 模型名与「从后端拉模型」对 API 直连和局域网都有意义（都是 OpenAI 兼容端点），
-        // 桥接方式由 CLI 自己管模型，容器方式由容器里 harness 管，因此不给这块。
-        final LinearLayout modelBox = new LinearLayout(activity);
-        modelBox.setOrientation(LinearLayout.VERTICAL);
+        final boolean[] legacyBridge = { OxAccessPlan.isLegacyBridge(agent.harness) };
+        final boolean[] lanBridgeProtocol = { OxHarnessAdapter.GENERIC.equals(harness[0]) };
 
-        TextView harnessBtn = button(activity, OxAccessPlan.labelOf(harness[0]), surface, fg);
-        org.telegram.ox.ui.shell.OxAction.apply(harnessBtn,org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
-        final TextView accessHint = new TextView(activity);
-        accessHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        accessHint.setTextColor(muted);
-        accessHint.setIncludeFontPadding(false);
-        accessHint.setPadding(dp(activity, 4), dp(activity, 6), dp(activity, 4), 0);
+        final LinearLayout apiBox = column(activity);
+        final LinearLayout containerBox = column(activity);
+        final LinearLayout lanBox = column(activity);
+        final LinearLayout modelBox = column(activity);
 
+        final String[] modes = { OxHarnessAdapter.API, OxHarnessAdapter.OXLINUX, OxHarnessAdapter.LAN };
+        final TextView[] checks = new TextView[modes.length];
+        final LinearLayout accessCard = org.telegram.ox.ui.settings.OxRows.card(activity);
+        final TextView configGroupTitle =
+                org.telegram.ox.ui.settings.OxRows.groupTitle(activity, "接入配置");
+
+        // 只有校验失败/需要迁移时才出现，平时不占位。
+        final TextView accessError = new TextView(activity);
+        accessError.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        accessError.setTextColor(0xFFA32B22);
+        accessError.setIncludeFontPadding(false);
+        accessError.setPadding(dp(activity, 16), dp(activity, 8), dp(activity, 16), 0);
+        accessError.setVisibility(View.GONE);
+
+        final Runnable syncChecks = () -> {
+            for (int i = 0; i < modes.length; i++) {
+                boolean selected = !legacyBridge[0] && (
+                        modes[i].equals(harness[0])
+                                || (OxHarnessAdapter.LAN.equals(modes[i])
+                                && OxHarnessAdapter.GENERIC.equals(harness[0])));
+                checks[i].setVisibility(selected ? View.VISIBLE : View.INVISIBLE);
+            }
+        };
         final Runnable syncAccess = () -> {
             String mode = OxAccessPlan.normalize(harness[0]);
-            harnessBtn.setText(OxAccessPlan.labelOf(mode));
-            apiBox.setVisibility(OxAccessPlan.showsApiFields(mode) ? View.VISIBLE : View.GONE);
-            containerBox.setVisibility(OxAccessPlan.showsContainerFields(mode)
-                    ? View.VISIBLE : View.GONE);
-            lanBox.setVisibility(OxAccessPlan.showsLanFields(mode) ? View.VISIBLE : View.GONE);
-            bridgeBox.setVisibility(OxAccessPlan.showsBridgeFields(mode) ? View.VISIBLE : View.GONE);
-            modelBox.setVisibility(OxAccessPlan.showsApiFields(mode)
-                    || OxAccessPlan.showsLanFields(mode) ? View.VISIBLE : View.GONE);
-            OxAccessPlan.Entry entry = OxAccessPlan.entryOf(mode);
-            String note = entry == null ? "" : entry.note;
-            String unavailable = OxAccessPlan.unavailableReason(mode);
-            if (!unavailable.isEmpty()) note = unavailable;
-            String need = OxAccessPlan.hint(mode);
-            accessHint.setText(note + (need.isEmpty() ? "" : "\n" + need));
-        };
-        harnessBtn.setOnClickListener(v -> {
-            java.util.List<OxAccessPlan.Entry> core = OxAccessPlan.coreEntries();
-            boolean bridgeNow = OxAccessPlan.isBridge(harness[0]);
-            org.telegram.ox.ui.component.OxDialog.Item[] items =
-                    new org.telegram.ox.ui.component.OxDialog.Item[core.size() + 1];
-            for (int i = 0; i < core.size(); i++) {
-                OxAccessPlan.Entry e = core.get(i);
-                items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
-                        e.label, false, e.id.equals(OxAccessPlan.normalize(harness[0])));
+            boolean legacy = legacyBridge[0];
+            int configVisibility = legacy ? View.GONE : View.VISIBLE;
+            apiBox.setVisibility(configVisibility == View.VISIBLE
+                    && OxAccessPlan.showsApiFields(mode) ? View.VISIBLE : View.GONE);
+            containerBox.setVisibility(configVisibility == View.VISIBLE
+                    && OxAccessPlan.showsContainerFields(mode) ? View.VISIBLE : View.GONE);
+            lanBox.setVisibility(configVisibility == View.VISIBLE
+                    && OxAccessPlan.showsLanFields(mode) ? View.VISIBLE : View.GONE);
+            modelBox.setVisibility(configVisibility == View.VISIBLE
+                    && (OxAccessPlan.showsApiFields(mode)
+                    || OxAccessPlan.showsLanFields(mode)) ? View.VISIBLE : View.GONE);
+            configGroupTitle.setVisibility(configVisibility);
+            if (legacy) {
+                accessError.setText("当前为已停用的接入方式（" + OxHarnessAdapter.label(mode)
+                        + "），请选择上面任一方式后保存");
+                accessError.setVisibility(View.VISIBLE);
+            } else {
+                accessError.setVisibility(View.GONE);
             }
-            items[core.size()] = new org.telegram.ox.ui.component.OxDialog.Item(
-                    bridgeNow
-                            ? "桥接 Harness · " + OxAccessPlan.labelOf(harness[0])
-                            : "桥接 Harness…",
-                    false, bridgeNow);
-            OxDialog.sheet(activity, "接入方式", items, which -> {
-                if (which < core.size()) {
-                    harness[0] = core.get(which).id;
-                    syncAccess.run();
-                    return;
-                }
-                showBridgePicker(activity, harness, syncAccess);
-            });
-        });
-        col.addView(harnessBtn, fieldLp(activity));
-        col.addView(accessHint, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(apiBox, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(containerBox, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(lanBox, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(modelBox, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(bridgeBox, new LinearLayout.LayoutParams(
+        };
+
+        col.addView(org.telegram.ox.ui.settings.OxRows.groupTitle(activity, "接入方式"));
+        for (int i = 0; i < modes.length; i++) {
+            if (i > 0) accessCard.addView(org.telegram.ox.ui.settings.OxRows.divider(activity));
+            final int index = i;
+            LinearLayout row = accessRow(activity, OxAccessPlan.labelOf(modes[i]), fg, accent,
+                    () -> {
+                        harness[0] = modes[index];
+                        legacyBridge[0] = false;
+                        lanBridgeProtocol[0] = false;
+                        syncAccess.run();
+                        syncChecks.run();
+                    });
+            checks[i] = (TextView) row.getChildAt(1);
+            accessCard.addView(row);
+        }
+        col.addView(accessCard, org.telegram.ox.ui.settings.OxRows.lp(activity));
+        col.addView(configGroupTitle);
+        col.addView(apiBox, matchWrap());
+        col.addView(containerBox, matchWrap());
+        col.addView(lanBox, matchWrap());
+        col.addView(modelBox, matchWrap());
+        col.addView(accessError, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // OxLinux 容器：只展示真实磁盘状态，不收任何 API 字段。
         boolean containerReady = org.telegram.ox.OxContainerManager.isRootfsReady();
         TextView containerStatus = new TextView(activity);
-        containerStatus.setText(containerReady
-                ? "容器已就绪：会话由容器内的 OxLinux 接管，不需要 API Key。"
-                : "容器尚未安装：到 设置 › 终端 › 安装 OxLinux 容器 里安装后再用；这一步不需要 API Key。");
+        containerStatus.setText(containerReady ? "容器已就绪" : "容器尚未安装，可在 设置 › 终端 里安装");
         containerStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         containerStatus.setTextColor(containerReady ? accent : muted);
         containerStatus.setIncludeFontPadding(false);
-        containerStatus.setPadding(dp(activity, 14), dp(activity, 10), dp(activity, 14), dp(activity, 10));
-        containerBox.addView(containerStatus, fieldLp(activity));
+        containerStatus.setPadding(0, dp(activity, 12), 0, dp(activity, 4));
+        containerBox.addView(containerStatus, matchWrap());
 
         // 敏感字段的统一实现（M3.10）：掩码 + 显隐 + 禁自动填充，三处入口同一套行为。
+        // 行高由输入框自己定，右侧「显示」按 40dp 居中，避免挤压下一行。
         final java.util.function.Function<EditText, LinearLayout> secretRow = field -> {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(field, new LinearLayout.LayoutParams(0, fieldHeight(activity), 1f));
             TextView reveal = button(activity, "显示", surface, fg);
             org.telegram.ox.ui.shell.OxAction.apply(reveal,
                     org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
-            return org.telegram.ox.ui.component.OxSecretInput.rowWithReveal(
-                    activity, field, reveal, dp(activity, 8));
+            LinearLayout.LayoutParams revealLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 40));
+            revealLp.leftMargin = dp(activity, 8);
+            row.addView(reveal, revealLp);
+            org.telegram.ox.ui.component.OxSecretInput.bindReveal(field, reveal);
+            return row;
         };
+
+        syncAccess.run();
+        syncChecks.run();
 
         // 首次打开就按当前接入方式定好显隐；否则四个区块会一起显示。
         syncAccess.run();
@@ -261,9 +269,28 @@ public final class OxAgentConfig {
         apiBox.addView(baseUrl, fieldLp(activity));
 
 
-        // ── 局域网接入字段（R02）──
-        // 只在选了「局域网服务」时显示：别的接入方式用不到内网地址，
-        // 一直摆着会让用户以为必须填。
+        // ── 局域网服务（R02）──
+        // 只在选了「局域网服务」时显示：别的接入方式用不到内网地址。
+        // Ox Harness 桥接是这里的协议选项，不是第四种接入方式。
+        final TextView protocolRow = button(activity,
+                lanBridgeProtocol[0] ? "Ox Harness 桥接" : "OpenAI 兼容 HTTP", surface, fg);
+        org.telegram.ox.ui.shell.OxAction.apply(protocolRow,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        protocolRow.setOnClickListener(v -> {
+            String[] labels = {"OpenAI 兼容 HTTP（Ollama / LM Studio / vLLM）",
+                    "Ox Harness 桥接（HTTP + mDNS）"};
+            OxDialog.list(activity, labels, which -> {
+                lanBridgeProtocol[0] = which == 1;
+                harness[0] = lanBridgeProtocol[0] ? OxHarnessAdapter.GENERIC
+                        : OxHarnessAdapter.LAN;
+                protocolRow.setText(lanBridgeProtocol[0] ? "Ox Harness 桥接" : "OpenAI 兼容 HTTP");
+                syncAccess.run();
+                syncChecks.run();
+            });
+        });
+        lanBox.addView(label(activity, "协议", muted));
+        lanBox.addView(protocolRow, fieldLp(activity));
+
         lanBox.addView(label(activity, "内网地址", muted));
         EditText lanUrl = field(activity,
                 agent.harnessEndpoint == null ? "" : agent.harnessEndpoint,
@@ -337,7 +364,7 @@ public final class OxAgentConfig {
         lanBox.addView(lanKeyPool, fieldLp(activity));
 
         lanBox.addView(label(activity, "访问凭证（可留空）", muted));
-        lanBox.addView(lanTokenRow, fieldLp(activity));
+        lanBox.addView(lanTokenRow, matchWrap());
 
         // 测试：真的发一次请求，成功显示模型数，失败显示具体原因。
         TextView lanTest = button(activity, "测试局域网连接", surface, fg);
@@ -375,7 +402,7 @@ public final class OxAgentConfig {
         EditText apiKey = field(activity, agent.apiKey, "sk-...", surface, fg, muted);
         // B-02 / M3.10：掩码 + 显隐切换走统一实现，不再各页重写一遍。
         org.telegram.ox.ui.component.OxSecretInput.harden(apiKey, true);
-        apiBox.addView(secretRow.apply(apiKey), fieldLp(activity));
+        apiBox.addView(secretRow.apply(apiKey), matchWrap());
 
         modelBox.addView(label(activity, "模型名", muted));
         EditText model = field(activity, agent.model, "deepseek-flash", surface, fg, muted);
@@ -483,7 +510,7 @@ public final class OxAgentConfig {
         // 多数忽略），标清楚比让用户填了没效果强。
         String harnessId = agent.harness == null ? "" : agent.harness;
         boolean isApi = harnessId.isEmpty() || "api".equals(harnessId);
-        col.addView(label(activity, "生成参数（留空 = 用后端默认）", muted));
+        col.addView(org.telegram.ox.ui.settings.OxRows.groupTitle(activity, "生成参数"));
 
         final org.telegram.ox.ui.component.OxNumberField temperatureField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2f, false,
@@ -530,125 +557,9 @@ public final class OxAgentConfig {
         col.addView(paramRow(activity, "输入上限", "0 = 不限制",
                 inputLimitField, agent.inputLimit > 0), fieldLp(activity));
 
-        // ── 桥接 harness 字段（只在选中桥接方式时显示）──
-        bridgeBox.addView(label(activity, "Harness 桥接地址（形态二用）", muted));
-        EditText endpoint = field(activity, agent.harnessEndpoint, "http://127.0.0.1:8765", surface, fg, muted);
-        bridgeBox.addView(endpoint, fieldLp(activity));
+        // 桥接 CLI 不再是独立入口，字段区块随之删除；
+        // Ox Harness 桥接作为「局域网服务」的协议项，复用局域网的地址与凭证。
 
-        //
-        // 自动 = 按 endpoint 的 scheme 判断；显式选了就听用户的。
-        TextView transportRow = button(activity,
-                "传输层：" + org.telegram.ox.OxTransportPolicy
-                        .Transport.fromKey(agent.harnessTransport).label(),
-                surface, fg);
-        org.telegram.ox.ui.shell.OxAction.apply(transportRow,
-                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
-        transportRow.setOnClickListener(v -> {
-            String[] labels = {
-                    "自动（按地址判断）",
-                    org.telegram.ox.OxTransportPolicy.Transport.HTTP.label(),
-                    org.telegram.ox.OxTransportPolicy.Transport.ACP.label(),
-                    org.telegram.ox.OxTransportPolicy.Transport.SSH.label(),
-            };
-            String[] keys = {"", "http", "acp", "ssh"};
-            OxDialog.list(activity, labels, i -> {
-                agent.harnessTransport = keys[i];
-                transportRow.setText("传输层："
-                        + (keys[i].isEmpty() ? "自动" : labels[i]));
-                OxDialog.toast(activity, "已设为 " + labels[i]);
-            });
-        });
-        bridgeBox.addView(transportRow, fieldLp(activity));
-
-        //
-        // 点一下扫局域网，找到的 bridge 直接填进上面的地址框。
-        TextView scanButton = button(activity, "扫描局域网", surface, fg);
-        org.telegram.ox.ui.shell.OxAction.apply(scanButton,
-                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
-        scanButton.setOnClickListener(v -> {
-            org.telegram.ox.OxDeviceDiscovery disc =
-                    new org.telegram.ox.OxDeviceDiscovery(activity);
-            if (!disc.isSupported()) {
-                OxDialog.alert(activity, "本机不支持局域网发现",
-                        "这个系统没有 NsdManager 服务。请手动填 Harness 桥接地址。");
-                return;
-            }
-            scanButton.setEnabled(false);
-            scanButton.setText("扫描中…");
-            disc.start(new org.telegram.ox.OxDeviceDiscovery.Listener() {
-                @Override public void onChanged(@NonNull java.util.List<
-                        org.telegram.ox.OxDeviceDiscovery.Device> devices) {
-                    if (devices.isEmpty()) return;
-                    String[] labels = new String[devices.size()];
-                    for (int i = 0; i < devices.size(); i++) {
-                        labels[i] = devices.get(i).toString();
-                    }
-                    disc.stop();
-                    scanButton.setEnabled(true);
-                    scanButton.setText("扫描局域网");
-                    OxDialog.list(activity, labels, i -> {
-                        endpoint.setText(devices.get(i).endpoint());
-                        OxDialog.toast(activity, "已填入 " + devices.get(i).endpoint());
-                    });
-                }
-
-                @Override public void onError(@NonNull String message) {
-                    disc.stop();
-                    scanButton.setEnabled(true);
-                    scanButton.setText("扫描局域网");
-                    OxDialog.alert(activity, "扫描失败", message);
-                }
-            });
-            // 8 秒后没结果就收工，别让用户一直等
-            new android.os.Handler(android.os.Looper.getMainLooper())
-                    .postDelayed(() -> {
-                        if (!disc.isRunning()) return;
-                        disc.stop();
-                        scanButton.setEnabled(true);
-                        scanButton.setText("扫描局域网");
-                        OxDialog.alert(activity, "没找到设备",
-                                "局域网里没有广播 _orionekox-harness._tcp 的机器。\n"
-                                        + "确认 bridge 已启动，或手动填地址。");
-                    }, 8000);
-        });
-        bridgeBox.addView(scanButton, fieldLp(activity));
-
-        bridgeBox.addView(label(activity, "Harness Token", muted));
-        EditText token = field(activity, agent.harnessToken, "可选", surface, fg, muted);
-        org.telegram.ox.ui.component.OxSecretInput.harden(token, true);
-        bridgeBox.addView(secretRow.apply(token), fieldLp(activity));
-
-        // 探测桥接能力：NX07 要求「连接/鉴权/恢复/能力协商逐项有真实状态」。
-        // 显示的是这次握手**实际谈成**的能力，不是静态枚举里的声明。
-        //
-        // 放在 Harness 区块而不是局域网区块：能力协商是桥接（形态二）的事，
-        // 局域网（形态三）走的是 OpenAI 兼容端点，没有 MCP 握手。
-        TextView probeButton = button(activity, "探测桥接能力", surface, fg);
-        org.telegram.ox.ui.shell.OxAction.apply(probeButton,
-                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
-        probeButton.setOnClickListener(v -> {
-            String url = endpoint.getText().toString().trim();
-            if (url.isEmpty()) {
-                OxDialog.toast(activity, "先填 Harness 桥接地址");
-                return;
-            }
-            probeButton.setEnabled(false);
-            probeButton.setText("探测中…");
-            org.telegram.ox.OxAgent probeAgent = new org.telegram.ox.OxAgent();
-            probeAgent.id = agent.id;
-            probeAgent.harness = harness[0];
-            probeAgent.harnessEndpoint = url;
-            probeAgent.harnessToken = token.getText().toString().trim();
-            org.telegram.ox.OxHarnessTransport.health(probeAgent, (ok, message, capability) -> {
-                activity.runOnUiThread(() -> {
-                    probeButton.setEnabled(true);
-                    probeButton.setText(ok ? "探测成功" : "探测失败");
-                    OxDialog.alert(activity, "桥接能力",
-                            message + "\n\n" + describeCapability(capability));
-                });
-            });
-        });
-        bridgeBox.addView(probeButton, fieldLp(activity));
 
         // ── 保存 ──
         TextView save = button(activity, "保存", accent, onAccent);
@@ -658,6 +569,12 @@ public final class OxAgentConfig {
         save.setOnClickListener(v -> {
             // M3.8 / M3.10：校验与写盘都按接入方式分支。
             // 容器路径不读、不要求任何 API 字段；局域网路径只要求地址。
+            if (legacyBridge[0]) {
+                String legacyLabel = OxHarnessAdapter.label(OxAccessPlan.normalize(harness[0]));
+                org.telegram.ox.ui.component.OxDialog.toast(activity,
+                        "请先选择接入方式（当前 " + legacyLabel + " 已停用）");
+                return;
+            }
             String mode = OxAccessPlan.normalize(harness[0]);
             String error = "";
             if (OxAccessPlan.showsApiFields(mode)) {
@@ -666,27 +583,27 @@ public final class OxAgentConfig {
                         apiKey.getText().toString());
             } else if (OxAccessPlan.showsLanFields(mode)) {
                 error = OxAccessPlan.validateLan(lanUrl.getText().toString());
-            } else if (OxAccessPlan.showsBridgeFields(mode)) {
-                error = OxAccessPlan.validateBridge(endpoint.getText().toString(),
-                        agent.harnessTransport);
             }
             if (!error.isEmpty()) {
                 org.telegram.ox.ui.component.OxDialog.toast(activity, error);
                 return;
             }
-            agent.harness = mode;
             if (OxAccessPlan.showsApiFields(mode)) {
+                agent.harness = OxHarnessAdapter.API;
                 agent.providerId = providerId[0];
                 agent.baseUrl = baseUrl.getText().toString().trim();
                 agent.apiKey = apiKey.getText().toString().trim();
                 agent.model = model.getText().toString().trim();
             } else if (OxAccessPlan.showsContainerFields(mode)) {
                 // 容器路径：只记接入方式与容器开关，不碰已有 Key（用户可能还在别处用）。
+                agent.harness = OxHarnessAdapter.OXLINUX;
                 org.telegram.ox.OxMode.setContainerEnabled(true);
-            } else if (OxAccessPlan.showsLanFields(mode)) {
-                // 局域网用内网地址当 baseUrl——模型请求走的是同一个 OpenAI 兼容端点。
+            } else {
+                // 局域网服务：两种协议共用地址与凭证，差别只在 harness 取值。
                 String lan = lanUrl.getText().toString().trim();
-                agent.baseUrl = lan;
+                agent.harness = lanBridgeProtocol[0] ? OxHarnessAdapter.GENERIC
+                        : OxHarnessAdapter.LAN;
+                agent.baseUrl = lanBridgeProtocol[0] ? "" : lan;
                 agent.harnessEndpoint = lan;
                 agent.harnessToken = lanToken.getText().toString().trim();
                 // B-08：鉴权配置一起存。
@@ -694,10 +611,9 @@ public final class OxAgentConfig {
                 agent.harnessHeaderName = lanHeaderName.getText().toString().trim();
                 agent.harnessCustomHeaders = lanCustom.getText().toString().trim();
                 agent.harnessKeyPool = lanKeyPool.getText().toString().trim();
-                agent.model = model.getText().toString().trim();
-            } else if (OxAccessPlan.showsBridgeFields(mode)) {
-                agent.harnessEndpoint = endpoint.getText().toString().trim();
-                agent.harnessToken = token.getText().toString().trim();
+                if (!lanBridgeProtocol[0]) {
+                    agent.model = model.getText().toString().trim();
+                }
             }
             // 参数只在合法时写入；非法值保留原值，不静默变成 0。
             if (temperatureField.valid()) agent.temperature = temperatureField.value();
@@ -711,10 +627,13 @@ public final class OxAgentConfig {
                 OxAgent stored = OxAgentStore.loadAgent(agent.id);
                 boolean misread = stored == null
                         || !java.util.Objects.equals(stored.harness, agent.harness);
-                if (!misread && (OxAccessPlan.showsApiFields(mode)
-                        || OxAccessPlan.showsLanFields(mode))) {
+                if (!misread && OxAccessPlan.showsApiFields(mode)) {
                     misread = !java.util.Objects.equals(stored.baseUrl, agent.baseUrl)
                             || !java.util.Objects.equals(stored.model, agent.model);
+                }
+                if (!misread && OxAccessPlan.showsLanFields(mode)) {
+                    misread = !java.util.Objects.equals(stored.harnessEndpoint,
+                            agent.harnessEndpoint);
                 }
                 if (misread) throw new IllegalStateException("配置未保存");
             } catch (Throwable t) {
@@ -748,33 +667,57 @@ public final class OxAgentConfig {
         org.telegram.ox.ui.motion.OxMotion.dialogIn(col);
     }
 
+    /** 竖向容器：字段区块复用。 */
+    @NonNull
+    private static LinearLayout column(@NonNull Context c) {
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        return box;
+    }
+
+    /** 撑满宽度的内容布局参数（放在已含左右内边距的卡片里用）。 */
+    @NonNull
+    private static LinearLayout.LayoutParams matchWrap() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
     /**
-     * M3.8：桥接 Harness 的二级选择面板。
+     * 接入方式的可选行：文字 + 选中勾。
      *
-     * <p>只列 {@link OxAccessPlan#bridgeEntries()}——也就是
-     * {@code OxHarnessTransport.supports()} 为真的那几种。没有传输层的 device
-     * 与任何未知 id 都不会出现在这里，避免把用户带进死路。
+     * <p>不放副标题；选中态用勾表示，行高与设置页面的行一致。
      */
-    private static void showBridgePicker(@NonNull Activity activity,
-                                        @NonNull String[] harness,
-                                        @NonNull Runnable afterPick) {
-        java.util.List<OxAccessPlan.Entry> bridge = OxAccessPlan.bridgeEntries();
-        if (bridge.isEmpty()) {
-            OxDialog.toast(activity, "当前版本没有可用的桥接方式");
-            return;
-        }
-        org.telegram.ox.ui.component.OxDialog.Item[] items =
-                new org.telegram.ox.ui.component.OxDialog.Item[bridge.size()];
-        for (int i = 0; i < bridge.size(); i++) {
-            OxAccessPlan.Entry e = bridge.get(i);
-            items[i] = new org.telegram.ox.ui.component.OxDialog.Item(
-                    e.label, false, e.id.equals(OxAccessPlan.normalize(harness[0])));
-        }
-        OxDialog.sheet(activity, "桥接 Harness", items, which -> {
-            if (which < 0 || which >= bridge.size()) return;
-            harness[0] = bridge.get(which).id;
-            afterPick.run();
-        });
+    @NonNull
+    private static LinearLayout accessRow(@NonNull Context c, @NonNull String label,
+                                         int fg, int accent, @NonNull Runnable onClick) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(c, 16), 0, dp(c, 16), 0);
+        row.setMinimumHeight(dp(c, 52));
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        TextView name = new TextView(c);
+        name.setText(label);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        name.setTypeface(OxFonts.regular(c));
+        name.setTextColor(fg);
+        name.setIncludeFontPadding(false);
+        row.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView check = new TextView(c);
+        check.setText("\u2713");
+        check.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        check.setTextColor(accent);
+        check.setIncludeFontPadding(false);
+        check.setVisibility(View.INVISIBLE);
+        row.addView(check, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        row.setOnClickListener(v -> onClick.run());
+        return row;
     }
 
     private static TextView label(Context c, String text, int color) {
@@ -923,7 +866,13 @@ public final class OxAgentConfig {
 
     private static LinearLayout.LayoutParams fieldLp(Context c) {
         return new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(c, FIELD_H),Math.round(22*c.getResources().getDisplayMetrics().scaledDensity)+dp(c,20)));
+                ViewGroup.LayoutParams.MATCH_PARENT, fieldHeight(c));
+    }
+
+    /** 单个输入框的高度（大字模式跟着字号放大）。 */
+    private static int fieldHeight(Context c) {
+        return Math.max(dp(c, FIELD_H),
+                Math.round(22 * c.getResources().getDisplayMetrics().scaledDensity) + dp(c, 20));
     }
 
     private static int dp(Context c, float v) {

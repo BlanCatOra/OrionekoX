@@ -1066,7 +1066,8 @@ public class OxOnboardingOxView extends FrameLayout {
             if (i > 0) picker.addView(divider());
             org.telegram.ox.OxAccessPlan.Entry entry = modes.get(i);
             final int mode = i;
-            picker.addView(row(entry.label, entry.note, null, selectedAgent == i,
+            // 不用副标题：标题本身就是用户要做的选择，第二行说明只会让列表变吵。
+            picker.addView(row(entry.label, null, null, selectedAgent == i,
                     () -> pickAgent(mode)), new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }

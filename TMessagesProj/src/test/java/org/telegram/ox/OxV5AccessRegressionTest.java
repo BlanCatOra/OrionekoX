@@ -51,20 +51,33 @@ public class OxV5AccessRegressionTest {
     }
 
     @Test
-    public void bridgeEntriesOnlyContainSupportedTransports() {
-        List<OxAccessPlan.Entry> bridge = OxAccessPlan.bridgeEntries();
-        assertFalse("桥接列表不应为空", bridge.isEmpty());
-        Set<String> seen = new HashSet<>();
-        for (OxAccessPlan.Entry e : bridge) {
-            assertTrue("桥接项必须有可用传输层: " + e.id,
-                    OxHarnessTransport.supports(e.id));
-            assertTrue("桥接项不能重复", seen.add(e.id));
-            assertEquals(OxAccessPlan.GROUP_BRIDGE, e.group);
+    public void pickerOffersOnlyTheThreeRealModes() {
+        // 桥接 CLI 不作为接入入口出现；它只是局域网服务的协议选项。
+        List<OxAccessPlan.Entry> offered = OxAccessPlan.pickerEntries();
+        assertEquals(3, offered.size());
+        assertEquals(OxAccessPlan.coreEntries(), offered);
+        for (OxAccessPlan.Entry e : offered) {
+            assertEquals(OxAccessPlan.GROUP_CORE, e.group);
         }
-        // 三主线不能混进桥接列表
-        assertFalse(seen.contains(OxHarnessAdapter.API));
-        assertFalse(seen.contains(OxHarnessAdapter.LAN));
-        assertFalse(seen.contains(OxHarnessAdapter.OXLINUX));
+        for (String legacyId : new String[]{OxHarnessAdapter.CLAUDE, OxHarnessAdapter.PI,
+                OxHarnessAdapter.DSH, OxHarnessAdapter.DEVICE}) {
+            for (OxAccessPlan.Entry e : offered) {
+                assertFalse("旧桥接不能出现在入口里: " + legacyId, legacyId.equals(e.id));
+            }
+        }
+    }
+
+    @Test
+    public void legacyBridgeValuesAreReadableButNotOffered() {
+        // 旧配置里的 claude/opencode 仍要能读出名字并提示迁移，但不能再被选到。
+        assertTrue(OxAccessPlan.isLegacyBridge(OxHarnessAdapter.CLAUDE));
+        assertTrue(OxAccessPlan.isLegacyBridge(OxHarnessAdapter.OPENCODE));
+        assertFalse("三种主线不算旧值", OxAccessPlan.isLegacyBridge(OxHarnessAdapter.API));
+        assertFalse("容器不是旧值", OxAccessPlan.isLegacyBridge(OxHarnessAdapter.OXLINUX));
+        assertFalse("局域网不是旧值", OxAccessPlan.isLegacyBridge(OxHarnessAdapter.LAN));
+        // Ox Harness 桥接 = 局域网服务的协议项，不算旧值
+        assertFalse(OxAccessPlan.isLegacyBridge(OxHarnessAdapter.GENERIC));
+        assertFalse("Claude Code", OxAccessPlan.labelOf(OxHarnessAdapter.CLAUDE).isEmpty());
     }
 
     @Test
@@ -91,19 +104,21 @@ public class OxV5AccessRegressionTest {
         assertTrue(OxAccessPlan.showsLanFields(OxHarnessAdapter.LAN));
         assertFalse(OxAccessPlan.showsLanFields(OxHarnessAdapter.API));
 
-        assertTrue(OxAccessPlan.showsBridgeFields(OxHarnessAdapter.CLAUDE));
-        assertFalse(OxAccessPlan.showsBridgeFields(OxHarnessAdapter.API));
-        assertFalse(OxAccessPlan.showsBridgeFields(OxHarnessAdapter.LAN));
+        // Ox Harness 桥接（generic）算局域网服务的第二种协议
+        assertTrue(OxAccessPlan.showsLanFields(OxHarnessAdapter.GENERIC));
+        assertFalse(OxAccessPlan.showsLanFields(OxHarnessAdapter.OXLINUX));
+        // 旧 CLI 桥接值不再有配置区块
+        assertFalse(OxAccessPlan.showsApiFields(OxHarnessAdapter.CLAUDE));
+        assertFalse(OxAccessPlan.showsLanFields(OxHarnessAdapter.CLAUDE));
 
         // 每种方式只能有一个主区块，避免出现「两种方式的字段同时摆着」
         String[] modes = {OxHarnessAdapter.API, OxHarnessAdapter.OXLINUX,
-                OxHarnessAdapter.LAN, OxHarnessAdapter.CLAUDE};
+                OxHarnessAdapter.LAN, OxHarnessAdapter.GENERIC};
         for (String mode : modes) {
             int blocks = 0;
             if (OxAccessPlan.showsApiFields(mode)) blocks++;
             if (OxAccessPlan.showsContainerFields(mode)) blocks++;
             if (OxAccessPlan.showsLanFields(mode)) blocks++;
-            if (OxAccessPlan.showsBridgeFields(mode)) blocks++;
             assertEquals("接入方式必须且只能有一个字段区块: " + mode, 1, blocks);
         }
     }
@@ -173,8 +188,11 @@ public class OxV5AccessRegressionTest {
         assertEquals(1, OxAccessPlan.requiredFields(OxHarnessAdapter.LAN).size());
         assertTrue("容器路径没有必填项",
                 OxAccessPlan.requiredFields(OxHarnessAdapter.OXLINUX).isEmpty());
-        assertFalse(OxAccessPlan.hint(OxHarnessAdapter.API).isEmpty());
-        assertTrue(OxAccessPlan.hint(OxHarnessAdapter.OXLINUX).isEmpty());
+        assertFalse("API 直连缺字段时要报错",
+                OxAccessPlan.validateApi("", "").isEmpty());
+        assertTrue("容器路径没有必填项，不应报错",
+                OxAccessPlan.validateLan("").isEmpty() == false);
+        assertTrue(OxAccessPlan.requiredFields(OxHarnessAdapter.GENERIC).size() == 1);
     }
 
     // ---------------- M3.9：图标映射 ----------------

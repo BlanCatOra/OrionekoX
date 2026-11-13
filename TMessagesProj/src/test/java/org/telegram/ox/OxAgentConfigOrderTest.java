@@ -25,10 +25,13 @@ public class OxAgentConfigOrderTest {
         }
     }
 
-    /** 某个标签在源码里的行号。 */
+    /** 某个标签在源码里的行号（区块标题与字段标签都算）。 */
     private int lineOf(String label) {
         String s = src();
         int at = s.indexOf("label(activity, \"" + label);
+        int group = s.indexOf("groupTitle(activity, \"" + label);
+        if (at < 0) at = group;
+        else if (group >= 0 && group < at) at = group;
         if (at < 0) return -1;
         int line = 1;
         for (int i = 0; i < at; i++) if (s.charAt(i) == '\n') line++;
