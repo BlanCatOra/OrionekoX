@@ -75,15 +75,17 @@ public final class OxPermissionLevel {
      */
     @NonNull
     public static final Level[] ALL = {
+            // M7.3：这一档必须与 OxPermissions.items() 和 Manifest 声明同源。
+            // 早先这里列了麦克风与相机，但清单里早已删掉这两个权限、代码里也没有采集路径，
+            // 界面就变成了「列着却没声明、申请也拿不到」的空权限。
             new Level(STANDARD, "普通权限",
-                    "通知、相册、麦克风、相机。装完就能用。",
-                    "不能读屏幕、不能模拟点击、不能碰系统设置。",
+                    "通知、相册、大致位置。装完就能用。",
+                    "不能读屏幕、不能模拟点击、不能碰系统设置，也不会录音或拍照。",
                     "装完即可，首次启动逐个允许。",
                     new String[]{
                             android.Manifest.permission.POST_NOTIFICATIONS,
                             android.Manifest.permission.READ_MEDIA_IMAGES,
-                            android.Manifest.permission.RECORD_AUDIO,
-                            android.Manifest.permission.CAMERA,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION,
                     }),
             new Level(ACCESSIBILITY, "无障碍权限",
                     "读屏幕上的按钮位置，模拟点击和滑动。",
