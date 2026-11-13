@@ -96,10 +96,12 @@ public class OxAgentConfigOrderTest {
     @Test
     public void baseUrlAddedOnce() {
         // 只能 addView 一次，否则页面上出现两个 Base URL 输入框。
+        // M3.8 之后它挂在按接入方式显隐的容器里（原来直接加在 col 上），
+        // 因此这里只断言「恰好一次」，不再绑定具体容器名。
         String s = src();
         int count = 0;
         int at = 0;
-        while ((at = s.indexOf("col.addView(baseUrl,", at)) >= 0) {
+        while ((at = s.indexOf(".addView(baseUrl,", at)) >= 0) {
             count++;
             at++;
         }

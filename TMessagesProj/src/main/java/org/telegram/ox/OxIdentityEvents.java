@@ -61,7 +61,9 @@ public final class OxIdentityEvents {
     }
 
     public static void removeListener(@NonNull Listener listener) {
-        LISTENERS.removeIf(ref -> ref.get() == null || ref.get() == listener);
+        // 不用 removeIf：COW 列表 + core library desugaring 会走接口默认实现并抛
+        // UnsupportedOperationException（详见 OxSafeRemove 的说明）。
+        OxSafeRemove.removeIf(LISTENERS, ref -> ref.get() == null || ref.get() == listener);
     }
 
     /** 发布一次变更。 */

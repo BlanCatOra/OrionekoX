@@ -36,7 +36,8 @@ public abstract class OxMaterialActivity extends Activity {
                             "已自动切至「" + label + "」（" + why + "），可在现代材质页锁定档位");
                 }
             }
-            LIVE_ACTIVITIES.removeIf(r -> {
+            // 同 OxIdentityEvents：COW + desugaring 下不能用 removeIf（会崩）。
+            org.telegram.ox.OxSafeRemove.removeIf(LIVE_ACTIVITIES, r -> {
                 OxMaterialActivity a = r.get();
                 return a == null || a.isDestroyed();
             });

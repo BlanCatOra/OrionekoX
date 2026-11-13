@@ -11,7 +11,9 @@ import org.telegram.ox.OxProviderPreset;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -19,17 +21,110 @@ import java.util.Set;
  *
  * <ul>
  *   <li>全部复用已打包的 {@code ox_provider_*.xml} 矢量资源，不捏造未核验商标，也不留空占位洞。</li>
- *   <li>针对填色为近黑单色的图标（moonshot / xai / opencode / ollama / novita / yi / generic），在深色表面自动着色为高对比亮色。</li>
- *   <li>模型 ID 仅按明确厂商前缀或斜杠命名空间映射，未知模型统一回退 {@link OxProviderPreset#CUSTOM} 中性星标。</li>
+ *   <li>针对填色为近黑单色的图标（moonshot / xai / opencode / ollama / novita / yi / generic），
+ *       在深色表面自动着色为高对比亮色。</li>
+ *   <li>模型 ID 只按**厂商自己的孩子前缀**或斜杠命名空间映射；托管平台（Groq、Together、
+ *       Fireworks、SiliconFlow）上的别人的模型不会因为「服务器像」就被贴上厂商图标。</li>
+ *   <li>未知模型、未知 provider 一律回退 {@link OxProviderPreset#CUSTOM} 的中性星标，
+ *       既不空着也不猜。</li>
  * </ul>
+ *
+ * <p>M3.9 验收点：大小/对齐/主题一致、没有图标不留洞、不把名称相似当同一提供商。
+ * 关键词表按「能被模型 ID 前缀唯一确定厂商」收录，含少量官方别名（chatglm→智谱、
+ * 百川→baichuan、sonar→perplexity 等）。
  */
 public final class OxProviderIcons {
 
     /** 矢量原图使用近黑单色填充，在深色面板上必须反色提亮才能看清的 preset id。 */
     private static final Set<String> DARK_MONOCHROME_IDS = new HashSet<>(Arrays.asList(
             "moonshot", "xai", "opencode", "opencode-local",
-            "ollama", "novita", "yi", "opendesign", "custom"
-    ));
+            "ollama", "novita", "yi", "opendesign", "custom"));
+
+    /**
+     * 模型 ID 前缀 → provider 预设 id。
+     *
+     * <p>只收录厂商自有前缀。刻意<b>不</b>收录 {@code llama-} / {@code mixtral-} 之外的
+     * 平台托管模型：同一个 llama 模型可能挂在 Groq、Together、本地 Ollama 上，
+     * 用厂商图标会指错地方。链接顺序有意义（前面的先匹配），因此更长的前缀要排在短前缀前面。
+     */
+    private static final Map<String, String> MODEL_PREFIXES = new LinkedHashMap<>();
+
+    static {
+        // Anthropic
+        put("anthropic", "claude-");
+        // DeepSeek
+        put("deepseek", "deepseek-");
+        // OpenAI
+        put("openai", "gpt-");
+        put("openai", "chatgpt-");
+        put("openai", "o1-");
+        put("openai", "o3-");
+        put("openai", "o4-");
+        put("openai", "gpt-oss-");
+        // Google
+        put("gemini", "gemini-");
+        put("gemini", "gemma-");
+        // 阿里通义
+        put("qwen", "qwen-");
+        put("qwen", "qwen2");
+        put("qwen", "qwen3");
+        put("qwen", "qwq-");
+        // 月之暗面
+        put("moonshot", "kimi-");
+        put("moonshot", "moonshot-");
+        // 智谱
+        put("zhipu", "glm-");
+        put("zhipu", "chatglm");
+        // MiniMax
+        put("minimax", "minimax-");
+        put("minimax", "abab");
+        // 阶跃星辰
+        put("stepfun", "step-");
+        // 零一万物
+        put("yi", "yi-");
+        // 百川
+        put("baichuan", "baichuan");
+        // xAI
+        put("xai", "grok-");
+        // Mistral 系
+        put("mistral", "mistral-");
+        put("mistral", "codestral-");
+        put("mistral", "ministral-");
+        put("mistral", "magistral-");
+        put("mistral", "pixtral-");
+        // Perplexity
+        put("perplexity", "sonar");
+        // Cohere
+        put("cohere", "command-");
+        put("cohere", "embed-english");
+        put("cohere", "embed-multilingual");
+    }
+
+    private static void put(String presetId, String prefix) {
+        MODEL_PREFIXES.put(prefix, presetId);
+    }
+
+    /** providerId 的官方别名 → 预设 id（配置里历史遗留写法按此归并）。 */
+    private static final Map<String, String> PROVIDER_ALIASES = new LinkedHashMap<>();
+
+    static {
+        PROVIDER_ALIASES.put("google", "gemini");
+        PROVIDER_ALIASES.put("googleai", "gemini");
+        PROVIDER_ALIASES.put("google-ai", "gemini");
+        PROVIDER_ALIASES.put("z-ai", "zhipu");
+        PROVIDER_ALIASES.put("zai", "zhipu");
+        PROVIDER_ALIASES.put("zhipuai", "zhipu");
+        PROVIDER_ALIASES.put("bigmodel", "zhipu");
+        PROVIDER_ALIASES.put("moonshotai", "moonshot");
+        PROVIDER_ALIASES.put("x-ai", "xai");
+        PROVIDER_ALIASES.put("minimaxai", "minimax");
+        PROVIDER_ALIASES.put("command-code", "commandcode");
+        PROVIDER_ALIASES.put("open-code", "opencode");
+        PROVIDER_ALIASES.put("together-ai", "together");
+        PROVIDER_ALIASES.put("fireworks-ai", "fireworks");
+        PROVIDER_ALIASES.put("perplexity-ai", "perplexity");
+        PROVIDER_ALIASES.put("silicon-flow", "siliconflow");
+    }
 
     private OxProviderIcons() {}
 
@@ -38,8 +133,22 @@ public final class OxProviderIcons {
         return presetId != null && DARK_MONOCHROME_IDS.contains(presetId);
     }
 
+    /** providerId（含历史别名）→ 预设；未知回退自定义星标。 */
+    @NonNull
+    public static OxProviderPreset presetForProviderId(@Nullable String providerId) {
+        if (providerId == null || providerId.trim().isEmpty()) return OxProviderPreset.CUSTOM;
+        String id = providerId.trim().toLowerCase(Locale.ROOT);
+        String alias = PROVIDER_ALIASES.get(id);
+        if (alias != null) {
+            OxProviderPreset aliased = OxProviderPreset.byId(alias);
+            if (aliased != OxProviderPreset.CUSTOM) return aliased;
+        }
+        return OxProviderPreset.byId(id);
+    }
+
     /**
-     * 按模型 ID（及可选的回退 providerId）精确解析对应 Provider 预设；未知时不猜测相似词，回退通用预设。
+     * 按模型 ID（及可选的回退 providerId）精确解析对应 Provider 预设；
+     * 未知时不猜测相似词，回退通用预设。
      */
     @NonNull
     public static OxProviderPreset presetForModel(@Nullable String modelId,
@@ -50,54 +159,22 @@ public final class OxProviderIcons {
             String ns = slash > 0 ? m.substring(0, slash) : "";
             String leaf = slash >= 0 ? m.substring(slash + 1) : m;
 
-            if ("anthropic".equals(ns) || leaf.startsWith("claude-") || leaf.equals("claude")) {
-                return OxProviderPreset.byId("anthropic");
+            // 命名空间优先：deepseek/deepseek-v4、anthropic/claude-…、zai-org/GLM-…
+            OxProviderPreset byNamespace = presetForProviderId(ns);
+            if (byNamespace != OxProviderPreset.CUSTOM) return byNamespace;
+
+            for (Map.Entry<String, String> e : MODEL_PREFIXES.entrySet()) {
+                if (leaf.startsWith(e.getKey())) {
+                    OxProviderPreset preset = presetForProviderId(e.getValue());
+                    if (preset != OxProviderPreset.CUSTOM) return preset;
+                }
             }
-            if ("deepseek".equals(ns) || leaf.startsWith("deepseek-") || leaf.equals("deepseek")) {
-                return OxProviderPreset.byId("deepseek");
-            }
-            if ("openai".equals(ns) || leaf.startsWith("gpt-")
-                    || leaf.startsWith("o1-") || leaf.equals("o1")
-                    || leaf.startsWith("o3-") || leaf.equals("o3")
-                    || leaf.startsWith("o4-") || leaf.equals("o4")
-                    || leaf.startsWith("chatgpt-")) {
-                return OxProviderPreset.byId("openai");
-            }
-            if ("google".equals(ns) || leaf.startsWith("gemini-") || leaf.equals("gemini")) {
-                return OxProviderPreset.byId("gemini");
-            }
-            if ("qwen".equals(ns) || leaf.startsWith("qwen-") || leaf.startsWith("qwen2")
-                    || leaf.startsWith("qwen3") || leaf.startsWith("qwq-")) {
-                return OxProviderPreset.byId("qwen");
-            }
-            if ("moonshotai".equals(ns) || leaf.startsWith("kimi-") || leaf.startsWith("moonshot-")) {
-                return OxProviderPreset.byId("moonshot");
-            }
-            if ("z-ai".equals(ns) || leaf.startsWith("glm-")) {
-                return OxProviderPreset.byId("zhipu");
-            }
-            if ("x-ai".equals(ns) || leaf.startsWith("grok-")) {
-                return OxProviderPreset.byId("xai");
-            }
-            if ("mistralai".equals(ns) || leaf.startsWith("mistral-")
-                    || leaf.startsWith("codestral-") || leaf.startsWith("ministral-")) {
-                return OxProviderPreset.byId("mistral");
-            }
-            if (leaf.startsWith("step-")) {
-                return OxProviderPreset.byId("stepfun");
-            }
-            if (leaf.startsWith("yi-")) {
-                return OxProviderPreset.byId("yi");
-            }
-            if (leaf.startsWith("abab") || leaf.startsWith("minimax-")) {
-                return OxProviderPreset.byId("minimax");
-            }
-            if ("cohere".equals(ns) || leaf.startsWith("command-r")) {
-                return OxProviderPreset.byId("cohere");
-            }
+            // 精确的纯厂商名（模型字段里直接写 "deepseek" / "claude" / "gemini"）
+            OxProviderPreset exact = presetForProviderId(leaf);
+            if (exact != OxProviderPreset.CUSTOM) return exact;
         }
         if (fallbackProviderId != null && !fallbackProviderId.trim().isEmpty()) {
-            return OxProviderPreset.byId(fallbackProviderId.trim());
+            return presetForProviderId(fallbackProviderId.trim());
         }
         return OxProviderPreset.CUSTOM;
     }

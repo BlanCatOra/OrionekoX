@@ -320,7 +320,9 @@ public class OxMode {
 
     /** 注销监听。 */
     public static void removeNicknameListener(@NonNull NicknameListener listener) {
-        nicknameListeners.removeIf(ref -> ref.get() == null || ref.get() == listener);
+        // 同 OxIdentityEvents：COW + desugaring 下不能用 removeIf。
+        OxSafeRemove.removeIf(nicknameListeners,
+                ref -> ref.get() == null || ref.get() == listener);
     }
 
     private static void notifyNicknameChanged() {

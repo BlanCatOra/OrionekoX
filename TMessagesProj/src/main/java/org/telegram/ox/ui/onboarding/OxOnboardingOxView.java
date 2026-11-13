@@ -172,6 +172,8 @@ public class OxOnboardingOxView extends FrameLayout {
     @Nullable private EditText apiModelField;
     @Nullable private EditText lanAddrField;
     @Nullable private EditText lanTokenField;
+    /** M3.8 / M3.10：接入方式页的内联校验提示（缺哪个字段、哪种格式不对）。 */
+    @Nullable private TextView agentError;
     /** 第 5 页的权限列表容器。 */
     @Nullable private LinearLayout permList;
     /** C-03：批量授权勾选集合（存 permission 字符串）。 */
@@ -426,15 +428,21 @@ public class OxOnboardingOxView extends FrameLayout {
         // 选了局域网但地址为空，也禁用。用户要么填完，要么显式点
         // 「换一种接入方式」回到选择页。
         boolean enabled = !(page == 1 && !legalAccepted);
+        // M3.8 / M3.10：必填与格式校验走 OxAccessPlan，与 Agent 配置页同一套判定和文案。
+        String accessError = "";
         if (page == 3 && selectedAgent == 0) {
-            // API 直连：Base URL 和 Key 都必须有。
-            String base = apiBaseField == null ? "" : apiBaseField.getText().toString().trim();
-            String key = apiKeyField == null ? "" : apiKeyField.getText().toString().trim();
-            if (base.isEmpty() || key.isEmpty()) enabled = false;
+            String base = apiBaseField == null ? "" : apiBaseField.getText().toString();
+            String key = apiKeyField == null ? "" : apiKeyField.getText().toString();
+            accessError = org.telegram.ox.OxAccessPlan.validateApi(base, key);
+            if (!accessError.isEmpty()) enabled = false;
         } else if (page == 3 && selectedAgent == 2) {
-            // 局域网：地址必须有。
-            String addr = lanAddrField == null ? "" : lanAddrField.getText().toString().trim();
-            if (addr.isEmpty()) enabled = false;
+            String addr = lanAddrField == null ? "" : lanAddrField.getText().toString();
+            accessError = org.telegram.ox.OxAccessPlan.validateLan(addr);
+            if (!accessError.isEmpty()) enabled = false;
+        }
+        if (agentError != null) {
+            agentError.setText(accessError);
+            agentError.setVisibility(accessError.isEmpty() ? View.GONE : View.VISIBLE);
         }
         primaryBtn.setEnabled(enabled);
         // 背景色跟着状态走，不靠 alpha。
@@ -1049,24 +1057,19 @@ public class OxOnboardingOxView extends FrameLayout {
         if (agentContent == null) return;
         agentContent.removeAllViews();
 
+        // M3.8：三个入口与 Agent 配置页共用 OxAccessPlan 的标签与说明，
+        // 顺序与 pickAgent(0/1/2) 一一对应（api / oxlinux / lan）。
         LinearLayout picker = card();
-        picker.addView(row("API Key",
-                "OpenAI \u517c\u5bb9\uff08\u9ed8\u8ba4 DeepSeek\uff09\uff0c\u586b\u5199 Base URL \u4e0e Key",
-                null, selectedAgent == 0,
-                () -> pickAgent(0)), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        picker.addView(divider());
-        picker.addView(row("\u5bb9\u5668\u4e2d\u8fd0\u884c",
-                "OxLinux\uff08Ubuntu\uff09\uff0c\u672c\u673a\u7ec8\u7aef\u4e0e Harness",
-                null, selectedAgent == 1,
-                () -> pickAgent(1)), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        picker.addView(divider());
-        picker.addView(row("\u5c40\u57df\u7f51 Agent",
-                "OpenAI \u517c\u5bb9\u670d\u52a1\uff08Ollama / LM Studio\uff09\u6216 Ox Harness \u6865\u63a5",
-                null, selectedAgent == 2,
-                () -> pickAgent(2)), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        java.util.List<org.telegram.ox.OxAccessPlan.Entry> modes =
+                org.telegram.ox.OxAccessPlan.coreEntries();
+        for (int i = 0; i < modes.size(); i++) {
+            if (i > 0) picker.addView(divider());
+            org.telegram.ox.OxAccessPlan.Entry entry = modes.get(i);
+            final int mode = i;
+            picker.addView(row(entry.label, entry.note, null, selectedAgent == i,
+                    () -> pickAgent(mode)), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         agentContent.addView(picker, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
@@ -1115,6 +1118,7 @@ public class OxOnboardingOxView extends FrameLayout {
     /** 确认之后：切到对应配置内容。 */
     private void applyAgent(int mode) {
         selectedAgent = mode;
+        agentError = null;
         if (agentContent == null) return;
         agentContent.removeAllViews();
         if (mode == 1) {
@@ -1318,7 +1322,6 @@ public class OxOnboardingOxView extends FrameLayout {
         keyHead.setGravity(Gravity.CENTER_VERTICAL);
         TextView keyLbl = fieldLabel("API Key");
         keyHead.addView(keyLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final boolean[] masked = {true};
         TextView revealBtn = link("显示");
         revealBtn.setPadding(dp(12), dp(10), dp(16), dp(4));
         keyHead.addView(revealBtn, new LinearLayout.LayoutParams(
@@ -1327,11 +1330,8 @@ public class OxOnboardingOxView extends FrameLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         apiKeyField = secretField("sk-...", draftApiKey, true);
-        revealBtn.setOnClickListener(v -> {
-            masked[0] = !masked[0];
-            applySecretMask(apiKeyField, masked[0]);
-            revealBtn.setText(masked[0] ? "显示" : "隐藏");
-        });
+        // M3.10：掩码/显隐逻辑与 Agent 配置页同一实现。
+        org.telegram.ox.ui.component.OxSecretInput.bindReveal(apiKeyField, revealBtn);
         apiCard.addView(apiKeyField, fieldLp());
 
         apiCard.addView(fieldLabel("\u6a21\u578b\u540d"));
@@ -1342,6 +1342,9 @@ public class OxOnboardingOxView extends FrameLayout {
         watchForRequired(apiKeyField);
         watchForRequired(apiModelField);
         agentContent.addView(apiCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentError = inlineError();
+        agentContent.addView(agentError, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
         agentContent.addView(body("\u914d\u7f6e\u5c06\u4f5c\u4e3a\u5168\u5c40\u9ed8\u8ba4\u63a5\u5165\u5e76\u542f\u7528 Ox \u52a9\u624b\uff1b\u5404 Agent \u7684\u4e13\u5c5e\u51ed\u636e\u4e0d\u4f1a\u88ab\u8986\u76d6\u3002"),
@@ -1403,10 +1406,16 @@ public class OxOnboardingOxView extends FrameLayout {
 
         lanCard.addView(fieldLabel("Token / API Key\uff08\u53ef\u9009\uff09"));
         lanTokenField = secretField("", draftLanToken, true);
-        lanCard.addView(lanTokenField, fieldLp());
+        TextView lanReveal = link("显示");
+        lanReveal.setPadding(dp(12), dp(10), dp(16), dp(10));
+        lanCard.addView(org.telegram.ox.ui.component.OxSecretInput.rowWithReveal(
+                getContext(), lanTokenField, lanReveal, dp(8)), fieldLp());
 
         watchForRequired(lanAddrField);
         agentContent.addView(lanCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        agentError = inlineError();
+        agentContent.addView(agentError, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
         agentContent.addView(body("\u586b\u5199\u5c40\u57df\u7f51\u670d\u52a1\u5730\u5740\u540e\u70b9\u51fb\u4e0b\u4e00\u6b65\u7ee7\u7eed"),
@@ -1423,30 +1432,8 @@ public class OxOnboardingOxView extends FrameLayout {
     @NonNull
     private EditText secretField(@NonNull String hint, @Nullable String value, boolean masked) {
         EditText e = field(hint, value);
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        }
-        applySecretMask(e, masked);
+        org.telegram.ox.ui.component.OxSecretInput.harden(e, masked);
         return e;
-    }
-
-    private static void applySecretMask(@NonNull EditText e, boolean masked) {
-        int sel = Math.max(0, e.getSelectionEnd());
-        boolean requestSysSecure = OxMode.isSecureKeyboardEnabled();
-        int type = android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        if (requestSysSecure) {
-            type |= masked
-                    ? android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                    : android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-        }
-        e.setInputType(type);
-        e.setTransformationMethod(masked
-                ? android.text.method.PasswordTransformationMethod.getInstance()
-                : null);
-        if (e.getText() != null) {
-            e.setSelection(Math.min(sel, e.getText().length()));
-        }
     }
 
     /**
@@ -1521,6 +1508,18 @@ public class OxOnboardingOxView extends FrameLayout {
         if (e == null) return "";
         CharSequence cs = e.getText();
         return cs == null ? "" : cs.toString().trim();
+    }
+
+    /** M3.8：接入配置页的内联校验提示（不弹窗，就在表单下面一行）。 */
+    @NonNull
+    private TextView inlineError() {
+        TextView t = new TextView(getContext());
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        t.setTextColor(color("danger", 0xFFA32B22));
+        t.setIncludeFontPadding(false);
+        t.setPadding(dp(4), dp(4), dp(4), 0);
+        t.setVisibility(View.GONE);
+        return t;
     }
 
     /** 字段标签。 */
