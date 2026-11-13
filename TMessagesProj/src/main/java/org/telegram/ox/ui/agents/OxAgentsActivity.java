@@ -214,6 +214,23 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         int count = 0;
         if (files != null) for (java.io.File file : files) if (file.isFile()) count++;
         profile.setFileCount(count);
+        // M4.13：Provider 行也显示当前值，与设定文件同层同族。
+        org.telegram.ox.OxAgent cfg = org.telegram.ox.OxAgentStore.loadAgent(agent.id);
+        if (cfg == null) {
+            for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
+                if (x.id.equals(agent.id)) { cfg = x; break; }
+            }
+        }
+        if (cfg != null) {
+            String providerLabel =
+                    org.telegram.ox.ui.icon.OxProviderIcons.presetForProviderId(cfg.providerId).name;
+            if (cfg.effectiveModel() != null && !cfg.effectiveModel().trim().isEmpty()) {
+                providerLabel = providerLabel + " · " + cfg.effectiveModel().trim();
+            }
+            profile.setProviderValue(providerLabel);
+        } else {
+            profile.setProviderValue(null);
+        }
         host.addView(profile, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }

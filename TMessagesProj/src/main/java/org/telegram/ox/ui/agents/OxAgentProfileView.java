@@ -176,6 +176,8 @@ public class OxAgentProfileView extends FrameLayout {
     @NonNull private final LinearLayout filesRow;
     /** F-10：Provider 配置行。 */
     @NonNull private final LinearLayout providerRow;
+    /** Provider 行的当前值（Provider 名 / 未配置）。 */
+    @Nullable private TextView providerValue;
     @NonNull private final TextView filesLabel;
     @NonNull private final TextView filesCount;
 
@@ -420,17 +422,42 @@ public class OxAgentProfileView extends FrameLayout {
         providerLabel.setIncludeFontPadding(false);
         providerRow.addView(providerLabel, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // M4.13：Provider 与设定文件同层同族——都是「标题 + 当前值 + ›」。
+        // 原来只有设定文件有当前值，Provider 只有标题，看着不像同一类入口。
+        providerValue = new TextView(context);
+        providerValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, FILES_COUNT_SP);
+        providerValue.setTypeface(OxFonts.regular(context));
+        providerValue.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams providerValueLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        providerValueLp.rightMargin = dp(13);
+        providerRow.addView(providerValue, providerValueLp);
         ImageView providerArrow = new ImageView(context);
         providerArrow.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         providerArrow.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
         providerArrow.setTag("providerArrow");
         providerRow.addView(providerArrow, new LinearLayout.LayoutParams(
                 dp(FILES_ARROW), dp(FILES_ARROW)));
-        filesWrap.addView(providerRow, new LinearLayout.LayoutParams(
+        LinearLayout filesCard = new LinearLayout(context);
+        filesCard.setOrientation(LinearLayout.VERTICAL);
+        filesCard.setTag("filesCard");
+        filesCard.addView(providerRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(FILES_H)));
 
-        filesWrap.addView(filesRow, new LinearLayout.LayoutParams(
+        // M4.13：同一张卡片内的两行之间要有分隔线，否则像两个独立卡片叠着。
+        View filesDivider = new View(context);
+        filesDivider.setTag("filesDivider");
+        filesDivider.setBackgroundColor(SkinEngine.isDark() ? 0x22FFFFFF : 0x1A000000);
+        LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f)));
+        dividerLp.leftMargin = dp(FILES_PAD_H);
+        dividerLp.rightMargin = dp(FILES_PAD_H);
+        filesCard.addView(filesDivider, dividerLp);
+
+        filesCard.addView(filesRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(FILES_H)));
+        filesWrap.addView(filesCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(filesWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -566,6 +593,17 @@ public class OxAgentProfileView extends FrameLayout {
     /** 设定文件数量。 */
     public void setFileCount(int count) {
         filesCount.setText(count + " \u4e2a");
+    }
+
+    /**
+     * M4.13：Provider 行的当前值。
+     *
+     * <p>与「设定文件」同层同族，都要显示当前状态，而不是只有一个标题。
+     */
+    public void setProviderValue(@Nullable String label) {
+        if (providerValue == null) return;
+        providerValue.setText(label == null || label.trim().isEmpty()
+                ? "未配置" : label.trim());
     }
 
     /** 设置资料。 */
@@ -743,16 +781,21 @@ public class OxAgentProfileView extends FrameLayout {
             org.telegram.ox.ui.shell.OxAction.apply(outlineBtn,org.telegram.ox.ui.shell.OxAction.Role.PRIMARY);
         }
 
-        // 设定文件入口
+        // 设定文件 + Provider 同一张卡片（M4.13：同层控件同族）
         GradientDrawable filesDraw = new GradientDrawable();
         filesDraw.setShape(GradientDrawable.RECTANGLE);
         filesDraw.setColor(surface);
         filesDraw.setCornerRadius(dp(FILES_RADIUS));
-        filesRow.setBackground(filesDraw);
+        filesRow.setBackground(null);
+        View filesCardView = findViewWithTag("filesCard");
+        if (filesCardView != null) filesCardView.setBackground(filesDraw);
         filesLabel.setTextColor(fg);
         filesCount.setTextColor(muted);
+        if (providerValue != null) providerValue.setTextColor(muted);
         View filesArrow = filesRow.findViewWithTag("filesArrow");
         if (filesArrow != null) ((ImageView) filesArrow).setColorFilter(muted);
+        View providerArrowView = providerRow.findViewWithTag("providerArrow");
+        if (providerArrowView != null) ((ImageView) providerArrowView).setColorFilter(muted);
     }
 
     private int dp(float v) {
