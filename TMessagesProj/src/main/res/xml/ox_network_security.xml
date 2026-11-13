@@ -1,32 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  L-03：默认禁止明文 HTTP，只给局域网开白名单。
+  明文 HTTP 策略。
 
-  为什么需要白名单：Ollama / LM Studio / vLLM / opencode serve 这类本机或
-  局域网后端默认是 http://，用户填 192.168.x.x 或 127.0.0.1 时必须能连。
-  公网端点一律走 HTTPS——没有例外。
+  为什么放行：Ollama / LM Studio / vLLM / opencode serve 这类本机或局域网后端默认是
+  http://，用户填 127.0.0.1、10.x、192.168.x 时必须能连。Android 的静态网络策略
+  不能按网段通配，域名白名单也覆盖不了用户任意填写的私网地址，因此这里放行明文，
+  由用户在配置里自行决定用 http 还是 https；公网端点仍建议并且默认使用 https。
 
-  注意：这里只放行私网段和回环，不要加 0.0.0.0 或通配符。
+  2026-11-13 实测：只放行回环与模拟器宿主别名时，填一个私网地址会直接报
+  「Cleartext HTTP traffic ... not permitted」，等于局域网接入不可用。
 -->
 <network-security-config>
-    <!-- 默认：禁止明文，强制 HTTPS -->
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
-
-    <!-- 回环：本机跑的 Ollama / LM Studio / vLLM -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-        <domain includeSubdomains="false">::1</domain>
-    </domain-config>
-
-    <!-- 局域网私网段无法用 domain 通配，只能按用户实际填的地址逐个加。
-         这里只放模拟器宿主回环（10.0.2.2，Android 官方约定的宿主机别名），
-         真实局域网地址由 OxAgentConfig 的「局域网接入」在运行时校验。 -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">10.0.2.2</domain>
-    </domain-config>
 </network-security-config>

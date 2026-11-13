@@ -186,9 +186,25 @@ public final class OxModelErrorClassifier {
                     redacted, false, true);
         }
 
-        // 6. 网络断连 / DNS / 超时 / TLS / 连接被中途关闭
+        // 6a. 超时：与一般断连分开，用户要能看出是「等太久」还是「连不上」
         if (lower.contains("timeout") || lower.contains("timed out")
-                || lower.contains("unknownhost") || lower.contains("unable to resolve host")
+                || lower.contains("etimedout")) {
+            return new Diagnosis(Kind.NETWORK_TIMEOUT, 0, "请求超时",
+                    "服务端在预期时间内没有响应（局域网服务可能未启动，或地址、端口不可达）",
+                    "确认服务已运行且地址端口正确后点击「重试」",
+                    redacted, false, true);
+        }
+
+        // 6b. 明文 HTTP 被系统策略拦截：给出可操作原因，而不是笼统的失败
+        if (lower.contains("cleartext")) {
+            return new Diagnosis(Kind.BAD_ENDPOINT, 0, "该地址不能使用明文 HTTP",
+                    "系统或网络策略拒绝了这次 http:// 请求",
+                    "改用 https:// 地址，或确认这是本机/局域网服务后重试",
+                    redacted, true, true);
+        }
+
+        // 6c. 网络断连 / DNS / TLS / 连接被中途关闭
+        if (lower.contains("unknownhost") || lower.contains("unable to resolve host")
                 || lower.contains("connectexception") || lower.contains("connection refused")
                 || lower.contains("failed to connect")
                 || lower.contains("network is unreachable") || lower.contains("ssl")

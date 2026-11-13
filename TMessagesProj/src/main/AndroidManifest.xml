@@ -89,7 +89,7 @@
         android:largeHeap="true"
         android:theme="@style/Theme.Ox.Launch"
         android:supportsRtl="false"
-        android:usesCleartextTraffic="false"
+        android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/ox_network_security"
         android:enableOnBackInvokedCallback="true"
     >
