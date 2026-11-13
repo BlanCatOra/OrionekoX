@@ -526,39 +526,50 @@ public final class OxAgentConfig {
         String harnessId = agent.harness == null ? "" : agent.harness;
         boolean isApi = harnessId.isEmpty() || "api".equals(harnessId);
         col.addView(org.telegram.ox.ui.settings.OxRows.groupTitle(activity, "生成参数"));
+        final LinearLayout paramCard = org.telegram.ox.ui.settings.OxRows.card(activity);
+        paramCard.setPadding(dp(activity, 16), dp(activity, 2), dp(activity, 16), dp(activity, 6));
+        final Runnable addDivider = () ->
+                paramCard.addView(org.telegram.ox.ui.settings.OxRows.divider(activity));
 
         final org.telegram.ox.ui.component.OxNumberField temperatureField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2f, false,
                         (float) agent.temperature);
         temperatureField.setTag("temperature");
-        col.addView(paramRow(activity, "温度", "", temperatureField, agent.temperature > 0),
-                fieldLp(activity));
+        if (paramCard.getChildCount() > 0) addDivider.run();
+        paramCard.addView(paramRow(activity, "温度", "", temperatureField, agent.temperature > 0), matchWrap());
+
 
         final org.telegram.ox.ui.component.OxNumberField topPField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 1f, false, (float) agent.topP);
         topPField.setTag("topP");
-        col.addView(paramRow(activity, "top-p", "", topPField, agent.topP > 0),
-                fieldLp(activity));
+        if (paramCard.getChildCount() > 0) addDivider.run();
+        paramCard.addView(paramRow(activity, "top-p", "", topPField, agent.topP > 0), matchWrap());
+
 
         final org.telegram.ox.ui.component.OxNumberField topKField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200f, true, agent.topK);
         topKField.setTag("topK");
-        col.addView(paramRow(activity, "top-k", "", topKField, agent.topK > 0),
-                fieldLp(activity));
+        if (paramCard.getChildCount() > 0) addDivider.run();
+        paramCard.addView(paramRow(activity, "top-k", "", topKField, agent.topK > 0), matchWrap());
+
 
         final org.telegram.ox.ui.component.OxNumberField maxTokensField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200000f, true,
                         agent.maxTokens);
         maxTokensField.setTag("maxTokens");
-        col.addView(paramRow(activity, "输出上限", "", maxTokensField,
-                agent.maxTokens > 0), fieldLp(activity));
+        if (paramCard.getChildCount() > 0) addDivider.run();
+        paramCard.addView(paramRow(activity, "输出上限", "", maxTokensField,
+                agent.maxTokens > 0), matchWrap());
+
 
         final org.telegram.ox.ui.component.OxNumberField contextField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
                         agent.contextLength);
         contextField.setTag("contextLength");
-        col.addView(paramRow(activity, "上下文长度", "", contextField,
-                agent.contextLength > 0), fieldLp(activity));
+        if (paramCard.getChildCount() > 0) addDivider.run();
+        paramCard.addView(paramRow(activity, "上下文长度", "", contextField,
+                agent.contextLength > 0), matchWrap());
+
 
         // 输入 token 上限（F02）。
         //
@@ -569,8 +580,12 @@ public final class OxAgentConfig {
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
                         agent.inputLimit);
         inputLimitField.setTag("inputLimit");
-        col.addView(paramRow(activity, "输入上限", "",
-                inputLimitField, agent.inputLimit > 0), fieldLp(activity));
+        if (paramCard.getChildCount() > 0) addDivider.run();
+        paramCard.addView(paramRow(activity, "输入上限", "",
+                inputLimitField, agent.inputLimit > 0), matchWrap());
+
+
+        col.addView(paramCard, org.telegram.ox.ui.settings.OxRows.lp(activity));
 
         // 桥接 CLI 不再是独立入口，字段区块随之删除；
         // Ox Harness 桥接作为「局域网服务」的协议项，复用局域网的地址与凭证。
