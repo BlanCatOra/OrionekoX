@@ -67,30 +67,15 @@ public final class OxAgentCreateSheet {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
 
-        GradientDrawable bg = new GradientDrawable();
-        int r = dp(activity, 16f);
-        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        bg.setColor(dark ? 0xFF1B1E21 : 0xFFFFFFFF);
-        panel.setBackground(bg);
+        panel.setBackground(org.telegram.ox.ui.component.OxSheetChrome.panelBackground(
+                activity, dark ? 0xFF1B1E21 : 0xFFFFFFFF));
 
         // ── 抓手（只拖拽，不点选）──
-        FrameLayout grabArea = new FrameLayout(activity);
-        grabArea.setContentDescription("拖动展开或收起");
-        // 必须可点击，否则 View 不会把触摸交给 OnTouchListener；
-        // 这里只挂拖拽处理，点击本身不触发任何动作（不会误新增）。
-        grabArea.setClickable(true);
-        grabArea.setFocusable(false);
-        View grab = new View(activity);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(activity, 2f));
-        gd.setColor(dark ? 0x55FFFFFF : 0x33000000);
-        grab.setBackground(gd);
-        FrameLayout.LayoutParams gLp = new FrameLayout.LayoutParams(dp(activity, 36f), dp(activity, 4f));
-        gLp.gravity = Gravity.CENTER_HORIZONTAL;
-        gLp.topMargin = dp(activity, 10f);
-        grabArea.addView(grab, gLp);
-        panel.addView(grabArea, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 44f)));
+        // M1.3：与 OxDialog.sheet 共用 OxSheetChrome 的 32×4 手柄与 8dp 上边距；
+        // 必须可点击，否则 View 不会把触摸交给 OnTouchListener（只挂拖拽，点击不触发任何动作）。
+        FrameLayout grabArea = org.telegram.ox.ui.component.OxSheetChrome.handleArea(
+                activity, dark ? 0x55FFFFFF : 0x33000000, true);
+        panel.addView(grabArea);
 
         TextView title = text(activity, "新建 Agent", 18, true, fg);
         title.setPadding(dp(activity, 24f), 0, dp(activity, 24f), dp(activity, 6f));

@@ -33,7 +33,11 @@ public class OxBottomSheetTest {
     public void radiusIs16dp() {
         // I-04 明确要求圆角 16dp。
         String s = read("TMessagesProj/src/main/java/org/telegram/ox/ui/component/OxDialog.java");
-        assertTrue("SHEET_RADIUS 应是 16f", s.contains("SHEET_RADIUS = 16f"));
+        // M1.3 之后圆角走共享常量 OxSheetChrome.RADIUS_DP（值仍是确认稿的 16dp）。
+        assertTrue("SHEET_RADIUS 应引用共享常量",
+                s.contains("SHEET_RADIUS = OxSheetChrome.RADIUS_DP"));
+        assertTrue("共享常量应为 16dp",
+                s.contains("RADIUS_DP = 16f") || read("TMessagesProj/src/main/java/org/telegram/ox/ui/component/OxSheetChrome.java").contains("RADIUS_DP = 16f"));
         assertFalse("不该还是 28f", s.contains("SHEET_RADIUS = 28f"));
     }
 

@@ -149,13 +149,13 @@ public class OxDialog {
      * <p>原来 28dp——和 Chatbox / RikkaHub / Operit 的底部 sheet 都不一样，
      * 而且和卡片（14dp）、按钮（999dp）对不上。统一到 16dp。
      */
-    private static final float SHEET_RADIUS = 16f;
+    private static final float SHEET_RADIUS = OxSheetChrome.RADIUS_DP;
     /** 底部面板抓手宽。M3: 32dp。 */
-    private static final float GRAB_W = 32f;
+    private static final float GRAB_W = OxSheetChrome.HANDLE_W_DP;
     /** 底部面板抓手高。M3: 4dp。 */
-    private static final float GRAB_H = 4f;
+    private static final float GRAB_H = OxSheetChrome.HANDLE_H_DP;
     /** 底部面板抓手距顶。M3: 22dp。 */
-    private static final float GRAB_TOP = 22f;
+    private static final float GRAB_TOP = OxSheetChrome.HANDLE_TOP_DP;
 
     // ── J-05：底部弹层拖拽关闭 ──
     /** 向下拖动超过自身高度的这个比例就关闭。 */
@@ -793,30 +793,10 @@ public class OxDialog {
 
         BoundedPanel col = new BoundedPanel(activity, SHEET_HEIGHT_FRACTION);
         col.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadii(new float[]{
-                dp(activity, SHEET_RADIUS), dp(activity, SHEET_RADIUS),
-                dp(activity, SHEET_RADIUS), dp(activity, SHEET_RADIUS),
-                0, 0, 0, 0});
-        bg.setColor(c.raised);
-        col.setBackground(bg);
+        col.setBackground(OxSheetChrome.panelBackground(activity, c.raised));
 
-        // 抓手
-        FrameLayout grabWrap = new FrameLayout(activity);
-        View grab = new View(activity);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setShape(GradientDrawable.RECTANGLE);
-        gd.setCornerRadius(dp(activity, GRAB_H / 2f));
-        gd.setColor(c.border);
-        grab.setBackground(gd);
-        FrameLayout.LayoutParams gLp = new FrameLayout.LayoutParams(
-                dp(activity, GRAB_W), dp(activity, GRAB_H));
-        gLp.gravity = Gravity.CENTER_HORIZONTAL;
-        gLp.topMargin = dp(activity, GRAB_TOP);
-        grabWrap.addView(grab, gLp);
-        col.addView(grabWrap, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, GRAB_TOP + GRAB_H + 12f)));
+        // 抓手（与 OxAgentCreateSheet 共用同一套尺寸）
+        col.addView(OxSheetChrome.handleArea(activity, c.border, false));
 
         // 标题 + 计数
         final TextView countView = new TextView(activity);
@@ -1012,30 +992,10 @@ public class OxDialog {
 
         BoundedPanel col = new BoundedPanel(activity, SHEET_HEIGHT_FRACTION);
         col.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadii(new float[]{
-                dp(activity, SHEET_RADIUS), dp(activity, SHEET_RADIUS),
-                dp(activity, SHEET_RADIUS), dp(activity, SHEET_RADIUS),
-                0, 0, 0, 0});
-        bg.setColor(c.raised);
-        col.setBackground(bg);
+        col.setBackground(OxSheetChrome.panelBackground(activity, c.raised));
 
-        // 抓手
-        FrameLayout grabWrap = new FrameLayout(activity);
-        View grab = new View(activity);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setShape(GradientDrawable.RECTANGLE);
-        gd.setCornerRadius(dp(activity, GRAB_H / 2f));
-        gd.setColor(c.border);
-        grab.setBackground(gd);
-        FrameLayout.LayoutParams gLp = new FrameLayout.LayoutParams(
-                dp(activity, GRAB_W), dp(activity, GRAB_H));
-        gLp.gravity = Gravity.CENTER_HORIZONTAL;
-        gLp.topMargin = dp(activity, GRAB_TOP);
-        grabWrap.addView(grab, gLp);
-        col.addView(grabWrap, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, GRAB_TOP + GRAB_H + 12f)));
+        // 抓手（与 OxAgentCreateSheet 共用同一套尺寸）
+        col.addView(OxSheetChrome.handleArea(activity, c.border, false));
 
         // 标题
         if (!title.isEmpty()) {

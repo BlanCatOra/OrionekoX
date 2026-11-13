@@ -81,6 +81,11 @@ public class OxAgentCreateSheetTest {
 
     @Test public void grabAreaIsTouchableSoDragReceivesEvents() {
         // View 只有 clickable 才会把触摸交给 OnTouchListener。
-        assertTrue(sheet().contains("grabArea.setClickable(true);"));
+        // M1.3 之后手柄区由 OxSheetChrome 统一构建，可点性通过 touchable=true 传入。
+        assertTrue(sheet().contains("OxSheetChrome.handleArea("));
+        assertTrue(sheet().contains("true);"));
+        String chrome = read("TMessagesProj/src/main/java/org/telegram/ox/ui/component/OxSheetChrome.java");
+        assertTrue("共享实现里必须设置 clickable",
+                chrome.contains("area.setClickable(true);"));
     }
 }

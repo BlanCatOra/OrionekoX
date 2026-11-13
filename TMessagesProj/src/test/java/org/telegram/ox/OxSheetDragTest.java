@@ -57,9 +57,13 @@ public class OxSheetDragTest {
     public void grabHandleMatchesSpec() {
         // J-05：4dp 高，32dp 宽，圆角 2dp。
         String s = read("ui/component/OxDialog.java");
-        assertTrue("抓手宽应 32dp", s.contains("GRAB_W = 32f"));
-        assertTrue("抓手高应 4dp", s.contains("GRAB_H = 4f"));
-        assertTrue("圆角应是 GRAB_H/2", s.contains("setCornerRadius(dp(activity, GRAB_H / 2f))"));
+        // M1.3：尺寸集中到 OxSheetChrome，这里校验引用关系与实际值（32×4）。
+        assertTrue("抓手宽应引用共享常量", s.contains("GRAB_W = OxSheetChrome.HANDLE_W_DP"));
+        assertTrue("抓手高应引用共享常量", s.contains("GRAB_H = OxSheetChrome.HANDLE_H_DP"));
+        String chrome = read("ui/component/OxSheetChrome.java");
+        assertTrue("共享常量宽应为 32dp", chrome.contains("HANDLE_W_DP = 32f"));
+        assertTrue("共享常量高应为 4dp", chrome.contains("HANDLE_H_DP = 4f"));
+        assertTrue("手柄圆角按高度一半", chrome.contains("HANDLE_H_DP / 2f"));
     }
 
     @Test
