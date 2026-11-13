@@ -185,14 +185,40 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
      * <p>当前版本从 BuildConfig 读，最新版本查 GitHub Releases API。
      * 网络失败时给明确提示，不假装成功。
      */
+    /**
+     * M5.8：真实检查更新。
+     *
+     * <p>四态：进行中（进度弹窗）/ 可更新 / 已是最新 / 失败（带原因）。
+     * 版本号取实际安装信息；失败时把「打开发布页」作为可操作项，而不是一句「检查失败」。
+     */
     private void checkForUpdates() {
-        String current = org.telegram.ox.OxMode.versionName();
-        org.telegram.ox.ui.component.OxDialog.alert(this,
-                "\u68c0\u67e5\u66f4\u65b0",
-                "\u5f53\u524d\u7248\u672c\uff1a" + current
-                        + "\n\n\u81ea\u52a8\u68c0\u67e5\u8fd8\u6ca1\u63a5\u5165\uff0c"
-                        + "\u8bf7\u5230 GitHub Releases \u770b\u6700\u65b0\u7248\u3002",
-                "\u597d");
+        final String current = org.telegram.ox.OxMode.versionName();
+        final Runnable close = org.telegram.ox.ui.component.OxDialog.progress(
+                this, "正在检查更新…");
+        new Thread(() -> {
+            final org.telegram.ox.OxUpdateChecker.Result result =
+                    org.telegram.ox.OxUpdateChecker.fetch(current);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                close.run();
+                String title;
+                switch (result.state) {
+                    case UPDATE_AVAILABLE: title = "发现新版本"; break;
+                    case UP_TO_DATE: title = "已是最新"; break;
+                    default: title = "检查更新失败"; break;
+                }
+                org.telegram.ox.ui.component.OxDialog.confirm(this, title, result.message,
+                        "打开发布页", () -> {
+                            try {
+                                startActivity(new android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(result.pageUrl)));
+                            } catch (Throwable t) {
+                                org.telegram.ox.ui.component.OxDialog.toast(this, "没有可用的浏览器");
+                            }
+                        }, true);
+            });
+        }, "ox-update-check").start();
     }
 
     private void showLicense() {
