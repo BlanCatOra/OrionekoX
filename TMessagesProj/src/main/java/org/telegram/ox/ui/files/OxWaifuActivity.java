@@ -83,6 +83,7 @@ public class OxWaifuActivity extends OxMaterialActivity {
     }
     private void requestClose(){if(busy){OxDialog.toast(this,"正在保存，请稍候");return;}if(dirty())OxDialog.confirm(this,"放弃修改","当前编辑尚未保存。","放弃",this::finish);else finish();}
     @Override public void onBackPressed(){requestClose();}
+    @Override protected boolean handlesBackItself(){return true;}
     @Override protected void onSaveInstanceState(Bundle state){
         if(agentId!=null)state.putString("waifu.agent",agentId);
         if(editor!=null){state.putString("waifu.revision",revision);state.putString("waifu.initial",initial);state.putBoolean("waifu.exists",exists);state.putString("waifu.draft",editor.getText().toString());state.putInt("waifu.start",editor.getSelectionStart());state.putInt("waifu.end",editor.getSelectionEnd());}super.onSaveInstanceState(state);

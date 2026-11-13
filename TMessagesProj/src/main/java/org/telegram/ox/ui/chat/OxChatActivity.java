@@ -121,6 +121,7 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         finish();
     }
     @Override public void onBackPressed(){handleSystemBack();}
+    @Override protected boolean handlesBackItself(){return true;}
     /** M3.5：同一个 Agent 改名后，顶栏标题就地更新。 */
     private final org.telegram.ox.OxIdentityEvents.Listener identityListener = change -> {
         if (change.agentId == null) return;

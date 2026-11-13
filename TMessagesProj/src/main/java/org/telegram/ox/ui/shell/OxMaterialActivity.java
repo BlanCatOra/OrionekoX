@@ -13,6 +13,8 @@ public abstract class OxMaterialActivity extends Activity {
             LIVE_ACTIVITIES = new java.util.concurrent.CopyOnWriteArrayList<>();
     private OxMaterialScene materialScene;
     private OxMaterialStyler styler;
+    /** M2.11：页面级预测性返回。API 33 以下为空壳。 */
+    @androidx.annotation.Nullable private OxPredictiveBack predictiveBack;
 
     /**
      * M2.13 / Q4 / M7.1：在材质开关或性能档位变化时就地刷新所有存活页面的光学与样式，
@@ -62,6 +64,31 @@ public abstract class OxMaterialActivity extends Activity {
         org.telegram.ox.ui.settings.OxSettingsActivity.loadSkinIfNeeded(this);
         // E-12：跟随系统深浅色（用户手动切过就不覆盖）。
         org.telegram.ox.ui.skin.SkinSwitcher.followSystem(this);
+    }
+
+    /**
+     * M2.11：给页面挂上预测性返回。
+     *
+     * <p>只对「自己没有接管返回」的页面生效：聊天、引导、裁剪等页面有自己的
+     * 返回语义（先收键盘、先取消编辑），由子类覆写 {@link #handlesBackItself()} 跳过，
+     * 避免两套回调在同一优先级上互相覆盖。
+     */
+    private void attachPredictiveBack() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        if (handlesBackItself()) return;
+        if (predictiveBack != null) return;
+        View target = null;
+        android.view.View content = findViewById(android.R.id.content);
+        if (content instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) content;
+            if (group.getChildCount() > 0) target = group.getChildAt(0);
+        }
+        predictiveBack = OxPredictiveBack.attach(this, target, this::finish);
+    }
+
+    /** 子类接管返回时覆写为 true。 */
+    protected boolean handlesBackItself() {
+        return false;
     }
 
     /**
@@ -128,6 +155,7 @@ public abstract class OxMaterialActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        attachPredictiveBack();
         org.telegram.ox.OxEmailApprovalGate.trackForegroundActivity(this);
         if (materialScene != null) materialScene.post(() -> {
             if (isFinishing()) return;
@@ -146,5 +174,14 @@ public abstract class OxMaterialActivity extends Activity {
             org.telegram.ox.OxEmailApprovalGate.trackForegroundActivity(null);
         }
         super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if (predictiveBack != null) {
+            predictiveBack.detach();
+            predictiveBack = null;
+        }
+        LIVE_ACTIVITIES.remove(new java.lang.ref.WeakReference<>(this));
+        super.onDestroy();
     }
 }

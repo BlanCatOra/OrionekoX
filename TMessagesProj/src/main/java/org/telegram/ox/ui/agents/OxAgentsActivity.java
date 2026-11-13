@@ -89,6 +89,7 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         if(profileId!=null && (direct==null||direct.isEmpty()))showList();else finish();
     }
     @Override public void onBackPressed(){handleNavigationBack();}
+    @Override protected boolean handlesBackItself(){return true;}
     @Override protected void onSaveInstanceState(Bundle out){
         if(profileId==null && listView!=null){listState=new Bundle();listView.saveState(listState);}
         out.putString("ox.agents.profile",profileId);out.putBundle("ox.agents.list",listState);super.onSaveInstanceState(out);

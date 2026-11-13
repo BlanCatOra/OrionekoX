@@ -23,6 +23,8 @@ import java.io.InputStream;
  * </pre>
  */
 public class OxTuneActivity extends org.telegram.ox.ui.shell.OxMaterialActivity {
+    @Override protected boolean handlesBackItself(){return true;}
+
 
     private static final String ASSET = "oxskin/all-skins.json";
 

@@ -54,6 +54,8 @@ import java.io.InputStream;
  * </ul>
  */
 public final class OxAvatarCropActivity extends OxMaterialActivity {
+    @Override protected boolean handlesBackItself(){return true;}
+
 
     public static final String EXTRA_URI = "uri";
     /** 输出边长上限。 */
