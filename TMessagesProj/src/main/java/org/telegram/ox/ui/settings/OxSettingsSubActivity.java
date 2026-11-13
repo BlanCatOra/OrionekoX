@@ -379,8 +379,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         LinearLayout c2 = card();
         // 容器启用用真开关（J02）。原来是文字行「已启用 / 未启用」，
         // 点一下切换——看不出是开关，也看不出当前状态。
-        c2.addView(OxRows.switchRow(this, "OxLinux 容器",
-                "启用后 Agent 可以在隔离的 Linux 环境里跑命令",
+        c2.addView(OxRows.switchRow(this, "OxLinux 容器", null,
                 org.telegram.ox.OxMode.isContainerEnabled(), on -> {
                     org.telegram.ox.OxMode.setContainerEnabled(on);
                     rebuild();
@@ -1067,8 +1066,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     rebuild();
                 }), lp());
         c1.addView(divider());
-        c1.addView(OxRows.switchRow(this, "自动总结",
-                "对话变长时自动压缩成摘要",
+        c1.addView(OxRows.switchRow(this, "自动总结", null,
                 org.telegram.ox.OxMode.isAutoSummaryOn(), on -> {
                     org.telegram.ox.OxMode.setAutoSummaryOn(on);
                     rebuild();
@@ -1099,8 +1097,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 原来可以随便开，开了也没有实际效果——那是在伪装功能已启用。
         boolean vectorReady = vectorAvailable();
         c2.addView(OxRows.switchRow(this, "向量辅助记忆",
-                vectorReady ? "用本地嵌入提升召回质量"
-                        : "本机没有可用的嵌入模型，无法启用",
+                vectorReady ? null : "本机没有可用的嵌入模型，无法启用",
                 org.telegram.ox.OxMode.isVectorMemoryOn() && vectorReady,
                 vectorReady,
                 on -> {
@@ -1647,15 +1644,15 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("展示"), titleLp());
         LinearLayout c2 = card();
-        c2.addView(OxRows.switchRow(this, "思考展示", "默认展开模型的思考过程卡片",
+        c2.addView(OxRows.switchRow(this, "思考展示", null,
                 org.telegram.ox.OxMode.isShowThinking(),
                 on -> org.telegram.ox.OxMode.setShowThinking(on)), lp());
         c2.addView(divider());
-        c2.addView(OxRows.switchRow(this, "工具调用", "默认展开工具调用与执行输出",
+        c2.addView(OxRows.switchRow(this, "工具调用", null,
                 org.telegram.ox.OxMode.isShowTools(),
                 on -> org.telegram.ox.OxMode.setShowTools(on)), lp());
         c2.addView(divider());
-        c2.addView(OxRows.switchRow(this, "消息竖线", "在对话消息左侧显示层级引导线",
+        c2.addView(OxRows.switchRow(this, "消息引导线", null,
                 org.telegram.ox.OxMode.isShowRail(),
                 on -> org.telegram.ox.OxMode.setShowRail(on)), lp());
         c2.addView(divider());
@@ -2532,7 +2529,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     private void buildMaterial(@NonNull LinearLayout col) {
         col.addView(groupTitle("材质"), titleLp());
         LinearLayout material = card();
-        material.addView(OxRows.switchRow(this, "现代材质", "开启 Apple Liquid Glass 背景散射与玻璃表面",
+        material.addView(OxRows.switchRow(this, "现代材质", null,
                 org.telegram.ox.OxMode.isModernMaterialEnabled(), on -> {
                     org.telegram.ox.OxMode.setModernMaterialEnabled(on);
                     org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
@@ -2541,7 +2538,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         material.addView(divider());
         material.addView(OxRows.pickerRow(this, "玻璃调校", materialName(), () -> pickMaterialStudy()), lp());
         material.addView(divider());
-        material.addView(OxRows.switchRow(this, "背景折射", "实时采样控件下方的背景细节",
+        material.addView(OxRows.switchRow(this, "背景折射", null,
                 org.telegram.ox.OxMode.isMaterialRefractionEnabled(), on -> {
                     org.telegram.ox.OxMode.setMaterialRefractionEnabled(on);
                     org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
@@ -2564,8 +2561,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 org.telegram.ox.ui.shell.OxOpticsPolicy.tierLabel(effTier),
                 this::pickOpticsPerfTier), lp());
         perfCard.addView(divider());
-        perfCard.addView(OxRows.switchRow(this, "锁定当前性能档位",
-                "开启后高温或低电量不自动降档",
+        perfCard.addView(OxRows.switchRow(this,
+                "锁定当前性能档位", null,
                 isLocked, on -> {
                     org.telegram.ox.OxMode.setPerfTierLocked(
                             on ? org.telegram.ox.OxMode.perfTier() : "");
@@ -2573,10 +2570,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     rebuild();
                 }), lp());
         perfCard.addView(divider());
-        perfCard.addView(row("实际生效数值", perfBudgetLine(), this::showPerfBudget), lp());
+        perfCard.addView(stackedRow("实际生效数值", perfBudgetLine(), this::showPerfBudget), lp());
         col.addView(perfCard, lp());
-        col.addView(noteText("均衡档只给按钮、输入框等局部控件做实时模糊，大面积卡片走预模糊采样；"
-                + "性能与极速档才把实时模糊铺满整块面板。省电档全部回退静态采样，布局与可读性不变。"), lp());
         col.addView(gap(GROUP_GAP));
 
         col.addView(groupTitle("可选特效"), titleLp());
@@ -2598,19 +2593,19 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("可读性与光学"), titleLp());
         LinearLayout accessibility = card();
-        accessibility.addView(OxRows.switchRow(this, "高精度折射", "开启多重边缘折射光学计算",
+        accessibility.addView(OxRows.switchRow(this, "高精度折射", null,
                 org.telegram.ox.OxMode.isHighQualityOptics(), on -> {
                     org.telegram.ox.OxMode.setHighQualityOptics(on);
                     org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
                 }), lp());
         accessibility.addView(divider());
-        accessibility.addView(OxRows.switchRow(this, "减少透明", "提高前景面板不透明度并停用实时模糊",
+        accessibility.addView(OxRows.switchRow(this, "减少透明", null,
                 org.telegram.ox.OxMode.isReducedTransparency(), on -> {
                     org.telegram.ox.OxMode.setReducedTransparency(on);
                     org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
                 }), lp());
         accessibility.addView(divider());
-        accessibility.addView(OxRows.switchRow(this, "增强对比", "加深边框与文字对比度",
+        accessibility.addView(OxRows.switchRow(this, "增强对比", null,
                 org.telegram.ox.OxMode.isIncreasedContrast(), on -> {
                     org.telegram.ox.OxMode.setIncreasedContrast(on);
                     org.telegram.ox.ui.shell.OxMaterialActivity.refreshAllLiveScenes(false, null, null);
@@ -3615,6 +3610,55 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
      * 不留的话子页卡片比父页宽 32dp，看起来像换了一套界面。
      */
     /** 说明文字（小一号、次要色）。 */
+    /**
+     * 值比较长的状态行：标题一行、值一行，避免长值把标题挤成省略号。
+     *
+     * <p>行整体可点，右侧用 ▾ 表示在本页弹出详情（与跳子页的 › 区分）。
+     */
+    @NonNull
+    private View stackedRow(@NonNull String label, @NonNull String value, @NonNull Runnable onClick) {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(ROW_PAD_H), dp(12), dp(ROW_PAD_H), dp(12));
+        line.setClickable(true);
+        line.setFocusable(true);
+        line.setContentDescription(label + "：" + value);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(label);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_SP);
+        title.setTypeface(OxFonts.regular(this));
+        title.setIncludeFontPadding(false);
+        title.setTextColor(color("foreground", 0xFF0A251F));
+        texts.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView sub = new TextView(this);
+        sub.setText(value);
+        sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
+        sub.setTypeface(OxFonts.regular(this));
+        sub.setIncludeFontPadding(false);
+        sub.setTextColor(color("muted", 0xFF666D60));
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(2);
+        texts.addView(sub, subLp);
+        line.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView indicator = new TextView(this);
+        indicator.setText("\u25be");
+        indicator.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
+        indicator.setTextColor(color("muted", 0xFF666D60));
+        indicator.setIncludeFontPadding(false);
+        line.addView(indicator, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        line.setOnClickListener(v -> onClick.run());
+        return line;
+    }
+
     @NonNull
     private TextView noteText(@NonNull String text) {
         TextView tv = new TextView(this);
@@ -4316,7 +4360,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         connectionValue = new TextView(this);
-        connectionValue.setText("点一下发个请求");
+        connectionValue.setText("未测试");
         connectionValue.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
         connectionValue.setTypeface(OxFonts.regular(this));
         connectionValue.setIncludeFontPadding(false);

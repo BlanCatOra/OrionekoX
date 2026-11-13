@@ -1074,10 +1074,6 @@ public class OxOnboardingOxView extends FrameLayout {
         agentContent.addView(picker, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
-        agentContent.addView(body("\u4f60\u4e5f\u53ef\u4ee5\u7a0d\u540e\u5728\u8bbe\u7f6e\u4e2d\u914d\u7f6e"),
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        agentContent.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         TextView skipNow = link("\u6682\u4e0d\u914d\u7f6e\uff0c\u5148\u8fdb\u5165\u4e3b\u9875");
         skipNow.setOnClickListener(v -> {
             selectedAgent = -1;

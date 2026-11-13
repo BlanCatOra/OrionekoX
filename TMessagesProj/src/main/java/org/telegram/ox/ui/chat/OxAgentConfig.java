@@ -112,6 +112,12 @@ public final class OxAgentConfig {
         final String[] modes = { OxHarnessAdapter.API, OxHarnessAdapter.OXLINUX, OxHarnessAdapter.LAN };
         final TextView[] checks = new TextView[modes.length];
         final LinearLayout accessCard = org.telegram.ox.ui.settings.OxRows.card(activity);
+        final LinearLayout configCard = org.telegram.ox.ui.settings.OxRows.card(activity);
+        configCard.setPadding(dp(activity, 16), dp(activity, 2), dp(activity, 16), dp(activity, 10));
+        configCard.addView(apiBox, matchWrap());
+        configCard.addView(containerBox, matchWrap());
+        configCard.addView(lanBox, matchWrap());
+        configCard.addView(modelBox, matchWrap());
         final TextView configGroupTitle =
                 org.telegram.ox.ui.settings.OxRows.groupTitle(activity, "接入配置");
 
@@ -172,10 +178,7 @@ public final class OxAgentConfig {
         }
         col.addView(accessCard, org.telegram.ox.ui.settings.OxRows.lp(activity));
         col.addView(configGroupTitle);
-        col.addView(apiBox, matchWrap());
-        col.addView(containerBox, matchWrap());
-        col.addView(lanBox, matchWrap());
-        col.addView(modelBox, matchWrap());
+        col.addView(configCard, org.telegram.ox.ui.settings.OxRows.lp(activity));
         col.addView(accessError, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -402,7 +405,9 @@ public final class OxAgentConfig {
                 });
             });
         });
-        lanBox.addView(lanTest, fieldLp(activity));
+        LinearLayout.LayoutParams lanTestLp = fieldLp(activity);
+        lanTestLp.topMargin = dp(activity, 10);
+        lanBox.addView(lanTest, lanTestLp);
 
         // lanBox 已在上面的接入方式区块加入页面；这里只填内容，不再重复 addView。
 
@@ -503,7 +508,9 @@ public final class OxAgentConfig {
                         });
             });
         });
-        modelBox.addView(fetch, fieldLp(activity));
+        LinearLayout.LayoutParams fetchLp = fieldLp(activity);
+        fetchLp.topMargin = dp(activity, 10);
+        modelBox.addView(fetch, fetchLp);
 
         // ── 生成参数 ──
         // 生成参数（F02）。
@@ -760,6 +767,8 @@ public final class OxAgentConfig {
         d.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         d.setColor(bg);
         d.setCornerRadius(dp(c, 12));
+        // 输入框放在卡片里时与卡片同色会看不出来，补一圈细边框。
+        d.setStroke(Math.max(1, dp(c, 0.5f)), (fg & 0x00FFFFFF) | 0x33000000);
         e.setBackground(d);
         return e;
     }

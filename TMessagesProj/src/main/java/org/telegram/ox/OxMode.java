@@ -1393,7 +1393,7 @@ public class OxMode {
         prefs().edit().putBoolean("chat_show_tools", v).apply();
     }
 
-    /** 消息竖线是否显示。 */
+    /** 消息引导线是否显示。 */
     public static boolean isShowRail() {
         return prefs().getBoolean("chat_show_rail", true);
     }

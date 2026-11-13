@@ -140,7 +140,7 @@ public class OxWeatherActivity extends OxCardPageActivity {
     /** 操作区：改城市 / 用定位 / 重试。 */
     private void addActions() {
         LinearLayout c = card();
-        c.addView(row("改城市", "点一下"));
+        c.addView(row("改城市", ""));
         c.setClickable(true);
         c.setFocusable(true);
         c.setContentDescription("改城市");
@@ -160,7 +160,7 @@ public class OxWeatherActivity extends OxCardPageActivity {
 
         content.addView(gap(org.telegram.ox.ui.shell.OxSpace.SNUG));
         LinearLayout e = card();
-        e.addView(row("重新读取", "点一下"));
+        e.addView(row("重新读取", ""));
         e.setClickable(true);
         e.setFocusable(true);
         e.setContentDescription("重新读取");
