@@ -114,10 +114,12 @@ public class OxAgentListView extends FrameLayout {
     private void createAgent(){
         if(createAction!=null){createAction.run();return;}
         android.app.Activity owner=activity();if(owner==null)return;
-        org.telegram.ox.ui.component.OxDialog.prompt(owner,"新建 Agent","",name->{
-            if(name.trim().isEmpty()){org.telegram.ox.ui.component.OxDialog.toast(owner,"请输入名字");return;}
-            org.telegram.ox.OxAgent agent=new org.telegram.ox.OxAgent();agent.id="agent-"+java.util.UUID.randomUUID();agent.name=name.trim();
-            org.telegram.ox.ui.chat.OxAgentConfig.show(owner,agent,()->{loadAgents();refresh();});
+        // M3.7：与首页胶囊共用同一个底部面板（peek/拖拽展开/草稿可恢复）。
+        OxAgentCreateSheet.show(owner, agent -> {
+            org.telegram.ox.ui.chat.OxAgentConfig.show(owner, agent, () -> {
+                loadAgents();
+                refresh();
+            });
         });
     }
     private android.app.Activity activity(){Context context=getContext();while(context instanceof android.content.ContextWrapper){if(context instanceof android.app.Activity)return (android.app.Activity)context;context=((android.content.ContextWrapper)context).getBaseContext();}return null;}

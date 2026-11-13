@@ -314,6 +314,7 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                     dark ? "\u6d45\u8272\u6a21\u5f0f" : "\u6df1\u8272\u6a21\u5f0f",
                     "\u8bbe\u7f6e",
                     view.isAgentView() ? "\u5207\u56de\u5bb6\u6392\u5e03" : "\u5207\u6362 Agent \u6392\u5e03",
+                    "\u5168\u90e8 Agent",
                     "\u5b9e\u9a8c\u6027\u529f\u80fd"};
             boolean shown = view.showSoftMenu(softLabels, ax, ay, index -> {
                 if (index == 0) {
@@ -327,6 +328,11 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 } else if (index == 2) {
                     view.setAgentView(!view.isAgentView());
                 } else if (index == 3) {
+                    // M3.6：胶囊弹层里的「管理全部 Agent」需要滚动才能看到，
+                    // 主菜单固定放一个入口，保证任何 Agent 数量下都可发现。
+                    startActivity(new android.content.Intent(this,
+                            org.telegram.ox.ui.agents.OxAgentsActivity.class));
+                } else if (index == 4) {
                     showExperimental(moreAnchor);
                 }
             });
@@ -343,6 +349,10 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
         items.add(new org.telegram.ox.ui.chat.OxChatMenu.Item(
                 "layout", "grid",
                 view.isAgentView() ? "\u5207\u56de\u5bb6\u6392\u5e03" : "\u5207\u6362 Agent \u6392\u5e03"));
+        // M3.6：软菜单不可用时的兜底列表也要有「全部 Agent」，
+        // 否则 Agent 多到需要滚动时，管理入口在主菜单里就消失了。
+        items.add(new org.telegram.ox.ui.chat.OxChatMenu.Item(
+                "agents", "users", "\u5168\u90e8 Agent"));
         items.add(new org.telegram.ox.ui.chat.OxChatMenu.Item(
                 "lab", "palette", "\u5b9e\u9a8c\u6027\u529f\u80fd"));
 
@@ -362,6 +372,9 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                         org.telegram.ox.ui.settings.OxSettingsActivity.class));
             } else if ("layout".equals(id)) {
                 view.setAgentView(!view.isAgentView());
+            } else if ("agents".equals(id)) {
+                startActivity(new android.content.Intent(this,
+                        org.telegram.ox.ui.agents.OxAgentsActivity.class));
             } else {
                 showExperimental(anchor);
             }
@@ -401,13 +414,12 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 org.telegram.ox.OxMode.setActiveAgentId(picked.id);
                 view.refreshActiveAgentData();
             } else if (idx == all.size()) {
-                org.telegram.ox.OxAgent created = new org.telegram.ox.OxAgent();
-                created.id = "agent_" + System.currentTimeMillis();
-                created.name = "\u65b0 Agent";
-                created.providerId = org.telegram.ox.OxMode.getGlobalProviderId();
-                org.telegram.ox.ui.chat.OxAgentConfig.show(this, created, () -> {
+                // M3.7：与 Agent 列表共用同一个「新建 Agent」底部面板。
+                org.telegram.ox.ui.agents.OxAgentCreateSheet.show(this, created -> {
                     org.telegram.ox.OxMode.setActiveAgentId(created.id);
                     view.refreshActiveAgentData();
+                    org.telegram.ox.ui.chat.OxAgentConfig.show(this, created,
+                            () -> view.refreshActiveAgentData());
                 });
             } else if (idx == all.size() + 1) {
                 startActivity(new android.content.Intent(this,
