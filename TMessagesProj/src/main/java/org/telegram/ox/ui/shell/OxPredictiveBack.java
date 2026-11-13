@@ -113,8 +113,16 @@ public final class OxPredictiveBack {
 
     private void reset() {
         if (target == null) return;
+        if (org.telegram.ox.ui.motion.OxMotion.reduced()) {
+            // 减少动态：直接回到原位，不播复位动画。
+            target.setTranslationX(0f);
+            target.setScaleX(1f);
+            target.setScaleY(1f);
+            target.setAlpha(1f);
+            return;
+        }
         target.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
-                .setDuration(160L).start();
+                .setDuration(org.telegram.ox.ui.motion.OxMotion.MICRO_MS).start();
     }
 
     private void commit() {

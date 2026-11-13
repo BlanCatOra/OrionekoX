@@ -265,9 +265,15 @@ public final class OxAgentCreateSheet {
                         return true;
                     }
                     int target = h > (peek + expanded) / 2 ? expanded : peek;
+                    // M1.7：吸附动画走共用动效时长；减少动态时直接跳到位，不播动画。
+                    if (org.telegram.ox.ui.motion.OxMotion.reduced()) {
+                        panel.getLayoutParams().height = target;
+                        panel.requestLayout();
+                        return true;
+                    }
                     android.animation.ValueAnimator anim =
                             android.animation.ValueAnimator.ofInt(h, target);
-                    anim.setDuration(180);
+                    anim.setDuration(org.telegram.ox.ui.motion.OxMotion.REGULAR_MS);
                     anim.addUpdateListener(a -> {
                         panel.getLayoutParams().height = (int) a.getAnimatedValue();
                         panel.requestLayout();
