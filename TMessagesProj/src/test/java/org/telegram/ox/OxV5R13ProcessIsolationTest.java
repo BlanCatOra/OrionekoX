@@ -150,11 +150,14 @@ public class OxV5R13ProcessIsolationTest {
     public void pluginGiveUpActuallySkipsInjection() {
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxChatSession.java");
         if (src.isEmpty()) return;
-        assertTrue("加载插件前必须检查已放弃", src.contains("if(isPluginGivenUp(config.id))"));
-        assertTrue("跳过时不再调用插件注册表",
-                src.contains("pluginSkipped?java.util.Collections"));
+        // M4.2 之后插件注入抽成 withPlugins 共用函数：先查「已放弃」再取注册表。
+        assertTrue("加载插件前必须检查已放弃",
+                src.contains("isPluginGivenUp(agentId)") && src.contains("return system;"));
+        assertTrue("已放弃时不调用插件注册表",
+                src.indexOf("isPluginGivenUp(agentId)") < src.indexOf("OxPluginRegistry.listEnabled"));
         assertTrue("插件成功一轮后恢复健康",
-                src.contains("OxProcessStore.healthy(\"plugin:\"+config.id)"));
+                src.contains("OxProcessStore.healthy(\"plugin:\" + agentId)")
+                        || src.contains("OxProcessStore.healthy(\"plugin:\"+agentId)"));
         assertTrue("插件崩溃走持久化进程表",
                 src.contains("OxProcessStore.crash("));
     }

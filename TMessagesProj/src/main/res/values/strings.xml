@@ -12160,12 +12160,12 @@
     <string name="OxChatBundlePreviewTitle">Import this preset bundle?</string>
     <string name="OxChatBundleApply">Import</string>
     <string name="OxChatAgentEntry">Agent chat appearance</string>
-    <string name="OxPageMemory">Memory</string>
-    <string name="OxPagePlanLog">Execution log</string>
-    <string name="OxPageChat">Chat</string>
-    <string name="OxPageLook">Appearance</string>
-    <string name="OxPageMaterial">Modern material</string>
-    <string name="OxPageEffects">Optional effects</string>
-    <string name="OxPageBackground">Page background</string>
-    <string name="OxPageTerminal">Terminal</string>
+    <string name="OxPageMemory">记忆</string>
+    <string name="OxPagePlanLog">执行记录</string>
+    <string name="OxPageChat">对话</string>
+    <string name="OxPageLook">外观</string>
+    <string name="OxPageMaterial">现代材质</string>
+    <string name="OxPageEffects">可选效果</string>
+    <string name="OxPageBackground">页面背景</string>
+    <string name="OxPageTerminal">终端</string>
 </resources>

@@ -238,6 +238,149 @@ public final class OxChatSession {
     public void detach(Observer observer){observers.removeIf(ref->ref.get()==null||ref.get()==observer);IO.execute(this::refreshAndStart);}
     public void releaseOwner(){synchronized(OxChatSession.class){owners=Math.max(0,owners-1);}IO.execute(this::refreshAndStart);}
     public void enqueueAsync(OxChatEntry entry,Accepted accepted){IO.execute(()->{boolean saved=enqueue(entry);OxRuntime.runOnUi(()->accepted.done(saved));});}
+    /**
+     * M4.2：预览本次请求真正会发送的系统提示词。
+     *
+     * <p>此前设置页的「提示词预览」是假的：它用一份写死的示例 Profile
+     * （`你是 {{char}}。今天是 {{date}}`、「（记忆核心会在这里）」）跑一遍
+     * `OxPromptAssembler`，跟实际发送的内容没有关系。现在改为直接调用运行时的
+     * 同一套装配：人格 + 记忆 + 工具段（`OxMemoryContext.build`）再接
+     * {@link #withPlugins}，所以预览与真实请求同源。
+     *
+     * <p>注意：记忆摘要、时间等动态段会随每条消息变化，预览取的是「当前历史下
+     * 下一条消息会看到的样子」。
+     */
+    @NonNull
+    public static String previewSystemPrompt(@NonNull String agentId) {
+        org.telegram.ox.OxAgent agent = org.telegram.ox.OxAgentStore.loadAgent(agentId);
+        if (agent == null) return "读不到这个 Agent 的设定。";
+        java.util.List<OxChatEntry> chat = org.telegram.ox.OxAgentStore.loadChat(agentId);
+        String lastUser = "（预览：这里会是你的下一条消息）";
+        for (int i = chat.size() - 1; i >= 0; i--) {
+            OxChatEntry e = chat.get(i);
+            if (e != null && "user".equals(e.role) && e.content != null && !e.content.isEmpty()) {
+                lastUser = e.content;
+                break;
+            }
+        }
+        try {
+            OxMemoryContext.Built built = OxMemoryContext.build(agent, lastUser, chat, null, null);
+            return withPlugins(built.system, agentId);
+        } catch (Throwable t) {
+            org.telegram.ox.OxRuntime.e("OxChatSession.previewSystemPrompt", t);
+            return "拼装失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+        }
+    }
+
+    /**
+     * M4.2：把启用的插件段落拼进系统提示词。
+     *
+     * <p>运行时与「提示词预览」共用同一个函数，避免预览是一套、实际发送是另一套。
+     * 只接 StylePlugin（最直接、无副作用）；Safety/Roleplay 合并规则沿用既有实现。
+     * 失败时返回原 system——插件故障不该把聊天搞挂。
+     *
+     * @param system 已拼好的人格 + 记忆 + 工具段
+     * @param agentId Agent id，用于插件注册表与宿主进程
+     */
+    @NonNull
+    static String withPlugins(@NonNull String system, @NonNull String agentId) {
+        if (isPluginGivenUp(agentId)) return system;
+        try {
+            java.util.List<org.telegram.ox.prompt.OxPluginRegistry.Plugin> plugins =
+                    org.telegram.ox.prompt.OxPluginRegistry.listEnabled(agentId);
+            if (plugins == null || plugins.isEmpty()) return system;
+            java.util.Map<String,String> styleEnabled = new java.util.LinkedHashMap<>();
+            org.json.JSONObject safetySwitches = new org.json.JSONObject();
+            boolean hasSafety = false;
+            org.json.JSONArray roleplayInstances = new org.json.JSONArray();
+            for (org.telegram.ox.prompt.OxPluginRegistry.Plugin p : plugins) {
+                if (org.telegram.ox.prompt.OxPluginRegistry.KIND_STYLE.equals(p.kind)) {
+                    String strength = "medium";
+                    try {
+                        org.json.JSONObject cfg = new org.json.JSONObject(
+                                p.config == null || p.config.isEmpty() ? "{}" : p.config);
+                        String v = cfg.optString("strength", "");
+                        if (!v.isEmpty()) strength = v;
+                    } catch (Throwable ignored) { }
+                    styleEnabled.put(p.pluginId, strength);
+                } else if (org.telegram.ox.prompt.OxPluginRegistry.KIND_SAFETY.equals(p.kind)) {
+                    try {
+                        org.json.JSONObject cfg = new org.json.JSONObject(
+                                p.config == null || p.config.isEmpty() ? "{}" : p.config);
+                        java.util.Iterator<String> keys = cfg.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            if (cfg.optBoolean(k, false)) safetySwitches.put(k, true);
+                        }
+                        hasSafety = true;
+                    } catch (Throwable ignored) { }
+                } else if (org.telegram.ox.prompt.OxPluginRegistry.KIND_NSFW.equals(p.kind)
+                        || org.telegram.ox.prompt.plugins.OxRoleplayPlugin.ID_MASTER_PET.equals(p.pluginId)
+                        || org.telegram.ox.prompt.plugins.OxRoleplayPlugin.ID_CNC.equals(p.pluginId)) {
+                    if (roleplayInstances.length() < 2) {
+                        try {
+                            org.json.JSONObject cfg = new org.json.JSONObject(
+                                    p.config == null || p.config.isEmpty() ? "{}" : p.config);
+                            cfg.put("plugin_id", p.pluginId);
+                            if (!cfg.has("enabled")) cfg.put("enabled", true);
+                            roleplayInstances.put(cfg);
+                        } catch (Throwable ignored) { }
+                    }
+                }
+            }
+            android.content.Context hostContext = org.telegram.ox.OxRuntime.appOrNull();
+            StringBuilder injected = new StringBuilder();
+            if (!styleEnabled.isEmpty()) {
+                String text = buildPluginSection(hostContext, agentId,
+                        org.telegram.ox.pluginhost.OxPluginHostService.MSG_BUILD_STYLE,
+                        org.telegram.ox.pluginhost.OxPluginHostClient.encodePlugins(styleEnabled));
+                if (!text.trim().isEmpty()) {
+                    injected.append(org.telegram.ox.pluginhost.OxPluginHostClient
+                            .wrapUntrusted("style", text)).append("\n\n");
+                }
+            }
+            if (hasSafety && safetySwitches.length() > 0) {
+                String text = buildPluginSection(hostContext, agentId,
+                        org.telegram.ox.pluginhost.OxPluginHostService.MSG_BUILD_SAFETY,
+                        safetySwitches.toString());
+                if (!text.trim().isEmpty()) {
+                    injected.append(org.telegram.ox.pluginhost.OxPluginHostClient
+                            .wrapUntrusted("safety", text)).append("\n\n");
+                }
+            }
+            if (roleplayInstances.length() > 0) {
+                String text = buildPluginSection(hostContext, agentId,
+                        org.telegram.ox.pluginhost.OxPluginHostService.MSG_BUILD_ROLEPLAY,
+                        roleplayInstances.toString());
+                if (!text.trim().isEmpty()) {
+                    injected.append(org.telegram.ox.pluginhost.OxPluginHostClient
+                            .wrapUntrusted("roleplay", text)).append("\n\n");
+                }
+            }
+            if (injected.length() > 0) {
+                system=system+"\n\n"+PLUGIN_TRUST_NOTE+"\n"+injected.toString().trim();
+            }
+            // 本轮插件加载成功 → 恢复健康（崩溃计数保留用于诊断）。
+            org.telegram.ox.perf.OxProcessStore.healthy("plugin:" + agentId);
+            return system;
+        }catch(Throwable pluginFailure){
+            org.telegram.ox.OxRuntime.e("OxChatSession.plugins", pluginFailure);
+            // P7 接线：插件崩溃记进进程表，连续崩 3 次后可跳过插件。
+            try {
+                String pid = "plugin:" + agentId;
+                if (pluginRegistry().get(pid) == null) {
+                    pluginRegistry().register(pid, org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN);
+                }
+                org.telegram.ox.perf.OxProcessManager.CrashEvent ev=
+                        org.telegram.ox.perf.OxProcessStore.crash(pid,
+                                org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN,
+                                String.valueOf(pluginFailure.getMessage()));
+                org.telegram.ox.OxRuntime.d("OxChatSession.pluginCrash: "+ev);
+            } catch (Throwable ignored) { }
+            return system;
+        }
+    }
+
     /** A prompt joins the queue only after a durable, verified journal update. */
     public boolean enqueue(OxChatEntry entry){
         if(!ready){report("会话尚未恢复，正文已保留，请稍后发送。");return false;}
@@ -426,118 +569,7 @@ public final class OxChatSession {
         // 更多上下文（年龄确认、CNC 开关），留给后续单独接。
         //
         // 失败时 system 保持原样——接线不会把聊天搞挂。
-        boolean pluginSkipped=false;
-        try{
-            if(isPluginGivenUp(config.id)){
-                // R13：连续崩溃后跳过插件，避免每轮都白等一次；插件页可重置计数重新启用。
-                pluginSkipped=true;
-                org.telegram.ox.OxRuntime.d("OxChatSession.pluginGivenUp: plugin:"+config.id);
-            }
-            java.util.List<org.telegram.ox.prompt.OxPluginRegistry.Plugin> plugins=
-                    pluginSkipped?java.util.Collections.<org.telegram.ox.prompt.OxPluginRegistry.Plugin>emptyList()
-                            :org.telegram.ox.prompt.OxPluginRegistry.listEnabled(config.id);
-            if(plugins!=null&&!plugins.isEmpty()){
-                // 按 kind 分组：风格（id→强度）、设置（开关并集）、角色扮演（实例数组）。
-                java.util.Map<String,String> styleEnabled=new java.util.LinkedHashMap<>();
-                org.json.JSONObject safetySwitches=new org.json.JSONObject();
-                boolean hasSafety=false;
-                org.json.JSONArray roleplayInstances=new org.json.JSONArray();
-                for(org.telegram.ox.prompt.OxPluginRegistry.Plugin p:plugins){
-                    if(org.telegram.ox.prompt.OxPluginRegistry.KIND_STYLE.equals(p.kind)){
-                        // config 是 JSON，取 strength 字段；没配就默认 medium
-                        String strength="medium";
-                        try{
-                            org.json.JSONObject cfg=new org.json.JSONObject(p.config==null||p.config.isEmpty()?"{}":p.config);
-                            String v=cfg.optString("strength","");
-                            if(!v.isEmpty())strength=v;
-                        }catch(Throwable ignored){}
-                        styleEnabled.put(p.pluginId,strength);
-                    }else if(org.telegram.ox.prompt.OxPluginRegistry.KIND_SAFETY.equals(p.kind)){
-                        // 多条安全声明按「或」合并：任一插件开了某模式就生效。
-                        try{
-                            org.json.JSONObject cfg=new org.json.JSONObject(p.config==null||p.config.isEmpty()?"{}":p.config);
-                            java.util.Iterator<String> keys=cfg.keys();
-                            while(keys.hasNext()){
-                                String k=keys.next();
-                                if(cfg.optBoolean(k,false))safetySwitches.put(k,true);
-                            }
-                            hasSafety=true;
-                        }catch(Throwable ignored){}
-                    }else if(org.telegram.ox.prompt.OxPluginRegistry.KIND_NSFW.equals(p.kind)
-                            || org.telegram.ox.prompt.plugins.OxRoleplayPlugin.ID_MASTER_PET.equals(p.pluginId)
-                            || org.telegram.ox.prompt.plugins.OxRoleplayPlugin.ID_CNC.equals(p.pluginId)){
-                        // 角色扮演：最多取两个（合并时取更严格的边界）。
-                        if(roleplayInstances.length()<2){
-                            try{
-                                org.json.JSONObject cfg=new org.json.JSONObject(
-                                        p.config==null||p.config.isEmpty()?"{}":p.config);
-                                cfg.put("plugin_id",p.pluginId);
-                                if(!cfg.has("enabled"))cfg.put("enabled",true);
-                                roleplayInstances.put(cfg);
-                            }catch(Throwable ignored){}
-                        }
-                    }
-                }
-                android.content.Context hostContext=org.telegram.ox.OxRuntime.appOrNull();
-                StringBuilder injected=new StringBuilder();
-                if(!styleEnabled.isEmpty()){
-                    String text=buildPluginSection(hostContext,config.id,
-                            org.telegram.ox.pluginhost.OxPluginHostService.MSG_BUILD_STYLE,
-                            org.telegram.ox.pluginhost.OxPluginHostClient.encodePlugins(styleEnabled));
-                    if(!text.trim().isEmpty()){
-                        injected.append(org.telegram.ox.pluginhost.OxPluginHostClient.wrapUntrusted("style",text)).append("\n\n");
-                    }
-                }
-                if(hasSafety&&safetySwitches.length()>0){
-                    String text=buildPluginSection(hostContext,config.id,
-                            org.telegram.ox.pluginhost.OxPluginHostService.MSG_BUILD_SAFETY,
-                            safetySwitches.toString());
-                    if(!text.trim().isEmpty()){
-                        injected.append(org.telegram.ox.pluginhost.OxPluginHostClient.wrapUntrusted("safety",text)).append("\n\n");
-                    }
-                }
-                if(roleplayInstances.length()>0){
-                    String text=buildPluginSection(hostContext,config.id,
-                            org.telegram.ox.pluginhost.OxPluginHostService.MSG_BUILD_ROLEPLAY,
-                            roleplayInstances.toString());
-                    if(!text.trim().isEmpty()){
-                        injected.append(org.telegram.ox.pluginhost.OxPluginHostClient.wrapUntrusted("roleplay",text)).append("\n\n");
-                    }
-                }
-                if(injected.length()>0){
-                    system=system+"\n\n"+PLUGIN_TRUST_NOTE+"\n"+injected.toString().trim();
-                }
-            }
-            // R13：本轮插件加载成功 → 恢复健康（重起计数清零），崩溃次数保留用于诊断。
-            if(!pluginSkipped)org.telegram.ox.perf.OxProcessStore.healthy("plugin:"+config.id);
-        }catch(Throwable pluginFailure){
-            org.telegram.ox.OxRuntime.e("OxChatSession.plugins",pluginFailure);
-            // P7 接线：插件崩溃记进进程表。
-            //
-            // 为什么需要这一步：v4 P7 写了 OxProcessManager
-            // （三类进程隔离 + 崩溃计数 + 重起决策 + 放弃阈值），
-            // 但一处都没被调用。插件崩了只记一行日志，
-            // 下次还会崩，用户每次发消息都白等一次。
-            //
-            // 这里把「插件崩了」记进进程表。连续崩 3 次后
-            // OxProcessManager 会标记 given_up，下次可以据此跳过插件。
-            //
-            // 失败不影响聊天——记录崩溃本身不该再抛。
-            try{
-                String pid="plugin:"+config.id;
-                // R13：崩溃前保存快照（启用中的插件与强度），重起后可据此恢复
-                if(pluginRegistry().get(pid)==null){
-                    pluginRegistry().register(pid,org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN);
-                }
-                org.telegram.ox.perf.OxProcessManager.CrashEvent ev=
-                        org.telegram.ox.perf.OxProcessStore.crash(
-                                pid,org.telegram.ox.perf.OxProcessManager.TYPE_PLUGIN,
-                                String.valueOf(pluginFailure.getMessage()));
-                org.telegram.ox.OxRuntime.d("OxChatSession.pluginCrash: "+ev);
-            }catch(Throwable ignored){
-                // 记录崩溃失败不该影响聊天
-            }
-        }
+        system = withPlugins(system, config.id);
         if(groupId!=0)system+="\n\n每个成员独立回复当前消息；标为其他群成员的历史发言来自对方，不是你。当前轮其他成员的回复尚不可见。";
         if(!system.trim().isEmpty()){
             JSONArray withSystem=new JSONArray().put(new JSONObject().put("role","system").put("content",system));

@@ -395,9 +395,6 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         c2.addView(divider());
         c2.addView(actionRow("诊断信息", "", this::showContainerDiagnostics), lp());
         c2.addView(divider());
-        // P3-5：预览本次实际发送的完整提示词。
-        c2.addView(actionRow("提示词预览", null, this::showPromptPreview), lp());
-        c2.addView(divider());
         // 自检：真的走一遍 Agent 会走的 shell_in_container 工具。
         // 光有「已就绪」不代表 Agent 那条路通 —— 状态只看磁盘，
         // 而工具执行要走 OxContainerManager.run()，两者的失败点不一样
@@ -698,54 +695,37 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
     /**
-     * P3-5：预览本次实际发送的完整提示词。
+     * M4.2：预览本次实际发送的完整提示词。
      *
-     * <p>显示每块 token 数与总数，超限时指出是哪一块超了。
+     * <p>改前这里用一份写死的示例 Profile（`你是 {{char}}。今天是 {{date}}` 等占位符）
+     * 跑 `OxPromptAssembler`，与实际请求无关——「只注入不展示」。
+     * 现在直接取运行时同一套装配结果：人格 + 记忆 + 工具段 + 插件段。
      */
     private void showPromptPreview() {
         String body;
         try {
-            // 用当前 agent 的设定拼一个示例 Profile
-            org.telegram.ox.prompt.OxPromptProfile p =
-                    new org.telegram.ox.prompt.OxPromptProfile("preview", "预览");
-            p.setBlock("system", "你是 {{char}}。今天是 {{date}}。");
-            p.setBlock("persona", "温和、直接。");
-            p.setBlock("memory_core", "（记忆核心会在这里）");
-            p.setBlock("memory_top", "{{memory_top}}");
-            p.setBlock("style", "少用形容词。");
-            p.setBlock("user", "{{user}}：你好");
-
-            org.telegram.ox.prompt.OxPromptAssembler.Input in =
-                    new org.telegram.ox.prompt.OxPromptAssembler.Input(
-                            p,
-                            new java.util.ArrayList<>(),
-                            "（记忆核心会在这里）",
-                            "（记忆摘要会在这里）",
-                            "你好",
-                            "用户",
-                            "助手",
-                            System.currentTimeMillis(),
-                            128000,
-                            org.telegram.ox.prompt.OxEndpointCapability.Capability.full());
-
-            org.telegram.ox.prompt.OxPromptAssembler.Result r =
-                    org.telegram.ox.prompt.OxPromptAssembler.assemble(in);
-
+            String agentId = org.telegram.ox.OxMode.getActiveAgentId();
+            org.telegram.ox.OxAgent agent = org.telegram.ox.OxAgentStore.resolveActiveAgent();
+            String id = agent == null ? agentId : agent.id;
+            if (id == null || id.isEmpty()) {
+                org.telegram.ox.ui.component.OxDialog.alert(this, "提示词预览", "还没有 Agent，先去创建一个。");
+                return;
+            }
+            String system = org.telegram.ox.OxChatSession.previewSystemPrompt(id);
+            int chars = system.length();
+            // 粗略 token 估算：中文约 1 字 1 token，英文按字符均摊，仅用于判断有没有超量级。
+            int approxTokens = (int) Math.round(chars * 0.75);
             StringBuilder sb = new StringBuilder();
-            sb.append("每块 token 数：\n");
-            for (java.util.Map.Entry<String, Integer> e : r.blockTokens.entrySet()) {
-                sb.append("  ").append(e.getKey()).append("：")
-                        .append(e.getValue()).append(" token\n");
-            }
-            sb.append("总计：").append(r.totalTokens).append(" token\n");
-            if (r.overLimit) {
-                sb.append("超限：").append(r.overLimitBlock).append("\n");
-            }
+            sb.append("Agent：").append(agent == null ? id : (agent.name == null ? id : agent.name)).append("\n");
+            sb.append("长度：").append(chars).append(" 字符 · 约 ").append(approxTokens).append(" token\n");
             sb.append("────────\n");
-            sb.append(r.toPreviewText());
+            sb.append(system.trim().isEmpty() ? "（系统提示词为空：没有 AGENTS.md 内容，也没有启用记忆/插件）" : system);
+            sb.append("\n────────\n");
+            sb.append("说明：这是与真实请求同源的装配结果（人格 + 记忆 + 工具段 + 插件段）。")
+                    .append("AGENTS.md 原文没有被改动，记忆与时间等动态段每轮会变。");
             body = sb.toString();
         } catch (Throwable t) {
-            body = "预览失败：" + t.getMessage();
+            body = "预览失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
         }
         org.telegram.ox.ui.component.OxDialog.alert(this, "提示词预览", body);
     }
@@ -1666,7 +1646,11 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 这里单独加一行。
         c2.addView(row("群组", groupCountName(), () -> startActivity(
                 new Intent(this, org.telegram.ox.ui.agents.OxGroupPage.class))), lp());
-        col.addView(c2, lp());
+                c2.addView(divider());
+        // M4.2：预览本次请求真正会发送的系统提示词（与运行时同源）。
+        // 原来这一行挂在终端页的容器卡片里，且预览内容是写死的示例 Profile。
+        c2.addView(actionRow("提示词预览", "与真实请求同源", this::showPromptPreview), lp());
+col.addView(c2, lp());
 
         // R04 / D06：后置输出控制（三档）的规则管理与事件回流。
         col.addView(gap(GROUP_GAP));
