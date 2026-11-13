@@ -114,8 +114,20 @@ public class OxFilesActivity extends org.telegram.ox.ui.shell.OxMaterialActivity
     private void chooseAgent(){
         java.util.List<org.telegram.ox.OxAgent> agents=org.telegram.ox.OxAgentStore.listAgents();
         if(agents.isEmpty()){org.telegram.ox.ui.component.OxDialog.toast(this, "请先创建一个Agent");return;}
-        String[] labels=new String[agents.size()];for(int i=0;i<labels.length;i++)labels[i]=agents.get(i).name;
-        org.telegram.ox.ui.component.OxDialog.list(this,labels,which->{agentId=agents.get(which).id;refreshFiles();});
+        String[] labels=new String[agents.size()];
+        for(int i=0;i<labels.length;i++){
+            String name=agents.get(i).name==null||agents.get(i).name.isEmpty()
+                    ?agents.get(i).id:agents.get(i).name;
+            // 当前归属的 Agent 打上标记，避免用户切完不知道现在属于谁。
+            labels[i]=agents.get(i).id.equals(agentId)?name+"（当前）":name;
+        }
+        org.telegram.ox.ui.component.OxDialog.list(this,labels,which->{
+            org.telegram.ox.OxAgent picked=agents.get(which);
+            agentId=picked.id;
+            refreshFiles();
+            String name=picked.name==null||picked.name.isEmpty()?picked.id:picked.name;
+            org.telegram.ox.ui.component.OxDialog.toast(this,"已切换到 "+name+" 的设定文件");
+        });
     }
     @NonNull private java.io.File workspaceDir() throws java.io.IOException {
         return org.telegram.ox.OxWaifuStore.workspace(agentId);

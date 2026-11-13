@@ -440,7 +440,9 @@ public class OxFilesView extends FrameLayout {
         ImageView choose=org.telegram.ox.ui.shell.OxAction.icon(context,"more","更多",org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
         choose.setOnClickListener(v->{
             if (!(getContext() instanceof android.app.Activity)) return;
-            String[] labels = {"选择 Agent", "记忆设置", "高级设置"};
+            // M4.15：这一项切换的是「这些设定文件属于哪个 Agent」，不是选择某个文件。
+            // 标题已显示当前归属（设定文件 · X），菜单文案也按真实对象写。
+            String[] labels = {"切换归属 Agent", "记忆设置", "高级设置"};
             org.telegram.ox.ui.component.OxDialog.list(
                     (android.app.Activity) getContext(), labels, which -> {
                         if (which == 0) {
