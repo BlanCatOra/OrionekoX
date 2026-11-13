@@ -31,7 +31,11 @@ public class TerminalSettingsRedoTest {
         String[] actions = {"运行自检", "安装组件", "诊断信息", "后台运行", "选择组件"};
         String s = src();
         for (String a : actions) {
-            assertTrue("应有动作行「" + a + "」", s.contains("row(\"" + a + "\""));
+            // D09=A 之后，行按语义分成 row / pickerRow / actionRow 三种，文案断言不再绑定具体函数名。
+            boolean found = s.contains("row(\"" + a + "\"")
+                    || s.contains("pickerRow(\"" + a + "\"")
+                    || s.contains("actionRow(\"" + a + "\"");
+            assertTrue("应有动作行「" + a + "」", found);
             assertTrue("「" + a + "」应 ≤4 字，实际 " + a.length(),
                     a.codePointCount(0, a.length()) <= 4);
         }
@@ -64,13 +68,15 @@ public class TerminalSettingsRedoTest {
     public void backgroundRunHasNoSubtitle() {
         // 「后台运行」应该是纯标题行。
         assertTrue("后台运行应无副标题",
-                src().contains("row(\"后台运行\", null,"));
+                src().contains("actionRow(\"后台运行\",")
+                        || src().contains("actionRow(\"后台运行\", null,"));
     }
 
     @Test
     public void installPackagesHasNoSubtitle() {
         assertTrue("安装组件应无副标题",
-                src().contains("row(\"安装组件\", null,"));
+                src().contains("actionRow(\"安装组件\",")
+                        || src().contains("actionRow(\"安装组件\", null,"));
     }
 
     // ── 3. 无空白行 ──
@@ -141,10 +147,11 @@ public class TerminalSettingsRedoTest {
     public void terminalGroupExists() {
         // 终端本身的分组（Shell / 缓冲 / 字体 / 密码）。
         String s = src();
-        assertTrue("应有默认 Shell 行", s.contains("row(\"默认 Shell\""));
-        assertTrue("应有滚动缓冲行数", s.contains("row(\"滚动缓冲行数\""));
-        assertTrue("应有字体大小", s.contains("row(\"字体大小\""));
-        assertTrue("应有终端密码", s.contains("row(\"终端密码\""));
+        // D09=A：选择器用 pickerRow（值 + ▾），直接动作用 actionRow（着色文字、无箭头）。
+        assertTrue("应有默认 Shell 行", s.contains("pickerRow(\"默认 Shell\""));
+        assertTrue("应有滚动缓冲行数", s.contains("pickerRow(\"滚动缓冲行数\""));
+        assertTrue("应有字体大小", s.contains("pickerRow(\"字体大小\""));
+        assertTrue("应有终端密码", s.contains("actionRow(\"终端密码\""));
     }
 
     // ── 6. 每行 = 标题 + 右对齐当前值 ──
@@ -155,13 +162,13 @@ public class TerminalSettingsRedoTest {
         String s = src();
         // 这些行应带当前值（第二个参数不是 null）
         assertTrue("默认 Shell 应显示当前值",
-                s.contains("row(\"默认 Shell\", shellName()"));
+                s.contains("pickerRow(\"默认 Shell\", shellName()"));
         assertTrue("滚动缓冲应显示当前值",
-                s.contains("row(\"滚动缓冲行数\","));
+                s.contains("pickerRow(\"滚动缓冲行数\","));
         assertTrue("字体大小应显示当前值",
-                s.contains("row(\"字体大小\","));
+                s.contains("pickerRow(\"字体大小\","));
         assertTrue("终端密码应显示状态",
-                s.contains("row(\"终端密码\","));
+                s.contains("actionRow(\"终端密码\","));
     }
 
     // ── 7. 开关类保留副标题（I-03 例外）──

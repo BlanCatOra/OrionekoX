@@ -33,7 +33,9 @@ public class OxRebuildWiringTest {
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/ui/settings/OxSettingsSubActivity.java");
         if (src.isEmpty()) return;
         assertTrue("应有重建索引入口",
-                src.contains("row(\"重建索引\""));
+                src.contains("row(\"重建索引\"")
+                        || src.contains("actionRow(\"重建索引\"")
+                        || src.contains("pickerRow(\"重建索引\""));
         assertTrue("应调 OxRebuildRunner.run",
                 src.contains("OxRebuildRunner.run("));
         assertTrue("应调 OxRebuildRunner.pending",

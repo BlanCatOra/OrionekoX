@@ -355,22 +355,22 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     private void buildTerminal(@NonNull LinearLayout col) {
         col.addView(groupTitle("会话"), titleLp());
         LinearLayout c1 = card();
-        c1.addView(row("默认 Shell", shellName(),
+        c1.addView(pickerRow("默认 Shell", shellName(),
                 () -> pickShell(c1)), lp());
         c1.addView(divider());
         {
             int effRows = org.telegram.ox.OxMode.resolveTermBuffer();
             boolean explicit = org.telegram.ox.OxMode.hasTermBufferOverride();
-            c1.addView(row("滚动缓冲行数",
+            c1.addView(pickerRow("滚动缓冲行数",
                     effRows + " 行" + (explicit ? "" : " · 跟随档位"),
                     () -> pickBuffer(c1)), lp());
         }
         c1.addView(divider());
-        c1.addView(row("字体大小",
+        c1.addView(pickerRow("字体大小",
                 org.telegram.ox.OxMode.getTermFontSize() + "sp",
                 () -> pickFontSize(c1)), lp());
         c1.addView(divider());
-        c1.addView(row("终端密码", org.telegram.ox.OxMode.getTermSecret().isEmpty() ? "未配置" : "已配置",
+        c1.addView(actionRow("终端密码", org.telegram.ox.OxMode.getTermSecret().isEmpty() ? "未配置" : "已配置",
                 this::editTerminalSecret), lp());
         col.addView(c1, lp());
         col.addView(gap(GROUP_GAP));
@@ -385,17 +385,17 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     rebuild();
                 }), lp());
         c2.addView(divider());
-        c2.addView(row("镜像源", mirrorName(), () -> pickMirror(c2)), lp());
+        c2.addView(pickerRow("镜像源", mirrorName(), () -> pickMirror(c2)), lp());
         c2.addView(divider());
-        c2.addView(row("系统版本", org.telegram.ox.OxMode.getContainerVersion(),
+        c2.addView(pickerRow("系统版本", org.telegram.ox.OxMode.getContainerVersion(),
                 () -> pickVersion(c2)), lp());
         c2.addView(divider());
-        c2.addView(row("安装状态", containerStateLabel(), this::installContainer), lp());
+        c2.addView(actionRow("安装状态", containerStateLabel(), this::installContainer), lp());
         c2.addView(divider());
-        c2.addView(row("诊断信息", "", this::showContainerDiagnostics), lp());
+        c2.addView(actionRow("诊断信息", "", this::showContainerDiagnostics), lp());
         c2.addView(divider());
         // P3-5：预览本次实际发送的完整提示词。
-        c2.addView(row("提示词预览", null, this::showPromptPreview), lp());
+        c2.addView(actionRow("提示词预览", null, this::showPromptPreview), lp());
         c2.addView(divider());
         // 自检：真的走一遍 Agent 会走的 shell_in_container 工具。
         // 光有「已就绪」不代表 Agent 那条路通 —— 状态只看磁盘，
@@ -403,7 +403,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // （loader、绑定项、proot 参数）。这一行把工具本身跑一次给结论。
         // H-02：副标题原来是「跑一次 shell_in_container」——内部函数名，用户看不懂。
         // 标题「运行自检」已经说清动作，不需要副标题。
-        c2.addView(row("运行自检", null, this::runContainerSelfTest), lp());
+        c2.addView(actionRow("运行自检", null, this::runContainerSelfTest), lp());
         c2.addView(divider());
         // 后台运行的真实边界（I05）。
         //
@@ -411,7 +411,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 什么情况下会被系统停。写清楚能做什么、不能保证什么，比含糊的
         // 「永不被杀」有用——后者是做不到的承诺。
         // I-03：删掉「能做什么、不保证什么」这种口语化长句。
-        c2.addView(row("后台运行", null, this::showBackgroundLimits), lp());
+        c2.addView(actionRow("后台运行", null, this::showBackgroundLimits), lp());
         col.addView(c2, lp());
 
         // 组件：勾选是意图，装没装是事实，分开显示（J05）。
@@ -419,15 +419,15 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         col.addView(groupTitle("组件"), titleLp());
         LinearLayout c3 = card();
         int picked = org.telegram.ox.OxContainerPackages.selected().size();
-        c3.addView(row("选择组件",
+        c3.addView(pickerRow("选择组件",
                 picked == 0 ? "未选" : picked + " 个已勾选",
                 this::pickPackages), lp());
         c3.addView(divider());
-        c3.addView(row("安装组件", null, this::installPackages), lp());
+        c3.addView(actionRow("安装组件", null, this::installPackages), lp());
         c3.addView(divider());
         // R04：结束后可回看真实结果。
         int logCount = org.telegram.ox.OxPlanLog.read(this).size();
-        c3.addView(row("执行记录",
+        c3.addView(actionRow("执行记录",
                 logCount == 0 ? "还没有记录" : logCount + " 条",
                 this::showPlanLog), lp());
         col.addView(c3, lp());
@@ -906,7 +906,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // ── 日志与诊断 ──
         col.addView(groupTitle("日志与诊断"));
         LinearLayout cLog = card();
-        cLog.addView(row("日志级别", org.telegram.ox.OxMode.getLogLevel(), () -> {
+        cLog.addView(pickerRow("日志级别", org.telegram.ox.OxMode.getLogLevel(), () -> {
             String[] levels = {"仅错误", "标准", "详细"};
             org.telegram.ox.ui.component.OxDialog.dropdown(this, levels,
                     indexOfLevel(org.telegram.ox.OxMode.getLogLevel()), i -> {
@@ -924,7 +924,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             startActivity(it);
         }), lp());
         cLog.addView(divider());
-        cLog.addView(row("进程与故障恢复", processHealthSummary(),
+        cLog.addView(actionRow("进程与故障恢复", processHealthSummary(),
                 this::showProcessHealth), lp());
         col.addView(cLog, lp());
         col.addView(noteText("诊断报告包含设备信息、崩溃日志、最近的错误记录。"
@@ -934,7 +934,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // ── 数据 ──
         col.addView(groupTitle("数据"));
         LinearLayout cData = card();
-        cData.addView(row("清除搜索历史", "", () -> {
+        cData.addView(actionRow("清除搜索历史", "", () -> {
             org.telegram.ox.ui.component.OxDialog.confirm(this, "清除搜索历史",
                     "只清搜索框里的历史记录，不动对话和记忆。", "清除", () -> {
                         org.telegram.ox.OxMode.clearSearchHistory();
@@ -1108,7 +1108,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         {
             int effRecall = org.telegram.ox.perf.OxPerfBudget.forAgentRecall(0);
             boolean explicit = org.telegram.ox.OxMode.hasMemoryRecallOverride();
-            c2.addView(row("召回条数",
+            c2.addView(pickerRow("召回条数",
                     effRecall + " 条" + (explicit ? "" : " · 跟随档位"),
                     () -> editRecall()), lp());
         }
@@ -1129,7 +1129,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         String idxValue = pendingIdx == null
                 ? "未重建"
                 : (pendingIdx.processed + "/" + pendingIdx.total + " 可续");
-        cIdx.addView(row("重建索引", idxValue, () -> {
+        cIdx.addView(actionRow("重建索引", idxValue, () -> {
             org.telegram.ox.OxAgent rebuildAgent = firstAgent();
             if (rebuildAgent == null || rebuildAgent.id == null
                     || rebuildAgent.id.isEmpty()) {
@@ -1630,10 +1630,10 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
 
         col.addView(groupTitle("模型"), titleLp());
         LinearLayout c1 = card();
-        c1.addView(row("默认模型", org.telegram.ox.OxMode.getModelLabel(),
+        c1.addView(pickerRow("默认模型", org.telegram.ox.OxMode.getModelLabel(),
                 () -> pickModel(c1)), lp());
         c1.addView(divider());
-        c1.addView(row("温度",
+        c1.addView(pickerRow("温度",
                 String.format(java.util.Locale.US, "%.1f",
                         org.telegram.ox.OxMode.getTemperature()),
                 () -> pickTemperature(c1)), lp());
@@ -1675,7 +1675,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 new Intent(this, OxSettingsSubActivity.class)
                         .putExtra(EXTRA_PAGE, PAGE_GUARD))), lp());
         c3.addView(divider());
-        c3.addView(row("最近判定", guardEventSummary(guardAgentId),
+        c3.addView(actionRow("最近判定", guardEventSummary(guardAgentId),
                 () -> showGuardEvents(guardAgentId)), lp());
         col.addView(c3, lp());
     }
@@ -1843,7 +1843,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             for (int i = 0; i < builtins.size(); i++) {
                 if (i > 0) c1.addView(divider());
                 final org.telegram.ox.guard.OxRuleStore.Rule r = builtins.get(i);
-                c1.addView(row(guardBuiltinName(r), guardActionLabel(r.action) + " · 只读",
+                c1.addView(actionRow(guardBuiltinName(r), guardActionLabel(r.action) + " · 只读",
                         () -> showGuardBuiltin(r)), lp());
             }
         }
@@ -1860,12 +1860,12 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             for (int i = 0; i < customs.size(); i++) {
                 if (i > 0) c2.addView(divider());
                 final org.telegram.ox.guard.OxRuleStore.Rule r = customs.get(i);
-                c2.addView(row(guardRuleTitle(r), guardRuleValue(r),
+                c2.addView(actionRow(guardRuleTitle(r), guardRuleValue(r),
                         () -> showGuardRuleActions(agentId, r)), lp());
             }
         }
         c2.addView(divider());
-        c2.addView(row("新建规则", "正则 / 包含文字 · 拦截 / 脱敏 / 提醒",
+        c2.addView(actionRow("新建规则", "正则 / 包含文字 · 拦截 / 脱敏 / 提醒",
                 () -> showGuardRuleEditor(agentId, null)), lp());
         col.addView(c2, lp());
         col.addView(noteText("权重只影响向量灰区的灵敏度：正则与字面快路命中即执行，不看权重。"
@@ -1882,12 +1882,12 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             for (int i = 0; i < events.size(); i++) {
                 if (i > 0) c3.addView(divider());
                 final org.telegram.ox.guard.OxOutputEventStore.EventRecord e = events.get(i);
-                c3.addView(row(guardVerdictLabel(e.verdict) + " · " + guardTierLabel(e.tier),
+                c3.addView(actionRow(guardVerdictLabel(e.verdict) + " · " + guardTierLabel(e.tier),
                         guardEventLine(e), () -> showGuardEventDetail(agentId, e)), lp());
             }
         }
         c3.addView(divider());
-        c3.addView(row("查看全部判定", "最多 20 条", () -> showGuardEvents(agentId)), lp());
+        c3.addView(actionRow("查看全部判定", "最多 20 条", () -> showGuardEvents(agentId)), lp());
         col.addView(c3, lp());
         col.addView(noteText("误报可在本页或聊天里长按被拦截的消息标记；"
                 + "标记后退回对应规则调权重或停用，形成闭环。"), lp());
@@ -2616,14 +2616,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 原来这里是直接切换开关，而 buildLook 排版组里的「动效」是弹两档
         // 选择器 + 播一次预览——同一件事两个入口两种交互，用户不知道
         // 哪个才是「完整/减少」的正式设置。统一到 pickMotionMode。
-        accessibility.addView(row("动效模式",
+        accessibility.addView(pickerRow("动效模式",
                 org.telegram.ox.OxMode.isReducedMotion() ? "减少动态" : "完整",
                 this::pickMotionMode), lp());
         accessibility.addView(divider());
         // 无障碍服务授权（S02）。
         // 状态每次都读系统设置的实际启用列表，不缓存——跳转不等于授权，
         // 用户从系统设置回来必须重新查。
-        accessibility.addView(row("无障碍服务",
+        accessibility.addView(actionRow("无障碍服务",
                 org.telegram.ox.OxAccessibility.granted(this) ? "已开启" : "未开启",
                 this::openAccessibilitySettings), lp());
         col.addView(accessibility, lp());
@@ -2773,7 +2773,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             org.telegram.ox.ui.shell.OxEffect.Spec spec = e.getValue();
             boolean on = org.telegram.ox.ui.shell.OxEffect.enabled(spec.id);
             String value = reduced ? "已停用" : (on ? "开启" : "关闭");
-            android.view.View rowView = row(spec.label, value, () -> {
+            android.view.View rowView = actionRow(spec.label, value, () -> {
                 if (reduced) {
                     toast("减少动态开启时特效不可用。");
                     return;
@@ -2836,7 +2836,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 可以调整为我之前说过的非瀑布流首页」。
         col.addView(groupTitle("首页布局"), titleLp());
         LinearLayout layoutCard = card();
-        layoutCard.addView(row("布局", homeLayoutLabel(), () -> {
+        layoutCard.addView(pickerRow("布局", homeLayoutLabel(), () -> {
             String[] labels = {"瀑布流", "列表", "紧凑"};
             String[] keys = {"waterfall", "list", "compact"};
             int cur = 0;
@@ -2854,7 +2854,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 2026-11-12：头像形状（UI-05/06/14 缺口之一）。
         col.addView(groupTitle("头像"), titleLp());
         LinearLayout avatarCard = card();
-        avatarCard.addView(row("形状", avatarShapeLabel(), () -> {
+        avatarCard.addView(pickerRow("形状", avatarShapeLabel(), () -> {
             String[] labels = {"圆形", "圆角方形", "方形"};
             String[] keys = {"circle", "rounded", "square"};
             int cur = 0;
@@ -2871,7 +2871,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 2026-11-12：全局透明度（UI-05/06/14 缺口之一）。
         col.addView(groupTitle("透明度"), titleLp());
         LinearLayout opacityCard = card();
-        opacityCard.addView(row("全局透明度", org.telegram.ox.OxMode.getGlobalOpacity() + "%",
+        opacityCard.addView(pickerRow("全局透明度", org.telegram.ox.OxMode.getGlobalOpacity() + "%",
                 this::showOpacityPicker), lp());
         col.addView(opacityCard, lp());
         col.addView(noteText("100% 不透明（默认）。调低后聊天页背景变透，能看见下层。"), lp());
@@ -2887,7 +2887,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 之前只有「恢复到导入前皮肤」（P03），那是撤销一次导入；
         // 这个是把所有皮肤改动清空回出厂状态。
         c1.addView(divider());
-        c1.addView(row("恢复原生默认", "", () -> {
+        c1.addView(actionRow("恢复原生默认", "", () -> {
             org.telegram.ox.ui.component.OxDialog.confirm(this, "恢复原生默认",
                     "清空所有皮肤改动（配色、微调、元素覆盖），回到出厂外观。"
                             + "对话、记忆、Agent 配置不受影响。",
@@ -2901,7 +2901,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
             c1.addView(statusRow("深色风格", "—"), lp());
         } else {
-            c1.addView(row("深色风格", darkStyleName(), () -> org.telegram.ox.ui.skin.DarkStylePicker.show(this,
+            c1.addView(pickerRow("深色风格", darkStyleName(), () -> org.telegram.ox.ui.skin.DarkStylePicker.show(this,
                     org.telegram.ox.ui.skin.SkinSwitcher.getStyle(this),style->{
                         org.telegram.ox.ui.skin.SkinSwitcher.setStyle(this,style);
                         if(org.telegram.ox.ui.skin.SkinSwitcher.applyStyle(this,style))recreate();
@@ -2912,14 +2912,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
             startActivity(new Intent(this, OxTuneActivity.class));
         }), lp());
         c1.addView(divider());
-        c1.addView(row("导入皮肤", ".oxtheme / theme.json", this::pickSkinToImport), lp());
+        c1.addView(pickerRow("导入皮肤", ".oxtheme / theme.json", this::pickSkinToImport), lp());
         c1.addView(divider());
-        c1.addView(row("导出皮肤", ".oxtheme 包", () -> confirmSkinExport(c1)), lp());
+        c1.addView(actionRow("导出皮肤", ".oxtheme 包", () -> confirmSkinExport(c1)), lp());
         c1.addView(divider());
         // P03：原皮肤可保留和恢复。导入前会自动备份，这里给恢复入口。
         int backupCount = new org.telegram.ox.ui.skin.SkinStore(getFilesDir())
                 .listBackups().size();
-        c1.addView(row("恢复备份",
+        c1.addView(pickerRow("恢复备份",
                 backupCount == 0 ? "还没有备份" : backupCount + " 个备份",
                 () -> pickBackup()), lp());
         col.addView(c1, lp());
@@ -2934,11 +2934,11 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                 () -> startActivity(new Intent(this, OxTypographyPage.class))), lp());
         c2.addView(divider());
         // Q04：动效要有可操作预览，不能只给一个开关。
-        c2.addView(row("动效", org.telegram.ox.OxMode.isReducedMotion() ? "减少动态" : "完整",
+        c2.addView(pickerRow("动效", org.telegram.ox.OxMode.isReducedMotion() ? "减少动态" : "完整",
                 this::pickMotionMode), lp());
         c2.addView(divider());
         // H-02：副标题「点一下看当前模式」是动作说明，标题「预览动效」已经够了。
-        c2.addView(row("预览动效", null, this::previewMotion), lp());
+        c2.addView(actionRow("预览动效", null, this::previewMotion), lp());
         col.addView(c2, lp());
     }
 
@@ -3378,7 +3378,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         col.addView(strengths, lp());
         col.addView(gap(GROUP_GAP));
         LinearLayout reset = card();
-        reset.addView(row("恢复默认背景", "柔化可辨认", () -> {
+        reset.addView(actionRow("恢复默认背景", "柔化可辨认", () -> {
             org.telegram.ox.OxMode.resetWallpaperStrengths();
             rebuild();
         }), lp());
@@ -3530,20 +3530,48 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         return t;
     }
 
-    /** 一行：名称 + 当前值 + 右箭头。 */
-    /** D09=A / M1.4：纯状态行（不可点、无右箭头、无按压高亮）。 */
-    @NonNull
-    private View statusRow(@NonNull String label, @Nullable String value) {
-        return org.telegram.ox.ui.settings.OxRows.statusRow(
-                this, label, value == null ? "" : value);
+    /**
+     * D09=A：行的语义统一由这里决定。
+     *
+     * <ul>
+     *   <li>{@code MODE_NAV}：跳新页，右侧 ›；</li>
+     *   <li>{@code MODE_PICKER}：本页弹选择器，右侧 ▾；</li>
+     *   <li>{@code MODE_ACTION}：本页直接动作，无箭头，名称用强调色；</li>
+     *   <li>{@code MODE_STATUS}：纯状态，不可点、无箭头。</li>
+     * </ul>
+     */
+    private static final int MODE_NAV = 1;
+    private static final int MODE_PICKER = 2;
+    private static final int MODE_ACTION = 3;
+
+    private View row(@NonNull String label, @Nullable String value, @Nullable Runnable onClick) {
+        return rowInternal(label, value, onClick, MODE_NAV);
     }
 
-    @NonNull
-    /** value 可以为 null——若 onClick 为空自动降级为纯状态行，绝不抛 NPE。 */
-    private View row(@NonNull String label, @Nullable String value,
-                     @Nullable Runnable onClick) {
+    /** 纯状态行：不可点击、无箭头。 */
+    private View statusRow(@NonNull String label, @Nullable String value) {
+        return statusRowInternal(label, value);
+    }
+
+    /** 本页弹出选择器：显示当前值 + ▾。 */
+    private View pickerRow(@NonNull String label, @Nullable String value, @NonNull Runnable onClick) {
+        return rowInternal(label, value, onClick, MODE_PICKER);
+    }
+
+    /** 本页直接动作：着色文字、无箭头（值可留空）。 */
+    private View actionRow(@NonNull String label, @Nullable String value, @NonNull Runnable onClick) {
+        return rowInternal(label, value, onClick, MODE_ACTION);
+    }
+
+    /** 本页直接动作：无值。 */
+    private View actionRow(@NonNull String label, @NonNull Runnable onClick) {
+        return actionRow(label, "", onClick);
+    }
+
+    private View rowInternal(@NonNull String label, @Nullable String value,
+                             @Nullable Runnable onClick, int mode) {
         if (onClick == null) {
-            return statusRow(label, value);
+            return statusRowInternal(label, value);
         }
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
@@ -3551,8 +3579,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         line.setPadding(dp(ROW_PAD_H), 0, dp(ROW_PAD_H), 0);
         line.setMinimumHeight(dp(ROW_H));
         line.setClickable(true);
-        // F-09：设置行。
-        line.setContentDescription("\u8bbe\u7f6e\u884c");
+        line.setContentDescription(mode == MODE_ACTION ? "操作" : "设置行");
         line.setFocusable(true);
 
         TextView name = new TextView(this);
@@ -3561,7 +3588,8 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         name.setTypeface(OxFonts.regular(this));
         name.setIncludeFontPadding(false);
         name.setSingleLine(true);
-        name.setTextColor(color("foreground", 0xFF0A251F));
+        name.setTextColor(mode == MODE_ACTION
+                ? color("accent", 0xFFC8EF6A) : color("foreground", 0xFF0A251F));
         line.addView(name, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -3578,20 +3606,69 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
                     ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        ImageView chev = new ImageView(this);
-        chev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
-        chev.setColorFilter(color("muted", 0xFF666D60));
-        // J-03：点击时箭头右移 2dp 再回弹，需要按 tag 找到它。
-        chev.setTag("chevron");
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                dp(ROW_CHEV), dp(ROW_CHEV));
-        clp.leftMargin = dp(ROW_CHEV_GAP);
-        line.addView(chev, clp);
+        if (mode == MODE_NAV || mode == MODE_PICKER) {
+            if (mode == MODE_PICKER) {
+                TextView caret = new TextView(this);
+                caret.setText("\u25be");
+                caret.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
+                caret.setTypeface(OxFonts.regular(this));
+                caret.setIncludeFontPadding(false);
+                caret.setTextColor(color("muted", 0xFF666D60));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.leftMargin = dp(ROW_CHEV_GAP);
+                line.addView(caret, clp);
+            } else {
+                ImageView chev = new ImageView(this);
+                chev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
+                chev.setColorFilter(color("muted", 0xFF666D60));
+                chev.setTag("chevron");
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        dp(ROW_CHEV), dp(ROW_CHEV));
+                clp.leftMargin = dp(ROW_CHEV_GAP);
+                line.addView(chev, clp);
+            }
+        }
 
         line.setOnClickListener(v -> onClick.run());
-        // J-03：整行背景色变化 + 箭头右移，替代缩放。
         org.telegram.ox.ui.settings.OxRows.hoverHighlight(line);
+        return line;
+    }
+
+    /** 纯状态行：不可点击、无箭头。 */
+    private View statusRowInternal(@NonNull String label, @Nullable String value) {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(ROW_PAD_H), 0, dp(ROW_PAD_H), 0);
+        line.setMinimumHeight(dp(ROW_H));
+        line.setClickable(false);
+        line.setFocusable(false);
+        line.setContentDescription(value == null || value.isEmpty()
+                ? label : label + "：" + value);
+        TextView name = new TextView(this);
+        name.setText(label);
+        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_SP);
+        name.setTypeface(OxFonts.regular(this));
+        name.setIncludeFontPadding(false);
+        name.setSingleLine(true);
+        name.setTextColor(color("foreground", 0xFF0A251F));
+        line.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (value != null && !value.isEmpty()) {
+            TextView v = new TextView(this);
+            v.setText(value);
+            v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, ROW_VALUE_SP);
+            v.setTypeface(OxFonts.regular(this));
+            v.setIncludeFontPadding(false);
+            v.setSingleLine(true);
+            v.setTextColor(color("muted", 0xFF666D60));
+            line.addView(v, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         return line;
     }
 
