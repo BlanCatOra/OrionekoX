@@ -134,7 +134,7 @@ public class OxSkillsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
     private View buildRow(@NonNull OxSkillStore.Skill skill) {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
-        block.addView(OxRows.row(this,
+        block.addView(OxRows.pickerRow(this,
                 skill.name == null || skill.name.isEmpty() ? skill.id : skill.name,
                 skill.description == null ? "" : clip(skill.description, 24),
                 () -> showSkill(skill)));

@@ -232,7 +232,8 @@ public class OxGroupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
                 }
                 if (members.size() > 3) who.append(" …");
                 final long target = id;
-                card.addView(OxRows.row(this,
+                // 群组卡片行：本页切换当前会话，不跳新页 → 动作行（无 ›）。
+                card.addView(OxRows.actionRow(this,
                         OxGroupStore.groupName(id) == null
                                 || OxGroupStore.groupName(id).isEmpty()
                                 ? "群 " + id : OxGroupStore.groupName(id),
@@ -280,7 +281,7 @@ public class OxGroupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
         List<OxAgent> members=OxGroupStore.agents(chatId);
         if(members.isEmpty())content.addView(OxRows.note(this,"还没有 Agent，可以拉成员进群。"),OxRows.lp(this));
-        for(OxAgent member:members)content.addView(OxRows.row(this,member.name==null?member.id:member.name,modelLabel(member),()->{
+        for(OxAgent member:members)content.addView(OxRows.actionRow(this,member.name==null?member.id:member.name,modelLabel(member),()->{
             if(membersDialog!=null)membersDialog.dismiss();confirmRemove(member);
         }),OxRows.lp(this));
         content.addView(OxRows.gap(this,16));content.addView(OxRows.primaryButton(this,"拉 Agent 进群",()->{if(membersDialog!=null)membersDialog.dismiss();pickAgentToAdd();}),OxRows.lp(this));

@@ -150,7 +150,7 @@ public class OxWorkspacePage extends org.telegram.ox.ui.shell.OxMaterialActivity
             if (i > 0) box.addView(OxRows.divider(this));
             OxAgent a = agents.get(i);
             String name = a.name == null || a.name.isEmpty() ? a.id : a.name;
-            box.addView(OxRows.row(this, name, fileCount(a.id), () -> {
+            box.addView(OxRows.actionRow(this, name, fileCount(a.id), () -> {
                 openAgentId = a.id;
                 path = "";
                 listingAgents = false;
@@ -201,7 +201,7 @@ public class OxWorkspacePage extends org.telegram.ox.ui.shell.OxMaterialActivity
             if (shown > 0) box.addView(OxRows.divider(this));
             shown++;
             String size = f.isDirectory() ? "目录" : humanSize(f.length());
-            box.addView(OxRows.row(this, f.getName(), size, () -> {
+            box.addView(OxRows.actionRow(this, f.getName(), size, () -> {
                 if (f.isDirectory()) {
                     path = path.isEmpty() ? f.getName() : path + "/" + f.getName();
                     rebuild();

@@ -261,10 +261,13 @@ public final class OxStartupSettingsActivity extends OxMaterialActivity {
                 OxMode.getSplashPolicy()), 13, false);
         value.setTextColor(OxMaterial.muted(SkinEngine.isDark()));
         row.addView(value, new LinearLayout.LayoutParams(-2, -2));
-        ImageView chev = new ImageView(this);
-        chev.setImageDrawable(new OxIconDrawable(OxIcons.get("chevron")));
-        chev.setColorFilter(OxMaterial.muted(SkinEngine.isDark()));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        // D09=A / M5.6：这一行是本页弹出选择器，用 ▾ 而不是跳页的 ›。
+        TextView chev = new TextView(this);
+        chev.setText("\u25be");
+        chev.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        chev.setIncludeFontPadding(false);
+        chev.setTextColor(OxMaterial.muted(SkinEngine.isDark()));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
         clp.leftMargin = dp(8);
         row.addView(chev, clp);
         row.setEnabled(!saving);

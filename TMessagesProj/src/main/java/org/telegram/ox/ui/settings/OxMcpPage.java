@@ -199,7 +199,7 @@ public class OxMcpPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
             counted = 0;
         }
         final int toolCount = counted;
-        tools.addView(OxRows.row(this, "已注册 MCP 工具",
+        tools.addView(OxRows.actionRow(this, "已注册 MCP 工具",
                 toolCount < 0 ? "未知" : String.valueOf(toolCount),
                 () -> OxDialog.alert(this, "MCP 工具",
                         toolCount <= 0
@@ -211,10 +211,10 @@ public class OxMcpPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
 
         col.addView(OxRows.groupTitle(this, "推荐服务器"), OxRows.lp(this));
         LinearLayout rec = OxRows.card(this);
-        rec.addView(OxRows.row(this, "DeepWiki",
+        rec.addView(OxRows.actionRow(this, "DeepWiki",
                 "代码库问答", () -> addRecommended("DeepWiki", "https://mcp.deepwiki.com/mcp")));
         rec.addView(OxRows.divider(this));
-        rec.addView(OxRows.row(this, "Context7",
+        rec.addView(OxRows.actionRow(this, "Context7",
                 "库文档查询", () -> addRecommended("Context7", "https://mcp.context7.com/mcp")));
         col.addView(rec, OxRows.lp(this));
 
