@@ -710,39 +710,124 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         d.show();
     }
 
-    /** 删除 Agent。 */
+    /**
+     * M4.14：删除 Agent 的确认面板。
+     *
+     * <p>原来是一个普通确认框，只写「对话记录和设定文件都会删掉」。现在改成带抓手的
+     * 底部面板，逐项列出实际会删什么、会影响什么，再确认；取消什么都不动。
+     */
     private void deleteAgent(@NonNull OxAgentListView.Agent agent) {
-        org.telegram.ox.ui.component.OxDialog.confirm(
-                this,
-                "\u5220\u9664 Agent",
-                "\u5220\u9664\u540e\u5bf9\u8bdd\u8bb0\u5f55\u548c\u8bbe\u5b9a\u6587\u4ef6"
-                        + "\u90fd\u4f1a\u4e00\u5e76\u5220\u6389\uff0c\u4e0d\u80fd\u6062\u590d\u3002",
-                "\u5220\u9664",
-                () -> {
-                    try {
-                        boolean found = false;
-                        for (org.telegram.ox.OxAgent x :
-                                org.telegram.ox.OxAgentStore.listAgents()) {
-                            if (x.id.equals(agent.id)) {
-                                found = true;
-                                org.telegram.ox.OxAgentStore.deleteAgent(x.id);
-                                break;
-                            }
-                        }
-                        if (!found) throw new IllegalStateException("\u627e\u4e0d\u5230\u8fd9\u4e2a Agent");
-                        // M1.6\uff1a\u786e\u8ba4\u540e\u6838\u5bf9\u771f\u5b9e\u7ed3\u679c\uff0c\u5220\u4e0d\u6389\u5c31\u4e0d\u80fd\u63d0\u793a\u5df2\u5220\u9664\u3002
-                        for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
-                            if (x.id.equals(agent.id)) {
-                                throw new IllegalStateException("Agent \u4ecd\u5728\u5217\u8868\u4e2d");
-                            }
-                        }
-                        org.telegram.ox.ui.component.OxDialog.toast(this, "\u5df2\u5220\u9664");
-                        showList();
-                    } catch (Throwable t) {
-                        org.telegram.ox.ui.component.OxDialog.toast(this,
-                                "\u5220\u9664\u5931\u8d25\uff1a" + t.getMessage());
-                    }
-                }, true);
+        org.telegram.ox.OxAgent target = null;
+        for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
+            if (x.id.equals(agent.id)) { target = x; break; }
+        }
+        if (target == null) {
+            org.telegram.ox.ui.component.OxDialog.toast(this, "读不到这个 Agent");
+            return;
+        }
+        final org.telegram.ox.OxAgent victim = target;
+
+        android.app.Dialog dialog = new android.app.Dialog(this);
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        panel.setBackground(org.telegram.ox.ui.component.OxSheetChrome.panelBackground(
+                this, org.telegram.ox.ui.shell.OxMaterial.surface(SkinEngine.isDark())));
+        panel.addView(org.telegram.ox.ui.component.OxSheetChrome.handleArea(
+                this, SkinEngine.isDark() ? 0x55FFFFFF : 0x33000000, false));
+
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("删除 Agent");
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setTypeface(org.telegram.ox.ui.font.OxFonts.medium(this));
+        title.setIncludeFontPadding(false);
+        title.setTextColor(org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark()));
+        title.setPadding(dp(24), dp(4), dp(24), dp(6));
+        panel.addView(title);
+
+        android.widget.TextView victimView = new android.widget.TextView(this);
+        victimView.setText(victim.name == null || victim.name.isEmpty() ? victim.id : victim.name);
+        victimView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+        victimView.setPadding(dp(24), 0, dp(24), dp(12));
+        victimView.setTextColor(org.telegram.ox.ui.shell.OxMaterial.muted(SkinEngine.isDark()));
+        panel.addView(victimView);
+
+        // 逐项列出影响范围：条目本身可核对，而不是一句概括。
+        String[] impacts = {
+                "会话记录与全部消息",
+                "设定文件与工作区文件",
+                "记忆条目与检索索引",
+                "群成员身份（会从群里移除）",
+        };
+        android.widget.LinearLayout list = new android.widget.LinearLayout(this);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        list.setPadding(dp(24), 0, dp(24), dp(8));
+        for (String impact : impacts) {
+            android.widget.TextView row = new android.widget.TextView(this);
+            row.setText("· " + impact);
+            row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+            row.setPadding(0, dp(6), 0, dp(6));
+            row.setTextColor(org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark()));
+            list.addView(row);
+        }
+        panel.addView(list);
+
+        android.widget.TextView warn = new android.widget.TextView(this);
+        warn.setText("删除后不能恢复。若要保留，请先到「数据与备份」导出。");
+        warn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        warn.setPadding(dp(24), dp(4), dp(24), dp(16));
+        warn.setTextColor(0xFFA32B22);
+        panel.addView(warn);
+
+        android.widget.LinearLayout actions = new android.widget.LinearLayout(this);
+        actions.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        actions.setPadding(dp(24), 0, dp(24), dp(20));
+
+        android.widget.TextView cancel = new android.widget.TextView(this);
+        cancel.setText("取消");
+        cancel.setGravity(android.view.Gravity.CENTER);
+        cancel.setPadding(0, dp(14), 0, dp(14));
+        cancel.setClickable(true);
+        org.telegram.ox.ui.shell.OxAction.apply(cancel,
+                org.telegram.ox.ui.shell.OxAction.Role.SECONDARY);
+        android.widget.LinearLayout.LayoutParams cLp =
+                new android.widget.LinearLayout.LayoutParams(0, -2, 1f);
+        cLp.rightMargin = dp(8);
+        actions.addView(cancel, cLp);
+
+        android.widget.TextView confirm = new android.widget.TextView(this);
+        confirm.setText("删除");
+        confirm.setGravity(android.view.Gravity.CENTER);
+        confirm.setPadding(0, dp(14), 0, dp(14));
+        confirm.setClickable(true);
+        org.telegram.ox.ui.shell.OxAction.apply(confirm,
+                org.telegram.ox.ui.shell.OxAction.Role.DANGER);
+        actions.addView(confirm, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        panel.addView(actions);
+
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dialog.setContentView(panel);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        confirm.setOnClickListener(v -> {
+            boolean deleted = org.telegram.ox.OxAgentStore.deleteAgentWithRefs(this, victim.id);
+            dialog.dismiss();
+            if (deleted) {
+                org.telegram.ox.ui.component.OxDialog.toast(this, "已删除");
+                showList();
+            } else {
+                // 失败时目录已被回滚，数据保持原样。
+                org.telegram.ox.ui.component.OxDialog.alert(this, "删除未完成",
+                        "没有删干净，Agent 已恢复原样。请稍后重试，或先导出备份。");
+                showList();
+            }
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(0x66000000));
+            dialog.getWindow().setLayout(-1, -2);
+            dialog.getWindow().setGravity(android.view.Gravity.BOTTOM);
+        }
+        org.telegram.ox.ui.motion.OxMotion.sheetIn(panel);
     }
 
     /**

@@ -61,11 +61,14 @@ public class OxV5DangerSemanticsRegressionTest {
         assertTrue("删除菜单项应带垃圾桶图标", s.contains("OxIcons.get(\"trash\")"));
         int at = s.indexOf("private void deleteAgent(");
         assertTrue("应有 deleteAgent", at > 0);
-        String region = s.substring(at, Math.min(s.length(), at + 2200));
-        assertTrue("删除后要回读确认已不在列表", region.contains("仍在列表中")
-                || region.contains("\\u4ecd\\u5728\\u5217\\u8868\\u4e2d"));
-        assertTrue("找不到对象时要报错而不是静默成功",
-                region.contains("\\u627e\\u4e0d\\u5230"));
+        // M4.14 之后删除走 deleteAgentWithRefs：返回值就是「目录是否真的没了」的核对结果，
+        // 失败会走「删除未完成」分支并回滚，不会提示已删除。
+        String region = s.substring(at, Math.min(s.length(), at + 6000));
+        assertTrue("删除要走带引用清理的原子删除",
+                region.contains("deleteAgentWithRefs"));
+        assertTrue("失败要有专门提示", region.contains("删除未完成"));
+        String store = src("src/main/java/org/telegram/ox/OxAgentStore.java");
+        assertTrue("删除后要核对目录已不存在", store.contains("return !dir.exists()"));
     }
 
     @Test

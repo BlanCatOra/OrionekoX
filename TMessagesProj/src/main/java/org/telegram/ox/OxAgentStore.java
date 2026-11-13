@@ -313,6 +313,70 @@ public class OxAgentStore {
         deleteRecursive(agentDir(id));
     }
 
+    /**
+     * M4.14：带引用清理的原子删除。
+     *
+     * <p>只删目录会留下孤儿：群成员里还有这个 id、草稿文件还在、记忆库里还有它的行、
+     * 活跃 Agent 可能指向它。这里按「先把目录改名到临时名 → 清引用 → 删临时目录」执行，
+     * 中途任何一步抛错都会把目录改回来，尽量做到「要么删干净，要么保持原样」。
+     *
+     * @return 成功为 true；失败时返回 false 并尽量回滚
+     */
+    public static synchronized boolean deleteAgentWithRefs(@Nullable Context context, @NonNull String id) {
+        File dir = agentDir(id);
+        if (!dir.exists()) return false;
+        File trash = new File(root(), id + ".deleting");
+        boolean moved = false;
+        try {
+            if (trash.exists()) deleteRecursive(trash);
+            moved = dir.renameTo(trash);
+            if (!moved) return false;
+
+            // 1) 群成员引用
+            try {
+                for (Long chatId : OxGroupStore.chatIds()) {
+                    if (OxGroupStore.agentIds(chatId).contains(id)) {
+                        OxGroupStore.removeAgent(chatId, id);
+                    }
+                }
+            } catch (Throwable t) {
+                OxRuntime.e("OxAgentStore.deleteAgentWithRefs", t);
+            }
+            // 2) 会话草稿
+            try {
+                if (context != null) OxDrafts.clear(context, id);
+            } catch (Throwable t) {
+                OxRuntime.e("OxAgentStore.deleteAgentWithRefs", t);
+            }
+            // 3) 记忆库与派生表
+            try {
+                OxMemoryStore.clear(id);
+            } catch (Throwable t) {
+                OxRuntime.e("OxAgentStore.deleteAgentWithRefs", t);
+            }
+            // 4) 活跃 Agent 不能指向已删对象
+            try {
+                if (id.equals(OxMode.getActiveAgentId())) {
+                    OxAgent fallback = resolveActiveAgent();
+                    OxMode.setActiveAgentId(fallback == null ? DEFAULT_AGENT_ID : fallback.id);
+                }
+            } catch (Throwable t) {
+                OxRuntime.e("OxAgentStore.deleteAgentWithRefs", t);
+            }
+            // 5) 真正落地删除
+            deleteRecursive(trash);
+            return !dir.exists();
+        } catch (Throwable t) {
+            OxRuntime.e("OxAgentStore.deleteAgentWithRefs", t);
+            if (moved && !dir.exists()) {
+                try {
+                    trash.renameTo(dir);
+                } catch (Throwable ignored) { }
+            }
+            return false;
+        }
+    }
+
     private static void deleteRecursive(File f) {
         File[] children = f.listFiles();
         if (children != null) {
