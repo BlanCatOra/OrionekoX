@@ -39,7 +39,7 @@ final class RichTextStyle {
     static final float CODE_SP = 13f;
 
     /** 代码行高倍数。 */
-    static final float CODE_LINE_MULT = 1.35f;
+    static final float CODE_LINE_MULT = org.telegram.ox.OxTextMetrics.CODE;
 
     /** 表格字号。 */
     static final float TABLE_SP = 13f;

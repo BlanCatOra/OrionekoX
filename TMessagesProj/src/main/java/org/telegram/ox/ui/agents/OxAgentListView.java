@@ -64,7 +64,7 @@ public class OxAgentListView extends FrameLayout {
             getContext().getSharedPreferences("ox_agent_list",Context.MODE_PRIVATE)
                     .edit().putString("agent_order",android.text.TextUtils.join(",",ids)).apply();
         });
-        empty=new TextView(context);empty.setTextSize(15);empty.setIncludeFontPadding(false);empty.setLineSpacing(0,1.35f);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(32),dp(64),dp(32),dp(64));body.addView(empty,new LinearLayout.LayoutParams(-1,-2));column.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        empty=new TextView(context);empty.setTextSize(15);empty.setIncludeFontPadding(false);org.telegram.ox.OxTextMetrics.apply(empty, org.telegram.ox.OxTextMetrics.DIALOG);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(32),dp(64),dp(32),dp(64));body.addView(empty,new LinearLayout.LayoutParams(-1,-2));column.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         add=new TextView(context);add.setText("添加 Agent");add.setTextSize(14);add.setTypeface(org.telegram.ox.ui.font.OxFonts.medium(context));add.setContentDescription("添加 Agent");LinearLayout.LayoutParams addLp=new LinearLayout.LayoutParams(-1,-2);addLp.setMargins(dp(16),dp(8),dp(16),dp(16));column.addView(add,addLp);OxAction.apply(add,OxAction.Role.PRIMARY);add.setOnClickListener(v->createAgent());
         layout.setOnClickListener(v->{boolean next=!collection.cards();collection.mode(next,true);if(this.persistentLayout)getContext().getSharedPreferences("ox_agent_list",Context.MODE_PRIVATE).edit().putString("layout",next?"cards":"list").apply();updateLayoutDescription();});
         loadAgents();refresh();

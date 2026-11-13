@@ -41,10 +41,10 @@ final class OxAttachmentView extends LinearLayout {
         image.setContentDescription("聊天图片附件");
         image.setOutlineProvider(new ViewOutlineProvider(){@Override public void getOutline(View view,Outline outline){outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),dp(12));}});
         image.setClipToOutline(true);addView(image,new LayoutParams(-1,dp(180)));
-        label=new TextView(context);label.setTextSize(14);label.setLineSpacing(0,1.25f);
+        label=new TextView(context);label.setTextSize(14);org.telegram.ox.OxTextMetrics.apply(label, org.telegram.ox.OxTextMetrics.LABEL);
         label.setMaxLines(2);label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LayoutParams lp=new LayoutParams(-1,-2);lp.topMargin=dp(8);addView(label,lp);
-        meta=new TextView(context);meta.setTextSize(12);meta.setLineSpacing(0,1.2f);
+        meta=new TextView(context);meta.setTextSize(12);org.telegram.ox.OxTextMetrics.apply(meta, org.telegram.ox.OxTextMetrics.META);
         LayoutParams mp=new LayoutParams(-1,-2);mp.topMargin=dp(4);addView(meta,mp);
         setOnClickListener(v->open());image.setOnClickListener(v->open());label.setOnClickListener(v->open());
         org.telegram.ox.ui.motion.OxMotion.press(this);
@@ -119,7 +119,7 @@ final class OxAttachmentView extends LinearLayout {
     private static Activity activity(Context context){
         while(context instanceof ContextWrapper){if(context instanceof Activity)return (Activity)context;context=((ContextWrapper)context).getBaseContext();}return null;
     }
-    private static TextView text(Context context,String value){TextView view=new TextView(context);view.setText(value);view.setTextSize(15);view.setLineSpacing(0,1.35f);view.setTextColor(OxMaterial.foreground(SkinEngine.isDark()));return view;}
+    private static TextView text(Context context,String value){TextView view=new TextView(context);view.setText(value);view.setTextSize(15);org.telegram.ox.OxTextMetrics.apply(view, org.telegram.ox.OxTextMetrics.DIALOG);view.setTextColor(OxMaterial.foreground(SkinEngine.isDark()));return view;}
     static TextView fileNameLabel(Activity activity,String value){
         TextView view=text(activity,value);view.setMaxLines(2);view.setEllipsize(android.text.TextUtils.TruncateAt.END);
         // Selectable TextView keeps the full multi-line layout and suppresses

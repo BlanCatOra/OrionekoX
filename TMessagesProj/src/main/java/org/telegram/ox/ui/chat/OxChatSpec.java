@@ -390,6 +390,13 @@ public final class OxChatSpec {
     // 气泡样式走 OxMessageCardStyle.bubbleFor，圆角 / 透明度 / 描边统一。
 
     /** 形态：竖线 + 头像 + 文字，无气泡底。 */
+    /**
+     * 气泡正文最大宽度占屏幕宽度的比例。
+     *
+     * <p>气泡按内容收缩但不超过这个比例，避免长句铺满整行。
+     */
+    public static final float BUBBLE_MAX_WIDTH_FRACTION = 0.78f;
+
     public static final int BUBBLE_NONE = 0;
     /** 形态：用户消息带气泡底。 */
     public static final int BUBBLE_ON = 1;

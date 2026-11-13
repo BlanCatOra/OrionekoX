@@ -210,7 +210,7 @@ final class MessageRow extends FrameLayout {
         delivery.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         delivery.setTypeface(OxFonts.regular(context));
         delivery.setIncludeFontPadding(false);
-        delivery.setLineSpacing(0, 1.2f);
+        org.telegram.ox.OxTextMetrics.apply(delivery, org.telegram.ox.OxTextMetrics.META);
         LinearLayout.LayoutParams deliveryLp = new LinearLayout.LayoutParams(-1, -2);
         deliveryLp.topMargin = dp(8);
         content.addView(delivery, deliveryLp);
@@ -286,7 +286,7 @@ final class MessageRow extends FrameLayout {
         flatCode.setHorizontallyScrolling(false);
         flatCode.setPadding(0,dp(8),0,dp(8));
         flatBody.addView(flatCode, codeLp);
-        previewStatus=new TextView(context);previewStatus.setTextSize(12);previewStatus.setLineSpacing(0,1.3f);
+        previewStatus=new TextView(context);previewStatus.setTextSize(12);org.telegram.ox.OxTextMetrics.apply(previewStatus, org.telegram.ox.OxTextMetrics.DIALOG);
         previewStatus.setPadding(0,dp(8),0,dp(8));flatBody.addView(previewStatus,new LinearLayout.LayoutParams(-1,-2));
         openOutput=new TextView(context);openOutput.setText("查看完整输出");openOutput.setTextSize(12);
         openOutput.setContentDescription("查看完整工具输出");
@@ -531,7 +531,8 @@ final class MessageRow extends FrameLayout {
             //
             // 中文与西文之间加半角空格，读起来更透气。
             // 用 panguSafe 跳过代码块 / 行内代码 / URL——那些地方加空格会破坏内容。
-            body.setText(org.telegram.ox.OxText.panguSafe(trimBlankEdges(msg.text())));
+            body.setText(org.telegram.ox.OxText.panguSafe(
+                    org.telegram.ox.OxTextMetrics.collapseBlankLines(trimBlankEdges(msg.text()))));
         }
     }
 
@@ -705,7 +706,9 @@ final class MessageRow extends FrameLayout {
             bindBody(msg, attachmentOnly);
             flatRow.setVisibility(GONE);
             flatBody.setVisibility(GONE);
-            body.setGravity(out ? Gravity.END : Gravity.START);
+            // 消息气泡靠右或靠左由布局参数决定；气泡内文字统一左对齐。
+            // 按方向设置 gravity 会让用户消息的每一行都右对齐，多行中文行首参差。
+            body.setGravity(Gravity.START);
         }
 
         // 扁平行没有头像行，隐藏
@@ -843,7 +846,8 @@ final class MessageRow extends FrameLayout {
             // 气泡要按内容收缩，不能铺满整行。
             // body 原本是 MATCH_PARENT（3-7 布局正文占满宽度），
             // 直接加背景会变成整行底色，看起来不像气泡。
-            body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.78f));
+            body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels
+                    * OxChatSpec.BUBBLE_MAX_WIDTH_FRACTION));
             android.widget.LinearLayout.LayoutParams lp =
                     (android.widget.LinearLayout.LayoutParams) body.getLayoutParams();
             if (lp != null) {

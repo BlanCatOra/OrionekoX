@@ -145,7 +145,7 @@ public final class OxAttachmentController {
         return null;
     }
     private TextView text(String value,int sp) {
-        TextView text=new TextView(activity); text.setText(value); text.setTextSize(sp); text.setLineSpacing(0,1.35f);
+        TextView text=new TextView(activity); text.setText(value); text.setTextSize(sp); org.telegram.ox.OxTextMetrics.apply(text, org.telegram.ox.OxTextMetrics.DIALOG);
         text.setTextColor(OxMaterial.foreground(SkinEngine.isDark())); return text;
     }
     private int dp(int value) { return Math.round(value*activity.getResources().getDisplayMetrics().density); }

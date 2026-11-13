@@ -393,7 +393,7 @@ public class OxGroupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         OxChatSession.Question pending=state.question;
         if(pending==null){dismissPermission();return;}
         if(!started||pending.id.equals(questionId))return;
-        dismissPermission();questionId=pending.id;TextView body=new TextView(this);body.setText(pending.agentName+"\n"+pending.name+"("+clip(pending.args,500)+")");body.setTextSize(14);body.setLineSpacing(0,1.35f);body.setTextColor(org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark()));
+        dismissPermission();questionId=pending.id;TextView body=new TextView(this);body.setText(pending.agentName+"\n"+pending.name+"("+clip(pending.args,500)+")");body.setTextSize(14);org.telegram.ox.OxTextMetrics.apply(body, org.telegram.ox.OxTextMetrics.DIALOG);body.setTextColor(org.telegram.ox.ui.shell.OxMaterial.foreground(SkinEngine.isDark()));
         permissionDialog=OxDialog.formDialogValidated(this,"允许群成员执行工具？",body,"允许",()->{conversation.decide(pending.id,true);return true;},()->conversation.decide(pending.id,false));
     }
 
