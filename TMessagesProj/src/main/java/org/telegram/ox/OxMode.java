@@ -898,6 +898,41 @@ public class OxMode {
      *
      * @return 清了几条
      */
+    /** 最多保留的搜索历史条数。 */
+    public static final int SEARCH_HISTORY_MAX = 8;
+
+    /** 记录一次搜索关键词（去重、最近的排最前、最多 8 条）。 */
+    public static void addSearchHistory(@NonNull String query) {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) return;
+        java.util.List<String> list = new java.util.ArrayList<>(searchHistory());
+        list.remove(q);
+        list.add(0, q);
+        while (list.size() > SEARCH_HISTORY_MAX) list.remove(list.size() - 1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(list.get(i));
+        }
+        prefs().edit().putString("ox.search.history", sb.toString()).apply();
+    }
+
+    /** 当前搜索历史（最近的在前）。 */
+    @NonNull
+    public static java.util.List<String> searchHistory() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        try {
+            String raw = prefs().getString("ox.search.history", "");
+            if (raw == null || raw.trim().isEmpty()) return out;
+            for (String line : raw.split("\n")) {
+                String s = line.trim();
+                if (!s.isEmpty()) out.add(s);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
     public static int clearSearchHistory() {
         try {
             String raw = prefs().getString("ox.search.history", "");

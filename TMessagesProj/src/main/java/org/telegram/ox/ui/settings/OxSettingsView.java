@@ -277,6 +277,40 @@ public class OxSettingsView extends FrameLayout {
             "\u5173\u4e8e",   // 关于
     };
 
+    /** 点搜索条回调（打开设置内搜索）。 */
+    public interface OnSearch {
+        void onSearch();
+    }
+
+    @Nullable private OnSearch onSearch;
+
+    public void setOnSearch(@Nullable OnSearch l) {
+        this.onSearch = l;
+    }
+
+    /**
+     * 按关键词匹配设置行。
+     *
+     * @return 每项 {groupId, rowId, label, groupTitle}
+     */
+    @NonNull
+    public static java.util.List<String[]> searchRows(@NonNull String query) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        if (q.isEmpty()) return out;
+        for (int g = 0; g < GROUPS.length; g++) {
+            String groupTitle = g < GROUP_TITLES.length ? GROUP_TITLES[g] : "";
+            for (String[] row : GROUPS[g]) {
+                if (row.length < 4) continue;
+                String label = row[3];
+                boolean hit = label.toLowerCase(java.util.Locale.ROOT).contains(q)
+                        || groupTitle.toLowerCase(java.util.Locale.ROOT).contains(q);
+                if (hit) out.add(new String[]{row[0], row[1], label, groupTitle});
+            }
+        }
+        return out;
+    }
+
     /** 底部声明点击回调。 */
     public interface OnFooterClick {
         void onFooterClick(int index, @NonNull String title);
@@ -405,6 +439,14 @@ public class OxSettingsView extends FrameLayout {
         // 同时设默认 key 的 tag：applyStyle 用 findViewWithTag("searchField") 找，
         // 那个方法走默认 key，只设 ox_component 这个 id key 找不到。
         searchWrap.setTag("searchField");
+        // M5.15：搜索条此前只是装饰，没有点击处理。现在点它打开设置内搜索。
+        searchWrap.setClickable(true);
+        searchWrap.setFocusable(true);
+        searchWrap.setContentDescription("搜索设置");
+        searchWrap.setOnClickListener(v -> {
+            if (onSearch != null) onSearch.onSearch();
+        });
+        org.telegram.ox.ui.motion.OxMotion.press(searchWrap);
 
         LinearLayout searchOuter = new LinearLayout(context);
         searchOuter.setOrientation(LinearLayout.VERTICAL);

@@ -935,12 +935,14 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // ── 数据 ──
         col.addView(groupTitle("数据"));
         LinearLayout cData = card();
+        // M5.15：搜索历史清除直接生效，不再弹二次确认——它只清搜索框的候选词，
+        // 不动对话、记忆与任何文件；其它破坏性删除（删除 Agent、恢复原生默认等）仍保留确认。
         cData.addView(actionRow("清除搜索历史", "", () -> {
-            org.telegram.ox.ui.component.OxDialog.confirm(this, "清除搜索历史",
-                    "只清搜索框里的历史记录，不动对话和记忆。", "清除", () -> {
-                        org.telegram.ox.OxMode.clearSearchHistory();
-                        rebuild();
-                    });
+            // clearSearchHistory() 返回清掉的条数（0 表示本来就没有）。
+            int cleared = org.telegram.ox.OxMode.clearSearchHistory();
+            org.telegram.ox.ui.component.OxDialog.toast(this,
+                    cleared > 0 ? "已清除 " + cleared + " 条搜索历史" : "没有搜索历史");
+            rebuild();
         }), lp());
         col.addView(cData, lp());
         col.addView(gap(GROUP_GAP));

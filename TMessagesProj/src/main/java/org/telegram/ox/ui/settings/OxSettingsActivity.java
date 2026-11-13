@@ -59,6 +59,8 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         currentView = view;
         view.setOnBack(this::finish);
         view.setOnRowClick((groupId, rowId, label) -> onRowClick(view, rowId, label));
+        // M5.15：搜索条打开设置内搜索（结果直接跳对应的设置项）。
+        view.setOnSearch(this::showSettingsSearch);
         view.setOnFooterClick((index, title) -> showFooter(index, title));
         // 子页组：终端 / 记忆 / 对话 / 外观，点标题进独立子页。
         view.setOnGroupClick((index, title) -> openSubPage(index));
@@ -373,6 +375,102 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
         startActivity(i);
         finish();
+    }
+
+    /**
+     * M5.15：设置内搜索。
+     *
+     * <p>搜索条此前没有点击处理，而「清除搜索历史」清的是一个从未写入的键——
+     * 两边都是空转。这里补上真实搜索：按关键词过滤设置行，并记录搜索过的词，
+     * 让「清除搜索历史」清的是真实数据。
+     */
+    private int dp(float v) {
+        return Math.round(android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_DIP, v,
+                getResources().getDisplayMetrics()));
+    }
+
+    private void showSettingsSearch() {
+        if (isFinishing() || isDestroyed()) return;
+        OxSettingsView view = this.currentView;
+        if (view == null) return;
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setHint("搜索设置项");
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        int pad = Math.round(16 * getResources().getDisplayMetrics().density);
+        input.setPadding(pad, Math.round(10 * getResources().getDisplayMetrics().density), pad, Math.round(10 * getResources().getDisplayMetrics().density));
+        box.addView(input, new android.widget.LinearLayout.LayoutParams(-1, Math.round(48 * getResources().getDisplayMetrics().density)));
+
+        final android.widget.LinearLayout results = new android.widget.LinearLayout(this);
+        results.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(results, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        box.addView(scroll, new android.widget.LinearLayout.LayoutParams(-1, Math.round(320 * getResources().getDisplayMetrics().density)));
+
+        final android.app.Dialog dialog = org.telegram.ox.ui.component.OxDialog.contentDialog(
+                this, "搜索设置", box);
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
+            results.removeAllViews();
+            String q = input.getText() == null ? "" : input.getText().toString().trim();
+            java.util.List<String[]> hits = OxSettingsView.searchRows(q);
+            if (q.isEmpty()) {
+                // 空关键词时给最近搜索过的词，点一下直接回填。
+                java.util.List<String> history = org.telegram.ox.OxMode.searchHistory();
+                android.widget.TextView hint = new android.widget.TextView(this);
+                hint.setText(history.isEmpty() ? "输入关键词，例如「隐私」「通知」「皮肤」"
+                        : "最近搜索");
+                hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+                hint.setTextColor(org.telegram.ox.ui.shell.OxMaterial.muted(
+                        org.telegram.ox.ui.skin.SkinEngine.isDark()));
+                hint.setPadding(dp(4), dp(8), dp(4), dp(8));
+                results.addView(hint, new android.widget.LinearLayout.LayoutParams(-1, -2));
+                for (String h : history) {
+                    android.widget.TextView chip = new android.widget.TextView(this);
+                    chip.setText(h);
+                    chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+                    chip.setPadding(dp(4), dp(12), dp(4), dp(12));
+                    chip.setClickable(true);
+                    chip.setOnClickListener(v -> input.setText(h));
+                    results.addView(chip, new android.widget.LinearLayout.LayoutParams(-1, -2));
+                }
+                return;
+            }
+            if (hits.isEmpty()) {
+                android.widget.TextView none = new android.widget.TextView(this);
+                none.setText("没有匹配的设置项");
+                none.setPadding(dp(4), dp(12), dp(4), dp(12));
+                results.addView(none, new android.widget.LinearLayout.LayoutParams(-1, -2));
+                return;
+            }
+            for (String[] row : hits) {
+                android.widget.TextView item = new android.widget.TextView(this);
+                item.setText(row[3] + " · " + row[2]);
+                item.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+                item.setPadding(dp(4), dp(12), dp(4), dp(12));
+                item.setClickable(true);
+                item.setOnClickListener(v -> {
+                    String query = input.getText() == null ? "" : input.getText().toString().trim();
+                    if (!query.isEmpty()) org.telegram.ox.OxMode.addSearchHistory(query);
+                    try {
+                        dialog.dismiss();
+                    } catch (Throwable ignored) { }
+                    onRowClick(view, row[1], row[2]);
+                });
+                results.addView(item, new android.widget.LinearLayout.LayoutParams(-1, -2));
+            }
+        };
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable e) { refresh[0].run(); }
+        });
+        refresh[0].run();
+        input.requestFocus();
     }
 
     private void onRowClick(@NonNull OxSettingsView view,
