@@ -159,7 +159,9 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
             // 两者都已平铺到资料页（编辑按钮 / Provider 配置行），
             // 「更多」只剩删除。
             org.telegram.ox.ui.component.OxDialog.Item[] items = {
-                    new org.telegram.ox.ui.component.OxDialog.Item("\u5220\u9664 Agent", true, false),
+                    new org.telegram.ox.ui.component.OxDialog.Item("\u5220\u9664 Agent", true, false,
+                            new org.telegram.ox.ui.icon.OxIconDrawable(
+                                    org.telegram.ox.ui.icon.OxIcons.get("trash"))),
             };
             org.telegram.ox.ui.component.OxDialog.sheet(this, "\u66f4\u591a", items, which -> deleteAgent(agent));
         });
@@ -701,11 +703,20 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                 "\u5220\u9664",
                 () -> {
                     try {
+                        boolean found = false;
                         for (org.telegram.ox.OxAgent x :
                                 org.telegram.ox.OxAgentStore.listAgents()) {
                             if (x.id.equals(agent.id)) {
+                                found = true;
                                 org.telegram.ox.OxAgentStore.deleteAgent(x.id);
                                 break;
+                            }
+                        }
+                        if (!found) throw new IllegalStateException("\u627e\u4e0d\u5230\u8fd9\u4e2a Agent");
+                        // M1.6\uff1a\u786e\u8ba4\u540e\u6838\u5bf9\u771f\u5b9e\u7ed3\u679c\uff0c\u5220\u4e0d\u6389\u5c31\u4e0d\u80fd\u63d0\u793a\u5df2\u5220\u9664\u3002
+                        for (org.telegram.ox.OxAgent x : org.telegram.ox.OxAgentStore.listAgents()) {
+                            if (x.id.equals(agent.id)) {
+                                throw new IllegalStateException("Agent \u4ecd\u5728\u5217\u8868\u4e2d");
                             }
                         }
                         org.telegram.ox.ui.component.OxDialog.toast(this, "\u5df2\u5220\u9664");

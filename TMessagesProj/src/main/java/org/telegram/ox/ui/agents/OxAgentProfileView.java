@@ -298,10 +298,10 @@ public class OxAgentProfileView extends FrameLayout {
         btnRow.setGravity(Gravity.CENTER_VERTICAL);
         btnRow.setPadding(dp(BTN_ROW_PAD_H), dp(BTN_ROW_TOP), dp(BTN_ROW_PAD_H), 0);
 
-        // F-08：危险按钮 = 垃圾桶图标 + 文字，红色实心。
+        // M1.6：拉黑用「红圈斜杠」，删除才用垃圾桶。
         //
-        // 原来只有文字「加入黑名单」，没有图标。黑名单是破坏性操作，
-        // 按 F-08 要求配垃圾桶图标 + 红色，和普通操作视觉分离。
+        // 之前这里挂的是垃圾桶图标，但功能是「拉黑」——图形语义直接指错，
+        // 用户会以为按下就删除。两种破坏性操作必须用不同图形区分。
         dangerBtn = new LinearLayout(context);
         dangerBtn.setOrientation(LinearLayout.HORIZONTAL);
         dangerBtn.setGravity(Gravity.CENTER);
@@ -312,7 +312,7 @@ public class OxAgentProfileView extends FrameLayout {
 
         dangerIcon = new ImageView(context);
         dangerIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        dangerIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("trash")));
+        dangerIcon.setImageDrawable(new OxIconDrawable(OxIcons.get("block")));
         dangerIcon.setTag("dangerIcon");
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
                 dp(18), dp(18));
@@ -525,7 +525,14 @@ public class OxAgentProfileView extends FrameLayout {
 
     private boolean blocked;
     public void setBlocked(boolean value){
-        blocked=value;dangerLabel.setText(value?"移出黑名单":"加入黑名单");dangerBtn.setContentDescription(dangerLabel.getText());
+        blocked=value;
+        dangerLabel.setText(value?"移出黑名单":"加入黑名单");
+        dangerBtn.setContentDescription(dangerLabel.getText());
+        // 已拉黑时该按钮变成「移出」，是恢复动作，图标同步换成勾，不再是禁止符号。
+        if (dangerIcon != null) {
+            dangerIcon.setImageDrawable(new OxIconDrawable(
+                    OxIcons.get(value ? "check" : "block")));
+        }
         org.telegram.ox.ui.shell.OxAction.apply(dangerBtn,value?org.telegram.ox.ui.shell.OxAction.Role.PRIMARY:org.telegram.ox.ui.shell.OxAction.Role.DANGER);
     }
 
