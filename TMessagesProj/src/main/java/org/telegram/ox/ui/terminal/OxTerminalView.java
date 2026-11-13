@@ -446,6 +446,10 @@ public class OxTerminalView extends FrameLayout {
         // Q2=A：常规命令输入不带 VISIBLE_PASSWORD 变体，防止在 HyperOS 上唤起系统安全键盘禁用剪贴板。
         inputField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        // M2.12：命令输入框不参与自动填充，避免系统把账号/密码建议插进命令里。
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            inputField.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
         inputField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         inputField.setTypeface(OxFonts.mono());
         inputField.setSingleLine(true);
@@ -836,12 +840,13 @@ public class OxTerminalView extends FrameLayout {
 
     /** 提交后把回显行转成正式命令行，并开一条新的回显行。 */
     public void commitEcho(@NonNull String command) {
+        String shown = command;
         if (echoLine != null) {
-            echoLine.setText("$ " + command);
+            echoLine.setText("$ " + shown);
             echoLine.setTextColor(0xFF45F08C);
             echoLine = null;
         } else {
-            appendLine("$ " + command, 0xFF45F08C);
+            appendLine("$ " + shown, 0xFF45F08C);
         }
         updateEchoLine("");
         // 提交时才滚动一次。

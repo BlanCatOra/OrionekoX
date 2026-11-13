@@ -138,6 +138,13 @@ public final class OxTerminalScreen extends View {
             type|=InputType.TYPE_TEXT_VARIATION_PASSWORD;
         }
         info.inputType=type;
+        // M2.12：把实际提交给 IME 的输入类型与安全键盘开关写进日志，
+        // 便于核对（日志只记类型位与布尔，不含输入内容）。
+        try {
+            org.telegram.ox.OxLog.i("OxTerminalScreen", "ime inputType=0x"
+                    + Integer.toHexString(type) + " passwordMode=" + passwordMode
+                    + " secureKeyboard=" + org.telegram.ox.OxMode.isSecureKeyboardEnabled());
+        } catch (Throwable ignored) { }
         info.imeOptions=EditorInfo.IME_ACTION_NONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN;
         info.initialSelStart=info.initialSelEnd=0;
         inputConnection=new TerminalConnection();return inputConnection;

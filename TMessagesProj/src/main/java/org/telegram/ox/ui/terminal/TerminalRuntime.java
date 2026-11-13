@@ -83,10 +83,18 @@ public final class TerminalRuntime {
             if(occupiedCount()>=8){errors.put(session.id,"已有 8 个运行或正在启动的终端，请先关闭一个终端。");changed();return;}
             TerminalEngine.Environment environment=useCurrentSettings||session.environment==null
                     ?(org.telegram.ox.OxMode.isContainerEnabled()?TerminalEngine.Environment.CONTAINER:TerminalEngine.Environment.HOST):session.environment;
+            // 容器开关开着但 rootfs 不在（卸载/换机/清数据后）时退回本机 Shell，
+            // 而不是让每一新会话都撞在「容器尚未安装」上——那样终端等于不可用。
+            boolean fallbackToHost = environment == TerminalEngine.Environment.CONTAINER
+                    && !org.telegram.ox.OxContainerManager.isRootfsReady();
+            final TerminalEngine.Environment resolvedEnvironment = fallbackToHost
+                    ? TerminalEngine.Environment.HOST : environment;
             String shell=useCurrentSettings||session.shell.isEmpty()?org.telegram.ox.OxMode.getTermShell():session.shell;
             String cwd=session.environment==environment?session.directory:"";
-            final String previous=engine.dump(session.index)+(session.interrupted?"[上次终端已中断，未自动重跑命令]\n":"");
-            int generation=engine.beginCommand(session,environment,true);if(generation<0)return;
+            final String previous=engine.dump(session.index)
+                    +(fallbackToHost?"[容器未安装，本次按本机 Shell 启动]\n":"")
+                    +(session.interrupted?"[上次终端已中断，未自动重跑命令]\n":"");
+            int generation=engine.beginCommand(session,resolvedEnvironment,true);if(generation<0)return;
             session.shell=shell;errors.remove(session.id);
             try{
                 Intent intent=new Intent(context,TerminalSessionService.class);
@@ -99,7 +107,7 @@ public final class TerminalRuntime {
             jobs.execute(()->{
                 TerminalPty pty=null;
                 try{
-                    TerminalPty.Launch launch=launch(environment,shell,cwd,session.id);
+                    TerminalPty.Launch launch=launch(resolvedEnvironment,shell,cwd,session.id);
                     final TerminalPty[] owner=new TerminalPty[1];
                     pty=new TerminalPty(launch,rows,columns,org.telegram.ox.OxMode.resolveTermBuffer(),previous,new TerminalPty.Listener(){
                         public void changed(){if(engine.isGeneration(session,generation)){scheduleSave();TerminalRuntime.this.changed();}}
@@ -109,7 +117,7 @@ public final class TerminalRuntime {
                     owner[0]=pty;
                     synchronized(engine){
                         if(!engine.bindPty(session,generation,pty)){pty.close();return;}
-                        session.directory=environment==TerminalEngine.Environment.HOST?launch.directory:(cwd.isEmpty()?"/root":cwd);
+                        session.directory=resolvedEnvironment==TerminalEngine.Environment.HOST?launch.directory:(cwd.isEmpty()?"/root":cwd);
                         terminals.put(session.id,pty);pty.start();
                     }
                     try{org.telegram.ox.perf.OxProcessStore.healthy("terminal:"+session.id);}catch(Throwable ignored){}

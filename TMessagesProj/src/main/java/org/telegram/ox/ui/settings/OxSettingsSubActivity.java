@@ -372,6 +372,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         c1.addView(divider());
         c1.addView(actionRow("终端密码", org.telegram.ox.OxMode.getTermSecret().isEmpty() ? "未配置" : "已配置",
                 this::editTerminalSecret), lp());
+
         col.addView(c1, lp());
         col.addView(gap(GROUP_GAP));
 
