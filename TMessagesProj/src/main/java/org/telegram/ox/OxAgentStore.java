@@ -222,6 +222,17 @@ public class OxAgentStore {
             OxAgent a = OxAgent.fromJson(o);
             a.apiKey = OxVault.unwrap(a.apiKey);
             a.harnessToken = OxVault.unwrap(a.harnessToken);
+            // M4.18：AGENTS.md 比 agent.json 新，说明用户在应用外手改过这个文件。
+            // 文件和 field 是两个副本，此时以文件为准，避免下次保存把用户手写内容覆盖掉。
+            try {
+                File agentsFile = new File(agentDir(id), "AGENTS.md");
+                if (agentsFile.isFile() && agentsFile.lastModified() > f.lastModified()) {
+                    String text = readFile(agentsFile);
+                    if (!text.trim().isEmpty()) a.agentsMd = text;
+                }
+            } catch (Throwable t) {
+                OxRuntime.e(TAG + ".loadAgent", t);
+            }
             return a;
         } catch (Exception e) {
             OxRuntime.e(TAG, e);
@@ -255,10 +266,19 @@ public class OxAgentStore {
                     a.harnessToken = wrapped;
                 }
             }
+            // M4.18：新 Agent 的 AGENTS.md 不存在时铺一份中性模板。
+            // 必须在写 agent.json **之前**确定内容，否则模板只落到文件、运行时消费的
+            // agentsMd 字段仍是空串（实测过：文件有模板但 agent.json 的 agents_md 为空）。
+            // 文件已存在则一律不动——用户手写内容不覆盖。
+            File agentsFile = new File(dir, "AGENTS.md");
+            if (OxFileTemplates.shouldSeed(agentsFile)
+                    && (a.agentsMd == null || a.agentsMd.trim().isEmpty())) {
+                a.agentsMd = OxFileTemplates.agentsMd(a.name);
+            }
             writeFile(new File(dir, "agent.json"), a.toJson().toString());
             a.apiKey = live;
             a.harnessToken = liveHarness;
-            writeFile(new File(dir, "AGENTS.md"), a.agentsMd == null ? "" : a.agentsMd);
+            writeFile(agentsFile, a.agentsMd == null ? "" : a.agentsMd);
             try {
                 OxIdentityEvents.publishAgent(a);
             } catch (Throwable t) {
