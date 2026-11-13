@@ -148,19 +148,19 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
         column.addView(OxRows.groupTitle(this, "导入"), OxRows.lp(this));
 
         LinearLayout inBox = OxRows.card(this);
-        inBox.addView(OxRows.actionRow(this, "Kelivo 备份", "导入",
+        inBox.addView(OxRows.actionRow(this, "Kelivo 备份", "ZIP",
                 () -> pick(REQ_KELIVO_IN, "application/zip")));
         inBox.addView(OxRows.divider(this));
-        inBox.addView(OxRows.actionRow(this, "RikkaHub 备份", "导入",
+        inBox.addView(OxRows.actionRow(this, "RikkaHub 备份", "JSON · PNG",
                 () -> pick(REQ_RIKKA, "*/*")));
         inBox.addView(OxRows.divider(this));
-        inBox.addView(OxRows.actionRow(this, "Operit 目录", "导入",
+        inBox.addView(OxRows.actionRow(this, "Operit 目录", "目录",
                 this::importOperit));
         inBox.addView(OxRows.divider(this));
-        inBox.addView(OxRows.actionRow(this, "Operit 压缩包", "导入",
+        inBox.addView(OxRows.actionRow(this, "Operit 压缩包", "ZIP",
                 this::importOperitZip));
         inBox.addView(OxRows.divider(this));
-        inBox.addView(OxRows.actionRow(this, "单个 Agent (.oxagent)", "导入",
+        inBox.addView(OxRows.actionRow(this, "单个 Agent", ".oxagent",
                 () -> pick(REQ_OXAGENT_IN, "*/*")));
         column.addView(inBox, OxRows.lp(this));
 
@@ -171,13 +171,13 @@ public class OxBackupPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
                 agents + " 个 Agent。导出配置、对话、技能、记忆、文件；默认排除 API Key。"), OxRows.lp(this));
 
         LinearLayout outBox = OxRows.card(this);
-        outBox.addView(OxRows.actionRow(this, "全部 Agent", "导出",
+        outBox.addView(OxRows.actionRow(this, "全部 Agent", "ZIP",
                 this::exportAll));
         outBox.addView(OxRows.divider(this));
-        outBox.addView(OxRows.actionRow(this, "选择 Agent", "导出",
+        outBox.addView(OxRows.actionRow(this, "选择 Agent", "ZIP",
                 this::selectThenExport));
         outBox.addView(OxRows.divider(this));
-        outBox.addView(OxRows.actionRow(this, "角色卡 V2", "导出",
+        outBox.addView(OxRows.actionRow(this, "角色卡 V2", "JSON",
                 this::selectThenCard));
         column.addView(outBox, OxRows.lp(this));
 
