@@ -1839,8 +1839,26 @@ public class OxChatView extends FrameLayout {
         return quoting != null;
     }
 
+    /**
+     * M5.16：核对「关闭现代材质后传统阴影是否恢复」。
+     *
+     * <p>日志只记 elevation 数值，不涉及内容；debug 构建或「详细」日志级别下才输出。
+     */
+    private void logShadowState(@NonNull String style) {
+        org.telegram.ox.OxLog.i("OxChatView", "style=" + style
+                + " header=" + (headerPill == null ? "?" : headerPill.getElevation())
+                + " composer=" + (composer == null ? "?" : composer.getElevation())
+                + " attach=" + (attachBtn == null ? "?" : attachBtn.getElevation())
+                + " inputPill=" + (inputPill == null ? "?" : inputPill.getElevation())
+                + " send=" + (sendBtn == null ? "?" : sendBtn.getElevation()));
+    }
+
     private void applyStyle() {
-        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) { applyModernStyle(); return; }
+        if (org.telegram.ox.ui.shell.OxMaterial.enabled()) {
+            applyModernStyle();
+            logShadowState("modern");
+            return;
+        }
         ResolvedStyle page = SkinEngine.resolve("page", null, SkinEngine.STATE_DEFAULT, scope);
         int bg = page.color("background", 0xFFF6F2E9);
         int fg = page.color("foreground", 0xFF0A251F);
@@ -1874,6 +1892,12 @@ public class OxChatView extends FrameLayout {
         if (hdBorderW > 0) hdDraw.setStroke(dp(hdBorderW), hdBorder);
         headerPill.setBackground(hdDraw);
         headerPill.setElevation(dp(OxChatSpec.HEADER_SHADOW_DY));
+        // M5.16：传统形态要恢复自己的阴影与底色。
+        //
+        // 原来输入区的底与阴影只在构造时上了一次；开启现代材质会把 elevation 全部清零，
+        // 再关掉现代材质时 applyStyle 只重设顶栏，输入区三段仍是扁平无影——「关掉材质回不到传统外观」。
+        applyComposerForm();
+        logShadowState("legacy");
 
         title.setTextColor(fg);
         backIcon.setColorFilter(fg);
