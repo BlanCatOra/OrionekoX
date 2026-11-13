@@ -225,7 +225,7 @@ public class OxKelivoImporter {
             p.notes.add("将恢复全局外观主题（颜色、气泡、字体与背景；已有自定义全局外观则保留）。");
         }
         if (!archive.providers.isEmpty()) {
-            p.notes.add("将使用备份中的 " + archive.providers.size() + " 个 Provider 配置为 Agent 接线。");
+            p.notes.add("将使用备份中的 " + archive.providers.size() + " 个 Provider 配置已绑定到 Agent。");
         }
         for (String id : archiveSkillIds) {
             p.skills++;
@@ -489,7 +489,7 @@ public class OxKelivoImporter {
             r.notes.add("已恢复 " + r.preferences + " 个 Agent的偏好设置");
         }
         if (!providersUsed.isEmpty()) {
-            r.notes.add("使用备份中的 " + providersUsed.size() + " 个 Provider 配置接线");
+            r.notes.add("使用备份中的 " + providersUsed.size() + " 个 Provider 配置已绑定");
         }
         if (providersUsed.isEmpty() && fallback == null) {
             r.notes.add("没有找到可继承的 Provider，导入的 Agent 与对话将按离线模式运行");

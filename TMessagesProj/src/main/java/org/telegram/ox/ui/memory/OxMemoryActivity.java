@@ -441,7 +441,7 @@ public class OxMemoryActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
                                 reloadData();
                             } else {
                                 input.setEnabled(true);
-                                err.setText("磁盘落盘失败，输入草稿与原数据已保留，请重试");
+                                err.setText("保存失败，输入草稿与原数据已保留，请重试");
                             }
                         });
                     });

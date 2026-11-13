@@ -244,7 +244,7 @@ public class OxBuiltinTools {
                 if (text.isEmpty()) throw new IllegalArgumentException("text is empty");
                 String stored = OxMemoryStoreImpl.get().rememberFact(agent.id, text);
                 if (stored == null || stored.isEmpty()) {
-                    throw new java.io.IOException("记忆落盘失败（memory.md 写入未完成）");
+                    throw new java.io.IOException("记忆保存失败（memory.md 未能写入）");
                 }
                 return "remembered (long-term): " + stored;
             }

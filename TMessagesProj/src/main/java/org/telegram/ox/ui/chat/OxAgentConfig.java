@@ -359,11 +359,11 @@ public final class OxAgentConfig {
 
         // A-08：多 key 池。照 Operit 的「API key pool」和 Kelivo 的「Multi-Key Mode」。
         // 非空时按轮询用池里的 key，上面的访问凭证被忽略。
-        lanBox.addView(label(activity, "API Key 池（可选，逗号或换行分隔）", muted));
+        lanBox.addView(label(activity, "API Key 池", muted));
         lanKeyPool.setVisibility("none".equals(authType[0]) ? View.GONE : View.VISIBLE);
         lanBox.addView(lanKeyPool, fieldLp(activity));
 
-        lanBox.addView(label(activity, "访问凭证（可留空）", muted));
+        lanBox.addView(label(activity, "访问凭证", muted));
         lanBox.addView(lanTokenRow, matchWrap());
 
         // 测试：真的发一次请求，成功显示模型数，失败显示具体原因。
@@ -387,7 +387,14 @@ public final class OxAgentConfig {
                 activity.runOnUiThread(() -> {
                     lanTest.setEnabled(true);
                     if (error != null) {
-                        lanTest.setText("测试失败：" + error);
+                        // M2.5：成功 / 鉴权失败 / 超时 / 断连要能区分，原始报文只放进脱敏详情。
+                        org.telegram.ox.OxModelErrorClassifier.Diagnosis d =
+                                org.telegram.ox.OxModelErrorClassifier.classify(error);
+                        lanTest.setText("测试失败：" + d.title);
+                        OxDialog.confirm(activity, d.title, d.summary + "\n\n" + d.actionHint,
+                                "看诊断详情",
+                                () -> OxDialog.alert(activity, "诊断详情",
+                                        d.redactedRaw, "关闭"), true);
                         return;
                     }
                     lanTest.setText("连接成功 · " + list.size() + " 个模型");
@@ -516,33 +523,33 @@ public final class OxAgentConfig {
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2f, false,
                         (float) agent.temperature);
         temperatureField.setTag("temperature");
-        col.addView(paramRow(activity, "温度", "0–2", temperatureField, agent.temperature > 0),
+        col.addView(paramRow(activity, "温度", "", temperatureField, agent.temperature > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField topPField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 1f, false, (float) agent.topP);
         topPField.setTag("topP");
-        col.addView(paramRow(activity, "top-p", "0–1", topPField, agent.topP > 0),
+        col.addView(paramRow(activity, "top-p", "", topPField, agent.topP > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField topKField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200f, true, agent.topK);
         topKField.setTag("topK");
-        col.addView(paramRow(activity, "top-k", "0 = 不发", topKField, agent.topK > 0),
+        col.addView(paramRow(activity, "top-k", "", topKField, agent.topK > 0),
                 fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField maxTokensField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 200000f, true,
                         agent.maxTokens);
         maxTokensField.setTag("maxTokens");
-        col.addView(paramRow(activity, "输出上限", "0 = 不发", maxTokensField,
+        col.addView(paramRow(activity, "输出上限", "", maxTokensField,
                 agent.maxTokens > 0), fieldLp(activity));
 
         final org.telegram.ox.ui.component.OxNumberField contextField =
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
                         agent.contextLength);
         contextField.setTag("contextLength");
-        col.addView(paramRow(activity, "上下文长度", "0 = 自动", contextField,
+        col.addView(paramRow(activity, "上下文长度", "", contextField,
                 agent.contextLength > 0), fieldLp(activity));
 
         // 输入 token 上限（F02）。
@@ -554,7 +561,7 @@ public final class OxAgentConfig {
                 new org.telegram.ox.ui.component.OxNumberField(activity, 0f, 2000000f, true,
                         agent.inputLimit);
         inputLimitField.setTag("inputLimit");
-        col.addView(paramRow(activity, "输入上限", "0 = 不限制",
+        col.addView(paramRow(activity, "输入上限", "",
                 inputLimitField, agent.inputLimit > 0), fieldLp(activity));
 
         // 桥接 CLI 不再是独立入口，字段区块随之删除；

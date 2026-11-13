@@ -804,7 +804,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         TextView hint = new TextView(this);
-        hint.setText("用于密码快捷键，仅在终端关闭输入回显时填入，不自动回车。保存在本机应用私有设置中，不随皮肤导出。留空保存可清除。");
+        hint.setText("用于终端密码快捷键；不自动回车，仅保存在本机，留空保存可清除。");
         hint.setTextSize(14); hint.setTextColor(color("muted",0xff9a9ca5));
         hint.setPadding(0,0,0,dp(16)); content.addView(hint);
         android.widget.EditText input = new android.widget.EditText(this);
@@ -818,16 +818,23 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         // 改成 VISIBLE_PASSWORD：仍然是密码语义（不回显、不参与联想、
         // 不进输入历史），但用普通键盘——剪贴板可用。
         // Q2=A：仅在隐私页开启「请求系统安全键盘」时附加密码输入变体；默认仅使用圆点掩码以便自由粘贴。
-        int secType = android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        if (org.telegram.ox.OxMode.isSecureKeyboardEnabled()) {
-            secType |= android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD;
-        }
-        input.setInputType(secType);
-        input.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
-        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setTextColor(color("foreground",0xfff5f5f7));
-        content.addView(input,new LinearLayout.LayoutParams(-1,dp(52)));
+        // 与接入表单同一套敏感字段实现：掩码、禁自动填充，显隐切换在下面。
+        org.telegram.ox.ui.component.OxSecretInput.harden(input, true);
+        TextView reveal = new TextView(this);
+        reveal.setText("显示");
+        reveal.setTextSize(13);
+        reveal.setTextColor(color("accent",0xffc8ef6a));
+        reveal.setPadding(dp(10), 0, 0, 0);
+        org.telegram.ox.ui.component.OxSecretInput.bindReveal(input, reveal);
+        if (input.getParent() == null) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.addView(input, new LinearLayout.LayoutParams(0, dp(52), 1f));
+            row.addView(reveal, new LinearLayout.LayoutParams(-2, -2));
+            content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
         TextView error = new TextView(this); error.setTextColor(0xfff07379); error.setTextSize(13);
         error.setPadding(0,dp(10),0,0); content.addView(error);
         final android.app.Dialog[] dialog = new android.app.Dialog[1];
