@@ -1,0 +1,12 @@
+# OrionekoX
+
+Local-first Android AI agent client with OxUI, conversations, tools, memory and a container terminal.
+
+- [README](README.md)
+- [English README](README.en.md)
+- [Build and development](docs/DEVELOPMENT.md)
+- [Debug packages](docs/debug-build.md)
+- [Operit import](docs/operit-import.md)
+- [License](LICENSE)
+- [Third-party notices](NOTICE)
+
