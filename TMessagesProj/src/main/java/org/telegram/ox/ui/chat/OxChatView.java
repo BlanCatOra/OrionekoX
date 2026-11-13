@@ -488,6 +488,13 @@ public class OxChatView extends FrameLayout {
                 dp(OxChatSpec.LIST_PAD_BOTTOM));
         adapter = new ChatAdapter();
         list.setAdapter(adapter);
+        // M4.3：折叠/流式期间冻结材质背景。
+        //
+        // 为什么：OxMaterialScene 的 onDescendantInvalidated 会把 backdrop 标脏，
+        // 下一帧重录整张底图并遍历整棵树刷新玻璃面。折叠动画与流式追加都是
+        // 每帧 invalidate，于是每帧重录一次整页——就是用户说的「整页闪烁」。
+        // 冻结后期间不标脏，动画结束再解冻，只补一次重采样。
+        adapter.setOnFoldStarted(this::freezeBackdropForAnimation);
         list.setItemAnimator(null);
         // 行间距由 MessageRow 的底部内边距提供（对应设计稿的 margin-bottom 20px）
         listWrap.addView(list, new FrameLayout.LayoutParams(
@@ -1176,6 +1183,8 @@ public class OxChatView extends FrameLayout {
         rememberReadingAnchor();
         boolean existing=streamIndex>=0&&streamIndex<adapter.count()&&streamId.equals(adapter.items().get(streamIndex).id);
         if(!existing)streamStarted=System.currentTimeMillis();
+        // M4.3：流式期间每 32ms 追加一次文本，冻结背景避免每帧重录整页。
+        setStreamingBackdrop(true);
         OxChatEntry entry=new OxChatEntry("assistant",text,streamStarted);entry.id=streamId;entry.kind="reply";entry.sender=streamingSender;
         ChatMessage message=ChatMessage.of(entry,"streaming");
         if(existing){adapter.items().set(streamIndex,message);adapter.notifyItemChanged(streamIndex);}
@@ -1191,6 +1200,8 @@ public class OxChatView extends FrameLayout {
         if (streamIndex < next.size()&&streamId.equals(next.get(streamIndex).id)) next.remove(streamIndex);
         streamIndex = -1;
         adapter.submit(next);
+        // M4.3：流式结束，解冻背景并补一次重采样。
+        setStreamingBackdrop(false);
         postViewportAdjustment();
         // 回复结束就停转（LeiBox dot_loading）——转完了还在转是伪造进度。
         if (loadingDots != null) loadingDots.setLoading(false);
@@ -1208,6 +1219,8 @@ public class OxChatView extends FrameLayout {
         // 原来这里不碰 loadingDots，于是「还在流式但点阵停了」。那也是
         // 伪造状态，只是方向相反：用户以为回复结束了。
         if (loadingDots != null) loadingDots.setLoading(!streaming.isEmpty());
+        // M4.3：切页回来时按真实流式状态同步冻结/解冻。
+        setStreamingBackdrop(!streaming.isEmpty());
         adapter.submit(next);postViewportAdjustment();
     }
 
@@ -1587,6 +1600,41 @@ public class OxChatView extends FrameLayout {
         if(bottomFade!=null){ViewGroup.LayoutParams fade=bottomFade.getLayoutParams();int height=bottomStack.getHeight()+dp(OxChatSpec.FADE_H);if(fade.height!=height){fade.height=height;bottomFade.setLayoutParams(fade);}}
         postViewportAdjustment();
     }
+    /**
+     * M4.3：动画期间冻结材质背景，动画结束后解冻并补一次重采样。
+     *
+     * <p>冻结只影响「背景底图重录」，不影响行内绘制本身；动画结束后统一刷新，
+     * 所以既没有每帧整页重录，也不会留下过期底色。
+     */
+    private void freezeBackdropForAnimation() {
+        org.telegram.ox.ui.shell.OxMaterialScene scene =
+                org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+        if (scene == null) return;
+        scene.setBackdropFrozen(true);
+        removeCallbacks(unfreezeBackdrop);
+        postDelayed(unfreezeBackdrop, org.telegram.ox.ui.motion.OxMotion.REGULAR_MS + 80);
+    }
+
+    /** 解冻材质背景。 */
+    private final Runnable unfreezeBackdrop = () -> {
+        org.telegram.ox.ui.shell.OxMaterialScene scene =
+                org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+        if (scene != null) scene.setBackdropFrozen(false);
+    };
+
+    /** M4.3：流式更新期间也冻结背景（每 32ms 追加一次文本）。 */
+    private void setStreamingBackdrop(boolean streaming) {
+        org.telegram.ox.ui.shell.OxMaterialScene scene =
+                org.telegram.ox.ui.shell.OxMaterialScene.find(this);
+        if (scene == null) return;
+        if (streaming) {
+            removeCallbacks(unfreezeBackdrop);
+            scene.setBackdropFrozen(true);
+        } else {
+            scene.setBackdropFrozen(false);
+        }
+    }
+
     private void postViewportAdjustment(){
         if(list==null||viewportPosted)return;viewportPosted=true;
         list.post(()->{

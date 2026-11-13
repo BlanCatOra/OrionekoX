@@ -41,6 +41,13 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
     @NonNull private final List<ChatMessage> items = new ArrayList<>();
     private final java.util.Map<String,Boolean> expandedRows=new java.util.HashMap<>();
     @Nullable private String dialogId;
+    /** M4.3：折叠动画开始通知，用于冻结材质背景、避免整页反复重采样。 */
+    @Nullable private Runnable onFoldStarted;
+
+    void setOnFoldStarted(@Nullable Runnable l) {
+        this.onFoldStarted = l;
+    }
+
     @Nullable private OnMessageClick clickListener;
     @Nullable private OnMessageLongClick longClickListener;
     @Nullable private MessageRow.OnNameClick nameClickListener;
@@ -178,6 +185,8 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
             if (id == null) return;
             boolean now = row.isExpanded();
             expandedRows.put(id, now);
+            // M4.3：折叠是带动画的布局变化，期间冻结背景可避免每帧重录整张底图。
+            if (onFoldStarted != null) onFoldStarted.run();
             // M4.1：单展开——同一个列表里只留一个展开的组，其余静默收起。
             if (now) collapseOtherRows(id);
         });
