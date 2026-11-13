@@ -156,7 +156,8 @@ public class OxAgent {
         a.headers = h == null ? new JSONArray() : h;
         JSONArray skills = o.optJSONArray("skill_ids");
         a.skillIds = skills == null ? new JSONArray() : skills;
-        a.temperature = o.optDouble("temperature", 0.7);
+        // M5.17：缺省时用全局温度，而不是写死 0.7——否则设置里的温度对老 Agent 完全没有影响。
+        a.temperature = o.optDouble("temperature", org.telegram.ox.OxMode.getTemperature());
         a.topP = o.optDouble("top_p", 1.0);
         a.maxTokens = o.optInt("max_tokens", 0);
         a.contextLength = o.optInt("context_length", 0);

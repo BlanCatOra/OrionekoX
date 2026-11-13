@@ -713,7 +713,10 @@ final class MessageRow extends FrameLayout {
 
         // 两种消息都画竖线：Agent 消息在左，自己的消息在右。
         // 位置在 placeBar 里按方向摆。
-        bar.setVisibility(VISIBLE);
+        //
+        // M5.17：设置里的「消息引导线」开关此前没有消费方——竖线永远显示。
+        // 现在按开关控制；关闭时只是不画竖线，排布与间距不变，避免布局跳动。
+        bar.setVisibility(org.telegram.ox.OxMode.isShowRail() ? VISIBLE : GONE);
         placeBar(out);
 
         // 底部间距：扁平行 14dp，普通行 20dp

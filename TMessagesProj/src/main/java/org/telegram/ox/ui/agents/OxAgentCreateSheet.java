@@ -166,6 +166,9 @@ public final class OxAgentCreateSheet {
             created.id = "agent_" + java.util.UUID.randomUUID();
             created.name = trimmed;
             created.providerId = OxMode.getGlobalProviderId();
+            // M5.17：设置里的「温度」此前不生效（请求只读 agent.temperature，默认 0.7）。
+            // 新建 Agent 时以全局温度为初值，用户后续在高级参数里仍可单独覆盖。
+            created.temperature = OxMode.getTemperature();
             if (!OxAgentStore.saveAgent(created)) {
                 OxDialog.toast(activity, "创建失败，请重试");
                 return;

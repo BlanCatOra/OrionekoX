@@ -305,14 +305,19 @@ public final class OxRuntime {
         e(msg == null || msg.isEmpty() ? t.getClass().getSimpleName() : msg, t);
     }
 
-    /** 调试。 */
+    /**
+     * 调试。
+     *
+     * <p>M5.17：改走 {@link OxLog#i}，让设置里的「日志级别」对这条路径也生效——
+     * 原来这里直连 {@code Log.d}，绕过级别控制，实测「仅错误」与「详细」输出一样多。
+     */
     public static void d(@NonNull String message) {
-        Log.d(TAG, message);
+        OxLog.i("Runtime", message);
     }
 
     /** 警告。 */
     public static void w(@NonNull String message, @Nullable Throwable t) {
-        Log.w(TAG, message, t);
+        OxLog.w("Runtime", message, t);
     }
 
     /**

@@ -205,7 +205,19 @@ public final class OxMemoryContext {
         int from = defaultFrom;
         String digest = OxMemoryStoreImpl.get().digest(agent.id, DIGEST_MAX_CHARS);
 
-        if (size > threshold || tokenPressure) {
+        // M5.17：「自动摘要」开关此前无人消费。关闭时只按窗口截断，不把旧消息写进记忆库、
+        // 也不触发蒸馏——这是用户关掉它的本意（不想让 App 悄悄改写记忆）。
+        boolean autoSummary = org.telegram.ox.OxMode.isAutoSummaryOn();
+        if ((size > threshold || tokenPressure) && !autoSummary) {
+            int keep = Math.max(8, threshold / 3);
+            if (tokenPressure) {
+                int budget = overInputLimit
+                        ? Math.max(256, agent.inputLimit * 90 / 100)
+                        : Math.max(256, window * 55 / 100);
+                keep = Math.max(4, OxContextCompactor.keepByTokens(history, budget));
+            }
+            from = Math.max(0, size - Math.min(keep, Math.max(1, size - 1)));
+        } else if (size > threshold || tokenPressure) {
             int keep = Math.max(8, threshold / 3);
             if (tokenPressure) {
                 // 有硬上限就按硬上限算预算，否则用上下文窗口的 55%。

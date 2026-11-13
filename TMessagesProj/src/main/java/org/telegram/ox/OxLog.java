@@ -39,6 +39,44 @@ public final class OxLog {
      */
     private static final boolean DEBUG = org.telegram.ox.BuildConfig.DEBUG_VERSION;
 
+    /**
+     * M5.17：设置页「日志级别」此前只是个会保存字符串的假开关——
+     * {@code OxMode.getLogLevel()} 除了设置页自己读，没有任何日志实现消费它。
+     * 这里把它接到真实输出上：
+     * <ul>
+     *   <li>仅错误：只输出 e；</li>
+     *   <li>标准：e + w（debug 构建额外输出 i）；</li>
+     *   <li>详细：全输出，debug 或 release 都一样。</li>
+     * </ul>
+     * 读偏好失败（如极早期初始化）时回落到「标准」。
+     */
+    private static String level() {
+        try {
+            String v = org.telegram.ox.OxMode.getLogLevel();
+            return v == null ? "标准" : v;
+        } catch (Throwable t) {
+            return "标准";
+        }
+    }
+
+    /**
+     * 是否输出 i / ignorable。
+     *
+     * <p>「仅错误」在 debug 构建里也必须压掉 info——用户选这一级就是要安静，
+     * debug 构建只影响「标准」档是否额外输出 info。
+     */
+    private static boolean allowsVerbose() {
+        String lv = level();
+        if ("详细".equals(lv)) return true;
+        if ("仅错误".equals(lv)) return false;
+        return DEBUG;
+    }
+
+    /** 是否输出 w。 */
+    private static boolean allowsWarn() {
+        return!"仅错误".equals(level());
+    }
+
     private OxLog() {
     }
 
@@ -63,6 +101,7 @@ public final class OxLog {
 
     /** 警告。可恢复的问题。 */
     public static void w(@NonNull String tag, @NonNull String msg, @Nullable Throwable t) {
+        if (!allowsWarn()) return;
         if (t == null) {
             Log.w(PREFIX + tag, msg);
         } else {
@@ -72,12 +111,13 @@ public final class OxLog {
 
     /** 警告，无异常对象。 */
     public static void w(@NonNull String tag, @NonNull String msg) {
+        if (!allowsWarn()) return;
         Log.w(PREFIX + tag, msg);
     }
 
     /** 信息。关键流程节点。release 下不输出。 */
     public static void i(@NonNull String tag, @NonNull String msg) {
-        if (DEBUG) Log.d(PREFIX + tag, msg);
+        if (allowsVerbose()) Log.d(PREFIX + tag, msg);
     }
 
     /**
@@ -107,7 +147,7 @@ public final class OxLog {
      */
     public static void ignorable(@NonNull String tag, @NonNull String why,
                                  @Nullable Throwable t) {
-        if (!DEBUG) return;
+        if (!allowsVerbose()) return;
         Log.d(PREFIX + tag, "忽略异常（" + why + "）"
                 + (t == null ? "" : " " + t.getClass().getSimpleName()
                 + ": " + t.getMessage()));
