@@ -44,5 +44,4 @@ export ANDROID_HOME=/path/to/android-sdk
 
 ## 许可
 
-项目采用 [AGPLv3](LICENSE)。第三方许可与归因见 [NOTICE](NOTICE) 和 [许可说明](docs/LICENSING.md)。
-
+项目采用 [AGPL-3.0-or-later](LICENSE)。第三方许可与归因见 [NOTICE](NOTICE) 和 [许可说明](docs/LICENSING.md)。

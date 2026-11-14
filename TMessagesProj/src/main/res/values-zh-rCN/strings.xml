@@ -57,9 +57,9 @@
     <string name="OxMcpPresetChoose">提供商 / 端点预设</string>
     <string name="OxMcpHeadersHint">额外请求头 JSON，如 {\"Authorization\":\"Bearer x\"}（可选）</string>
     <string name="OxObOpenTitle">开源与 AI 编码</string>
-    <string name="OxObOpenBody">OrionekoX 是独立开源作品，采用 AGPLv3 授权；完整源码公开，再分发需同样开源。</string>
+    <string name="OxObOpenBody">OrionekoX 是独立开源作品，采用 AGPL-3.0-or-later 授权；完整源码公开，再分发需同样开源。</string>
     <string name="OxObRepoHint">仓库地址：github.com/BlanCatOra/OrionekoX</string>
-    <string name="OxObAiNote">本项目含大量 AI Coding 代码，采用 AGPLv3 授权，完整源码公开。</string>
+    <string name="OxObAiNote">本项目含大量 AI Coding 代码，采用 AGPL-3.0-or-later 授权，完整源码公开。</string>
     <string name="OxObLegalTitle">开源与许可</string>
     <string name="OxObLegalBody">在遵守当地法律法规的前提下，你可以自由地使用本软件。OrionekoX 仅在官方 GitHub 仓库发布 APK，任何第三方分发来源的安装包均未经版权人授权，可能存在后打包的相关安全风险，我们建议在安装未经信任的来源的安装包前进行哈希校验。</string>
     <string name="OxObLoginTitle">选择使用方式</string>

@@ -39,5 +39,4 @@ See [development documentation](docs/DEVELOPMENT.md) for build variants, signing
 
 ## License
 
-Licensed under [AGPLv3](LICENSE). Third-party attribution and license information are available in [NOTICE](NOTICE) and [Licensing](docs/LICENSING.md).
-
+Licensed under [AGPL-3.0-or-later](LICENSE). Third-party attribution and license information are available in [NOTICE](NOTICE) and [Licensing](docs/LICENSING.md).

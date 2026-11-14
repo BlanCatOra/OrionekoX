@@ -8,8 +8,8 @@ import org.junit.Test;
 /**
  * K-04：许可证名称统一。
  *
- * <p>用户已定：短名称一律 {@code AGPLv3}，法律正文用完整名称
- * {@code GNU Affero General Public License v3.0}，第三方库保留自己的许可证名。
+ * <p>短名称统一用 {@code AGPL-3.0-or-later}，法律正文用完整名称
+ * {@code GNU Affero General Public License v3.0 或更新版本}，第三方库保留自己的许可证名。
  */
 public class OxLicenseNamingTest {
 
@@ -51,16 +51,16 @@ public class OxLicenseNamingTest {
     @Test
     public void chineseStringsUseAgplv3() {
         String s = read("TMessagesProj/src/main/res/values-zh-rCN/strings.xml");
-        assertTrue("中文 AiNote 应用 AGPLv3", s.contains("采用 AGPLv3 授权"));
-        assertTrue("中文 OpenBody 应用 AGPLv3", s.contains("采用 AGPLv3 授权；"));
-        assertFalse("中文不该再有 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
+        assertTrue("中文 AiNote 应用 AGPL-3.0-or-later", s.contains("采用 AGPL-3.0-or-later 授权"));
+        assertTrue("中文 OpenBody 应用 AGPL-3.0-or-later", s.contains("采用 AGPL-3.0-or-later 授权；"));
+        assertFalse("中文不该再用旧写法 AGPLv3", s.contains("AGPLv3"));
     }
 
     @Test
     public void englishStringsUseAgplv3() {
         String s = read("TMessagesProj/src/main/res/values/strings.xml");
-        assertTrue("英文 AiNote 应用 AGPLv3", s.contains("licensed under AGPLv3"));
-        assertFalse("英文不该再有 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
+        assertTrue("英文 AiNote 应用 AGPL-3.0-or-later", s.contains("licensed under AGPL-3.0-or-later"));
+        assertFalse("英文不该再用旧写法 AGPLv3", s.contains("AGPLv3"));
     }
 
     @Test
@@ -85,18 +85,18 @@ public class OxLicenseNamingTest {
             // 已删除，符合 K-07。
             return;
         }
-        assertTrue("oxlang AiNote 应用 AGPLv3", s.contains("采用 AGPLv3 授权"));
-        assertFalse("oxlang 不该再有 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
+        assertTrue("oxlang AiNote 应用 AGPL-3.0-or-later", s.contains("采用 AGPL-3.0-or-later 授权"));
+        assertFalse("oxlang 不该再用旧写法 AGPLv3", s.contains("AGPLv3"));
         assertTrue("oxlang 法律正文应用完整名称",
                 s.contains("GNU Affero General Public License v3.0"));
     }
 
     @Test
     public void aboutPageShowsAgplv3() {
-        // K-04：关于页显示「开源许可：AGPLv3」。
+        // K-04：关于页显示开源许可值。
         String s = read("TMessagesProj/src/main/java/org/telegram/ox/ui/settings/OxSettingsView.java");
-        assertTrue("关于页许可证值应是 AGPLv3", s.contains("return \"AGPLv3\";"));
-        assertFalse("不该再返回 AGPL-3.0", s.contains("return \"AGPL-3.0\";"));
+        assertTrue("关于页许可证值应是 AGPL-3.0-or-later", s.contains("return \"AGPL-3.0-or-later\";"));
+        assertFalse("不该再返回不精确的短名", s.contains("return \"AGPLv3\";"));
     }
 
     @Test
@@ -104,17 +104,17 @@ public class OxLicenseNamingTest {
         String s = read("TMessagesProj/src/main/java/org/telegram/ox/ui/settings/OxSettingsActivity.java");
         assertTrue("许可正文应用完整名称",
                 s.contains("GNU Affero General Public License v3.0"));
+        assertTrue("许可正文应标明或更新版本",
+                s.contains("或更新版本"));
         assertFalse("不该再用 GNU AGPL 第 3 版", s.contains("GNU AGPL 第 3 版"));
     }
 
     @Test
     public void onboardingUsesAgplv3() {
-        // 2026-11-11：用户定稿第 1 屏正文明确写了「AGPL-3.0-or-later」，
-        // 所以这条断言反过来——引导页现在应该有它。
+        // 引导页第 1 屏正文写明授权标识。
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/ui/onboarding/OxOnboardingOxView.java");
         if (src.isEmpty()) return;
-        // 用户定稿第 1 屏正文写的是「AGPL-3.0-or-later」
-        assertTrue("引导页应提 AGPL-3.0-or-later（用户定稿）",
+        assertTrue("引导页应提 AGPL-3.0-or-later",
                 src.contains("AGPL-3.0-or-later"));
 
     }
@@ -122,7 +122,7 @@ public class OxLicenseNamingTest {
     @Test
     public void thirdPartyKeepsOwnLicense() {
         // K-04：依赖库列表里每个库用它自己的许可证名。
-        String s = read("README.md");
+        String s = read("NOTICE");
         assertTrue("PRoot 应保留 GPL-2.0-or-later", s.contains("GPL-2.0-or-later"));
         assertTrue("talloc 应保留 LGPL", s.contains("LGPL-3.0-or-later"));
     }
@@ -131,7 +131,7 @@ public class OxLicenseNamingTest {
     public void docsUseAgplv3() {
         for (String f : new String[]{"docs/RELEASING.md", "docs/DEVELOPMENT.md", "llms.txt"}) {
             String s = read(f);
-            assertFalse(f + " 不该有 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
+            assertFalse(f + " 不该再用旧写法 AGPLv3", s.contains("AGPLv3"));
         }
     }
 
@@ -141,14 +141,22 @@ public class OxLicenseNamingTest {
         String s = read("NOTICE");
         assertFalse("NOTICE 不该有 AAGPL", s.contains("AAGPL"));
         assertFalse("NOTICE 不该有 LAGPL", s.contains("LAGPL"));
-        assertTrue("NOTICE 应用 AGPLv3", s.contains("AGPLv3"));
+        assertTrue("NOTICE 应用 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
+        assertFalse("NOTICE 不该再用旧写法 AGPLv3", s.contains("(AGPLv3)"));
         assertTrue("talloc 应是 LGPL", s.contains("LGPL-3.0-or-later"));
     }
 
     @Test
     public void readmeUsesAgplv3() {
         String s = read("README.md");
-        assertTrue("README 应用 AGPLv3", s.contains("AGPLv3"));
+        assertTrue("README 应用 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
         assertFalse("README 不该有 AAGPL", s.contains("AAGPL"));
+    }
+
+    @Test
+    public void licensingDocUsesExactIdentifier() {
+        String s = read("docs/LICENSING.md");
+        assertTrue("许可说明应使用 AGPL-3.0-or-later", s.contains("AGPL-3.0-or-later"));
+        assertFalse("许可说明不该再用旧写法", s.contains("AGPLv3"));
     }
 }

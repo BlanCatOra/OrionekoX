@@ -133,7 +133,7 @@ def main() -> None:
     parser.add_argument("dual_debug_apk", type=Path, help="Debug dual-ABI (arm64-v8a + x86_64) APK")
     parser.add_argument("arm64_debug_apk", type=Path, help="Debug arm64-v8a APK")
     parser.add_argument("checksums", type=Path, help="SHA256SUMS.txt covering all 4 APKs")
-    parser.add_argument("notes", type=Path, help="Sanitized release notes ending with single aicoding")
+    parser.add_argument("notes", type=Path, help="Sanitized release notes with a title line and bullet items")
     parser.add_argument("--publish", action="store_true", help="Create tag and GitHub Release after all gates pass")
     parser.add_argument("--repo-root", type=Path, default=DEFAULT_ROOT, help="Git repository root")
     parser.add_argument(
@@ -206,13 +206,13 @@ def main() -> None:
             f"SHA256 mismatch for {fname}: manifest={manifest_map[fname]}, actual={item['sha256']}",
         )
 
-    # 5. Release notes sanitization & single trailing aicoding marker
+    # 5. Release notes sanitization, title line and bullet items
     require(args.notes.is_file(), f"Missing release notes file: {args.notes}")
     notes_text = args.notes.read_text(encoding="utf-8").strip()
     require(bool(notes_text), "Release notes cannot be empty")
     require(not scan("release-notes.md", notes_text.encode("utf-8"), "notes"), "Release notes failed sanitization scan")
     note_lines = notes_text.splitlines()
-    # 历史 Release 的正文都不带 aicoding 行，这里也不要求；只要求有首行标题与至少一条要点。
+    # 只要求有首行标题与至少一条要点。
     require(len(note_lines) >= 2, "Release notes need a title line and at least one bullet")
 
     # 标题沿用发布说明首行：`OrionekoX <版本> — <一句话主题>`（历史 Release 都是这个形状）。

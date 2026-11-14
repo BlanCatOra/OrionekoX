@@ -834,7 +834,7 @@ public class OxOnboardingOxView extends FrameLayout {
         col.addView(gap(org.telegram.ox.ui.shell.OxSpace.BASE));
 
         LinearLayout legalCard = card();
-        // 第 0 页已经讲过 AGPLv3 授权和再分发要求，这页不重复。
+        // 第 0 页已经讲过 AGPL-3.0-or-later 授权和再分发要求，这页不重复。
         // 这里只说第 0 页没说的：许可全文在哪、离线可读、第三方组件。
         // A-02：文案按「标题 ≤12 字 + 说明 ≤30 字」重写。
         //

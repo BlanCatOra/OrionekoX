@@ -143,7 +143,7 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
 
     /** 开源许可全文。用 L3 全屏覆盖，可滚动。 */
     /**
-     * G-13：开源许可页——AGPLv3 全文 + 依赖库列表。
+     * G-13：开源许可页——AGPL-3.0 全文 + 依赖库列表。
      *
      * <p>和法律许可页分开：那个讲「我们承诺什么」，这个讲「用了谁的代码、
      * 各自什么许可」。同样是底部弹层。
@@ -152,11 +152,11 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         StringBuilder sb = new StringBuilder();
         sb.append("OrionekoX 采用 GNU Affero General Public License v3.0（或任何更新版本）授权。\n");
         sb.append("你可以自由使用、修改、再分发，但再分发时必须同样开源，并保留版权与许可声明。\n");
-        sb.append("AGPLv3 第 13 条：如果把本软件作为网络服务提供给别人用，必须提供对应完整源码。\n\n");
+        sb.append("AGPL 第 13 条：如果把本软件作为网络服务提供给别人用，必须提供对应完整源码。\n\n");
         sb.append("完整源码：github.com/BlanCatOra/OrionekoX\n\n");
 
         // 2026-11-11：组件清单按用户定稿简化——只列「名称（许可）」，
-        appendLicense(sb, "AGPL-3.0（本软件）", "AGPL-3.0.txt");
+        appendLicense(sb, "AGPL-3.0-or-later（本软件）", "AGPL-3.0.txt");
         appendLicense(sb, "PRoot（GPL-2.0-or-later）", "proot.txt");
         appendLicense(sb, "talloc（LGPL-3.0-or-later）", "talloc.txt");
         appendLicense(sb, "libandroid-shmem（BSD-3-Clause）", "libandroid-shmem.txt");
@@ -261,11 +261,11 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
         sb.append("OrionekoX 采用 GNU Affero General Public License v3.0（或任何更新版本）授权。\n");
         sb.append("你可以自由使用、修改、再分发，但再分发时必须同样开源，");
         sb.append("并保留版权与许可声明。\n");
-        sb.append("AGPLv3 第 13 条另有要求：如果你把这套软件作为网络服务提供给别人用，");
+        sb.append("AGPL 第 13 条另有要求：如果你把这套软件作为网络服务提供给别人用，");
         sb.append("必须向使用者提供对应的完整源码。\n");
         sb.append("完整源码：github.com/BlanCatOra/OrionekoX\n");
 
-        appendLicense(sb, "GNU Affero General Public License v3.0 全文", "AGPL-3.0.txt");
+        appendLicense(sb, "GNU Affero General Public License v3.0 或更新版本（AGPL-3.0-or-later）全文", "AGPL-3.0.txt");
         appendLicense(sb, "PRoot · GPL-2.0-or-later\n终端里的用户态 chroot", "proot.txt");
         appendLicense(sb, "talloc · LGPL-3.0-or-later\nPRoot 使用的内存分配器", "talloc.txt");
         appendLicense(sb, "libandroid-shmem · BSD-3-Clause\nAndroid 上的 System V 共享内存", "libandroid-shmem.txt");
@@ -568,7 +568,7 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
                 restartOnboarding();
                 break;
             case "oss":
-                // G-13：开源许可页——AGPLv3 全文 + 依赖库列表。
+                // G-13：开源许可页——AGPL-3.0 全文 + 依赖库列表。
                 showOssLicenses();
                 break;
             case "update":

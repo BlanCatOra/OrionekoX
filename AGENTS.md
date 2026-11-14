@@ -13,4 +13,3 @@ Build and test commands are documented in [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 - Store signing material and runtime credentials outside version control.
 
 License and third-party attribution: [LICENSE](LICENSE), [NOTICE](NOTICE).
-

@@ -54,7 +54,7 @@ NOTES="$OUT/notes.md"
 mkdir -p "$OUT"
 
 if [ ! -f "$NOTES" ]; then
-  echo "缺少发布说明文件: $NOTES（请先编写脱敏变更说明并以单独一行 aicoding 结尾）" >&2
+  echo "缺少发布说明文件: $NOTES（请先编写脱敏变更说明，首行为版本标题，其后为变更条目）" >&2
   exit 1
 fi
 

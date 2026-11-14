@@ -11595,9 +11595,9 @@
     <string name="OxMcpPresetChoose">Provider / endpoint preset</string>
     <string name="OxMcpHeadersHint">Extra headers JSON, e.g. {\"Authorization\":\"Bearer x\"} (optional)</string>
     <string name="OxObOpenTitle">Open source &amp; AI-coded</string>
-    <string name="OxObOpenBody">OrionekoX is an independent open-source work, licensed under AGPLv3. Full source is public; redistribution must remain open source.</string>
+    <string name="OxObOpenBody">OrionekoX is an independent open-source work, licensed under AGPL-3.0-or-later. Full source is public; redistribution must remain open source.</string>
     <string name="OxObRepoHint">Repository: github.com/BlanCatOra/OrionekoX</string>
-    <string name="OxObAiNote">This project contains a large amount of AI-coded code, licensed under AGPLv3. Full source is public.</string>
+    <string name="OxObAiNote">This project contains a large amount of AI-coded code, licensed under AGPL-3.0-or-later. Full source is public.</string>
     <string name="OxObLegalTitle">Open source &amp; license</string>
     <string name="OxObLegalBody">1. Scope: OrionekoX is a local agent client. It does not provide model inference and does not host your conversations.\n\n2. Data flow: conversations and files stay on this device by default. Only the Provider you configure receives request content.\n\n3. Risks: agents can run commands, read and write files, and access the network. Grant permissions only after you understand their scope.\n\n4. Liability: the developer is not liable for data loss, leakage, or other damage caused by agents, tools, the container, or any third-party service.\n\n5. Third-party content: plugins, scripts, and Skills are licensed and owned by their authors, not by this project.\n\nThis page is a plain-language summary, not a legal document. The GNU Affero General Public License v3.0 text governs.</string>
     <string name="OxObLoginTitle">Choose how to use OrionekoX</string>

@@ -131,7 +131,7 @@ public class OxAboutPageTest {
         String s = read("TMessagesProj/src/main/java/org/telegram/ox/ui/settings/OxSettingsActivity.java");
         int at = s.indexOf("private void showOssLicenses()");
         String body = s.substring(at, Math.min(at + 1500, s.length()));
-        assertTrue("应有 AGPLv3", body.contains("AGPL-3.0.txt"));
+        assertTrue("应有 AGPL 许可全文", body.contains("AGPL-3.0.txt"));
         assertTrue("应有 PRoot GPL", body.contains("proot.txt"));
         assertTrue("应有 talloc LGPL", body.contains("talloc.txt"));
         assertTrue("应有 libvterm MIT", body.contains("libvterm.txt"));
