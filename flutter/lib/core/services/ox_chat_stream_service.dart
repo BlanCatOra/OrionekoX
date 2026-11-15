@@ -2,10 +2,22 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// SSE / HTTP 流式聊天客户端，支持按会话 ID 归档增量文本、主动停止与异常保留。
+/// 单次流式请求的独立取消句柄，避免跨请求共享布尔状态产生竞态。
+class OxStreamRequestHandle {
+  HttpClient? client;
+  bool cancelled = false;
+
+  void cancel() {
+    if (cancelled) return;
+    cancelled = true;
+    client?.close(force: true);
+    client = null;
+  }
+}
+
+/// SSE / HTTP 流式聊天客户端，支持独立请求句柄取消、按会话 ID 归档增量文本与异常保留。
 class OxChatStreamService {
-  HttpClient? _activeClient;
-  bool _cancelled = false;
+  OxStreamRequestHandle? _activeHandle;
 
   /// 解析单行 SSE `data:` 负载并提取文本增量。
   static String? parseSseDataLine(String line) {
@@ -47,50 +59,55 @@ class OxChatStreamService {
     required void Function(String targetSessionId) onDone,
     required void Function(String targetSessionId, String errorMessage) onError,
   }) async {
-    _cancelled = false;
+    final handle = OxStreamRequestHandle();
     final client = HttpClient();
-    _activeClient = client;
+    handle.client = client;
+    _activeHandle = handle;
 
     try {
       final req = await client.postUrl(endpoint);
+      if (handle.cancelled) return;
       headers.forEach((k, v) => req.headers.set(k, v));
       req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(body));
 
       final resp = await req.close();
+      if (handle.cancelled) return;
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        onError(sessionId, '请求返回状态码 ${resp.statusCode}，已保留已接收文本。');
+        if (!handle.cancelled) {
+          onError(sessionId, '请求返回状态码 ${resp.statusCode}，已保留已接收文本。');
+        }
         return;
       }
 
       final lineStream =
           resp.transform(utf8.decoder).transform(const LineSplitter());
       await for (final line in lineStream) {
-        if (_cancelled) break;
+        if (handle.cancelled) break;
         final delta = parseSseDataLine(line);
-        if (delta != null && delta.isNotEmpty) {
+        if (!handle.cancelled && delta != null && delta.isNotEmpty) {
           onDelta(sessionId, delta);
         }
       }
-      if (!_cancelled) {
+      if (!handle.cancelled) {
         onDone(sessionId);
       }
     } catch (e) {
-      if (!_cancelled) {
+      if (!handle.cancelled) {
         onError(sessionId, '流式连接中断（$e），已保留当前内容。');
       }
     } finally {
       client.close(force: true);
-      if (identical(_activeClient, client)) {
-        _activeClient = null;
+      handle.client = null;
+      if (identical(_activeHandle, handle)) {
+        _activeHandle = null;
       }
     }
   }
 
   void stop() {
-    _cancelled = true;
-    _activeClient?.close(force: true);
-    _activeClient = null;
+    _activeHandle?.cancel();
+    _activeHandle = null;
   }
 }

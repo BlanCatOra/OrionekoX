@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -35,7 +36,9 @@ class _AgentProfile {
 }
 
 class AgentWorkspacePage extends StatefulWidget {
-  const AgentWorkspacePage({super.key});
+  const AgentWorkspacePage({super.key, this.providers});
+
+  final OxAppProviders? providers;
 
   @override
   State<AgentWorkspacePage> createState() => _AgentWorkspacePageState();
@@ -81,6 +84,24 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
 
   final List<_AgentProfile> _agents = <_AgentProfile>[
     _AgentProfile(
+      id: 'ox',
+      name: 'Ox 助手',
+      avatarCode: 'OX',
+      model: 'gpt-4.1',
+      status: '在线',
+      roleDesc: '本地优先主助手 · 通用对话与任务拆解',
+      docs: <String, String>{
+        'agents.md': '# Ox 助手\n\n你是 OrionekoX 本地优先的智能助手，回答清晰、诚实、直接。',
+        'memory.md': '# memory.md\n- 记录当前用户的长期偏好与上下文要点。',
+        'soul.md': '# soul.md\n- 诚实直接，不编造未核验信息。',
+        'waifu.md': '# waifu.md\n- 自然平和、支持型协作者。',
+      },
+      tools: <String>['workspace_reader'],
+      dialogCount: 12,
+      tokenCountK: 64,
+      toolCallCount: 28,
+    ),
+    _AgentProfile(
       id: 'architect',
       name: '架构审阅者',
       avatarCode: 'AR',
@@ -118,7 +139,66 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     ),
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    final store = widget.providers;
+    if (store != null) {
+      for (final saved in store.agents) {
+        final idx = _agents.indexWhere((a) => a.id == saved.id);
+        if (idx >= 0) {
+          _agents[idx].name = saved.name;
+          if (saved.model.isNotEmpty) _agents[idx].model = saved.model;
+          if (saved.systemPrompt.isNotEmpty) {
+            _agents[idx].docs['agents.md'] = saved.systemPrompt;
+          }
+        } else {
+          _agents.add(
+            _AgentProfile(
+              id: saved.id,
+              name: saved.name,
+              avatarCode: saved.name.isNotEmpty ? saved.name.substring(0, 1).toUpperCase() : 'AG',
+              model: saved.model.isEmpty ? 'gpt-4.1' : saved.model,
+              status: '在线',
+              roleDesc: saved.systemPrompt.isEmpty ? '自定义 Agent' : saved.systemPrompt,
+              docs: <String, String>{
+                'agents.md': saved.systemPrompt,
+                'memory.md': '# 私有记忆',
+                'soul.md': '# 核心边界',
+                'waifu.md': '# 互动风格',
+              },
+              tools: const <String>['workspace_reader'],
+              dialogCount: 0,
+              tokenCountK: 0,
+              toolCallCount: 0,
+            ),
+          );
+        }
+      }
+      final activeIdx = _agents.indexWhere((a) => a.id == store.currentAgentId);
+      if (activeIdx >= 0) {
+        _selectedIndex = activeIdx;
+      }
+    }
+  }
+
   _AgentProfile get _current => _agents[_selectedIndex];
+
+  void _selectAgentAt(int index) {
+    setState(() => _selectedIndex = index);
+    final ag = _agents[index];
+    widget.providers?.upsertAgent(
+      OxAgentSummary(
+        id: ag.id,
+        name: ag.name,
+        model: ag.model,
+        systemPrompt: ag.docs['agents.md'] ?? ag.roleDesc,
+        pinned: ag.id == 'ox',
+        builtIn: ag.id == 'ox' || ag.id == 'architect' || ag.id == 'researcher',
+      ),
+    );
+    widget.providers?.setAgent(ag.id);
+  }
 
   @override
   void dispose() {
@@ -210,7 +290,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     label: active ? '当前' : '切换',
                     tone: active ? OxBadgeTone.accent : OxBadgeTone.neutral,
                   ),
-                  onTap: () => setState(() => _selectedIndex = i),
+                  onTap: () => _selectAgentAt(i),
                 ),
               ),
             );
@@ -220,7 +300,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
             padding: EdgeInsets.only(bottom: sp.sm),
             child: OxCard(
               highlighted: active,
-              onTap: () => setState(() => _selectedIndex = i),
+              onTap: () => _selectAgentAt(i),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -345,7 +425,19 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 initialValue: _current.docs[_activeDocKey],
                 maxLines: 5,
                 mono: true,
-                onChanged: (v) => _current.docs[_activeDocKey] = v,
+                onChanged: (v) {
+                  _current.docs[_activeDocKey] = v;
+                  if (_activeDocKey == 'agents.md') {
+                    widget.providers?.upsertAgent(
+                      OxAgentSummary(
+                        id: _current.id,
+                        name: _current.name,
+                        model: _current.model,
+                        systemPrompt: v,
+                      ),
+                    );
+                  }
+                },
               ),
             ],
           ),
@@ -591,17 +683,22 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                       if (step < 5) {
                         setSheetState(() => step += 1);
                       } else {
+                        final newId = 'ag_${DateTime.now().millisecondsSinceEpoch}';
+                        final newName = nameCtrl.text.trim().isEmpty
+                            ? '新协作者'
+                            : nameCtrl.text.trim();
+                        final newPrompt = promptCtrl.text.trim();
                         setState(() {
                           _agents.add(
                             _AgentProfile(
-                              id: 'ag_${DateTime.now().millisecondsSinceEpoch}',
-                              name: nameCtrl.text.trim(),
+                              id: newId,
+                              name: newName,
                               avatarCode: avatarCode,
                               model: model,
                               status: '在线',
-                              roleDesc: promptCtrl.text.trim(),
+                              roleDesc: newPrompt,
                               docs: <String, String>{
-                                'agents.md': promptCtrl.text.trim(),
+                                'agents.md': newPrompt,
                                 'memory.md': '# 私有记忆',
                                 'soul.md': '# 核心边界',
                                 'waifu.md': '# 互动风格',
@@ -616,6 +713,15 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                           );
                           _selectedIndex = _agents.length - 1;
                         });
+                        widget.providers?.upsertAgent(
+                          OxAgentSummary(
+                            id: newId,
+                            name: newName,
+                            model: model,
+                            systemPrompt: newPrompt,
+                          ),
+                        );
+                        widget.providers?.setAgent(newId);
                         Navigator.of(ctx).pop();
                       }
                     },

@@ -1,90 +1,145 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_glass/ox_glass.dart';
 
-class _ProviderConfig {
-  _ProviderConfig({
-    required this.name,
-    required this.endpoint,
-    required this.models,
-    required this.supportsTools,
-    required this.supportsVision,
-    required this.supportsThinking,
-    required this.supportsLongContext,
-    this.isCustom = false,
-  });
-
-  final String name;
-  String endpoint;
-  final List<String> models;
-  final bool supportsTools;
-  final bool supportsVision;
-  final bool supportsThinking;
-  final bool supportsLongContext;
-  final bool isCustom;
-}
-
 class ProvidersPage extends StatefulWidget {
-  const ProvidersPage({super.key});
+  const ProvidersPage({super.key, this.providersState});
+
+  final OxAppProviders? providersState;
 
   @override
   State<ProvidersPage> createState() => _ProvidersPageState();
 }
 
 class _ProvidersPageState extends State<ProvidersPage> {
+  late final OxAppProviders _store;
+  late final bool _ownsStore;
+
   int _selectedProviderIndex = 0;
   bool _testing = false;
   bool? _lastTestOk;
-  String _thinkingLevel = 'medium';
-  int _timeoutSec = 30;
-  int _maxRetries = 2;
+  String _lastTestDetail = '';
 
-  final List<_ProviderConfig> _providers = <_ProviderConfig>[
-    _ProviderConfig(
-      name: 'Google Gemini',
-      endpoint: 'https://generativelanguage.googleapis.com/v1beta',
-      models: <String>['gemini-2.5-pro', 'gemini-2.5-flash'],
-      supportsTools: true,
-      supportsVision: true,
-      supportsThinking: true,
-      supportsLongContext: true,
-    ),
-    _ProviderConfig(
-      name: 'Anthropic Claude',
-      endpoint: 'https://api.anthropic.com/v1',
-      models: <String>['claude-3-7-sonnet', 'claude-3-5-haiku'],
-      supportsTools: true,
-      supportsVision: true,
-      supportsThinking: true,
-      supportsLongContext: true,
-    ),
-    _ProviderConfig(
-      name: '本地 Ollama',
-      endpoint: 'http://127.0.0.1:11434/v1',
-      models: <String>['qwen2.5-coder:14b'],
-      supportsTools: true,
-      supportsVision: false,
-      supportsThinking: false,
-      supportsLongContext: false,
-      isCustom: true,
-    ),
-  ];
+  late String _draftEndpoint;
+  late String _draftApiKey;
+  late String _draftModel;
+  late String _thinkingLevel;
+  late int _timeoutSec;
+  late int _maxRetries;
 
-  _ProviderConfig get _current => _providers[_selectedProviderIndex];
+  @override
+  void initState() {
+    super.initState();
+    _ownsStore = widget.providersState == null;
+    _store = widget.providersState ?? OxAppProviders();
+    final activeIdx = _store.providers.indexWhere(
+      (p) => p.id == _store.activeProviderId,
+    );
+    _selectedProviderIndex = activeIdx >= 0 ? activeIdx : 0;
+    _syncDraftFromSelected();
+  }
+
+  @override
+  void dispose() {
+    if (_ownsStore) {
+      _store.dispose();
+    }
+    super.dispose();
+  }
+
+  OxProviderConfig get _current => _store.providers[_selectedProviderIndex];
+
+  void _syncDraftFromSelected() {
+    final p = _current;
+    _draftEndpoint = p.endpoint;
+    _draftApiKey = p.apiKey;
+    _draftModel = p.selectedModel;
+    _thinkingLevel = p.thinkingLevel;
+    _timeoutSec = p.timeoutSec;
+    _maxRetries = p.maxRetries;
+  }
+
+  void _saveCurrentProvider() {
+    final trimmedModel = _draftModel.trim();
+    final updatedModels = trimmedModel.isEmpty
+        ? _current.models
+        : <String>{trimmedModel, ..._current.models}.toList();
+    final updated = _current.copyWith(
+      endpoint: _draftEndpoint.trim(),
+      apiKey: _draftApiKey.trim(),
+      selectedModel: trimmedModel,
+      models: updatedModels,
+      thinkingLevel: _thinkingLevel,
+      timeoutSec: _timeoutSec,
+      maxRetries: _maxRetries,
+    );
+    _store.upsertProvider(updated);
+    setState(() {
+      _lastTestOk = null;
+    });
+  }
 
   Future<void> _runTest() async {
+    _saveCurrentProvider();
+    final target = _current;
+    if (target.endpoint.trim().isEmpty) {
+      setState(() {
+        _testing = false;
+        _lastTestOk = false;
+        _lastTestDetail = 'API Endpoint 不能为空';
+      });
+      return;
+    }
+
     setState(() {
       _testing = true;
       _lastTestOk = null;
+      _lastTestDetail = '';
     });
-    await Future<void>.delayed(const Duration(milliseconds: 450));
-    if (!mounted) return;
-    setState(() {
-      _testing = false;
-      _lastTestOk = !_current.isCustom;
-    });
+
+    final sw = Stopwatch()..start();
+    final client = HttpClient()
+      ..connectionTimeout = Duration(seconds: target.timeoutSec);
+    try {
+      final base = target.endpoint.trim();
+      final probeUrl = base.endsWith('/') ? '${base}models' : '$base/models';
+      final req = await client.getUrl(Uri.parse(probeUrl));
+      if (target.apiKey.trim().isNotEmpty) {
+        req.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer ${target.apiKey.trim()}',
+        );
+      }
+      final resp = await req.close().timeout(
+            Duration(seconds: target.timeoutSec),
+          );
+      await resp.drain<void>();
+      sw.stop();
+      if (!mounted) return;
+      final ok = resp.statusCode >= 200 && resp.statusCode < 300;
+      setState(() {
+        _testing = false;
+        _lastTestOk = ok;
+        _lastTestDetail = ok
+            ? '连接成功 · HTTP ${resp.statusCode} · 延迟 ${sw.elapsedMilliseconds}ms'
+            : '端点返回异常状态码 HTTP ${resp.statusCode}';
+      });
+    } catch (e) {
+      sw.stop();
+      if (!mounted) return;
+      setState(() {
+        _testing = false;
+        _lastTestOk = false;
+        _lastTestDetail = '连接失败：$e';
+      });
+    } finally {
+      client.close(force: true);
+    }
   }
 
   @override
@@ -92,6 +147,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
+    final providers = _store.providers;
 
     return Scaffold(
       backgroundColor: c.canvas,
@@ -108,16 +164,20 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   Wrap(
                     spacing: sp.sm,
                     runSpacing: sp.sm,
-                    children: List<Widget>.generate(_providers.length, (i) {
+                    children: List<Widget>.generate(providers.length, (i) {
                       return OxButton(
-                        label: _providers[i].name,
+                        label: providers[i].name,
                         tone: i == _selectedProviderIndex
                             ? OxButtonTone.primary
                             : OxButtonTone.secondary,
-                        onPressed: () => setState(() {
-                          _selectedProviderIndex = i;
-                          _lastTestOk = null;
-                        }),
+                        onPressed: () {
+                          setState(() {
+                            _selectedProviderIndex = i;
+                            _lastTestOk = null;
+                            _syncDraftFromSelected();
+                          });
+                          _store.setActiveProvider(providers[i].id);
+                        },
                       );
                     }),
                   ),
@@ -132,19 +192,21 @@ class _ProvidersPageState extends State<ProvidersPage> {
                       stage: '校验端点与模型列表',
                     )
                   else if (_lastTestOk == true)
-                    const OxCard(
+                    OxCard(
                       highlighted: true,
                       child: Row(
                         children: [
-                          Expanded(child: Text('连接成功 · 延迟 184ms')),
-                          OxBadge(label: '可用', tone: OxBadgeTone.success),
+                          Expanded(child: Text(_lastTestDetail)),
+                          const OxBadge(label: '可用', tone: OxBadgeTone.success),
                         ],
                       ),
                     )
                   else if (_lastTestOk == false)
                     OxErrorState(
-                      whatHappened: '无法访问 ${_current.endpoint}',
-                      howToFix: '确认本地推理服务已启动并监听对应端口，或切换到云端服务商。',
+                      whatHappened: _lastTestDetail.isEmpty
+                          ? '无法访问 ${_current.endpoint}'
+                          : _lastTestDetail,
+                      howToFix: '核对 Endpoint 地址、端口与 API Key 是否正确，或切换其他服务商。',
                       onRetry: _runTest,
                     ),
                   SizedBox(height: sp.md),
@@ -178,7 +240,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  _current.name,
+                  '${_current.name} · $_draftModel',
                   style: t.typography.topBarSubtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -186,6 +248,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
               ],
             ),
           ),
+          OxButton(
+            label: '保存',
+            tone: OxButtonTone.primary,
+            onPressed: _saveCurrentProvider,
+          ),
+          SizedBox(width: sp.sm),
           OxButton(
             label: '测试连接',
             tone: OxButtonTone.secondary,
@@ -227,7 +295,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('当前模型能胜任什么', style: t.typography.sectionTitle),
+          Text('当前模型能力支持', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
           Wrap(
             spacing: sp.sm,
@@ -267,6 +335,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Widget _buildEndpointCard(OxThemeTokens t) {
     final sp = t.spacing;
     return OxCard(
+      key: ValueKey<String>('provider_form_${_current.id}'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -274,16 +343,43 @@ class _ProvidersPageState extends State<ProvidersPage> {
           SizedBox(height: sp.sm),
           OxTextField(
             label: 'API Endpoint',
-            initialValue: _current.endpoint,
+            initialValue: _draftEndpoint,
             mono: true,
-            onChanged: (v) => _current.endpoint = v,
+            onChanged: (v) => _draftEndpoint = v,
           ),
           SizedBox(height: sp.sm),
-          const OxTextField(
+          OxTextField(
             label: 'API Key',
-            initialValue: 'sk-••••••••••••',
+            initialValue: _draftApiKey,
             obscureText: true,
+            onChanged: (v) => _draftApiKey = v,
           ),
+          SizedBox(height: sp.sm),
+          OxTextField(
+            label: '默认模型 (model)',
+            initialValue: _draftModel,
+            mono: true,
+            onChanged: (v) => _draftModel = v,
+          ),
+          if (_current.models.isNotEmpty) ...[
+            SizedBox(height: sp.sm),
+            Wrap(
+              spacing: sp.sm,
+              runSpacing: sp.sm,
+              children: _current.models.map((m) {
+                return OxButton(
+                  label: m,
+                  tone: _draftModel == m
+                      ? OxButtonTone.primary
+                      : OxButtonTone.ghost,
+                  onPressed: () {
+                    setState(() => _draftModel = m);
+                    _saveCurrentProvider();
+                  },
+                );
+              }).toList(),
+            ),
+          ],
         ],
       ),
     );
@@ -306,7 +402,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 tone: _thinkingLevel == level
                     ? OxButtonTone.primary
                     : OxButtonTone.secondary,
-                onPressed: () => setState(() => _thinkingLevel = level),
+                onPressed: () {
+                  setState(() => _thinkingLevel = level);
+                  _saveCurrentProvider();
+                },
               );
             }).toList(),
           ),
@@ -317,7 +416,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
             trailing: OxButton(
               label: _timeoutSec == 30 ? '改为 60s' : '改为 30s',
               tone: OxButtonTone.ghost,
-              onPressed: () => setState(() => _timeoutSec = _timeoutSec == 30 ? 60 : 30),
+              onPressed: () {
+                setState(() => _timeoutSec = _timeoutSec == 30 ? 60 : 30);
+                _saveCurrentProvider();
+              },
             ),
           ),
           OxListTile(
@@ -326,7 +428,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
             trailing: OxButton(
               label: '+1',
               tone: OxButtonTone.ghost,
-              onPressed: () => setState(() => _maxRetries = (_maxRetries + 1) % 4),
+              onPressed: () {
+                setState(() => _maxRetries = (_maxRetries + 1) % 4);
+                _saveCurrentProvider();
+              },
             ),
           ),
         ],

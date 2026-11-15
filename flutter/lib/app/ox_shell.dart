@@ -34,6 +34,7 @@ import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/attachments_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/message_branches_page.dart';
 import 'package:orionekox/features/chat/message_detail_page.dart';
@@ -81,6 +82,7 @@ class OxShell extends StatefulWidget {
 
 class _OxShellState extends State<OxShell> {
   late final OxLifecycleCoordinator _lifecycle;
+  late final OxChatRuntimeController _chatRuntime;
   final TextEditingController _deepLinkCtrl = TextEditingController(
     text: 'ox://memory/recall',
   );
@@ -89,6 +91,11 @@ class _OxShellState extends State<OxShell> {
   @override
   void initState() {
     super.initState();
+    _chatRuntime = OxChatRuntimeController(
+      appProviders: widget.providers,
+      persistence: widget.providers.persistence,
+      seedInitialDemo: false,
+    );
     _lifecycle = OxLifecycleCoordinator(
       router: widget.router,
       providers: widget.providers,
@@ -99,6 +106,8 @@ class _OxShellState extends State<OxShell> {
 
   @override
   void dispose() {
+    _chatRuntime.flushDraftNow();
+    _chatRuntime.dispose();
     _lifecycle.detach();
     _deepLinkCtrl.dispose();
     super.dispose();
@@ -159,6 +168,7 @@ class _OxShellState extends State<OxShell> {
                                           children: [
                                             ChatWorkbenchPage(
                                               providers: widget.providers,
+                                              runtime: _chatRuntime,
                                               onOpenContextGov: () =>
                                                   widget.router.pushSubRoute(
                                                 OxSubRouteId.contextGovernance,
@@ -166,6 +176,10 @@ class _OxShellState extends State<OxShell> {
                                               onOpenToolChain: () =>
                                                   widget.router.pushSubRoute(
                                                 OxSubRouteId.toolChain,
+                                              ),
+                                              onOpenSessionSettings: () =>
+                                                  widget.router.pushSubRoute(
+                                                OxSubRouteId.chatSessionSettings,
                                               ),
                                             ),
                                             const MemoryWorkbenchPage(),
@@ -657,7 +671,10 @@ class _OxShellState extends State<OxShell> {
       case OxSubRouteId.chatQuote:
         return const QuoteForwardPage();
       case OxSubRouteId.chatSessionSettings:
-        return const SessionSettingsPage();
+        return SessionSettingsPage(
+          providers: widget.providers,
+          runtime: _chatRuntime,
+        );
       case OxSubRouteId.chatSessions:
         return const SessionListPage();
       case OxSubRouteId.chatAttachments:
@@ -675,7 +692,7 @@ class _OxShellState extends State<OxShell> {
       case OxSubRouteId.toolChain:
         return const ToolExecutionChainPage();
       case OxSubRouteId.agentWorkspace:
-        return const AgentWorkspacePage();
+        return AgentWorkspacePage(providers: widget.providers);
       case OxSubRouteId.agentDetail:
         return const AgentDetailPage();
       case OxSubRouteId.agentPersona:
@@ -807,7 +824,6 @@ class _OxShellState extends State<OxShell> {
     }
   }
 
-
   OxIconGlyph _tabGlyph(OxMainTab tab) {
     switch (tab) {
       case OxMainTab.chat:
@@ -822,5 +838,4 @@ class _OxShellState extends State<OxShell> {
         return OxIconGlyph.navSettings;
     }
   }
-
 }

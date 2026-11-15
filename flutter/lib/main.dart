@@ -6,15 +6,18 @@ import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 import 'app/ox_providers.dart';
 import 'app/ox_router.dart';
 import 'app/ox_shell.dart';
+import 'core/services/ox_persistence_service.dart';
 import 'features/home_shell/variant_switcher.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
   // Impeller 在 Linux OpenGL 桌面后端下，BackdropFilter 会吞掉其后内容层。
   // 桌面预览关闭玻璃，Android 保持启用；真机验证后重新评估。
   if (Platform.isLinux) {
     oxGlassEnabled = false;
   }
-  runApp(const OxApp());
+  final persistence = await OxPersistenceService.create();
+  runApp(OxApp(persistence: persistence));
 }
 
 /// 应用根节点。
@@ -23,10 +26,19 @@ void main() {
 /// 传入 `--dart-define=OX_START=variants` 直接进入首页四版本画廊，
 /// 用于视觉比对，不参与正常启动路径。
 class OxApp extends StatefulWidget {
-  const OxApp({super.key});
+  const OxApp({
+    super.key,
+    this.persistence,
+    this.providers,
+    this.router,
+  });
 
   static const String startMode =
       String.fromEnvironment('OX_START', defaultValue: 'shell');
+
+  final OxPersistenceService? persistence;
+  final OxAppProviders? providers;
+  final OxRouter? router;
 
   @override
   State<OxApp> createState() => _OxAppState();
@@ -34,19 +46,43 @@ class OxApp extends StatefulWidget {
 
 class _OxAppState extends State<OxApp> {
   late final OxRouter _router;
+  late final OxPersistenceService _persistence;
   late final OxAppProviders _providers;
+  late final bool _ownsRouter;
+  late final bool _ownsProviders;
 
   @override
   void initState() {
     super.initState();
-    _router = OxRouter();
-    _providers = OxAppProviders();
+    _ownsRouter = widget.router == null;
+    _ownsProviders = widget.providers == null;
+    _router = widget.router ?? OxRouter();
+    _persistence = widget.persistence ?? OxPersistenceService();
+    _providers = widget.providers ?? OxAppProviders(persistence: _persistence);
+    _providers.restoreFromDisk();
+    _applyStartupRoot();
+  }
+
+  void _applyStartupRoot() {
+    if (_router.lastDeepLink != null) return;
+    final rootKey = _providers.defaultStartupRoot;
+    final targetTab = OxMainTab.values.firstWhere(
+      (t) => t.name == rootKey,
+      orElse: () => OxMainTab.chat,
+    );
+    if (_router.tab != targetTab) {
+      _router.switchTab(targetTab);
+    }
   }
 
   @override
   void dispose() {
-    _router.dispose();
-    _providers.dispose();
+    if (_ownsRouter) {
+      _router.dispose();
+    }
+    if (_ownsProviders) {
+      _providers.dispose();
+    }
     super.dispose();
   }
 

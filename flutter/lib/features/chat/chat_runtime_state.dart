@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -25,6 +27,29 @@ class OxChatAttachment {
   final OxAttachmentKind kind;
   final String sizeLabel;
   final String? durationLabel;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'name': name,
+        'kind': kind.name,
+        'sizeLabel': sizeLabel,
+        if (durationLabel != null) 'durationLabel': durationLabel,
+      };
+
+  factory OxChatAttachment.fromJson(Map<String, dynamic> json) {
+    final kindName = json['kind'] as String? ?? 'file';
+    final kind = OxAttachmentKind.values.firstWhere(
+      (k) => k.name == kindName,
+      orElse: () => OxAttachmentKind.file,
+    );
+    return OxChatAttachment(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      kind: kind,
+      sizeLabel: json['sizeLabel'] as String? ?? '',
+      durationLabel: json['durationLabel'] as String?,
+    );
+  }
 }
 
 @immutable
@@ -44,6 +69,26 @@ class OxToolCallTrace {
   final String outputSummary;
   final int durationMs;
   final bool success;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'toolName': toolName,
+        'argsSummary': argsSummary,
+        'outputSummary': outputSummary,
+        'durationMs': durationMs,
+        'success': success,
+      };
+
+  factory OxToolCallTrace.fromJson(Map<String, dynamic> json) {
+    return OxToolCallTrace(
+      id: json['id'] as String? ?? '',
+      toolName: json['toolName'] as String? ?? '',
+      argsSummary: json['argsSummary'] as String? ?? '',
+      outputSummary: json['outputSummary'] as String? ?? '',
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      success: json['success'] as bool? ?? true,
+    );
+  }
 }
 
 class OxChatSessionMeta {
@@ -52,12 +97,32 @@ class OxChatSessionMeta {
     required this.title,
     required this.agentId,
     required this.updatedAt,
+    this.modelOverride = '',
   });
 
   final String id;
   String title;
-  final String agentId;
-  final String updatedAt;
+  String agentId;
+  String updatedAt;
+  String modelOverride;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'title': title,
+        'agentId': agentId,
+        'updatedAt': updatedAt,
+        'modelOverride': modelOverride,
+      };
+
+  factory OxChatSessionMeta.fromJson(Map<String, dynamic> json) {
+    return OxChatSessionMeta(
+      id: json['id'] as String? ?? 's_main',
+      title: json['title'] as String? ?? '新会话',
+      agentId: json['agentId'] as String? ?? 'ox',
+      updatedAt: json['updatedAt'] as String? ?? '刚刚',
+      modelOverride: json['modelOverride'] as String? ?? '',
+    );
+  }
 }
 
 class OxChatMessage {
@@ -76,6 +141,7 @@ class OxChatMessage {
     this.outputTokens = 0,
     this.latencyMs = 0,
     this.timestampLabel = '刚刚',
+    this.deliveryState = 'sent',
   });
 
   final String id;
@@ -92,42 +158,216 @@ class OxChatMessage {
   final int outputTokens;
   final int latencyMs;
   final String timestampLabel;
+  /// 'streaming' | 'sent' | 'interrupted' | 'failed'
+  String deliveryState;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'isUser': isUser,
+        'text': text,
+        'rawMarkdown': rawMarkdown,
+        'thinkingText': thinkingText,
+        'toolChain': toolChain.map((t) => t.toJson()).toList(),
+        'attachments': attachments.map((a) => a.toJson()).toList(),
+        if (approvalStatus != null) 'approvalStatus': approvalStatus!.name,
+        'branches': branches,
+        'branchIndex': branchIndex,
+        'inputTokens': inputTokens,
+        'outputTokens': outputTokens,
+        'latencyMs': latencyMs,
+        'timestampLabel': timestampLabel,
+        'deliveryState': deliveryState,
+      };
+
+  factory OxChatMessage.fromJson(Map<String, dynamic> json) {
+    final approvalName = json['approvalStatus'] as String?;
+    OxApprovalStatus? approval;
+    if (approvalName != null) {
+      approval = OxApprovalStatus.values.firstWhere(
+        (s) => s.name == approvalName,
+        orElse: () => OxApprovalStatus.pending,
+      );
+    }
+    final rawDelivery = json['deliveryState'] as String? ?? 'sent';
+    return OxChatMessage(
+      id: json['id'] as String? ?? '',
+      isUser: json['isUser'] as bool? ?? false,
+      text: json['text'] as String? ?? '',
+      rawMarkdown: json['rawMarkdown'] as String? ?? '',
+      thinkingText: json['thinkingText'] as String? ?? '',
+      toolChain: (json['toolChain'] as List<dynamic>?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(OxToolCallTrace.fromJson)
+              .toList() ??
+          const <OxToolCallTrace>[],
+      attachments: (json['attachments'] as List<dynamic>?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(OxChatAttachment.fromJson)
+              .toList() ??
+          const <OxChatAttachment>[],
+      approvalStatus: approval,
+      branches: (json['branches'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const <String>[],
+      branchIndex: (json['branchIndex'] as num?)?.toInt() ?? 0,
+      inputTokens: (json['inputTokens'] as num?)?.toInt() ?? 0,
+      outputTokens: (json['outputTokens'] as num?)?.toInt() ?? 0,
+      latencyMs: (json['latencyMs'] as num?)?.toInt() ?? 0,
+      timestampLabel: json['timestampLabel'] as String? ?? '刚刚',
+      deliveryState: rawDelivery == 'streaming' ? 'interrupted' : rawDelivery,
+    );
+  }
 }
 
 class OxChatRuntimeController extends ChangeNotifier {
+  OxChatRuntimeController({
+    OxAppProviders? appProviders,
+    OxPersistenceService? persistence,
+    OxChatStreamService? streamService,
+    bool seedInitialDemo = true,
+  })  : _appProviders = appProviders,
+        _persistence = persistence ?? appProviders?.persistence,
+        _streamService = streamService ?? OxChatStreamService() {
+    final restored = _restoreFromPersistence();
+    if (!restored && seedInitialDemo) {
+      _seedDemoConversation();
+    } else if (sessions.isEmpty) {
+      const defaultId = 's_main';
+      sessions.add(
+        OxChatSessionMeta(
+          id: defaultId,
+          title: '新对话',
+          agentId: _appProviders?.currentAgentId ?? 'ox',
+          updatedAt: '刚刚',
+        ),
+      );
+      _sessionMessages[defaultId] = <OxChatMessage>[];
+      activeSessionId = defaultId;
+    }
+    _syncSelectionToAppProviders();
+  }
+
+  static const int _maxDraftChars = 8000;
+
+  final OxAppProviders? _appProviders;
+  final OxPersistenceService? _persistence;
+  final OxChatStreamService _streamService;
+
   OxStreamPhase phase = OxStreamPhase.idle;
   String activeSessionId = 's_main';
+  String? streamingSessionId;
+  int _streamTokenCounter = 0;
+  int? _activeStreamToken;
   String? highlightedMessageId;
+  String? lastErrorMessage;
   bool multiSelect = false;
   final Set<String> selectedIds = <String>{};
-  final Map<String, String> _drafts = <String, String>{
-    's_main': '',
-    's_life': '帮我整理今天的待办',
-  };
+  final Map<String, String> _drafts = <String, String>{};
   final Map<String, List<OxChatMessage>> _sessionMessages =
       <String, List<OxChatMessage>>{};
-  final List<OxChatSessionMeta> sessions = <OxChatSessionMeta>[
-    OxChatSessionMeta(
-      id: 's_main',
-      title: '设计令牌与窄屏核验',
-      agentId: 'architect',
-      updatedAt: '19:18',
-    ),
-    OxChatSessionMeta(
-      id: 's_life',
-      title: '生活模块联动草案',
-      agentId: 'researcher',
-      updatedAt: '昨天',
-    ),
-  ];
+  final List<OxChatSessionMeta> sessions = <OxChatSessionMeta>[];
 
-  final OxChatStreamService _streamService = OxChatStreamService();
   Timer? _streamTimer;
+  Timer? _draftPersistTimer;
   OxChatMessage? _streamingTarget;
   String _streamingFullText = '';
   int _streamingCursor = 0;
 
-  OxChatRuntimeController() {
+  bool _restoreFromPersistence() {
+    final data = _persistence?.loadSync();
+    if (data == null || data.isEmpty) return false;
+    final rawSessions = data['chatSessions'];
+    if (rawSessions is! List<dynamic> || rawSessions.isEmpty) return false;
+
+    sessions
+      ..clear()
+      ..addAll(
+        rawSessions
+            .whereType<Map<String, dynamic>>()
+            .map(OxChatSessionMeta.fromJson),
+      );
+
+    final rawMessages = data['chatMessages'];
+    _sessionMessages.clear();
+    if (rawMessages is Map<String, dynamic>) {
+      for (final entry in rawMessages.entries) {
+        if (entry.value is List<dynamic>) {
+          _sessionMessages[entry.key] = (entry.value as List<dynamic>)
+              .whereType<Map<String, dynamic>>()
+              .map(OxChatMessage.fromJson)
+              .toList();
+        }
+      }
+    }
+
+    final rawDrafts = data['chatDrafts'];
+    _drafts.clear();
+    if (rawDrafts is Map<String, dynamic>) {
+      for (final entry in rawDrafts.entries) {
+        if (entry.value is String && entry.value.trim().isNotEmpty) {
+          _drafts[entry.key] = entry.value as String;
+        }
+      }
+    }
+
+    final savedActive = data['sessionId'] as String? ??
+        data['activeChatSessionId'] as String? ??
+        '';
+    if (savedActive.isNotEmpty && sessions.any((s) => s.id == savedActive)) {
+      activeSessionId = savedActive;
+    } else if (sessions.isNotEmpty) {
+      activeSessionId = sessions.first.id;
+    }
+    return sessions.isNotEmpty;
+  }
+
+  void _persistNow() {
+    final service = _persistence;
+    if (service == null) return;
+    final existing = service.loadSync();
+    final nonEmptyDrafts = <String, String>{};
+    _drafts.forEach((k, v) {
+      if (v.trim().isNotEmpty) {
+        nonEmptyDrafts[k] =
+            v.length > _maxDraftChars ? v.substring(0, _maxDraftChars) : v;
+      }
+    });
+    existing.addAll(<String, dynamic>{
+      'activeChatSessionId': activeSessionId,
+      'sessionId': activeSessionId,
+      'agentId': activeSession.agentId,
+      'chatSessions': sessions.map((s) => s.toJson()).toList(),
+      'chatMessages': _sessionMessages.map(
+        (k, v) => MapEntry(k, v.map((m) => m.toJson()).toList()),
+      ),
+      'chatDrafts': nonEmptyDrafts,
+    });
+    service.saveSync(existing);
+  }
+
+  void _syncSelectionToAppProviders() {
+    if (sessions.isEmpty) return;
+    _appProviders?.setSession(activeSessionId);
+    _appProviders?.setAgent(activeSession.agentId);
+  }
+
+  void _seedDemoConversation() {
+    sessions.addAll(<OxChatSessionMeta>[
+      OxChatSessionMeta(
+        id: 's_main',
+        title: '设计令牌与窄屏核验',
+        agentId: 'architect',
+        updatedAt: '19:18',
+      ),
+      OxChatSessionMeta(
+        id: 's_life',
+        title: '生活模块联动草案',
+        agentId: 'researcher',
+        updatedAt: '昨天',
+      ),
+    ]);
+    _drafts['s_life'] = '帮我整理今天的待办';
     _sessionMessages['s_main'] = <OxChatMessage>[
       OxChatMessage(
         id: 'm1',
@@ -207,6 +447,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         timestampLabel: '昨天',
       ),
     ];
+    _persistNow();
   }
 
   List<OxChatMessage> get messages =>
@@ -219,19 +460,49 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   String get currentDraft => _drafts[activeSessionId] ?? '';
 
-  void saveDraft(String text) {
-    _drafts[activeSessionId] = text;
+  String get activeAgentLabel {
+    final agent = _appProviders?.resolveAgent(activeSession.agentId);
+    return agent?.name ?? activeSession.agentId;
   }
 
-  void createSession(String title) {
+  String get activeEffectiveModel {
+    return _appProviders?.resolveEffectiveModel(
+          agentId: activeSession.agentId,
+          modelOverride: activeSession.modelOverride,
+        ) ??
+        activeSession.modelOverride;
+  }
+
+  /// 对齐 Java OxDrafts.save：上限 8000 字符，空内容直接移除记录，300ms 节流写盘。
+  void saveDraft(String text) {
+    if (text.trim().isEmpty) {
+      _drafts.remove(activeSessionId);
+    } else {
+      _drafts[activeSessionId] = text.length > _maxDraftChars
+          ? text.substring(0, _maxDraftChars)
+          : text;
+    }
+    _draftPersistTimer?.cancel();
+    _draftPersistTimer = Timer(const Duration(milliseconds: 300), _persistNow);
+  }
+
+  void flushDraftNow() {
+    _draftPersistTimer?.cancel();
+    _persistNow();
+  }
+
+  void createSession(String title, {String? agentId, String modelOverride = ''}) {
+    flushDraftNow();
     final id = 's_${DateTime.now().millisecondsSinceEpoch}';
+    final targetAgentId = agentId ?? _appProviders?.currentAgentId ?? 'ox';
     sessions.insert(
       0,
       OxChatSessionMeta(
         id: id,
         title: title.trim().isEmpty ? '新会话' : title.trim(),
-        agentId: 'architect',
+        agentId: targetAgentId,
         updatedAt: '刚刚',
+        modelOverride: modelOverride,
       ),
     );
     _sessionMessages[id] = <OxChatMessage>[];
@@ -239,15 +510,36 @@ class OxChatRuntimeController extends ChangeNotifier {
     highlightedMessageId = null;
     multiSelect = false;
     selectedIds.clear();
+    _syncSelectionToAppProviders();
+    _persistNow();
     notifyListeners();
   }
 
   void switchSession(String id) {
     if (activeSessionId == id) return;
+    if (!sessions.any((s) => s.id == id)) return;
+    flushDraftNow();
     activeSessionId = id;
     highlightedMessageId = null;
     multiSelect = false;
     selectedIds.clear();
+    _syncSelectionToAppProviders();
+    _persistNow();
+    notifyListeners();
+  }
+
+  void updateActiveSessionBinding({
+    String? agentId,
+    String? modelOverride,
+  }) {
+    if (agentId != null && agentId.trim().isNotEmpty) {
+      activeSession.agentId = agentId.trim();
+      _appProviders?.setAgent(activeSession.agentId);
+    }
+    if (modelOverride != null) {
+      activeSession.modelOverride = modelOverride.trim();
+    }
+    _persistNow();
     notifyListeners();
   }
 
@@ -255,6 +547,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final trimmed = title.trim();
     if (trimmed.isEmpty) return;
     activeSession.title = trimmed;
+    _persistNow();
     notifyListeners();
   }
 
@@ -265,7 +558,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     _drafts.remove(id);
     if (activeSessionId == id) {
       activeSessionId = sessions.first.id;
+      _syncSelectionToAppProviders();
     }
+    _persistNow();
     notifyListeners();
   }
 
@@ -293,12 +588,15 @@ class OxChatRuntimeController extends ChangeNotifier {
       inputTokens: 960,
       outputTokens: 64,
       latencyMs: 920,
+      deliveryState: 'streaming',
     );
     list.add(reply);
-    _drafts[activeSessionId] = '';
+    _drafts.remove(activeSessionId);
+    streamingSessionId = activeSessionId;
     _streamingTarget = reply;
     _streamingFullText = '已收到：「$trimmed」。流式输出逐字符追加中，支持随时中断或断线重连恢复。';
     _streamingCursor = 0;
+    _persistNow();
     _runStreamLoop();
   }
 
@@ -311,6 +609,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (target == null) {
         timer.cancel();
         phase = OxStreamPhase.idle;
+        streamingSessionId = null;
         notifyListeners();
         return;
       }
@@ -319,9 +618,12 @@ class OxChatRuntimeController extends ChangeNotifier {
         target.text = _streamingFullText;
         target.rawMarkdown = _streamingFullText;
         target.branches = <String>[_streamingFullText];
+        target.deliveryState = 'sent';
         phase = OxStreamPhase.idle;
+        streamingSessionId = null;
         _streamingTarget = null;
         timer.cancel();
+        _persistNow();
       } else {
         target.text = _streamingFullText.substring(0, _streamingCursor);
       }
@@ -341,62 +643,156 @@ class OxChatRuntimeController extends ChangeNotifier {
     _runStreamLoop();
   }
 
+  /// 使用当前会话绑定的 Agent、Provider 端点与有效 model 发起真实 SSE 请求；
+  /// 未配置有效 Provider/model 时返回 false，保留输入框草稿并写入错误提示。
+  Future<bool> sendMessageWithActiveConfig(String prompt) async {
+    final trimmed = prompt.trim();
+    if (trimmed.isEmpty) return false;
+
+    final providersState = _appProviders;
+    if (providersState == null) {
+      lastErrorMessage = '全局状态容器未初始化，无法读取模型接口配置。';
+      notifyListeners();
+      return false;
+    }
+
+    final session = activeSession;
+    final agent = providersState.resolveAgent(session.agentId);
+    final provider = providersState.resolveProviderForAgent(agent);
+    final model = providersState.resolveEffectiveModel(
+      agentId: session.agentId,
+      modelOverride: session.modelOverride,
+    );
+
+    if (provider == null || !provider.isConfigured || model.isEmpty) {
+      lastErrorMessage = '尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。';
+      notifyListeners();
+      return false;
+    }
+
+    lastErrorMessage = null;
+    final base = provider.endpoint.trim();
+    final endpoint = Uri.parse(
+      base.endsWith('/') ? '${base}chat/completions' : '$base/chat/completions',
+    );
+    final headers = <String, String>{
+      if (provider.apiKey.trim().isNotEmpty)
+        'Authorization': 'Bearer ${provider.apiKey.trim()}',
+    };
+
+    final history = <Map<String, String>>[
+      if (agent.systemPrompt.trim().isNotEmpty)
+        <String, String>{'role': 'system', 'content': agent.systemPrompt.trim()},
+      ...(_sessionMessages[session.id] ?? const <OxChatMessage>[])
+          .where((m) => m.text.trim().isNotEmpty)
+          .map((m) => <String, String>{
+                'role': m.isUser ? 'user' : 'assistant',
+                'content': m.text,
+              }),
+      <String, String>{'role': 'user', 'content': trimmed},
+    ];
+
+    await sendLiveSse(
+      endpoint: endpoint,
+      headers: headers,
+      prompt: trimmed,
+      model: model,
+      historyMessages: history,
+    );
+    return true;
+  }
+
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
   Future<void> sendLiveSse({
     required Uri endpoint,
     required Map<String, String> headers,
     required String prompt,
+    String? model,
+    List<Map<String, String>>? historyMessages,
   }) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) return;
     final originSessionId = activeSessionId;
+    final reqToken = ++_streamTokenCounter;
+    final now = DateTime.now().millisecondsSinceEpoch;
     final list = _sessionMessages.putIfAbsent(
       originSessionId,
       () => <OxChatMessage>[],
     );
     list.add(
       OxChatMessage(
-        id: 'u_\${DateTime.now().millisecondsSinceEpoch}',
+        id: 'u_$now',
         isUser: true,
         text: trimmed,
         rawMarkdown: trimmed,
       ),
     );
     final reply = OxChatMessage(
-      id: 'a_\${DateTime.now().millisecondsSinceEpoch}',
+      id: 'a_${now + 1}',
       isUser: false,
       text: '',
+      deliveryState: 'streaming',
     );
     list.add(reply);
+    _drafts.remove(originSessionId);
+    final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
+    if (originIdx >= 0) {
+      sessions[originIdx].updatedAt = '刚刚';
+    }
+    _activeStreamToken = reqToken;
+    streamingSessionId = originSessionId;
     phase = OxStreamPhase.streaming;
+    _persistNow();
     notifyListeners();
 
     await _streamService.streamCompletion(
       endpoint: endpoint,
       headers: headers,
       body: <String, dynamic>{
+        if (model != null && model.isNotEmpty) 'model': model,
         'stream': true,
-        'messages': <Map<String, String>>[
-          <String, String>{'role': 'user', 'content': trimmed},
-        ],
+        'messages': historyMessages ??
+            <Map<String, String>>[
+              <String, String>{'role': 'user', 'content': trimmed},
+            ],
       },
       sessionId: originSessionId,
       onDelta: (targetSid, delta) {
+        if (reply.deliveryState != 'streaming') return;
         final targetList = _sessionMessages[targetSid];
         if (targetList == null) return;
         reply.text += delta;
         reply.rawMarkdown = reply.text;
+        reply.branches = <String>[reply.text];
         notifyListeners();
       },
-      onDone: (_) {
-        phase = OxStreamPhase.idle;
+      onDone: (targetSid) {
+        if (reply.deliveryState == 'streaming') {
+          reply.deliveryState = 'sent';
+        }
+        if (_activeStreamToken == reqToken) {
+          _activeStreamToken = null;
+          streamingSessionId = null;
+          phase = OxStreamPhase.idle;
+        }
+        _persistNow();
         notifyListeners();
       },
-      onError: (_, err) {
-        phase = OxStreamPhase.error;
+      onError: (targetSid, err) {
+        if (reply.deliveryState != 'streaming') return;
+        reply.deliveryState = 'failed';
         if (reply.text.isEmpty) {
           reply.text = err;
         }
+        if (_activeStreamToken == reqToken) {
+          _activeStreamToken = null;
+          streamingSessionId = null;
+          phase = activeSessionId == targetSid ? OxStreamPhase.error : OxStreamPhase.idle;
+          if (activeSessionId == targetSid) {
+            lastErrorMessage = err;
+          }
+        }
+        _persistNow();
         notifyListeners();
       },
     );
@@ -405,8 +801,20 @@ class OxChatRuntimeController extends ChangeNotifier {
   void stopStream() {
     _streamTimer?.cancel();
     _streamService.stop();
+    _activeStreamToken = null;
+    if (_streamingTarget != null) {
+      _streamingTarget!.deliveryState = 'interrupted';
+    }
+    if (streamingSessionId != null) {
+      final list = _sessionMessages[streamingSessionId!];
+      if (list != null && list.isNotEmpty && list.last.deliveryState == 'streaming') {
+        list.last.deliveryState = 'interrupted';
+      }
+    }
+    streamingSessionId = null;
     phase = OxStreamPhase.idle;
     _streamingTarget = null;
+    _persistNow();
     notifyListeners();
   }
 
@@ -414,6 +822,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final idx = messages.indexWhere((m) => m.id == msgId);
     if (idx == -1) return;
     messages[idx].approvalStatus = status;
+    _persistNow();
     notifyListeners();
   }
 
@@ -422,6 +831,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (idx == -1 || newText.trim().isEmpty) return;
     messages[idx].text = newText.trim();
     messages[idx].rawMarkdown = newText.trim();
+    _persistNow();
     notifyListeners();
   }
 
@@ -435,6 +845,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     msg.branchIndex = msg.branches.length - 1;
     msg.text = nextVersion;
     msg.rawMarkdown = nextVersion;
+    _persistNow();
     notifyListeners();
   }
 
@@ -445,12 +856,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (index < 0 || index >= msg.branches.length) return;
     msg.branchIndex = index;
     msg.text = msg.branches[index];
+    _persistNow();
     notifyListeners();
   }
 
   void deleteMessage(String msgId) {
     messages.removeWhere((m) => m.id == msgId);
     selectedIds.remove(msgId);
+    _persistNow();
     notifyListeners();
   }
 
@@ -479,6 +892,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void deleteSelected() {
     messages.removeWhere((m) => selectedIds.contains(m.id));
     clearMultiSelect();
+    _persistNow();
   }
 
   void highlightMessage(String msgId) {
@@ -492,7 +906,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         : messages;
     if (format == OxExportFormat.markdown) {
       return source
-          .map((m) => '### ${m.isUser ? 'User' : 'Agent'} (${m.timestampLabel})\n${m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown}')
+          .map((m) =>
+              '### ${m.isUser ? 'User' : 'Agent'} (${m.timestampLabel})\n${m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown}')
           .join('\n\n');
     }
     final items = source
@@ -504,7 +919,9 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _draftPersistTimer?.cancel();
     _streamTimer?.cancel();
+    _streamService.stop();
     super.dispose();
   }
 }
