@@ -37,11 +37,11 @@ void main() {
         },
       ),
     );
-    expect(observedFontSize, 14.0);
+    expect(observedFontSize, 15.0);
 
     providers.updateFontScale(1.25);
     await tester.pump();
-    expect(observedFontSize, 17.5);
+    expect(observedFontSize, 18.75);
     providers.dispose();
   });
 

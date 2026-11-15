@@ -118,6 +118,7 @@ class OxTypographyTokens {
     required this.bodyMuted,
     required this.label,
     required this.mono,
+    this.pageTitle,
     this.bodyReading,
     this.timestamp,
   });
@@ -133,7 +134,11 @@ class OxTypographyTokens {
   final TextStyle mono;
 
   /// 长文阅读正文样式。为 null 时由 [resolvedBodyReading] 从 [body] 派生。
+  final TextStyle? pageTitle;
   final TextStyle? bodyReading;
+
+  TextStyle get resolvedPageTitle =>
+      pageTitle ?? sectionTitle.copyWith(fontSize: 22.0, fontWeight: FontWeight.w500, letterSpacing: -0.22, height: 1.25);
 
   /// 时间戳与元信息样式。为 null 时由 [resolvedTimestamp] 从 [topBarSubtitle] 派生。
   final TextStyle? timestamp;
@@ -189,14 +194,18 @@ class OxTypographyTokens {
 @immutable
 class OxSpacingTokens {
   const OxSpacingTokens({
+    this.xxs = 2.0,
     this.xs = 4.0,
     this.sm = 8.0,
     this.md = 12.0,
     this.lg = 16.0,
     this.xl = 24.0,
-    this.pageHorizontal = 16.0,
-    this.cardPadding = 14.0,
-    this.sectionGap = 20.0,
+    this.xxl = 32.0,
+    this.xxxl = 48.0,
+    this.pageHorizontal = 20.0,
+    this.cardPadding = 18.0,
+    this.sectionGap = 32.0,
+    this.listItemGap = 10.0,
     this.topBarHeight = 56.0,
     this.inline = 4.0,
     this.controlInner = 10.0,
@@ -205,14 +214,18 @@ class OxSpacingTokens {
     this.safeBottomBuffer = 24.0,
   });
 
+  final double xxs;
   final double xs;
   final double sm;
   final double md;
   final double lg;
   final double xl;
+  final double xxl;
+  final double xxxl;
   final double pageHorizontal;
   final double cardPadding;
   final double sectionGap;
+  final double listItemGap;
   final double topBarHeight;
   final double inline;
   final double controlInner;
@@ -224,18 +237,28 @@ class OxSpacingTokens {
 @immutable
 class OxRadiusTokens {
   const OxRadiusTokens({
-    this.sm = 6.0,
-    this.md = 12.0,
-    this.lg = 16.0,
+    this.xs = 4.0,
+    this.sm = 9.0,
+    this.md = 11.0,
+    this.lg = 14.0,
+    this.xl = 16.0,
+    this.xxl = 18.0,
     this.capsule = 24.0,
-    this.pill = 999.0,
+    this.pill = 20.0,
+    this.panel = 24.0,
+    this.sheet = 32.0,
   });
 
+  final double xs;
   final double sm;
   final double md;
   final double lg;
+  final double xl;
+  final double xxl;
   final double capsule;
   final double pill;
+  final double panel;
+  final double sheet;
 
   BorderRadius get cardBorderRadius => BorderRadius.all(Radius.circular(lg));
   BorderRadius get controlBorderRadius => BorderRadius.all(Radius.circular(md));
@@ -318,6 +341,8 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
     required this.glass,
     this.components = const OxComponentTokens(),
     this.motion = const OxMotionTokens(),
+    this.canvasGradient,
+    this.cardShadows,
   });
 
   final String id;
@@ -329,6 +354,33 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
   final OxGlassTokens glass;
   final OxComponentTokens components;
   final OxMotionTokens motion;
+  final LinearGradient? canvasGradient;
+  final List<BoxShadow>? cardShadows;
+
+  LinearGradient get resolvedCanvasGradient =>
+      canvasGradient ??
+      LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [colors.canvas, colors.canvas],
+      );
+
+  List<BoxShadow> get resolvedCardShadows =>
+      cardShadows ??
+      [
+        BoxShadow(
+          color: brightness == Brightness.dark
+              ? const Color(0x28000000)
+              : const Color(0x14111111),
+          blurRadius: 28,
+          offset: const Offset(0, 12),
+        ),
+        BoxShadow(
+          color: colors.border,
+          blurRadius: 0,
+          spreadRadius: 1,
+        ),
+      ];
 
   /// 按字号倍率与高对比度选项生成适配后的令牌快照。
   OxThemeTokens withAccessibility({
@@ -383,6 +435,8 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
     OxGlassTokens? glass,
     OxComponentTokens? components,
     OxMotionTokens? motion,
+    LinearGradient? canvasGradient,
+    List<BoxShadow>? cardShadows,
   }) {
     return OxThemeTokens(
       id: id ?? this.id,
@@ -394,6 +448,8 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
       glass: glass ?? this.glass,
       components: components ?? this.components,
       motion: motion ?? this.motion,
+      canvasGradient: canvasGradient ?? this.canvasGradient,
+      cardShadows: cardShadows ?? this.cardShadows,
     );
   }
 

@@ -34,7 +34,7 @@ lib/
 
 - 交互控件：`OxButton`（含 `tintedCapsule` 胶囊态）、`OxCard`（玻璃档位自动切换）、`OxListTile`、`OxTextField`（内联校验与密钥显隐）、`OxBadge`。
 - 浮层与反馈：`OxDialog`（`confirm` / `alert` / `prompt`）、`OxSheet`（键盘避让与大字滚动约束）、`OxToast`。
-- 状态与动效：`OxEmptyState`、`OxErrorState`、`OxLoadingState`、`OxBoundaryStateView`、`OxCollapsible`、`OxFadeSlideIn`、`OxSavePulse`。
+- 状态与动效：`OxEmptyState`、`OxErrorState`、`OxLoadingState`、`OxRecoveryStateCard`、`OxCollapsible`、`OxFadeSlideIn`、`OxSavePulse`。
 
 ## 4. 路由与状态管理约定
 
@@ -43,9 +43,8 @@ lib/
 
 ## 5. 测试组织与运行方式
 
-- `test/design_specs_test.dart`：验证设计令牌、主题切换、排版层级、间距分层与组件语义。
+- `test/ue_spec_test.dart` 与 `test/flows_and_layout_test.dart`：验证默认深色、字号传播、360dp 窄屏大字渲染与核心业务路径。
 - `test/backend_services_test.dart`：验证持久化恢复、SSE 增量解析、SQLite FTS5 索引查询与 MCP 管理页渲染。
-- `test/theme_render_test.dart`、`test/performance_font_device_test.dart`：验证三套主题渲染与多屏幕尺寸、字号缩放组合。
 - 执行静态检查与全量测试：
 
 ```bash

@@ -71,7 +71,8 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    // 返回按钮使用自绘线性图标，不再依赖 Material 图标。
+    await tester.tap(find.byType(OxIcon).first);
     await tester.pump();
     expect(backed, isTrue);
   });

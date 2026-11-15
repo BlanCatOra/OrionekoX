@@ -73,9 +73,13 @@ class _TerminalMonoLifePageState extends State<TerminalMonoLifePage> {
     final sp = t.spacing;
     final ty = t.typography;
 
+    // 用最小高度而非固定高度，标题字号调大后不会撑破。
     return Container(
-      height: sp.topBarHeight,
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+      constraints: BoxConstraints(minHeight: sp.topBarHeight),
+      padding: EdgeInsets.symmetric(
+        horizontal: sp.pageHorizontal,
+        vertical: sp.xs,
+      ),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border(bottom: BorderSide(color: c.borderStrong)),
@@ -163,7 +167,7 @@ class _TerminalMonoLifePageState extends State<TerminalMonoLifePage> {
         Expanded(
           flex: 4,
           child: Container(
-            height: 108,
+            constraints: const BoxConstraints(minHeight: 108),
             padding: EdgeInsets.all(sp.cardPadding),
             decoration: BoxDecoration(
               color: c.surfaceElevated,
@@ -172,15 +176,17 @@ class _TerminalMonoLifePageState extends State<TerminalMonoLifePage> {
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text('DAYS_TOGETHER', style: t.typography.topBarSubtitle),
+                SizedBox(height: sp.xxs),
                 Text(
                   '${_controller.togetherDays}d',
                   style: t.typography.display.copyWith(color: c.accent),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+                SizedBox(height: sp.xxs),
                 Text(
                   _controller.togetherSince,
                   style: t.typography.topBarSubtitle,

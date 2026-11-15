@@ -36,9 +36,18 @@ void main() {
     for (final v in OxThemeVariant.values) {
       final tokens = OxThemes.of(v);
       final td = OxThemes.toMaterialTheme(tokens);
-      expect(tokens.typography.body.fontFamilyFallback, contains('Noto Sans CJK SC'));
-      expect(tokens.typography.mono.fontFamilyFallback, contains('Noto Sans CJK SC'));
-      expect(td.textTheme.bodyMedium?.fontFamily, uiFontFamily);
+      // 终端主题全用等宽字体，正文回退链也是等宽 CJK；
+      // 其余主题正文用无衬线 CJK 回退。
+      final expectedBodyCjk = v == OxThemeVariant.terminalMono
+          ? 'Noto Sans Mono CJK SC'
+          : 'Noto Sans CJK SC';
+      expect(tokens.typography.body.fontFamilyFallback, contains(expectedBodyCjk));
+      expect(tokens.typography.mono.fontFamilyFallback, contains('Noto Sans Mono CJK SC'));
+      // 终端主题的 ThemeData 字体族为等宽，其余为界面无衬线。
+      final expectedUiFont = v == OxThemeVariant.terminalMono
+          ? monoFontFamily
+          : uiFontFamily;
+      expect(td.textTheme.bodyMedium?.fontFamily, expectedUiFont);
     }
   });
 

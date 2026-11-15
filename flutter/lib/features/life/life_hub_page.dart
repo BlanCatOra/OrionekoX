@@ -270,29 +270,46 @@ class _LifeHubPageState extends State<LifeHubPage> {
 
   Widget _buildCoExperienceCard(OxThemeTokens t) {
     final sp = t.spacing;
+    final isTerminal = t.id == 'terminal_mono';
     return OxCard(
       highlighted: _coActive,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _coActive
-                      ? '$_coMode中 · $_coMaterial（$_coAgent）'
-                      : '共读 / 一起听（未开启 · UTC+8）',
-                  style: t.typography.cardTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+          // 终端主题字宽更大，标题与徽章改为上下排列，避免窄屏溢出。
+          if (isTerminal) ...[
+            Text(
+              _coActive
+                  ? '$_coMode中 · $_coMaterial（$_coAgent）'
+                  : '共读 / 一起听（未开启 · UTC+8）',
+              style: t.typography.cardTitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            SizedBox(height: sp.xxs),
+            OxBadge(
+              label: _coActive ? (_coPlaying ? '进行中' : '已暂停') : '空闲',
+              tone: _coActive ? OxBadgeTone.accent : OxBadgeTone.neutral,
+            ),
+          ] else
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _coActive
+                        ? '$_coMode中 · $_coMaterial（$_coAgent）'
+                        : '共读 / 一起听（未开启 · UTC+8）',
+                    style: t.typography.cardTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-              OxBadge(
-                label: _coActive ? (_coPlaying ? '进行中' : '已暂停') : '空闲',
-                tone: _coActive ? OxBadgeTone.accent : OxBadgeTone.neutral,
-              ),
-            ],
-          ),
+                OxBadge(
+                  label: _coActive ? (_coPlaying ? '进行中' : '已暂停') : '空闲',
+                  tone: _coActive ? OxBadgeTone.accent : OxBadgeTone.neutral,
+                ),
+              ],
+            ),
           SizedBox(height: sp.xs),
           Wrap(
             spacing: sp.xs + 2,

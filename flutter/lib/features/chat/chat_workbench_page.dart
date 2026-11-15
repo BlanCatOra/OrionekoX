@@ -1,4 +1,6 @@
+import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -31,6 +33,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   bool _showSearch = false;
   String _searchQuery = '';
   bool _audioPlaying = false;
+  bool _composerFocused = false;
 
   @override
   void initState() {
@@ -79,7 +82,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         final msgs = _runtime.messages;
         return Scaffold(
           backgroundColor: t.colors.canvas,
-          body: SafeArea(
+          body: DecoratedBox(
+            decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+            child: SafeArea(
             child: Column(
               children: [
                 _buildTopBar(t),
@@ -110,6 +115,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 ),
                 _buildComposer(t),
               ],
+            ),
             ),
           ),
         );
@@ -274,63 +280,79 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Widget _buildMessageCard(OxThemeTokens t, OxChatMessage m) {
     final sp = t.spacing;
+    final c = t.colors;
     final selected = _runtime.selectedIds.contains(m.id);
     final isHighlighted = _runtime.highlightedMessageId == m.id;
     final thinkingOpen = _expandedThinking.contains(m.id);
 
-    return GestureDetector(
-      onLongPress: () => _runtime.enterMultiSelect(m.id),
-      child: OxCard(
-        highlighted: selected || isHighlighted || !m.isUser,
-        onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${m.isUser ? '你' : widget.providers.currentAgentId} · ${m.timestampLabel}',
-                    style: t.typography.label.copyWith(color: t.colors.accent),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+            Expanded(
+              child: Text(
+                '${m.isUser ? 'YOU' : widget.providers.currentAgentId.toUpperCase()} · ${m.timestampLabel}',
+                style: t.typography.label.copyWith(
+                  color: m.isUser ? c.accent : c.inkMuted,
                 ),
-                if (m.branches.length > 1)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _openBranchesSheet(m),
-                    child: OxBadge(
-                      label: '分支 ${m.branchIndex + 1}/${m.branches.length}',
-                      tone: OxBadgeTone.accent,
-                    ),
-                  ),
-              ],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-            if (m.thinkingText.isNotEmpty) ...[
-              SizedBox(height: sp.xs),
+            if (m.branches.length > 1)
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() {
-                  thinkingOpen
-                      ? _expandedThinking.remove(m.id)
-                      : _expandedThinking.add(m.id);
-                }),
-                child: Text(
-                  thinkingOpen ? '▼ 收起思考过程' : '▶ 展开思考过程',
+                onTap: () => _openBranchesSheet(m),
+                child: OxBadge(
+                  label: '分支 ${m.branchIndex + 1}/${m.branches.length}',
+                  tone: OxBadgeTone.accent,
+                ),
+              ),
+          ],
+        ),
+        if (m.thinkingText.isNotEmpty) ...[
+          SizedBox(height: sp.xs),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() {
+              thinkingOpen
+                  ? _expandedThinking.remove(m.id)
+                  : _expandedThinking.add(m.id);
+            }),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OxIcon(
+                  thinkingOpen ? OxIconGlyph.chevronDown : OxIconGlyph.chevronRight,
+                  size: 14,
+                  color: c.inkMuted,
+                ),
+                SizedBox(width: sp.xs),
+                Text(
+                  thinkingOpen ? '思考过程' : '思考过程 · 点击展开',
                   style: t.typography.topBarSubtitle,
                 ),
+              ],
+            ),
+          ),
+          OxCollapsible(
+            expanded: thinkingOpen,
+            child: Container(
+              margin: EdgeInsets.only(top: sp.xs),
+              padding: EdgeInsets.only(left: sp.md),
+              decoration: BoxDecoration(
+                border: Border(left: BorderSide(color: c.accent, width: 2.0)),
               ),
-              OxCollapsible(
-                expanded: thinkingOpen,
-                child: Padding(
-                  padding: EdgeInsets.only(top: sp.xs),
-                  child: Text(m.thinkingText, style: t.typography.bodyMuted),
-                ),
-              ),
-            ],
-            SizedBox(height: sp.xs),
-            Text(m.text.isEmpty ? '…' : m.text, style: t.typography.body),
+              child: Text(m.thinkingText, style: t.typography.bodyMuted),
+            ),
+          ),
+        ],
+        SizedBox(height: sp.xs),
+        Text(
+          m.text.isEmpty ? '…' : m.text,
+          style: m.isUser ? t.typography.body : t.typography.resolvedBodyReading,
+        ),
             if (m.attachments.isNotEmpty) ...[
               SizedBox(height: sp.sm),
               Wrap(
@@ -427,6 +449,53 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               ],
             ),
           ],
+    );
+
+    if (m.isUser) {
+      return GestureDetector(
+        onLongPress: () => _runtime.enterMultiSelect(m.id),
+        onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: sp.lg,
+                vertical: sp.md,
+              ),
+              decoration: BoxDecoration(
+                color: selected || isHighlighted ? c.selectionBg : c.accentSoft,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(16),
+                  topRight: Radius.circular(16),
+                  bottomLeft: Radius.circular(16),
+                  bottomRight: Radius.circular(6),
+                ),
+              ),
+              child: content,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      onLongPress: () => _runtime.enterMultiSelect(m.id),
+      onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.symmetric(vertical: sp.sm),
+        decoration: selected || isHighlighted
+            ? BoxDecoration(
+                border: Border(left: BorderSide(color: c.accent, width: 2)),
+              )
+            : null,
+        child: Padding(
+          padding: selected || isHighlighted
+              ? EdgeInsets.only(left: sp.md)
+              : EdgeInsets.zero,
+          child: content,
         ),
       ),
     );
@@ -437,11 +506,18 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final sp = t.spacing;
     final streaming = _runtime.phase == OxStreamPhase.streaming;
 
-    return Container(
-      padding: EdgeInsets.all(sp.sm),
+    final capsuleBorder = _composerFocused ? c.accent : c.glassBorder;
+    final capsule = Container(
+      margin: EdgeInsets.fromLTRB(sp.pageHorizontal, sp.xs, sp.pageHorizontal, sp.sm),
+      padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: sp.xs),
       decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(top: BorderSide(color: c.border)),
+        color: t.glass.blurSigma > 0 ? c.glassTint : c.surface,
+        borderRadius: t.radius.capsuleBorderRadius,
+        border: Border.all(
+          color: capsuleBorder,
+          width: _composerFocused ? 1.5 : 1.0,
+        ),
+        boxShadow: t.resolvedCardShadows,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -483,15 +559,22 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   },
                   child: Padding(
                     padding: EdgeInsets.all(sp.sm),
-                    child: Icon(Icons.add_circle_outline, size: t.components.iconMd, color: c.accent),
+                    child: OxIcon(OxIconGlyph.attach, size: t.components.iconMd, color: c.accent),
                   ),
                 ),
               ),
               Expanded(
-                child: OxTextField(
-                  controller: _inputCtrl,
-                  hint: '输入指令，草稿自动按会话保存…',
-                  onChanged: _runtime.saveDraft,
+                child: Focus(
+                  onFocusChange: (hasFocus) {
+                    if (mounted && _composerFocused != hasFocus) {
+                      setState(() => _composerFocused = hasFocus);
+                    }
+                  },
+                  child: OxTextField(
+                    controller: _inputCtrl,
+                    hint: '输入指令，草稿自动按会话保存…',
+                    onChanged: _runtime.saveDraft,
+                  ),
                 ),
               ),
               SizedBox(width: sp.sm),
@@ -510,6 +593,36 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ],
           ),
         ],
+      ),
+    );
+    if (t.glass.blurSigma <= 0 || !oxGlassEnabled) {
+      return capsule;
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(sp.pageHorizontal, sp.xs, sp.pageHorizontal, sp.sm),
+      child: ClipRRect(
+        borderRadius: t.radius.capsuleBorderRadius,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(
+            sigmaX: 16,
+            sigmaY: 16,
+            tileMode: ui.TileMode.clamp,
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: c.glassTint,
+              borderRadius: t.radius.capsuleBorderRadius,
+              border: Border.all(
+                color: capsuleBorder,
+                width: _composerFocused ? 1.5 : 1.0,
+              ),
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: sp.xs),
+              child: capsule.child,
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_lifecycle.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -138,45 +139,38 @@ class _OxShellState extends State<OxShell> {
                                   widget.router.tab == OxMainTab.workspace)
                                 _buildPermissionPromptBanner(themedContext, t),
                               Expanded(
-                                child: MediaQuery.removePadding(
-                                  context: themedContext,
-                                  removeTop: true,
-                                  child: AnimatedSwitcher(
-                                    duration: widget.providers.motion.scale(
-                                      const Duration(milliseconds: 180),
-                                    ),
-                                    child: activeSub != null
-                                        ? KeyedSubtree(
-                                            key: ValueKey<String>(activeSub.toUri()),
-                                            child: _buildSubRoutePage(
-                                              themedContext,
-                                              activeSub,
-                                            ),
-                                          )
-                                        : IndexedStack(
-                                            index: widget.router.tab.index,
-                                            children: [
-                                              _wrapTab(
-                                                0,
-                                                ChatWorkbenchPage(
-                                                  providers: widget.providers,
-                                                  onOpenContextGov: () =>
-                                                      widget.router.pushSubRoute(
-                                                    OxSubRouteId.contextGovernance,
-                                                  ),
-                                                  onOpenToolChain: () =>
-                                                      widget.router.pushSubRoute(
-                                                    OxSubRouteId.toolChain,
-                                                  ),
-                                                ),
-                                              ),
-                                              _wrapTab(1, const MemoryWorkbenchPage()),
-                                              _wrapTab(2, const LifeHubPage()),
-                                              _wrapTab(3, const WorkspacePage()),
-                                              _wrapTab(4, _buildSettingsHub(themedContext, t)),
-                                            ],
-                                          ),
+                                child: AnimatedSwitcher(
+                                  duration: widget.providers.motion.scale(
+                                    const Duration(milliseconds: 180),
                                   ),
+                                  child: activeSub != null
+                                      ? KeyedSubtree(
+                                          key: ValueKey<String>(activeSub.toUri()),
+                                          child: _buildSubRoutePage(
+                                            themedContext,
+                                            activeSub,
+                                          ),
+                                        )
+                                      : IndexedStack(
+                                          index: widget.router.tab.index,
+                                          children: [
+                                            ChatWorkbenchPage(
+                                              providers: widget.providers,
+                                              onOpenContextGov: () =>
+                                                  widget.router.pushSubRoute(
+                                                OxSubRouteId.contextGovernance,
+                                              ),
+                                              onOpenToolChain: () =>
+                                                  widget.router.pushSubRoute(
+                                                OxSubRouteId.toolChain,
+                                              ),
+                                            ),
+                                            const MemoryWorkbenchPage(),
+                                            const LifeHubPage(),
+                                            const WorkspacePage(),
+                                            _buildSettingsHub(themedContext, t),
+                                          ],
+                                        ),
                                 ),
                               ),
                             ],
@@ -194,18 +188,6 @@ class _OxShellState extends State<OxShell> {
           ),
         );
       },
-    );
-  }
-
-
-  Widget _wrapTab(int index, Widget child) {
-    final active = widget.router.tab.index == index;
-    return ExcludeFocus(
-      excluding: !active,
-      child: IgnorePointer(
-        ignoring: !active,
-        child: child,
-      ),
     );
   }
 
@@ -234,7 +216,7 @@ class _OxShellState extends State<OxShell> {
                 onTap: widget.router.pop,
                 child: Padding(
                   padding: EdgeInsets.only(right: sp.sm),
-                  child: Icon(Icons.arrow_back, size: 18, color: c.accent),
+                  child: OxIcon(OxIconGlyph.back, size: 18, color: c.accent),
                 ),
               ),
             ],
@@ -328,10 +310,11 @@ class _OxShellState extends State<OxShell> {
               final active = widget.router.tab == tab;
               return OxListTile(
                 title: _tabLabel(tab),
-                leading: Icon(
-                  _tabIcon(tab),
+                leading: OxIcon(
+                  _tabGlyph(tab),
                   size: 18,
                   color: active ? c.accent : c.inkMuted,
+                  filled: active,
                 ),
                 trailing: active
                     ? const OxBadge(label: '当前', tone: OxBadgeTone.accent)
@@ -357,42 +340,53 @@ class _OxShellState extends State<OxShell> {
 
   Widget _buildMobileBottomBar(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
-    return Container(
+    final bar = Container(
       decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(top: BorderSide(color: c.border)),
+        color: t.glass.blurSigma > 0 ? c.glassTint : c.surface,
+        border: Border(top: BorderSide(color: c.border, width: 1.0)),
       ),
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 56,
+          height: 64,
           child: Row(
             children: OxMainTab.values.map((tab) {
               final active = widget.router.tab == tab;
               return Expanded(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    onTap: () => widget.router.switchTab(tab),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          _tabIcon(tab),
-                          size: 20,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => widget.router.switchTab(tab),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.start,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        height: 2,
+                        width: active ? 28 : 0,
+                        decoration: BoxDecoration(
+                          color: active ? c.accent : const Color(0x00000000),
+                          borderRadius: BorderRadius.circular(1),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      OxIcon(
+                        _tabGlyph(tab),
+                        size: 22,
+                        color: active ? c.accent : c.inkMuted,
+                        filled: active,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _tabLabel(tab),
+                        style: t.typography.topBarSubtitle.copyWith(
+                          fontSize: 10,
+                          fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                           color: active ? c.accent : c.inkMuted,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _tabLabel(tab),
-                          style: t.typography.topBarSubtitle.copyWith(
-                            color: active ? c.accent : c.inkMuted,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -401,12 +395,29 @@ class _OxShellState extends State<OxShell> {
         ),
       ),
     );
+
+    if (t.glass.blurSigma <= 0 || !oxGlassEnabled) {
+      return bar;
+    }
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(
+          sigmaX: 16,
+          sigmaY: 16,
+          tileMode: ui.TileMode.clamp,
+        ),
+        child: bar,
+      ),
+    );
   }
 
   Widget _buildSettingsHub(BuildContext context, OxThemeTokens t) {
     final sp = t.spacing;
-    return SafeArea(
-      child: ListView(
+    return DecoratedBox(
+      decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+      child: SafeArea(
+        child: ListView(
         padding: EdgeInsets.all(sp.pageHorizontal),
         children: [
           Row(
@@ -613,6 +624,7 @@ class _OxShellState extends State<OxShell> {
             ),
           ),
         ],
+        ),
       ),
     );
   }
@@ -776,18 +788,19 @@ class _OxShellState extends State<OxShell> {
     }
   }
 
-  IconData _tabIcon(OxMainTab tab) {
+
+  OxIconGlyph _tabGlyph(OxMainTab tab) {
     switch (tab) {
       case OxMainTab.chat:
-        return Icons.chat_bubble_outline;
+        return OxIconGlyph.navChat;
       case OxMainTab.memory:
-        return Icons.psychology_outlined;
+        return OxIconGlyph.navMemory;
       case OxMainTab.life:
-        return Icons.spa_outlined;
+        return OxIconGlyph.navLife;
       case OxMainTab.workspace:
-        return Icons.folder_open_outlined;
+        return OxIconGlyph.navWorkspace;
       case OxMainTab.settings:
-        return Icons.tune_outlined;
+        return OxIconGlyph.navSettings;
     }
   }
 }

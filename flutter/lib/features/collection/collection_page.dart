@@ -54,18 +54,18 @@ class _CollectionPageState extends State<CollectionPage> {
       sourceName: '对话',
       timeBucket: '今天',
       savedAt: '2026-11-14 19:00',
-      linkedSession: '会话 A',
+      linkedSession: '示例会话 · 项目资料',
       tags: <String>['设计系统', 'Flutter'],
     ),
     _CollectionItem(
       id: 'c2',
       kind: CollectionKind.quote,
-      title: '环境先于指令',
+      title: '环境先于指令 · Polaris',
       excerpt: '“AI 需要更清晰的场景才能做更好的事；工具执行后成为下一轮的证据。”',
       sourceName: '对话',
       timeBucket: '本周',
       savedAt: '2026-11-13 21:15',
-      linkedSession: '会话 B · 架构对齐',
+      linkedSession: '会话 #08 · 架构对齐',
       tags: <String>['产品哲学'],
     ),
     _CollectionItem(
@@ -76,7 +76,7 @@ class _CollectionPageState extends State<CollectionPage> {
       sourceName: '工作区',
       timeBucket: '今天',
       savedAt: '2026-11-14 17:30',
-      linkedSession: '会话 A · 渲染测试',
+      linkedSession: '示例会话 · 日程安排',
       tags: <String>['源码'],
     ),
     _CollectionItem(
@@ -87,7 +87,7 @@ class _CollectionPageState extends State<CollectionPage> {
       sourceName: '工作区',
       timeBucket: '本周',
       savedAt: '2026-11-12 14:00',
-      linkedSession: '会话 C · 项目立项',
+      linkedSession: '会话 #06 · 项目立项',
       tags: <String>['里程碑'],
     ),
   ];
@@ -417,7 +417,7 @@ class _CollectionPageState extends State<CollectionPage> {
                         sourceName: '对话',
                         timeBucket: '今天',
                         savedAt: '刚刚',
-                        linkedSession: '会话 A · 当前对话',
+                        linkedSession: '示例会话 · 当前对话',
                         tags: <String>[tagCtrl.text.trim()],
                       ),
                     );

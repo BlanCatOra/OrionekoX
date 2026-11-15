@@ -9,7 +9,7 @@ enum _SecurityTab { overview, backupRestore, privacyCreds, permissions, diagnost
 
 enum _ExportScope { all, selectedAgent, settingsOnly }
 
-enum _ExportFormat { oxbakV2, jsonBundle, markdownBundle }
+enum _ExportFormat { oxbakV2, jsonBundle, polarisMarkdown }
 
 enum _ConflictAction { overwrite, keepLocal, skip }
 
@@ -198,8 +198,8 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
         return '.oxbak v2';
       case _ExportFormat.jsonBundle:
         return 'JSON 归档';
-      case _ExportFormat.markdownBundle:
-        return 'Markdown 包';
+      case _ExportFormat.polarisMarkdown:
+        return 'Polaris MD 包';
     }
   }
 

@@ -21,7 +21,7 @@ class _SessionListPageState extends State<SessionListPage> {
   static const List<Map<String, String>> _sessions = <Map<String, String>>[
     <String, String>{
       'id': 's9',
-      'title': '生活模块与外观调整',
+      'title': '项目资料与生活记录',
       'agent': '架构审阅者',
       'time': '今天 19:00',
     },

@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_chamfer.dart';
+import 'package:orionekox/core/widgets/ox_icons.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 class OxPageScaffold extends StatelessWidget {
@@ -25,21 +27,43 @@ class OxPageScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
     final sp = t.spacing;
+    final isTerminal = t.id == 'terminal_mono';
 
     return Scaffold(
-      backgroundColor: c.canvas,
-      body: SafeArea(
-        child: Column(
+      backgroundColor: t.colors.canvas,
+      body: DecoratedBox(
+        decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+        child: Stack(
           children: [
-            _buildTopBar(context, t),
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.all(sp.pageHorizontal),
+            if (isTerminal)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(painter: _ScanlinePainter()),
+                ),
+              ),
+            SafeArea(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ...children,
-                  SizedBox(height: OxKeyboardGeometry.of(context).scrollBottomPadding(sp.xl)),
+                  _buildTopBar(context, t),
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        sp.pageHorizontal,
+                        sp.sm,
+                        sp.pageHorizontal,
+                        sp.pageHorizontal,
+                      ),
+                      children: [
+                        ...children,
+                        SizedBox(
+                          height: OxKeyboardGeometry.of(context)
+                              .scrollBottomPadding(sp.xl),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -54,9 +78,15 @@ class OxPageScaffold extends StatelessWidget {
     final sp = t.spacing;
     final canPop = showBack && Navigator.of(context).canPop();
 
-    final inner = SizedBox(
-      height: sp.topBarHeight,
+    final inner = Padding(
+      padding: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        sp.md,
+        sp.pageHorizontal,
+        sp.sm,
+      ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (canPop || onBack != null)
             GestureDetector(
@@ -64,7 +94,11 @@ class OxPageScaffold extends StatelessWidget {
               onTap: onBack ?? () => Navigator.of(context).maybePop(),
               child: Padding(
                 padding: EdgeInsets.only(right: sp.sm, top: sp.xs, bottom: sp.xs),
-                child: Icon(Icons.arrow_back, size: 20, color: c.inkPrimary),
+                child: OxIcon(
+                  OxIconGlyph.back,
+                  size: 20,
+                  color: c.inkPrimary,
+                ),
               ),
             ),
           Expanded(
@@ -72,19 +106,29 @@ class OxPageScaffold extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: t.typography.topBarTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Row(
+                  children: [
+                    OxDiamondAccent(size: 8, color: c.accent),
+                    SizedBox(width: sp.xs + 2),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: t.typography.resolvedPageTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
-                if (subtitle != null)
+                if (subtitle != null) ...[
+                  SizedBox(height: sp.xxs),
                   Text(
                     subtitle!,
                     style: t.typography.topBarSubtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                ],
               ],
             ),
           ),
@@ -103,22 +147,38 @@ class OxPageScaffold extends StatelessWidget {
         borderRadius: BorderRadius.zero,
         tintColor: c.glassTint,
         fallbackColor: c.glassFallback,
-        borderColor: c.glassBorder,
-        borderWidth: t.glass.borderWidth,
+        borderColor: c.border,
+        borderWidth: 0.5,
         innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.live,
-        padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+        tier: OxGlassBlurTier.staticBlur,
+        padding: EdgeInsets.zero,
         child: inner,
       );
     }
 
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
       decoration: BoxDecoration(
-        color: c.surface,
+        color: c.surfaceSubtle,
         border: Border(bottom: BorderSide(color: c.border)),
       ),
       child: inner,
     );
   }
+}
+
+class _ScanlinePainter extends CustomPainter {
+  const _ScanlinePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = const Color(0x0AFFFFFF)
+      ..strokeWidth = 1.0;
+    for (double y = 0; y < size.height; y += 4.0) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScanlinePainter oldDelegate) => false;
 }
