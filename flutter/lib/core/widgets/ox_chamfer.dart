@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-/// 八角切角几何裁剪器（第 22 轮视觉签名）：
-/// 18px 主切角与 7px 副切角对称分布。
+/// 八角切角几何裁剪器：18px 主切角与 7px 副切角对称分布。
 class OxChamferClipper extends CustomClipper<Path> {
   const OxChamferClipper({
     this.primaryCut = 18.0,
@@ -39,7 +38,7 @@ class OxChamferClipper extends CustomClipper<Path> {
   }
 }
 
-/// 八角切角描边绘制器，支持双层阴影与 1px 内高光轮廓。
+/// 八角切角描边绘制器，支持左侧语义竖条。
 class OxChamferBorderPainter extends CustomPainter {
   const OxChamferBorderPainter({
     required this.borderColor,
@@ -90,7 +89,7 @@ class OxChamferBorderPainter extends CustomPainter {
   }
 }
 
-/// 四角星菱形装饰点（50% 0, 60% 40%, 100% 50%, ...）。
+/// 四角星菱形装饰点。
 class OxDiamondAccent extends StatelessWidget {
   const OxDiamondAccent({
     super.key,

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/widgets/ox_chamfer.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_action_guard.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -84,14 +85,14 @@ class _OxButtonState extends State<OxButton> {
 
     switch (widget.tone) {
       case OxButtonTone.primary:
-        bg = enabled ? c.accent : c.disabledBg;
-        fg = enabled ? c.accentOn : c.disabledInk;
-        borderColor = bg;
-        radius = t.radius.controlBorderRadius;
+        bg = enabled ? c.accentSoft : c.disabledBg;
+        fg = enabled ? c.accent : c.disabledInk;
+        borderColor = enabled ? c.accent : c.border;
+        radius = t.radius.capsuleBorderRadius;
       case OxButtonTone.secondary:
-        bg = enabled ? c.surfaceSubtle : c.disabledBg;
+        bg = const Color(0x00000000);
         fg = enabled ? c.inkPrimary : c.disabledInk;
-        borderColor = c.border;
+        borderColor = const Color(0x00000000);
         radius = t.radius.controlBorderRadius;
       case OxButtonTone.ghost:
         bg = const Color(0x00000000);
@@ -99,10 +100,10 @@ class _OxButtonState extends State<OxButton> {
         borderColor = const Color(0x00000000);
         radius = t.radius.controlBorderRadius;
       case OxButtonTone.danger:
-        bg = enabled ? c.danger : c.disabledBg;
-        fg = enabled ? c.accentOn : c.disabledInk;
-        borderColor = bg;
-        radius = t.radius.controlBorderRadius;
+        bg = const Color(0x00000000);
+        fg = enabled ? c.danger : c.disabledInk;
+        borderColor = enabled ? c.danger : c.border;
+        radius = t.radius.capsuleBorderRadius;
       case OxButtonTone.tintedCapsule:
         bg = enabled ? c.accentSoft : c.disabledBg;
         fg = enabled ? c.accent : c.disabledInk;
@@ -113,14 +114,31 @@ class _OxButtonState extends State<OxButton> {
     final minHeight = widget.tone == OxButtonTone.ghost ? 40.0 : 44.0;
     final scale = _pressed && enabled ? 0.97 : 1.0;
 
-    final content = Container(
+    final isPrimary = widget.tone == OxButtonTone.primary;
+    final isSecondary = widget.tone == OxButtonTone.secondary;
+
+    final innerBox = Container(
       constraints: BoxConstraints(minHeight: minHeight),
       padding: EdgeInsets.symmetric(horizontal: sp.lg, vertical: sp.sm),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: radius,
-        border: Border.all(color: borderColor, width: t.components.borderThin),
-      ),
+      decoration: isPrimary
+          ? BoxDecoration(color: bg)
+          : isSecondary
+              ? BoxDecoration(
+                  border: Border(
+                    left: BorderSide(
+                      color: enabled ? c.accent : c.disabledInk,
+                      width: 2.0,
+                    ),
+                  ),
+                )
+              : BoxDecoration(
+                  color: bg,
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: borderColor,
+                    width: t.components.borderThin,
+                  ),
+                ),
       child: Row(
         mainAxisSize: widget.expanded ? MainAxisSize.max : MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
@@ -150,6 +168,21 @@ class _OxButtonState extends State<OxButton> {
         ],
       ),
     );
+
+    final Widget content = isPrimary
+        ? ClipPath(
+            clipper: const OxChamferClipper(primaryCut: 10, secondaryCut: 4),
+            child: CustomPaint(
+              foregroundPainter: OxChamferBorderPainter(
+                borderColor: borderColor,
+                borderWidth: t.components.borderThin,
+                primaryCut: 10,
+                secondaryCut: 4,
+              ),
+              child: innerBox,
+            ),
+          )
+        : innerBox;
 
     return Semantics(
       button: true,

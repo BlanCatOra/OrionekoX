@@ -126,9 +126,12 @@ class _OxShellState extends State<OxShell> {
                       widget.router.pop();
                     }
                   },
-                  child: Scaffold(
-                    backgroundColor: t.colors.canvas,
-                    body: Row(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+                    child: Scaffold(
+                      backgroundColor: const Color(0x00000000),
+                      extendBodyBehindAppBar: true,
+                      body: Row(
                       children: [
                         if (isWide) _buildSideRail(themedContext, t),
                         Expanded(
@@ -178,9 +181,10 @@ class _OxShellState extends State<OxShell> {
                         ),
                       ],
                     ),
-                    bottomNavigationBar: isWide || activeSub != null
-                        ? null
-                        : _buildMobileBottomBar(themedContext, t),
+                      bottomNavigationBar: isWide || activeSub != null
+                          ? null
+                          : _buildMobileBottomBar(themedContext, t),
+                    ),
                   ),
                 );
               },
@@ -197,18 +201,19 @@ class _OxShellState extends State<OxShell> {
     final conn = widget.providers.connections;
     final hasSub = widget.router.hasSubRoute;
 
+    final topInset = MediaQuery.paddingOf(context).top;
     final strip = Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: sp.pageHorizontal,
-        vertical: sp.xs + 2,
+      padding: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        topInset + sp.xs + 2,
+        sp.pageHorizontal,
+        sp.xs + 2,
       ),
       decoration: BoxDecoration(
-        color: c.surfaceSubtle,
+        color: t.glass.blurSigma > 0 ? c.glassTint : c.surfaceSubtle,
         border: Border(bottom: BorderSide(color: c.border)),
       ),
-      child: SafeArea(
-        bottom: false,
-        child: Row(
+      child: Row(
           children: [
             if (hasSub) ...[
               GestureDetector(
@@ -241,8 +246,7 @@ class _OxShellState extends State<OxShell> {
             ),
           ],
         ),
-      ),
-    );
+      );
 
     if (t.glass.blurSigma > 0) {
       return OxGlassSurface(
@@ -313,7 +317,7 @@ class _OxShellState extends State<OxShell> {
                 leading: OxIcon(
                   _tabGlyph(tab),
                   size: 18,
-                  color: active ? c.accent : c.inkMuted,
+                  color: active ? c.accent : c.inkSecondary,
                   filled: active,
                 ),
                 trailing: active
@@ -352,6 +356,7 @@ class _OxShellState extends State<OxShell> {
           child: Row(
             children: OxMainTab.values.map((tab) {
               final active = widget.router.tab == tab;
+              final fg = active ? c.accent : c.inkSecondary;
               return Expanded(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -368,20 +373,30 @@ class _OxShellState extends State<OxShell> {
                           borderRadius: BorderRadius.circular(1),
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      OxIcon(
-                        _tabGlyph(tab),
-                        size: 22,
-                        color: active ? c.accent : c.inkMuted,
-                        filled: active,
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active ? c.accentSoft : const Color(0x00000000),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: OxIcon(
+                          _tabGlyph(tab),
+                          size: 22,
+                          color: fg,
+                          filled: active,
+                        ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
                       Text(
                         _tabLabel(tab),
                         style: t.typography.topBarSubtitle.copyWith(
-                          fontSize: 10,
+                          fontSize: 11,
                           fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                          color: active ? c.accent : c.inkMuted,
+                          color: fg,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -414,11 +429,15 @@ class _OxShellState extends State<OxShell> {
 
   Widget _buildSettingsHub(BuildContext context, OxThemeTokens t) {
     final sp = t.spacing;
-    return DecoratedBox(
-      decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
-      child: SafeArea(
-        child: ListView(
-        padding: EdgeInsets.all(sp.pageHorizontal),
+    return SafeArea(
+      top: false,
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(
+          sp.pageHorizontal,
+          sp.md,
+          sp.pageHorizontal,
+          sp.xl,
+        ),
         children: [
           Row(
             children: [
@@ -430,7 +449,7 @@ class _OxShellState extends State<OxShell> {
               ),
             ],
           ),
-          SizedBox(height: sp.md),
+          const SizedBox(height: 24),
           OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -457,8 +476,9 @@ class _OxShellState extends State<OxShell> {
               ],
             ),
           ),
-          SizedBox(height: sp.md),
+          const SizedBox(height: 24),
           OxCard(
+            chamfered: false,
             padding: EdgeInsets.zero,
             child: Column(
               children: [
@@ -624,7 +644,6 @@ class _OxShellState extends State<OxShell> {
             ),
           ),
         ],
-        ),
       ),
     );
   }
@@ -803,4 +822,5 @@ class _OxShellState extends State<OxShell> {
         return OxIconGlyph.navSettings;
     }
   }
+
 }

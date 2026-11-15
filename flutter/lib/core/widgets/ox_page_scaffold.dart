@@ -30,11 +30,13 @@ class OxPageScaffold extends StatelessWidget {
     final sp = t.spacing;
     final isTerminal = t.id == 'terminal_mono';
 
-    return Scaffold(
-      backgroundColor: t.colors.canvas,
-      body: DecoratedBox(
-        decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
-        child: Stack(
+    // 将渐变置于 Scaffold 外层并设为透明背景，消除 SafeArea 顶部色差带（2.1 / 2.6）。
+    return DecoratedBox(
+      decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+      child: Scaffold(
+        backgroundColor: const Color(0x00000000),
+        extendBodyBehindAppBar: true,
+        body: Stack(
           children: [
             if (isTerminal)
               const Positioned.fill(
@@ -42,30 +44,28 @@ class OxPageScaffold extends StatelessWidget {
                   child: CustomPaint(painter: _ScanlinePainter()),
                 ),
               ),
-            SafeArea(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildTopBar(context, t),
-                  Expanded(
-                    child: ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        sp.pageHorizontal,
-                        sp.sm,
-                        sp.pageHorizontal,
-                        sp.pageHorizontal,
-                      ),
-                      children: [
-                        ...children,
-                        SizedBox(
-                          height: OxKeyboardGeometry.of(context)
-                              .scrollBottomPadding(sp.xl),
-                        ),
-                      ],
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildTopBar(context, t),
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      sp.pageHorizontal,
+                      sp.sm,
+                      sp.pageHorizontal,
+                      sp.pageHorizontal,
                     ),
+                    children: [
+                      ...children,
+                      SizedBox(
+                        height: OxKeyboardGeometry.of(context)
+                            .scrollBottomPadding(sp.xl),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ],
         ),
@@ -77,11 +77,12 @@ class OxPageScaffold extends StatelessWidget {
     final c = t.colors;
     final sp = t.spacing;
     final canPop = showBack && Navigator.of(context).canPop();
+    final topPad = MediaQuery.paddingOf(context).top;
 
     final inner = Padding(
       padding: EdgeInsets.fromLTRB(
         sp.pageHorizontal,
-        sp.md,
+        topPad + sp.sm,
         sp.pageHorizontal,
         sp.sm,
       ),

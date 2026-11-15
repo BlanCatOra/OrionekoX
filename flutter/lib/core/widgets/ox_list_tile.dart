@@ -10,6 +10,7 @@ class OxListTile extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.selected = false,
+    this.showDivider = true,
   });
 
   final String title;
@@ -18,16 +19,28 @@ class OxListTile extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool selected;
+  final bool showDivider;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final c = t.colors;
 
-    final row = ConstrainedBox(
+    final row = Container(
       constraints: BoxConstraints(minHeight: t.components.rowMinHeight),
+      decoration: showDivider
+          ? BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: c.border,
+                  width: 1.0,
+                ),
+              ),
+            )
+          : null,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.sm + 2),
+        padding: EdgeInsets.symmetric(horizontal: sp.lg, vertical: 16.0),
         child: Row(
           children: [
             if (leading != null) ...[
@@ -46,7 +59,7 @@ class OxListTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (subtitle != null) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Text(
                       subtitle!,
                       style: t.typography.bodyMuted,
