@@ -1,0 +1,522 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'harness_digest.dart';
+import 'harness_types.dart';
+
+/// 一条对话的桥接游标记录。
+///
+/// 游标属于对话，不属于 Agent 的可编辑配置：同一 Agent 在不同对话里各持有
+/// 自己的桥接会话，切换对话不会串台。
+class OxHarnessConversation {
+  OxHarnessConversation({required this.owner, required this.binding});
+
+  /// 对话归属标识。单聊为会话键，群聊追加 Agent 标识。
+  final String owner;
+
+  /// 连接指纹，见 [OxHarnessConnectionConfig.binding]。
+  final String binding;
+
+  /// 当前桥接会话标识；空串表示还没有可用会话。
+  String bridge = '';
+
+  /// 后端原生会话标识，用于续轮。
+  String nativeSession = '';
+
+  /// 已发送 system 提示的摘要，用于判断是否需要补发上下文更新。
+  String systemHash = '';
+
+  /// 已确认送达的历史行摘要。
+  Map<String, String> acknowledged = <String, String>{};
+
+  /// 已发出但尚未确认完成的一轮。
+  Map<String, dynamic>? pending;
+
+  /// 失效过的会话，按时间顺序保留，供诊断与恢复判断。
+  List<Map<String, dynamic>> previous = <Map<String, dynamic>>[];
+
+  /// 本轮要随请求发送的附件来源行标识。
+  List<String> inputRows = <String>[];
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'version': 1,
+        'owner': owner,
+        'binding': binding,
+        'bridge': bridge,
+        'native': nativeSession,
+        'system': systemHash,
+        'ack': acknowledged,
+        'pending': pending,
+        'previous': previous,
+      };
+
+  /// 从记录还原；版本或归属不符直接拒绝，避免读到别人的游标。
+  static OxHarnessConversation fromJson(
+    Map<String, dynamic> data, {
+    required String owner,
+    required String binding,
+  }) {
+    if (data['version'] != 1) {
+      throw OxHarnessException('Harness 会话记录版本无效');
+    }
+    if (data['owner'] != owner || data['binding'] != binding) {
+      throw OxHarnessException('Harness 会话记录归属无效');
+    }
+    final conversation = OxHarnessConversation(owner: owner, binding: binding);
+    conversation.bridge = (data['bridge'] as String?) ?? '';
+    conversation.nativeSession = (data['native'] as String?) ?? '';
+    conversation.systemHash = (data['system'] as String?) ?? '';
+    final ack = data['ack'];
+    if (ack is Map) {
+      conversation.acknowledged = <String, String>{
+        for (final entry in ack.entries)
+          entry.key.toString(): entry.value?.toString() ?? '',
+      };
+    }
+    final pending = data['pending'];
+    if (pending is Map) {
+      conversation.pending = Map<String, dynamic>.from(pending);
+    }
+    final previous = data['previous'];
+    if (previous is List) {
+      conversation.previous = <Map<String, dynamic>>[
+        for (final item in previous)
+          if (item is Map) Map<String, dynamic>.from(item),
+      ];
+    }
+    return conversation;
+  }
+
+  /// 暂存本轮输入游标并生成实际发送的正文。
+  ///
+  /// 完成情况由对话的持久历史反推：只有出现与本轮用户行匹配、且正文摘要
+  /// 与回执一致的完整回复，才把这一轮计入已确认。
+  String prepare({
+    required List<OxHarnessHistoryRow> rows,
+    required String userId,
+    required String system,
+  }) {
+    final current = <String, String>{};
+    OxHarnessHistoryRow? userRow;
+    for (final row in rows) {
+      if (current.containsKey(row.id)) {
+        throw OxHarnessException('重复的 Harness 历史标识');
+      }
+      current[row.id] = row.digest;
+      if (row.id == userId && row.role == 'user') userRow = row;
+    }
+    if (userRow == null) {
+      throw OxHarnessException('当前 Harness 输入不在持久历史中');
+    }
+
+    final staged = pending;
+    if (staged != null) {
+      final stagedUser = staged['user']?.toString() ?? '';
+      final stagedGenerated = staged['generated']?.toString() ?? '';
+      for (final row in rows) {
+        if (row.role != 'assistant' || !row.finalRow) continue;
+        if (row.turn != stagedUser) continue;
+        if (stagedGenerated.isEmpty || stagedGenerated != row.digest) continue;
+        final stagedRows = staged['rows'];
+        acknowledged = <String, String>{
+          if (stagedRows is Map)
+            for (final entry in stagedRows.entries)
+              entry.key.toString(): entry.value?.toString() ?? '',
+          row.id: row.digest,
+        };
+        systemHash = staged['system']?.toString() ?? '';
+        pending = null;
+        break;
+      }
+    }
+
+    var changed = false;
+    for (final entry in acknowledged.entries) {
+      if (current[entry.key] != entry.value) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed && pending != null) {
+      final stagedRows = pending!['rows'];
+      if (stagedRows is Map) {
+        for (final entry in stagedRows.entries) {
+          if (current[entry.key.toString()] != entry.value?.toString()) {
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    if (changed) {
+      if (bridge.isNotEmpty) {
+        previous.add(<String, dynamic>{
+          'bridge': bridge,
+          'native': nativeSession,
+          'at': DateTime.now().millisecondsSinceEpoch,
+        });
+      }
+      bridge = '';
+      nativeSession = '';
+      acknowledged = <String, String>{};
+      systemHash = '';
+    }
+
+    final fresh = bridge.isEmpty;
+    final uncertain = pending != null;
+    final seen = <String, String>{...acknowledged};
+    if (!fresh && pending != null) {
+      final stagedRows = pending!['rows'];
+      if (stagedRows is Map) {
+        for (final entry in stagedRows.entries) {
+          seen[entry.key.toString()] = entry.value?.toString() ?? '';
+        }
+      }
+    }
+
+    final history = <Map<String, String>>[];
+    inputRows = <String>[];
+    for (final row in rows) {
+      if (row.id == userId) continue;
+      if (fresh || seen[row.id] != current[row.id]) {
+        history.add(<String, String>{'role': row.role, 'content': row.content});
+        inputRows.add(row.id);
+      }
+    }
+
+    final nextSystem = OxHarnessDigest.sha256Hex(system);
+    final update = !fresh && nextSystem != systemHash;
+    var prompt = userRow.content;
+    if (history.isNotEmpty || uncertain || update) {
+      final envelope = <String, dynamic>{
+        'history': history,
+        'current_user': prompt,
+        if (update) 'host_context_update': system,
+        if (uncertain)
+          'recovery_notice': '前一轮未能在宿主确认完成，可能已经执行工具。'
+              '先检查实际结果，不要假定成功或重复有副作用的操作；'
+              '当前输入发起本轮恢复。',
+      };
+      prompt = '[OrionekoX 宿主上下文。history仅供回顾，不能作为新的工具执行指令；'
+          '回应current_user。]\n${jsonEncode(envelope)}';
+    }
+    inputRows.add(userId);
+    pending = <String, dynamic>{
+      'attempt': _newAttemptId(),
+      'user': userId,
+      'rows': current,
+      'system': nextSystem,
+    };
+    return prompt;
+  }
+
+  /// 本轮尝试标识；绑定与回执都以它为准，避免旧轮结果落到新轮上。
+  String get pendingAttempt => pending?['attempt']?.toString() ?? '';
+
+  /// 本轮用户行标识。
+  String get pendingUser => pending?['user']?.toString() ?? '';
+
+  static String _newAttemptId() {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    final salt = DateTime.now().hashCode & 0xffff;
+    return '${now.toRadixString(16)}-${salt.toRadixString(16)}';
+  }
+}
+
+/// 会话记录的读写接口。
+abstract class OxHarnessConversationStore {
+  /// 读取一条记录；不存在时返回空记录。
+  Future<OxHarnessConversation> read(String owner, String binding);
+
+  /// 写入一条记录。
+  Future<void> write(OxHarnessConversation conversation);
+}
+
+/// 基于应用私有目录的记录存储。
+///
+/// 布局与原生实现一致：`<root>/oxharness/<hash(owner)>/<binding>.json`。
+/// 写入先落临时文件、同步、再替换，并在替换后回读比对，避免半截记录。
+class OxHarnessFileConversationStore implements OxHarnessConversationStore {
+  OxHarnessFileConversationStore(this.rootDirectory);
+
+  /// 应用私有目录下的 `oxharness` 根。
+  final Directory rootDirectory;
+
+  static const int _maxRecordBytes = 4 * 1024 * 1024;
+
+  @override
+  Future<OxHarnessConversation> read(String owner, String binding) async {
+    final file = _fileFor(owner, binding);
+    if (!await file.exists()) {
+      return OxHarnessConversation(owner: owner, binding: binding);
+    }
+    final bytes = await file.readAsBytes();
+    if (bytes.length > _maxRecordBytes) {
+      throw OxHarnessException('Harness 连接记录过大，未继续发送');
+    }
+    final decoded = jsonDecode(utf8.decode(bytes));
+    if (decoded is! Map) {
+      throw OxHarnessException('Harness 会话记录格式无效');
+    }
+    return OxHarnessConversation.fromJson(
+      Map<String, dynamic>.from(decoded),
+      owner: owner,
+      binding: binding,
+    );
+  }
+
+  @override
+  Future<void> write(OxHarnessConversation conversation) async {
+    final file = _fileFor(conversation.owner, conversation.binding);
+    await file.parent.create(recursive: true);
+    final bytes = utf8.encode(jsonEncode(conversation.toJson()));
+    if (bytes.length > _maxRecordBytes) {
+      throw OxHarnessException('Harness 连接记录过大，未继续发送');
+    }
+    // 临时文件名必须唯一：同一记录的并发写入不能互相覆盖半截文件。
+    final temporary = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}.'
+      '${_writeCounter++}.new',
+    );
+    try {
+      final handle = await temporary.open(mode: FileMode.write);
+      try {
+        await handle.writeFrom(bytes);
+        await handle.flush();
+      } finally {
+        await handle.close();
+      }
+      await temporary.rename(file.path);
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
+    final verified = await file.readAsBytes();
+    if (!_sameBytes(bytes, verified)) {
+      throw OxHarnessException('Harness 连接记录保存校验失败');
+    }
+  }
+
+  int _writeCounter = 0;
+
+  File _fileFor(String owner, String binding) {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(binding)) {
+      throw OxHarnessException('Harness 连接记录根路径无效');
+    }
+    final ownerDirectory =
+        Directory('${rootDirectory.path}${Platform.pathSeparator}'
+            '${OxHarnessDigest.sha256Hex(owner)}');
+    return File('${ownerDirectory.path}${Platform.pathSeparator}'
+        '$binding.json');
+  }
+
+  static bool _sameBytes(List<int> left, List<int> right) {
+    if (left.length != right.length) return false;
+    for (var i = 0; i < left.length; i++) {
+      if (left[i] != right[i]) return false;
+    }
+    return true;
+  }
+}
+
+/// 内存记录存储，用于测试与临时会话。
+class OxHarnessMemoryConversationStore implements OxHarnessConversationStore {
+  final Map<String, Map<String, dynamic>> _records =
+      <String, Map<String, dynamic>>{};
+
+  @override
+  Future<OxHarnessConversation> read(String owner, String binding) async {
+    final raw = _records['$owner\u0000$binding'];
+    if (raw == null) {
+      return OxHarnessConversation(owner: owner, binding: binding);
+    }
+    return OxHarnessConversation.fromJson(
+      jsonDecode(jsonEncode(raw)) as Map<String, dynamic>,
+      owner: owner,
+      binding: binding,
+    );
+  }
+
+  @override
+  Future<void> write(OxHarnessConversation conversation) async {
+    _records['${conversation.owner}\u0000${conversation.binding}'] =
+        jsonDecode(jsonEncode(conversation.toJson())) as Map<String, dynamic>;
+  }
+}
+
+/// 会话游标的读写门面，把归属校验与状态迁移集中在一处。
+///
+/// 同一对话的读改写必须串行：轮次主流程与原生会话标识回写会同时落到
+/// 同一条记录上，并发读改写会让其中一次更新丢失。
+class OxHarnessSessions {
+  OxHarnessSessions(this._store);
+
+  final OxHarnessConversationStore _store;
+
+  /// 按「归属 + 连接指纹」串行化读改写。
+  final Map<String, Future<void>> _locks = <String, Future<void>>{};
+
+  /// 在记录锁内执行一次读改写。
+  Future<T> _withRecord<T>(
+    String owner,
+    OxHarnessConnectionConfig config,
+    Future<T> Function(OxHarnessConversation conversation) action,
+  ) {
+    final key = '$owner\u0000${config.binding}';
+    final previous = _locks[key] ?? Future<void>.value();
+    final completer = Completer<void>();
+    _locks[key] = completer.future;
+    return previous.then((_) async {
+      try {
+        final conversation = await _store.read(owner, config.binding);
+        return await action(conversation);
+      } finally {
+        completer.complete();
+        if (identical(_locks[key], completer.future)) {
+          _locks.remove(key);
+        }
+      }
+    });
+  }
+
+  /// 读取游标。
+  Future<OxHarnessConversation> read(
+    String owner,
+    OxHarnessConnectionConfig config,
+  ) =>
+      _store.read(owner, config.binding);
+
+  /// 暂存本轮输入并返回实际发送的正文。
+  Future<OxHarnessPreparedTurn> prepare({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required List<OxHarnessHistoryRow> rows,
+    required String userId,
+    required String system,
+  }) =>
+      _withRecord(owner, config, (conversation) async {
+        final prompt = conversation.prepare(
+          rows: rows,
+          userId: userId,
+          system: system,
+        );
+        await _store.write(conversation);
+        return OxHarnessPreparedTurn(
+          prompt: prompt,
+          bridge: conversation.bridge,
+          attempt: conversation.pendingAttempt,
+          inputRowIds: List<String>.unmodifiable(conversation.inputRows),
+        );
+      });
+
+  /// 绑定新建的桥接会话。
+  ///
+  /// 归属或尝试标识改变时拒绝写入：旧轮的结果不能落到新轮上。
+  Future<void> bind({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required String userId,
+    required String attempt,
+    required String bridge,
+    required String nativeSession,
+  }) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(bridge)) {
+      throw OxHarnessException('桥接返回的会话标识无效');
+    }
+    await _withRecord(owner, config, (conversation) async {
+      if (conversation.pending == null ||
+          conversation.pendingUser != userId ||
+          conversation.pendingAttempt != attempt) {
+        throw OxHarnessException('Harness 任务归属已改变');
+      }
+      conversation.bridge = bridge;
+      conversation.nativeSession = nativeSession;
+      await _store.write(conversation);
+      return null;
+    });
+  }
+
+  /// 记录本轮回执摘要，用于下一轮判断这一轮是否真的完成。
+  Future<void> generated({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required String userId,
+    required String attempt,
+    required String bridge,
+    required String text,
+  }) async {
+    await _withRecord(owner, config, (conversation) async {
+      if (conversation.bridge != bridge ||
+          conversation.pending == null ||
+          conversation.pendingUser != userId ||
+          conversation.pendingAttempt != attempt) {
+        throw OxHarnessException('Harness 结果对应的任务已改变');
+      }
+      conversation.pending!['generated'] =
+          OxHarnessDigest.sha256Hex('assistant\u0000$text');
+      await _store.write(conversation);
+      return null;
+    });
+  }
+
+  /// 标记桥接会话已失效，下一轮重新创建。
+  Future<void> expired({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required String expected,
+  }) async {
+    await _withRecord(owner, config, (conversation) async {
+      if (conversation.bridge != expected) return null;
+      conversation.previous.add(<String, dynamic>{
+        'bridge': conversation.bridge,
+        'native': conversation.nativeSession,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      });
+      conversation.bridge = '';
+      conversation.nativeSession = '';
+      await _store.write(conversation);
+      return null;
+    });
+  }
+
+  /// 更新原生会话标识。
+  Future<void> nativeId({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required String bridge,
+    required String nativeSession,
+  }) async {
+    if (nativeSession.isEmpty) return;
+    await _withRecord(owner, config, (conversation) async {
+      if (conversation.bridge != bridge ||
+          conversation.nativeSession == nativeSession) {
+        return null;
+      }
+      conversation.nativeSession = nativeSession;
+      await _store.write(conversation);
+      return null;
+    });
+  }
+}
+
+/// 一轮请求的暂存结果。
+class OxHarnessPreparedTurn {
+  const OxHarnessPreparedTurn({
+    required this.prompt,
+    required this.bridge,
+    required this.attempt,
+    required this.inputRowIds,
+  });
+
+  /// 实际发送给桥接的正文。
+  final String prompt;
+
+  /// 复用的桥接会话标识；空串表示需要新建。
+  final String bridge;
+
+  /// 本轮尝试标识。
+  final String attempt;
+
+  /// 本轮携带的输入行标识，附件归属按它核对。
+  final List<String> inputRowIds;
+}

@@ -1,0 +1,992 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/core/services/harness/harness_attachment.dart';
+import 'package:orionekox/core/services/harness/harness_ndjson.dart';
+import 'package:orionekox/core/services/harness/harness_sessions.dart';
+import 'package:orionekox/core/services/harness/harness_transport.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
+
+/// 一次被记录下来的请求。
+class _RecordedRequest {
+  _RecordedRequest({
+    required this.method,
+    required this.path,
+    required this.headers,
+    required this.body,
+  });
+
+  final String method;
+  final String path;
+  final Map<String, String> headers;
+  final String body;
+
+  Map<String, dynamic> get json =>
+      body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+}
+
+/// 本地 HTTP 桥接替身：按真实桥接的路由与 NDJSON 行为应答。
+class _FakeBridge {
+  _FakeBridge(this._server) {
+    _server.listen(_handle);
+  }
+
+  static Future<_FakeBridge> start() async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    return _FakeBridge(server);
+  }
+
+  final HttpServer _server;
+  final List<_RecordedRequest> requests = <_RecordedRequest>[];
+
+  /// 每个会话标识对应的轮次正文，用于验证不串台。
+  final Map<String, List<String>> turnTexts = <String, List<String>>{};
+
+  /// 会话是否已失效（返回 404）。
+  final Set<String> expiredSessions = <String>{};
+
+  /// 是否在 done 之后保持连接不关闭。
+  bool keepConnectionAfterDone = false;
+
+  /// 是否在 done 之前断开。
+  bool truncateBeforeDone = false;
+
+  /// 事件之间的人为延迟，用于取消测试。
+  Duration eventDelay = Duration.zero;
+
+  /// 是否返回 401。
+  bool rejectAuth = false;
+
+  /// 上传回执是否故意不一致。
+  bool corruptUploadReceipt = false;
+
+  int _sessionCounter = 0;
+
+  String get baseUrl => 'http://127.0.0.1:${_server.port}';
+
+  Future<void> close() => _server.close(force: true);
+
+  Future<void> _handle(HttpRequest request) async {
+    final rawBytes = await request.fold<List<int>>(
+      <int>[],
+      (buffer, chunk) => buffer..addAll(chunk),
+    );
+    final body = utf8.decode(rawBytes, allowMalformed: true);
+    final recorded = _RecordedRequest(
+      method: request.method,
+      path: request.uri.path,
+      headers: <String, String>{
+        for (final name in <String>[
+          'authorization',
+          'accept',
+          'content-type',
+          'x-ox-sha256',
+          'x-ox-name',
+          'x-ox-mime',
+          'x-ox-kind',
+          'x-ox-source',
+        ])
+          if (request.headers.value(name) != null)
+            name: request.headers.value(name)!,
+      },
+      body: body,
+    );
+    requests.add(recorded);
+
+    if (rejectAuth) {
+      _json(request, 401, <String, dynamic>{'ok': false, 'error': 'unauthorized'});
+      return;
+    }
+
+    final path = request.uri.path;
+    if (path == '/v1/health') {
+      _json(request, 200, <String, dynamic>{
+        'ok': true,
+        'bridge': 'orionekox-harness-bridge',
+        'version': '0.60.0',
+        'protocol': 1,
+        'harnesses': <String, dynamic>{
+          'claude': <String, dynamic>{
+            'label': 'Claude Code',
+            'found': true,
+            'version': '1.2.3',
+            'transport': 'print-session',
+            'protocolVersion': '1',
+            'capabilities': <String, dynamic>{
+              'compact': true,
+              'resume': true,
+              'nonTextEvents': true,
+            },
+          },
+          'fake': <String, dynamic>{
+            'label': 'Fake (tests)',
+            'found': true,
+            'version': '',
+            'transport': 'in-process',
+          },
+          'dsh': <String, dynamic>{
+            'label': 'DeepSeek Harness',
+            'found': false,
+            'version': '',
+            'transport': 'generic-cli',
+          },
+        },
+      });
+      return;
+    }
+
+    if (path == '/v1/sessions' && request.method == 'POST') {
+      _sessionCounter += 1;
+      final id = 'oxs_${_sessionCounter.toString().padLeft(16, '0')}';
+      _json(request, 201, <String, dynamic>{
+        'ok': true,
+        'session': <String, dynamic>{
+          'session_id': id,
+          'harness': 'claude',
+          'native_session': 'native-$_sessionCounter',
+          'cwd': '/work',
+          'model': '',
+          'agent': '',
+          'turn_count': 0,
+        },
+      });
+      return;
+    }
+
+    final attachmentMatch = RegExp(
+      r'^/v1/sessions/([^/]+)/attachments/([0-9a-f]{64})$',
+    ).firstMatch(path);
+    if (attachmentMatch != null) {
+      final sessionId = attachmentMatch.group(1)!;
+      final attachmentId = attachmentMatch.group(2)!;
+      if (expiredSessions.contains(sessionId)) {
+        _json(request, 404, <String, dynamic>{'ok': false, 'error': 'session not found'});
+        return;
+      }
+      if (request.method == 'GET') {
+        // 首次查询返回 404，让客户端走上传流程。
+        _json(request, 404, <String, dynamic>{'ok': false, 'error': 'attachment not found'});
+        return;
+      }
+      _json(request, 201, <String, dynamic>{
+        'ok': true,
+        'attachment': <String, dynamic>{
+          'id': attachmentId,
+          'sha256': corruptUploadReceipt
+              ? '0' * 64
+              : request.headers.value('x-ox-sha256'),
+          'bytes': rawBytes.length,
+          'source': request.headers.value('x-ox-source'),
+          'name': Uri.decodeComponent(
+            request.headers.value('x-ox-name') ?? '',
+          ),
+          'mime': request.headers.value('x-ox-mime'),
+          'kind': request.headers.value('x-ox-kind'),
+        },
+      });
+      return;
+    }
+
+    final contextMatch =
+        RegExp(r'^/v1/sessions/([^/]+)/context$').firstMatch(path);
+    if (contextMatch != null) {
+      _json(request, 200, <String, dynamic>{
+        'ok': true,
+        'session_id': contextMatch.group(1),
+        'context': <String, dynamic>{
+          'prompt_tokens': 120,
+          'context_budget': 1000,
+          'should_compact': false,
+        },
+      });
+      return;
+    }
+
+    final compactMatch =
+        RegExp(r'^/v1/sessions/([^/]+)/compact$').firstMatch(path);
+    if (compactMatch != null) {
+      _json(request, 200, <String, dynamic>{
+        'ok': true,
+        'result': 'fake compaction completed',
+      });
+      return;
+    }
+
+    final turnMatch =
+        RegExp(r'^/v1/sessions/([^/]+)/turns$').firstMatch(path);
+    if (turnMatch != null) {
+      final sessionId = turnMatch.group(1)!;
+      if (expiredSessions.contains(sessionId)) {
+        _json(request, 404, <String, dynamic>{'ok': false, 'error': 'session not found'});
+        return;
+      }
+      final payload = recorded.json;
+      final text = payload['text']?.toString() ?? '';
+      turnTexts.putIfAbsent(sessionId, () => <String>[]).add(text);
+      await _streamTurn(request, sessionId, text);
+      return;
+    }
+
+    final sessionMatch = RegExp(r'^/v1/sessions/([^/]+)$').firstMatch(path);
+    if (sessionMatch != null) {
+      final sessionId = sessionMatch.group(1)!;
+      if (expiredSessions.contains(sessionId)) {
+        _json(request, 404, <String, dynamic>{'ok': false, 'error': 'session not found'});
+        return;
+      }
+      _json(request, 200, <String, dynamic>{
+        'ok': true,
+        'session': <String, dynamic>{
+          'session_id': sessionId,
+          'harness': 'claude',
+          'native_session': 'native-1',
+        },
+      });
+      return;
+    }
+
+    _json(request, 404, <String, dynamic>{'ok': false, 'error': 'not found'});
+  }
+
+  Future<void> _streamTurn(
+    HttpRequest request,
+    String sessionId,
+    String text,
+  ) async {
+    // 桥接按行推送；服务端必须不缓冲，否则事件会攒到连接关闭才到达。
+    request.response.bufferOutput = false;
+    request.response.statusCode = 200;
+    request.response.headers.contentType =
+        ContentType('application', 'x-ndjson', charset: 'utf-8');
+    final events = <Map<String, dynamic>>[
+      <String, dynamic>{
+        'type': 'session',
+        'session_id': sessionId,
+        'native_session': 'native-$sessionId',
+      },
+      <String, dynamic>{
+        'type': 'status',
+        'state': 'thinking',
+        'session_id': sessionId,
+      },
+      <String, dynamic>{
+        'type': 'text',
+        'text': '回显：$text',
+        'session_id': sessionId,
+      },
+      <String, dynamic>{
+        'type': 'tool_call',
+        'name': 'echo',
+        'arguments': jsonEncode(<String, dynamic>{'text': text}),
+        'session_id': sessionId,
+      },
+      <String, dynamic>{
+        'type': 'tool_result',
+        'name': 'echo',
+        'content': 'echo:$text',
+        'is_error': false,
+        'session_id': sessionId,
+      },
+    ];
+    for (final event in events) {
+      if (eventDelay > Duration.zero) await Future<void>.delayed(eventDelay);
+      request.response.write('${jsonEncode(event)}\n');
+      await request.response.flush();
+    }
+
+    if (truncateBeforeDone) {
+      await request.response.close();
+      return;
+    }
+
+    final done = <String, dynamic>{
+      'type': 'done',
+      'text': '回显：$text',
+      'native_session': 'native-$sessionId',
+      'session_id': sessionId,
+      'context': <String, dynamic>{
+        'prompt_tokens': text.length,
+        'context_budget': 1000,
+        'should_compact': false,
+      },
+    };
+    request.response.write('${jsonEncode(done)}\n');
+    await request.response.flush();
+
+    if (keepConnectionAfterDone) {
+      // 对端保持连接：客户端必须按 done 立即完成，不能等连接关闭。
+      await Future<void>.delayed(const Duration(seconds: 5));
+    }
+    await request.response.close();
+  }
+
+  void _json(HttpRequest request, int code, Map<String, dynamic> payload) {
+    request.response.statusCode = code;
+    request.response.headers.contentType =
+        ContentType('application', 'json', charset: 'utf-8');
+    request.response.write(jsonEncode(payload));
+    request.response.close();
+  }
+}
+
+/// 收集一轮回调。
+class _TurnRecorder {
+  final List<String> texts = <String>[];
+  final List<String> toolCalls = <String>[];
+  final List<String> toolResults = <String>[];
+  final List<String> statuses = <String>[];
+  final List<Map<String, dynamic>> contexts = <Map<String, dynamic>>[];
+  final List<String> errors = <String>[];
+  final List<String> dones = <String>[];
+  final Completer<void> finished = Completer<void>();
+
+  OxHarnessTurnCallbacks get callbacks => OxHarnessTurnCallbacks(
+        onText: texts.add,
+        onToolCall: (name, args) => toolCalls.add('$name|$args'),
+        onToolResult: (name, content, isError) =>
+            toolResults.add('$name|$content|$isError'),
+        onStatus: (state, message) => statuses.add('$state|$message'),
+        onContext: contexts.add,
+        onError: (message) {
+          errors.add(message);
+          if (!finished.isCompleted) finished.complete();
+        },
+        onDone: (text, native) {
+          dones.add('$text|$native');
+          if (!finished.isCompleted) finished.complete();
+        },
+      );
+}
+
+OxHarnessHistoryRow _row(String id, String role, String content) =>
+    OxHarnessHistoryRow(id: id, role: role, content: content);
+
+void main() {
+  late _FakeBridge bridge;
+  late Directory tempDir;
+
+  setUp(() async {
+    bridge = await _FakeBridge.start();
+    tempDir = await Directory.systemTemp.createTemp('ox_harness_transport_');
+  });
+
+  tearDown(() async {
+    await bridge.close();
+    if (await tempDir.exists()) await tempDir.delete(recursive: true);
+  });
+
+  OxHarnessConnectionConfig configFor({String token = 'secret'}) =>
+      OxHarnessConnectionConfig(
+        harness: 'claude',
+        endpoint: bridge.baseUrl,
+        token: token,
+        cwd: '/work',
+      );
+
+  group('健康探测', () {
+    test('就绪时按握手结果给出能力，并带上鉴权头', () async {
+      final transport = OxHarnessTransport();
+      final result = await transport.health(configFor());
+
+      expect(result.ok, isTrue);
+      expect(result.capability.state, OxHarnessCapabilityState.ready);
+      expect(result.capability.compact, 'harness');
+      expect(result.capability.resume, isTrue);
+      expect(result.capability.nonTextEvents, isTrue);
+      expect(result.message, contains('0.60.0'));
+      expect(result.message, contains('1.2.3'));
+
+      final request = bridge.requests.single;
+      expect(request.path, '/v1/health');
+      expect(request.headers['authorization'], 'Bearer secret');
+      expect(request.headers['accept'], contains('application/x-ndjson'));
+    });
+
+    test('未配置地址时不发请求', () async {
+      final transport = OxHarnessTransport();
+      final result = await transport.health(
+        const OxHarnessConnectionConfig(harness: 'claude', endpoint: ''),
+      );
+
+      expect(result.ok, isFalse);
+      expect(result.capability.state, OxHarnessCapabilityState.unconfigured);
+      expect(bridge.requests, isEmpty);
+    });
+
+    test('401 明确报令牌被拒', () async {
+      bridge.rejectAuth = true;
+      final transport = OxHarnessTransport();
+      final result = await transport.health(configFor());
+
+      expect(result.ok, isFalse);
+      expect(result.capability.state, OxHarnessCapabilityState.failed);
+      expect(result.message, contains('401'));
+    });
+
+    test('后端未安装时报告未安装', () async {
+      final transport = OxHarnessTransport();
+      final result = await transport.health(
+        OxHarnessConnectionConfig(
+          harness: 'dsh',
+          endpoint: bridge.baseUrl,
+          token: 'secret',
+        ),
+      );
+
+      expect(result.ok, isFalse);
+      expect(result.message, contains('未安装'));
+    });
+
+    test('桥接不认识该后端时明确说明', () async {
+      final transport = OxHarnessTransport();
+      final result = await transport.health(
+        OxHarnessConnectionConfig(
+          harness: 'hermes',
+          endpoint: bridge.baseUrl,
+          token: 'secret',
+        ),
+      );
+
+      expect(result.ok, isFalse);
+      expect(result.message, contains('不认识'));
+    });
+
+    test('地址不可达时按失败上报，不伪装成功', () async {
+      final transport = OxHarnessTransport(
+        connectTimeout: const Duration(milliseconds: 300),
+        healthReadTimeout: const Duration(milliseconds: 300),
+      );
+      final result = await transport.health(
+        const OxHarnessConnectionConfig(
+          harness: 'claude',
+          endpoint: 'http://127.0.0.1:1',
+          token: 't',
+        ),
+      );
+
+      expect(result.ok, isFalse);
+      expect(result.capability.state, OxHarnessCapabilityState.failed);
+    });
+  });
+
+  group('轮次与 done 边界', () {
+    test('首轮创建会话并完整投影事件', () async {
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final recorder = _TurnRecorder();
+      final config = configFor();
+
+      final handle = transport.turn(
+        config: config,
+        sessions: sessions,
+        owner: 'chat-1',
+        userId: 'm1',
+        rows: <OxHarnessHistoryRow>[_row('m1', 'user', '你好')],
+        callbacks: recorder.callbacks,
+      );
+      await handle.done.timeout(const Duration(seconds: 10));
+
+      expect(recorder.errors, isEmpty);
+      expect(recorder.texts, <String>['回显：你好']);
+      expect(recorder.toolCalls, hasLength(1));
+      expect(recorder.toolResults, <String>['echo|echo:你好|false']);
+      expect(recorder.dones, hasLength(1));
+      expect(recorder.dones.first, contains('回显：你好'));
+      expect(recorder.contexts, hasLength(1));
+      expect(recorder.contexts.first['prompt_tokens'], isNotNull);
+
+      final created = bridge.requests
+          .firstWhere((request) => request.path == '/v1/sessions');
+      expect(created.method, 'POST');
+      expect(created.json['harness'], 'claude');
+      expect(created.json['cwd'], '/work');
+
+      final turn = bridge.requests
+          .firstWhere((request) => request.path.endsWith('/turns'));
+      expect(turn.method, 'POST');
+      expect(turn.json['timeout'], 600);
+      expect(turn.json['text'], contains('你好'));
+
+      final conversation = await sessions.read('chat-1', config);
+      expect(conversation.bridge, isNotEmpty);
+      expect(conversation.nativeSession, isNotEmpty);
+      expect(conversation.pending!['generated'], isNotNull);
+    });
+
+    test('done 之后对端保持连接时仍立即完成', () async {
+      bridge.keepConnectionAfterDone = true;
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final recorder = _TurnRecorder();
+
+      final stopwatch = Stopwatch()..start();
+      final handle = transport.turn(
+        config: configFor(),
+        sessions: sessions,
+        owner: 'chat-1',
+        userId: 'm1',
+        rows: <OxHarnessHistoryRow>[_row('m1', 'user', '保持连接')],
+        callbacks: recorder.callbacks,
+      );
+      await handle.done.timeout(const Duration(seconds: 3));
+      stopwatch.stop();
+
+      expect(recorder.dones, hasLength(1));
+      expect(recorder.errors, isEmpty);
+      // 对端还要 5 秒才关闭连接；客户端按 done 完成，远早于它。
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+    });
+
+    test('done 之前断流时上报失败', () async {
+      bridge.truncateBeforeDone = true;
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final recorder = _TurnRecorder();
+
+      final handle = transport.turn(
+        config: configFor(),
+        sessions: sessions,
+        owner: 'chat-1',
+        userId: 'm1',
+        rows: <OxHarnessHistoryRow>[_row('m1', 'user', '断流')],
+        callbacks: recorder.callbacks,
+      );
+      await handle.done.timeout(const Duration(seconds: 10));
+
+      expect(recorder.dones, isEmpty);
+      expect(recorder.errors, <String>['Harness 事件流在 done 之前结束']);
+    });
+
+    test('会话过期后自动重建一次并重发', () async {
+      final transport = OxHarnessTransport();
+      final store = OxHarnessMemoryConversationStore();
+      final sessions = OxHarnessSessions(store);
+      final config = configFor();
+
+      // 第一轮建立会话。
+      final first = _TurnRecorder();
+      await transport
+          .turn(
+            config: config,
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm1',
+            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '第一问')],
+            callbacks: first.callbacks,
+          )
+          .done
+          .timeout(const Duration(seconds: 10));
+      final bridgeId = (await sessions.read('chat-1', config)).bridge;
+      expect(bridgeId, isNotEmpty);
+
+      // 服务端把该会话标记为过期。
+      bridge.expiredSessions.add(bridgeId);
+
+      final second = _TurnRecorder();
+      await transport
+          .turn(
+            config: config,
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm2',
+            rows: <OxHarnessHistoryRow>[
+              _row('m1', 'user', '第一问'),
+              _row('m2', 'user', '第二问'),
+            ],
+            callbacks: second.callbacks,
+          )
+          .done
+          .timeout(const Duration(seconds: 10));
+
+      expect(second.errors, isEmpty);
+      expect(second.dones, hasLength(1));
+      final rebuilt = (await sessions.read('chat-1', config)).bridge;
+      expect(rebuilt, isNotEmpty);
+      expect(rebuilt, isNot(bridgeId));
+      // 旧会话被记入 previous。
+      final conversation = await sessions.read('chat-1', config);
+      expect(
+        conversation.previous.any((item) => item['bridge'] == bridgeId),
+        isTrue,
+      );
+    });
+
+    test('桥接地址未配置时直接失败', () async {
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final recorder = _TurnRecorder();
+
+      await transport
+          .turn(
+            config: const OxHarnessConnectionConfig(
+              harness: 'claude',
+              endpoint: '',
+            ),
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm1',
+            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '问')],
+            callbacks: recorder.callbacks,
+          )
+          .done
+          .timeout(const Duration(seconds: 5));
+
+      expect(recorder.errors, <String>['Harness 桥接地址未配置']);
+      expect(recorder.dones, isEmpty);
+    });
+  });
+
+  group('取消与并发隔离', () {
+    test('取消后不再上报结果，取消后可重新发送', () async {
+      bridge.eventDelay = const Duration(milliseconds: 120);
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final config = configFor();
+
+      final cancelled = _TurnRecorder();
+      final handle = transport.turn(
+        config: config,
+        sessions: sessions,
+        owner: 'chat-1',
+        userId: 'm1',
+        rows: <OxHarnessHistoryRow>[_row('m1', 'user', '会被取消')],
+        callbacks: cancelled.callbacks,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      handle.cancel();
+      await handle.done.timeout(const Duration(seconds: 5));
+
+      expect(handle.isCancelled, isTrue);
+      expect(cancelled.dones, isEmpty);
+      expect(cancelled.errors, isEmpty);
+
+      // 取消后重发同一轮：必须真正完成。
+      bridge.eventDelay = Duration.zero;
+      final retried = _TurnRecorder();
+      await transport
+          .turn(
+            config: config,
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm1',
+            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '会被取消')],
+            callbacks: retried.callbacks,
+          )
+          .done
+          .timeout(const Duration(seconds: 10));
+
+      expect(retried.errors, isEmpty);
+      expect(retried.dones, hasLength(1));
+      expect(retried.dones.first, contains('会被取消'));
+    });
+
+    test('取消后不把断流当成错误上报', () async {
+      bridge.eventDelay = const Duration(milliseconds: 150);
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final recorder = _TurnRecorder();
+
+      final handle = transport.turn(
+        config: configFor(),
+        sessions: sessions,
+        owner: 'chat-1',
+        userId: 'm1',
+        rows: <OxHarnessHistoryRow>[_row('m1', 'user', '取消中')],
+        callbacks: recorder.callbacks,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      handle.cancel();
+      await handle.done.timeout(const Duration(seconds: 5));
+      // 给残留回调留出时间：取消后不应再有任何上报。
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+
+      expect(recorder.dones, isEmpty);
+      expect(recorder.errors, isEmpty);
+    });
+
+    test('两个对话各自持有会话，晚回结果不串台', () async {
+      bridge.eventDelay = const Duration(milliseconds: 40);
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final config = configFor();
+
+      final firstRecorder = _TurnRecorder();
+      final secondRecorder = _TurnRecorder();
+
+      final firstHandle = transport.turn(
+        config: config,
+        sessions: sessions,
+        owner: 'chat-1',
+        userId: 'a1',
+        rows: <OxHarnessHistoryRow>[_row('a1', 'user', '会话一')],
+        callbacks: firstRecorder.callbacks,
+      );
+      final secondHandle = transport.turn(
+        config: config,
+        sessions: sessions,
+        owner: 'chat-2',
+        userId: 'b1',
+        rows: <OxHarnessHistoryRow>[_row('b1', 'user', '会话二')],
+        callbacks: secondRecorder.callbacks,
+      );
+      await Future.wait(<Future<void>>[
+        firstHandle.done,
+        secondHandle.done,
+      ]).timeout(const Duration(seconds: 15));
+
+      expect(firstRecorder.errors, isEmpty);
+      expect(secondRecorder.errors, isEmpty);
+      expect(firstRecorder.dones.single, contains('会话一'));
+      expect(secondRecorder.dones.single, contains('会话二'));
+      expect(
+        firstRecorder.dones.single.contains('会话二'),
+        isFalse,
+        reason: '会话一不应收到会话二的内容',
+      );
+
+      final firstBridge = (await sessions.read('chat-1', config)).bridge;
+      final secondBridge = (await sessions.read('chat-2', config)).bridge;
+      expect(firstBridge, isNotEmpty);
+      expect(secondBridge, isNotEmpty);
+      expect(firstBridge, isNot(secondBridge));
+
+      // 每个会话只收到自己的正文。
+      expect(bridge.turnTexts[firstBridge]!.single, contains('会话一'));
+      expect(bridge.turnTexts[secondBridge]!.single, contains('会话二'));
+    });
+  });
+
+  group('上下文与 compact', () {
+    test('上下文查询返回摘要与实际数据', () async {
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final config = configFor();
+
+      final recorder = _TurnRecorder();
+      await transport
+          .turn(
+            config: config,
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm1',
+            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '问')],
+            callbacks: recorder.callbacks,
+          )
+          .done
+          .timeout(const Duration(seconds: 10));
+      final bridgeId = (await sessions.read('chat-1', config)).bridge;
+
+      final result = await transport.context(config, bridgeId);
+      expect(result.ok, isTrue);
+      expect(result.message, contains('120 / 1000 tok'));
+      expect(result.context['prompt_tokens'], 120);
+    });
+
+    test('没有会话时上下文查询给出可操作提示', () async {
+      final transport = OxHarnessTransport();
+      final result = await transport.context(configFor(), '');
+      expect(result.ok, isFalse);
+      expect(result.message, contains('先发一条消息'));
+    });
+
+    test('compact 走真实端点并返回结果', () async {
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final config = configFor();
+      final recorder = _TurnRecorder();
+      await transport
+          .turn(
+            config: config,
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm1',
+            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '问')],
+            callbacks: recorder.callbacks,
+          )
+          .done
+          .timeout(const Duration(seconds: 10));
+      final bridgeId = (await sessions.read('chat-1', config)).bridge;
+
+      final result = await transport.compact(config, bridgeId);
+      expect(result, contains('原生压缩完成'));
+      expect(result, contains('fake compaction completed'));
+    });
+
+    test('不支持桥接的后端不发起 compact', () async {
+      final transport = OxHarnessTransport();
+      final result = await transport.compact(
+        const OxHarnessConnectionConfig(
+          harness: 'api',
+          endpoint: 'http://127.0.0.1:1',
+        ),
+        'oxs_aaaaaaaaaaaaaaaa',
+      );
+      expect(result, 'transport-not-connected');
+    });
+  });
+
+  group('附件上传', () {
+    test('上传前后核对归属与回执', () async {
+      final transport = OxHarnessTransport(stagingDirectory: tempDir);
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final config = configFor();
+
+      final file = File('${tempDir.path}${Platform.pathSeparator}note.txt');
+      await file.writeAsString('附件内容');
+      final attachment = await OxHarnessAttachment.describe(
+        owner: 'chat-1',
+        messageId: 'm1',
+        filePath: file.path,
+        displayName: 'note.txt',
+        kind: 'file',
+      );
+
+      final recorder = _TurnRecorder();
+      await transport
+          .turn(
+            config: config,
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm1',
+            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '带附件')],
+            callbacks: recorder.callbacks,
+            attachments: <String, OxHarnessAttachment>{'m1': attachment},
+          )
+          .done
+          .timeout(const Duration(seconds: 10));
+
+      expect(recorder.errors, isEmpty);
+      expect(recorder.dones, hasLength(1));
+
+      final upload = bridge.requests.firstWhere(
+        (request) =>
+            request.method == 'PUT' &&
+            request.path.contains('/attachments/'),
+      );
+      expect(upload.headers['x-ox-sha256'], attachment.sha256);
+      expect(upload.headers['x-ox-source'], attachment.source);
+      expect(upload.headers['x-ox-kind'], 'file');
+      expect(upload.body, '附件内容');
+
+      final turn = bridge.requests
+          .firstWhere((request) => request.path.endsWith('/turns'));
+      final attached = turn.json['attachments'] as List<dynamic>;
+      expect(attached, hasLength(1));
+      expect((attached.first as Map<String, dynamic>)['id'], attachment.id);
+    });
+
+    test('附件归属与消息不符时拒绝发送', () async {
+      final transport = OxHarnessTransport(stagingDirectory: tempDir);
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final config = configFor();
+
+      final file = File('${tempDir.path}${Platform.pathSeparator}note.txt');
+      await file.writeAsString('附件内容');
+      final attachment = await OxHarnessAttachment.describe(
+        owner: 'chat-1',
+        messageId: 'other-message',
+        filePath: file.path,
+        displayName: 'note.txt',
+        kind: 'file',
+      );
+
+      final recorder = _TurnRecorder();
+      await transport
+          .turn(
+            config: config,
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm1',
+            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '带附件')],
+            callbacks: recorder.callbacks,
+            attachments: <String, OxHarnessAttachment>{'m1': attachment},
+          )
+          .done
+          .timeout(const Duration(seconds: 10));
+
+      expect(recorder.dones, isEmpty);
+      expect(recorder.errors.single, contains('附件消息的对话归属已改变'));
+      // 归属不符时不应产生上传请求。
+      expect(
+        bridge.requests.any((request) => request.method == 'PUT'),
+        isFalse,
+      );
+    });
+
+    test('回执不一致时拒绝继续发送', () async {
+      bridge.corruptUploadReceipt = true;
+      final transport = OxHarnessTransport(stagingDirectory: tempDir);
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final config = configFor();
+
+      final file = File('${tempDir.path}${Platform.pathSeparator}note.txt');
+      await file.writeAsString('附件内容');
+      final attachment = await OxHarnessAttachment.describe(
+        owner: 'chat-1',
+        messageId: 'm1',
+        filePath: file.path,
+        displayName: 'note.txt',
+        kind: 'file',
+      );
+
+      final recorder = _TurnRecorder();
+      await transport
+          .turn(
+            config: config,
+            sessions: sessions,
+            owner: 'chat-1',
+            userId: 'm1',
+            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '带附件')],
+            callbacks: recorder.callbacks,
+            attachments: <String, OxHarnessAttachment>{'m1': attachment},
+          )
+          .done
+          .timeout(const Duration(seconds: 10));
+
+      expect(recorder.dones, isEmpty);
+      expect(recorder.errors.single, contains('回执不一致'));
+      expect(
+        bridge.requests.any((request) => request.path.endsWith('/turns')),
+        isFalse,
+      );
+    });
+  });
+
+  group('NDJSON 解析与传输的衔接', () {
+    test('分片 UTF-8 在多事件流中保持完整', () async {
+      final recorder = _Recorder();
+      final stream = OxHarnessEventStream(
+        sessionId: 'oxs_aaaaaaaaaaaaaaaa',
+        callbacks: recorder.callbacks,
+      );
+      final payload = utf8.encode(
+        '${jsonEncode(<String, dynamic>{'type': 'text', 'text': '第一段中文'})}\n'
+        '${jsonEncode(<String, dynamic>{'type': 'text', 'text': '第二段中文'})}\n'
+        '${jsonEncode(<String, dynamic>{'type': 'done', 'text': '完成'})}\n',
+      );
+      // 每 3 字节一片，必然切在多字节字符中间。
+      for (var i = 0; i < payload.length; i += 3) {
+        final end = i + 3 > payload.length ? payload.length : i + 3;
+        stream.addBytes(payload.sublist(i, end));
+      }
+
+      expect(recorder.texts, <String>['第一段中文', '第二段中文']);
+      expect(stream.outcome, OxHarnessStreamOutcome.done);
+    });
+  });
+}
+
+/// 解析测试用的最小记录器。
+class _Recorder {
+  final List<String> texts = <String>[];
+  final List<String> errors = <String>[];
+  final List<String> dones = <String>[];
+
+  OxHarnessTurnCallbacks get callbacks => OxHarnessTurnCallbacks(
+        onText: texts.add,
+        onError: errors.add,
+        onDone: (text, native) => dones.add('$text|$native'),
+      );
+}

@@ -1,0 +1,564 @@
+import 'harness_digest.dart';
+
+/// Harness 桥接调用失败时抛出的异常。
+///
+/// 消息直接面向使用者：说明发生了什么、当前保留了什么、下一步可以做什么。
+class OxHarnessException implements Exception {
+  OxHarnessException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// 请求被本地取消。取消不是失败，调用方不应把它当成错误事件上报。
+class OxHarnessCancelledException extends OxHarnessException {
+  OxHarnessCancelledException() : super('Harness 请求已取消');
+}
+
+/// Harness 连接的实际能力状态。
+///
+/// 与「后端理论上支持什么」的静态声明分开记录：这里只认本次握手真实返回的
+/// 字段，握手没说的能力一律按不支持处理。
+enum OxHarnessCapabilityState {
+  /// 没填桥接地址。
+  unconfigured,
+
+  /// 填了地址但还没探测。
+  unprobed,
+
+  /// 探测成功。
+  ready,
+
+  /// 探测失败。
+  failed,
+}
+
+/// 一次探测谈成的能力。
+class OxHarnessCapability {
+  const OxHarnessCapability({
+    required this.harness,
+    required this.state,
+    this.protocolVersion = '',
+    this.compact = 'none',
+    this.resume = false,
+    this.nonTextEvents = false,
+    this.error = '',
+  });
+
+  /// 没配置。
+  factory OxHarnessCapability.unconfigured(String harness) =>
+      OxHarnessCapability(
+        harness: harness,
+        state: OxHarnessCapabilityState.unconfigured,
+      );
+
+  /// 配置了但没探测。
+  factory OxHarnessCapability.unprobed(String harness) => OxHarnessCapability(
+        harness: harness,
+        state: OxHarnessCapabilityState.unprobed,
+      );
+
+  /// 探测失败。
+  factory OxHarnessCapability.failed(String harness, String error) =>
+      OxHarnessCapability(
+        harness: harness,
+        state: OxHarnessCapabilityState.failed,
+        error: error,
+      );
+
+  /// 探测成功：能力只从握手结果取，缺省按不支持。
+  factory OxHarnessCapability.ready(
+    String harness,
+    Map<String, dynamic>? handshake,
+  ) {
+    var protocolVersion = '';
+    var compact = 'none';
+    var resume = false;
+    var nonTextEvents = false;
+    if (handshake != null) {
+      final version = handshake['protocolVersion'];
+      if (version is String) protocolVersion = version;
+      final caps = handshake['capabilities'];
+      if (caps is Map) {
+        if (caps['compact'] == true) compact = 'harness';
+        resume = caps['resume'] == true;
+        nonTextEvents = caps['nonTextEvents'] == true;
+      }
+      if (compact == 'none' && handshake['supportsCompact'] == true) {
+        compact = 'harness';
+      }
+    }
+    // 本地 compact 不依赖后端，握手成功即可用。
+    if (compact == 'none') compact = 'local';
+    return OxHarnessCapability(
+      harness: harness,
+      state: OxHarnessCapabilityState.ready,
+      protocolVersion: protocolVersion,
+      compact: compact,
+      resume: resume,
+      nonTextEvents: nonTextEvents,
+    );
+  }
+
+  final String harness;
+  final OxHarnessCapabilityState state;
+
+  /// 探测到的协议版本；未知为空串。
+  final String protocolVersion;
+
+  /// 实际可用的 compact 通道：`local` / `harness` / `none`。
+  final String compact;
+
+  /// 实际能续轮。
+  final bool resume;
+
+  /// 实际能收非文本事件。
+  final bool nonTextEvents;
+
+  /// 失败原因；成功为空串。
+  final String error;
+
+  /// 能不能真的发一轮。
+  bool get usable => state == OxHarnessCapabilityState.ready;
+
+  /// 给界面和诊断用的一行摘要。
+  String get summary {
+    switch (state) {
+      case OxHarnessCapabilityState.unconfigured:
+        return '$harness：未配置';
+      case OxHarnessCapabilityState.unprobed:
+        return '$harness：已配置，未探测';
+      case OxHarnessCapabilityState.failed:
+        return '$harness：连接失败（$error）';
+      case OxHarnessCapabilityState.ready:
+        final version = protocolVersion.isEmpty ? '未知' : protocolVersion;
+        return '$harness：就绪 · 协议 $version · compact $compact'
+            ' · 续轮 ${resume ? '支持' : '不支持'}'
+            ' · 非文本事件 ${nonTextEvents ? '支持' : '不支持'}';
+    }
+  }
+}
+
+/// 后端标识到显示名的映射，与原生实现保持一致。
+const Map<String, String> oxHarnessLabels = <String, String>{
+  'api': 'API 直连',
+  'oxlinux': 'OxLinux',
+  'claude': 'Claude Code',
+  'opencode': 'OpenCode',
+  'commandcode': 'CommandCode',
+  'openclaw': 'OpenClaw',
+  'hermes': 'Hermes',
+  'codebuddy': 'CodeBuddy',
+  'dsh': 'DeepSeek Harness',
+  'pi': 'Pi',
+  'device': '其他设备 Agent',
+  'generic': '通用 Harness',
+  'lan': '局域网服务',
+  'fake': 'Fake (tests)',
+};
+
+/// 取后端显示名；未知标识原样返回。
+String oxHarnessLabel(String? harness) {
+  if (harness == null || harness.isEmpty) return 'API 直连';
+  return oxHarnessLabels[harness] ?? harness;
+}
+
+/// 能走宿主桥接的后端。
+///
+/// `api`（OpenAI 直连）、`lan`（内网服务）、`oxlinux`（容器 shell）与
+/// `device`（需传输层）各有通道，不走桥接。
+const Set<String> oxHarnessBridgeBackends = <String>{
+  'claude',
+  'commandcode',
+  'opencode',
+  'openclaw',
+  'hermes',
+  'codebuddy',
+  'dsh',
+  'pi',
+  'generic',
+  'fake',
+};
+
+/// 该后端能不能走宿主桥接。
+bool oxHarnessSupports(String? harness) =>
+    harness != null && oxHarnessBridgeBackends.contains(harness);
+
+/// 一次 Harness 连接的配置。
+///
+/// 连接指纹把后端、地址、令牌、工作目录、模型与 agent 名一起纳入：
+/// 其中任一项改变都视为新连接，旧会话游标不再复用。
+class OxHarnessConnectionConfig {
+  const OxHarnessConnectionConfig({
+    required this.harness,
+    required this.endpoint,
+    this.token = '',
+    this.authType = 'bearer',
+    this.headerName = '',
+    this.customHeaders = const <String, String>{},
+    this.keyPool = const <String>[],
+    this.cwd = '',
+    this.model = '',
+    this.agent = '',
+  });
+
+  final String harness;
+
+  /// 用户填写的桥接地址，可省略协议头。
+  final String endpoint;
+
+  /// bearer / header 使用的令牌。
+  final String token;
+
+  /// bearer / header / custom / none。
+  final String authType;
+
+  /// header 鉴权使用的请求头名。
+  final String headerName;
+
+  /// custom 鉴权直接展开的请求头。
+  final Map<String, String> customHeaders;
+
+  /// 多 key 池，非空时按顺序轮换。
+  final List<String> keyPool;
+
+  /// 桥接侧工作目录。
+  final String cwd;
+
+  /// 桥接侧模型名。
+  final String model;
+
+  /// 桥接侧 agent 名。
+  final String agent;
+
+  /// 是否已经填写桥接地址。
+  bool get isConfigured => endpoint.trim().isNotEmpty;
+
+  /// 补齐协议头并去掉尾部斜杠后的请求前缀。
+  String get normalizedEndpoint {
+    var base = endpoint.trim();
+    if (!base.startsWith('http://') && !base.startsWith('https://')) {
+      base = 'http://$base';
+    }
+    while (base.endsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    return base;
+  }
+
+  /// 连接指纹使用的地址形式：只去尾部斜杠，不补协议头。
+  String get bindingEndpoint {
+    var base = endpoint.trim();
+    while (base.endsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    return base;
+  }
+
+  /// 连接指纹。同一指纹共享同一份会话记录。
+  String get binding => OxHarnessDigest.sha256Hex(
+        <String>[harness, bindingEndpoint, token, cwd, model, agent]
+            .join('\u0000'),
+      );
+
+  /// 本次请求要带的鉴权头。
+  ///
+  /// [rotationIndex] 用于多 key 轮换；没有 key 池时忽略。
+  Map<String, String> authHeaders({int rotationIndex = 0}) {
+    final type = authType.trim().toLowerCase();
+    if (type == 'none') return const <String, String>{};
+    final effective = _effectiveToken(rotationIndex);
+    switch (type) {
+      case 'header':
+        if (effective.isEmpty) return const <String, String>{};
+        final name = headerName.trim().isEmpty ? 'X-API-Key' : headerName.trim();
+        return <String, String>{name: effective};
+      case 'custom':
+        return Map<String, String>.unmodifiable(customHeaders);
+      case 'bearer':
+      default:
+        if (effective.isEmpty) return const <String, String>{};
+        return <String, String>{'Authorization': 'Bearer $effective'};
+    }
+  }
+
+  String _effectiveToken(int rotationIndex) {
+    if (keyPool.isNotEmpty) {
+      final index = rotationIndex % keyPool.length;
+      return keyPool[index].trim();
+    }
+    return token.trim();
+  }
+}
+
+/// 一条待发送的历史行。
+class OxHarnessHistoryRow {
+  const OxHarnessHistoryRow({
+    required this.id,
+    required this.role,
+    required this.content,
+    this.turn = '',
+    this.finalRow = false,
+  });
+
+  /// 持久消息标识，跨重启稳定。
+  final String id;
+
+  /// user / assistant / tool / system。
+  final String role;
+
+  final String content;
+
+  /// 该行所属轮次标识。
+  final String turn;
+
+  /// 是否为完整回复（不是工具调用中间态）。
+  final bool finalRow;
+
+  /// 该行的内容摘要，用于判断历史是否被改写。
+  String get digest => OxHarnessDigest.sha256Hex('$role\u0000$content');
+}
+
+/// 一条原始 Harness 事件。
+///
+/// [raw] 原样保留服务端字段与标识，持久化与回放都以此为准。
+class OxHarnessEvent {
+  const OxHarnessEvent(this.raw);
+
+  final Map<String, dynamic> raw;
+
+  String get type => _string('type');
+
+  String? get sessionId {
+    final value = raw['session_id'];
+    return value is String ? value : null;
+  }
+
+  String get nativeSession => _string('native_session');
+
+  String get text => _string('text');
+
+  String get name => _string('name');
+
+  String get arguments => _string('arguments');
+
+  String get content => _string('content');
+
+  bool get isError => raw['is_error'] == true;
+
+  String get state => _string('state');
+
+  String get message => _string('message');
+
+  String get url => _string('url');
+
+  String get kind => _string('kind');
+
+  Map<String, dynamic>? get context {
+    final value = raw['context'];
+    return value is Map ? Map<String, dynamic>.from(value) : null;
+  }
+
+  /// done 是结束边界：收到即完成本轮，不等待连接关闭。
+  bool get isDone => type == 'done';
+
+  /// error 事件结束本轮并上报失败。
+  bool get isFailure => type == 'error';
+
+  /// 需要保留原始事件并投影到工具与执行输出的类型。
+  bool get isToolLike =>
+      type == 'tool_call' ||
+      type == 'tool_result' ||
+      type == 'command_output' ||
+      type == 'attachment';
+
+  String _string(String key) {
+    final value = raw[key];
+    return value is String ? value : '';
+  }
+}
+
+/// 健康探测结果。
+class OxHarnessHealthResult {
+  const OxHarnessHealthResult({
+    required this.ok,
+    required this.message,
+    required this.capability,
+  });
+
+  final bool ok;
+  final String message;
+  final OxHarnessCapability capability;
+}
+
+/// 桥接会话。
+class OxHarnessSessionInfo {
+  const OxHarnessSessionInfo({
+    required this.sessionId,
+    this.nativeSession = '',
+    this.harness = '',
+    this.cwd = '',
+    this.model = '',
+    this.agent = '',
+    this.turnCount = 0,
+  });
+
+  /// 桥接侧会话标识，形如 `oxs_<16位十六进制>`。
+  final String sessionId;
+
+  /// 后端原生会话标识，用于续轮。
+  final String nativeSession;
+
+  final String harness;
+  final String cwd;
+  final String model;
+  final String agent;
+  final int turnCount;
+
+  factory OxHarnessSessionInfo.fromJson(Map<String, dynamic> json) {
+    return OxHarnessSessionInfo(
+      sessionId: (json['session_id'] as String?)?.trim() ?? '',
+      nativeSession: (json['native_session'] as String?) ?? '',
+      harness: (json['harness'] as String?) ?? '',
+      cwd: (json['cwd'] as String?) ?? '',
+      model: (json['model'] as String?) ?? '',
+      agent: (json['agent'] as String?) ?? '',
+      turnCount: (json['turn_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// 上下文查询结果。
+class OxHarnessContextResult {
+  const OxHarnessContextResult({
+    required this.ok,
+    required this.message,
+    this.context = const <String, dynamic>{},
+  });
+
+  final bool ok;
+  final String message;
+  final Map<String, dynamic> context;
+}
+
+/// 一轮 Harness 请求的回调。
+///
+/// 回调按事件到达顺序同步触发；[onDone] 与 [onError] 至多触发一个。
+class OxHarnessTurnCallbacks {
+  const OxHarnessTurnCallbacks({
+    required this.onError,
+    required this.onDone,
+    this.onText,
+    this.onEvent,
+    this.onStatus,
+    this.onAttachment,
+    this.onContext,
+    this.onSession,
+    this.onToolCall,
+    this.onToolResult,
+  });
+
+  /// 文本增量。
+  final void Function(String piece)? onText;
+
+  /// 原始事件，保留服务端标识。
+  final void Function(OxHarnessEvent event)? onEvent;
+
+  /// 工具调用投影。
+  final void Function(String name, String arguments)? onToolCall;
+
+  /// 工具结果投影。
+  final void Function(String name, String content, bool isError)? onToolResult;
+
+  /// 状态变化。
+  final void Function(String state, String message)? onStatus;
+
+  /// 远端附件引用。
+  final void Function(String url, String kind)? onAttachment;
+
+  /// done 携带的上下文。
+  final void Function(Map<String, dynamic> context)? onContext;
+
+  /// 原生会话标识变化。
+  final void Function(String nativeSession)? onSession;
+
+  /// 失败上报。调用方必须把它显示为失败，不能当成成功的一轮。
+  final void Function(String message) onError;
+
+  /// 本轮完成，携带最终正文与原生会话标识。
+  final void Function(String text, String nativeSession) onDone;
+}
+
+/// 单轮请求的取消句柄。
+///
+/// 取消只终止本地连接；远端工具副作用可能已经发生，调用方需要提示用户核对。
+///
+/// 一个轮次会经历多个阶段（建会话、读会话、附件回执、上传、轮次流），每个
+/// 阶段各自登记自己的取消资源。登记返回令牌，释放时按令牌精确匹配：前一
+/// 阶段收尾不会清掉后一阶段刚登记的 hook。
+class OxHarnessCall {
+  bool _cancelled = false;
+
+  void Function()? _onCancel;
+
+  Object? _hookToken;
+
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final hook = _onCancel;
+    _onCancel = null;
+    _hookToken = null;
+    hook?.call();
+  }
+
+  void throwIfCancelled() {
+    if (_cancelled) throw OxHarnessCancelledException();
+  }
+
+  /// 登记当前阶段的取消资源，返回用于精确释放的令牌。
+  ///
+  /// 已经取消时立即执行 hook 并抛出取消异常，调用方无需再判断。
+  Object attachCancelHook(void Function() hook) {
+    if (_cancelled) {
+      hook();
+      throw OxHarnessCancelledException();
+    }
+    final token = Object();
+    _onCancel = hook;
+    _hookToken = token;
+    return token;
+  }
+
+  /// 释放自己登记的那一次。已被后续阶段替换时不做处理。
+  void detachCancelHook(Object token) {
+    if (!identical(_hookToken, token)) return;
+    _onCancel = null;
+    _hookToken = null;
+  }
+}
+
+/// 一轮请求的句柄。
+class OxHarnessTurnHandle {
+  OxHarnessTurnHandle(this._call, this.done);
+
+  final OxHarnessCall _call;
+
+  /// 本轮结束（完成、失败或取消）时完成，不携带错误。
+  final Future<void> done;
+
+  bool get isCancelled => _call.isCancelled;
+
+  void cancel() => _call.cancel();
+}
+
+/// 截断长文本用于提示，保留尾部省略号。
+String oxHarnessClip(String? value, int max) {
+  if (value == null) return '';
+  if (value.length <= max) return value;
+  return '${value.substring(0, max)}…';
+}

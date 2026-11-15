@@ -1,0 +1,909 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
+
+import 'harness_attachment.dart';
+import 'harness_ndjson.dart';
+import 'harness_sessions.dart';
+import 'harness_types.dart';
+
+/// Harness 桥接的 HTTP 客户端。
+///
+/// 只负责把规范化事件搬进聊天：没有本地模型调用，也没有本地 compact。
+/// 桥接缺失或不可达时按失败上报，不能显示成成功的一轮。
+class OxHarnessTransport {
+  OxHarnessTransport({
+    this.connectTimeout = const Duration(seconds: 10),
+    this.turnReadTimeout = const Duration(seconds: 900),
+    this.compactReadTimeout = const Duration(seconds: 300),
+    this.healthReadTimeout = const Duration(seconds: 15),
+    this.requestReadTimeout = const Duration(seconds: 30),
+    this.uploadReadTimeout = const Duration(seconds: 120),
+    this.contextReadTimeout = const Duration(seconds: 20),
+    this.stagingDirectory,
+  });
+
+  final Duration connectTimeout;
+  final Duration turnReadTimeout;
+  final Duration compactReadTimeout;
+  final Duration healthReadTimeout;
+  final Duration requestReadTimeout;
+  final Duration uploadReadTimeout;
+  final Duration contextReadTimeout;
+
+  /// 附件暂存目录；为空时由调用方在发起前提供。
+  final Directory? stagingDirectory;
+
+  /// 最近一次 done 携带的上下文，按「归属 + 连接指纹」区分。
+  final Map<String, Map<String, dynamic>> _lastContext =
+      <String, Map<String, dynamic>>{};
+
+  /// 最近一次 compact 时间，按连接指纹区分。
+  final Map<String, DateTime> _lastCompactAt = <String, DateTime>{};
+
+  static const int _maxBodyBytes = 1000000;
+
+  /// 探测桥接，并把这次握手实际谈成的能力一起交回。
+  Future<OxHarnessHealthResult> health(OxHarnessConnectionConfig config) async {
+    if (!config.isConfigured) {
+      return OxHarnessHealthResult(
+        ok: false,
+        message: '未填写桥接地址',
+        capability: OxHarnessCapability.unconfigured(config.harness),
+      );
+    }
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/health',
+        'GET',
+        healthReadTimeout,
+      );
+      final code = response.statusCode;
+      final raw = await _readAll(response, healthReadTimeout);
+      if (code == 401) {
+        return OxHarnessHealthResult(
+          ok: false,
+          message: '桥接拒绝访问（401，检查令牌）',
+          capability: OxHarnessCapability.failed(config.harness, '401 令牌被拒'),
+        );
+      }
+      if (code != 200) {
+        return OxHarnessHealthResult(
+          ok: false,
+          message: 'HTTP $code · ${oxHarnessClip(raw, 200)}',
+          capability: OxHarnessCapability.failed(config.harness, 'HTTP $code'),
+        );
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return OxHarnessHealthResult(
+          ok: false,
+          message: '桥接返回内容不是 JSON 对象',
+          capability: OxHarnessCapability.failed(config.harness, '返回格式无效'),
+        );
+      }
+      final body = Map<String, dynamic>.from(decoded);
+      final version = body['version']?.toString() ?? '?';
+      final harnesses = body['harnesses'];
+      final handshake = harnesses is Map
+          ? (harnesses[config.harness] is Map
+                ? Map<String, dynamic>.from(harnesses[config.harness] as Map)
+                : null)
+          : null;
+      final label = oxHarnessLabel(config.harness);
+      if (handshake == null) {
+        return OxHarnessHealthResult(
+          ok: false,
+          message: '桥接 $version 不认识 $label',
+          capability: OxHarnessCapability.failed(
+            config.harness,
+            '桥接不认识 $label',
+          ),
+        );
+      }
+      final found = handshake['found'] == true;
+      final binaryVersion = handshake['version']?.toString() ?? '';
+      final transport = handshake['transport']?.toString() ?? '';
+      if (!found) {
+        return OxHarnessHealthResult(
+          ok: false,
+          message: '桥接 $version · $label 未安装',
+          capability: OxHarnessCapability.failed(config.harness, '后端未安装'),
+        );
+      }
+      final suffix = <String>[
+        if (binaryVersion.isNotEmpty) binaryVersion else '已安装',
+        if (transport.isNotEmpty) transport,
+      ].join(' · ');
+      return OxHarnessHealthResult(
+        ok: true,
+        message: '桥接 $version · $label $suffix',
+        capability: OxHarnessCapability.ready(config.harness, handshake),
+      );
+    } catch (error) {
+      final message = _describe(error);
+      return OxHarnessHealthResult(
+        ok: false,
+        message: message,
+        capability: OxHarnessCapability.failed(config.harness, message),
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 创建桥接会话。
+  Future<OxHarnessSessionInfo> createSession(
+    OxHarnessConnectionConfig config, {
+    String system = '',
+    OxHarnessCall? call,
+  }) async {
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final body = <String, dynamic>{
+        'harness': config.harness,
+        if (config.cwd.trim().isNotEmpty) 'cwd': config.cwd.trim(),
+        if (config.model.trim().isNotEmpty) 'model': config.model.trim(),
+        if (config.agent.trim().isNotEmpty) 'agent': config.agent.trim(),
+        if (system.trim().isNotEmpty) 'system': system,
+      };
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions',
+        'POST',
+        requestReadTimeout,
+        body: body,
+        call: call,
+      );
+      call?.throwIfCancelled();
+      final code = response.statusCode;
+      final raw = await _readAll(response, requestReadTimeout, call: call);
+      if (code != 200 && code != 201) {
+        throw OxHarnessException(
+          '创建 Harness 会话失败 HTTP $code: ${oxHarnessClip(raw, 600)}',
+        );
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        throw OxHarnessException('桥接未返回会话');
+      }
+      final session = decoded['session'];
+      if (session is! Map) {
+        throw OxHarnessException('桥接未返回会话');
+      }
+      final info = OxHarnessSessionInfo.fromJson(
+        Map<String, dynamic>.from(session),
+      );
+      if (info.sessionId.isEmpty) {
+        throw OxHarnessException('桥接会话 id 为空');
+      }
+      return info;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 读取桥接会话状态；会话不存在返回 null。
+  Future<OxHarnessSessionInfo?> readSession(
+    OxHarnessConnectionConfig config,
+    String bridge, {
+    OxHarnessCall? call,
+  }) async {
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/$bridge',
+        'GET',
+        requestReadTimeout,
+        call: call,
+      );
+      call?.throwIfCancelled();
+      final code = response.statusCode;
+      final raw = await _readAll(response, requestReadTimeout, call: call);
+      if (code == 404) return null;
+      if (code != 200) {
+        throw OxHarnessException('读取桥接会话失败 HTTP $code');
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final session = decoded['session'];
+      if (session is! Map) return null;
+      return OxHarnessSessionInfo.fromJson(Map<String, dynamic>.from(session));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 发起一轮请求。
+  ///
+  /// 返回的句柄可以取消；[OxHarnessTurnHandle.done] 在本轮结束（完成、失败或
+  /// 取消）时完成，不携带错误，错误通过回调上报。
+  OxHarnessTurnHandle turn({
+    required OxHarnessConnectionConfig config,
+    required OxHarnessSessions sessions,
+    required String owner,
+    required String userId,
+    required List<OxHarnessHistoryRow> rows,
+    required OxHarnessTurnCallbacks callbacks,
+    String system = '',
+    Map<String, OxHarnessAttachment> attachments =
+        const <String, OxHarnessAttachment>{},
+    Directory? staging,
+  }) {
+    final call = OxHarnessCall();
+    final completer = Completer<void>();
+    unawaited(
+      _runTurn(
+        call: call,
+        config: config,
+        sessions: sessions,
+        owner: owner,
+        userId: userId,
+        rows: rows,
+        callbacks: callbacks,
+        system: system,
+        attachments: attachments,
+        staging: staging ?? stagingDirectory,
+      ).whenComplete(() {
+        if (!completer.isCompleted) completer.complete();
+      }),
+    );
+    return OxHarnessTurnHandle(call, completer.future);
+  }
+
+  Future<void> _runTurn({
+    required OxHarnessCall call,
+    required OxHarnessConnectionConfig config,
+    required OxHarnessSessions sessions,
+    required String owner,
+    required String userId,
+    required List<OxHarnessHistoryRow> rows,
+    required OxHarnessTurnCallbacks callbacks,
+    required String system,
+    required Map<String, OxHarnessAttachment> attachments,
+    required Directory? staging,
+  }) async {
+    var retried = false;
+    String? pendingNative;
+    try {
+      if (!config.isConfigured) {
+        throw OxHarnessException('Harness 桥接地址未配置');
+      }
+      while (true) {
+        call.throwIfCancelled();
+        final prepared = await sessions.prepare(
+          owner: owner,
+          config: config,
+          rows: rows,
+          userId: userId,
+          system: system,
+        );
+        var bridge = prepared.bridge;
+        if (bridge.isEmpty) {
+          final created = await createSession(
+            config,
+            system: system,
+            call: call,
+          );
+          bridge = created.sessionId;
+          await sessions.bind(
+            owner: owner,
+            config: config,
+            userId: userId,
+            attempt: prepared.attempt,
+            bridge: bridge,
+            nativeSession: created.nativeSession,
+          );
+        }
+        call.throwIfCancelled();
+
+        // 有附件时先确认会话仍然可用，过期就重建一次。
+        if (attachments.isNotEmpty) {
+          final existing = await readSession(config, bridge, call: call);
+          if (existing == null && !retried) {
+            await sessions.expired(
+              owner: owner,
+              config: config,
+              expected: bridge,
+            );
+            retried = true;
+            continue;
+          }
+          if (existing == null) {
+            throw OxHarnessException('桥接会话不可用 HTTP 404');
+          }
+        }
+
+        final body = <String, dynamic>{'text': prepared.prompt, 'timeout': 600};
+        final attached = <Map<String, dynamic>>[];
+        final historyAttachments = <Map<String, dynamic>>[];
+        for (final rowId in prepared.inputRowIds) {
+          final file = attachments[rowId];
+          if (file == null) continue;
+          file.verifyOwnership(owner: owner, rowId: rowId);
+          await _upload(
+            config: config,
+            bridge: bridge,
+            file: file,
+            callbacks: callbacks,
+            call: call,
+            staging: staging,
+          );
+          (rowId == userId ? attached : historyAttachments).add(
+            file.toReference(),
+          );
+        }
+        if (attached.isNotEmpty) body['attachments'] = attached;
+        if (historyAttachments.isNotEmpty) {
+          body['history_attachments'] = historyAttachments;
+        }
+
+        final client = HttpClient()..connectionTimeout = connectTimeout;
+        try {
+          final response = await _open(
+            client,
+            config,
+            '/v1/sessions/$bridge/turns',
+            'POST',
+            turnReadTimeout,
+            body: body,
+            call: call,
+          );
+          final code = response.statusCode;
+          call.throwIfCancelled();
+          if (code == 404 && !retried) {
+            await sessions.expired(
+              owner: owner,
+              config: config,
+              expected: bridge,
+            );
+            retried = true;
+            continue;
+          }
+          if (code != 200) {
+            final detail = await _readAll(
+              response,
+              turnReadTimeout,
+              call: call,
+            );
+            throw OxHarnessException(
+              '桥接 HTTP $code: ${oxHarnessClip(detail, 600)}',
+            );
+          }
+
+          // done 与 error 都先记下来，等流结束、持久化完成后再上报终态：
+          // 先报 done 再因为回执写盘失败报 error，会让上层看到两个终态。
+          String? doneText;
+          String doneNative = '';
+          String? streamError;
+          var sawDone = false;
+
+          final stream = OxHarnessEventStream(
+            sessionId: bridge,
+            callbacks: OxHarnessTurnCallbacks(
+              onText: callbacks.onText,
+              onEvent: callbacks.onEvent,
+              onToolCall: callbacks.onToolCall,
+              onToolResult: callbacks.onToolResult,
+              onStatus: callbacks.onStatus,
+              onAttachment: callbacks.onAttachment,
+              onContext: (ctx) {
+                rememberContext(config, ctx, owner: owner);
+                callbacks.onContext?.call(ctx);
+              },
+              onSession: callbacks.onSession,
+              onError: (message) {
+                streamError ??= message;
+              },
+              onDone: (text, native) {
+                sawDone = true;
+                doneText = text;
+                doneNative = native;
+              },
+            ),
+            // 原生会话标识的持久化纳入本轮：写失败按一次错误终态处理，
+            // 不再用 unawaited 把异常漏到轮次之外。
+            onNativeSession: (native) {
+              pendingNative = native;
+            },
+          );
+
+          await _readStream(
+            response,
+            turnReadTimeout,
+            call: call,
+            onChunk: (chunk) {
+              stream.addBytes(chunk);
+              return !stream.isFinished;
+            },
+          );
+          // 取消会强制断开连接，此时流是被我们自己关掉的，不能判成断流。
+          call.throwIfCancelled();
+          if (!stream.isFinished) stream.close();
+          call.throwIfCancelled();
+
+          // 先把本轮应等待的持久化做完，再向上层发终态。
+          final nativeToSave = pendingNative;
+          if (nativeToSave != null && nativeToSave.isNotEmpty) {
+            await sessions.nativeId(
+              owner: owner,
+              config: config,
+              bridge: bridge,
+              nativeSession: nativeToSave,
+            );
+            pendingNative = null;
+          }
+          call.throwIfCancelled();
+
+          if (stream.outcome == OxHarnessStreamOutcome.done) {
+            await sessions.generated(
+              owner: owner,
+              config: config,
+              userId: userId,
+              attempt: prepared.attempt,
+              bridge: bridge,
+              text: doneText ?? '',
+            );
+            call.throwIfCancelled();
+            callbacks.onDone(doneText ?? '', doneNative);
+            return;
+          }
+          if (sawDone) {
+            // 流在 done 之后被中断，但 done 已经到达：按完成处理。
+            callbacks.onDone(doneText ?? '', doneNative);
+            return;
+          }
+          final failure = streamError ?? 'Harness 事件流在 done 之前结束';
+          callbacks.onError(failure);
+          return;
+        } finally {
+          client.close(force: true);
+        }
+      }
+    } on OxHarnessCancelledException {
+      // 取消由调用方处理，不作为错误上报。
+      return;
+    } catch (error) {
+      if (!call.isCancelled) {
+        callbacks.onError(_describe(error));
+      }
+    }
+  }
+
+  /// 查询上下文。
+  ///
+  /// [owner] 是对话归属：上下文缓存按「归属 + 连接指纹」区分，两个对话
+  /// 即使共用同一连接也不会互相覆盖。
+  Future<OxHarnessContextResult> context(
+    OxHarnessConnectionConfig config,
+    String bridge, {
+    String owner = '',
+  }) async {
+    if (!config.isConfigured) {
+      return const OxHarnessContextResult(ok: false, message: '未填写桥接地址');
+    }
+    if (bridge.isEmpty) {
+      return const OxHarnessContextResult(ok: false, message: '暂无私聊会话，请先发一条消息');
+    }
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/$bridge/context',
+        'GET',
+        contextReadTimeout,
+      );
+      final code = response.statusCode;
+      final raw = await _readAll(response, contextReadTimeout);
+      if (code != 200) {
+        return OxHarnessContextResult(
+          ok: false,
+          message: 'HTTP $code · ${oxHarnessClip(raw, 200)}',
+        );
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return const OxHarnessContextResult(ok: false, message: '上下文返回格式无效');
+      }
+      final ctx = decoded['context'];
+      if (ctx is! Map || ctx.isEmpty) {
+        return const OxHarnessContextResult(
+          ok: false,
+          message: '暂无上下文数据，请先发一条消息',
+        );
+      }
+      final context = Map<String, dynamic>.from(ctx);
+      _lastContext[contextKey(config, owner)] = context;
+      return OxHarnessContextResult(
+        ok: true,
+        message: summarizeContext(context),
+        context: context,
+      );
+    } catch (error) {
+      return OxHarnessContextResult(ok: false, message: _describe(error));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 运行后端原生 compact。
+  Future<String> compact(
+    OxHarnessConnectionConfig config,
+    String bridge,
+  ) async {
+    if (!config.isConfigured || !oxHarnessSupports(config.harness)) {
+      return 'transport-not-connected';
+    }
+    if (bridge.isEmpty) return 'no active private harness session';
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/$bridge/compact',
+        'POST',
+        compactReadTimeout,
+        body: const <String, dynamic>{},
+      );
+      final code = response.statusCode;
+      final raw = await _readAll(response, compactReadTimeout);
+      final label = oxHarnessLabel(config.harness);
+      if (code != 200) {
+        return '「$label」compact 请求失败：HTTP $code · '
+            '${oxHarnessClip(raw, 600)}';
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return '「$label」compact 返回格式无效';
+      }
+      if (decoded['ok'] == true) {
+        return '「$label」原生压缩完成：'
+            '${oxHarnessClip(decoded['result']?.toString(), 2000)}';
+      }
+      return '「$label」原生压缩失败：'
+          '${oxHarnessClip(decoded['error']?.toString() ?? '未知错误', 1200)}';
+    } catch (error) {
+      return '「${oxHarnessLabel(config.harness)}」compact 请求失败：'
+          '${_describe(error)}';
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 后端是否报告该对话需要压缩上下文。
+  ///
+  /// 同一对话 60 秒内只提示一次，避免连续轮次重复触发；不同对话各自计时。
+  bool shouldCompact(OxHarnessConnectionConfig config, {String owner = ''}) {
+    final key = contextKey(config, owner);
+    final ctx = _lastContext[key];
+    if (ctx == null || ctx['should_compact'] != true) return false;
+    final last = _lastCompactAt[key];
+    final now = DateTime.now();
+    if (last != null && now.difference(last) < const Duration(seconds: 60)) {
+      return false;
+    }
+    _lastCompactAt[key] = now;
+    return true;
+  }
+
+  /// 记录 done 携带的上下文。
+  void rememberContext(
+    OxHarnessConnectionConfig config,
+    Map<String, dynamic> ctx, {
+    String owner = '',
+  }) {
+    _lastContext[contextKey(config, owner)] = ctx;
+  }
+
+  /// 上下文键：对话归属与连接指纹共同决定。
+  ///
+  /// 只按连接指纹取键会让同一连接下的两个对话互相覆盖上下文与压缩提示。
+  String contextKey(OxHarnessConnectionConfig config, String owner) =>
+      '$owner\u0000${config.binding}';
+
+  /// 一行上下文摘要。
+  static String summarizeContext(Map<String, dynamic> ctx) {
+    final buffer = StringBuffer();
+    final prompt = _firstLong(<dynamic>[ctx['prompt_tokens']]);
+    final budget = _firstLong(<dynamic>[ctx['context_budget']]);
+    if (prompt >= 0 && budget > 0) {
+      buffer.write('$prompt / $budget tok');
+    } else {
+      final usage = ctx['usage'];
+      if (usage is Map) {
+        final input = _firstLong(<dynamic>[
+          usage['input_tokens'],
+          usage['inputTokens'],
+          usage['input'],
+        ]);
+        final output = _firstLong(<dynamic>[
+          usage['output_tokens'],
+          usage['outputTokens'],
+          usage['output'],
+        ]);
+        if (input >= 0 || output >= 0) {
+          buffer.write(
+            'in ${input < 0 ? 0 : input} · out ${output < 0 ? 0 : output}',
+          );
+        }
+      }
+    }
+    if (ctx.containsKey('should_compact')) {
+      if (buffer.isNotEmpty) buffer.write(' · ');
+      buffer.write(ctx['should_compact'] == true ? '建议 compact' : '无需 compact');
+    }
+    return buffer.isEmpty ? '已读取，Harness 未提供 token 统计' : buffer.toString();
+  }
+
+  static int _firstLong(List<dynamic> values) {
+    for (final value in values) {
+      if (value is num) return value.toInt();
+      if (value is String) {
+        final parsed = int.tryParse(value);
+        if (parsed != null) return parsed;
+      }
+    }
+    return -1;
+  }
+
+  Future<void> _upload({
+    required OxHarnessConnectionConfig config,
+    required String bridge,
+    required OxHarnessAttachment file,
+    required OxHarnessTurnCallbacks callbacks,
+    required OxHarnessCall call,
+    required Directory? staging,
+  }) async {
+    final path = '/v1/sessions/$bridge/attachments/${file.id}';
+
+    // 已经上传过的附件直接复用回执，避免重复传输。
+    final existingClient = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final existing = await _open(
+        existingClient,
+        config,
+        path,
+        'GET',
+        requestReadTimeout,
+        call: call,
+      );
+      final code = existing.statusCode;
+      final raw = await _readAll(existing, requestReadTimeout, call: call);
+      call.throwIfCancelled();
+      if (code == 200) {
+        final decoded = jsonDecode(raw);
+        final receipt = decoded is Map ? decoded['attachment'] : null;
+        OxHarnessAttachment.verifyReceipt(
+          receipt is Map ? Map<String, dynamic>.from(receipt) : null,
+          file,
+        );
+        return;
+      }
+      if (code != 404 && code != 409) {
+        throw OxHarnessException('读取桥接附件回执失败 HTTP $code');
+      }
+    } finally {
+      existingClient.close(force: true);
+    }
+
+    call.throwIfCancelled();
+    final directory = staging;
+    if (directory == null) {
+      throw OxHarnessException('附件暂存目录未就绪，未继续发送');
+    }
+    final staged = await file.stage(directory);
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    // 取消资源在建立连接前登记：等待上传响应期间取消也能立即断开。
+    final token = call.attachCancelHook(() => client.close(force: true));
+    try {
+      callbacks.onStatus?.call('uploading', '正在传输附件：${file.name}');
+      final request = await client.putUrl(
+        Uri.parse('${config.normalizedEndpoint}$path'),
+      );
+      request.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/octet-stream',
+      );
+      request.headers.set('X-Ox-SHA256', file.sha256);
+      request.headers.set('X-Ox-Name', file.encodedName);
+      request.headers.set('X-Ox-Mime', file.mime);
+      request.headers.set('X-Ox-Kind', file.kind);
+      request.headers.set('X-Ox-Source', file.source);
+      config.authHeaders().forEach(request.headers.set);
+      request.contentLength = file.bytes;
+      await request.addStream(staged.openRead());
+      final response = await request.close().timeout(uploadReadTimeout);
+      call.throwIfCancelled();
+      final code = response.statusCode;
+      final raw = await _readAll(response, uploadReadTimeout, call: call);
+      call.throwIfCancelled();
+      if (code != 200 && code != 201) {
+        if (code == 501 || code == 405) {
+          throw OxHarnessException('当前桥接尚不支持附件流式传输，请更新所连接的桥接程序；原附件已保留。');
+        }
+        throw OxHarnessException(
+          '桥接附件传输失败 HTTP $code：${oxHarnessClip(raw, 300)}',
+        );
+      }
+      final decoded = jsonDecode(raw);
+      final receipt = decoded is Map ? decoded['attachment'] : null;
+      OxHarnessAttachment.verifyReceipt(
+        receipt is Map ? Map<String, dynamic>.from(receipt) : null,
+        file,
+      );
+    } catch (error) {
+      if (call.isCancelled) throw OxHarnessCancelledException();
+      rethrow;
+    } finally {
+      call.detachCancelHook(token);
+      client.close(force: true);
+      if (await staged.exists()) await staged.delete();
+    }
+  }
+
+  /// 发起一次请求并等待响应头。
+  ///
+  /// 取消资源在建立连接之前就登记：等待响应头期间取消能立刻断开连接，
+  /// 不必等服务端放行。返回的响应体读取由调用方用 [_readBody] 或
+  /// [_readStream] 完成，两者都带读取超时。
+  Future<HttpClientResponse> _open(
+    HttpClient client,
+    OxHarnessConnectionConfig config,
+    String path,
+    String method,
+    Duration readTimeout, {
+    Map<String, dynamic>? body,
+    OxHarnessCall? call,
+  }) async {
+    final uri = Uri.parse('${config.normalizedEndpoint}$path');
+    final token = call?.attachCancelHook(() => client.close(force: true));
+    try {
+      final request = await client.openUrl(method, uri);
+      request.headers.set(
+        HttpHeaders.acceptHeader,
+        'application/x-ndjson, application/json',
+      );
+      request.headers.contentType = ContentType.json;
+      config.authHeaders().forEach(request.headers.set);
+      if (body != null) {
+        final encoded = utf8.encode(jsonEncode(body));
+        request.contentLength = encoded.length;
+        request.add(encoded);
+      }
+      final response = await request.close().timeout(readTimeout);
+      call?.throwIfCancelled();
+      return response;
+    } catch (error) {
+      // 取消导致的连接关闭按取消处理，不伪装成网络错误。
+      if (call != null && call.isCancelled) {
+        throw OxHarnessCancelledException();
+      }
+      rethrow;
+    } finally {
+      if (token != null) call?.detachCancelHook(token);
+    }
+  }
+
+  /// 读取完整响应正文，带读取超时。
+  ///
+  /// 超时会关闭连接并抛出 [TimeoutException]，由调用方转成一次错误终态。
+  Future<String> _readAll(
+    HttpClientResponse response,
+    Duration readTimeout, {
+    OxHarnessCall? call,
+  }) async {
+    final buffer = BytesBuilder(copy: false);
+    await _readStream(
+      response,
+      readTimeout,
+      call: call,
+      onChunk: (chunk) {
+        buffer.add(chunk);
+        return buffer.length <= _maxBodyBytes;
+      },
+    );
+    return utf8.decode(buffer.takeBytes(), allowMalformed: true);
+  }
+
+  /// 逐片读取响应体，每片之间按 [readTimeout] 计空闲超时。
+  ///
+  /// 只要还有有效分片到达就继续接收；空闲超过阈值即关闭连接并抛出
+  /// [TimeoutException]。取消时抛 [OxHarnessCancelledException]。
+  ///
+  /// 用单订阅加显式队列：在流上直接挂 timeout 只能覆盖「等下一片」的
+  /// 间隔，且超时后无法与正常读完区分。
+  Future<void> _readStream(
+    HttpClientResponse response,
+    Duration readTimeout, {
+    required bool Function(List<int> chunk) onChunk,
+    OxHarnessCall? call,
+  }) async {
+    final pending = <List<int>>[];
+    Completer<void>? signal;
+    Object? terminal;
+    var ended = false;
+
+    void wake() {
+      final current = signal;
+      signal = null;
+      if (current != null && !current.isCompleted) current.complete();
+    }
+
+    final subscription = response.listen(
+      (chunk) {
+        if (ended) return;
+        pending.add(chunk);
+        wake();
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (ended) return;
+        terminal = error;
+        ended = true;
+        wake();
+      },
+      onDone: () {
+        if (ended) return;
+        ended = true;
+        wake();
+      },
+      cancelOnError: false,
+    );
+
+    Object? cancelToken;
+    try {
+      cancelToken = call?.attachCancelHook(() {
+        ended = true;
+        wake();
+      });
+      while (true) {
+        call?.throwIfCancelled();
+        if (pending.isNotEmpty) {
+          final chunk = pending.removeAt(0);
+          if (!onChunk(chunk)) return;
+          continue;
+        }
+        if (ended) {
+          final error = terminal;
+          if (error != null) throw error;
+          return;
+        }
+        final waiter = Completer<void>();
+        signal = waiter;
+        await waiter.future.timeout(
+          readTimeout,
+          onTimeout: () {
+            throw TimeoutException('桥接读取超时', readTimeout);
+          },
+        );
+      }
+    } finally {
+      if (cancelToken != null) call?.detachCancelHook(cancelToken);
+      await subscription.cancel();
+    }
+  }
+
+  static String _describe(Object error) {
+    if (error is OxHarnessException) return error.message;
+    if (error is SocketException) {
+      return '无法连接桥接（${error.message}）';
+    }
+    if (error is TimeoutException) {
+      return '桥接请求超时';
+    }
+    if (error is HttpException) {
+      return '桥接请求失败（${error.message}）';
+    }
+    if (error is FormatException) {
+      return '桥接返回内容无法解析（${error.message}）';
+    }
+    return error.toString();
+  }
+}
