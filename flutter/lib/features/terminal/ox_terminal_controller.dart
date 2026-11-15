@@ -1,0 +1,532 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/services/ox_terminal_service.dart';
+
+enum OxModifierState { off, oneshot, locked }
+
+enum OxTerminalCursorStyle { block, bar }
+
+/// 与 TerminalPty.key / OxTerminalScreen 键值表完全对齐的特殊功能键码。
+abstract final class OxPtyKeyCode {
+  static const int enter = 1;
+  static const int tab = 2;
+  static const int backspace = 3;
+  static const int escape = 4;
+  static const int arrowUp = 5;
+  static const int arrowDown = 6;
+  static const int arrowLeft = 7;
+  static const int arrowRight = 8;
+  static const int insert = 9;
+  static const int forwardDelete = 10;
+  static const int home = 11;
+  static const int end = 12;
+  static const int pageUp = 13;
+  static const int pageDown = 14;
+
+  static const int modShift = 1;
+  static const int modAlt = 2;
+  static const int modCtrl = 4;
+}
+
+class OxPtySessionEntry {
+  OxPtySessionEntry({
+    required this.id,
+    required this.name,
+    required this.shell,
+    required this.cwd,
+    this.pid = -1,
+    this.alive = false,
+    this.exitCode,
+    this.errorMessage,
+    this.frame,
+    this.scrollOffset = 0,
+  });
+
+  final String id;
+  String name;
+  String shell;
+  String cwd;
+  int pid;
+  bool alive;
+  int? exitCode;
+  String? errorMessage;
+  OxTerminalFrame? frame;
+  int scrollOffset;
+  int lastScrollTotal = 0;
+  int frameEpoch = 0;
+}
+
+class OxTerminalController extends ChangeNotifier {
+  OxTerminalController({OxTerminalBridge? bridge, this.configuredSecret = ''})
+    : _bridge = bridge ?? MethodChannelOxTerminalBridge() {
+    _eventSub = _bridge.events.listen(_onBridgeEvent);
+  }
+
+  final OxTerminalBridge _bridge;
+  final String configuredSecret;
+  StreamSubscription<OxTerminalEvent>? _eventSub;
+
+  final List<OxPtySessionEntry> _sessions = <OxPtySessionEntry>[];
+  int _activeIndex = -1;
+  int _inputEpoch = 0;
+  int _sessionSeq = 0;
+  bool _disposed = false;
+  int _lastRows = 24;
+  int _lastColumns = 80;
+
+  bool _displayPaused = false;
+  bool _shortcutCollapsed = false;
+  OxTerminalCursorStyle _cursorStyle = OxTerminalCursorStyle.block;
+  double _fontSize = 13.0;
+
+  OxModifierState _ctrlState = OxModifierState.off;
+  OxModifierState _altState = OxModifierState.off;
+  DateTime? _lastCtrlTap;
+  DateTime? _lastAltTap;
+
+  final List<String> _shortcutKeys = <String>[
+    'Esc',
+    'Tab',
+    'Ctrl',
+    'Alt',
+    '←',
+    '↓',
+    '↑',
+    '→',
+    'Ctrl+C',
+    '粘贴',
+    'Home',
+    'End',
+    'PgUp',
+    'PgDn',
+  ];
+
+  bool get isPlatformSupported => _bridge.isPlatformSupported;
+  String get unsupportedReason => _bridge.unsupportedReason;
+  List<OxPtySessionEntry> get sessions =>
+      List<OxPtySessionEntry>.unmodifiable(_sessions);
+  int get activeIndex => _activeIndex;
+  int get inputEpoch => _inputEpoch;
+  bool get displayPaused => _displayPaused;
+  bool get shortcutCollapsed => _shortcutCollapsed;
+  OxTerminalCursorStyle get cursorStyle => _cursorStyle;
+  double get fontSize => _fontSize;
+  OxModifierState get ctrlState => _ctrlState;
+  OxModifierState get altState => _altState;
+  List<String> get shortcutKeys => List<String>.unmodifiable(_shortcutKeys);
+
+  OxPtySessionEntry? get activeSession =>
+      (_activeIndex >= 0 && _activeIndex < _sessions.length)
+      ? _sessions[_activeIndex]
+      : null;
+
+  /// 判断当前终端屏幕是否出现密码提示且用户已配置凭据。
+  bool get isPasswordActionAvailable {
+    if (configuredSecret.isEmpty) return false;
+    final s = activeSession;
+    if (s == null || !s.alive || s.frame == null) return false;
+    final text = s.frame!.extractPlainText().toLowerCase();
+    return text.contains('password') ||
+        text.contains('passphrase') ||
+        text.contains('密码');
+  }
+
+  void _onBridgeEvent(OxTerminalEvent event) {
+    final idx = _sessions.indexWhere((s) => s.id == event.sessionId);
+    if (idx < 0) return;
+    final session = _sessions[idx];
+
+    if (event is OxTerminalFrameEvent) {
+      if (_displayPaused) return;
+      final incoming = event.frame;
+      if (session.scrollOffset > 0) {
+        final delta = incoming.scrollTotal > session.lastScrollTotal
+            ? incoming.scrollTotal - session.lastScrollTotal
+            : 0;
+        session.scrollOffset = (session.scrollOffset + delta).clamp(
+          0,
+          incoming.history,
+        );
+        session.lastScrollTotal = incoming.scrollTotal;
+        if (session.scrollOffset > 0) {
+          unawaited(_fetchSessionFrame(session));
+          return;
+        }
+      }
+      session.frameEpoch += 1;
+      session.frame = incoming;
+      session.lastScrollTotal = incoming.scrollTotal;
+      if (idx == _activeIndex) {
+        notifyListeners();
+      }
+    } else if (event is OxTerminalExitEvent) {
+      session.alive = false;
+      session.exitCode = event.status;
+      notifyListeners();
+    } else if (event is OxTerminalErrorEvent) {
+      session.errorMessage = event.message;
+      notifyListeners();
+    }
+  }
+
+  Future<OxPtySessionEntry?> createNewSession({
+    String? name,
+    String shell = '/system/bin/sh',
+    String? cwd,
+  }) async {
+    if (_disposed || !_bridge.isPlatformSupported) return null;
+    _sessionSeq += 1;
+    final id = 'pty_${DateTime.now().millisecondsSinceEpoch}_$_sessionSeq';
+    final entry = OxPtySessionEntry(
+      id: id,
+      name: name ?? 'tty$_sessionSeq',
+      shell: shell,
+      cwd: cwd ?? '',
+    );
+    _sessions.add(entry);
+    _activeIndex = _sessions.length - 1;
+    _inputEpoch += 1;
+    notifyListeners();
+
+    try {
+      final info = await _bridge.createSession(
+        sessionId: id,
+        shell: shell,
+        cwd: cwd,
+        rows: _lastRows,
+        columns: _lastColumns,
+      );
+      if (_disposed || !_sessions.any((s) => s.id == id)) {
+        await _bridge.closeSession(id);
+        return null;
+      }
+      entry.pid = info.pid;
+      entry.shell = info.shell;
+      entry.cwd = info.cwd;
+      entry.alive = true;
+      entry.errorMessage = null;
+      final initialFrame = await _bridge.getFrame(id);
+      if (_disposed || !_sessions.any((s) => s.id == id)) {
+        await _bridge.closeSession(id);
+        return null;
+      }
+      if (initialFrame != null) {
+        entry.frame = initialFrame;
+        entry.lastScrollTotal = initialFrame.scrollTotal;
+      }
+      notifyListeners();
+      return entry;
+    } catch (e) {
+      if (_disposed || !_sessions.any((s) => s.id == id)) return null;
+      entry.alive = false;
+      entry.errorMessage = '$e';
+      notifyListeners();
+      return entry;
+    }
+  }
+
+  void switchSession(int index) {
+    if (_disposed ||
+        index < 0 ||
+        index >= _sessions.length ||
+        index == _activeIndex) {
+      return;
+    }
+    _activeIndex = index;
+    _inputEpoch += 1;
+    notifyListeners();
+    final current = activeSession;
+    if (current != null && current.alive) {
+      _bridge.resize(current.id, rows: _lastRows, columns: _lastColumns);
+      _refreshActiveFrame();
+    }
+  }
+
+  Future<bool> closeSession(int index) async {
+    if (_disposed || index < 0 || index >= _sessions.length) return false;
+    final target = _sessions[index];
+    final closed = await _bridge.closeSession(target.id);
+    if (_disposed || !closed) return false;
+    final prevActiveId = activeSession?.id;
+    final currentIdx = _sessions.indexWhere((s) => s.id == target.id);
+    if (currentIdx < 0) return false;
+    _sessions.removeAt(currentIdx);
+    if (_sessions.isEmpty) {
+      _activeIndex = -1;
+      _inputEpoch += 1;
+    } else if (prevActiveId != null && prevActiveId != target.id) {
+      final keptIdx = _sessions.indexWhere((s) => s.id == prevActiveId);
+      _activeIndex = keptIdx >= 0 ? keptIdx : 0;
+    } else {
+      _activeIndex = currentIdx.clamp(0, _sessions.length - 1);
+      _inputEpoch += 1;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> stopActiveSession() async {
+    final s = activeSession;
+    if (s == null || !s.alive) return;
+    final stopped = await _bridge.stopSession(s.id);
+    if (stopped) {
+      s.alive = false;
+      s.exitCode = 130;
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateViewportGrid(int rows, int columns) async {
+    final boundedRows = rows.clamp(2, 300);
+    final boundedCols = columns.clamp(2, 512);
+    if (_lastRows == boundedRows && _lastColumns == boundedCols) return;
+    _lastRows = boundedRows;
+    _lastColumns = boundedCols;
+    final s = activeSession;
+    if (s == null || !s.alive) return;
+    await _bridge.resize(s.id, rows: boundedRows, columns: boundedCols);
+    await _refreshActiveFrame();
+  }
+
+  Future<void> scrollByLines(int deltaLines) async {
+    final s = activeSession;
+    final frame = s?.frame;
+    if (s == null || frame == null || frame.alternate) return;
+    final next = (s.scrollOffset + deltaLines).clamp(0, frame.history);
+    if (next == s.scrollOffset) return;
+    s.scrollOffset = next;
+    await _refreshActiveFrame();
+  }
+
+  Future<void> scrollToBottom() async {
+    final s = activeSession;
+    if (s == null || s.scrollOffset == 0) return;
+    s.scrollOffset = 0;
+    await _refreshActiveFrame();
+  }
+
+  Future<void> _refreshActiveFrame() async {
+    final s = activeSession;
+    if (s == null) return;
+    await _fetchSessionFrame(s);
+  }
+
+  Future<void> _fetchSessionFrame(OxPtySessionEntry s) async {
+    if (_disposed || _displayPaused || !_bridge.isPlatformSupported) return;
+    final targetId = s.id;
+    final requestedScroll = s.scrollOffset;
+    final reqEpoch = ++s.frameEpoch;
+    final latest = await _bridge.getFrame(targetId, scroll: requestedScroll);
+    if (_disposed || _displayPaused || latest == null) return;
+    final idx = _sessions.indexWhere((item) => item.id == targetId);
+    if (idx < 0) return;
+    final currentEntry = _sessions[idx];
+    if (currentEntry.frameEpoch != reqEpoch ||
+        currentEntry.scrollOffset != requestedScroll) {
+      return;
+    }
+    currentEntry.frame = latest;
+    currentEntry.lastScrollTotal = latest.scrollTotal;
+    if (idx == _activeIndex) {
+      notifyListeners();
+    }
+  }
+
+  int _currentModifierMask() {
+    var mask = 0;
+    if (_altState != OxModifierState.off) mask |= OxPtyKeyCode.modAlt;
+    if (_ctrlState != OxModifierState.off) mask |= OxPtyKeyCode.modCtrl;
+    return mask;
+  }
+
+  void _consumeOneShotModifiers() {
+    var changed = false;
+    if (_ctrlState == OxModifierState.oneshot) {
+      _ctrlState = OxModifierState.off;
+      changed = true;
+    }
+    if (_altState == OxModifierState.oneshot) {
+      _altState = OxModifierState.off;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  void tapModifier(String mod) {
+    final now = DateTime.now();
+    if (mod == 'Ctrl') {
+      final isDouble =
+          _lastCtrlTap != null &&
+          now.difference(_lastCtrlTap!).inMilliseconds < 360;
+      _ctrlState = isDouble
+          ? OxModifierState.locked
+          : (_ctrlState == OxModifierState.off
+                ? OxModifierState.oneshot
+                : OxModifierState.off);
+      _lastCtrlTap = now;
+    } else if (mod == 'Alt') {
+      final isDouble =
+          _lastAltTap != null &&
+          now.difference(_lastAltTap!).inMilliseconds < 360;
+      _altState = isDouble
+          ? OxModifierState.locked
+          : (_altState == OxModifierState.off
+                ? OxModifierState.oneshot
+                : OxModifierState.off);
+      _lastAltTap = now;
+    }
+    notifyListeners();
+  }
+
+  bool _matchesActiveBinding({String? expectedSessionId, int? expectedEpoch}) {
+    if (_disposed) return false;
+    final current = activeSession;
+    if (current == null || !current.alive) return false;
+    if (expectedSessionId != null && current.id != expectedSessionId) {
+      return false;
+    }
+    if (expectedEpoch != null && _inputEpoch != expectedEpoch) return false;
+    return true;
+  }
+
+  Future<void> commitTextInput(
+    String text, {
+    String? expectedSessionId,
+    int? expectedEpoch,
+  }) async {
+    if (text.isEmpty ||
+        !_matchesActiveBinding(
+          expectedSessionId: expectedSessionId,
+          expectedEpoch: expectedEpoch,
+        )) {
+      return;
+    }
+    final targetId = activeSession!.id;
+    final targetEpoch = _inputEpoch;
+    await scrollToBottom();
+    if (!_matchesActiveBinding(
+      expectedSessionId: targetId,
+      expectedEpoch: targetEpoch,
+    )) {
+      return;
+    }
+
+    final modMask = _currentModifierMask();
+    if (modMask != 0 && text.runes.length == 1) {
+      final codePoint = text.runes.first;
+      await _bridge.sendKey(
+        targetId,
+        key: codePoint,
+        modifiers: modMask,
+        unicode: true,
+      );
+      _consumeOneShotModifiers();
+      return;
+    }
+
+    await _bridge.writeText(targetId, text);
+  }
+
+  Future<void> sendSpecialKey(
+    int keyCode, {
+    int extraModifiers = 0,
+    bool unicode = false,
+    String? expectedSessionId,
+    int? expectedEpoch,
+  }) async {
+    if (!_matchesActiveBinding(
+      expectedSessionId: expectedSessionId,
+      expectedEpoch: expectedEpoch,
+    )) {
+      return;
+    }
+    final targetId = activeSession!.id;
+    final targetEpoch = _inputEpoch;
+    await scrollToBottom();
+    if (!_matchesActiveBinding(
+      expectedSessionId: targetId,
+      expectedEpoch: targetEpoch,
+    )) {
+      return;
+    }
+    final modMask = _currentModifierMask() | extraModifiers;
+    await _bridge.sendKey(
+      targetId,
+      key: keyCode,
+      modifiers: modMask,
+      unicode: unicode,
+    );
+    _consumeOneShotModifiers();
+  }
+
+  Future<void> pasteFromClipboard() async {
+    final s = activeSession;
+    if (s == null || !s.alive) return;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text ?? '';
+    if (text.isEmpty) return;
+    await scrollToBottom();
+    await _bridge.pasteText(s.id, text);
+  }
+
+  Future<void> fillConfiguredSecret() async {
+    if (!isPasswordActionAvailable) return;
+    final s = activeSession;
+    if (s == null) return;
+    await scrollToBottom();
+    await _bridge.writeText(s.id, '$configuredSecret\r');
+  }
+
+  void toggleDisplayPaused() {
+    _displayPaused = !_displayPaused;
+    notifyListeners();
+    if (!_displayPaused) {
+      _refreshActiveFrame();
+    }
+  }
+
+  void toggleShortcutCollapsed() {
+    _shortcutCollapsed = !_shortcutCollapsed;
+    notifyListeners();
+  }
+
+  void toggleCursorStyle() {
+    _cursorStyle = _cursorStyle == OxTerminalCursorStyle.block
+        ? OxTerminalCursorStyle.bar
+        : OxTerminalCursorStyle.block;
+    notifyListeners();
+  }
+
+  void adjustFontSize(double delta) {
+    _fontSize = (_fontSize + delta).clamp(10.0, 22.0);
+    notifyListeners();
+  }
+
+  void reorderShortcutKey(int oldIndex, int newIndex) {
+    if (oldIndex < 0 ||
+        oldIndex >= _shortcutKeys.length ||
+        newIndex < 0 ||
+        newIndex >= _shortcutKeys.length) {
+      return;
+    }
+    final item = _shortcutKeys.removeAt(oldIndex);
+    _shortcutKeys.insert(newIndex, item);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _activeIndex = -1;
+    _inputEpoch += 1;
+    _eventSub?.cancel();
+    final toClose = _sessions.toList();
+    _sessions.clear();
+    for (final s in toClose) {
+      _bridge.closeSession(s.id);
+    }
+    super.dispose();
+  }
+}

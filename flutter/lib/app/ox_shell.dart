@@ -24,6 +24,7 @@ import 'package:orionekox/features/dev_gallery/state_gallery_page.dart';
 import 'package:orionekox/features/integrations/automation_rules_page.dart';
 import 'package:orionekox/features/integrations/external_connections_page.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
+import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
 import 'package:orionekox/features/terminal/terminal_settings_page.dart';
@@ -83,6 +84,7 @@ class OxShell extends StatefulWidget {
 class _OxShellState extends State<OxShell> {
   late final OxLifecycleCoordinator _lifecycle;
   late final OxChatRuntimeController _chatRuntime;
+  late final OxTerminalController _terminalController;
   final TextEditingController _deepLinkCtrl = TextEditingController(
     text: 'ox://memory/recall',
   );
@@ -96,6 +98,7 @@ class _OxShellState extends State<OxShell> {
       persistence: widget.providers.persistence,
       seedInitialDemo: false,
     );
+    _terminalController = OxTerminalController();
     _lifecycle = OxLifecycleCoordinator(
       router: widget.router,
       providers: widget.providers,
@@ -106,6 +109,7 @@ class _OxShellState extends State<OxShell> {
 
   @override
   void dispose() {
+    _terminalController.dispose();
     _chatRuntime.flushDraftNow();
     _chatRuntime.dispose();
     _lifecycle.detach();
@@ -127,6 +131,9 @@ class _OxShellState extends State<OxShell> {
                 final t = OxThemeScope.of(themedContext);
                 final isWide = MediaQuery.of(themedContext).size.width >= 840;
                 final activeSub = widget.router.activeSubEntry;
+                final imeOpen = MediaQuery.viewInsetsOf(themedContext).bottom > 0;
+                final keepBottomBarOnSub =
+                    activeSub?.subRoute == OxSubRouteId.terminal && !imeOpen;
 
                 return PopScope(
                   canPop: !widget.router.canPop,
@@ -195,9 +202,10 @@ class _OxShellState extends State<OxShell> {
                         ),
                       ],
                     ),
-                      bottomNavigationBar: isWide || activeSub != null
-                          ? null
-                          : _buildMobileBottomBar(themedContext, t),
+                      bottomNavigationBar:
+                          isWide || (activeSub != null && !keepBottomBarOnSub)
+                              ? null
+                              : _buildMobileBottomBar(themedContext, t),
                     ),
                   ),
                 );
@@ -752,7 +760,10 @@ class _OxShellState extends State<OxShell> {
       case OxSubRouteId.externalConnections:
         return const ExternalConnectionsPage();
       case OxSubRouteId.terminal:
-        return TerminalSessionPage(providers: widget.providers);
+        return TerminalSessionPage(
+          providers: widget.providers,
+          controller: _terminalController,
+        );
       case OxSubRouteId.terminalSettings:
         return const TerminalSettingsPage();
       case OxSubRouteId.terminalHistory:

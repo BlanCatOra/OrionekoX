@@ -10,8 +10,8 @@ import 'package:orionekox/features/terminal/terminal_session_page.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 
 void main() {
-  testWidgets('终端会话页支持草稿恢复与暂停显示', (tester) async {
-    final providers = OxAppProviders()..updateTerminalDraft('flutter analyze');
+  testWidgets('终端能力空态不创建会话且无可见命令输入框', (tester) async {
+    final providers = OxAppProviders();
     await tester.pumpWidget(
       MaterialApp(
         home: OxThemeHost(
@@ -20,10 +20,10 @@ void main() {
         ),
       ),
     );
-    expect(find.text('flutter analyze'), findsWidgets);
-    await tester.tap(find.text('暂停显示'));
-    await tester.pump();
-    expect(find.text('显示已暂停（后台继续）'), findsOneWidget);
+    expect(find.text('当前环境不支持原生 PTY'), findsOneWidget);
+    expect(find.text('PTY 运行中'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
     providers.dispose();
   });
 

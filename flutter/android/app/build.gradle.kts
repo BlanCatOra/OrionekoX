@@ -69,6 +69,10 @@ kotlin {
     }
 }
 
+dependencies {
+    implementation(project(":terminalnative"))
+}
+
 flutter {
     source = "../.."
 }

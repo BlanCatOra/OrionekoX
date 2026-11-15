@@ -24,3 +24,5 @@ plugins {
 }
 
 include(":app")
+include(":terminalnative")
+project(":terminalnative").projectDir = file("../../TMessagesProj_Terminal")

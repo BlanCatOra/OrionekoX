@@ -2,292 +2,449 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
-import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-
-class _TerminalTabSession {
-  _TerminalTabSession({
-    required this.id,
-    required this.name,
-    required this.shell,
-    required this.cwd,
-    required this.containerName,
-    required this.connected,
-    required this.runningCommand,
-    required this.exitCode,
-    required this.lines,
-  });
-
-  final String id;
-  final String name;
-  final String shell;
-  String cwd;
-  final String containerName;
-  bool connected;
-  String? runningCommand;
-  int? exitCode;
-  final List<String> lines;
-}
+import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
+import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 
 class TerminalSessionPage extends StatefulWidget {
   const TerminalSessionPage({
     super.key,
     this.providers,
+    this.controller,
+    this.bridge,
   });
 
   final OxAppProviders? providers;
+  final OxTerminalController? controller;
+  final OxTerminalBridge? bridge;
 
   @override
   State<TerminalSessionPage> createState() => _TerminalSessionPageState();
 }
 
 class _TerminalSessionPageState extends State<TerminalSessionPage> {
-  int _activeIndex = 0;
-  bool _displayPaused = false;
-  bool _passwordMode = false;
-  String _cursorStyle = 'Block';
-  late final TextEditingController _cmdCtrl;
-
-  final List<_TerminalTabSession> _sessions = <_TerminalTabSession>[
-    _TerminalTabSession(
-      id: 'term_1',
-      name: 'build-runner',
-      shell: '/bin/zsh',
-      cwd: '~/workspace/orionekox',
-      containerName: 'ox-debian:12.8',
-      connected: true,
-      runningCommand: 'flutter test --no-pub',
-      exitCode: null,
-      lines: <String>[
-        '[19:40:01] \$ flutter analyze lib',
-        'Analyzing lib... No issues found! (ran in 2.4s)',
-        '[19:40:05] \$ flutter test --no-pub',
-        '00:04 +98: All tests passed!',
-      ],
-    ),
-    _TerminalTabSession(
-      id: 'term_2',
-      name: 'ox-container',
-      shell: '/bin/sh',
-      cwd: '/root/harness',
-      containerName: 'ox-debian:12.8',
-      connected: false,
-      runningCommand: null,
-      exitCode: 0,
-      lines: <String>[
-        '[18:55:10] \$ ls -la /root/harness',
-        'drwxr-xr-x  4 root root 128 Nov 14 18:55 .',
-        '[exit 0] 连接已断开，保留最后已知输出',
-      ],
-    ),
-  ];
+  late final OxTerminalController _controller;
+  late final bool _ownsController;
 
   @override
   void initState() {
     super.initState();
-    _cmdCtrl = TextEditingController(
-      text: widget.providers?.terminalDraft ?? '',
-    );
+    _ownsController = widget.controller == null;
+    _controller =
+        widget.controller ?? OxTerminalController(bridge: widget.bridge);
   }
 
   @override
   void dispose() {
-    _cmdCtrl.dispose();
+    if (_ownsController) {
+      _controller.dispose();
+    }
     super.dispose();
-  }
-
-  _TerminalTabSession get _current => _sessions[_activeIndex];
-
-  void _submitCommand() {
-    final cmd = _cmdCtrl.text.trim();
-    if (cmd.isEmpty) return;
-    setState(() {
-      _current.lines.add('\$ ${_passwordMode ? '••••••' : cmd}');
-      _current.lines.add('[ok] 已投递至 ${_current.shell} (${_current.cwd})');
-      _current.runningCommand = null;
-      _current.exitCode = 0;
-      _cmdCtrl.clear();
-      widget.providers?.updateTerminalDraft('');
-    });
-  }
-
-  void _newSession() {
-    setState(() {
-      _sessions.add(
-        _TerminalTabSession(
-          id: 'term_${DateTime.now().millisecondsSinceEpoch}',
-          name: 'shell-${_sessions.length + 1}',
-          shell: '/bin/zsh',
-          cwd: '~',
-          containerName: 'ox-debian:12.8',
-          connected: true,
-          runningCommand: null,
-          exitCode: 0,
-          lines: <String>['[ready] 新终端会话已建立'],
-        ),
-      );
-      _activeIndex = _sessions.length - 1;
-    });
-  }
-
-  void _closeCurrentTab() {
-    if (_sessions.length <= 1) return;
-    setState(() {
-      _sessions.removeAt(_activeIndex);
-      if (_activeIndex >= _sessions.length) {
-        _activeIndex = _sessions.length - 1;
-      }
-    });
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final s = _current;
 
-    return OxPageScaffold(
-      title: '终端与容器会话',
-      subtitle: '${s.shell} · ${s.cwd} · 光标 $_cursorStyle',
-      trailing: OxButton(
-        label: '+ 新会话',
-        tone: OxButtonTone.ghost,
-        onPressed: _newSession,
-      ),
-      children: [
-        _buildSessionTabs(t),
-        SizedBox(height: sp.sm),
-        _buildStatusBar(t, s),
-        SizedBox(height: sp.sm),
-        _buildLogViewport(t, s),
-        SizedBox(height: sp.sm),
-        _buildControlsRow(t, s),
-        SizedBox(height: sp.sm),
-        Row(
-          children: [
-            Expanded(
-              child: OxTextField(
-                controller: _cmdCtrl,
-                hint: '输入命令（支持中文与后台草稿恢复）…',
-                obscureText: _passwordMode,
-                mono: true,
-                onChanged: (v) => widget.providers?.updateTerminalDraft(v),
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final sessions = _controller.sessions;
+        final current = _controller.activeSession;
+
+        return Scaffold(
+          backgroundColor: t.colors.canvas,
+          body: DecoratedBox(
+            decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+            child: SafeArea(
+              child: Column(
+                children: [
+                  _buildTopBar(t, current),
+                  if (!_controller.isPlatformSupported) _buildPlatformNotice(t),
+                  if (sessions.isNotEmpty) _buildSessionTabs(t, sessions),
+                  if (current != null) _buildStatusRow(t, current),
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: sp.pageHorizontal,
+                        vertical: sp.xs,
+                      ),
+                      child: current == null
+                          ? _buildEmptyState(t)
+                          : OxTerminalCanvas(
+                              key: ValueKey<String>(
+                                'tty_canvas_${current.id}_${_controller.inputEpoch}',
+                              ),
+                              controller: _controller,
+                            ),
+                    ),
+                  ),
+                  if (current != null) _buildShortcutDock(t, current),
+                ],
               ),
             ),
-            SizedBox(width: sp.sm),
-            OxButton(
-              label: '执行',
-              tone: OxButtonTone.tintedCapsule,
-              onPressed: _submitCommand,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSessionTabs(OxThemeTokens t) {
-    final sp = t.spacing;
-    return Wrap(
-      spacing: sp.xs + 2,
-      runSpacing: sp.xs + 2,
-      children: List<Widget>.generate(_sessions.length, (i) {
-        final s = _sessions[i];
-        return OxButton(
-          label: s.name,
-          tone: i == _activeIndex ? OxButtonTone.primary : OxButtonTone.secondary,
-          onPressed: () => setState(() => _activeIndex = i),
-        );
-      }),
-    );
-  }
-
-  Widget _buildStatusBar(OxThemeTokens t, _TerminalTabSession s) {
-    return OxCard(
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          OxBadge(
-            label: s.connected ? '已连接 ${s.containerName}' : '已断开',
-            tone: s.connected ? OxBadgeTone.success : OxBadgeTone.warning,
           ),
-          if (s.runningCommand != null)
-            OxBadge(label: '运行中: ${s.runningCommand}', tone: OxBadgeTone.accent)
-          else if (s.exitCode != null)
-            OxBadge(
-              label: 'exit ${s.exitCode}',
-              tone: s.exitCode == 0 ? OxBadgeTone.success : OxBadgeTone.danger,
+        );
+      },
+    );
+  }
+
+  Widget _buildTopBar(OxThemeTokens t, OxPtySessionEntry? current) {
+    final sp = t.spacing;
+    final c = t.colors;
+    final subtitle = current == null
+        ? (_controller.isPlatformSupported
+              ? '本地 PTY 就绪 · 点击新建会话'
+              : '桌面端无原生 PTY 桥接')
+        : '${current.shell} · PID ${current.pid > 0 ? current.pid : '-'}';
+
+    return Container(
+      height: sp.topBarHeight,
+      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(bottom: BorderSide(color: c.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '终端与工作空间',
+                  style: t.typography.topBarTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  subtitle,
+                  style: t.typography.topBarSubtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
             ),
-          if (_displayPaused)
-            const OxBadge(label: '显示已暂停（后台继续）', tone: OxBadgeTone.warning),
+          ),
+          OxButton(
+            label: '+ 新会话',
+            tone: OxButtonTone.primary,
+            onPressed: _controller.isPlatformSupported
+                ? () => _controller.createNewSession()
+                : null,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildLogViewport(OxThemeTokens t, _TerminalTabSession s) {
+  Widget _buildPlatformNotice(OxThemeTokens t) {
     final sp = t.spacing;
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(sp.md),
-      decoration: BoxDecoration(
-        color: t.colors.readingSurface,
-        borderRadius: t.radius.cardBorderRadius,
-        border: Border.all(color: t.colors.borderStrong),
+      margin: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        sp.xs,
+        sp.pageHorizontal,
+        0,
       ),
-      child: SelectableText(
-        s.lines.join('\n'),
-        style: t.typography.mono,
+      padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.sm),
+      decoration: BoxDecoration(
+        color: t.colors.surfaceSubtle,
+        borderRadius: t.radius.cardBorderRadius,
+        border: Border.all(color: t.colors.border),
+      ),
+      child: Row(
+        children: [
+          const OxBadge(label: '能力状态', tone: OxBadgeTone.neutral),
+          SizedBox(width: sp.sm),
+          Expanded(
+            child: Text(
+              _controller.unsupportedReason,
+              style: t.typography.bodyMuted,
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildControlsRow(OxThemeTokens t, _TerminalTabSession s) {
+  Widget _buildSessionTabs(OxThemeTokens t, List<OxPtySessionEntry> sessions) {
     final sp = t.spacing;
-    return Wrap(
-      spacing: sp.xs + 2,
-      runSpacing: sp.xs + 2,
-      children: [
-        if (!s.connected)
-          OxButton(
-            label: '重连',
-            onPressed: () => setState(() => s.connected = true),
-          ),
-        OxButton(
-          label: _displayPaused ? '恢复显示' : '暂停显示',
-          tone: OxButtonTone.secondary,
-          onPressed: () => setState(() => _displayPaused = !_displayPaused),
-        ),
-        if (s.runningCommand != null)
-          OxButton(
-            label: '停止命令',
-            tone: OxButtonTone.danger,
-            onPressed: () => setState(() {
-              s.runningCommand = null;
-              s.exitCode = 130;
-              s.lines.add('^C [exit 130] 命令已停止');
-            }),
-          ),
-        OxButton(
-          label: _passwordMode ? '明文输入' : '密码输入',
-          tone: OxButtonTone.ghost,
-          onPressed: () => setState(() => _passwordMode = !_passwordMode),
-        ),
-        OxButton(
-          label: '切换光标',
-          tone: OxButtonTone.ghost,
-          onPressed: () => setState(() {
-            _cursorStyle = _cursorStyle == 'Block' ? 'Bar' : 'Block';
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        sp.xs,
+        sp.pageHorizontal,
+        0,
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: List<Widget>.generate(sessions.length, (i) {
+            final s = sessions[i];
+            final active = i == _controller.activeIndex;
+            return Padding(
+              padding: EdgeInsets.only(right: sp.xs),
+              child: OxButton(
+                label: '${s.name}${s.alive ? '' : ' (已退出)'}',
+                tone: active ? OxButtonTone.primary : OxButtonTone.secondary,
+                onPressed: () => _controller.switchSession(i),
+              ),
+            );
           }),
         ),
-        if (_sessions.length > 1)
-          OxButton(
-            label: '关闭标签',
-            tone: OxButtonTone.ghost,
-            onPressed: _closeCurrentTab,
-          ),
-      ],
+      ),
     );
+  }
+
+  Widget _buildStatusRow(OxThemeTokens t, OxPtySessionEntry current) {
+    final sp = t.spacing;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        sp.xs,
+        sp.pageHorizontal,
+        0,
+      ),
+      child: Wrap(
+        spacing: sp.xs,
+        runSpacing: sp.xs,
+        children: [
+          OxBadge(
+            label: current.alive
+                ? 'PTY 运行中'
+                : '已退出 (${current.exitCode ?? '-'})',
+            tone: current.alive ? OxBadgeTone.success : OxBadgeTone.warning,
+          ),
+          if (_controller.displayPaused)
+            const OxBadge(label: '显示已暂停', tone: OxBadgeTone.warning),
+          if (_controller.ctrlState != OxModifierState.off)
+            OxBadge(
+              label: _controller.ctrlState == OxModifierState.locked
+                  ? 'CTRL 锁定'
+                  : 'CTRL 单次',
+              tone: OxBadgeTone.accent,
+            ),
+          if (_controller.altState != OxModifierState.off)
+            OxBadge(
+              label: _controller.altState == OxModifierState.locked
+                  ? 'ALT 锁定'
+                  : 'ALT 单次',
+              tone: OxBadgeTone.accent,
+            ),
+          if (current.errorMessage != null)
+            OxBadge(label: current.errorMessage!, tone: OxBadgeTone.danger),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(OxThemeTokens t) {
+    if (!_controller.isPlatformSupported) {
+      return Center(
+        child: OxCard(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('当前环境不支持原生 PTY', style: t.typography.sectionTitle),
+              SizedBox(height: t.spacing.xs),
+              Text(
+                _controller.unsupportedReason,
+                style: t.typography.bodyMuted,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Center(
+      child: OxEmptyState(
+        title: '暂无终端会话',
+        actionHint: '点击「+ 新会话」创建真实本地 /system/bin/sh PTY 会话，点击终端屏幕直接唤起输入法。',
+        actionLabel: '创建本地 Shell',
+        onAction: () => _controller.createNewSession(),
+      ),
+    );
+  }
+
+  Widget _buildShortcutDock(OxThemeTokens t, OxPtySessionEntry current) {
+    final sp = t.spacing;
+    final c = t.colors;
+    final keys = _controller.shortcutKeys;
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        sp.xs,
+        sp.pageHorizontal,
+        sp.sm,
+      ),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.border)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      ...keys
+                          .take(8)
+                          .map(
+                            (k) => Padding(
+                              padding: EdgeInsets.only(right: sp.xs),
+                              child: _buildKeyCap(k),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+              OxButton(
+                label: _controller.shortcutCollapsed ? '展开' : '收起',
+                tone: OxButtonTone.ghost,
+                onPressed: _controller.toggleShortcutCollapsed,
+              ),
+            ],
+          ),
+          if (!_controller.shortcutCollapsed) ...[
+            SizedBox(height: sp.xs),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ...keys
+                      .skip(8)
+                      .map(
+                        (k) => Padding(
+                          padding: EdgeInsets.only(right: sp.xs),
+                          child: _buildKeyCap(k),
+                        ),
+                      ),
+                  if (_controller.isPasswordActionAvailable)
+                    Padding(
+                      padding: EdgeInsets.only(right: sp.xs),
+                      child: OxButton(
+                        label: '密码',
+                        tone: OxButtonTone.tintedCapsule,
+                        onPressed: _controller.fillConfiguredSecret,
+                      ),
+                    ),
+                  OxButton(
+                    label: 'A-',
+                    tone: OxButtonTone.ghost,
+                    onPressed: () => _controller.adjustFontSize(-1),
+                  ),
+                  OxButton(
+                    label: 'A+',
+                    tone: OxButtonTone.ghost,
+                    onPressed: () => _controller.adjustFontSize(1),
+                  ),
+                  OxButton(
+                    label: _controller.displayPaused ? '恢复' : '暂停',
+                    tone: OxButtonTone.ghost,
+                    onPressed: _controller.toggleDisplayPaused,
+                  ),
+                  if (current.alive)
+                    OxButton(
+                      label: '停止',
+                      tone: OxButtonTone.danger,
+                      onPressed: _controller.stopActiveSession,
+                    ),
+                  OxButton(
+                    label: '关闭',
+                    tone: OxButtonTone.ghost,
+                    onPressed: () =>
+                        _controller.closeSession(_controller.activeIndex),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildKeyCap(String label) {
+    if (label == 'Ctrl') {
+      final active = _controller.ctrlState != OxModifierState.off;
+      return OxButton(
+        label: _controller.ctrlState == OxModifierState.locked
+            ? 'Ctrl🔒'
+            : 'Ctrl',
+        tone: active ? OxButtonTone.primary : OxButtonTone.secondary,
+        onPressed: () => _controller.tapModifier('Ctrl'),
+      );
+    }
+    if (label == 'Alt') {
+      final active = _controller.altState != OxModifierState.off;
+      return OxButton(
+        label: _controller.altState == OxModifierState.locked ? 'Alt🔒' : 'Alt',
+        tone: active ? OxButtonTone.primary : OxButtonTone.secondary,
+        onPressed: () => _controller.tapModifier('Alt'),
+      );
+    }
+    return OxButton(
+      label: label,
+      tone: OxButtonTone.secondary,
+      onPressed: () => _dispatchShortcut(label),
+    );
+  }
+
+  void _dispatchShortcut(String label) {
+    switch (label) {
+      case 'Esc':
+        _controller.sendSpecialKey(OxPtyKeyCode.escape);
+        break;
+      case 'Tab':
+        _controller.sendSpecialKey(OxPtyKeyCode.tab);
+        break;
+      case '←':
+        _controller.sendSpecialKey(OxPtyKeyCode.arrowLeft);
+        break;
+      case '↓':
+        _controller.sendSpecialKey(OxPtyKeyCode.arrowDown);
+        break;
+      case '↑':
+        _controller.sendSpecialKey(OxPtyKeyCode.arrowUp);
+        break;
+      case '→':
+        _controller.sendSpecialKey(OxPtyKeyCode.arrowRight);
+        break;
+      case 'Ctrl+C':
+        _controller.sendSpecialKey(
+          0x63,
+          extraModifiers: OxPtyKeyCode.modCtrl,
+          unicode: true,
+        );
+        break;
+      case '粘贴':
+        _controller.pasteFromClipboard();
+        break;
+      case 'Home':
+        _controller.sendSpecialKey(OxPtyKeyCode.home);
+        break;
+      case 'End':
+        _controller.sendSpecialKey(OxPtyKeyCode.end);
+        break;
+      case 'PgUp':
+        _controller.sendSpecialKey(OxPtyKeyCode.pageUp);
+        break;
+      case 'PgDn':
+        _controller.sendSpecialKey(OxPtyKeyCode.pageDown);
+        break;
+    }
   }
 }

@@ -1,0 +1,332 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
+
+/// 对齐 Java TerminalPty.Frame 与 OxTerminalScreen 单元格布局的终端帧快照。
+class OxTerminalFrame {
+  const OxTerminalFrame({
+    required this.rows,
+    required this.columns,
+    required this.cursorRow,
+    required this.cursorColumn,
+    required this.cursorVisible,
+    required this.history,
+    required this.scrollTotal,
+    required this.alternate,
+    required this.cells,
+  });
+
+  final int rows;
+  final int columns;
+  final int cursorRow;
+  final int cursorColumn;
+  final bool cursorVisible;
+  final int history;
+  final int scrollTotal;
+  final bool alternate;
+  final Int32List cells;
+
+  static int scalar(int cp) =>
+      (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) ? 0xfffd : cp;
+
+  factory OxTerminalFrame.fromMap(Map<Object?, Object?> map) {
+    final rawCells = map['cells'];
+    final Int32List cellList;
+    if (rawCells is Int32List) {
+      cellList = rawCells;
+    } else if (rawCells is List) {
+      cellList = Int32List.fromList(rawCells.whereType<int>().toList());
+    } else {
+      cellList = Int32List(0);
+    }
+    return OxTerminalFrame(
+      rows: (map['rows'] as num?)?.toInt() ?? 0,
+      columns: (map['columns'] as num?)?.toInt() ?? 0,
+      cursorRow: (map['cursorRow'] as num?)?.toInt() ?? 0,
+      cursorColumn: (map['cursorColumn'] as num?)?.toInt() ?? 0,
+      cursorVisible: map['cursorVisible'] as bool? ?? true,
+      history: (map['history'] as num?)?.toInt() ?? 0,
+      scrollTotal: (map['scrollTotal'] as num?)?.toInt() ?? 0,
+      alternate: map['alternate'] as bool? ?? false,
+      cells: cellList,
+    );
+  }
+
+  String extractPlainText() {
+    if (rows <= 0 || columns <= 0) return '';
+    final buffer = StringBuffer();
+    for (var row = 0; row < rows; row++) {
+      final line = StringBuffer();
+      for (var col = 0; col < columns; col++) {
+        final at = 8 + (row * columns + col) * 10;
+        if (at + 9 >= cells.length) break;
+        final firstCp = cells[at];
+        if (firstCp == -1) continue;
+        if (firstCp == 0) {
+          line.write(' ');
+        } else {
+          for (var i = 0; i < 6 && cells[at + i] > 0; i++) {
+            line.writeCharCode(scalar(cells[at + i]));
+          }
+        }
+      }
+      buffer.writeln(line.toString().replaceFirst(RegExp(r' +$'), ''));
+    }
+    return buffer.toString();
+  }
+}
+
+class OxTerminalSpawnInfo {
+  const OxTerminalSpawnInfo({
+    required this.sessionId,
+    required this.pid,
+    required this.shell,
+    required this.cwd,
+  });
+
+  final String sessionId;
+  final int pid;
+  final String shell;
+  final String cwd;
+}
+
+sealed class OxTerminalEvent {
+  const OxTerminalEvent(this.sessionId);
+  final String sessionId;
+}
+
+class OxTerminalFrameEvent extends OxTerminalEvent {
+  const OxTerminalFrameEvent(super.sessionId, this.frame);
+  final OxTerminalFrame frame;
+}
+
+class OxTerminalExitEvent extends OxTerminalEvent {
+  const OxTerminalExitEvent(super.sessionId, this.status);
+  final int status;
+}
+
+class OxTerminalErrorEvent extends OxTerminalEvent {
+  const OxTerminalErrorEvent(super.sessionId, this.message);
+  final String message;
+}
+
+/// 原生 PTY 通道抽象接口，便于单元测试注入假实现或验证真实通道行为。
+abstract class OxTerminalBridge {
+  bool get isPlatformSupported;
+  String get unsupportedReason;
+  Stream<OxTerminalEvent> get events;
+
+  Future<OxTerminalSpawnInfo> createSession({
+    required String sessionId,
+    String shell = '/system/bin/sh',
+    String? cwd,
+    int rows = 24,
+    int columns = 80,
+    int history = 5000,
+  });
+
+  Future<void> writeText(String sessionId, String text);
+  Future<void> sendKey(
+    String sessionId, {
+    required int key,
+    int modifiers = 0,
+    bool unicode = false,
+  });
+  Future<void> pasteText(String sessionId, String text);
+  Future<void> resize(
+    String sessionId, {
+    required int rows,
+    required int columns,
+  });
+  Future<OxTerminalFrame?> getFrame(String sessionId, {int scroll = 0});
+  Future<bool> stopSession(String sessionId);
+  Future<bool> closeSession(String sessionId);
+  Future<String?> getCwd(String sessionId);
+  Future<bool> isAlive(String sessionId);
+}
+
+class MethodChannelOxTerminalBridge implements OxTerminalBridge {
+  MethodChannelOxTerminalBridge({
+    MethodChannel? methodChannel,
+    EventChannel? eventChannel,
+    this.platformSupportedOverride,
+  }) : _methodChannel =
+           methodChannel ?? const MethodChannel('orionekox/terminal'),
+       _eventChannel =
+           eventChannel ?? const EventChannel('orionekox/terminal_events');
+
+  final MethodChannel _methodChannel;
+  final EventChannel _eventChannel;
+  final bool? platformSupportedOverride;
+  Stream<OxTerminalEvent>? _cachedStream;
+
+  @override
+  bool get isPlatformSupported =>
+      platformSupportedOverride ?? Platform.isAndroid;
+
+  @override
+  String get unsupportedReason =>
+      '当前桌面环境未挂载原生 Android PTY 模块，请在 Android 设备上启动本地 shell 会话。';
+
+  @override
+  Stream<OxTerminalEvent> get events {
+    if (!isPlatformSupported) {
+      return const Stream<OxTerminalEvent>.empty();
+    }
+    return _cachedStream ??= _eventChannel.receiveBroadcastStream().map((raw) {
+      if (raw is! Map) {
+        return const OxTerminalErrorEvent('', '收到无效的终端事件负载');
+      }
+      final sessionId = raw['sessionId'] as String? ?? '';
+      final type = raw['type'] as String? ?? '';
+      switch (type) {
+        case 'frame':
+          return OxTerminalFrameEvent(sessionId, OxTerminalFrame.fromMap(raw));
+        case 'exit':
+          return OxTerminalExitEvent(
+            sessionId,
+            (raw['status'] as num?)?.toInt() ?? -1,
+          );
+        case 'error':
+        default:
+          return OxTerminalErrorEvent(
+            sessionId,
+            raw['message'] as String? ?? '未知终端异常',
+          );
+      }
+    });
+  }
+
+  @override
+  Future<OxTerminalSpawnInfo> createSession({
+    required String sessionId,
+    String shell = '/system/bin/sh',
+    String? cwd,
+    int rows = 24,
+    int columns = 80,
+    int history = 5000,
+  }) async {
+    if (!isPlatformSupported) {
+      throw UnsupportedError(unsupportedReason);
+    }
+    final res = await _methodChannel.invokeMapMethod<String, dynamic>(
+      'createSession',
+      <String, dynamic>{
+        'sessionId': sessionId,
+        'shell': shell,
+        'cwd': ?cwd,
+        'rows': rows,
+        'columns': columns,
+        'history': history,
+      },
+    );
+    if (res == null) {
+      throw PlatformException(code: 'EMPTY_RESPONSE', message: '原生终端创建返回为空');
+    }
+    return OxTerminalSpawnInfo(
+      sessionId: res['sessionId'] as String? ?? sessionId,
+      pid: (res['pid'] as num?)?.toInt() ?? -1,
+      shell: res['shell'] as String? ?? shell,
+      cwd: res['cwd'] as String? ?? '',
+    );
+  }
+
+  @override
+  Future<void> writeText(String sessionId, String text) async {
+    if (!isPlatformSupported || text.isEmpty) return;
+    await _methodChannel.invokeMethod<void>('writeText', <String, dynamic>{
+      'sessionId': sessionId,
+      'text': text,
+    });
+  }
+
+  @override
+  Future<void> sendKey(
+    String sessionId, {
+    required int key,
+    int modifiers = 0,
+    bool unicode = false,
+  }) async {
+    if (!isPlatformSupported) return;
+    await _methodChannel.invokeMethod<void>('sendKey', <String, dynamic>{
+      'sessionId': sessionId,
+      'key': key,
+      'modifiers': modifiers,
+      'unicode': unicode,
+    });
+  }
+
+  @override
+  Future<void> pasteText(String sessionId, String text) async {
+    if (!isPlatformSupported || text.isEmpty) return;
+    await _methodChannel.invokeMethod<void>('pasteText', <String, dynamic>{
+      'sessionId': sessionId,
+      'text': text,
+    });
+  }
+
+  @override
+  Future<void> resize(
+    String sessionId, {
+    required int rows,
+    required int columns,
+  }) async {
+    if (!isPlatformSupported) return;
+    await _methodChannel.invokeMethod<void>('resize', <String, dynamic>{
+      'sessionId': sessionId,
+      'rows': rows,
+      'columns': columns,
+    });
+  }
+
+  @override
+  Future<OxTerminalFrame?> getFrame(String sessionId, {int scroll = 0}) async {
+    if (!isPlatformSupported) return null;
+    final raw = await _methodChannel.invokeMapMethod<Object?, Object?>(
+      'getFrame',
+      <String, dynamic>{'sessionId': sessionId, 'scroll': scroll},
+    );
+    if (raw == null) return null;
+    return OxTerminalFrame.fromMap(raw);
+  }
+
+  @override
+  Future<bool> stopSession(String sessionId) async {
+    if (!isPlatformSupported) return false;
+    return await _methodChannel.invokeMethod<bool>(
+          'stopSession',
+          <String, dynamic>{'sessionId': sessionId},
+        ) ??
+        false;
+  }
+
+  @override
+  Future<bool> closeSession(String sessionId) async {
+    if (!isPlatformSupported) return false;
+    return await _methodChannel.invokeMethod<bool>(
+          'closeSession',
+          <String, dynamic>{'sessionId': sessionId},
+        ) ??
+        false;
+  }
+
+  @override
+  Future<String?> getCwd(String sessionId) async {
+    if (!isPlatformSupported) return null;
+    return await _methodChannel.invokeMethod<String>(
+      'getCwd',
+      <String, dynamic>{'sessionId': sessionId},
+    );
+  }
+
+  @override
+  Future<bool> isAlive(String sessionId) async {
+    if (!isPlatformSupported) return false;
+    return await _methodChannel.invokeMethod<bool>('isAlive', <String, dynamic>{
+          'sessionId': sessionId,
+        }) ??
+        false;
+  }
+}
