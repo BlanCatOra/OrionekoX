@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 
-/// 统一 24x24 视口、1.5px 圆角线宽的自绘线性图标（第 22 轮）。
+/// 统一 24x24 视口（光学包围盒 4..20）、1.5px 圆角线宽的自绘线性图标。
 enum OxIconGlyph {
   navChat,
   navMemory,
@@ -91,77 +91,79 @@ class _OxIconPainter extends CustomPainter {
 
     switch (glyph) {
       case OxIconGlyph.navChat:
+        // 统一 4.5..19.5 包围盒与单条居中短线，降低对话气泡视觉重量
         final p = Path()
-          ..moveTo(4, 6.5)
-          ..quadraticBezierTo(4, 4, 6.5, 4)
-          ..lineTo(17.5, 4)
-          ..quadraticBezierTo(20, 4, 20, 6.5)
-          ..lineTo(20, 14.5)
-          ..quadraticBezierTo(20, 17, 17.5, 17)
-          ..lineTo(10, 17)
-          ..lineTo(5.5, 20.5)
-          ..lineTo(5.5, 17)
-          ..quadraticBezierTo(4, 17, 4, 14.5)
+          ..moveTo(4.5, 7)
+          ..quadraticBezierTo(4.5, 4.5, 7, 4.5)
+          ..lineTo(17, 4.5)
+          ..quadraticBezierTo(19.5, 4.5, 19.5, 7)
+          ..lineTo(19.5, 14)
+          ..quadraticBezierTo(19.5, 16.5, 17, 16.5)
+          ..lineTo(9.5, 16.5)
+          ..lineTo(6, 19.5)
+          ..lineTo(6, 16.5)
+          ..quadraticBezierTo(4.5, 16.5, 4.5, 14)
           ..close();
         if (filled) canvas.drawPath(p, fill);
         canvas.drawPath(p, stroke);
-        canvas.drawLine(const Offset(8.5, 9.5), const Offset(15.5, 9.5), stroke);
-        canvas.drawLine(const Offset(8.5, 12.8), const Offset(13, 12.8), stroke);
+        canvas.drawLine(const Offset(9, 10.5), const Offset(15, 10.5), stroke);
         break;
       case OxIconGlyph.navMemory:
         final outer = Path()
-          ..moveTo(12, 3.5)
-          ..lineTo(19.5, 7.5)
-          ..lineTo(12, 11.5)
-          ..lineTo(4.5, 7.5)
+          ..moveTo(12, 4)
+          ..lineTo(19, 8)
+          ..lineTo(12, 12)
+          ..lineTo(5, 8)
           ..close();
         if (filled) canvas.drawPath(outer, fill);
         canvas.drawPath(outer, stroke);
         canvas.drawPath(
           Path()
-            ..moveTo(4.5, 12)
-            ..lineTo(12, 16)
-            ..lineTo(19.5, 12),
+            ..moveTo(5, 12.2)
+            ..lineTo(12, 16.2)
+            ..lineTo(19, 12.2),
           stroke,
         );
         canvas.drawPath(
           Path()
-            ..moveTo(4.5, 16.5)
-            ..lineTo(12, 20.5)
-            ..lineTo(19.5, 16.5),
+            ..moveTo(5, 16.4)
+            ..lineTo(12, 20.4)
+            ..lineTo(19, 16.4),
           stroke,
         );
         break;
       case OxIconGlyph.navLife:
+        // 四角星统一 4..20 包围盒，增加中心圆点平衡视觉重量
         final star = Path()
-          ..moveTo(12, 3)
-          ..lineTo(14.2, 9.8)
-          ..lineTo(21, 12)
-          ..lineTo(14.2, 14.2)
-          ..lineTo(12, 21)
-          ..lineTo(9.8, 14.2)
-          ..lineTo(3, 12)
-          ..lineTo(9.8, 9.8)
+          ..moveTo(12, 4)
+          ..lineTo(14.3, 9.7)
+          ..lineTo(20, 12)
+          ..lineTo(14.3, 14.3)
+          ..lineTo(12, 20)
+          ..lineTo(9.7, 14.3)
+          ..lineTo(4, 12)
+          ..lineTo(9.7, 9.7)
           ..close();
         if (filled) canvas.drawPath(star, fill);
         canvas.drawPath(star, stroke);
+        canvas.drawCircle(const Offset(12, 12), 1.3, Paint()..color = color);
         break;
       case OxIconGlyph.navWorkspace:
         final r1 = RRect.fromRectAndRadius(
-          const Rect.fromLTWH(4, 4, 7, 7),
-          const Radius.circular(2),
+          const Rect.fromLTWH(4.5, 4.5, 6.2, 6.2),
+          const Radius.circular(1.8),
         );
         final r2 = RRect.fromRectAndRadius(
-          const Rect.fromLTWH(13, 4, 7, 7),
-          const Radius.circular(2),
+          const Rect.fromLTWH(13.3, 4.5, 6.2, 6.2),
+          const Radius.circular(1.8),
         );
         final r3 = RRect.fromRectAndRadius(
-          const Rect.fromLTWH(4, 13, 7, 7),
-          const Radius.circular(2),
+          const Rect.fromLTWH(4.5, 13.3, 6.2, 6.2),
+          const Radius.circular(1.8),
         );
         final r4 = RRect.fromRectAndRadius(
-          const Rect.fromLTWH(13, 13, 7, 7),
-          const Radius.circular(2),
+          const Rect.fromLTWH(13.3, 13.3, 6.2, 6.2),
+          const Radius.circular(1.8),
         );
         if (filled) {
           canvas.drawRRect(r1, fill);
@@ -174,14 +176,14 @@ class _OxIconPainter extends CustomPainter {
         break;
       case OxIconGlyph.navSettings:
       case OxIconGlyph.settings:
-        if (filled) canvas.drawCircle(const Offset(12, 12), 7.5, fill);
-        canvas.drawCircle(const Offset(12, 12), 3.2, stroke);
-        canvas.drawCircle(const Offset(12, 12), 7.8, stroke);
+        if (filled) canvas.drawCircle(const Offset(12, 12), 7.2, fill);
+        canvas.drawCircle(const Offset(12, 12), 3.0, stroke);
+        canvas.drawCircle(const Offset(12, 12), 7.2, stroke);
         for (final pt in const [
-          [Offset(12, 2.2), Offset(12, 4.2)],
-          [Offset(12, 19.8), Offset(12, 21.8)],
-          [Offset(2.2, 12), Offset(4.2, 12)],
-          [Offset(19.8, 12), Offset(21.8, 12)],
+          [Offset(12, 3), Offset(12, 4.8)],
+          [Offset(12, 19.2), Offset(12, 21)],
+          [Offset(3, 12), Offset(4.8, 12)],
+          [Offset(19.2, 12), Offset(21, 12)],
         ]) {
           canvas.drawLine(pt[0], pt[1], stroke);
         }

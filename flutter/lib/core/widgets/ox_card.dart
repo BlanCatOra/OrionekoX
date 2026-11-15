@@ -29,7 +29,9 @@ class OxCard extends StatelessWidget {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final motion = OxMotionScope.of(context);
-    final effectivePadding = padding ?? EdgeInsets.all(t.spacing.cardPadding);
+    final double defaultPad =
+        t.spacing.cardPadding < 20.0 ? 20.0 : t.spacing.cardPadding;
+    final effectivePadding = padding ?? EdgeInsets.all(defaultPad);
     final useChamfer = chamfered ?? highlighted;
     final borderColor = highlighted ? c.accent : c.border;
 

@@ -30,44 +30,50 @@ class OxPageScaffold extends StatelessWidget {
     final sp = t.spacing;
     final isTerminal = t.id == 'terminal_mono';
 
-    // 将渐变置于 Scaffold 外层并设为透明背景，消除 SafeArea 顶部色差带（2.1 / 2.6）。
-    return DecoratedBox(
-      decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
-      child: Scaffold(
-        backgroundColor: const Color(0x00000000),
-        extendBodyBehindAppBar: true,
-        body: Stack(
-          children: [
-            if (isTerminal)
-              const Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(painter: _ScanlinePainter()),
-                ),
-              ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    // 将渐变置于最外层并铺满整屏，Scaffold 与内部首层容器保持透明，消除顶部 60px 纯黑空白带。
+    return SizedBox.expand(
+      child: DecoratedBox(
+        decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+        child: Scaffold(
+          backgroundColor: const Color(0x00000000),
+          extendBody: true,
+          extendBodyBehindAppBar: true,
+          body: Container(
+            color: const Color(0x00000000),
+            child: Stack(
               children: [
-                _buildTopBar(context, t),
-                Expanded(
-                  child: ListView(
-                    padding: EdgeInsets.fromLTRB(
-                      sp.pageHorizontal,
-                      sp.sm,
-                      sp.pageHorizontal,
-                      sp.pageHorizontal,
+                if (isTerminal)
+                  const Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(painter: _ScanlinePainter()),
                     ),
-                    children: [
-                      ...children,
-                      SizedBox(
-                        height: OxKeyboardGeometry.of(context)
-                            .scrollBottomPadding(sp.xl),
-                      ),
-                    ],
                   ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildTopBar(context, t),
+                    Expanded(
+                      child: ListView(
+                        padding: EdgeInsets.fromLTRB(
+                          sp.pageHorizontal,
+                          sp.sm,
+                          sp.pageHorizontal,
+                          sp.pageHorizontal,
+                        ),
+                        children: [
+                          ...children,
+                          SizedBox(
+                            height: OxKeyboardGeometry.of(context)
+                                .scrollBottomPadding(sp.xl),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );

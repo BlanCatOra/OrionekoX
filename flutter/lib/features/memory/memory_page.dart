@@ -146,46 +146,49 @@ class _MemoryPageState extends State<MemoryPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
     final sp = t.spacing;
     final items = _visibleRecords;
 
-    return Scaffold(
-      backgroundColor: c.canvas,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildTopBar(t),
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.all(sp.pageHorizontal),
-                children: [
-                  _buildRecallTester(t),
-                  SizedBox(height: sp.md),
-                  _buildLayerAndSortBar(t),
-                  SizedBox(height: sp.md),
-                  if (items.isEmpty)
-                    OxEmptyState(
-                      title: '没有命中的记忆',
-                      actionHint: '尝试缩短检索词，或清空召回测试框查看全部记忆。',
-                      actionLabel: '清空测试词',
-                      onAction: () {
-                        _recallController.clear();
-                        setState(() => _recallQuery = '');
-                      },
-                    )
-                  else
-                    ...items.map(
-                      (r) => Padding(
-                        padding: EdgeInsets.only(bottom: sp.sm),
-                        child: _buildMemoryCard(t, r),
+    return DecoratedBox(
+      decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+      child: Scaffold(
+        backgroundColor: const Color(0x00000000),
+        extendBodyBehindAppBar: true,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildTopBar(t),
+              Expanded(
+                child: ListView(
+                  padding: EdgeInsets.all(sp.pageHorizontal),
+                  children: [
+                    _buildRecallTester(t),
+                    SizedBox(height: sp.md),
+                    _buildLayerAndSortBar(t),
+                    SizedBox(height: sp.md),
+                    if (items.isEmpty)
+                      OxEmptyState(
+                        title: '没有命中的记忆',
+                        actionHint: '尝试缩短检索词，或清空召回测试框查看全部记忆。',
+                        actionLabel: '清空测试词',
+                        onAction: () {
+                          _recallController.clear();
+                          setState(() => _recallQuery = '');
+                        },
+                      )
+                    else
+                      ...items.map(
+                        (r) => Padding(
+                          padding: EdgeInsets.only(bottom: sp.sm),
+                          child: _buildMemoryCard(t, r),
+                        ),
                       ),
-                    ),
-                  SizedBox(height: sp.xl),
-                ],
+                    SizedBox(height: sp.xl),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -293,8 +296,8 @@ class _MemoryPageState extends State<MemoryPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
-          spacing: sp.xs + 2,
-          runSpacing: sp.xs + 2,
+          spacing: 8,
+          runSpacing: 8,
           children: MemoryLayer.values.map((layer) {
             final selected = _layer == layer;
             return OxButton(
@@ -343,8 +346,8 @@ class _MemoryPageState extends State<MemoryPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
-            spacing: sp.xs + 2,
-            runSpacing: sp.xs,
+            spacing: 8,
+            runSpacing: 6,
             children: [
               if (r.pinned) const OxBadge(label: '常驻', tone: OxBadgeTone.accent),
               if (r.markedWrong)
