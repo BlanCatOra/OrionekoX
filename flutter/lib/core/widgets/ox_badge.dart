@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_chamfer.dart';
 
 enum OxBadgeTone {
   neutral,
@@ -54,21 +55,28 @@ class OxBadge extends StatelessWidget {
 
     return Semantics(
       label: label,
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: 2),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: t.radius.chipBorderRadius,
-          border: Border.all(color: border),
-        ),
-        child: Text(
-          label,
-          style: t.typography.topBarSubtitle.copyWith(
-            color: fg,
-            fontWeight: FontWeight.w600,
+      child: ClipPath(
+        clipper: const OxChamferClipper(primaryCut: 5, secondaryCut: 5),
+        child: CustomPaint(
+          foregroundPainter: OxChamferBorderPainter(
+            borderColor: border,
+            borderWidth: 1.0,
+            primaryCut: 5,
+            secondaryCut: 5,
           ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+          child: Container(
+            color: bg,
+            padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: 3),
+            child: Text(
+              label,
+              style: t.typography.topBarSubtitle.copyWith(
+                color: fg,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ),
       ),
     );

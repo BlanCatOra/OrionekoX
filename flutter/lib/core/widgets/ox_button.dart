@@ -123,20 +123,13 @@ class _OxButtonState extends State<OxButton> {
       decoration: isPrimary
           ? BoxDecoration(color: bg)
           : isSecondary
-              ? BoxDecoration(
-                  border: Border(
-                    left: BorderSide(
-                      color: enabled ? c.accent : c.disabledInk,
-                      width: 2.0,
-                    ),
-                  ),
-                )
+              ? const BoxDecoration(color: Color(0x00000000))
               : BoxDecoration(
                   color: bg,
                   borderRadius: radius,
                   border: Border.all(
                     color: borderColor,
-                    width: t.components.borderThin,
+                    width: 1.0,
                   ),
                 ),
       child: Row(
@@ -171,13 +164,13 @@ class _OxButtonState extends State<OxButton> {
 
     final Widget content = isPrimary
         ? ClipPath(
-            clipper: const OxChamferClipper(primaryCut: 10, secondaryCut: 4),
+            clipper: const OxChamferClipper(primaryCut: 10, secondaryCut: 10),
             child: CustomPaint(
               foregroundPainter: OxChamferBorderPainter(
                 borderColor: borderColor,
-                borderWidth: t.components.borderThin,
+                borderWidth: 1.0,
                 primaryCut: 10,
-                secondaryCut: 4,
+                secondaryCut: 10,
               ),
               child: innerBox,
             ),
