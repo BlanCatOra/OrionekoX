@@ -210,7 +210,7 @@ class TerminalController extends ChangeNotifier {
             id: 'init-$nextNum',
             timestamp: _nowTime(),
             kind: LogLineKind.system,
-            text: '新建本地容器会话 #0$nextNum',
+            text: '新建本地容器会话 A$nextNum',
           ),
         ],
       ),

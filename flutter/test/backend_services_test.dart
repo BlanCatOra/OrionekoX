@@ -59,7 +59,7 @@ void main() {
     final count = fts.rebuildFromMarkdown('''
 ## m1 [置顶]
 - L1: 工程统一导入 material_ui 包
-- Source: 会话 #12
+- Source: 会话 A
 ''');
     expect(count, 1);
     final hits = fts.query('material_ui');

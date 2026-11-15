@@ -13,7 +13,7 @@ class MemorySourcePage extends StatelessWidget {
 
     return OxPageScaffold(
       title: '记忆来源追溯',
-      subtitle: 'm1 -> 会话 #12',
+      subtitle: 'm1 -> 会话 A',
       children: [
         OxCard(
           child: Column(

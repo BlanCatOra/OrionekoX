@@ -13,7 +13,7 @@ class MemoryDiffPage extends StatelessWidget {
 
     return OxPageScaffold(
       title: '记忆版本对比',
-      subtitle: 'm2 · 由会话 #12 修正',
+      subtitle: 'm2 · 由会话 A 修正',
       children: [
         OxCard(
           child: Column(

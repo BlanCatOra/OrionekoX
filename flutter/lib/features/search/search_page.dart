@@ -43,7 +43,7 @@ class _SearchPageState extends State<SearchPage> {
       id: 'h1',
       scope: SearchScope.session,
       title: 'material_ui 迁移编译检查',
-      locationPath: '会话 #12 > 第 4 条消息',
+      locationPath: '会话 A > 第 4 条消息',
       snippet: '已移除 flutter/material.dart，全部改为 package:material_ui/material_ui.dart。',
       score: 0.96,
     ),
