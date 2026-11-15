@@ -1,0 +1,107 @@
+import 'dart:io';
+import 'package:flutter/services.dart';
+
+enum OxPickOutcome { selected, cancelled, permissionDenied, overSizeLimit, error }
+
+class OxPickedFile {
+  const OxPickedFile({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+  });
+
+  final String path;
+  final String name;
+  final int sizeBytes;
+}
+
+class OxFilePickResult {
+  const OxFilePickResult({
+    required this.outcome,
+    this.files = const <OxPickedFile>[],
+    this.message,
+  });
+
+  final OxPickOutcome outcome;
+  final List<OxPickedFile> files;
+  final String? message;
+}
+
+/// 平台文件选择器桥接：Android 通过 MethodChannel 调用 SAF，Linux 通过桌面选择器，
+/// 统一校验单文件大小上限（默认 16 MB）与取消/无权限状态。
+class OxFilePickerService {
+  static const MethodChannel _channel = MethodChannel('orionekox/file_picker');
+  static const int maxAttachmentBytes = 16 * 1024 * 1024;
+
+  Future<OxFilePickResult> pickFiles({bool allowMultiple = true}) async {
+    try {
+      if (Platform.isLinux) {
+        final result = await Process.run('zenity', <String>[
+          '--file-selection',
+          if (allowMultiple) '--multiple',
+          '--separator=|',
+        ]);
+        if (result.exitCode != 0) {
+          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+        }
+        final raw = (result.stdout as String).trim();
+        if (raw.isEmpty) {
+          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+        }
+        return _validatePaths(raw.split('|'));
+      }
+
+      final paths = await _channel.invokeListMethod<String>(
+        'pickFiles',
+        <String, dynamic>{'allowMultiple': allowMultiple},
+      );
+      if (paths == null || paths.isEmpty) {
+        return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+      }
+      return _validatePaths(paths);
+    } on PlatformException catch (e) {
+      if (e.code == 'PERMISSION_DENIED') {
+        return const OxFilePickResult(
+          outcome: OxPickOutcome.permissionDenied,
+          message: '未获得存储读取权限，请在系统设置中授权。',
+        );
+      }
+      return OxFilePickResult(
+        outcome: OxPickOutcome.error,
+        message: '文件选择失败：${e.message ?? e.code}',
+      );
+    } on MissingPluginException {
+      return const OxFilePickResult(
+        outcome: OxPickOutcome.cancelled,
+        message: '当前运行环境未注册原生文件选择器桥接。',
+      );
+    } catch (e) {
+      return OxFilePickResult(
+        outcome: OxPickOutcome.error,
+        message: '文件选择异常：$e',
+      );
+    }
+  }
+
+  OxFilePickResult _validatePaths(List<String> paths) {
+    final picked = <OxPickedFile>[];
+    for (final p in paths) {
+      final file = File(p);
+      final size = file.existsSync() ? file.lengthSync() : 0;
+      if (size > maxAttachmentBytes) {
+        return OxFilePickResult(
+          outcome: OxPickOutcome.overSizeLimit,
+          message: '${p.split(Platform.pathSeparator).last} 超过 16 MB 上限。',
+        );
+      }
+      picked.add(
+        OxPickedFile(
+          path: p,
+          name: p.split(Platform.pathSeparator).last,
+          sizeBytes: size,
+        ),
+      );
+    }
+    return OxFilePickResult(outcome: OxPickOutcome.selected, files: picked);
+  }
+}

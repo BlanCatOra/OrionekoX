@@ -1,0 +1,531 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+enum _ToolViewTab { catalog, chain, matrix }
+
+enum _ToolSource { builtin, mcp, skills }
+
+enum _ChainStepStatus { success, pendingDanger, failed, abandoned }
+
+class _ToolCatalogItem {
+  _ToolCatalogItem({
+    required this.id,
+    required this.name,
+    required this.source,
+    required this.description,
+    required this.capabilities,
+    this.dangerous = false,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String name;
+  final _ToolSource source;
+  final String description;
+  final List<String> capabilities;
+  final bool dangerous;
+  bool enabled;
+}
+
+class _ChainStep {
+  _ChainStep({
+    required this.id,
+    required this.stepNumber,
+    required this.toolName,
+    required this.capability,
+    required this.args,
+    required this.output,
+    required this.durationMs,
+    required this.status,
+    this.failureCategory,
+    this.dangerous = false,
+  });
+
+  final String id;
+  final int stepNumber;
+  final String toolName;
+  final String capability;
+  final String args;
+  String output;
+  int durationMs;
+  _ChainStepStatus status;
+  String? failureCategory;
+  String retryStrategy = '指数退避 (最多 2 次)';
+  final bool dangerous;
+}
+
+class ToolExecutionChainPage extends StatefulWidget {
+  const ToolExecutionChainPage({super.key});
+
+  @override
+  State<ToolExecutionChainPage> createState() => _ToolExecutionChainPageState();
+}
+
+class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
+  _ToolViewTab _viewTab = _ToolViewTab.catalog;
+  _ToolSource _sourceTab = _ToolSource.builtin;
+  final Set<String> _expandedSteps = <String>{'st2', 'st3'};
+
+  final List<_ToolCatalogItem> _catalog = <_ToolCatalogItem>[
+    _ToolCatalogItem(
+      id: 't1',
+      name: 'workspace_reader',
+      source: _ToolSource.builtin,
+      description: '按行范围只读检索本地工作区源码与配置文件。',
+      capabilities: <String>['读文件'],
+    ),
+    _ToolCatalogItem(
+      id: 't2',
+      name: 'workspace_writer',
+      source: _ToolSource.builtin,
+      description: '写入或修补指定工作区文件，触发变更快照。',
+      capabilities: <String>['读文件', '写文件'],
+      dangerous: true,
+    ),
+    _ToolCatalogItem(
+      id: 't3',
+      name: 'shell_runner',
+      source: _ToolSource.builtin,
+      description: '在沙箱容器内执行终端命令并返回退出码。',
+      capabilities: <String>['读文件', '写文件', '执行命令'],
+      dangerous: true,
+      enabled: false,
+    ),
+    _ToolCatalogItem(
+      id: 't4',
+      name: 'fetch-server',
+      source: _ToolSource.mcp,
+      description: '通过 stdio MCP 协议抓取公开网页正文并转为 Markdown。',
+      capabilities: <String>['访问网络'],
+    ),
+    _ToolCatalogItem(
+      id: 't5',
+      name: 'sqlite-inspector',
+      source: _ToolSource.mcp,
+      description: '只读查询本地 SQLite 索引库结构与统计行数。',
+      capabilities: <String>['读文件'],
+    ),
+    _ToolCatalogItem(
+      id: 't6',
+      name: 'report-writing',
+      source: _ToolSource.skills,
+      description: '结构化研究报告编排与引用核验技能包。',
+      capabilities: <String>['读文件', '写文件'],
+    ),
+    _ToolCatalogItem(
+      id: 't7',
+      name: 'device-clipboard',
+      source: _ToolSource.skills,
+      description: '读取或写入系统剪贴板文本片段。',
+      capabilities: <String>['设备权限'],
+    ),
+  ];
+
+  final List<_ChainStep> _chainSteps = <_ChainStep>[
+    _ChainStep(
+      id: 'st1',
+      stepNumber: 1,
+      toolName: 'workspace_reader',
+      capability: '读文件',
+      args: '{"path":"lib/core/design_tokens/ox_tokens.dart","range":"1-140"}',
+      output: 'OK: 132 lines read, 0 syntax warnings.',
+      durationMs: 36,
+      status: _ChainStepStatus.success,
+    ),
+    _ChainStep(
+      id: 'st2',
+      stepNumber: 2,
+      toolName: 'fetch-server',
+      capability: '访问网络',
+      args: '{"url":"https://docs.flutter.dev/release/breaking-changes"}',
+      output: 'ERROR: 30s timeout waiting for TLS handshake.',
+      durationMs: 30012,
+      status: _ChainStepStatus.failed,
+      failureCategory: '网络超时 (ETIMEDOUT)',
+    ),
+    _ChainStep(
+      id: 'st3',
+      stepNumber: 3,
+      toolName: 'shell_runner',
+      capability: '执行命令',
+      args: '{"cmd":"flutter analyze --no-pub"}',
+      output: '等待用户二次确认后执行高危命令。',
+      durationMs: 0,
+      status: _ChainStepStatus.pendingDanger,
+      dangerous: true,
+    ),
+  ];
+
+  final List<String> _agents = <String>['architect', 'researcher', 'life_companion'];
+  final List<String> _permColumns = <String>['读', '写', '执行', '网络', '设备'];
+  late final Map<String, Map<String, bool>> _matrix =
+      <String, Map<String, bool>>{
+    'architect': <String, bool>{'读': true, '写': true, '执行': false, '网络': true, '设备': false},
+    'researcher': <String, bool>{'读': true, '写': false, '执行': false, '网络': true, '设备': false},
+    'life_companion': <String, bool>{'读': true, '写': true, '执行': false, '网络': false, '设备': true},
+  };
+
+  OxBadgeTone _capTone(String cap) {
+    if (cap == '执行命令' || cap == '执行') return OxBadgeTone.danger;
+    if (cap == '写文件' || cap == '写' || cap == '访问网络' || cap == '网络') {
+      return OxBadgeTone.warning;
+    }
+    if (cap == '设备权限' || cap == '设备') return OxBadgeTone.accent;
+    return OxBadgeTone.neutral;
+  }
+
+  String _sourceLabel(_ToolSource s) {
+    switch (s) {
+      case _ToolSource.builtin:
+        return '内置工具';
+      case _ToolSource.mcp:
+        return 'MCP';
+      case _ToolSource.skills:
+        return 'Skills';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+
+    return OxPageScaffold(
+      title: '工具与执行链',
+      subtitle: '能力声明 · 证据留存 · 权限矩阵',
+      children: [
+        _buildTopViewTabs(t),
+        SizedBox(height: sp.md),
+        if (_viewTab == _ToolViewTab.catalog) _buildCatalogTab(t),
+        if (_viewTab == _ToolViewTab.chain) _buildChainTab(t),
+        if (_viewTab == _ToolViewTab.matrix) _buildMatrixTab(t),
+      ],
+    );
+  }
+
+  Widget _buildTopViewTabs(OxThemeTokens t) {
+    final sp = t.spacing;
+    final tabs = <Map<String, Object>>[
+      <String, Object>{'tab': _ToolViewTab.catalog, 'label': '工具目录'},
+      <String, Object>{'tab': _ToolViewTab.chain, 'label': '执行链时间轴'},
+      <String, Object>{'tab': _ToolViewTab.matrix, 'label': '权限矩阵'},
+    ];
+    return Wrap(
+      spacing: sp.sm,
+      runSpacing: sp.sm,
+      children: tabs.map((entry) {
+        final tab = entry['tab']! as _ToolViewTab;
+        return OxButton(
+          label: entry['label']! as String,
+          tone: _viewTab == tab ? OxButtonTone.primary : OxButtonTone.secondary,
+          onPressed: () => setState(() => _viewTab = tab),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildCatalogTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    final items = _catalog.where((e) => e.source == _sourceTab).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: sp.sm,
+          runSpacing: sp.sm,
+          children: _ToolSource.values.map((s) {
+            return OxButton(
+              label: _sourceLabel(s),
+              tone: _sourceTab == s ? OxButtonTone.primary : OxButtonTone.ghost,
+              onPressed: () => setState(() => _sourceTab = s),
+            );
+          }).toList(),
+        ),
+        SizedBox(height: sp.md),
+        ...items.map((tool) {
+          return Padding(
+            padding: EdgeInsets.only(bottom: sp.sm),
+            child: OxCard(
+              highlighted: tool.dangerous && tool.enabled,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          tool.name,
+                          style: t.typography.cardTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (tool.dangerous) ...[
+                        const OxBadge(label: '高危', tone: OxBadgeTone.danger),
+                        SizedBox(width: sp.xs),
+                      ],
+                      Switch(
+                        value: tool.enabled,
+                        activeThumbColor: tool.dangerous
+                            ? t.colors.danger
+                            : t.colors.accent,
+                        onChanged: (v) async {
+                          if (v && tool.dangerous) {
+                            final ok = await OxDialog.confirm(
+                              context,
+                              title: '启用高危工具：${tool.name}',
+                              message:
+                                  '该工具具备「${tool.capabilities.join(' / ')}」能力，请确认仅在受信任任务中调用。',
+                              confirmLabel: '确认启用',
+                              destructive: true,
+                            );
+                            if (!ok) return;
+                          }
+                          setState(() => tool.enabled = v);
+                        },
+                      ),
+                    ],
+                  ),
+                  Text(tool.description, style: t.typography.bodyMuted),
+                  SizedBox(height: sp.sm),
+                  Wrap(
+                    spacing: sp.xs + 2,
+                    runSpacing: sp.xs,
+                    children: tool.capabilities
+                        .map((cap) => OxBadge(label: cap, tone: _capTone(cap)))
+                        .toList(),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildChainTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: _chainSteps.map((step) {
+        final expanded = _expandedSteps.contains(step.id);
+        final statusBadge = switch (step.status) {
+          _ChainStepStatus.success =>
+            OxBadge(label: '成功 · ${step.durationMs}ms', tone: OxBadgeTone.success),
+          _ChainStepStatus.pendingDanger =>
+            const OxBadge(label: '高危待确认', tone: OxBadgeTone.danger),
+          _ChainStepStatus.failed =>
+            const OxBadge(label: '执行失败', tone: OxBadgeTone.danger),
+          _ChainStepStatus.abandoned =>
+            const OxBadge(label: '已放弃', tone: OxBadgeTone.neutral),
+        };
+
+        return Padding(
+          padding: EdgeInsets.only(bottom: sp.sm),
+          child: OxCard(
+            highlighted: step.status == _ChainStepStatus.pendingDanger ||
+                step.status == _ChainStepStatus.failed,
+            onTap: () => setState(() {
+              expanded
+                  ? _expandedSteps.remove(step.id)
+                  : _expandedSteps.add(step.id);
+            }),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Step ${step.stepNumber} · ${step.toolName}',
+                        style: t.typography.cardTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    statusBadge,
+                  ],
+                ),
+                SizedBox(height: sp.xs),
+                Wrap(
+                  spacing: sp.xs + 2,
+                  children: [
+                    OxBadge(
+                      label: step.capability,
+                      tone: _capTone(step.capability),
+                    ),
+                    if (step.dangerous)
+                      const OxBadge(label: '需二次确认', tone: OxBadgeTone.danger),
+                  ],
+                ),
+                OxCollapsible(
+                  expanded: expanded,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: sp.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('参数：${step.args}', style: t.typography.mono),
+                        SizedBox(height: sp.xs),
+                        Text('输出：${step.output}', style: t.typography.mono),
+                        if (step.status == _ChainStepStatus.failed) ...[
+                          SizedBox(height: sp.sm),
+                          Text(
+                            '失败分类：${step.failureCategory} · 策略：${step.retryStrategy}',
+                            style: t.typography.label.copyWith(
+                              color: t.colors.danger,
+                            ),
+                          ),
+                          SizedBox(height: sp.sm),
+                          Wrap(
+                            spacing: sp.sm,
+                            children: [
+                              OxButton(
+                                label: '立即重试',
+                                onPressed: () => setState(() {
+                                  step.status = _ChainStepStatus.success;
+                                  step.durationMs = 210;
+                                  step.output = 'OK: 重试成功，已获取 4.2 KB 摘要。';
+                                }),
+                              ),
+                              OxButton(
+                                label: '放弃此步',
+                                tone: OxButtonTone.secondary,
+                                onPressed: () => setState(() {
+                                  step.status = _ChainStepStatus.abandoned;
+                                }),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (step.status == _ChainStepStatus.pendingDanger) ...[
+                          SizedBox(height: sp.sm),
+                          OxButton(
+                            label: '二次确认并执行',
+                            tone: OxButtonTone.danger,
+                            onPressed: () async {
+                              final ok = await OxDialog.confirm(
+                                context,
+                                title: '高危命令二次确认',
+                                message: '即将执行：${step.args}',
+                                confirmLabel: '确认执行',
+                                destructive: true,
+                              );
+                              if (!ok) return;
+                              setState(() {
+                                step.status = _ChainStepStatus.success;
+                                step.durationMs = 418;
+                                step.output = 'OK: No issues found!';
+                              });
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildMatrixTab(OxThemeTokens t) {
+    final c = t.colors;
+    final sp = t.spacing;
+
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Agent × 权限矩阵（点击切换）', style: t.typography.sectionTitle),
+          SizedBox(height: sp.sm),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultColumnWidth: const FixedColumnWidth(58),
+              columnWidths: const <int, TableColumnWidth>{
+                0: FixedColumnWidth(116),
+              },
+              border: TableBorder.all(color: c.border),
+              children: <TableRow>[
+                TableRow(
+                  decoration: BoxDecoration(color: c.surfaceSubtle),
+                  children: <Widget>[
+                    Padding(
+                      padding: EdgeInsets.all(sp.sm),
+                      child: Text('Agent', style: t.typography.label),
+                    ),
+                    ..._permColumns.map(
+                      (col) => Padding(
+                        padding: EdgeInsets.all(sp.sm),
+                        child: Text(
+                          col,
+                          style: t.typography.label,
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                ..._agents.map((agent) {
+                  final rowMap = _matrix[agent]!;
+                  return TableRow(
+                    children: <Widget>[
+                      Padding(
+                        padding: EdgeInsets.all(sp.sm),
+                        child: Text(
+                          agent,
+                          style: t.typography.mono,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      ..._permColumns.map((col) {
+                        final allowed = rowMap[col] ?? false;
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () async {
+                            if (!allowed && col == '执行') {
+                              final ok = await OxDialog.confirm(
+                                context,
+                                title: '授予命令执行权限',
+                                message: '确认允许 $agent 执行终端命令？',
+                                destructive: true,
+                              );
+                              if (!ok) return;
+                            }
+                            setState(() => rowMap[col] = !allowed);
+                          },
+                          child: Container(
+                            alignment: Alignment.center,
+                            padding: EdgeInsets.all(sp.sm),
+                            color: allowed ? c.accentSoft : null,
+                            child: Text(
+                              allowed ? '✓' : '—',
+                              style: t.typography.label.copyWith(
+                                color: allowed ? c.accent : c.inkMuted,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

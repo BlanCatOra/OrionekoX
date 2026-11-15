@@ -1,0 +1,17 @@
+name: ox_chat
+description: Ox 聊天组件库。
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.11.0
+  ox_glass:
+    path: ../ox_glass

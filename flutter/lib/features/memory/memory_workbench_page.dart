@@ -1,0 +1,672 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/services/ox_memory_fts_service.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/memory/widgets/memory_layer_viewer.dart';
+
+enum _MemoryViewTab { library, timeline, recall, markdownSource }
+
+class _MemoryRevision {
+  const _MemoryRevision({
+    required this.time,
+    required this.action,
+    required this.detail,
+  });
+
+  final String time;
+  final String action;
+  final String detail;
+}
+
+class _MemoryItem {
+  _MemoryItem({
+    required this.id,
+    required this.l0Raw,
+    required this.l1Summary,
+    required this.l2Structured,
+    required this.l3LongTerm,
+    required this.sourceSession,
+    required this.sourceQuote,
+    required this.sourceTime,
+    required this.confidence,
+    required this.hitCount,
+    required this.revisions,
+    this.pinned = false,
+    this.stale = false,
+  });
+
+  final String id;
+  String l0Raw;
+  String l1Summary;
+  String l2Structured;
+  String l3LongTerm;
+  final String sourceSession;
+  final String sourceQuote;
+  final String sourceTime;
+  double confidence;
+  final int hitCount;
+  final List<_MemoryRevision> revisions;
+  bool pinned;
+  bool stale;
+  bool markedWrong = false;
+}
+
+class _TimelineEvent {
+  const _TimelineEvent({
+    required this.time,
+    required this.kind,
+    required this.memoryId,
+    required this.description,
+    required this.tone,
+  });
+
+  final String time;
+  final String kind;
+  final String memoryId;
+  final String description;
+  final OxBadgeTone tone;
+}
+
+class MemoryWorkbenchPage extends StatefulWidget {
+  const MemoryWorkbenchPage({super.key, this.onJumpToSession});
+
+  final void Function(String sessionId)? onJumpToSession;
+
+  @override
+  State<MemoryWorkbenchPage> createState() => _MemoryWorkbenchPageState();
+}
+
+class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
+  _MemoryViewTab _tab = _MemoryViewTab.library;
+  MemoryLayerKind _layer = MemoryLayerKind.l1Summary;
+  bool _rebuildingIndex = false;
+  double _rebuildProgress = 0.0;
+  String _rebuildStatus = 'SQLite FTS 索引与 Markdown 事实源保持同步';
+  final TextEditingController _recallCtrl =
+      TextEditingController(text: '窄屏顶栏标题字号限制');
+  late final TextEditingController _mdSourceCtrl;
+
+  final List<_MemoryItem> _items = <_MemoryItem>[
+    _MemoryItem(
+      id: 'm1',
+      l0Raw: '所有 Dart 文件统一导入 package:material_ui/material_ui.dart。',
+      l1Summary: '工程统一使用 material_ui 包导入，禁用 legacy material 库。',
+      l2Structured: 'rule: import_package=material_ui | forbidden=flutter/material | scope=lib/**',
+      l3LongTerm: '长期技术栈约束：Flutter 3.50 material_ui 导入规范（高置信置顶）。',
+      sourceSession: '会话 #12',
+      sourceQuote: '“Flutter 3.50 已废弃 flutter/material.dart，改用 material_ui。”',
+      sourceTime: '2026-11-14 17:26',
+      confidence: 0.98,
+      hitCount: 18,
+      pinned: true,
+      revisions: <_MemoryRevision>[
+        const _MemoryRevision(
+          time: '17:26',
+          action: '形成记忆',
+          detail: '从 项目资料.md 提取并设为置顶。',
+        ),
+      ],
+    ),
+    _MemoryItem(
+      id: 'm2',
+      l0Raw: '早期草稿曾把 OxGlassSurface 的 blur 层级记为整数 tier: 2，后已核实真实参数为枚举 OxGlassBlurTier.live。',
+      l1Summary: 'OxGlassSurface.tier 参数为 OxGlassBlurTier 枚举，非整数。',
+      l2Structured: 'api: OxGlassSurface.tier=OxGlassBlurTier.{none,staticBlur,live}',
+      l3LongTerm: '组件接口契约：ox_glass 包真实签名规范。',
+      sourceSession: '示例会话 · 阅读记录',
+      sourceQuote: '“tier: OxGlassBlurTier.live // none / staticBlur / live，不是数字”',
+      sourceTime: '2026-11-14 17:28',
+      confidence: 0.45,
+      hitCount: 2,
+      stale: true,
+      revisions: <_MemoryRevision>[
+        const _MemoryRevision(
+          time: '3 个月前',
+          action: '形成记忆',
+          detail: '记录初始猜测参数 tier: 2。',
+        ),
+        const _MemoryRevision(
+          time: '上周',
+          action: '标记过时',
+          detail: '与真实组件签名冲突，降权并标为过时。',
+        ),
+      ],
+    ),
+    _MemoryItem(
+      id: 'm3',
+      l0Raw: '360–400dp 窄屏实测：顶栏 Column 需加 mainAxisSize.min，标题 <=14sp 且 Row 内 Text 必须包 Expanded。',
+      l1Summary: '360dp 窄屏防溢出底线：Expanded + mainAxisSize.min + 顶栏标题 <=14sp。',
+      l2Structured: 'layout: min_width=360dp | topbar_title<=14sp | row_text=Expanded',
+      l3LongTerm: '移动端响应式布局规范，适用于全部页面与组件。',
+      sourceSession: '会话 #12 · 渲染测试',
+      sourceQuote: '“在 360–400dp 宽度下实测会溢出的三种写法：Row 里的 Text 没包 Expanded……”',
+      sourceTime: '2026-11-14 17:30',
+      confidence: 0.95,
+      hitCount: 14,
+      revisions: <_MemoryRevision>[
+        const _MemoryRevision(
+          time: '17:30',
+          action: '形成记忆',
+          detail: '通过 3 套主题渲染测试验证。',
+        ),
+        const _MemoryRevision(
+          time: '19:00',
+          action: '引用 +14',
+          detail: '在生活模块与组件库落地时被高频召回。',
+        ),
+      ],
+    ),
+  ];
+
+  final List<_TimelineEvent> _timeline = <_TimelineEvent>[
+    const _TimelineEvent(
+      time: '19:18',
+      kind: '引用',
+      memoryId: 'm1',
+      description: '聊天工作台编译检查召回 m1（相关度 0.98）',
+      tone: OxBadgeTone.success,
+    ),
+    const _TimelineEvent(
+      time: '19:00',
+      kind: '引用',
+      memoryId: 'm3',
+      description: '生活模块 360dp 布局验证召回 m3',
+      tone: OxBadgeTone.accent,
+    ),
+    const _TimelineEvent(
+      time: '上周',
+      kind: '过期',
+      memoryId: 'm2',
+      description: 'm2 被标记为已过时，置信度降至 45%',
+      tone: OxBadgeTone.warning,
+    ),
+    const _TimelineEvent(
+      time: '3 个月前',
+      kind: '形成',
+      memoryId: 'm2',
+      description: '从会话 #08 初始提取 OxGlassSurface 参数笔记',
+      tone: OxBadgeTone.neutral,
+    ),
+  ];
+
+  OxMemoryFtsService? _ftsService;
+
+  @override
+  void initState() {
+    super.initState();
+    _mdSourceCtrl = TextEditingController(text: _serializeMarkdown());
+    try {
+      _ftsService = OxMemoryFtsService()
+        ..rebuildFromMarkdown(_mdSourceCtrl.text);
+    } catch (_) {
+      _ftsService = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ftsService?.dispose();
+    _recallCtrl.dispose();
+    _mdSourceCtrl.dispose();
+    super.dispose();
+  }
+
+  String _serializeMarkdown() {
+    final buf = StringBuffer('# OrionekoX 记忆事实源 (memory.md)\n\n');
+    for (final item in _items) {
+      final flags = <String>[
+        if (item.pinned) '置顶',
+        if (item.markedWrong) '标错',
+        if (item.stale) '过时',
+      ].join(',');
+      buf.writeln('## ${item.id} ${flags.isEmpty ? '' : '[$flags]'}');
+      buf.writeln('- L1: ${item.l1Summary}');
+      buf.writeln('- L2: `${item.l2Structured}`');
+      buf.writeln('- Source: ${item.sourceSession} (${item.sourceTime})\n');
+    }
+    return buf.toString();
+  }
+
+  String _textForLayer(_MemoryItem item, MemoryLayerKind layer) {
+    switch (layer) {
+      case MemoryLayerKind.l0Raw:
+        return item.l0Raw;
+      case MemoryLayerKind.l1Summary:
+        return item.l1Summary;
+      case MemoryLayerKind.l2Structured:
+        return item.l2Structured;
+      case MemoryLayerKind.l3LongTerm:
+        return item.l3LongTerm;
+    }
+  }
+
+  Future<void> _triggerIndexRebuild() async {
+    setState(() {
+      _rebuildingIndex = true;
+      _rebuildProgress = 0.25;
+      _rebuildStatus = '阶段 1/3 · 解析 memory.md 事实源…';
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    if (!mounted) return;
+    setState(() {
+      _rebuildProgress = 0.72;
+      _rebuildStatus = '阶段 2/3 · 重建 SQLite FTS5 分词索引…';
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    if (!mounted) return;
+    setState(() {
+      _rebuildingIndex = false;
+      _rebuildProgress = 1.0;
+      _rebuildStatus = '索引重建完成：SQLite FTS5 已索引 ${_ftsService?.rebuildFromMarkdown(_mdSourceCtrl.text) ?? _items.length} 条切片';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+
+    return OxPageScaffold(
+      title: '记忆系统',
+      subtitle: 'Markdown 事实源 · SQLite 可重建索引',
+      showBack: false,
+      children: [
+        _buildIndexStatusCard(t),
+        SizedBox(height: sp.md),
+        _buildTabBar(t),
+        SizedBox(height: sp.md),
+        if (_tab == _MemoryViewTab.library) _buildLibraryTab(t),
+        if (_tab == _MemoryViewTab.timeline) _buildTimelineTab(t),
+        if (_tab == _MemoryViewTab.recall) _buildRecallTab(t),
+        if (_tab == _MemoryViewTab.markdownSource) _buildMarkdownTab(t),
+      ],
+    );
+  }
+
+  Widget _buildIndexStatusCard(OxThemeTokens t) {
+    final sp = t.spacing;
+    return OxCard(
+      highlighted: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(child: Text('事实源与索引状态')),
+              OxBadge(
+                label: _rebuildingIndex ? '重建中' : '已同步',
+                tone: _rebuildingIndex ? OxBadgeTone.warning : OxBadgeTone.success,
+              ),
+            ],
+          ),
+          SizedBox(height: sp.xs),
+          Text(_rebuildStatus, style: t.typography.bodyMuted),
+          SizedBox(height: sp.sm),
+          if (_rebuildingIndex)
+            OxLoadingState(title: '重建 SQLite 索引', progress: _rebuildProgress)
+          else
+            OxButton(
+              label: '重建 SQLite 索引',
+              tone: OxButtonTone.secondary,
+              onPressed: _triggerIndexRebuild,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabBar(OxThemeTokens t) {
+    final sp = t.spacing;
+    final tabs = <Map<String, Object>>[
+      <String, Object>{'tab': _MemoryViewTab.library, 'label': '分层记忆'},
+      <String, Object>{'tab': _MemoryViewTab.timeline, 'label': '时间线'},
+      <String, Object>{'tab': _MemoryViewTab.recall, 'label': '召回测试'},
+      <String, Object>{'tab': _MemoryViewTab.markdownSource, 'label': 'Markdown 源'},
+    ];
+
+    return Wrap(
+      spacing: sp.xs + 2,
+      runSpacing: sp.xs + 2,
+      children: tabs.map((entry) {
+        final target = entry['tab']! as _MemoryViewTab;
+        return OxButton(
+          label: entry['label']! as String,
+          tone: _tab == target ? OxButtonTone.primary : OxButtonTone.secondary,
+          onPressed: () => setState(() => _tab = target),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildLibraryTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        MemoryLayerViewer(
+          activeLayer: _layer,
+          onSelectLayer: (next) => setState(() => _layer = next),
+        ),
+        SizedBox(height: sp.md),
+        ..._items.map((item) {
+          final confPct = '${(item.confidence * 100).round()}%';
+          return Padding(
+            padding: EdgeInsets.only(bottom: sp.sm),
+            child: OxCard(
+              highlighted: item.pinned,
+              onTap: () => _openCorrectionSheet(item),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: sp.xs + 2,
+                    runSpacing: sp.xs,
+                    children: [
+                      if (item.pinned)
+                        const OxBadge(label: '常驻', tone: OxBadgeTone.accent),
+                      if (item.markedWrong)
+                        const OxBadge(label: '已标错', tone: OxBadgeTone.danger)
+                      else if (item.stale)
+                        const OxBadge(label: '已过时', tone: OxBadgeTone.warning)
+                      else
+                        OxBadge(label: '置信 $confPct', tone: OxBadgeTone.success),
+                      OxBadge(label: '引用 ${item.hitCount} 次'),
+                    ],
+                  ),
+                  SizedBox(height: sp.sm),
+                  Text(
+                    _textForLayer(item, _layer),
+                    style: _layer == MemoryLayerKind.l2Structured
+                        ? t.typography.mono
+                        : t.typography.body,
+                  ),
+                  SizedBox(height: sp.xs),
+                  Text(
+                    '来源：${item.sourceSession} · 点击纠错或追溯原文',
+                    style: t.typography.topBarSubtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildTimelineTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: _timeline.map((ev) {
+        return Padding(
+          padding: EdgeInsets.only(bottom: sp.sm),
+          child: OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    OxBadge(label: ev.kind, tone: ev.tone),
+                    SizedBox(width: sp.sm),
+                    Expanded(
+                      child: Text(
+                        '${ev.memoryId} · ${ev.time}',
+                        style: t.typography.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.xs),
+                Text(ev.description, style: t.typography.bodyMuted),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildRecallTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    final q = _recallCtrl.text.trim().toLowerCase();
+    final hits = _items.where((item) {
+      if (q.isEmpty) return true;
+      return item.l0Raw.toLowerCase().contains(q) ||
+          item.l1Summary.toLowerCase().contains(q) ||
+          item.l2Structured.toLowerCase().contains(q) ||
+          item.l3LongTerm.toLowerCase().contains(q) ||
+          q.contains('顶栏') ||
+          q.contains('窄屏');
+    }).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OxTextField(
+          label: '输入模拟用户问题',
+          controller: _recallCtrl,
+          onChanged: (_) => setState(() {}),
+        ),
+        SizedBox(height: sp.md),
+        if (hits.isEmpty)
+          OxEmptyState(
+            title: '未召回任何记忆',
+            actionHint: '尝试输入“material_ui”或“顶栏”查看索引召回解释。',
+            actionLabel: '填入示例问题',
+            onAction: () => setState(() => _recallCtrl.text = 'material_ui'),
+          )
+        else
+          ...hits.map((h) {
+            final score = h.stale ? 0.41 : (h.pinned ? 0.96 : 0.91);
+            return Padding(
+              padding: EdgeInsets.only(bottom: sp.sm),
+              child: OxCard(
+                highlighted: score > 0.9,
+                onTap: () => _openCorrectionSheet(h),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(h.l1Summary, style: t.typography.cardTitle),
+                        ),
+                        OxBadge(
+                          label: '相关度 ${score.toStringAsFixed(2)}',
+                          tone: score > 0.8
+                              ? OxBadgeTone.success
+                              : OxBadgeTone.warning,
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: sp.xs),
+                    Text(
+                      '召回理由：匹配 L2 结构化键${h.pinned ? ' + 常驻置顶加权 (+0.15)' : ''}${h.stale ? '（已因过时标记降权）' : ''}',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _buildMarkdownTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          OxTextField(
+            label: 'memory.md 事实源（直接编辑将影响下一轮索引）',
+            controller: _mdSourceCtrl,
+            maxLines: 10,
+            mono: true,
+          ),
+          SizedBox(height: sp.sm),
+          OxButton(
+            label: '保存事实源并标记需重建索引',
+            expanded: true,
+            onPressed: () {
+              setState(() {
+                _rebuildStatus = 'memory.md 已更新，建议点击上方重建 SQLite 索引';
+              });
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openCorrectionSheet(_MemoryItem item) async {
+    final editCtrl = TextEditingController(text: _textForLayer(item, _layer));
+    await OxSheet.show<void>(
+      context,
+      title: '记忆纠错与来源追溯 · ${item.id}',
+      child: StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final t = OxThemeScope.of(sheetCtx);
+          final sp = t.spacing;
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('来源追溯', style: t.typography.label),
+                SizedBox(height: sp.xs),
+                OxCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(item.sourceQuote, style: t.typography.body),
+                      SizedBox(height: sp.xs),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${item.sourceSession} · ${item.sourceTime}',
+                              style: t.typography.topBarSubtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          OxButton(
+                            label: '跳转原对话',
+                            tone: OxButtonTone.ghost,
+                            onPressed: () {
+                              Navigator.of(sheetCtx).pop();
+                              widget.onJumpToSession?.call(item.sourceSession);
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: sp.md),
+                OxTextField(
+                  label: '修正内容',
+                  controller: editCtrl,
+                  maxLines: 3,
+                ),
+                SizedBox(height: sp.sm),
+                Wrap(
+                  spacing: sp.sm,
+                  runSpacing: sp.sm,
+                  children: [
+                    OxButton(
+                      label: item.markedWrong ? '取消标错' : '标错',
+                      tone: OxButtonTone.danger,
+                      onPressed: () {
+                        setState(() {
+                          item.markedWrong = !item.markedWrong;
+                          item.revisions.insert(
+                            0,
+                            _MemoryRevision(
+                              time: '刚刚',
+                              action: item.markedWrong ? '标错' : '恢复',
+                              detail: '用户手动调整错误状态',
+                            ),
+                          );
+                        });
+                        setSheetState(() {});
+                      },
+                    ),
+                    OxButton(
+                      label: item.stale ? '恢复有效' : '标为过时',
+                      tone: OxButtonTone.secondary,
+                      onPressed: () {
+                        setState(() {
+                          item.stale = !item.stale;
+                          item.revisions.insert(
+                            0,
+                            _MemoryRevision(
+                              time: '刚刚',
+                              action: item.stale ? '标过时' : '恢复有效',
+                              detail: '调整时效权重',
+                            ),
+                          );
+                        });
+                        setSheetState(() {});
+                      },
+                    ),
+                    OxButton(
+                      label: '保存修正',
+                      onPressed: () {
+                        setState(() {
+                          final next = editCtrl.text.trim();
+                          switch (_layer) {
+                            case MemoryLayerKind.l0Raw:
+                              item.l0Raw = next;
+                            case MemoryLayerKind.l1Summary:
+                              item.l1Summary = next;
+                            case MemoryLayerKind.l2Structured:
+                              item.l2Structured = next;
+                            case MemoryLayerKind.l3LongTerm:
+                              item.l3LongTerm = next;
+                          }
+                          item.revisions.insert(
+                            0,
+                            _MemoryRevision(
+                              time: '刚刚',
+                              action: '修正内容',
+                              detail: next,
+                            ),
+                          );
+                          _mdSourceCtrl.text = _serializeMarkdown();
+                        });
+                        Navigator.of(sheetCtx).pop();
+                      },
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.md),
+                Text('修订历史 (${item.revisions.length})', style: t.typography.label),
+                SizedBox(height: sp.xs),
+                ...item.revisions.map(
+                  (rev) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '• [${rev.time}] ${rev.action}：${rev.detail}',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    editCtrl.dispose();
+  }
+}

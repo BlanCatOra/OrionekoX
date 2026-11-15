@@ -1,0 +1,70 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
+
+enum OxBootPhase { coldStart, restoringState, ready }
+
+class OxLifecycleCoordinator with WidgetsBindingObserver {
+  OxLifecycleCoordinator({
+    required this.router,
+    required this.providers,
+    this.onSaveSnapshot,
+    this.onRestoreSnapshot,
+  });
+
+  final OxRouter router;
+  final OxAppProviders providers;
+  final void Function(Map<String, String> snapshot)? onSaveSnapshot;
+  final Map<String, String>? Function()? onRestoreSnapshot;
+
+  OxBootPhase phase = OxBootPhase.coldStart;
+  bool inForeground = true;
+
+  void attach() {
+    WidgetsBinding.instance.addObserver(this);
+    _restoreLastPosition();
+  }
+
+  void detach() {
+    WidgetsBinding.instance.removeObserver(this);
+  }
+
+  void _restoreLastPosition() {
+    phase = OxBootPhase.restoringState;
+    final snap = onRestoreSnapshot?.call();
+    if (snap != null) {
+      final agent = snap['agentId'];
+      final session = snap['sessionId'];
+      final tabName = snap['tab'];
+      if (agent != null) providers.setAgent(agent);
+      if (session != null) providers.setSession(session);
+      if (tabName != null) {
+        final tab = OxMainTab.values.firstWhere(
+          (t) => t.name == tabName,
+          orElse: () => OxMainTab.chat,
+        );
+        router.switchTab(tab);
+      }
+    }
+    phase = OxBootPhase.ready;
+  }
+
+  void persistNow() {
+    onSaveSnapshot?.call(<String, String>{
+      'agentId': providers.currentAgentId,
+      'sessionId': providers.currentSessionId,
+      'tab': router.tab.name,
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      inForeground = false;
+      persistNow();
+    } else if (state == AppLifecycleState.resumed) {
+      inForeground = true;
+    }
+  }
+}

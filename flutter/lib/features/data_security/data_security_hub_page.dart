@@ -1,0 +1,669 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+enum _SecurityTab { overview, backupRestore, privacyCreds, permissions, diagnostics }
+
+enum _ExportScope { all, selectedAgent, settingsOnly }
+
+enum _ExportFormat { oxbakV2, jsonBundle, polarisMarkdown }
+
+enum _ConflictAction { overwrite, keepLocal, skip }
+
+class _StorageSlice {
+  _StorageSlice({
+    required this.id,
+    required this.name,
+    required this.sizeMb,
+    required this.detail,
+    required this.cleanable,
+  });
+
+  final String id;
+  final String name;
+  double sizeMb;
+  final String detail;
+  final bool cleanable;
+}
+
+class _BackupConflict {
+  _BackupConflict({
+    required this.id,
+    required this.itemName,
+    required this.reason,
+  });
+
+  final String id;
+  final String itemName;
+  final String reason;
+  _ConflictAction action = _ConflictAction.keepLocal;
+}
+
+class _CredentialItem {
+  _CredentialItem({
+    required this.id,
+    required this.provider,
+    required this.maskedKey,
+    required this.lastUsed,
+  });
+
+  final String id;
+  final String provider;
+  final String maskedKey;
+  String lastUsed;
+  bool statusOk = true;
+}
+
+class _AgentPermissionScope {
+  _AgentPermissionScope({
+    required this.agentId,
+    required this.fileScope,
+    required this.commandScope,
+    required this.networkScope,
+    required this.deviceScope,
+  });
+
+  final String agentId;
+  String fileScope;
+  String commandScope;
+  String networkScope;
+  String deviceScope;
+}
+
+class DataSecurityHubPage extends StatefulWidget {
+  const DataSecurityHubPage({super.key});
+
+  @override
+  State<DataSecurityHubPage> createState() => _DataSecurityHubPageState();
+}
+
+class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
+  _SecurityTab _tab = _SecurityTab.overview;
+
+  final List<_StorageSlice> _storage = <_StorageSlice>[
+    _StorageSlice(
+      id: 'st_chat',
+      name: '会话记录',
+      sizeMb: 4.8,
+      detail: '28 个会话 · 640 条消息',
+      cleanable: false,
+    ),
+    _StorageSlice(
+      id: 'st_mem',
+      name: '记忆事实源',
+      sizeMb: 1.2,
+      detail: '64 条 L0–L3 记忆与修订历史',
+      cleanable: false,
+    ),
+    _StorageSlice(
+      id: 'st_att',
+      name: '附件与图片',
+      sizeMb: 9.6,
+      detail: '含 6.2 MB 可清理临时缩略图',
+      cleanable: true,
+    ),
+    _StorageSlice(
+      id: 'st_cache',
+      name: '模型与网络缓存',
+      sizeMb: 3.4,
+      detail: '临时响应片段与渲染缓存',
+      cleanable: true,
+    ),
+    _StorageSlice(
+      id: 'st_db',
+      name: 'SQLite 索引库',
+      sizeMb: 2.8,
+      detail: 'FTS5 全文索引（可重建）',
+      cleanable: false,
+    ),
+  ];
+
+  _ExportScope _exportScope = _ExportScope.all;
+  _ExportFormat _exportFormat = _ExportFormat.oxbakV2;
+  bool _preflightReady = false;
+  bool _restoring = false;
+  double _restoreProgress = 0.0;
+  String? _restoreSummary;
+
+  final List<_BackupConflict> _conflicts = <_BackupConflict>[
+    _BackupConflict(
+      id: 'cf1',
+      itemName: '请求超时设置 (30s -> 60s)',
+      reason: '备份文件与本地设定不同',
+    ),
+    _BackupConflict(
+      id: 'cf2',
+      itemName: 'Agent「architect」系统提示词',
+      reason: '本地版本更新于 2 小时前',
+    ),
+  ];
+
+  String _retentionPolicy = '永久保留';
+  String _logLevel = 'INFO';
+  bool _telemetryEnabled = false;
+  final List<_CredentialItem> _credentials = <_CredentialItem>[
+    _CredentialItem(
+      id: 'cr1',
+      provider: 'Google Gemini',
+      maskedKey: 'AIza••••7F2A',
+      lastUsed: '10 分钟前',
+    ),
+    _CredentialItem(
+      id: 'cr2',
+      provider: 'Anthropic Claude',
+      maskedKey: 'sk-ant••••91C0',
+      lastUsed: '2 天前',
+    ),
+  ];
+
+  final List<_AgentPermissionScope> _permScopes = <_AgentPermissionScope>[
+    _AgentPermissionScope(
+      agentId: 'architect',
+      fileScope: 'lib/** (读写)',
+      commandScope: 'flutter analyze (需确认)',
+      networkScope: '仅官方 API 端点',
+      deviceScope: '剪贴板只读',
+    ),
+    _AgentPermissionScope(
+      agentId: 'researcher',
+      fileScope: 'docs/** (只读)',
+      commandScope: '禁止执行',
+      networkScope: '公开网页检索 (MCP)',
+      deviceScope: '禁止访问',
+    ),
+  ];
+
+  bool _showInspector = false;
+  bool _showLogs = false;
+
+  double get _totalMb => _storage.fold<double>(0.0, (sum, s) => sum + s.sizeMb);
+
+  String _scopeLabel(_ExportScope s) {
+    switch (s) {
+      case _ExportScope.all:
+        return '全部数据';
+      case _ExportScope.selectedAgent:
+        return '指定 Agent';
+      case _ExportScope.settingsOnly:
+        return '仅设置';
+    }
+  }
+
+  String _formatLabel(_ExportFormat f) {
+    switch (f) {
+      case _ExportFormat.oxbakV2:
+        return '.oxbak v2';
+      case _ExportFormat.jsonBundle:
+        return 'JSON 归档';
+      case _ExportFormat.polarisMarkdown:
+        return 'Polaris MD 包';
+    }
+  }
+
+  Future<void> _cleanCaches() async {
+    final ok = await OxDialog.confirm(
+      context,
+      title: '清理临时缓存',
+      message: '将清理临时缩略图与网络缓存（约 9.6 MB），不会删除会话与记忆。',
+      confirmLabel: '确认清理',
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _storage[2].sizeMb = 3.4;
+      _storage[3].sizeMb = 0.0;
+    });
+  }
+
+  Future<void> _runRestore() async {
+    setState(() {
+      _restoring = true;
+      _restoreProgress = 0.35;
+      _restoreSummary = null;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    setState(() => _restoreProgress = 0.85);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    final overwrites =
+        _conflicts.where((c) => c.action == _ConflictAction.overwrite).length;
+    final kept =
+        _conflicts.where((c) => c.action == _ConflictAction.keepLocal).length;
+    setState(() {
+      _restoring = false;
+      _restoreProgress = 1.0;
+      _restoreSummary = '恢复完成：覆盖 $overwrites 项，保留本地 $kept 项，跳过 1 个缺失原件。';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+
+    return OxPageScaffold(
+      title: '数据、安全与诊断',
+      subtitle: '总占用 ${_totalMb.toStringAsFixed(1)} MB · 本地优先',
+      children: [
+        _buildTabs(t),
+        SizedBox(height: sp.md),
+        if (_tab == _SecurityTab.overview) _buildOverviewTab(t),
+        if (_tab == _SecurityTab.backupRestore) _buildBackupTab(t),
+        if (_tab == _SecurityTab.privacyCreds) _buildPrivacyTab(t),
+        if (_tab == _SecurityTab.permissions) _buildPermissionsTab(t),
+        if (_tab == _SecurityTab.diagnostics) _buildDiagnosticsTab(t),
+      ],
+    );
+  }
+
+  Widget _buildTabs(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Wrap(
+      spacing: sp.xs + 2,
+      runSpacing: sp.xs + 2,
+      children: [
+        OxButton(
+          label: '数据概览',
+          tone: _tab == _SecurityTab.overview
+              ? OxButtonTone.primary
+              : OxButtonTone.secondary,
+          onPressed: () => setState(() => _tab = _SecurityTab.overview),
+        ),
+        OxButton(
+          label: '备份恢复',
+          tone: _tab == _SecurityTab.backupRestore
+              ? OxButtonTone.primary
+              : OxButtonTone.secondary,
+          onPressed: () => setState(() => _tab = _SecurityTab.backupRestore),
+        ),
+        OxButton(
+          label: '隐私与凭据',
+          tone: _tab == _SecurityTab.privacyCreds
+              ? OxButtonTone.primary
+              : OxButtonTone.secondary,
+          onPressed: () => setState(() => _tab = _SecurityTab.privacyCreds),
+        ),
+        OxButton(
+          label: '权限范围',
+          tone: _tab == _SecurityTab.permissions
+              ? OxButtonTone.primary
+              : OxButtonTone.secondary,
+          onPressed: () => setState(() => _tab = _SecurityTab.permissions),
+        ),
+        OxButton(
+          label: '诊断崩溃',
+          tone: _tab == _SecurityTab.diagnostics
+              ? OxButtonTone.primary
+              : OxButtonTone.secondary,
+          onPressed: () => setState(() => _tab = _SecurityTab.diagnostics),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOverviewTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    final total = _totalMb <= 0 ? 1.0 : _totalMb;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OxCard(
+          highlighted: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '本地空间占用：${_totalMb.toStringAsFixed(1)} MB',
+                      style: t.typography.sectionTitle,
+                    ),
+                  ),
+                  const OxBadge(label: '本地存储', tone: OxBadgeTone.success),
+                ],
+              ),
+              SizedBox(height: sp.sm),
+              ..._storage.map((s) {
+                final ratio = (s.sizeMb / total).clamp(0.0, 1.0);
+                return Padding(
+                  padding: EdgeInsets.only(bottom: sp.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(child: Text(s.name, style: t.typography.label)),
+                          Text('${s.sizeMb.toStringAsFixed(1)} MB',
+                              style: t.typography.mono),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      ClipRRect(
+                        borderRadius: t.radius.chipBorderRadius,
+                        child: LinearProgressIndicator(
+                          value: ratio,
+                          minHeight: 6,
+                          backgroundColor: t.colors.surfaceSubtle,
+                          valueColor:
+                              AlwaysStoppedAnimation<Color>(t.colors.accent),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(s.detail, style: t.typography.topBarSubtitle),
+                    ],
+                  ),
+                );
+              }),
+              OxButton(
+                label: '执行一键清理建议',
+                expanded: true,
+                onPressed: _cleanCaches,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBackupTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    final estSize = switch (_exportScope) {
+      _ExportScope.all => '12.4 MB',
+      _ExportScope.selectedAgent => '3.1 MB',
+      _ExportScope.settingsOnly => '180 KB',
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('导出备份（预计 $estSize）', style: t.typography.sectionTitle),
+              SizedBox(height: sp.sm),
+              Wrap(
+                spacing: sp.xs + 2,
+                runSpacing: sp.xs + 2,
+                children: _ExportScope.values.map((s) {
+                  return OxButton(
+                    label: _scopeLabel(s),
+                    tone: _exportScope == s
+                        ? OxButtonTone.primary
+                        : OxButtonTone.secondary,
+                    onPressed: () => setState(() => _exportScope = s),
+                  );
+                }).toList(),
+              ),
+              SizedBox(height: sp.sm),
+              Wrap(
+                spacing: sp.xs + 2,
+                runSpacing: sp.xs + 2,
+                children: _ExportFormat.values.map((f) {
+                  return OxButton(
+                    label: _formatLabel(f),
+                    tone: _exportFormat == f
+                        ? OxButtonTone.primary
+                        : OxButtonTone.ghost,
+                    onPressed: () => setState(() => _exportFormat = f),
+                  );
+                }).toList(),
+              ),
+              SizedBox(height: sp.sm),
+              OxButton(
+                label: '生成并导出 ${_formatLabel(_exportFormat)}',
+                expanded: true,
+                onPressed: () {},
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          highlighted: _preflightReady,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('导入与恢复预检', style: t.typography.sectionTitle),
+              SizedBox(height: sp.sm),
+              if (!_preflightReady)
+                OxButton(
+                  label: '选择备份文件并预检 (orionekox_20261114.oxbak)',
+                  tone: OxButtonTone.secondary,
+                  expanded: true,
+                  onPressed: () => setState(() => _preflightReady = true),
+                )
+              else ...[
+                const Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OxBadge(label: '格式 .oxbak v2', tone: OxBadgeTone.success),
+                    OxBadge(label: '版本兼容', tone: OxBadgeTone.success),
+                    OxBadge(label: '冲突 2 项', tone: OxBadgeTone.warning),
+                    OxBadge(label: '缺失原件 1 项', tone: OxBadgeTone.danger),
+                  ],
+                ),
+                SizedBox(height: sp.sm),
+                ..._conflicts.map((cf) {
+                  return Padding(
+                    padding: EdgeInsets.only(bottom: sp.xs),
+                    child: OxListTile(
+                      title: cf.itemName,
+                      subtitle: cf.reason,
+                      trailing: OxButton(
+                        label: cf.action == _ConflictAction.overwrite
+                            ? '覆盖'
+                            : (cf.action == _ConflictAction.keepLocal
+                                ? '保留本地'
+                                : '跳过'),
+                        tone: OxButtonTone.ghost,
+                        onPressed: () => setState(() {
+                          final next =
+                              (cf.action.index + 1) % _ConflictAction.values.length;
+                          cf.action = _ConflictAction.values[next];
+                        }),
+                      ),
+                    ),
+                  );
+                }),
+                if (_restoring)
+                  OxLoadingState(title: '正在执行恢复', progress: _restoreProgress)
+                else if (_restoreSummary != null)
+                  OxBadge(label: _restoreSummary!, tone: OxBadgeTone.success)
+                else
+                  OxButton(
+                    label: '按上述策略执行恢复',
+                    expanded: true,
+                    onPressed: _runRestore,
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPrivacyTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('隐私与留存策略', style: t.typography.sectionTitle),
+              SizedBox(height: sp.sm),
+              Wrap(
+                spacing: sp.xs + 2,
+                children: <String>['永久保留', '90 天自动清理', '30 天自动清理'].map((p) {
+                  return OxButton(
+                    label: p,
+                    tone: _retentionPolicy == p
+                        ? OxButtonTone.primary
+                        : OxButtonTone.secondary,
+                    onPressed: () => setState(() => _retentionPolicy = p),
+                  );
+                }).toList(),
+              ),
+              SizedBox(height: sp.sm),
+              Wrap(
+                spacing: sp.xs + 2,
+                children: <String>['WARN', 'INFO', 'DEBUG'].map((lvl) {
+                  return OxButton(
+                    label: '日志: $lvl',
+                    tone: _logLevel == lvl
+                        ? OxButtonTone.primary
+                        : OxButtonTone.ghost,
+                    onPressed: () => setState(() => _logLevel = lvl),
+                  );
+                }).toList(),
+              ),
+              OxListTile(
+                title: '匿名遥测',
+                subtitle: _telemetryEnabled ? '已开启' : '已关闭（零数据上传）',
+                trailing: Switch(
+                  value: _telemetryEnabled,
+                  activeThumbColor: t.colors.accent,
+                  onChanged: (v) => setState(() => _telemetryEnabled = v),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: _credentials.map((cred) {
+              return OxListTile(
+                title: cred.provider,
+                subtitle: '${cred.maskedKey} · 最后使用 ${cred.lastUsed}',
+                trailing: OxButton(
+                  label: '删除',
+                  tone: OxButtonTone.ghost,
+                  onPressed: () =>
+                      setState(() => _credentials.removeWhere((c) => c.id == cred.id)),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPermissionsTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: _permScopes.map((p) {
+        return Padding(
+          padding: EdgeInsets.only(bottom: sp.sm),
+          child: OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Agent: ${p.agentId}', style: t.typography.cardTitle),
+                SizedBox(height: sp.xs),
+                OxListTile(title: '文件范围', subtitle: p.fileScope),
+                OxListTile(title: '命令执行', subtitle: p.commandScope),
+                OxListTile(title: '网络访问', subtitle: p.networkScope),
+                OxListTile(title: '设备权限', subtitle: p.deviceScope),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildDiagnosticsTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
+                title: '性能指标',
+                subtitle: '59.8 FPS · 内存 116 MB · SQLite 2.8 MB',
+                trailing: OxBadge(label: '健康', tone: OxBadgeTone.success),
+              ),
+              OxListTile(
+                title: '崩溃记录 (近 30 天)',
+                subtitle: '0 次未捕获异常',
+                trailing: OxBadge(label: '0 崩溃', tone: OxBadgeTone.success),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              OxListTile(
+                title: '请求检查器（默认收起）',
+                trailing: OxBadge(
+                  label: _showInspector ? '收起' : '展开',
+                  tone: OxBadgeTone.accent,
+                ),
+                onTap: () => setState(() => _showInspector = !_showInspector),
+              ),
+              OxCollapsible(
+                expanded: _showInspector,
+                child: Padding(
+                  padding: EdgeInsets.only(top: sp.xs),
+                  child: Text(
+                    '{"model":"gemini-2.5-pro","temperature":0.3,"auth":"***REDACTED***"}',
+                    style: t.typography.mono,
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: '脱敏日志查看与导出',
+                trailing: OxBadge(
+                  label: _showLogs ? '收起' : '展开',
+                  tone: OxBadgeTone.accent,
+                ),
+                onTap: () => setState(() => _showLogs = !_showLogs),
+              ),
+              OxCollapsible(
+                expanded: _showLogs,
+                child: Padding(
+                  padding: EdgeInsets.only(top: sp.xs),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '[02:26:12] POST /v1beta -> 200 (184ms)\n[02:26:15] token=AIza***REDACTED***',
+                        style: t.typography.mono,
+                      ),
+                      SizedBox(height: sp.sm),
+                      OxButton(
+                        label: '导出脱敏日志',
+                        tone: OxButtonTone.secondary,
+                        onPressed: () {},
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

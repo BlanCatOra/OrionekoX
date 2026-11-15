@@ -1,0 +1,428 @@
+import 'package:material_ui/material_ui.dart';
+import '../../../../core/design_tokens/ox_theme_scope.dart';
+import '../../../../core/design_tokens/ox_tokens.dart';
+
+class PaperInkHomePage extends StatefulWidget {
+  const PaperInkHomePage({
+    super.key,
+    this.onOpenAgentEdit,
+    this.onOpenSearch,
+    this.onSelectSession,
+  });
+
+  final VoidCallback? onOpenAgentEdit;
+  final VoidCallback? onOpenSearch;
+  final ValueChanged<String>? onSelectSession;
+
+  @override
+  State<PaperInkHomePage> createState() => _PaperInkHomePageState();
+}
+
+class _PaperInkHomePageState extends State<PaperInkHomePage> {
+  int _selectedFilterIndex = 0;
+
+  static const List<String> _filters = <String>[
+    '全部',
+    '进行中',
+    '草稿',
+  ];
+
+  static const List<_HomeAgentSummary> _agents = <_HomeAgentSummary>[
+    _HomeAgentSummary(
+      id: 'researcher',
+      name: '文献与综述助手',
+      role: '深度检索 · 结构化摘要',
+      status: '在线',
+      updatedAt: '10 分钟前',
+    ),
+    _HomeAgentSummary(
+      id: 'architect',
+      name: '系统架构审阅者',
+      role: '接口校验 · 约束检查',
+      status: '待命',
+      updatedAt: '2 小时前',
+    ),
+  ];
+
+  static const List<_HomeSessionItem> _sessions = <_HomeSessionItem>[
+    _HomeSessionItem(
+      id: 's1',
+      title: '设计令牌迁移与窄屏适配检查',
+      snippet: '已验证 360dp 宽度下顶栏与卡片行内溢出边界。',
+      time: '17:10',
+      tag: '进行中',
+    ),
+    _HomeSessionItem(
+      id: 's2',
+      title: 'Agent 系统提示词与工具权限矩阵',
+      snippet: '完成只读检索与写入确认策略拆分。',
+      time: '昨天',
+      tag: '草稿',
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
+
+    return Scaffold(
+      backgroundColor: c.canvas,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildTopBar(t),
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: sp.pageHorizontal,
+                  vertical: sp.md,
+                ),
+                children: [
+                  _buildSearchBar(t),
+                  SizedBox(height: sp.sectionGap),
+                  _buildSectionHeader(
+                    t,
+                    title: '常用 Agent',
+                    actionLabel: '新建 / 编辑',
+                    onAction: widget.onOpenAgentEdit,
+                  ),
+                  SizedBox(height: sp.sm),
+                  ..._agents.map((agent) => Padding(
+                        padding: EdgeInsets.only(bottom: sp.sm),
+                        child: _buildAgentCard(t, agent),
+                      )),
+                  SizedBox(height: sp.sectionGap - sp.sm),
+                  _buildSectionHeader(t, title: '近期会话'),
+                  SizedBox(height: sp.sm),
+                  _buildFilterRow(t),
+                  SizedBox(height: sp.md),
+                  ..._filteredSessions().map((item) => Padding(
+                        padding: EdgeInsets.only(bottom: sp.sm),
+                        child: _buildSessionCard(t, item),
+                      )),
+                  SizedBox(height: sp.xl),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar(OxThemeTokens t) {
+    final c = t.colors;
+    final sp = t.spacing;
+    final ty = t.typography;
+
+    return Container(
+      height: sp.topBarHeight,
+      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(bottom: BorderSide(color: c.border, width: 1)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '工作台 · 纸墨版',
+                  style: ty.topBarTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Token Driven Workspace',
+                  style: ty.topBarSubtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: sp.sm),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onOpenAgentEdit,
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.xs + 2),
+              decoration: BoxDecoration(
+                color: c.accent,
+                borderRadius: t.radius.chipBorderRadius,
+              ),
+              child: Text(
+                '编辑 Agent',
+                style: ty.label.copyWith(color: c.accentOn),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchBar(OxThemeTokens t) {
+    final c = t.colors;
+    final sp = t.spacing;
+    final ty = t.typography;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onOpenSearch,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.md),
+        decoration: BoxDecoration(
+          color: c.surfaceElevated,
+          borderRadius: t.radius.controlBorderRadius,
+          border: Border.all(color: c.border),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.search, size: 18, color: c.inkMuted),
+            SizedBox(width: sp.sm),
+            Expanded(
+              child: Text(
+                '搜索会话、Agent 或命令…',
+                style: ty.bodyMuted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            SizedBox(width: sp.sm),
+            Container(
+              padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: 2),
+              decoration: BoxDecoration(
+                color: c.surfaceSubtle,
+                borderRadius: t.radius.chipBorderRadius,
+              ),
+              child: Text('⌘K', style: ty.label),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionHeader(
+    OxThemeTokens t, {
+    required String title,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    final c = t.colors;
+    final ty = t.typography;
+
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: ty.sectionTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (actionLabel != null)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onAction,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: t.spacing.xs),
+              child: Text(
+                actionLabel,
+                style: ty.label.copyWith(color: c.accent),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildAgentCard(OxThemeTokens t, _HomeAgentSummary agent) {
+    final c = t.colors;
+    final sp = t.spacing;
+    final ty = t.typography;
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: t.radius.cardBorderRadius,
+        onTap: widget.onOpenAgentEdit,
+        child: Container(
+          padding: EdgeInsets.all(sp.cardPadding),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: t.radius.cardBorderRadius,
+            border: Border.all(color: c.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      agent.name,
+                      style: ty.cardTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  SizedBox(width: sp.sm),
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: c.accentSoft,
+                      borderRadius: t.radius.chipBorderRadius,
+                    ),
+                    child: Text(
+                      agent.status,
+                      style: ty.label.copyWith(color: c.accent),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: sp.xs),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      agent.role,
+                      style: ty.bodyMuted,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  SizedBox(width: sp.sm),
+                  Text(agent.updatedAt, style: ty.topBarSubtitle),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterRow(OxThemeTokens t) {
+    final c = t.colors;
+    final sp = t.spacing;
+    final ty = t.typography;
+
+    return Wrap(
+      spacing: sp.sm,
+      runSpacing: sp.sm,
+      children: List<Widget>.generate(_filters.length, (index) {
+        final selected = index == _selectedFilterIndex;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _selectedFilterIndex = index),
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.xs + 2),
+            decoration: BoxDecoration(
+              color: selected ? c.inkPrimary : c.surfaceSubtle,
+              borderRadius: t.radius.chipBorderRadius,
+              border: Border.all(color: selected ? c.inkPrimary : c.border),
+            ),
+            child: Text(
+              _filters[index],
+              style: ty.label.copyWith(
+                color: selected ? c.surface : c.inkSecondary,
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
+  List<_HomeSessionItem> _filteredSessions() {
+    if (_selectedFilterIndex == 0) return _sessions;
+    final target = _filters[_selectedFilterIndex];
+    return _sessions.where((s) => s.tag == target).toList();
+  }
+
+  Widget _buildSessionCard(OxThemeTokens t, _HomeSessionItem item) {
+    final c = t.colors;
+    final sp = t.spacing;
+    final ty = t.typography;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => widget.onSelectSession?.call(item.id),
+      child: Container(
+        padding: EdgeInsets.all(sp.cardPadding),
+        decoration: BoxDecoration(
+          color: c.surfaceElevated,
+          borderRadius: t.radius.cardBorderRadius,
+          border: Border.all(color: c.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.title,
+                    style: ty.cardTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                SizedBox(width: sp.sm),
+                Text(item.time, style: ty.topBarSubtitle),
+              ],
+            ),
+            SizedBox(height: sp.xs),
+            Text(
+              item.snippet,
+              style: ty.bodyMuted,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeAgentSummary {
+  const _HomeAgentSummary({
+    required this.id,
+    required this.name,
+    required this.role,
+    required this.status,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final String role;
+  final String status;
+  final String updatedAt;
+}
+
+class _HomeSessionItem {
+  const _HomeSessionItem({
+    required this.id,
+    required this.title,
+    required this.snippet,
+    required this.time,
+    required this.tag,
+  });
+
+  final String id;
+  final String title;
+  final String snippet;
+  final String time;
+  final String tag;
+}

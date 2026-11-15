@@ -1,0 +1,198 @@
+import 'package:material_ui/material_ui.dart';
+
+enum OnboardingStep {
+  openSourceNotice,
+  legalDisclaimer,
+  connectionMode,
+  credentials,
+  firstAgent,
+  ready,
+}
+
+enum ConnectionMode {
+  apiKeyDirect,
+  localContainer,
+  lanService,
+}
+
+@immutable
+class OnboardingDraft {
+  const OnboardingDraft({
+    this.currentStep = OnboardingStep.openSourceNotice,
+    this.acceptedOpenSource = false,
+    this.acceptedLegal = false,
+    this.connectionMode = ConnectionMode.apiKeyDirect,
+    this.apiProvider = 'Gemini',
+    this.apiKey = '',
+    this.apiBaseUrl = '',
+    this.containerEndpoint = 'unix:///var/run/docker.sock',
+    this.containerImage = 'ghcr.io/orionekox/runtime:latest',
+    this.lanHost = 'http://10.0.2.2:8080',
+    this.lanToken = '',
+    this.agentName = '默认助手',
+    this.agentPrompt = '保持简洁、诚实，优先核验本地与已授权上下文。',
+    this.resumedFromDisk = false,
+  });
+
+  final OnboardingStep currentStep;
+  final bool acceptedOpenSource;
+  final bool acceptedLegal;
+  final ConnectionMode connectionMode;
+  final String apiProvider;
+  final String apiKey;
+  final String apiBaseUrl;
+  final String containerEndpoint;
+  final String containerImage;
+  final String lanHost;
+  final String lanToken;
+  final String agentName;
+  final String agentPrompt;
+  final bool resumedFromDisk;
+
+  OnboardingDraft copyWith({
+    OnboardingStep? currentStep,
+    bool? acceptedOpenSource,
+    bool? acceptedLegal,
+    ConnectionMode? connectionMode,
+    String? apiProvider,
+    String? apiKey,
+    String? apiBaseUrl,
+    String? containerEndpoint,
+    String? containerImage,
+    String? lanHost,
+    String? lanToken,
+    String? agentName,
+    String? agentPrompt,
+    bool? resumedFromDisk,
+  }) {
+    return OnboardingDraft(
+      currentStep: currentStep ?? this.currentStep,
+      acceptedOpenSource: acceptedOpenSource ?? this.acceptedOpenSource,
+      acceptedLegal: acceptedLegal ?? this.acceptedLegal,
+      connectionMode: connectionMode ?? this.connectionMode,
+      apiProvider: apiProvider ?? this.apiProvider,
+      apiKey: apiKey ?? this.apiKey,
+      apiBaseUrl: apiBaseUrl ?? this.apiBaseUrl,
+      containerEndpoint: containerEndpoint ?? this.containerEndpoint,
+      containerImage: containerImage ?? this.containerImage,
+      lanHost: lanHost ?? this.lanHost,
+      lanToken: lanToken ?? this.lanToken,
+      agentName: agentName ?? this.agentName,
+      agentPrompt: agentPrompt ?? this.agentPrompt,
+      resumedFromDisk: resumedFromDisk ?? this.resumedFromDisk,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'currentStep': currentStep.name,
+      'acceptedOpenSource': acceptedOpenSource,
+      'acceptedLegal': acceptedLegal,
+      'connectionMode': connectionMode.name,
+      'apiProvider': apiProvider,
+      'apiKey': apiKey,
+      'apiBaseUrl': apiBaseUrl,
+      'containerEndpoint': containerEndpoint,
+      'containerImage': containerImage,
+      'lanHost': lanHost,
+      'lanToken': lanToken,
+      'agentName': agentName,
+      'agentPrompt': agentPrompt,
+    };
+  }
+
+  factory OnboardingDraft.fromJson(Map<String, dynamic> json) {
+    final stepName = json['currentStep'] as String?;
+    final modeName = json['connectionMode'] as String?;
+    return OnboardingDraft(
+      currentStep: OnboardingStep.values.firstWhere(
+        (e) => e.name == stepName,
+        orElse: () => OnboardingStep.openSourceNotice,
+      ),
+      acceptedOpenSource: (json['acceptedOpenSource'] as bool?) ?? false,
+      acceptedLegal: (json['acceptedLegal'] as bool?) ?? false,
+      connectionMode: ConnectionMode.values.firstWhere(
+        (e) => e.name == modeName,
+        orElse: () => ConnectionMode.apiKeyDirect,
+      ),
+      apiProvider: (json['apiProvider'] as String?) ?? 'Gemini',
+      apiKey: (json['apiKey'] as String?) ?? '',
+      apiBaseUrl: (json['apiBaseUrl'] as String?) ?? '',
+      containerEndpoint:
+          (json['containerEndpoint'] as String?) ?? 'unix:///var/run/docker.sock',
+      containerImage: (json['containerImage'] as String?) ??
+          'ghcr.io/orionekox/runtime:latest',
+      lanHost: (json['lanHost'] as String?) ?? 'http://10.0.2.2:8080',
+      lanToken: (json['lanToken'] as String?) ?? '',
+      agentName: (json['agentName'] as String?) ?? '默认助手',
+      agentPrompt: (json['agentPrompt'] as String?) ??
+          '保持简洁、诚实，优先核验本地与已授权上下文。',
+      resumedFromDisk: true,
+    );
+  }
+}
+
+class OnboardingController extends ChangeNotifier {
+  OnboardingController({
+    Map<String, dynamic>? initialSnapshot,
+    this.onPersist,
+  }) : _draft = initialSnapshot != null
+            ? OnboardingDraft.fromJson(initialSnapshot)
+            : const OnboardingDraft();
+
+  OnboardingDraft _draft;
+  final void Function(Map<String, dynamic> snapshot)? onPersist;
+
+  OnboardingDraft get draft => _draft;
+
+  bool get canGoBack => _draft.currentStep.index > 0;
+
+  bool get canProceed {
+    switch (_draft.currentStep) {
+      case OnboardingStep.openSourceNotice:
+        return _draft.acceptedOpenSource;
+      case OnboardingStep.legalDisclaimer:
+        return _draft.acceptedLegal;
+      case OnboardingStep.connectionMode:
+        return true;
+      case OnboardingStep.credentials:
+        switch (_draft.connectionMode) {
+          case ConnectionMode.apiKeyDirect:
+            return _draft.apiKey.trim().isNotEmpty;
+          case ConnectionMode.localContainer:
+            return _draft.containerEndpoint.trim().isNotEmpty;
+          case ConnectionMode.lanService:
+            return _draft.lanHost.trim().isNotEmpty;
+        }
+      case OnboardingStep.firstAgent:
+        return _draft.agentName.trim().isNotEmpty;
+      case OnboardingStep.ready:
+        return true;
+    }
+  }
+
+  void update(OnboardingDraft Function(OnboardingDraft current) transform) {
+    _draft = transform(_draft);
+    onPersist?.call(_draft.toJson());
+    notifyListeners();
+  }
+
+  void next() {
+    if (!canProceed) return;
+    final nextIndex = _draft.currentStep.index + 1;
+    if (nextIndex < OnboardingStep.values.length) {
+      update((d) => d.copyWith(currentStep: OnboardingStep.values[nextIndex]));
+    }
+  }
+
+  void back() {
+    final prevIndex = _draft.currentStep.index - 1;
+    if (prevIndex >= 0) {
+      update((d) => d.copyWith(currentStep: OnboardingStep.values[prevIndex]));
+    }
+  }
+
+  void jumpTo(OnboardingStep step) {
+    update((d) => d.copyWith(currentStep: step));
+  }
+}

@@ -1,0 +1,633 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+enum _AgentTab { list, personaAndDocs, quiz, stats }
+
+class _AgentProfile {
+  _AgentProfile({
+    required this.id,
+    required this.name,
+    required this.avatarCode,
+    required this.model,
+    required this.status,
+    required this.roleDesc,
+    required this.docs,
+    required this.tools,
+    required this.dialogCount,
+    required this.tokenCountK,
+    required this.toolCallCount,
+  });
+
+  final String id;
+  String name;
+  String avatarCode;
+  String model;
+  String status;
+  String roleDesc;
+  final Map<String, String> docs;
+  final List<String> tools;
+  final int dialogCount;
+  final int tokenCountK;
+  final int toolCallCount;
+}
+
+class AgentWorkspacePage extends StatefulWidget {
+  const AgentWorkspacePage({super.key});
+
+  @override
+  State<AgentWorkspacePage> createState() => _AgentWorkspacePageState();
+}
+
+class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
+  _AgentTab _tab = _AgentTab.list;
+  bool _gridCards = true;
+  int _selectedIndex = 0;
+  bool _structuredMode = true;
+  String _activeDocKey = 'agents.md';
+
+  final TextEditingController _structRoleCtrl =
+      TextEditingController(text: '严谨的 Flutter 架构与前端协作者');
+  final TextEditingController _structRuleCtrl =
+      TextEditingController(text: '禁止使用 flutter/material.dart；360dp 下绝不溢出。');
+  final TextEditingController _structToneCtrl =
+      TextEditingController(text: '直接、克制、零废话。');
+
+  final Map<int, String> _quizAnswers = <int, String>{};
+
+  static const Map<String, String> _docExplanations = <String, String>{
+    'agents.md': '定义 Agent 的核心职责、可用工具契约与协作边界。',
+    'memory.md': '仅归属当前 Agent 的私有长期记忆事实源，与其他 Agent 严格隔离。',
+    'soul.md': '不可轻易妥协的价值底线、诚实原则与安全红线。',
+    'waifu.md': '可选的情感陪伴与互动语气设定文件，不影响工程工具链。',
+  };
+
+  static const List<Map<String, Object>> _quizQuestions = <Map<String, Object>>[
+    <String, Object>{'q': '1. 回复长度偏好', 'opts': <String>['精炼要点', '详细展开']},
+    <String, Object>{'q': '2. 遇到信息缺口时', 'opts': <String>['先追问确认', '先给方案再标假设']},
+    <String, Object>{'q': '3. 语气温度', 'opts': <String>['冷静专业', '温和同伴']},
+    <String, Object>{'q': '4. 代码交付习惯', 'opts': <String>['完整可编译文件', '关键 diff 片段']},
+    <String, Object>{'q': '5. 纠错反馈方式', 'opts': <String>['直接指出错误', '委婉建议']},
+    <String, Object>{'q': '6. 记忆写入策略', 'opts': <String>['高置信自动记', '每次询问确认']},
+    <String, Object>{'q': '7. 工具调用倾向', 'opts': <String>['先检索再回答', '仅明确要求时调用']},
+    <String, Object>{'q': '8. 思考过程展示', 'opts': <String>['默认折叠', '默认展开']},
+    <String, Object>{'q': '9. 风险操作态度', 'opts': <String>['严格二次确认', '低风险自动放行']},
+    <String, Object>{'q': '10. 引用标注风格', 'opts': <String>['每条附来源', '仅总结附出处']},
+    <String, Object>{'q': '11. 创意发散度', 'opts': <String>['保守求稳', '适度发散']},
+    <String, Object>{'q': '12. 夜间静默偏好', 'opts': <String>['减少主动打扰', '保持实时通知']},
+  ];
+
+  final List<_AgentProfile> _agents = <_AgentProfile>[
+    _AgentProfile(
+      id: 'architect',
+      name: '架构审阅者',
+      avatarCode: 'AR',
+      model: 'gemini-2.5-pro',
+      status: '在线',
+      roleDesc: '令牌系统 · 静态分析 · 接口校验',
+      docs: <String, String>{
+        'agents.md': '# agents.md\n- 职责：代码结构与接口约束审阅\n- 工具：workspace_reader, flutter_analyze',
+        'memory.md': '# memory.md\n- 本 Agent 仅记录工程架构与编译规范。',
+        'soul.md': '# soul.md\n- 不捏造未验证的 API；发现隐患直接指出。',
+        'waifu.md': '# waifu.md\n- 未启用陪伴模式，保持技术协作语气。',
+      },
+      tools: <String>['workspace_reader', 'flutter_analyze'],
+      dialogCount: 42,
+      tokenCountK: 246,
+      toolCallCount: 129,
+    ),
+    _AgentProfile(
+      id: 'researcher',
+      name: '文献综述助手',
+      avatarCode: 'RS',
+      model: 'claude-3-7-sonnet',
+      status: '待命',
+      roleDesc: '一手来源核验 · 结构化摘要',
+      docs: <String, String>{
+        'agents.md': '# agents.md\n- 职责：深度检索与对比分析',
+        'memory.md': '# memory.md\n- 私有文献索引与引用偏好。',
+        'soul.md': '# soul.md\n- 无出处不引用，区分原文与推论。',
+        'waifu.md': '# waifu.md\n- 书卷气、克制、条理清晰。',
+      },
+      tools: <String>['fetch-server', 'report-writing'],
+      dialogCount: 19,
+      tokenCountK: 118,
+      toolCallCount: 64,
+    ),
+  ];
+
+  _AgentProfile get _current => _agents[_selectedIndex];
+
+  @override
+  void dispose() {
+    _structRoleCtrl.dispose();
+    _structRuleCtrl.dispose();
+    _structToneCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+
+    return OxPageScaffold(
+      title: 'Agent 工作区',
+      subtitle: '当前：${_current.name} (${_current.model}) · 隔离生效',
+      trailing: OxButton(
+        label: '新建',
+        tone: OxButtonTone.ghost,
+        onPressed: _openCreateWizard,
+      ),
+      children: [
+        _buildTopTabs(t),
+        SizedBox(height: sp.md),
+        if (_tab == _AgentTab.list) _buildListTab(t),
+        if (_tab == _AgentTab.personaAndDocs) _buildPersonaDocsTab(t),
+        if (_tab == _AgentTab.quiz) _buildQuizTab(t),
+        if (_tab == _AgentTab.stats) _buildStatsTab(t),
+      ],
+    );
+  }
+
+  Widget _buildTopTabs(OxThemeTokens t) {
+    final sp = t.spacing;
+    final tabs = <Map<String, Object>>[
+      <String, Object>{'tab': _AgentTab.list, 'label': 'Agent 列表'},
+      <String, Object>{'tab': _AgentTab.personaAndDocs, 'label': '人设与设定文件'},
+      <String, Object>{'tab': _AgentTab.quiz, 'label': '性格问卷 (12题)'},
+      <String, Object>{'tab': _AgentTab.stats, 'label': '使用统计'},
+    ];
+    return Wrap(
+      spacing: sp.xs + 2,
+      runSpacing: sp.xs + 2,
+      children: tabs.map((entry) {
+        final tab = entry['tab']! as _AgentTab;
+        return OxButton(
+          label: entry['label']! as String,
+          tone: _tab == tab ? OxButtonTone.primary : OxButtonTone.secondary,
+          onPressed: () => setState(() => _tab = tab),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildListTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('全部 Agent (${_agents.length})',
+                  style: t.typography.sectionTitle),
+            ),
+            OxButton(
+              label: _gridCards ? '切为列表视图' : '切为卡片视图',
+              tone: OxButtonTone.ghost,
+              onPressed: () => setState(() => _gridCards = !_gridCards),
+            ),
+          ],
+        ),
+        SizedBox(height: sp.sm),
+        ...List<Widget>.generate(_agents.length, (i) {
+          final a = _agents[i];
+          final active = i == _selectedIndex;
+          if (!_gridCards) {
+            return Padding(
+              padding: EdgeInsets.only(bottom: sp.xs),
+              child: OxCard(
+                padding: EdgeInsets.zero,
+                highlighted: active,
+                child: OxListTile(
+                  leading: _buildAvatar(t, a.avatarCode),
+                  title: a.name,
+                  subtitle: '${a.model} · ${a.status}',
+                  trailing: OxBadge(
+                    label: active ? '当前' : '切换',
+                    tone: active ? OxBadgeTone.accent : OxBadgeTone.neutral,
+                  ),
+                  onTap: () => setState(() => _selectedIndex = i),
+                ),
+              ),
+            );
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(bottom: sp.sm),
+            child: OxCard(
+              highlighted: active,
+              onTap: () => setState(() => _selectedIndex = i),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      _buildAvatar(t, a.avatarCode),
+                      SizedBox(width: sp.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(a.name, style: t.typography.cardTitle),
+                            Text('${a.model} · ${a.status}',
+                                style: t.typography.topBarSubtitle),
+                          ],
+                        ),
+                      ),
+                      OxBadge(
+                        label: active ? '使用中' : a.status,
+                        tone: active ? OxBadgeTone.accent : OxBadgeTone.success,
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: sp.sm),
+                  Text(a.roleDesc, style: t.typography.bodyMuted),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildAvatar(OxThemeTokens t, String code) {
+    return Container(
+      width: 36,
+      height: 36,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: t.colors.accentSoft,
+        borderRadius: t.radius.controlBorderRadius,
+        border: Border.all(color: t.colors.accent),
+      ),
+      child: Text(
+        code,
+        style: t.typography.label.copyWith(color: t.colors.accent),
+      ),
+    );
+  }
+
+  Widget _buildPersonaDocsTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('人设编辑模式', style: t.typography.sectionTitle),
+            ),
+            OxButton(
+              label: _structuredMode ? '切为自由文本' : '切为结构化区块',
+              tone: OxButtonTone.secondary,
+              onPressed: () => setState(() => _structuredMode = !_structuredMode),
+            ),
+          ],
+        ),
+        SizedBox(height: sp.sm),
+        if (_structuredMode)
+          OxCard(
+            child: Column(
+              children: [
+                OxTextField(label: '身份定位', controller: _structRoleCtrl, maxLines: 2),
+                SizedBox(height: sp.sm),
+                OxTextField(label: '行为约束', controller: _structRuleCtrl, maxLines: 2),
+                SizedBox(height: sp.sm),
+                OxTextField(label: '表达风格', controller: _structToneCtrl, maxLines: 2),
+              ],
+            ),
+          )
+        else
+          OxCard(
+            child: OxTextField(
+              label: '自由文本 System Prompt',
+              initialValue:
+                  '${_structRoleCtrl.text}\n\n${_structRuleCtrl.text}\n\n${_structToneCtrl.text}',
+              maxLines: 6,
+              mono: true,
+            ),
+          ),
+        SizedBox(height: sp.md),
+        Text('四个设定文件（按 Agent 隔离）', style: t.typography.sectionTitle),
+        SizedBox(height: sp.sm),
+        Wrap(
+          spacing: sp.xs + 2,
+          runSpacing: sp.xs + 2,
+          children: _current.docs.keys.map((key) {
+            return OxButton(
+              label: key,
+              tone: _activeDocKey == key
+                  ? OxButtonTone.primary
+                  : OxButtonTone.secondary,
+              onPressed: () => setState(() => _activeDocKey = key),
+            );
+          }).toList(),
+        ),
+        SizedBox(height: sp.sm),
+        OxCard(
+          highlighted: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _docExplanations[_activeDocKey] ?? '',
+                style: t.typography.bodyMuted,
+              ),
+              SizedBox(height: sp.sm),
+              OxTextField(
+                key: ValueKey<String>('${_current.id}_$_activeDocKey'),
+                label: '${_current.id} / $_activeDocKey',
+                initialValue: _current.docs[_activeDocKey],
+                maxLines: 5,
+                mono: true,
+                onChanged: (v) => _current.docs[_activeDocKey] = v,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQuizTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '性格问卷（已答 ${_quizAnswers.length}/${_quizQuestions.length} 题）',
+          style: t.typography.sectionTitle,
+        ),
+        SizedBox(height: sp.sm),
+        ...List<Widget>.generate(_quizQuestions.length, (i) {
+          final q = _quizQuestions[i];
+          final opts = q['opts']! as List<String>;
+          return Padding(
+            padding: EdgeInsets.only(bottom: sp.sm),
+            child: OxCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(q['q']! as String, style: t.typography.cardTitle),
+                  SizedBox(height: sp.xs),
+                  Wrap(
+                    spacing: sp.sm,
+                    runSpacing: sp.xs,
+                    children: opts.map((opt) {
+                      return OxButton(
+                        label: opt,
+                        tone: _quizAnswers[i] == opt
+                            ? OxButtonTone.primary
+                            : OxButtonTone.secondary,
+                        onPressed: () => setState(() => _quizAnswers[i] = opt),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+        OxButton(
+          label: '根据问卷生成并写入人设',
+          expanded: true,
+          onPressed: () {
+            final summary = _quizAnswers.values.isEmpty
+                ? '默认均衡风格'
+                : _quizAnswers.values.join(' · ');
+            setState(() {
+              _structToneCtrl.text = summary;
+              _tab = _AgentTab.personaAndDocs;
+            });
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatsTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    const hourlyBars = <int>[12, 18, 9, 26, 44, 68, 82, 54];
+    const hourLabels = <String>['09', '11', '13', '15', '17', '19', '21', '23'];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: OxCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('总对话数', style: t.typography.label),
+                    Text('${_current.dialogCount}', style: t.typography.display),
+                  ],
+                ),
+              ),
+            ),
+            SizedBox(width: sp.sm),
+            Expanded(
+              child: OxCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Token 消耗', style: t.typography.label),
+                    Text('${_current.tokenCountK}k', style: t.typography.display),
+                  ],
+                ),
+              ),
+            ),
+            SizedBox(width: sp.sm),
+            Expanded(
+              child: OxCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('工具调用', style: t.typography.label),
+                    Text('${_current.toolCallCount}', style: t.typography.display),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('近期活跃时段分布', style: t.typography.sectionTitle),
+              SizedBox(height: sp.md),
+              SizedBox(
+                height: 96,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: List<Widget>.generate(hourlyBars.length, (i) {
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Container(
+                              height: hourlyBars[i].toDouble() * 0.85,
+                              decoration: BoxDecoration(
+                                color: hourlyBars[i] > 60
+                                    ? t.colors.accent
+                                    : t.colors.accentSoft,
+                                borderRadius: t.radius.chipBorderRadius,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(hourLabels[i], style: t.typography.topBarSubtitle),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openCreateWizard() async {
+    int step = 0;
+    String avatarCode = 'NX';
+    final nameCtrl = TextEditingController(text: '新协作者');
+    String model = 'gemini-2.5-pro';
+    final promptCtrl = TextEditingController(text: '简洁、诚实、优先核验上下文。');
+    bool allowReader = true;
+
+    await OxSheet.show<void>(
+      context,
+      title: '创建 Agent 向导',
+      child: StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final t = OxThemeScope.of(ctx);
+          final sp = t.spacing;
+          const stepTitles = <String>[
+            '1/6 头像与裁剪',
+            '2/6 命名',
+            '3/6 选择模型',
+            '4/6 初始人设',
+            '5/6 工具授权',
+            '6/6 确认完成',
+          ];
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              OxBadge(label: stepTitles[step], tone: OxBadgeTone.accent),
+              SizedBox(height: sp.md),
+              if (step == 0)
+                Wrap(
+                  spacing: sp.sm,
+                  children: <String>['NX', 'AI', 'OX', 'DEV'].map((code) {
+                    return OxButton(
+                      label: '裁切头像: $code',
+                      tone: avatarCode == code
+                          ? OxButtonTone.primary
+                          : OxButtonTone.secondary,
+                      onPressed: () => setSheetState(() => avatarCode = code),
+                    );
+                  }).toList(),
+                )
+              else if (step == 1)
+                OxTextField(label: 'Agent 名称', controller: nameCtrl)
+              else if (step == 2)
+                Wrap(
+                  spacing: sp.sm,
+                  children: <String>['gemini-2.5-pro', 'claude-3-7-sonnet']
+                      .map((m) {
+                    return OxButton(
+                      label: m,
+                      tone: model == m
+                          ? OxButtonTone.primary
+                          : OxButtonTone.secondary,
+                      onPressed: () => setSheetState(() => model = m),
+                    );
+                  }).toList(),
+                )
+              else if (step == 3)
+                OxTextField(label: '初始系统指令', controller: promptCtrl, maxLines: 3)
+              else if (step == 4)
+                OxListTile(
+                  title: 'workspace_reader (读文件)',
+                  trailing: Switch(
+                    value: allowReader,
+                    activeThumbColor: t.colors.accent,
+                    onChanged: (v) => setSheetState(() => allowReader = v),
+                  ),
+                )
+              else
+                Text(
+                  '即将创建：${nameCtrl.text} ($model)',
+                  style: t.typography.body,
+                ),
+              SizedBox(height: sp.md),
+              Row(
+                children: [
+                  if (step > 0)
+                    OxButton(
+                      label: '上一步',
+                      tone: OxButtonTone.secondary,
+                      onPressed: () => setSheetState(() => step -= 1),
+                    ),
+                  const Spacer(),
+                  OxButton(
+                    label: step == 5 ? '完成创建' : '下一步',
+                    onPressed: () {
+                      if (step < 5) {
+                        setSheetState(() => step += 1);
+                      } else {
+                        setState(() {
+                          _agents.add(
+                            _AgentProfile(
+                              id: 'ag_${DateTime.now().millisecondsSinceEpoch}',
+                              name: nameCtrl.text.trim(),
+                              avatarCode: avatarCode,
+                              model: model,
+                              status: '在线',
+                              roleDesc: promptCtrl.text.trim(),
+                              docs: <String, String>{
+                                'agents.md': promptCtrl.text.trim(),
+                                'memory.md': '# 私有记忆',
+                                'soul.md': '# 核心边界',
+                                'waifu.md': '# 互动风格',
+                              },
+                              tools: allowReader
+                                  ? <String>['workspace_reader']
+                                  : <String>[],
+                              dialogCount: 0,
+                              tokenCountK: 0,
+                              toolCallCount: 0,
+                            ),
+                          );
+                          _selectedIndex = _agents.length - 1;
+                        });
+                        Navigator.of(ctx).pop();
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    nameCtrl.dispose();
+    promptCtrl.dispose();
+  }
+}

@@ -50,3 +50,17 @@ docs/REPOSITORY-MIGRATION.md
 OxUI-重写/
 02-GitHub规范.md
 *-构建报告.md
+
+# Flutter 前端构建产物
+flutter/build/
+flutter/.dart_tool/
+flutter/.flutter-plugins
+flutter/.flutter-plugins-dependencies
+flutter/.fvm/
+flutter/android/.gradle/
+flutter/android/build/
+flutter/android/.cxx/
+flutter/android/app/.cxx/
+flutter/android/local.properties
+flutter/linux/flutter/ephemeral/
+flutter/shots/

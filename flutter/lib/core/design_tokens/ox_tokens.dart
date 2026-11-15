@@ -1,0 +1,415 @@
+import 'package:material_ui/material_ui.dart';
+
+/// 语义化颜色令牌，覆盖背景、阅读面、操作面、文字三级、边线、选中、焦点与状态角色。
+@immutable
+class OxColorTokens {
+  const OxColorTokens({
+    required this.canvas,
+    required this.surface,
+    required this.surfaceElevated,
+    required this.surfaceSubtle,
+    required this.inkPrimary,
+    required this.inkSecondary,
+    required this.inkMuted,
+    required this.accent,
+    required this.accentOn,
+    required this.accentSoft,
+    required this.border,
+    required this.borderStrong,
+    required this.danger,
+    required this.success,
+    required this.warning,
+    required this.glassTint,
+    required this.glassFallback,
+    required this.glassBorder,
+    required this.glassHighlight,
+    this.readingSurface = const Color(0xFF14171E),
+    this.actionSurface = const Color(0xCC1E222E),
+    this.focusRing = const Color(0xFF6BA6FF),
+    this.selectionBg = const Color(0x2E6BA6FF),
+    this.disabledInk = const Color(0xFF5D6474),
+    this.disabledBg = const Color(0xFF1A1D24),
+    this.info = const Color(0xFF60A5FA),
+  });
+
+  final Color canvas;
+  final Color surface;
+  final Color surfaceElevated;
+  final Color surfaceSubtle;
+  final Color inkPrimary;
+  final Color inkSecondary;
+  final Color inkMuted;
+  final Color accent;
+  final Color accentOn;
+  final Color accentSoft;
+  final Color border;
+  final Color borderStrong;
+  final Color danger;
+  final Color success;
+  final Color warning;
+  final Color glassTint;
+  final Color glassFallback;
+  final Color glassBorder;
+  final Color glassHighlight;
+
+  /// 长文阅读面底色，保证高对比与低眩光。
+  final Color readingSurface;
+
+  /// 悬浮胶囊与导航操作面底色。
+  final Color actionSurface;
+
+  /// 键盘与读屏焦点环颜色。
+  final Color focusRing;
+
+  /// 文本或列表选中背景。
+  final Color selectionBg;
+
+  /// 禁用态文字与图标颜色。
+  final Color disabledInk;
+
+  /// 禁用态容器底色。
+  final Color disabledBg;
+
+  /// 提示信息状态色。
+  final Color info;
+
+  OxColorTokens lerp(OxColorTokens other, double t) {
+    return OxColorTokens(
+      canvas: Color.lerp(canvas, other.canvas, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      surfaceElevated: Color.lerp(surfaceElevated, other.surfaceElevated, t)!,
+      surfaceSubtle: Color.lerp(surfaceSubtle, other.surfaceSubtle, t)!,
+      inkPrimary: Color.lerp(inkPrimary, other.inkPrimary, t)!,
+      inkSecondary: Color.lerp(inkSecondary, other.inkSecondary, t)!,
+      inkMuted: Color.lerp(inkMuted, other.inkMuted, t)!,
+      accent: Color.lerp(accent, other.accent, t)!,
+      accentOn: Color.lerp(accentOn, other.accentOn, t)!,
+      accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
+      border: Color.lerp(border, other.border, t)!,
+      borderStrong: Color.lerp(borderStrong, other.borderStrong, t)!,
+      danger: Color.lerp(danger, other.danger, t)!,
+      success: Color.lerp(success, other.success, t)!,
+      warning: Color.lerp(warning, other.warning, t)!,
+      glassTint: Color.lerp(glassTint, other.glassTint, t)!,
+      glassFallback: Color.lerp(glassFallback, other.glassFallback, t)!,
+      glassBorder: Color.lerp(glassBorder, other.glassBorder, t)!,
+      glassHighlight: Color.lerp(glassHighlight, other.glassHighlight, t)!,
+      readingSurface: Color.lerp(readingSurface, other.readingSurface, t)!,
+      actionSurface: Color.lerp(actionSurface, other.actionSurface, t)!,
+      focusRing: Color.lerp(focusRing, other.focusRing, t)!,
+      selectionBg: Color.lerp(selectionBg, other.selectionBg, t)!,
+      disabledInk: Color.lerp(disabledInk, other.disabledInk, t)!,
+      disabledBg: Color.lerp(disabledBg, other.disabledBg, t)!,
+      info: Color.lerp(info, other.info, t)!,
+    );
+  }
+}
+
+/// 排版层级令牌：标题、正文、辅助、时间、标签、代码。
+@immutable
+class OxTypographyTokens {
+  const OxTypographyTokens({
+    required this.display,
+    required this.sectionTitle,
+    required this.topBarTitle,
+    required this.topBarSubtitle,
+    required this.cardTitle,
+    required this.body,
+    required this.bodyMuted,
+    required this.label,
+    required this.mono,
+    this.bodyReading,
+    this.timestamp,
+  });
+
+  final TextStyle display;
+  final TextStyle sectionTitle;
+  final TextStyle topBarTitle;
+  final TextStyle topBarSubtitle;
+  final TextStyle cardTitle;
+  final TextStyle body;
+  final TextStyle bodyMuted;
+  final TextStyle label;
+  final TextStyle mono;
+
+  /// 长文阅读正文样式。为 null 时由 [resolvedBodyReading] 从 [body] 派生。
+  final TextStyle? bodyReading;
+
+  /// 时间戳与元信息样式。为 null 时由 [resolvedTimestamp] 从 [topBarSubtitle] 派生。
+  final TextStyle? timestamp;
+
+  /// 长文阅读正文样式（15.5sp / 1.55 行高），适合中文连续阅读。
+  TextStyle get resolvedBodyReading =>
+      bodyReading ?? body.copyWith(fontSize: 15.5, height: 1.55);
+
+  /// 时间戳与元信息样式，保持等宽对齐感。
+  TextStyle get resolvedTimestamp =>
+      timestamp ?? topBarSubtitle.copyWith(fontSize: 11.0, height: 1.2);
+
+  OxTypographyTokens scaled(double factor) {
+    if ((factor - 1.0).abs() < 0.01) return this;
+    TextStyle scaleStyle(TextStyle s) {
+      final base = s.fontSize ?? 14.0;
+      return s.copyWith(fontSize: base * factor);
+    }
+
+    return OxTypographyTokens(
+      display: scaleStyle(display),
+      sectionTitle: scaleStyle(sectionTitle),
+      topBarTitle: topBarTitle,
+      topBarSubtitle: topBarSubtitle,
+      cardTitle: scaleStyle(cardTitle),
+      body: scaleStyle(body),
+      bodyMuted: scaleStyle(bodyMuted),
+      label: scaleStyle(label),
+      mono: scaleStyle(mono),
+      bodyReading: scaleStyle(resolvedBodyReading),
+      timestamp: timestamp,
+    );
+  }
+
+  OxTypographyTokens lerp(OxTypographyTokens other, double t) {
+    return OxTypographyTokens(
+      display: TextStyle.lerp(display, other.display, t)!,
+      sectionTitle: TextStyle.lerp(sectionTitle, other.sectionTitle, t)!,
+      topBarTitle: TextStyle.lerp(topBarTitle, other.topBarTitle, t)!,
+      topBarSubtitle: TextStyle.lerp(topBarSubtitle, other.topBarSubtitle, t)!,
+      cardTitle: TextStyle.lerp(cardTitle, other.cardTitle, t)!,
+      body: TextStyle.lerp(body, other.body, t)!,
+      bodyMuted: TextStyle.lerp(bodyMuted, other.bodyMuted, t)!,
+      label: TextStyle.lerp(label, other.label, t)!,
+      mono: TextStyle.lerp(mono, other.mono, t)!,
+      bodyReading: TextStyle.lerp(resolvedBodyReading, other.resolvedBodyReading, t)!,
+      timestamp: TextStyle.lerp(resolvedTimestamp, other.resolvedTimestamp, t)!,
+    );
+  }
+}
+
+/// 间距分层令牌：控件内、同组字段、不同分组、页面边缘与悬浮安全区。
+@immutable
+class OxSpacingTokens {
+  const OxSpacingTokens({
+    this.xs = 4.0,
+    this.sm = 8.0,
+    this.md = 12.0,
+    this.lg = 16.0,
+    this.xl = 24.0,
+    this.pageHorizontal = 16.0,
+    this.cardPadding = 14.0,
+    this.sectionGap = 20.0,
+    this.topBarHeight = 56.0,
+    this.inline = 4.0,
+    this.controlInner = 10.0,
+    this.fieldGroup = 12.0,
+    this.floatingInset = 12.0,
+    this.safeBottomBuffer = 24.0,
+  });
+
+  final double xs;
+  final double sm;
+  final double md;
+  final double lg;
+  final double xl;
+  final double pageHorizontal;
+  final double cardPadding;
+  final double sectionGap;
+  final double topBarHeight;
+  final double inline;
+  final double controlInner;
+  final double fieldGroup;
+  final double floatingInset;
+  final double safeBottomBuffer;
+}
+
+@immutable
+class OxRadiusTokens {
+  const OxRadiusTokens({
+    this.sm = 6.0,
+    this.md = 12.0,
+    this.lg = 16.0,
+    this.capsule = 24.0,
+    this.pill = 999.0,
+  });
+
+  final double sm;
+  final double md;
+  final double lg;
+  final double capsule;
+  final double pill;
+
+  BorderRadius get cardBorderRadius => BorderRadius.all(Radius.circular(lg));
+  BorderRadius get controlBorderRadius => BorderRadius.all(Radius.circular(md));
+  BorderRadius get chipBorderRadius => BorderRadius.all(Radius.circular(sm));
+  BorderRadius get capsuleBorderRadius =>
+      BorderRadius.all(Radius.circular(capsule));
+}
+
+/// 组件几何令牌：触控高度、图标尺寸、描边宽度与悬浮抬升。
+@immutable
+class OxComponentTokens {
+  const OxComponentTokens({
+    this.buttonMinHeight = 48.0,
+    this.rowMinHeight = 48.0,
+    this.iconSm = 16.0,
+    this.iconMd = 20.0,
+    this.iconLg = 24.0,
+    this.borderThin = 1.0,
+    this.borderFocus = 1.5,
+    this.floatingElevation = 8.0,
+  });
+
+  final double buttonMinHeight;
+  final double rowMinHeight;
+  final double iconSm;
+  final double iconMd;
+  final double iconLg;
+  final double borderThin;
+  final double borderFocus;
+  final double floatingElevation;
+}
+
+/// 材质与光学规则令牌。
+@immutable
+class OxGlassTokens {
+  const OxGlassTokens({
+    required this.blurSigma,
+    required this.saturation,
+    required this.borderWidth,
+    this.defaultBackgroundIntensity = 1.0,
+    this.overlayScrimOpacity = 0.56,
+  });
+
+  final double blurSigma;
+  final double saturation;
+  final double borderWidth;
+  final double defaultBackgroundIntensity;
+  final double overlayScrimOpacity;
+}
+
+/// 动效时序令牌（毫秒）。
+@immutable
+class OxMotionTokens {
+  const OxMotionTokens({
+    this.stateMs = 120,
+    this.selectionMs = 180,
+    this.pageEntranceMs = 220,
+    this.saveFeedbackMs = 160,
+    this.errorMs = 240,
+    this.dismissMs = 180,
+  });
+
+  final int stateMs;
+  final int selectionMs;
+  final int pageEntranceMs;
+  final int saveFeedbackMs;
+  final int errorMs;
+  final int dismissMs;
+}
+
+@immutable
+class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
+  const OxThemeTokens({
+    required this.id,
+    required this.brightness,
+    required this.colors,
+    required this.typography,
+    required this.spacing,
+    required this.radius,
+    required this.glass,
+    this.components = const OxComponentTokens(),
+    this.motion = const OxMotionTokens(),
+  });
+
+  final String id;
+  final Brightness brightness;
+  final OxColorTokens colors;
+  final OxTypographyTokens typography;
+  final OxSpacingTokens spacing;
+  final OxRadiusTokens radius;
+  final OxGlassTokens glass;
+  final OxComponentTokens components;
+  final OxMotionTokens motion;
+
+  /// 按字号倍率与高对比度选项生成适配后的令牌快照。
+  OxThemeTokens withAccessibility({
+    double fontScale = 1.0,
+    bool highContrast = false,
+  }) {
+    final scaledType = typography.scaled(fontScale);
+    if (!highContrast) {
+      return copyWith(typography: scaledType);
+    }
+    return copyWith(
+      typography: scaledType,
+      colors: OxColorTokens(
+        canvas: colors.canvas,
+        surface: colors.surface,
+        surfaceElevated: colors.surfaceElevated,
+        surfaceSubtle: colors.surfaceSubtle,
+        inkPrimary: colors.inkPrimary,
+        inkSecondary: colors.inkPrimary,
+        inkMuted: colors.inkSecondary,
+        accent: colors.accent,
+        accentOn: colors.accentOn,
+        accentSoft: colors.accentSoft,
+        border: colors.borderStrong,
+        borderStrong: colors.inkSecondary,
+        danger: colors.danger,
+        success: colors.success,
+        warning: colors.warning,
+        glassTint: colors.glassTint,
+        glassFallback: colors.glassFallback,
+        glassBorder: colors.borderStrong,
+        glassHighlight: colors.glassHighlight,
+        readingSurface: colors.readingSurface,
+        actionSurface: colors.actionSurface,
+        focusRing: colors.focusRing,
+        selectionBg: colors.selectionBg,
+        disabledInk: colors.disabledInk,
+        disabledBg: colors.disabledBg,
+        info: colors.info,
+      ),
+    );
+  }
+
+  @override
+  OxThemeTokens copyWith({
+    String? id,
+    Brightness? brightness,
+    OxColorTokens? colors,
+    OxTypographyTokens? typography,
+    OxSpacingTokens? spacing,
+    OxRadiusTokens? radius,
+    OxGlassTokens? glass,
+    OxComponentTokens? components,
+    OxMotionTokens? motion,
+  }) {
+    return OxThemeTokens(
+      id: id ?? this.id,
+      brightness: brightness ?? this.brightness,
+      colors: colors ?? this.colors,
+      typography: typography ?? this.typography,
+      spacing: spacing ?? this.spacing,
+      radius: radius ?? this.radius,
+      glass: glass ?? this.glass,
+      components: components ?? this.components,
+      motion: motion ?? this.motion,
+    );
+  }
+
+  @override
+  OxThemeTokens lerp(ThemeExtension<OxThemeTokens>? other, double t) {
+    if (other is! OxThemeTokens) return this;
+    return OxThemeTokens(
+      id: t < 0.5 ? id : other.id,
+      brightness: t < 0.5 ? brightness : other.brightness,
+      colors: colors.lerp(other.colors, t),
+      typography: typography.lerp(other.typography, t),
+      spacing: t < 0.5 ? spacing : other.spacing,
+      radius: t < 0.5 ? radius : other.radius,
+      glass: t < 0.5 ? glass : other.glass,
+      components: t < 0.5 ? components : other.components,
+      motion: t < 0.5 ? motion : other.motion,
+    );
+  }
+}
