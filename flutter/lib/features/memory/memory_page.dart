@@ -446,12 +446,17 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   Future<void> _openMemoryDetail(_MemoryRecord r) async {
-    final editController = TextEditingController(text: _contentForLayer(r));
     await OxSheet.show<void>(
       context,
       title: '记忆详情与溯源',
-      child: StatefulBuilder(
-        builder: (sheetCtx, setSheetState) {
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: _contentForLayer(r)),
+        ],
+        builder: (_, ctrls) {
+          final editController = ctrls.first;
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheetState) {
           final t = OxThemeScope.of(sheetCtx);
           final sp = t.spacing;
           return Column(
@@ -546,9 +551,10 @@ class _MemoryPageState extends State<MemoryPage> {
               ),
             ],
           );
+            },
+          );
         },
       ),
     );
-    editController.dispose();
   }
 }

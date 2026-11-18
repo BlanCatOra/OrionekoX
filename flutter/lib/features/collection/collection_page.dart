@@ -448,15 +448,22 @@ class _CollectionPageState extends State<CollectionPage> {
 
   Future<void> _openSaveFromChatSheet() async {
     CollectionKind kind = CollectionKind.card;
-    final titleCtrl = TextEditingController(text: '新对话产出卡片');
-    final excerptCtrl = TextEditingController(text: '从当前对话提取的可复用结论。');
-    final tagCtrl = TextEditingController(text: '对话摘录');
 
     await OxSheet.show<void>(
       context,
       title: '从对话保存为对象',
-      child: StatefulBuilder(
-        builder: (ctx, setSheetState) {
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: '新对话产出卡片'),
+          TextEditingController(text: '从当前对话提取的可复用结论。'),
+          TextEditingController(text: '对话摘录'),
+        ],
+        builder: (_, ctrls) {
+          final titleCtrl = ctrls[0];
+          final excerptCtrl = ctrls[1];
+          final tagCtrl = ctrls[2];
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
           final sp = OxThemeScope.of(ctx).spacing;
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -506,11 +513,10 @@ class _CollectionPageState extends State<CollectionPage> {
               ),
             ],
           );
+            },
+          );
         },
       ),
     );
-    titleCtrl.dispose();
-    excerptCtrl.dispose();
-    tagCtrl.dispose();
   }
 }

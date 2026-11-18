@@ -6,7 +6,7 @@ import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:ox_glass/ox_glass.dart';
 
-/// 供 OxShell 向下传递二级路由返回回调，使 OxPageScaffold 在壳内也能显示返回箭头。
+/// 供 OxShell 向下传递二级路由返回回调，使 OxPageScaffold 及自建顶栏页在壳内也能显示返回箭头。
 class OxShellPopScope extends InheritedWidget {
   const OxShellPopScope({
     super.key,
@@ -25,6 +25,89 @@ class OxShellPopScope extends InheritedWidget {
   @override
   bool updateShouldNotify(OxShellPopScope oldWidget) {
     return canPop != oldWidget.canPop;
+  }
+}
+
+/// 统一二级页面顶栏返回控件，自动兼容 [Navigator] 与 [OxShellPopScope]。
+class OxTopBarBackAction extends StatelessWidget {
+  const OxTopBarBackAction({
+    super.key,
+    this.onBack,
+    this.color,
+    this.rightSpacing = 8.0,
+  });
+
+  final VoidCallback? onBack;
+  final Color? color;
+  final double rightSpacing;
+
+  static bool canPopContext(BuildContext context) {
+    final navCanPop = Navigator.maybeOf(context)?.canPop() ?? false;
+    final shellPop = OxShellPopScope.maybeOf(context);
+    return navCanPop || (shellPop != null && shellPop.canPop);
+  }
+
+  static void popContext(BuildContext context) {
+    final nav = Navigator.maybeOf(context);
+    if (nav != null && nav.canPop()) {
+      nav.maybePop();
+      return;
+    }
+    final shellPop = OxShellPopScope.maybeOf(context);
+    if (shellPop != null && shellPop.canPop) {
+      shellPop.onPop();
+    }
+  }
+
+  /// 供 [SliverAppBar.leading] 使用的可空返回按钮。
+  static Widget? maybeLeading(BuildContext context, {Color? color}) {
+    if (!canPopContext(context)) return null;
+    final c = color ?? OxThemeScope.of(context).colors.inkPrimary;
+    return Semantics(
+      button: true,
+      label: '返回',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: () => popContext(context),
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: OxIcon(OxIconGlyph.back, size: 20, color: c),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canPop = onBack != null || canPopContext(context);
+    if (!canPop) return const SizedBox.shrink();
+    final c = color ?? OxThemeScope.of(context).colors.inkPrimary;
+
+    return Padding(
+      padding: EdgeInsets.only(right: rightSpacing),
+      child: Semantics(
+        button: true,
+        label: '返回',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onBack ?? () => popContext(context),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1.0,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: OxIcon(OxIconGlyph.back, size: 20, color: c),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -52,12 +135,13 @@ class OxPageScaffold extends StatelessWidget {
     final sp = t.spacing;
     final isTerminal = t.id == 'terminal_mono';
 
-    // 将渐变置于最外层并铺满整屏，Scaffold 与内部首层容器保持透明，消除顶部 60px 纯黑空白带。
+    // 将渐变置于最外层并铺满整屏，关闭内部 Scaffold 二次键盘收缩，由底部缓冲单一承接输入法高度。
     return SizedBox.expand(
       child: DecoratedBox(
         decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
         child: Scaffold(
           backgroundColor: const Color(0x00000000),
+          resizeToAvoidBottomInset: false,
           extendBody: true,
           extendBodyBehindAppBar: true,
           body: Container(
@@ -67,7 +151,9 @@ class OxPageScaffold extends StatelessWidget {
                 if (isTerminal)
                   const Positioned.fill(
                     child: IgnorePointer(
-                      child: CustomPaint(painter: _ScanlinePainter()),
+                      child: RepaintBoundary(
+                        child: CustomPaint(painter: _ScanlinePainter()),
+                      ),
                     ),
                   ),
                 Column(
@@ -75,20 +161,22 @@ class OxPageScaffold extends StatelessWidget {
                   children: [
                     _buildTopBar(context, t),
                     Expanded(
-                      child: ListView(
-                        padding: EdgeInsets.fromLTRB(
-                          sp.pageHorizontal,
-                          sp.sm,
-                          sp.pageHorizontal,
-                          sp.pageHorizontal,
-                        ),
-                        children: [
-                          ...children,
-                          SizedBox(
-                            height: OxKeyboardGeometry.of(context)
-                                .scrollBottomPadding(sp.xl),
+                      child: RepaintBoundary(
+                        child: ListView(
+                          padding: EdgeInsets.fromLTRB(
+                            sp.pageHorizontal,
+                            sp.sm,
+                            sp.pageHorizontal,
+                            sp.pageHorizontal,
                           ),
-                        ],
+                          children: [
+                            ...children,
+                            SizedBox(
+                              height: OxKeyboardGeometry.of(context)
+                                  .scrollBottomPadding(sp.xl),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -121,24 +209,10 @@ class OxPageScaffold extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (canPop || onBack != null)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onBack ??
-                  () {
-                    if (navCanPop) {
-                      Navigator.of(context).maybePop();
-                    } else if (shellPop != null && shellPop.canPop) {
-                      shellPop.onPop();
-                    }
-                  },
-              child: Padding(
-                padding: EdgeInsets.only(right: sp.sm, top: sp.xs, bottom: sp.xs),
-                child: OxIcon(
-                  OxIconGlyph.back,
-                  size: 20,
-                  color: c.inkPrimary,
-                ),
-              ),
+            OxTopBarBackAction(
+              onBack: onBack,
+              color: c.inkPrimary,
+              rightSpacing: sp.xs,
             ),
           Expanded(
             child: Column(
@@ -185,11 +259,11 @@ class OxPageScaffold extends StatelessWidget {
         saturation: t.glass.saturation,
         borderRadius: BorderRadius.zero,
         tintColor: c.glassTint,
-        fallbackColor: c.glassFallback,
+        fallbackColor: c.surfaceSubtle,
         borderColor: c.border,
         borderWidth: 0.5,
         innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.staticBlur,
+        tier: OxGlassBlurTier.none,
         padding: EdgeInsets.zero,
         child: inner,
       );

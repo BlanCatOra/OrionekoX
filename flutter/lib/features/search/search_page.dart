@@ -314,6 +314,7 @@ class _SearchPageState extends State<SearchPage> {
       height: sp.topBarHeight,
       child: Row(
         children: [
+          const OxTopBarBackAction(),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -344,11 +345,11 @@ class _SearchPageState extends State<SearchPage> {
         saturation: t.glass.saturation,
         borderRadius: BorderRadius.zero,
         tintColor: c.glassTint,
-        fallbackColor: c.glassFallback,
+        fallbackColor: c.surface,
         borderColor: c.glassBorder,
         borderWidth: t.glass.borderWidth,
         innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.live,
+        tier: OxGlassBlurTier.none,
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
         child: inner,
       );

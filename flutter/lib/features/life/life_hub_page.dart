@@ -293,7 +293,6 @@ class _LifeHubPageState extends State<LifeHubPage> {
     return OxPageScaffold(
       title: '生活中心',
       subtitle: '${_moduleLabel(_module)} · ${items.length} 条记录',
-      showBack: false,
       trailing: OxButton(
         label: '+ 新增',
         tone: OxButtonTone.ghost,
@@ -653,71 +652,75 @@ class _LifeHubPageState extends State<LifeHubPage> {
   }
 
   Future<void> _openCreateOrEditSheet({_LifeEntry? existing}) async {
-    final titleCtrl = TextEditingController(text: existing?.title ?? '');
-    final detailCtrl = TextEditingController(text: existing?.detail ?? '');
-    final tagCtrl = TextEditingController(text: existing?.metaTag ?? '日常');
-
     await OxSheet.show<void>(
       context,
       title: existing == null
           ? '新建${_moduleLabel(_module)}'
           : '编辑${_moduleLabel(_module)}',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OxTextField(label: '标题', controller: titleCtrl),
-          const SizedBox(height: 10),
-          OxTextField(label: '内容详情', controller: detailCtrl, maxLines: 3),
-          const SizedBox(height: 10),
-          OxTextField(label: '标签 / 状态', controller: tagCtrl),
-          const SizedBox(height: 14),
-          Row(
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: existing?.title ?? ''),
+          TextEditingController(text: existing?.detail ?? ''),
+          TextEditingController(text: existing?.metaTag ?? '日常'),
+        ],
+        builder: (sheetCtx, ctrls) {
+          final titleCtrl = ctrls[0];
+          final detailCtrl = ctrls[1];
+          final tagCtrl = ctrls[2];
+          return Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (existing != null)
-                OxButton(
-                  label: '删除',
-                  tone: OxButtonTone.danger,
-                  onPressed: () {
-                    _deleteEntry(existing.id);
-                    Navigator.of(context).pop();
-                  },
-                ),
-              const Spacer(),
-              OxButton(
-                label: '保存',
-                onPressed: () {
-                  final title = titleCtrl.text.trim();
-                  if (title.isEmpty) return;
-                  setState(() {
-                    if (existing == null) {
-                      _entries.insert(
-                        0,
-                        _LifeEntry(
-                          id: 'life_${DateTime.now().millisecondsSinceEpoch}',
-                          module: _module,
-                          title: title,
-                          detail: detailCtrl.text.trim(),
-                          metaTag: tagCtrl.text.trim(),
-                          timestampLabel: '刚刚',
-                        ),
-                      );
-                    } else {
-                      existing.title = title;
-                      existing.detail = detailCtrl.text.trim();
-                      existing.metaTag = tagCtrl.text.trim();
-                    }
-                  });
-                  Navigator.of(context).pop();
-                },
+              OxTextField(label: '标题', controller: titleCtrl),
+              const SizedBox(height: 10),
+              OxTextField(label: '内容详情', controller: detailCtrl, maxLines: 3),
+              const SizedBox(height: 10),
+              OxTextField(label: '标签 / 状态', controller: tagCtrl),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  if (existing != null)
+                    OxButton(
+                      label: '删除',
+                      tone: OxButtonTone.danger,
+                      onPressed: () {
+                        _deleteEntry(existing.id);
+                        Navigator.of(sheetCtx).pop();
+                      },
+                    ),
+                  const Spacer(),
+                  OxButton(
+                    label: '保存',
+                    onPressed: () {
+                      final title = titleCtrl.text.trim();
+                      if (title.isEmpty) return;
+                      setState(() {
+                        if (existing == null) {
+                          _entries.insert(
+                            0,
+                            _LifeEntry(
+                              id: 'life_${DateTime.now().millisecondsSinceEpoch}',
+                              module: _module,
+                              title: title,
+                              detail: detailCtrl.text.trim(),
+                              metaTag: tagCtrl.text.trim(),
+                              timestampLabel: '刚刚',
+                            ),
+                          );
+                        } else {
+                          existing.title = title;
+                          existing.detail = detailCtrl.text.trim();
+                          existing.metaTag = tagCtrl.text.trim();
+                        }
+                      });
+                      Navigator.of(sheetCtx).pop();
+                    },
+                  ),
+                ],
               ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
-
-    titleCtrl.dispose();
-    detailCtrl.dispose();
-    tagCtrl.dispose();
   }
 }

@@ -55,7 +55,7 @@ class OxGeminiProtocol extends OxProviderProtocol {
   }) {
     final raw = chatUrlFor(baseUrl, model, stream: stream);
     return appendQueryKeyIfNeeded(
-      Uri.parse(raw),
+      OxProviderProtocol.parseHttpUri(raw, baseUrl),
       apiKey: apiKey,
       authTypeOverride: authTypeOverride,
     );

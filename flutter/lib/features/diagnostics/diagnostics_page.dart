@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
+import 'package:orionekox/core/services/settings/ox_frame_telemetry.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -65,8 +66,16 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     final c = t.colors;
     final sp = t.spacing;
 
+    final frameSnap = OxFrameTelemetry.instance.snapshot();
+    final frameTone = frameSnap.totalFrames == 0
+        ? OxBadgeTone.neutral
+        : (frameSnap.jankRatio <= 0.05
+            ? OxBadgeTone.success
+            : OxBadgeTone.warning);
+
     return Scaffold(
       backgroundColor: c.canvas,
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: Column(
           children: [
@@ -79,6 +88,34 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                     padding: EdgeInsets.zero,
                     child: Column(
                       children: [
+                        OxListTile(
+                          title: '实时帧率与渲染耗时',
+                          subtitle: frameSnap.summaryLine,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              OxBadge(
+                                label: frameSnap.totalFrames == 0
+                                    ? '待采样'
+                                    : (frameSnap.jankRatio <= 0.05
+                                        ? '流畅'
+                                        : '需关注'),
+                                tone: frameTone,
+                              ),
+                              SizedBox(width: sp.xs),
+                              OxButton(
+                                label: '重置',
+                                tone: OxButtonTone.ghost,
+                                onPressed: () {
+                                  OxFrameTelemetry.instance.reset();
+                                  setState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                          onTap: () => setState(() {}),
+                        ),
+                        Divider(color: c.border, height: 1),
                         if (widget.providers == null) ...[
                           const OxListTile(
                             title: '运行指标',
@@ -195,6 +232,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       height: sp.topBarHeight,
       child: Row(
         children: [
+          const OxTopBarBackAction(),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -215,6 +253,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               ],
             ),
           ),
+          OxButton(
+            label: '刷新',
+            tone: OxButtonTone.ghost,
+            onPressed: _refreshing ? null : _refresh,
+          ),
         ],
       ),
     );
@@ -225,11 +268,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         saturation: t.glass.saturation,
         borderRadius: BorderRadius.zero,
         tintColor: c.glassTint,
-        fallbackColor: c.glassFallback,
+        fallbackColor: c.surface,
         borderColor: c.glassBorder,
         borderWidth: t.glass.borderWidth,
         innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.live,
+        tier: OxGlassBlurTier.none,
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
         child: inner,
       );

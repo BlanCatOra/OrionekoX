@@ -150,72 +150,27 @@ class PresetManagerPanel extends StatelessWidget {
   }
 
   Future<void> _openSavePresetSheet(BuildContext context) async {
-    final ctrl = TextEditingController(text: '自定义改版方案');
     await OxSheet.show<void>(
       context,
       title: '保存为自定义预设',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OxTextField(label: '预设名称', controller: ctrl),
-          const SizedBox(height: 12),
-          OxButton(
-            label: '保存',
-            expanded: true,
-            onPressed: () {
-              final trimmed = ctrl.text.trim();
-              if (trimmed.isEmpty) return;
-              onSaveAsCustomPreset(trimmed);
-              Navigator.of(context).pop();
-            },
-          ),
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: '自定义改版方案'),
         ],
-      ),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    ctrl.dispose();
-  }
-
-  Future<void> _openImportSheet(BuildContext context) async {
-    final ctrl = TextEditingController();
-    String? errorText;
-    await OxSheet.show<void>(
-      context,
-      title: '导入预设 JSON',
-      child: StatefulBuilder(
-        builder: (sheetCtx, setSheetState) {
-          final sheetTokens = OxThemeScope.of(sheetCtx);
+        builder: (sheetCtx, ctrls) {
+          final ctrl = ctrls.first;
           return Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              OxTextField(
-                label: '粘贴配置 JSON',
-                hint: '{"schema":"oxskin/1", ...}',
-                controller: ctrl,
-                maxLines: 5,
-                mono: true,
-              ),
-              if (errorText != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  errorText!,
-                  key: const ValueKey<String>('ox_skin_import_error'),
-                  style: sheetTokens.typography.bodyMuted.copyWith(
-                    color: sheetTokens.colors.danger,
-                  ),
-                ),
-              ],
+              OxTextField(label: '预设名称', controller: ctrl),
               const SizedBox(height: 12),
               OxButton(
-                label: '解析并应用',
+                label: '保存',
                 expanded: true,
                 onPressed: () {
-                  final err = onImportJson(ctrl.text);
-                  if (err != null) {
-                    setSheetState(() => errorText = err);
-                    return;
-                  }
+                  final trimmed = ctrl.text.trim();
+                  if (trimmed.isEmpty) return;
+                  onSaveAsCustomPreset(trimmed);
                   Navigator.of(sheetCtx).pop();
                 },
               ),
@@ -224,8 +179,61 @@ class PresetManagerPanel extends StatelessWidget {
         },
       ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    ctrl.dispose();
+  }
+
+  Future<void> _openImportSheet(BuildContext context) async {
+    String? errorText;
+    await OxSheet.show<void>(
+      context,
+      title: '导入预设 JSON',
+      child: OxModalControllers(
+        create: () => <TextEditingController>[TextEditingController()],
+        builder: (_, ctrls) {
+          final ctrl = ctrls.first;
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheetState) {
+              final sheetTokens = OxThemeScope.of(sheetCtx);
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  OxTextField(
+                    label: '粘贴配置 JSON',
+                    hint: '{"schema":"oxskin/1", ...}',
+                    controller: ctrl,
+                    maxLines: 5,
+                    mono: true,
+                  ),
+                  if (errorText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorText!,
+                      key: const ValueKey<String>('ox_skin_import_error'),
+                      style: sheetTokens.typography.bodyMuted.copyWith(
+                        color: sheetTokens.colors.danger,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  OxButton(
+                    label: '解析并应用',
+                    expanded: true,
+                    onPressed: () {
+                      final err = onImportJson(ctrl.text);
+                      if (err != null) {
+                        setSheetState(() => errorText = err);
+                        return;
+                      }
+                      Navigator.of(sheetCtx).pop();
+                    },
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _openExportSheet(BuildContext context) async {

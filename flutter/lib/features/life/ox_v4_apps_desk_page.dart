@@ -182,10 +182,23 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           padding: EdgeInsets.fromLTRB(16, 14, 16, bottomPad),
           children: [
             _buildDeskHeader(t),
-            if (_addTrayOpen) ...[
-              const SizedBox(height: 12),
-              _buildAddWidgetSheet(t),
-            ],
+            AnimatedSize(
+              duration: OxMotionScope.of(context)
+                  .scale(const Duration(milliseconds: 220)),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
+                duration: OxMotionScope.of(context)
+                    .scale(const Duration(milliseconds: 180)),
+                child: _addTrayOpen
+                    ? Padding(
+                        key: const ValueKey<bool>(true),
+                        padding: const EdgeInsets.only(top: 12),
+                        child: _buildAddWidgetSheet(t),
+                      )
+                    : const SizedBox.shrink(key: ValueKey<bool>(false)),
+              ),
+            ),
             const SizedBox(height: 14),
             if (apps.isEmpty)
               _buildEmptyDesk(t)
@@ -254,47 +267,52 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             ),
           ],
         ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: editing
-              ? [
-                  // 编辑态：保存左侧保留添加新应用的控件
-                  _DeskActionPill(
-                    label: '+ 添加',
-                    semanticLabel: '添加应用',
-                    active: _addTrayOpen,
-                    onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
-                  ),
-                  _DeskActionPill(
-                    label: '保存',
-                    semanticLabel: '保存应用布局',
-                    active: true,
-                    onTap: _saveEditMode,
-                  ),
-                  _DeskActionPill(
-                    label: '取消',
-                    semanticLabel: '取消编辑并恢复布局',
-                    active: false,
-                    onTap: _cancelEditMode,
-                  ),
-                ]
-              : [
-                  _DeskActionPill(
-                    label: '编辑',
-                    semanticLabel: '编辑桌面应用',
-                    active: false,
-                    onTap: _enterEditMode,
-                  ),
-                  _DeskActionPill(
-                    label: '+',
-                    semanticLabel: '添加桌面应用',
-                    circular: true,
-                    active: _addTrayOpen,
-                    onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
-                  ),
-                ],
+        AnimatedSwitcher(
+          duration: OxMotionScope.of(context)
+              .scale(const Duration(milliseconds: 180)),
+          child: Wrap(
+            key: ValueKey<bool>(editing),
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: editing
+                ? [
+                    // 编辑态：保存左侧保留添加新应用的控件
+                    _DeskActionPill(
+                      label: '+ 添加',
+                      semanticLabel: '添加应用',
+                      active: _addTrayOpen,
+                      onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
+                    ),
+                    _DeskActionPill(
+                      label: '保存',
+                      semanticLabel: '保存应用布局',
+                      active: true,
+                      onTap: _saveEditMode,
+                    ),
+                    _DeskActionPill(
+                      label: '取消',
+                      semanticLabel: '取消编辑并恢复布局',
+                      active: false,
+                      onTap: _cancelEditMode,
+                    ),
+                  ]
+                : [
+                    _DeskActionPill(
+                      label: '编辑',
+                      semanticLabel: '编辑桌面应用',
+                      active: false,
+                      onTap: _enterEditMode,
+                    ),
+                    _DeskActionPill(
+                      label: '+',
+                      semanticLabel: '添加桌面应用',
+                      circular: true,
+                      active: _addTrayOpen,
+                      onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
+                    ),
+                  ],
+          ),
         ),
       ],
     );
@@ -675,9 +693,14 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
         ),
     };
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
+    return AnimatedScale(
+      scale: editing && _draggingIndex == null ? 0.985 : 1.0,
+      duration:
+          OxMotionScope.of(context).scale(const Duration(milliseconds: 200)),
+      curve: Curves.easeOutCubic,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
         CustomPaint(
           foregroundPainter: editing
               ? _DashedRRectPainter(
@@ -791,6 +814,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           ),
         ],
       ],
+      ),
     );
   }
 
@@ -1412,77 +1436,88 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
   }
 
   Future<void> _editCountdownSheet(BuildContext context, OxHomeApp app) async {
-    final titleCtrl = TextEditingController(text: app.title);
-    final daysCtrl = TextEditingController(
-      text: app.targetDays > 0 ? '${app.targetDays}' : '7',
-    );
     await OxSheet.show<void>(
       context,
       title: '编辑倒数日',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OxTextField(controller: titleCtrl, label: '事项标题'),
-          const SizedBox(height: 10),
-          OxTextField(
-            controller: daysCtrl,
-            label: '剩余天数（正整数）',
-            mono: true,
-          ),
-          const SizedBox(height: 14),
-          OxButton(
-            label: '保存',
-            expanded: true,
-            onPressed: () {
-              final days = int.tryParse(daysCtrl.text.trim()) ?? app.targetDays;
-              _store.updateApp(
-                app.copyWith(
-                  title: titleCtrl.text.trim().isEmpty
-                      ? '倒数日'
-                      : titleCtrl.text.trim(),
-                  targetDays: math.max(0, days),
-                ),
-              );
-              _persistAndRefresh();
-              Navigator.of(context).pop();
-            },
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: app.title),
+          TextEditingController(
+            text: app.targetDays > 0 ? '${app.targetDays}' : '7',
           ),
         ],
+        builder: (sheetCtx, ctrls) {
+          final titleCtrl = ctrls[0];
+          final daysCtrl = ctrls[1];
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OxTextField(controller: titleCtrl, label: '事项标题'),
+              const SizedBox(height: 10),
+              OxTextField(
+                controller: daysCtrl,
+                label: '剩余天数（正整数）',
+                mono: true,
+              ),
+              const SizedBox(height: 14),
+              OxButton(
+                label: '保存',
+                expanded: true,
+                onPressed: () {
+                  final days =
+                      int.tryParse(daysCtrl.text.trim()) ?? app.targetDays;
+                  _store.updateApp(
+                    app.copyWith(
+                      title: titleCtrl.text.trim().isEmpty
+                          ? '倒数日'
+                          : titleCtrl.text.trim(),
+                      targetDays: math.max(0, days),
+                    ),
+                  );
+                  _persistAndRefresh();
+                  Navigator.of(sheetCtx).pop();
+                },
+              ),
+            ],
+          );
+        },
       ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    titleCtrl.dispose();
-    daysCtrl.dispose();
   }
 
   Future<void> _editNoteSheet(BuildContext context, OxHomeApp app) async {
-    final ctrl = TextEditingController(text: app.content);
     await OxSheet.show<void>(
       context,
       title: '编辑便笺',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OxTextField(
-            controller: ctrl,
-            label: '便笺正文',
-            maxLines: 5,
-          ),
-          const SizedBox(height: 14),
-          OxButton(
-            label: '保存便笺',
-            expanded: true,
-            onPressed: () {
-              _store.updateApp(app.copyWith(content: ctrl.text.trim()));
-              _persistAndRefresh();
-              Navigator.of(context).pop();
-            },
-          ),
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: app.content),
         ],
+        builder: (sheetCtx, ctrls) {
+          final ctrl = ctrls.first;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OxTextField(
+                controller: ctrl,
+                label: '便笺正文',
+                maxLines: 5,
+              ),
+              const SizedBox(height: 14),
+              OxButton(
+                label: '保存便笺',
+                expanded: true,
+                onPressed: () {
+                  _store.updateApp(app.copyWith(content: ctrl.text.trim()));
+                  _persistAndRefresh();
+                  Navigator.of(sheetCtx).pop();
+                },
+              ),
+            ],
+          );
+        },
       ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    ctrl.dispose();
   }
 
   Future<void> _addTodoPrompt(BuildContext context) async {

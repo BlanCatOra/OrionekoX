@@ -312,7 +312,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     return OxPageScaffold(
       title: '记忆系统',
       subtitle: 'Markdown 事实源 · SQLite 可重建索引',
-      showBack: false,
       children: [
         _buildIndexStatusCard(t),
         SizedBox(height: sp.md),
@@ -569,12 +568,17 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }
 
   Future<void> _openCorrectionSheet(_MemoryItem item) async {
-    final editCtrl = TextEditingController(text: _textForLayer(item, _layer));
     await OxSheet.show<void>(
       context,
       title: '记忆纠错与来源追溯 · ${item.id}',
-      child: StatefulBuilder(
-        builder: (sheetCtx, setSheetState) {
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: _textForLayer(item, _layer)),
+        ],
+        builder: (_, ctrls) {
+          final editCtrl = ctrls.first;
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheetState) {
           final t = OxThemeScope.of(sheetCtx);
           final sp = t.spacing;
           return SingleChildScrollView(
@@ -705,9 +709,10 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               ],
             ),
           );
+            },
+          );
         },
       ),
     );
-    editCtrl.dispose();
   }
 }

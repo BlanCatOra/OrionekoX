@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 
 import 'app/ox_providers.dart';
 import 'app/ox_router.dart';
 import 'app/ox_shell.dart';
+import 'core/design_tokens/ox_theme_scope.dart';
+import 'core/design_tokens/ox_themes.dart';
 import 'core/services/ox_persistence_service.dart';
+import 'core/services/settings/ox_frame_telemetry.dart';
+import 'core/widgets/ox_motion.dart';
 import 'features/home_shell/variant_switcher.dart';
 
 Future<void> main() async {
@@ -17,6 +22,7 @@ Future<void> main() async {
   if (Platform.isLinux) {
     oxGlassEnabled = false;
   }
+  OxFrameTelemetry.instance.attach();
   final persistence = await OxPersistenceService.create();
   runApp(OxApp(persistence: persistence));
 }
@@ -55,6 +61,7 @@ class _OxAppState extends State<OxApp> {
   @override
   void initState() {
     super.initState();
+    OxFrameTelemetry.instance.attach();
     _ownsRouter = widget.router == null;
     _ownsProviders = widget.providers == null;
     _router = widget.router ?? OxRouter();
@@ -112,23 +119,42 @@ class _OxAppState extends State<OxApp> {
   Widget build(BuildContext context) {
     final startInShell = OxApp.startMode != 'variants';
 
-    return MaterialApp(
-      title: 'OrionekoX',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFD97757),
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
-      // 各变体页面用 InkWell 做点击反馈，需要 Material 祖先。
-      home: Material(
-        type: MaterialType.transparency,
-        child: startInShell
-            ? OxShell(router: _router, providers: _providers)
-            : const HomeVariantSwitcher(),
-      ),
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        _providers,
+        _providers.themeController,
+      ]),
+      builder: (context, _) {
+        final tokens = _providers.themeController.resolveTokens(
+          fontScale: _providers.fontScale,
+          highContrast: _providers.highContrast,
+        );
+        final materialTheme = OxThemes.toMaterialTheme(tokens);
+        return OxMotionScope(
+          config: _providers.motion,
+          child: MaterialApp(
+            title: 'OrionekoX',
+            debugShowCheckedModeBanner: false,
+            theme: materialTheme,
+            builder: (appContext, navigatorChild) {
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: OxThemes.systemOverlayStyle(tokens),
+                child: OxThemeScope(
+                  tokens: tokens,
+                  child: navigatorChild ?? const SizedBox.shrink(),
+                ),
+              );
+            },
+            // 各变体页面用 InkWell 做点击反馈，需要 Material 祖先。
+            home: Material(
+              type: MaterialType.transparency,
+              child: startInShell
+                  ? OxShell(router: _router, providers: _providers)
+                  : const HomeVariantSwitcher(),
+            ),
+          ),
+        );
+      },
     );
   }
 }

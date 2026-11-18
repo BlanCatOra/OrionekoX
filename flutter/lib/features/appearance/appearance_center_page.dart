@@ -478,6 +478,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                           slivers: [
                             SliverAppBar(
                               pinned: true,
+                              leading: OxTopBarBackAction.maybeLeading(
+                                previewContext,
+                              ),
                               backgroundColor: Color.lerp(
                                 t.colors.canvas,
                                 t.colors.surface,

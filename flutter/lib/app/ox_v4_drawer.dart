@@ -26,6 +26,7 @@ class OxV4DrawerPanel extends StatefulWidget {
     required this.onSelectTerminalSession,
     required this.onCreateNewTerminal,
     required this.onClose,
+    this.isAnimating = false,
   });
 
   final OxV4NavDestination activeDestination;
@@ -37,6 +38,7 @@ class OxV4DrawerPanel extends StatefulWidget {
   final ValueChanged<int> onSelectTerminalSession;
   final VoidCallback onCreateNewTerminal;
   final VoidCallback onClose;
+  final bool isAnimating;
 
   @override
   State<OxV4DrawerPanel> createState() => _OxV4DrawerPanelState();
@@ -61,9 +63,11 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final drawerWidth = math.min(media.size.width - 28.0, 365.0);
     final isPaper = t.id == 'paper_ink';
 
+    final useLiveBlur =
+        oxGlassEnabled && t.glass.blurSigma > 0 && !widget.isAnimating;
     final drawerBg = isPaper
-        ? const Color(0xF0FCF8EF)
-        : (t.glass.blurSigma > 0 ? c.glassTint : c.surfaceElevated);
+        ? (useLiveBlur ? const Color(0xF0FCF8EF) : const Color(0xFAFCF8EF))
+        : (useLiveBlur ? c.glassTint : c.surfaceElevated);
     final drawerBorder = isPaper ? const Color(0xFFF8F0E1) : c.glassBorder;
 
     final panel = Container(
@@ -90,13 +94,13 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
       ),
     );
 
-    final Widget blurredOrPlain = (!oxGlassEnabled || t.glass.blurSigma <= 0)
+    final Widget blurredOrPlain = !useLiveBlur
         ? panel
         : ClipRRect(
             borderRadius:
                 const BorderRadius.horizontal(right: Radius.circular(23)),
             child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+              filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
               child: panel,
             ),
           );
@@ -811,24 +815,26 @@ class _RailItemButton extends StatelessWidget {
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
             onTap: onTap,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                OxIcon(icon, size: 18, color: fg, filled: false),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.resolvedBodyReading.copyWith(
-                    fontSize: 11.5,
-                    height: 1.2,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    color: fg,
-                    letterSpacing: 0.1,
+            child: ExcludeSemantics(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  OxIcon(icon, size: 18, color: fg, filled: false),
+                  const SizedBox(height: 3),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.resolvedBodyReading.copyWith(
+                      fontSize: 11.5,
+                      height: 1.2,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: fg,
+                      letterSpacing: 0.1,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

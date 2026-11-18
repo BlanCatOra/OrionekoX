@@ -112,6 +112,7 @@ class _OxStateGalleryPageState extends State<OxStateGalleryPage> {
       ),
       child: Row(
         children: [
+          const OxTopBarBackAction(),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,

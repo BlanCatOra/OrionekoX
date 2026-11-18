@@ -344,11 +344,11 @@ class _ToolsPageState extends State<ToolsPage> {
         saturation: t.glass.saturation,
         borderRadius: BorderRadius.zero,
         tintColor: c.glassTint,
-        fallbackColor: c.glassFallback,
+        fallbackColor: c.surface,
         borderColor: c.glassBorder,
         borderWidth: t.glass.borderWidth,
         innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.live,
+        tier: OxGlassBlurTier.none,
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
         child: inner,
       );

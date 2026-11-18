@@ -106,10 +106,11 @@ class OxPaperBackdrop extends StatelessWidget {
                 width: 185,
                 height: 185,
                 child: IgnorePointer(
-                  child: Opacity(
-                    opacity: (0.068 * effective).clamp(0.0, 0.095),
-                    child: const CustomPaint(
-                      painter: _BotanicalSprigPainter(),
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _BotanicalSprigPainter(
+                        opacity: (0.068 * effective).clamp(0.0, 0.095),
+                      ),
                     ),
                   ),
                 ),
@@ -203,14 +204,17 @@ class _PaperGrainPainter extends CustomPainter {
 }
 
 class _BotanicalSprigPainter extends CustomPainter {
-  const _BotanicalSprigPainter();
+  const _BotanicalSprigPainter({this.opacity = 0.068});
+
+  final double opacity;
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (opacity <= 0) return;
     final sx = size.width / 170.0;
     final sy = size.height / 170.0;
     final paint = Paint()
-      ..color = const Color(0xFF7D6852)
+      ..color = Color.fromRGBO(125, 104, 82, opacity)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.15
       ..strokeCap = StrokeCap.round
@@ -247,7 +251,8 @@ class _BotanicalSprigPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_BotanicalSprigPainter oldDelegate) => false;
+  bool shouldRepaint(_BotanicalSprigPainter oldDelegate) =>
+      oldDelegate.opacity != opacity;
 }
 
 /// 连续按压微回弹反馈（参照 tactile-push-button 交互；减弱动效时即时还原）。

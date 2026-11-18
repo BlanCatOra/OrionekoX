@@ -111,6 +111,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     final t = OxThemeScope.of(context);
     final media = MediaQuery.of(context);
     final safeBottom = media.padding.bottom;
+    final keyboardBottom = media.viewInsets.bottom;
+    final effectiveBottom =
+        keyboardBottom > safeBottom ? keyboardBottom : safeBottom;
+    final floatingBarClearance =
+        (_v4ExtraKeysExpanded ? 106.0 : 62.0) + effectiveBottom;
 
     return AnimatedBuilder(
       animation: _controller,
@@ -123,34 +128,39 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (sessions.length > 1)
-                    _buildV4DarkSessionStrip(t, sessions),
-                  Expanded(
-                    child: current == null
-                        ? _buildV4DarkEmptyState(t)
-                        : OxTerminalCanvas(
-                            key: ValueKey<String>(
-                              'tty_v4_${current.id}_${_controller.inputEpoch}',
+              Padding(
+                padding: EdgeInsets.only(bottom: floatingBarClearance),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (sessions.length > 1)
+                      _buildV4DarkSessionStrip(t, sessions),
+                    Expanded(
+                      child: current == null
+                          ? _buildV4DarkEmptyState(t)
+                          : RepaintBoundary(
+                              child: OxTerminalCanvas(
+                                key: ValueKey<String>(
+                                  'tty_v4_${current.id}_${_controller.inputEpoch}',
+                                ),
+                                controller: _controller,
+                                v4FullBleed: true,
+                              ),
                             ),
-                            controller: _controller,
-                            v4FullBleed: true,
-                          ),
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
               if (widget.onReturnToOriginCard != null)
                 Positioned(
                   left: 13,
-                  bottom: (_v4ExtraKeysExpanded ? 112.0 : 67.0) + safeBottom,
+                  bottom: (_v4ExtraKeysExpanded ? 112.0 : 67.0) + effectiveBottom,
                   child: _buildV4ReturnOriginPill(t),
                 ),
               Positioned(
                 left: 10,
                 right: 10,
-                bottom: 9 + safeBottom,
+                bottom: 9 + effectiveBottom,
                 child: _buildV4FloatingGlassKeys(t, current),
               ),
             ],
@@ -447,7 +457,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           ? ClipRRect(
               borderRadius: BorderRadius.circular(14),
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                 child: barContent,
               ),
             )

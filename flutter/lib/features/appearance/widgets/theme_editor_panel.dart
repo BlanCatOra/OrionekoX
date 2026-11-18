@@ -52,15 +52,18 @@ class ThemeEditorPanel extends StatelessWidget {
     required int currentHex,
     required void Function(int hex) onPick,
   }) async {
-    final hexCtrl = TextEditingController(
-      text: OxColorParser.toHexRgb(currentHex),
-    );
     String? parseError;
     await OxSheet.show<void>(
       context,
       title: title,
-      child: StatefulBuilder(
-        builder: (sheetCtx, setSheetState) {
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: OxColorParser.toHexRgb(currentHex)),
+        ],
+        builder: (_, ctrls) {
+          final hexCtrl = ctrls.first;
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheetState) {
           final sheetTokens = OxThemeScope.of(sheetCtx);
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -148,11 +151,11 @@ class ThemeEditorPanel extends StatelessWidget {
               ],
             ],
           );
+            },
+          );
         },
       ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    hexCtrl.dispose();
   }
 
   Widget _buildSwatchTile(

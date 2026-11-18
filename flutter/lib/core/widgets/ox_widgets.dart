@@ -3,6 +3,7 @@ export 'ox_button.dart';
 export 'ox_card.dart';
 export 'ox_dialog.dart';
 export 'ox_list_tile.dart';
+export 'ox_page_scaffold.dart' show OxTopBarBackAction;
 export 'ox_skeleton.dart';
 export 'ox_states.dart';
 export 'ox_text_field.dart';

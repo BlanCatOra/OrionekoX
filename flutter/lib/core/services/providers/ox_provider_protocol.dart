@@ -334,6 +334,17 @@ abstract class OxProviderProtocol {
   /// 拼出对话端点模板或地址。
   String chatUrl(String baseUrl);
 
+  /// 校验并解析 HTTP/HTTPS URI；非法地址抛出清晰 [FormatException]。
+  static Uri parseHttpUri(String raw, String originalBaseUrl) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      throw FormatException('无效的接口地址: $originalBaseUrl');
+    }
+    return uri;
+  }
+
   /// 解析实际请求 URI（处理路径中的模型名及 query 鉴权参数）。
   Uri resolveChatUri({
     required String baseUrl,
@@ -344,7 +355,7 @@ abstract class OxProviderProtocol {
   }) {
     final raw = chatUrl(baseUrl);
     return appendQueryKeyIfNeeded(
-      Uri.parse(raw),
+      parseHttpUri(raw, baseUrl),
       apiKey: apiKey,
       authTypeOverride: authTypeOverride,
     );
@@ -359,7 +370,7 @@ abstract class OxProviderProtocol {
     final base = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     final url = base.endsWith('/models') ? base : '$base/models';
     return appendQueryKeyIfNeeded(
-      Uri.parse(url),
+      parseHttpUri(url, baseUrl),
       apiKey: apiKey,
       authTypeOverride: authTypeOverride,
     );

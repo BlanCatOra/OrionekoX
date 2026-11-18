@@ -676,16 +676,22 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   Future<void> _openCreateWizard() async {
     int step = 0;
     String avatarCode = 'NX';
-    final nameCtrl = TextEditingController(text: '新协作者');
     String model = 'gemini-2.5-pro';
-    final promptCtrl = TextEditingController(text: '简洁、诚实、优先核验上下文。');
     bool allowReader = true;
 
     await OxSheet.show<void>(
       context,
       title: '创建 Agent 向导',
-      child: StatefulBuilder(
-        builder: (ctx, setSheetState) {
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: '新协作者'),
+          TextEditingController(text: '简洁、诚实、优先核验上下文。'),
+        ],
+        builder: (_, ctrls) {
+          final nameCtrl = ctrls[0];
+          final promptCtrl = ctrls[1];
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
           final t = OxThemeScope.of(ctx);
           final sp = t.spacing;
           const stepTitles = <String>[
@@ -811,10 +817,10 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               ),
             ],
           );
+            },
+          );
         },
       ),
     );
-    nameCtrl.dispose();
-    promptCtrl.dispose();
   }
 }

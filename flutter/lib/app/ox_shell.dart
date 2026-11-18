@@ -30,6 +30,7 @@ import 'package:orionekox/features/appearance/appearance_center_page.dart';
 import 'package:orionekox/features/appearance/font_settings_page.dart';
 import 'package:orionekox/features/appearance/motion_settings_page.dart';
 import 'package:orionekox/features/appearance/theme_editor_page.dart';
+import 'package:orionekox/features/appearance/theme_presets_page.dart';
 import 'package:orionekox/features/appearance/wallpaper_page.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/attachments_page.dart';
@@ -46,6 +47,7 @@ import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
 import 'package:orionekox/features/data_security/danger_zone_page.dart';
+import 'package:orionekox/features/data_security/data_overview_page.dart';
 import 'package:orionekox/features/data_security/data_security_hub_page.dart';
 import 'package:orionekox/features/data_security/permissions_page.dart';
 import 'package:orionekox/features/data_security/privacy_settings_page.dart';
@@ -64,6 +66,7 @@ import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 import 'package:orionekox/features/notifications/notifications_page.dart';
 import 'package:orionekox/features/onboarding/onboarding_variants_page.dart';
+import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
@@ -94,11 +97,14 @@ class OxShell extends StatefulWidget {
   State<OxShell> createState() => _OxShellState();
 }
 
-class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
+class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final OxLifecycleCoordinator _lifecycle;
   late final OxChatRuntimeController _chatRuntime;
   late final OxTerminalController _terminalController;
   late final AnimationController _drawerCtrl;
+  late final AnimationController _subRouteCtrl;
+  late final AnimationController _destFadeCtrl;
+  late final AnimationController _moreMenuCtrl;
   final TextEditingController _deepLinkCtrl = TextEditingController(
     text: 'ox://memory/recall',
   );
@@ -112,6 +118,10 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
   double _dragStartX = 0.0;
   bool _draggingDrawer = false;
   bool _draggingBack = false;
+  late OxV4NavDestination _lastDest;
+  late bool _lastToolTerminal;
+  late bool _wasOverlaySecondary;
+  Widget? _cachedOverlayWidget;
 
   @override
   void initState() {
@@ -124,12 +134,33 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
     _terminalController = OxTerminalController();
     _syncTerminalSettings();
     widget.providers.addListener(_syncTerminalSettings);
+    widget.router.addListener(_handleRouterChanged);
 
     _drawerCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 280),
       value: 0.0,
     );
+    _wasOverlaySecondary = _isOverlaySecondaryView;
+    _subRouteCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      reverseDuration: const Duration(milliseconds: 230),
+      value: _wasOverlaySecondary ? 1.0 : 0.0,
+    );
+    _destFadeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+      value: 1.0,
+    );
+    _moreMenuCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 200),
+      reverseDuration: const Duration(milliseconds: 150),
+      value: 0.0,
+    );
+    _lastDest = _activeDestination;
+    _lastToolTerminal = _isTerminalFromToolCard;
 
     _lifecycle = OxLifecycleCoordinator(
       router: widget.router,
@@ -148,10 +179,71 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
     );
   }
 
+  void _handleRouterChanged() {
+    if (!mounted) return;
+    final motion = widget.providers.motion;
+    final reduce = !motion.enabled || motion.reduceMotion;
+
+    final overlayNow = _isOverlaySecondaryView;
+    final destNow = _activeDestination;
+    final toolNow = _isTerminalFromToolCard;
+
+    if (!overlayNow &&
+        (destNow != _lastDest || toolNow != _lastToolTerminal)) {
+      _lastDest = destNow;
+      _lastToolTerminal = toolNow;
+      if (reduce) {
+        _destFadeCtrl.value = 1.0;
+      } else {
+        _destFadeCtrl.duration = motion.scale(
+          const Duration(milliseconds: 190),
+        );
+        _destFadeCtrl.forward(from: 0.0);
+      }
+    }
+
+    if (overlayNow != _wasOverlaySecondary) {
+      _wasOverlaySecondary = overlayNow;
+      if (overlayNow) {
+        if (reduce) {
+          _subRouteCtrl.value = 1.0;
+        } else {
+          _subRouteCtrl.duration = motion.scale(
+            const Duration(milliseconds: 280),
+          );
+          _subRouteCtrl.animateTo(1.0, curve: Curves.easeOutCubic);
+        }
+      } else {
+        if (reduce) {
+          _subRouteCtrl.value = 0.0;
+          _cachedOverlayWidget = null;
+        } else {
+          _subRouteCtrl.reverseDuration = motion.scale(
+            const Duration(milliseconds: 230),
+          );
+          _subRouteCtrl.animateTo(0.0, curve: Curves.easeInCubic)
+              .whenCompleteOrCancel(() {
+            if (mounted &&
+                !_isOverlaySecondaryView &&
+                _subRouteCtrl.value <= 0.001) {
+              setState(() {
+                _cachedOverlayWidget = null;
+              });
+            }
+          });
+        }
+      }
+    }
+  }
+
   @override
   void dispose() {
+    widget.router.removeListener(_handleRouterChanged);
     widget.providers.removeListener(_syncTerminalSettings);
     _drawerCtrl.dispose();
+    _subRouteCtrl.dispose();
+    _destFadeCtrl.dispose();
+    _moreMenuCtrl.dispose();
     _terminalController.dispose();
     _chatRuntime.flushDraftNow();
     _chatRuntime.dispose();
@@ -161,9 +253,36 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
   }
 
   bool get _isDrawerVisible => _drawerCtrl.value > 0.01;
+  bool get _isMoreMenuVisible => _moreMenuOpen || _moreMenuCtrl.value > 0.01;
+
+  void _openMoreMenu() {
+    if (_moreMenuOpen) return;
+    setState(() => _moreMenuOpen = true);
+    final motion = widget.providers.motion;
+    if (!motion.enabled || motion.reduceMotion) {
+      _moreMenuCtrl.value = 1.0;
+    } else {
+      _moreMenuCtrl.duration = motion.scale(const Duration(milliseconds: 200));
+      _moreMenuCtrl.animateTo(1.0, curve: Curves.easeOutBack);
+    }
+  }
+
+  void _closeMoreMenu() {
+    if (!_moreMenuOpen && _moreMenuCtrl.value <= 0.001) return;
+    setState(() => _moreMenuOpen = false);
+    final motion = widget.providers.motion;
+    if (!motion.enabled || motion.reduceMotion) {
+      _moreMenuCtrl.value = 0.0;
+    } else {
+      _moreMenuCtrl.reverseDuration = motion.scale(
+        const Duration(milliseconds: 150),
+      );
+      _moreMenuCtrl.animateTo(0.0, curve: Curves.easeInCubic);
+    }
+  }
 
   void _openDrawer() {
-    if (_moreMenuOpen) setState(() => _moreMenuOpen = false);
+    _closeMoreMenu();
     final motion = widget.providers.motion;
     if (!motion.enabled || motion.reduceMotion) {
       _drawerCtrl.value = 1.0;
@@ -218,10 +337,32 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
 
   bool get _usesV4TopBar {
     final activeSub = widget.router.activeSubEntry;
-    if (activeSub == null) return true;
+    if (activeSub == null) {
+      return widget.router.tab != OxMainTab.memory &&
+          widget.router.tab != OxMainTab.workspace;
+    }
     return activeSub.subRoute == OxSubRouteId.terminal ||
         (activeSub.subRoute == OxSubRouteId.crossPlatform &&
             activeSub.params['v4'] == 'devices');
+  }
+
+  /// 是否处于自带独立顶栏的全屏覆盖二级页（含深链直接落入 memory/workspace 标签）。
+  bool get _isOverlaySecondaryView => !_usesV4TopBar;
+
+  void _popFromShell() {
+    if (_isDevicesPairSubView) {
+      _devicesPageKey.currentState?.exitPairView();
+      return;
+    }
+    if (_isTerminalFromToolCard) {
+      _returnFromToolTerminal();
+      return;
+    }
+    if (!widget.router.pop() &&
+        (widget.router.tab == OxMainTab.memory ||
+            widget.router.tab == OxMainTab.workspace)) {
+      widget.router.switchTab(OxMainTab.chat);
+    }
   }
 
   String get _currentPageWallpaperKey {
@@ -241,7 +382,7 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
 
   void _selectDestination(OxV4NavDestination dest) {
     _closeDrawer();
-    if (_moreMenuOpen) setState(() => _moreMenuOpen = false);
+    _closeMoreMenu();
     if (dest != OxV4NavDestination.devices && _devicesInPairMode) {
       _devicesInPairMode = false;
     }
@@ -280,7 +421,7 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
 
   void _openDevicePairing() {
     _closeDrawer();
-    if (_moreMenuOpen) setState(() => _moreMenuOpen = false);
+    _closeMoreMenu();
     if (_activeDestination == OxV4NavDestination.devices &&
         _devicesPageKey.currentState != null) {
       _devicesPageKey.currentState!.enterPairView();
@@ -355,8 +496,7 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
       animation: Listenable.merge(<Listenable>[
         widget.router,
         widget.providers,
-        _terminalController,
-        _chatRuntime,
+        widget.providers.themeController,
       ]),
       builder: (context, _) {
         return OxMotionScope(
@@ -373,53 +513,64 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
                 final activeSub = widget.router.activeSubEntry;
                 final isDarkTerminal =
                     activeSub?.subRoute == OxSubRouteId.terminal;
+                final overlaySecondary = _isOverlaySecondaryView;
+                final rootSubActive = activeSub != null && !overlaySecondary;
                 final drawerMaxW = math.min(media.size.width - 28.0, 365.0);
+                final screenW = media.size.width <= 0 ? 400.0 : media.size.width;
+                final shellCanPop = widget.router.hasSubRoute ||
+                    _isDevicesPairSubView ||
+                    overlaySecondary ||
+                    widget.router.canPop;
+
+                if (overlaySecondary) {
+                  final nextKey =
+                      activeSub?.toUri() ?? 'tab://${widget.router.tab.name}';
+                  _cachedOverlayWidget = KeyedSubtree(
+                    key: ValueKey<String>(nextKey),
+                    child: activeSub != null
+                        ? _buildSubRoutePage(themedContext, activeSub)
+                        : (widget.router.tab == OxMainTab.memory
+                            ? MemoryWorkbenchPage(providers: widget.providers)
+                            : WorkspacePage(providers: widget.providers)),
+                  );
+                } else if (_subRouteCtrl.value <= 0.001 &&
+                    !_subRouteCtrl.isAnimating &&
+                    _cachedOverlayWidget != null) {
+                  _cachedOverlayWidget = null;
+                }
 
                 return PopScope(
                   canPop: !_isDrawerVisible &&
                       !_moreMenuOpen &&
-                      !_isDevicesPairSubView &&
-                      !widget.router.canPop,
+                      !shellCanPop,
                   onPopInvokedWithResult: (didPop, _) {
                     if (didPop) return;
-                    if (_moreMenuOpen) {
-                      setState(() => _moreMenuOpen = false);
+                    if (_isMoreMenuVisible) {
+                      _closeMoreMenu();
                       return;
                     }
                     if (_isDrawerVisible) {
                       _closeDrawer();
                       return;
                     }
-                    if (_isDevicesPairSubView) {
-                      _devicesPageKey.currentState?.exitPairView();
-                      return;
-                    }
-                    if (_isTerminalFromToolCard) {
-                      _returnFromToolTerminal();
-                      return;
-                    }
-                    widget.router.pop();
+                    _popFromShell();
                   },
                   child: OxShellPopScope(
-                    canPop: widget.router.hasSubRoute || _isDevicesPairSubView,
-                    onPop: () {
-                      if (_isDevicesPairSubView) {
-                        _devicesPageKey.currentState?.exitPairView();
-                      } else if (_isTerminalFromToolCard) {
-                        _returnFromToolTerminal();
-                      } else {
-                        widget.router.pop();
-                      }
-                    },
+                    canPop: widget.router.hasSubRoute ||
+                        _isDevicesPairSubView ||
+                        overlaySecondary,
+                    onPop: _popFromShell,
                     child: AnnotatedRegion<SystemUiOverlayStyle>(
                       value: SystemUiOverlayStyle(
                         statusBarColor: const Color(0x00000000),
                         statusBarIconBrightness:
-                            (isDarkTerminal || t.brightness == Brightness.dark)
+                            (!overlaySecondary && isDarkTerminal) ||
+                                    t.brightness == Brightness.dark
                                 ? Brightness.light
                                 : Brightness.dark,
                         statusBarBrightness:
-                            (isDarkTerminal || t.brightness == Brightness.dark)
+                            (!overlaySecondary && isDarkTerminal) ||
+                                    t.brightness == Brightness.dark
                                 ? Brightness.dark
                                 : Brightness.light,
                         systemNavigationBarColor: const Color(0x00000000),
@@ -427,7 +578,8 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
                             const Color(0x00000000),
                         systemNavigationBarContrastEnforced: false,
                         systemNavigationBarIconBrightness:
-                            (isDarkTerminal || t.brightness == Brightness.dark)
+                            (!overlaySecondary && isDarkTerminal) ||
+                                    t.brightness == Brightness.dark
                                 ? Brightness.light
                                 : Brightness.dark,
                       ),
@@ -440,118 +592,263 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
                         blurRadius: widget.providers.wallpaperBlurRadius,
                         showBotanical: !isDarkTerminal,
                         child: Scaffold(
-                        backgroundColor: const Color(0x00000000),
-                        extendBodyBehindAppBar: true,
-                        body: Stack(
-                          children: [
-                            Row(
-                              children: [
-                                if (isWide) _buildWideSideRail(themedContext, t),
-                                Expanded(
-                                  child: Column(
-                                    children: [
-                                      if (_usesV4TopBar)
-                                        _buildV4TopBar(
-                                          themedContext,
-                                          t,
-                                          isWide: isWide,
-                                          isDarkTerminal: isDarkTerminal,
-                                        ),
-                                      Expanded(
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            Offstage(
-                                              offstage: activeSub != null,
-                                              child: TickerMode(
-                                                enabled: activeSub == null,
-                                                child: ExcludeFocus(
-                                                  excluding: activeSub != null,
-                                                  child: IndexedStack(
-                                                    index:
-                                                        widget.router.tab.index,
-                                                    children: [
-                                                      ChatWorkbenchPage(
-                                                        providers:
-                                                            widget.providers,
-                                                        runtime: _chatRuntime,
-                                                        showTopBar: false,
-                                                        focusInputEpoch:
-                                                            _focusChatEpoch,
-                                                        onOpenTerminalFromToolCard:
-                                                            _openTerminalFromToolCard,
-                                                        onOpenDevices: () =>
-                                                            _selectDestination(
-                                                          OxV4NavDestination
-                                                              .devices,
-                                                        ),
-                                                        onOpenContextGov: () =>
-                                                            widget.router
-                                                                .pushSubRoute(
-                                                          OxSubRouteId
-                                                              .contextGovernance,
-                                                        ),
-                                                        onOpenToolChain: () =>
-                                                            widget.router
-                                                                .pushSubRoute(
-                                                          OxSubRouteId.toolChain,
-                                                        ),
-                                                        onOpenSessionSettings:
-                                                            () => widget.router
-                                                                .pushSubRoute(
-                                                          OxSubRouteId
-                                                              .chatSessionSettings,
+                          backgroundColor: const Color(0x00000000),
+                          resizeToAvoidBottomInset: false,
+                          extendBodyBehindAppBar: true,
+                          body: Stack(
+                            children: [
+                              AnimatedBuilder(
+                                animation: Listenable.merge(<Listenable>[
+                                  _drawerCtrl,
+                                  _moreMenuCtrl,
+                                  _subRouteCtrl,
+                                ]),
+                                builder: (context, rootChild) {
+                                  final modalOpen =
+                                      _isDrawerVisible || _isMoreMenuVisible;
+                                  final p = _subRouteCtrl.value.clamp(0.0, 1.0);
+                                  final overlaySettled =
+                                      overlaySecondary && p >= 0.999;
+                                  final showOverlay =
+                                      overlaySecondary || p > 0.001;
+                                  return ExcludeSemantics(
+                                    excluding: modalOpen,
+                                    child: Row(
+                                      children: [
+                                        if (isWide)
+                                          _buildWideSideRail(themedContext, t),
+                                        Expanded(
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              Offstage(
+                                                offstage: overlaySettled,
+                                                child: ExcludeSemantics(
+                                                  excluding: overlaySecondary,
+                                                  child: IgnorePointer(
+                                                    ignoring: overlaySecondary,
+                                                    child: ExcludeFocus(
+                                                      excluding:
+                                                          overlaySecondary,
+                                                      child: TickerMode(
+                                                        enabled:
+                                                            !overlaySecondary,
+                                                        child: Transform
+                                                            .translate(
+                                                          offset: Offset(
+                                                            -screenW * 0.24 * p,
+                                                            0,
+                                                          ),
+                                                          child: Stack(
+                                                            fit: StackFit.expand,
+                                                            children: [
+                                                              rootChild!,
+                                                              if (p > 0.001)
+                                                                IgnorePointer(
+                                                                  child:
+                                                                      ColoredBox(
+                                                                    color: Color
+                                                                        .fromRGBO(
+                                                                      20,
+                                                                      16,
+                                                                      12,
+                                                                      0.12 * p,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                            ],
+                                                          ),
                                                         ),
                                                       ),
-                                                      MemoryWorkbenchPage(
-                                                        providers:
-                                                            widget.providers,
-                                                      ),
-                                                      OxV4AppsDeskPage(
-                                                        providers:
-                                                            widget.providers,
-                                                        onOpenTerminal: () =>
-                                                            _selectDestination(
-                                                          OxV4NavDestination
-                                                              .terminal,
-                                                        ),
-                                                        onOpenChat: () =>
-                                                            _selectDestination(
-                                                          OxV4NavDestination
-                                                              .chat,
-                                                        ),
-                                                        onOpenMemory: () {
-                                                          widget.router
-                                                              .switchTab(
-                                                            OxMainTab.memory,
-                                                          );
-                                                          widget.router
-                                                              .popToRootOfTab();
-                                                        },
-                                                      ),
-                                                      WorkspacePage(
-                                                        providers:
-                                                            widget.providers,
-                                                      ),
-                                                      _buildSettingsHub(
-                                                        themedContext,
-                                                        t,
-                                                      ),
-                                                    ],
+                                                    ),
                                                   ),
                                                 ),
                                               ),
-                                            ),
-                                            if (activeSub != null)
-                                              AnimatedSwitcher(
-                                                duration: widget
-                                                    .providers.motion
-                                                    .scale(
-                                                  const Duration(
-                                                    milliseconds: 180,
+                                              if (showOverlay &&
+                                                  _cachedOverlayWidget != null)
+                                                Positioned.fill(
+                                                  child: ExcludeFocus(
+                                                    excluding: modalOpen,
+                                                    child: Transform.translate(
+                                                      offset: Offset(
+                                                        screenW * (1.0 - p),
+                                                        0,
+                                                      ),
+                                                      child: RepaintBoundary(
+                                                        child: DecoratedBox(
+                                                          decoration:
+                                                              (p > 0.001 &&
+                                                                      p < 0.999)
+                                                                  ? const BoxDecoration(
+                                                                      boxShadow: [
+                                                                        BoxShadow(
+                                                                          color: Color(
+                                                                            0x2414100C,
+                                                                          ),
+                                                                          blurRadius:
+                                                                              24,
+                                                                          offset: Offset(
+                                                                            -6,
+                                                                            0,
+                                                                          ),
+                                                                        ),
+                                                                      ],
+                                                                    )
+                                                                  : const BoxDecoration(),
+                                                          child:
+                                                              AnimatedSwitcher(
+                                                            duration: widget
+                                                                .providers
+                                                                .motion
+                                                                .scale(
+                                                              const Duration(
+                                                                milliseconds:
+                                                                    180,
+                                                              ),
+                                                            ),
+                                                            child:
+                                                                _cachedOverlayWidget!,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
                                                   ),
                                                 ),
-                                                child: KeyedSubtree(
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                                child: Column(
+                                  children: [
+                                    _buildV4TopBar(
+                                      themedContext,
+                                      t,
+                                      isWide: isWide,
+                                      isDarkTerminal: isDarkTerminal,
+                                    ),
+                                    Expanded(
+                                      child: AnimatedBuilder(
+                                        animation: _destFadeCtrl,
+                                        builder: (context, bodyChild) {
+                                          final rawV =
+                                              _destFadeCtrl.value.clamp(
+                                            0.0,
+                                            1.0,
+                                          );
+                                          final v = Curves.easeOutCubic
+                                              .transform(rawV);
+                                          if (rawV >= 0.999) return bodyChild!;
+                                          final scale = _lastToolTerminal ||
+                                                  _activeDestination ==
+                                                      OxV4NavDestination
+                                                          .terminal
+                                              ? 0.985 + 0.015 * v
+                                              : 1.0;
+                                          return Opacity(
+                                            opacity: 0.84 + 0.16 * v,
+                                            child: Transform.translate(
+                                              offset: Offset(0, 6.0 * (1.0 - v)),
+                                              child: Transform.scale(
+                                                scale: scale,
+                                                child: bodyChild,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                        child: RepaintBoundary(
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              Offstage(
+                                                offstage: rootSubActive,
+                                                child: TickerMode(
+                                                  enabled: !rootSubActive,
+                                                  child: ExcludeFocus(
+                                                    excluding: rootSubActive,
+                                                    child: IndexedStack(
+                                                      index: widget.router.tab ==
+                                                              OxMainTab.life
+                                                          ? 1
+                                                          : (widget.router.tab ==
+                                                                  OxMainTab
+                                                                      .settings
+                                                              ? 2
+                                                              : 0),
+                                                      children: [
+                                                        ChatWorkbenchPage(
+                                                          providers:
+                                                              widget.providers,
+                                                          runtime: _chatRuntime,
+                                                          showTopBar: false,
+                                                          focusInputEpoch:
+                                                              _focusChatEpoch,
+                                                          onOpenProviders: () =>
+                                                              widget.router
+                                                                  .pushSubRoute(
+                                                            OxSubRouteId
+                                                                .providers,
+                                                          ),
+                                                          onOpenTerminalFromToolCard:
+                                                              _openTerminalFromToolCard,
+                                                          onOpenDevices: () =>
+                                                              _selectDestination(
+                                                            OxV4NavDestination
+                                                                .devices,
+                                                          ),
+                                                          onOpenContextGov: () =>
+                                                              widget.router
+                                                                  .pushSubRoute(
+                                                            OxSubRouteId
+                                                                .contextGovernance,
+                                                          ),
+                                                          onOpenToolChain: () =>
+                                                              widget.router
+                                                                  .pushSubRoute(
+                                                            OxSubRouteId
+                                                                .toolChain,
+                                                          ),
+                                                          onOpenSessionSettings:
+                                                              () =>
+                                                                  widget.router
+                                                                      .pushSubRoute(
+                                                            OxSubRouteId
+                                                                .chatSessionSettings,
+                                                          ),
+                                                        ),
+                                                        OxV4AppsDeskPage(
+                                                          providers:
+                                                              widget.providers,
+                                                          onOpenTerminal: () =>
+                                                              _selectDestination(
+                                                            OxV4NavDestination
+                                                                .terminal,
+                                                          ),
+                                                          onOpenChat: () =>
+                                                              _selectDestination(
+                                                            OxV4NavDestination
+                                                                .chat,
+                                                          ),
+                                                          onOpenMemory: () =>
+                                                              widget.router
+                                                                  .pushSubRoute(
+                                                            OxSubRouteId
+                                                                .memoryWorkbench,
+                                                          ),
+                                                        ),
+                                                        _buildSettingsHub(
+                                                          themedContext,
+                                                          t,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              if (rootSubActive)
+                                                KeyedSubtree(
                                                   key: ValueKey<String>(
                                                     activeSub.toUri(),
                                                   ),
@@ -560,155 +857,202 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
                                                     activeSub,
                                                   ),
                                                 ),
-                                              ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (_moreMenuOpen)
-                              _buildMoreMenuOverlay(
-                                themedContext,
-                                t,
-                                isDarkTerminal: isDarkTerminal,
-                              ),
-                            if (!isWide)
-                              Positioned(
-                                left: 0,
-                                top: media.padding.top + 54,
-                                bottom: 0,
-                                width: 26,
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.translucent,
-                                  onHorizontalDragStart: (d) {
-                                    _dragStartX = d.globalPosition.dx;
-                                    if (_isTerminalFromToolCard ||
-                                        _isDevicesPairSubView ||
-                                        (activeSub != null && !_usesV4TopBar)) {
-                                      _draggingBack = true;
-                                      _draggingDrawer = false;
-                                    } else {
-                                      _draggingDrawer = true;
-                                      _draggingBack = false;
-                                    }
-                                  },
-                                  onHorizontalDragUpdate: (d) {
-                                    if (_draggingDrawer) {
-                                      final delta =
-                                          (d.globalPosition.dx - _dragStartX) /
-                                              drawerMaxW;
-                                      _drawerCtrl.value = delta.clamp(0.0, 1.0);
-                                    }
-                                  },
-                                  onHorizontalDragEnd: (d) {
-                                    if (_draggingBack) {
-                                      _draggingBack = false;
-                                      if ((d.primaryVelocity ?? 0) > 220) {
-                                        if (_isDevicesPairSubView) {
-                                          _devicesPageKey.currentState
-                                              ?.exitPairView();
-                                        } else if (_isTerminalFromToolCard) {
-                                          _returnFromToolTerminal();
-                                        } else {
-                                          widget.router.pop();
-                                        }
-                                      }
-                                      return;
-                                    }
-                                    if (_draggingDrawer) {
-                                      _draggingDrawer = false;
-                                      final v = d.primaryVelocity ?? 0;
-                                      if (v > 280 || _drawerCtrl.value > 0.35) {
-                                        _openDrawer();
-                                      } else {
-                                        _closeDrawer();
-                                      }
-                                    }
-                                  },
+                                    ),
+                                  ],
                                 ),
                               ),
-                            AnimatedBuilder(
-                              animation: _drawerCtrl,
-                              builder: (context, _) {
-                                if (_drawerCtrl.value <= 0.001) {
-                                  return const SizedBox.shrink();
-                                }
-                                final progress = _drawerCtrl.value;
-                                return Positioned.fill(
+                              AnimatedBuilder(
+                                animation: _moreMenuCtrl,
+                                builder: (context, _) {
+                                  if (!_moreMenuOpen &&
+                                      _moreMenuCtrl.value <= 0.001) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return _buildMoreMenuOverlay(
+                                    themedContext,
+                                    t,
+                                    isDarkTerminal: isDarkTerminal,
+                                  );
+                                },
+                              ),
+                              if (!isWide)
+                                Positioned(
+                                  left: 0,
+                                  top: media.padding.top + 54,
+                                  bottom: 0,
+                                  width: overlaySecondary ? 44 : 68,
                                   child: GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onHorizontalDragStart: (d) {
+                                      _dragStartX = d.globalPosition.dx;
+                                      if (_isTerminalFromToolCard ||
+                                          _isDevicesPairSubView ||
+                                          overlaySecondary) {
+                                        _draggingBack = true;
+                                        _draggingDrawer = false;
+                                      } else {
+                                        _draggingDrawer = true;
+                                        _draggingBack = false;
+                                      }
+                                    },
                                     onHorizontalDragUpdate: (d) {
-                                      final next =
-                                          _drawerCtrl.value +
-                                              (d.primaryDelta ?? 0) /
-                                                  drawerMaxW;
-                                      _drawerCtrl.value = next.clamp(0.0, 1.0);
+                                      if (_draggingBack) {
+                                        if (overlaySecondary) {
+                                          final moved = (d.globalPosition.dx -
+                                                  _dragStartX)
+                                              .clamp(0.0, screenW);
+                                          _subRouteCtrl.value =
+                                              (1.0 - moved / screenW)
+                                                  .clamp(0.0, 1.0);
+                                        }
+                                        return;
+                                      }
+                                      if (_draggingDrawer) {
+                                        final delta =
+                                            (d.globalPosition.dx - _dragStartX) /
+                                                drawerMaxW;
+                                        _drawerCtrl.value =
+                                            delta.clamp(0.0, 1.0);
+                                      }
                                     },
                                     onHorizontalDragEnd: (d) {
-                                      final v = d.primaryVelocity ?? 0;
-                                      if (v < -280 ||
-                                          _drawerCtrl.value < 0.65) {
-                                        _closeDrawer();
-                                      } else {
-                                        _openDrawer();
+                                      if (_draggingBack) {
+                                        _draggingBack = false;
+                                        final moved =
+                                            d.globalPosition.dx - _dragStartX;
+                                        final v = d.primaryVelocity ?? 0;
+                                        if (overlaySecondary) {
+                                          if (v > 260 ||
+                                              _subRouteCtrl.value < 0.68 ||
+                                              moved > 120) {
+                                            _popFromShell();
+                                          } else {
+                                            final motion =
+                                                widget.providers.motion;
+                                            if (!motion.enabled ||
+                                                motion.reduceMotion) {
+                                              _subRouteCtrl.value = 1.0;
+                                            } else {
+                                              _subRouteCtrl.duration =
+                                                  motion.scale(
+                                                const Duration(
+                                                  milliseconds: 200,
+                                                ),
+                                              );
+                                              _subRouteCtrl.animateTo(
+                                                1.0,
+                                                curve: Curves.easeOutCubic,
+                                              );
+                                            }
+                                          }
+                                          return;
+                                        }
+                                        if (v > 220 || moved > 96) {
+                                          _popFromShell();
+                                        }
+                                        return;
+                                      }
+                                      if (_draggingDrawer) {
+                                        _draggingDrawer = false;
+                                        final v = d.primaryVelocity ?? 0;
+                                        if (v > 280 ||
+                                            _drawerCtrl.value > 0.35) {
+                                          _openDrawer();
+                                        } else {
+                                          _closeDrawer();
+                                        }
                                       }
                                     },
-                                    child: Stack(
-                                      children: [
-                                        Positioned.fill(
-                                          child: GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
-                                            onTap: _closeDrawer,
-                                            child: ColoredBox(
-                                              color: Color.fromRGBO(
-                                                28,
-                                                22,
-                                                16,
-                                                0.28 * progress,
+                                  ),
+                                ),
+                              AnimatedBuilder(
+                                animation: _drawerCtrl,
+                                builder: (context, _) {
+                                  if (_drawerCtrl.value <= 0.001) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  final progress = _drawerCtrl.value;
+                                  return Positioned.fill(
+                                    child: GestureDetector(
+                                      onHorizontalDragUpdate: (d) {
+                                        final next = _drawerCtrl.value +
+                                            (d.primaryDelta ?? 0) / drawerMaxW;
+                                        _drawerCtrl.value =
+                                            next.clamp(0.0, 1.0);
+                                      },
+                                      onHorizontalDragEnd: (d) {
+                                        final v = d.primaryVelocity ?? 0;
+                                        if (v < -280 ||
+                                            _drawerCtrl.value < 0.65) {
+                                          _closeDrawer();
+                                        } else {
+                                          _openDrawer();
+                                        }
+                                      },
+                                      child: Stack(
+                                        children: [
+                                          Positioned.fill(
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: _closeDrawer,
+                                              child: ColoredBox(
+                                                color: Color.fromRGBO(
+                                                  28,
+                                                  22,
+                                                  16,
+                                                  0.28 * progress,
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                        Transform.translate(
-                                          offset: Offset(
-                                            -drawerMaxW * (1.0 - progress),
-                                            0,
-                                          ),
-                                          child: Semantics(
-                                            scopesRoute: true,
-                                            namesRoute: true,
-                                            explicitChildNodes: true,
-                                            label: '主导航',
-                                            child: OxV4DrawerPanel(
-                                              activeDestination:
-                                                  _activeDestination,
-                                              chatRuntime: _chatRuntime,
-                                              terminalController:
-                                                  _terminalController,
-                                              onSelectDestination:
-                                                  _selectDestination,
-                                              onSelectChatSession:
-                                                  _selectChatSession,
-                                              onCreateNewChat: _createNewChat,
-                                              onSelectTerminalSession:
-                                                  _selectTerminalSession,
-                                              onCreateNewTerminal:
-                                                  _createNewTerminal,
-                                              onClose: _closeDrawer,
+                                          Transform.translate(
+                                            offset: Offset(
+                                              -drawerMaxW * (1.0 - progress),
+                                              0,
+                                            ),
+                                            child: RepaintBoundary(
+                                              child: Semantics(
+                                                scopesRoute: true,
+                                                namesRoute: true,
+                                                explicitChildNodes: true,
+                                                label: '主导航',
+                                                child: OxV4DrawerPanel(
+                                                  activeDestination:
+                                                      _activeDestination,
+                                                  chatRuntime: _chatRuntime,
+                                                  terminalController:
+                                                      _terminalController,
+                                                  isAnimating:
+                                                      _drawerCtrl.isAnimating ||
+                                                          _draggingDrawer,
+                                                  onSelectDestination:
+                                                      _selectDestination,
+                                                  onSelectChatSession:
+                                                      _selectChatSession,
+                                                  onCreateNewChat:
+                                                      _createNewChat,
+                                                  onSelectTerminalSession:
+                                                      _selectTerminalSession,
+                                                  onCreateNewTerminal:
+                                                      _createNewTerminal,
+                                                  onClose: _closeDrawer,
+                                                ),
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
                       ),
                     ),
                   ),
@@ -733,16 +1077,11 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
 
     final bgColor = isDarkTerminal
         ? const Color(0xFF0E0F0D)
-        : (isPaper
-            ? const Color(0xD6FBF9F3)
-            : (t.glass.blurSigma > 0 ? c.glassTint : c.surface));
+        : (isPaper ? const Color(0xF5FBF9F3) : c.surface);
     final borderColor =
         isDarkTerminal ? const Color(0x14FFFFFF) : c.border;
     final fgColor = isDarkTerminal ? const Color(0xFFE8E5DC) : c.inkPrimary;
     final mutedFg = isDarkTerminal ? const Color(0xFFC2BAAA) : c.inkSecondary;
-
-    final activeTtyTitle =
-        _terminalController.activeSession?.name ?? '终端';
 
     Widget leftControl;
     if (_isDevicesPairSubView) {
@@ -856,15 +1195,22 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
             IgnorePointer(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 108),
-                child: Text(
-                  activeTtyTitle,
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.resolvedBodyReading.copyWith(
-                    fontSize: 12.5,
-                    color: mutedFg,
-                  ),
+                child: ListenableBuilder(
+                  listenable: _terminalController,
+                  builder: (context, _) {
+                    final activeTtyTitle =
+                        _terminalController.activeSession?.name ?? '终端';
+                    return Text(
+                      activeTtyTitle,
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.resolvedBodyReading.copyWith(
+                        fontSize: 12.5,
+                        color: mutedFg,
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -877,7 +1223,7 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
                 label: '更多操作',
                 child: InkWell(
                   borderRadius: BorderRadius.circular(22),
-                  onTap: () => setState(() => _moreMenuOpen = !_moreMenuOpen),
+                  onTap: _moreMenuOpen ? _closeMoreMenu : _openMoreMenu,
                   child: SizedBox(
                     width: 44,
                     height: 44,
@@ -897,15 +1243,7 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
       ),
     );
 
-    if (!isDarkTerminal && oxGlassEnabled && t.glass.blurSigma > 0) {
-      return ClipRect(
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: bar,
-        ),
-      );
-    }
-    return bar;
+    return RepaintBoundary(child: bar);
   }
 
   Widget _buildMoreMenuOverlay(
@@ -928,6 +1266,9 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
     if (dest == OxV4NavDestination.chat) {
       items.addAll([
         _popoverMenuItem(t, '新对话', '+', itemFg, _createNewChat),
+        _popoverMenuItem(t, '模型与密钥', '', itemFg, () {
+          widget.router.pushSubRoute(OxSubRouteId.providers);
+        }),
         _popoverMenuItem(t, '配对新设备', '', itemFg, _openDevicePairing),
         _popoverMenuItem(t, '会话列表', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessions);
@@ -970,12 +1311,10 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
           widget.router.pushSubRoute(OxSubRouteId.lifeCollection);
         }),
         _popoverMenuItem(t, '记忆系统', '', itemFg, () {
-          widget.router.switchTab(OxMainTab.memory);
-          widget.router.popToRootOfTab();
+          widget.router.pushSubRoute(OxSubRouteId.memoryWorkbench);
         }),
         _popoverMenuItem(t, '工作区文件', '', itemFg, () {
-          widget.router.switchTab(OxMainTab.workspace);
-          widget.router.popToRootOfTab();
+          widget.router.pushSubRoute(OxSubRouteId.workspaceFiles);
         }),
       ]);
     } else if (dest == OxV4NavDestination.devices) {
@@ -1061,29 +1400,42 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
           ? ClipRRect(
               borderRadius: BorderRadius.circular(14),
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                 child: card,
               ),
             )
           : card,
     );
 
+    final menuAlpha = _moreMenuCtrl.value.clamp(0.0, 1.0);
+    final menuScale = 0.88 + 0.12 * _moreMenuCtrl.value;
+
     return Positioned.fill(
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _moreMenuOpen = false),
-              child: const SizedBox.expand(),
+      child: IgnorePointer(
+        ignoring: !_moreMenuOpen,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _closeMoreMenu,
+                child: const SizedBox.expand(),
+              ),
             ),
-          ),
-          Positioned(
-            top: topInset + 50,
-            right: 12,
-            child: elevatedPopover,
-          ),
-        ],
+            Positioned(
+              top: topInset + 50,
+              right: 12,
+              child: Opacity(
+                opacity: menuAlpha,
+                child: Transform.scale(
+                  alignment: Alignment.topRight,
+                  scale: menuScale,
+                  child: elevatedPopover,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1100,7 +1452,7 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () {
-          setState(() => _moreMenuOpen = false);
+          _closeMoreMenu();
           onTap();
         },
         child: Padding(
@@ -1318,6 +1670,24 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
             child: Column(
               children: [
                 OxListTile(
+                  title: '模型服务商与 API 密钥',
+                  subtitle: widget.providers.activeProvider == null
+                      ? '未配置模型服务商'
+                      : '${widget.providers.activeProvider!.name} · ${widget.providers.activeProvider!.selectedModel}',
+                  trailing: OxBadge(
+                    label: (widget.providers.activeProvider?.isConfigured ??
+                            false)
+                        ? '已就绪'
+                        : '待配置',
+                    tone:
+                        (widget.providers.activeProvider?.isConfigured ?? false)
+                            ? OxBadgeTone.success
+                            : OxBadgeTone.accent,
+                  ),
+                  onTap: () =>
+                      widget.router.pushSubRoute(OxSubRouteId.providers),
+                ),
+                OxListTile(
                   title: 'Agent 与人设工作区',
                   subtitle: '模型配置、agents.md / memory.md / soul.md',
                   onTap: () =>
@@ -1367,18 +1737,14 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
                 OxListTile(
                   title: '记忆系统',
                   subtitle: 'Markdown 事实源与 SQLite FTS 索引',
-                  onTap: () {
-                    widget.router.switchTab(OxMainTab.memory);
-                    widget.router.popToRootOfTab();
-                  },
+                  onTap: () =>
+                      widget.router.pushSubRoute(OxSubRouteId.memoryWorkbench),
                 ),
                 OxListTile(
                   title: '工作区与资料',
                   subtitle: '文件对象、差异与附件状态',
-                  onTap: () {
-                    widget.router.switchTab(OxMainTab.workspace);
-                    widget.router.popToRootOfTab();
-                  },
+                  onTap: () =>
+                      widget.router.pushSubRoute(OxSubRouteId.workspaceFiles),
                 ),
                 OxListTile(
                   title: '终端与容器设置',
@@ -1557,6 +1923,16 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
                         widget.router.pushSubRoute(OxSubRouteId.feedbackLogs),
                   ),
                   OxListTile(
+                    title: '主题预设库',
+                    onTap: () =>
+                        widget.router.pushSubRoute(OxSubRouteId.themePresets),
+                  ),
+                  OxListTile(
+                    title: '数据使用概览',
+                    onTap: () =>
+                        widget.router.pushSubRoute(OxSubRouteId.dataOverview),
+                  ),
+                  OxListTile(
                     title: '组件画廊',
                     onTap: () => widget.router
                         .pushSubRoute(OxSubRouteId.componentGallery),
@@ -1578,6 +1954,19 @@ class _OxShellState extends State<OxShell> with SingleTickerProviderStateMixin {
 
   Widget _buildSubRoutePage(BuildContext context, OxRouteEntry entry) {
     switch (entry.subRoute!) {
+      case OxSubRouteId.providers:
+        return ProvidersPage(providersState: widget.providers);
+      case OxSubRouteId.memoryWorkbench:
+        return MemoryWorkbenchPage(providers: widget.providers);
+      case OxSubRouteId.workspaceFiles:
+        return WorkspacePage(providers: widget.providers);
+      case OxSubRouteId.dataOverview:
+        return DataOverviewPage(
+          providers: widget.providers,
+          runtime: _chatRuntime,
+        );
+      case OxSubRouteId.themePresets:
+        return ThemePresetsPage(controller: widget.providers.themeController);
       case OxSubRouteId.chatDetail:
         return MessageDetailPage(
           runtime: _chatRuntime,

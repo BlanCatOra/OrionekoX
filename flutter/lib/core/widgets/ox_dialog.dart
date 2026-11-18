@@ -2,11 +2,71 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
+
+/// 在弹层与对话框子树内持有 [TextEditingController] 生命周期。
+///
+/// 路由退出动画彻底结束并卸载节点时才由 [State.dispose] 统一释放，
+/// 消除关闭瞬间提前释放导致的重建异常与灰块闪烁。
+class OxModalControllers extends StatefulWidget {
+  const OxModalControllers({
+    super.key,
+    required this.create,
+    required this.builder,
+  });
+
+  final List<TextEditingController> Function() create;
+  final Widget Function(
+    BuildContext context,
+    List<TextEditingController> controllers,
+  ) builder;
+
+  @override
+  State<OxModalControllers> createState() => _OxModalControllersState();
+}
+
+class _OxModalControllersState extends State<OxModalControllers> {
+  late final List<TextEditingController> _controllers;
+
+  @override
+  void initState() {
+    super.initState();
+    _controllers = widget.create();
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.builder(context, _controllers);
+  }
+}
+
+Widget _wrapModalScope({
+  required OxThemeTokens t,
+  required OxMotionConfig motion,
+  required Widget child,
+}) {
+  return OxMotionScope(
+    config: motion,
+    child: Theme(
+      data: OxThemes.toMaterialTheme(t),
+      child: OxThemeScope(tokens: t, child: child),
+    ),
+  );
+}
 
 Widget _wrapModalGlass({
   required OxThemeTokens t,
@@ -65,9 +125,49 @@ Widget _wrapModalGlass({
   return ClipRRect(
     borderRadius: borderRadius,
     child: BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+      filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
       child: decorated,
     ),
+  );
+}
+
+Future<T?> _showStyledDialog<T>({
+  required BuildContext context,
+  required OxThemeTokens t,
+  required OxMotionConfig motion,
+  required WidgetBuilder builder,
+}) {
+  final enterDuration = motion.scale(const Duration(milliseconds: 220));
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: const Color(0x4718130E),
+    transitionDuration: enterDuration,
+    pageBuilder: (dialogContext, _, _) {
+      return _wrapModalScope(
+        t: t,
+        motion: motion,
+        child: Builder(builder: builder),
+      );
+    },
+    transitionBuilder: (ctx, animation, _, child) {
+      if (enterDuration == Duration.zero) {
+        return child;
+      }
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
   );
 }
 
@@ -81,12 +181,14 @@ abstract final class OxDialog {
     bool destructive = false,
   }) async {
     final t = OxThemeScope.of(context);
+    final motion = OxMotionScope.of(context);
     final sp = t.spacing;
     final radius = BorderRadius.circular(22);
 
-    final result = await showDialog<bool>(
+    final result = await _showStyledDialog<bool>(
       context: context,
-      barrierColor: const Color(0x4718130E),
+      t: t,
+      motion: motion,
       builder: (dialogContext) {
         return Semantics(
           scopesRoute: true,
@@ -96,7 +198,10 @@ abstract final class OxDialog {
           child: Dialog(
             backgroundColor: const Color(0x00000000),
             elevation: 0,
-            insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 22,
+              vertical: 24,
+            ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: _wrapModalGlass(
@@ -153,17 +258,22 @@ abstract final class OxDialog {
     String closeLabel = '知道了',
   }) async {
     final t = OxThemeScope.of(context);
+    final motion = OxMotionScope.of(context);
     final sp = t.spacing;
     final radius = BorderRadius.circular(22);
 
-    await showDialog<void>(
+    await _showStyledDialog<void>(
       context: context,
-      barrierColor: const Color(0x4718130E),
+      t: t,
+      motion: motion,
       builder: (dialogContext) {
         return Dialog(
           backgroundColor: const Color(0x00000000),
           elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 22,
+            vertical: 24,
+          ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
             child: _wrapModalGlass(
@@ -204,65 +314,73 @@ abstract final class OxDialog {
     String initialValue = '',
     String confirmLabel = '保存',
     String cancelLabel = '取消',
-  }) async {
-    final ctrl = TextEditingController(text: initialValue);
+  }) {
     final t = OxThemeScope.of(context);
+    final motion = OxMotionScope.of(context);
     final sp = t.spacing;
     final radius = BorderRadius.circular(22);
 
-    final result = await showDialog<String>(
+    return _showStyledDialog<String>(
       context: context,
-      barrierColor: const Color(0x4718130E),
+      t: t,
+      motion: motion,
       builder: (dialogContext) {
-        return Dialog(
-          backgroundColor: const Color(0x00000000),
-          elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: _wrapModalGlass(
-              t: t,
-              borderRadius: radius,
-              child: Padding(
-                padding: EdgeInsets.all(sp.lg),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: t.typography.cardTitle),
-                    SizedBox(height: sp.md),
-                    OxTextField(label: label, controller: ctrl),
-                    SizedBox(height: sp.lg),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
+        return OxModalControllers(
+          create: () => <TextEditingController>[
+            TextEditingController(text: initialValue),
+          ],
+          builder: (ctx, ctrls) {
+            final ctrl = ctrls.first;
+            return Dialog(
+              backgroundColor: const Color(0x00000000),
+              elevation: 0,
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 22,
+                vertical: 24,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: _wrapModalGlass(
+                  t: t,
+                  borderRadius: radius,
+                  child: Padding(
+                    padding: EdgeInsets.all(sp.lg),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        OxButton(
-                          label: cancelLabel,
-                          tone: OxButtonTone.secondary,
-                          onPressed: () =>
-                              Navigator.of(dialogContext).pop(null),
-                        ),
-                        SizedBox(width: sp.sm),
-                        OxButton(
-                          label: confirmLabel,
-                          onPressed: () =>
-                              Navigator.of(dialogContext).pop(ctrl.text.trim()),
+                        Text(title, style: t.typography.cardTitle),
+                        SizedBox(height: sp.md),
+                        OxTextField(label: label, controller: ctrl),
+                        SizedBox(height: sp.lg),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            OxButton(
+                              label: cancelLabel,
+                              tone: OxButtonTone.secondary,
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(null),
+                            ),
+                            SizedBox(width: sp.sm),
+                            OxButton(
+                              label: confirmLabel,
+                              onPressed: () => Navigator.of(
+                                dialogContext,
+                              ).pop(ctrl.text.trim()),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
-
-    // 对话框退出动画期间 widget 仍会重建并读取 controller；留足余量再释放。
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    ctrl.dispose();
-    return result;
   }
 }
 
@@ -273,6 +391,8 @@ abstract final class OxSheet {
     required Widget child,
   }) {
     final t = OxThemeScope.of(context);
+    final motion = OxMotionScope.of(context);
+    final hostSafeBottom = MediaQuery.viewPaddingOf(context).bottom;
     final c = t.colors;
     final sp = t.spacing;
     const sheetRadius = BorderRadius.vertical(top: Radius.circular(24));
@@ -283,30 +403,39 @@ abstract final class OxSheet {
       barrierColor: const Color(0x4218130E),
       elevation: 0,
       isScrollControlled: true,
+      sheetAnimationStyle: AnimationStyle(
+        duration: motion.scale(const Duration(milliseconds: 260)),
+        reverseDuration: motion.scale(const Duration(milliseconds: 210)),
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
       builder: (sheetContext) {
-        final kb = OxKeyboardGeometry.of(sheetContext);
-        final bottomInset = kb.keyboardHeight;
-        return Semantics(
-          scopesRoute: true,
-          explicitChildNodes: true,
-          namesRoute: true,
-          label: title,
-          child: _wrapModalGlass(
-            t: t,
-            borderRadius: sheetRadius,
-            topOnlyBorder: true,
-            child: SafeArea(
-              top: false,
+        final kbHeight = OxKeyboardGeometry.of(sheetContext).keyboardHeight;
+        final effectiveBottom =
+            kbHeight > hostSafeBottom ? kbHeight : hostSafeBottom;
+        return _wrapModalScope(
+          t: t,
+          motion: motion,
+          child: Semantics(
+            scopesRoute: true,
+            explicitChildNodes: true,
+            namesRoute: true,
+            label: title,
+            child: _wrapModalGlass(
+              t: t,
+              borderRadius: sheetRadius,
+              topOnlyBorder: true,
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   sp.lg,
                   10,
                   sp.lg,
-                  sp.lg + bottomInset,
+                  sp.lg + effectiveBottom,
                 ),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(sheetContext).size.height * 0.84,
+                    maxHeight:
+                        MediaQuery.of(sheetContext).size.height * 0.84,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,

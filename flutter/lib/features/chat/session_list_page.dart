@@ -102,7 +102,6 @@ class _SessionListPageState extends State<SessionListPage> {
     return OxPageScaffold(
       title: '全部会话',
       subtitle: '按$_groupBy分组 · ${filtered.length} 条',
-      showBack: false,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

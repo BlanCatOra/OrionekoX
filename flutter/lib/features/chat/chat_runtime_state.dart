@@ -1224,13 +1224,20 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     lastErrorMessage = null;
     final protocol = OxProviderRegistry.resolve(provider.protocol);
-    final endpoint = protocol.resolveChatUri(
-      baseUrl: provider.endpoint,
-      model: model,
-      apiKey: provider.apiKey,
-      authTypeOverride: provider.authType,
-      stream: true,
-    );
+    final Uri endpoint;
+    try {
+      endpoint = protocol.resolveChatUri(
+        baseUrl: provider.endpoint,
+        model: model,
+        apiKey: provider.apiKey,
+        authTypeOverride: provider.authType,
+        stream: true,
+      );
+    } on FormatException {
+      lastErrorMessage = '模型接口地址格式有误，请前往「模型与服务商」核对 Endpoint 配置。';
+      notifyListeners();
+      return false;
+    }
     final headers = protocol.buildAuthHeaders(
       apiKey: provider.apiKey,
       headerName: provider.authHeaderName,

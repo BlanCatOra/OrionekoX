@@ -51,6 +51,11 @@ enum OxSubRouteId {
   feedbackLogs,
   componentGallery,
   stateGallery,
+  providers,
+  memoryWorkbench,
+  workspaceFiles,
+  dataOverview,
+  themePresets,
 }
 
 @immutable
@@ -192,6 +197,15 @@ abstract final class OxDeepLinkParser {
       );
     }
 
+    if (host == 'providers') {
+      return OxRouteEntry(
+        tab: OxMainTab.settings,
+        subRoute: OxSubRouteId.providers,
+        targetId: firstSeg,
+        params: params,
+      );
+    }
+
     if (host == 'workspace') {
       return OxRouteEntry(
         tab: OxMainTab.workspace,
@@ -277,6 +291,17 @@ abstract final class OxDeepLinkParser {
         return OxSubRouteId.componentGallery;
       case 'states':
         return OxSubRouteId.stateGallery;
+      case 'providers':
+      case 'models':
+        return OxSubRouteId.providers;
+      case 'memory_workbench':
+        return OxSubRouteId.memoryWorkbench;
+      case 'workspace_files':
+        return OxSubRouteId.workspaceFiles;
+      case 'data_overview':
+        return OxSubRouteId.dataOverview;
+      case 'theme_presets':
+        return OxSubRouteId.themePresets;
       default:
         return null;
     }
