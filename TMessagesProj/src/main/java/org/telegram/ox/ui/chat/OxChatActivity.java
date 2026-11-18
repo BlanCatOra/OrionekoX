@@ -122,6 +122,13 @@ public class OxChatActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
             android.graphics.Rect visible=new android.graphics.Rect();decor.getWindowVisibleDisplayFrame(visible);
             imeVisible=decor.getHeight()-visible.bottom>getResources().getDisplayMetrics().density*120;
         }
+        // 面板开着时先收面板：返回手势不应该直接把聊天页关掉。
+        if (chat != null && (chat.isPanelOpen() || chat.isEmojiOpen())) {
+            if (chat.isEmojiOpen()) chat.setEmojiOpen(false);
+            chat.hidePanel();
+            if (attachments != null && attachments.isShowing()) attachments.dismiss();
+            return;
+        }
         android.view.View focused=getCurrentFocus();
         if(imeVisible){
             if(android.os.Build.VERSION.SDK_INT>=30 && getWindow().getInsetsController()!=null)

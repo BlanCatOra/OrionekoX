@@ -2548,6 +2548,17 @@ public class OxChatView extends FrameLayout {
         applyPanelHeight();
     }
 
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        // 横竖屏切换后键盘高度会变（横屏更矮）。缓存的旧值会让面板在横屏里过高，
+        // 与输入区一起把列表挤没，所以尺寸变化时先作废缓存，等真实 insets 回来再填。
+        if (oldw != 0 && oldh != 0 && (oldw != w || oldh != h)) {
+            imeHeightPx = 0;
+            if (panelOpen) applyPanelHeight();
+        }
+    }
+
     /** 收起面板，bottomStack 落回原位。 */
     public void hidePanel() {
         if (!panelOpen) return;
