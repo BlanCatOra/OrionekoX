@@ -1,0 +1,396 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/providers/ox_anthropic_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_gemini_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_openai_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_openai_responses_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
+
+void main() {
+  const openai = OxOpenAiProtocol();
+  const responses = OxOpenAiResponsesProtocol();
+  const anthropic = OxAnthropicProtocol();
+  const gemini = OxGeminiProtocol();
+
+  group('端点拼接', () {
+    test('补 /chat/completions', () {
+      expect(
+        openai.chatUrl('https://api.example.com/v1'),
+        'https://api.example.com/v1/chat/completions',
+      );
+    });
+
+    test('已含端点时不重复拼', () {
+      expect(
+        openai.chatUrl('https://api.example.com/v1/chat/completions'),
+        'https://api.example.com/v1/chat/completions',
+      );
+    });
+
+    test('去掉尾部斜杠', () {
+      expect(
+        openai.chatUrl('https://api.example.com/v1///'),
+        'https://api.example.com/v1/chat/completions',
+      );
+    });
+
+    test('四类协议生成各自真实路径', () {
+      expect(
+        responses.chatUrl('https://api.example.com/v1/'),
+        'https://api.example.com/v1/responses',
+      );
+      expect(
+        anthropic.chatUrl('https://api.example.com/v1/'),
+        'https://api.example.com/v1/messages',
+      );
+      expect(
+        gemini.chatUrlFor('https://api.example.com/v1beta/', 'gemini-2.5-pro'),
+        'https://api.example.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
+      );
+      expect(
+        gemini.chatUrlFor(
+          'https://api.example.com/v1beta',
+          'models/gemini-2.5-flash',
+        ),
+        'https://api.example.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+      );
+    });
+  });
+
+  group('请求体', () {
+    test('基础字段', () {
+      final body = openai.buildRequestBody(
+        model: 'm1',
+        messages: <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hi'},
+        ],
+      );
+      expect(body['model'], 'm1');
+      expect(body['stream'], isTrue);
+      expect((body['messages'] as List).length, 1);
+      expect(body.containsKey('tools'), isFalse);
+    });
+
+    test('有工具时带 tools 与 tool_choice', () {
+      final body = openai.buildRequestBody(
+        model: 'm1',
+        messages: const <Map<String, dynamic>>[],
+        tools: <Map<String, dynamic>>[
+          <String, dynamic>{
+            'type': 'function',
+            'function': <String, dynamic>{'name': 'read_file'},
+          },
+        ],
+      );
+      expect((body['tools'] as List).length, 1);
+      expect(body['tool_choice'], 'auto');
+    });
+
+    test('采样参数按需带上', () {
+      final body = openai.buildRequestBody(
+        model: 'm1',
+        messages: const <Map<String, dynamic>>[],
+        temperature: 0.3,
+        maxTokens: 2048,
+      );
+      expect(body['temperature'], 0.3);
+      expect(body['max_tokens'], 2048);
+    });
+
+    test('未给采样参数时不写入', () {
+      final body = openai.buildRequestBody(
+        model: 'm1',
+        messages: const <Map<String, dynamic>>[],
+      );
+      expect(body.containsKey('temperature'), isFalse);
+      expect(body.containsKey('max_tokens'), isFalse);
+    });
+
+    test('系统提示词与工具格式按协议转换', () {
+      final msgs = <Map<String, dynamic>>[
+        <String, dynamic>{'role': 'system', 'content': 'follow spec'},
+        <String, dynamic>{'role': 'user', 'content': 'hello'},
+      ];
+      final tools = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'type': 'function',
+          'function': <String, dynamic>{
+            'name': 'lookup',
+            'description': 'search item',
+            'parameters': <String, dynamic>{'type': 'object'},
+          },
+        },
+      ];
+
+      final rBody = responses.buildRequestBody(
+        model: 'gpt-4.1',
+        messages: msgs,
+        tools: tools,
+      );
+      expect(rBody['instructions'], 'follow spec');
+      expect((rBody['input'] as List).length, 1);
+      final rTool = (rBody['tools'] as List).single as Map<String, dynamic>;
+      expect(rTool['name'], 'lookup');
+      expect(rTool.containsKey('function'), isFalse);
+
+      final aBody = anthropic.buildRequestBody(
+        model: 'claude-3-7-sonnet',
+        messages: msgs,
+        tools: tools,
+      );
+      expect(aBody['system'], 'follow spec');
+      expect(aBody['max_tokens'], greaterThan(0));
+      expect((aBody['messages'] as List).length, 1);
+      final aTool = (aBody['tools'] as List).single as Map<String, dynamic>;
+      expect(aTool['input_schema'], <String, dynamic>{'type': 'object'});
+
+      final gBody = gemini.buildRequestBody(
+        model: 'gemini-2.5-flash',
+        messages: msgs,
+        tools: tools,
+      );
+      expect(gBody.containsKey('model'), isFalse);
+      expect(gBody.containsKey('systemInstruction'), isTrue);
+      expect((gBody['contents'] as List).length, 1);
+      final gTools = (gBody['tools'] as List).single as Map<String, dynamic>;
+      expect(gTools['functionDeclarations'], isA<List<dynamic>>());
+    });
+  });
+
+  group('流式正文解析', () {
+    test('delta.content', () {
+      const line = '{"choices":[{"delta":{"content":"你好"}}]}';
+      expect(openai.parseStreamLine(line), '你好');
+    });
+
+    test('[DONE] 返回空串', () {
+      expect(openai.parseStreamLine('[DONE]'), '');
+    });
+
+    test('空行与非法 JSON 返回空串', () {
+      expect(openai.parseStreamLine(''), '');
+      expect(openai.parseStreamLine('   '), '');
+      expect(openai.parseStreamLine('{坏 JSON'), '');
+    });
+
+    test('无 choices 返回空串', () {
+      expect(openai.parseStreamLine('{"id":"x"}'), '');
+      expect(openai.parseStreamLine('{"choices":[]}'), '');
+    });
+
+    test('非流式 message.content 也能解析', () {
+      const line = '{"choices":[{"message":{"content":"完整回复"}}]}';
+      expect(openai.parseStreamLine(line), '完整回复');
+    });
+
+    test('各协议流式正文与思考增量分离', () {
+      expect(
+        responses.parseStreamLine(
+          '{"type":"response.output_text.delta","delta":"resp-text"}',
+        ),
+        'resp-text',
+      );
+      expect(
+        responses
+            .parseStreamEvent(
+              '{"type":"response.reasoning_summary_text.delta","delta":"resp-think"}',
+            )
+            ?.thinking,
+        'resp-think',
+      );
+      expect(
+        anthropic.parseStreamLine(
+          '{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ant-text"}}',
+        ),
+        'ant-text',
+      );
+      expect(
+        anthropic
+            .parseStreamEvent(
+              '{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"ant-think"}}',
+            )
+            ?.thinking,
+        'ant-think',
+      );
+      expect(
+        gemini.parseStreamLine(
+          '{"candidates":[{"content":{"parts":[{"text":"gem-text"}]}}]}',
+        ),
+        'gem-text',
+      );
+      final gemThought = gemini.parseStreamEvent(
+        '{"candidates":[{"content":{"parts":[{"thought":true,"text":"gem-think"}]}}]}',
+      );
+      expect(gemThought?.thinking, 'gem-think');
+      expect(gemThought?.text, isEmpty);
+    });
+  });
+
+  group('流式工具调用解析', () {
+    test('delta.tool_calls', () {
+      final line = jsonEncode(<String, dynamic>{
+        'choices': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'delta': <String, dynamic>{
+              'tool_calls': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'call_1',
+                  'function': <String, dynamic>{
+                    'name': 'read_file',
+                    'arguments': '{"path":"a.md"}',
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+      final calls = openai.parseStreamToolCalls(line);
+      expect(calls.length, 1);
+      expect(calls.first.id, 'call_1');
+      expect(calls.first.name, 'read_file');
+      expect(calls.first.arguments, '{"path":"a.md"}');
+    });
+
+    test('缺 arguments 时补 {}', () {
+      final line = jsonEncode(<String, dynamic>{
+        'choices': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'delta': <String, dynamic>{
+              'tool_calls': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'c1',
+                  'function': <String, dynamic>{'name': 'noop'},
+                },
+              ],
+            },
+          },
+        ],
+      });
+      expect(openai.parseStreamToolCalls(line).first.arguments, '{}');
+    });
+
+    test('缺 name 的调用被丢弃', () {
+      final line = jsonEncode(<String, dynamic>{
+        'choices': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'delta': <String, dynamic>{
+              'tool_calls': <Map<String, dynamic>>[
+                <String, dynamic>{'id': 'c1', 'function': <String, dynamic>{}},
+              ],
+            },
+          },
+        ],
+      });
+      expect(openai.parseStreamToolCalls(line), isEmpty);
+    });
+
+    test('无工具调用时返回空列表', () {
+      expect(
+        openai.parseStreamToolCalls('{"choices":[{"delta":{"content":"x"}}]}'),
+        isEmpty,
+      );
+      expect(openai.parseStreamToolCalls('[DONE]'), isEmpty);
+    });
+  });
+
+  group('鉴权头', () {
+    test('Bearer', () {
+      final h = openai.buildAuthHeaders(apiKey: 'synth-token-1');
+      expect(h['Authorization'], 'Bearer synth-token-1');
+    });
+
+    test('Anthropic 与 Gemini 默认协议鉴权头及自定义覆盖', () {
+      final antHeaders = anthropic.buildAuthHeaders(apiKey: 'synth-ant-token');
+      expect(antHeaders['x-api-key'], 'synth-ant-token');
+      expect(antHeaders['anthropic-version'], '2023-06-01');
+      expect(antHeaders.containsKey('Authorization'), isFalse);
+
+      final gemHeaders = gemini.buildAuthHeaders(apiKey: 'synth-gem-token');
+      expect(gemHeaders['x-goog-api-key'], 'synth-gem-token');
+
+      final customHeaders = responses.buildAuthHeaders(
+        apiKey: 'synth-k',
+        authTypeOverride: 'custom',
+        customHeaders: <String, String>{'X-Gateway-Token': 'tok:{key}'},
+      );
+      expect(customHeaders['X-Gateway-Token'], 'tok:synth-k');
+      expect(customHeaders.containsKey('Authorization'), isFalse);
+    });
+  });
+
+  group('鉴权方式枚举', () {
+    test('三种方式与回退', () {
+      expect(OxProviderAuthType.fromKey('bearer'), OxProviderAuthType.bearer);
+      expect(OxProviderAuthType.fromKey('header'), OxProviderAuthType.header);
+      expect(OxProviderAuthType.fromKey('query'), OxProviderAuthType.query);
+      expect(OxProviderAuthType.fromKey('custom'), OxProviderAuthType.custom);
+      expect(OxProviderAuthType.fromKey('none'), OxProviderAuthType.none);
+      expect(OxProviderAuthType.fromKey('乱写'), OxProviderAuthType.bearer);
+    });
+  });
+
+  group('结果模型', () {
+    test('toolOnly 判定', () {
+      const onlyTool = OxProviderChatResult(
+        toolCalls: <OxProviderToolCall>[
+          OxProviderToolCall(id: 'c1', name: 'x'),
+        ],
+      );
+      expect(onlyTool.toolOnly, isTrue);
+      const withText = OxProviderChatResult(content: 'hi');
+      expect(withText.toolOnly, isFalse);
+    });
+  });
+
+  group('注册表与配置模型持久化', () {
+    test('预设按真实协议路由、自定义默认 OpenAI、显式协议持久化往返', () {
+      expect(OxProviderRegistry.resolve('openai').id, 'openai');
+      expect(
+        OxProviderRegistry.resolve('openai-responses').id,
+        'openai-responses',
+      );
+      expect(OxProviderRegistry.resolve('claude').id, 'anthropic');
+      expect(OxProviderRegistry.resolve('anthropic').id, 'anthropic');
+      expect(OxProviderRegistry.resolve('gemini').id, 'gemini');
+      expect(OxProviderRegistry.resolve('unknown-style').id, 'openai');
+
+      const presetAnthropic = OxProviderConfig(
+        id: 'anthropic',
+        name: 'Anthropic',
+        endpoint: 'https://api.example.com/v1',
+        models: <String>['claude-model'],
+        selectedModel: 'claude-model',
+      );
+      expect(presetAnthropic.protocol, 'anthropic');
+      expect(presetAnthropic.toJson()['protocol'], 'anthropic');
+
+      const customDefault = OxProviderConfig(
+        id: 'custom_node',
+        name: 'Custom',
+        endpoint: 'http://127.0.0.1:8080/v1',
+        models: <String>['local-m'],
+        selectedModel: 'local-m',
+        isCustom: true,
+      );
+      expect(customDefault.protocol, 'openai');
+      expect(customDefault.toJson()['protocol'], 'openai');
+
+      const customExplicit = OxProviderConfig(
+        id: 'custom_responses',
+        name: 'Custom Responses',
+        endpoint: 'http://127.0.0.1:8080/v1',
+        models: <String>['resp-m'],
+        selectedModel: 'resp-m',
+        isCustom: true,
+        protocol: 'openai-responses',
+      );
+      final restored = OxProviderConfig.fromJson(customExplicit.toJson());
+      expect(restored.protocol, 'openai-responses');
+      expect(restored.isCustom, isTrue);
+    });
+  });
+}

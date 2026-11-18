@@ -1,0 +1,311 @@
+import 'dart:convert';
+
+import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+
+/// OpenAI Chat Completions 协议实现（`/chat/completions`）。
+class OxOpenAiProtocol extends OxProviderProtocol {
+  const OxOpenAiProtocol();
+
+  @override
+  String get id => 'openai';
+
+  @override
+  String get displayName => 'OpenAI Chat Completions';
+
+  @override
+  OxProviderAuthType get authType => OxProviderAuthType.bearer;
+
+  @override
+  String chatUrl(String baseUrl) {
+    final base = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.endsWith('/chat/completions')) return base;
+    return '$base/chat/completions';
+  }
+
+  @override
+  Map<String, dynamic> buildRequestBody({
+    required String model,
+    required List<Map<String, dynamic>> messages,
+    List<Map<String, dynamic>> tools = const <Map<String, dynamic>>[],
+    double? temperature,
+    int? maxTokens,
+    bool stream = true,
+    OxProviderRequestOptions? options,
+  }) {
+    final normalizedMessages = <Map<String, dynamic>>[
+      for (final m in messages) _normalizeMessage(m),
+    ];
+
+    final effectiveTemp = temperature ?? options?.temperature;
+    final effectiveMaxTokens = maxTokens ?? options?.maxTokens;
+    final effectiveToolChoice = (options?.toolChoice ?? 'auto').trim();
+
+    final body = <String, dynamic>{
+      if (model.isNotEmpty) 'model': model,
+      'messages': normalizedMessages,
+      'stream': stream,
+    };
+
+    if (tools.isNotEmpty) {
+      body['tools'] = tools;
+      body['tool_choice'] = effectiveToolChoice.isEmpty
+          ? 'auto'
+          : effectiveToolChoice;
+      if (options != null && !options.parallelToolCalls) {
+        body['parallel_tool_calls'] = false;
+      }
+    }
+
+    if (effectiveTemp != null) body['temperature'] = effectiveTemp;
+    if (options?.topP != null) body['top_p'] = options!.topP;
+    if (options?.topK != null && options!.topK! > 0) {
+      body['top_k'] = options.topK;
+    }
+    if (effectiveMaxTokens != null && effectiveMaxTokens > 0) {
+      body['max_tokens'] = effectiveMaxTokens;
+    }
+    if (options?.presencePenalty != null && options!.presencePenalty != 0) {
+      body['presence_penalty'] = options.presencePenalty;
+    }
+    if (options?.frequencyPenalty != null && options!.frequencyPenalty != 0) {
+      body['frequency_penalty'] = options.frequencyPenalty;
+    }
+    if (options?.seed != null && options!.seed! >= 0) {
+      body['seed'] = options.seed;
+    }
+    if (options != null && options.stop.isNotEmpty) {
+      body['stop'] = options.stop;
+    }
+    final effort = (options?.reasoningEffort ?? 'auto').trim();
+    if (effort.isNotEmpty && effort != 'auto') {
+      body['reasoning_effort'] = effort;
+    }
+
+    if (options != null) {
+      final extra = options.decodeExtraBody();
+      for (final entry in extra.entries) {
+        if (entry.key == 'messages' || entry.key == 'stream') continue;
+        body[entry.key] = entry.value;
+      }
+    }
+
+    return body;
+  }
+
+  static Map<String, dynamic> _normalizeMessage(Map<String, dynamic> m) {
+    final role = m['role']?.toString() ?? 'user';
+    if (role == 'tool') {
+      return <String, dynamic>{
+        'role': 'tool',
+        'tool_call_id': m['tool_call_id']?.toString() ?? '',
+        'content': m['content']?.toString() ?? '',
+      };
+    }
+    if (role == 'assistant') {
+      final out = <String, dynamic>{
+        'role': 'assistant',
+        'content': m['content'] ?? '',
+      };
+      final calls = m['tool_calls'];
+      if (calls is List && calls.isNotEmpty) {
+        out['tool_calls'] = calls;
+      }
+      return out;
+    }
+    return <String, dynamic>{'role': role, 'content': m['content'] ?? ''};
+  }
+
+  @override
+  String parseStreamLine(String data) {
+    return parseStreamEvent(data)?.text ?? '';
+  }
+
+  @override
+  List<OxProviderToolCall> parseStreamToolCalls(String data) {
+    final trimmed = data.trim();
+    if (trimmed.isEmpty || trimmed == '[DONE]') {
+      return const <OxProviderToolCall>[];
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return const <OxProviderToolCall>[];
+    }
+    if (decoded is! Map) return const <OxProviderToolCall>[];
+    final choices = decoded['choices'];
+    if (choices is! List || choices.isEmpty) {
+      return const <OxProviderToolCall>[];
+    }
+    final first = choices.first;
+    if (first is! Map) return const <OxProviderToolCall>[];
+
+    final delta = first['delta'];
+    if (delta is Map) {
+      final calls = delta['tool_calls'];
+      if (calls is List) return _parseCompleteCalls(calls);
+    }
+    final message = first['message'];
+    if (message is Map) {
+      final calls = message['tool_calls'];
+      if (calls is List) return _parseCompleteCalls(calls);
+    }
+    return const <OxProviderToolCall>[];
+  }
+
+  List<OxProviderToolCall> _parseCompleteCalls(List<Object?> calls) {
+    final result = <OxProviderToolCall>[];
+    for (final raw in calls) {
+      if (raw is! Map) continue;
+      final fn = raw['function'];
+      if (fn is! Map) continue;
+      final name = fn['name'];
+      if (name is! String || name.isEmpty) continue;
+      final args = fn['arguments'];
+      result.add(
+        OxProviderToolCall(
+          id: raw['id']?.toString() ?? '',
+          name: name,
+          arguments: args is String && args.isNotEmpty ? args : '{}',
+        ),
+      );
+    }
+    return result;
+  }
+
+  @override
+  OxProviderStreamEvent? parseStreamEvent(String data) {
+    final trimmed = data.trim();
+    if (trimmed.isEmpty || trimmed == '[DONE]') return null;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map) return null;
+    return _parseDecodedMap(Map<String, dynamic>.from(decoded));
+  }
+
+  @override
+  OxProviderStreamEvent? parseResponseBody(String rawBody) {
+    return parseStreamEvent(rawBody);
+  }
+
+  OxProviderStreamEvent? _parseDecodedMap(Map<String, dynamic> decoded) {
+    final err = decoded['error'];
+    if (err is Map || (err is String && err.trim().isNotEmpty)) {
+      final detail = extractProtocolErrorDetail(jsonEncode(decoded));
+      if (detail.isNotEmpty) {
+        return OxProviderStreamEvent(error: detail);
+      }
+    }
+
+    final choices = decoded['choices'];
+    if (choices is! List || choices.isEmpty) {
+      final topDelta = decoded['delta'] ?? decoded['text'];
+      if (topDelta is String && topDelta.isNotEmpty) {
+        return OxProviderStreamEvent(text: topDelta);
+      }
+      final topContent = decoded['content'];
+      if (topContent is String && topContent.isNotEmpty) {
+        return OxProviderStreamEvent(text: topContent);
+      }
+      return null;
+    }
+
+    final first = choices.first;
+    if (first is! Map) return null;
+
+    final message = first['message'];
+    if (message is Map) {
+      return _eventFromDeltaMap(
+        Map<String, dynamic>.from(message),
+        replaceToolArguments: true,
+      );
+    }
+
+    final delta = first['delta'];
+    if (delta is Map) {
+      return _eventFromDeltaMap(
+        Map<String, dynamic>.from(delta),
+        replaceToolArguments: false,
+      );
+    }
+    return null;
+  }
+
+  OxProviderStreamEvent? _eventFromDeltaMap(
+    Map<String, dynamic> delta, {
+    required bool replaceToolArguments,
+  }) {
+    final content = delta['content'];
+    final reasoning = delta['reasoning_content'] ?? delta['reasoning'];
+    final rawCalls = delta['tool_calls'];
+
+    final toolDeltas = <OxProviderToolCallDelta>[];
+    if (rawCalls is List) {
+      for (var i = 0; i < rawCalls.length; i++) {
+        final tc = rawCalls[i];
+        if (tc is! Map) continue;
+        final hasIndex = tc['index'] is num;
+        final index = hasIndex ? (tc['index'] as num).toInt() : i;
+        final id = tc['id'] is String ? tc['id'] as String : '';
+        final fn = tc['function'];
+        final fnMap = fn is Map ? fn : null;
+        final name = fnMap?['name'] is String ? fnMap!['name'] as String : '';
+        final args = fnMap?['arguments'] is String
+            ? fnMap!['arguments'] as String
+            : '';
+        toolDeltas.add(
+          OxProviderToolCallDelta(
+            index: index,
+            hasExplicitIndex: true,
+            id: id,
+            name: name,
+            arguments: args,
+            replaceArguments: replaceToolArguments,
+          ),
+        );
+      }
+    }
+
+    final event = OxProviderStreamEvent(
+      text: content is String ? content : '',
+      thinking: reasoning is String ? reasoning : '',
+      toolCalls: toolDeltas,
+    );
+    return event.isEmpty ? null : event;
+  }
+
+  @override
+  Map<String, String> buildAuthHeaders({
+    required String apiKey,
+    String? headerName,
+    String? authTypeOverride,
+    Map<String, String>? customHeaders,
+  }) {
+    final trimmedKey = apiKey.trim();
+    final mode = (authTypeOverride ?? '').trim().toLowerCase();
+    final base = <String, String>{};
+
+    if (mode == 'none' || mode == 'query') {
+      // 不写入默认鉴权头。
+    } else if (mode == 'custom') {
+      return sanitizeAndMergeHeaders(base, customHeaders, apiKey: trimmedKey);
+    } else if (mode == 'header') {
+      final name = (headerName == null || headerName.trim().isEmpty)
+          ? 'X-API-Key'
+          : headerName.trim();
+      if (trimmedKey.isNotEmpty) {
+        base[name] = trimmedKey;
+      }
+    } else {
+      if (trimmedKey.isNotEmpty) {
+        base['Authorization'] = 'Bearer $trimmedKey';
+      }
+    }
+
+    return sanitizeAndMergeHeaders(base, customHeaders, apiKey: trimmedKey);
+  }
+}

@@ -202,6 +202,7 @@ class OxHarnessConnectionConfig {
     this.cwd = '',
     this.model = '',
     this.agent = '',
+    this.compactCommand = '',
   });
 
   final String harness;
@@ -233,8 +234,44 @@ class OxHarnessConnectionConfig {
   /// 桥接侧 agent 名。
   final String agent;
 
+  /// 用户配置的 compact 命令模板。
+  ///
+  /// 只在「未配置桥接地址」时生效：已配置地址时走桥接的 `/compact` 端点，
+  /// 与原生 `OxHarnessAdapter.requestCompact` 一致。模板里的 `{session}`
+  /// 与 `{cwd}` 会被替换。
+  final String compactCommand;
+
   /// 是否已经填写桥接地址。
   bool get isConfigured => endpoint.trim().isNotEmpty;
+
+  /// 复制并替换指定字段。
+  OxHarnessConnectionConfig copyWith({
+    String? harness,
+    String? endpoint,
+    String? token,
+    String? authType,
+    String? headerName,
+    Map<String, String>? customHeaders,
+    List<String>? keyPool,
+    String? cwd,
+    String? model,
+    String? agent,
+    String? compactCommand,
+  }) {
+    return OxHarnessConnectionConfig(
+      harness: harness ?? this.harness,
+      endpoint: endpoint ?? this.endpoint,
+      token: token ?? this.token,
+      authType: authType ?? this.authType,
+      headerName: headerName ?? this.headerName,
+      customHeaders: customHeaders ?? this.customHeaders,
+      keyPool: keyPool ?? this.keyPool,
+      cwd: cwd ?? this.cwd,
+      model: model ?? this.model,
+      agent: agent ?? this.agent,
+      compactCommand: compactCommand ?? this.compactCommand,
+    );
+  }
 
   /// 补齐协议头并去掉尾部斜杠后的请求前缀。
   String get normalizedEndpoint {
@@ -262,6 +299,32 @@ class OxHarnessConnectionConfig {
         <String>[harness, bindingEndpoint, token, cwd, model, agent]
             .join('\u0000'),
       );
+
+  /// 是否配置了 compact 模板。
+  bool get hasCompactCommand => compactCommand.trim().isNotEmpty;
+
+  /// 把 compact 模板里的占位符替换成实际值。
+  ///
+  /// 与原生 `OxHarnessAdapter.requestCompact` 一致：
+  /// - `{session}` 换成当前桥接会话 id，按 shell 单引号规则转义；
+  /// - `{cwd}` 固定换成 `.`（原生就是这么写的，不是换成配置里的 cwd）。
+  ///
+  /// 模板为空时返回空串，由调用方决定报什么错。
+  String resolveCompactCommand({String session = ''}) {
+    final template = compactCommand.trim();
+    if (template.isEmpty) return '';
+    return template
+        .replaceAll('{session}', _shellQuote(session))
+        .replaceAll('{cwd}', '.');
+  }
+
+  /// shell 单引号转义。
+  ///
+  /// 空串返回 `''`；含单引号时按 `'\''` 拼接，与原生 `shellQuote` 一致。
+  static String _shellQuote(String value) {
+    if (value.isEmpty) return "''";
+    return "'${value.replaceAll("'", "'\\''")}'";
+  }
 
   /// 本次请求要带的鉴权头。
   ///
@@ -470,7 +533,15 @@ class OxHarnessTurnCallbacks {
   final void Function(String name, String arguments)? onToolCall;
 
   /// 工具结果投影。
-  final void Function(String name, String content, bool isError)? onToolResult;
+  ///
+  /// 第四个参数是可选终态：后端能区分拒绝/取消/超时时带上，
+  /// 只给 isError 时由消费方按 success/isError 推导。
+  final void Function(
+    String name,
+    String content,
+    bool isError, {
+    String? outcome,
+  })? onToolResult;
 
   /// 状态变化。
   final void Function(String state, String message)? onStatus;

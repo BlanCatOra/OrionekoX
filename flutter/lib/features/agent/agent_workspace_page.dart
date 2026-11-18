@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_file_templates.dart';
+import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -63,7 +65,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   static const Map<String, String> _docExplanations = <String, String>{
     'agents.md': '定义 Agent 的核心职责、可用工具契约与协作边界。',
     'memory.md': '仅归属当前 Agent 的私有长期记忆事实源，与其他 Agent 严格隔离。',
-    'soul.md': '不可轻易妥协的价值底线、诚实原则与安全红线。',
+    'core.md': '由 L3 条目派生的常驻精华，程序维护，不预置模板。',
     'waifu.md': '可选的情感陪伴与互动语气设定文件，不影响工程工具链。',
   };
 
@@ -93,7 +95,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       docs: <String, String>{
         'agents.md': '# Ox 助手\n\n你是 OrionekoX 本地优先的智能助手，回答清晰、诚实、直接。',
         'memory.md': '# memory.md\n- 记录当前用户的长期偏好与上下文要点。',
-        'soul.md': '# soul.md\n- 诚实直接，不编造未核验信息。',
+        'core.md': '',
         'waifu.md': '# waifu.md\n- 自然平和、支持型协作者。',
       },
       tools: <String>['workspace_reader'],
@@ -111,7 +113,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       docs: <String, String>{
         'agents.md': '# agents.md\n- 职责：代码结构与接口约束审阅\n- 工具：workspace_reader, flutter_analyze',
         'memory.md': '# memory.md\n- 本 Agent 仅记录工程架构与编译规范。',
-        'soul.md': '# soul.md\n- 不捏造未验证的 API；发现隐患直接指出。',
+        'core.md': '',
         'waifu.md': '# waifu.md\n- 未启用陪伴模式，保持技术协作语气。',
       },
       tools: <String>['workspace_reader', 'flutter_analyze'],
@@ -129,7 +131,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       docs: <String, String>{
         'agents.md': '# agents.md\n- 职责：深度检索与对比分析',
         'memory.md': '# memory.md\n- 私有文献索引与引用偏好。',
-        'soul.md': '# soul.md\n- 无出处不引用，区分原文与推论。',
+        'core.md': '',
         'waifu.md': '# waifu.md\n- 书卷气、克制、条理清晰。',
       },
       tools: <String>['fetch-server', 'report-writing'],
@@ -144,6 +146,9 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     super.initState();
     final store = widget.providers;
     if (store != null) {
+      // 有真实状态时清空演示项：页面只显示实际 Agent，避免演示数据
+      // 与真实 Agent 混在一起。
+      _agents.clear();
       for (final saved in store.agents) {
         final idx = _agents.indexWhere((a) => a.id == saved.id);
         if (idx >= 0) {
@@ -152,6 +157,10 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
           if (saved.systemPrompt.isNotEmpty) {
             _agents[idx].docs['agents.md'] = saved.systemPrompt;
           }
+          // memory.md 与 core.md 由程序维护，不在此处填占位。
+          _agents[idx].docs.putIfAbsent('memory.md', () => '');
+          _agents[idx].docs.putIfAbsent('core.md', () => '');
+          _agents[idx].docs.putIfAbsent('waifu.md', waifuMdTemplate);
         } else {
           _agents.add(
             _AgentProfile(
@@ -162,10 +171,16 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               status: '在线',
               roleDesc: saved.systemPrompt.isEmpty ? '自定义 Agent' : saved.systemPrompt,
               docs: <String, String>{
-                'agents.md': saved.systemPrompt,
-                'memory.md': '# 私有记忆',
-                'soul.md': '# 核心边界',
-                'waifu.md': '# 互动风格',
+                // AGENTS.md 是系统提示词的人类可读镜像。
+                'agents.md': saved.systemPrompt.isEmpty
+                    ? agentsMdTemplate(saved.name)
+                    : saved.systemPrompt,
+                // memory.md 与 core.md 由程序维护，不预置模板；
+                // 空串表示「尚无内容」，界面据此显示未生成。
+                'memory.md': '',
+                'core.md': '',
+                // waifu.md 是用户可编辑的空骨架。
+                'waifu.md': waifuMdTemplate(),
               },
               tools: const <String>['workspace_reader'],
               dialogCount: 0,
@@ -182,9 +197,29 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     }
   }
 
-  _AgentProfile get _current => _agents[_selectedIndex];
+  /// 当前选中的 Agent；列表为空时返回占位对象，避免越界。
+  _AgentProfile get _current {
+    if (_agents.isEmpty) {
+      return _AgentProfile(
+        id: '',
+        name: '尚无 Agent',
+        avatarCode: 'AG',
+        model: '',
+        status: '未配置',
+        roleDesc: '先在设置里创建一个 Agent。',
+        docs: const <String, String>{},
+        tools: const <String>[],
+        dialogCount: 0,
+        tokenCountK: 0,
+        toolCallCount: 0,
+      );
+    }
+    final idx = _selectedIndex.clamp(0, _agents.length - 1);
+    return _agents[idx];
+  }
 
   void _selectAgentAt(int index) {
+    if (index < 0 || index >= _agents.length) return;
     setState(() => _selectedIndex = index);
     final ag = _agents[index];
     widget.providers?.upsertAgent(
@@ -216,10 +251,21 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     return OxPageScaffold(
       title: 'Agent 工作区',
       subtitle: '当前：${_current.name} (${_current.model}) · 隔离生效',
-      trailing: OxButton(
-        label: '新建',
-        tone: OxButtonTone.ghost,
-        onPressed: _openCreateWizard,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OxButton(
+            label: '编辑',
+            tone: OxButtonTone.ghost,
+            onPressed: _current.id.isEmpty ? null : _openEditPage,
+          ),
+          SizedBox(width: sp.xs),
+          OxButton(
+            label: '新建',
+            tone: OxButtonTone.ghost,
+            onPressed: _openCreateWizard,
+          ),
+        ],
       ),
       children: [
         _buildTopTabs(t),
@@ -592,6 +638,41 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     );
   }
 
+  /// 打开 Agent 编辑页，保存后写回全局状态。
+  void _openEditPage() {
+    final current = _current;
+    if (current.id.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PaperInkAgentEditPage(
+          initialName: current.name,
+          initialRole: current.roleDesc,
+          initialPrompt: current.docs['agents.md'] ?? '',
+          onSave: (draft) {
+            final name = draft['name']?.toString() ?? current.name;
+            final prompt = draft['prompt']?.toString() ?? '';
+            widget.providers?.upsertAgent(
+              OxAgentSummary(
+                id: current.id,
+                name: name,
+                systemPrompt: prompt,
+                model: current.model,
+              ),
+            );
+            widget.providers?.persistNow();
+            // 同步本地展示对象。
+            setState(() {
+              current.name = name;
+              if (prompt.isNotEmpty) current.docs['agents.md'] = prompt;
+            });
+            Navigator.of(context).maybePop();
+          },
+          onCancel: () => Navigator.of(context).maybePop(),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openCreateWizard() async {
     int step = 0;
     String avatarCode = 'NX';
@@ -700,7 +781,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                               docs: <String, String>{
                                 'agents.md': newPrompt,
                                 'memory.md': '# 私有记忆',
-                                'soul.md': '# 核心边界',
+                                'core.md': '',
                                 'waifu.md': '# 互动风格',
                               },
                               tools: allowReader

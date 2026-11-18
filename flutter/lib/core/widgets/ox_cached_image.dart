@@ -4,6 +4,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 
+ImageProvider<Object> oxLocalImageProvider(String path) => FileImage(File(path));
+
 /// 懒加载与降采样图片组件：列表缩略图默认限制解码宽度以减少主线程阻塞，
 /// 点击放大预览时再切换为原图分辨率。
 class OxCachedImage extends StatelessWidget {

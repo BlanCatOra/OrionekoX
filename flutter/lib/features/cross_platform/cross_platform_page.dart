@@ -3,6 +3,9 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
+import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 
 enum _CrossTab { lanDiscovery, pairedDevices, remoteSessions, desktopLayout }
 
@@ -53,7 +56,13 @@ class _RemoteTask {
 }
 
 class CrossPlatformPage extends StatefulWidget {
-  const CrossPlatformPage({super.key});
+  const CrossPlatformPage({super.key, this.providers, this.discovery});
+
+  /// 共享状态；传入后读真实配对记录。
+  final OxAppProviders? providers;
+
+  /// 设备发现服务；测试可注入，默认走平台通道。
+  final OxDeviceDiscoveryService? discovery;
 
   @override
   State<CrossPlatformPage> createState() => _CrossPlatformPageState();
@@ -64,7 +73,14 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
   bool _scanning = false;
   final TextEditingController _pinCtrl = TextEditingController(text: '482910');
 
-  final List<_DiscoveredHost> _discovered = <_DiscoveredHost>[
+  /// 真实扫描结果；null 表示还没扫描。
+  List<OxDiscoveredHost>? _found;
+  String _scanNote = '';
+
+  /// 演示主机：仅在没有 discovery 服务时使用。
+  List<_DiscoveredHost> get _demoDiscovered => _demoDiscoveredData;
+
+  static final List<_DiscoveredHost> _demoDiscoveredData = <_DiscoveredHost>[
     const _DiscoveredHost(
       id: 'h1',
       name: 'Orion-Workstation',
@@ -79,7 +95,10 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
     ),
   ];
 
-  final List<_PairedDevice> _pairedDevices = <_PairedDevice>[
+  /// 演示配对设备：仅在没有 providers 时使用。
+  List<_PairedDevice> get _demoPairedDevices => _demoPairedDevicesData;
+
+  static final List<_PairedDevice> _demoPairedDevicesData = <_PairedDevice>[
     _PairedDevice(
       id: 'd1',
       name: 'Orion-Workstation',
@@ -96,7 +115,10 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
     ),
   ];
 
-  final List<_RemoteTask> _remoteTasks = <_RemoteTask>[
+  /// 演示远程任务：仅在没有 providers 时使用。
+  List<_RemoteTask> get _demoRemoteTasks => _demoRemoteTasksData;
+
+  static final List<_RemoteTask> _demoRemoteTasksData = <_RemoteTask>[
     _RemoteTask(
       id: 'rt1',
       title: 'flutter analyze && flutter test',
@@ -113,13 +135,87 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
     ),
   ];
 
+  /// 当前展示的主机：有扫描结果用真实值，否则用演示。
+  List<_DiscoveredHost> get _discovered {
+    final found = _found;
+    final service = widget.discovery;
+    if (service == null || found == null) return _demoDiscovered;
+    return found
+        .map(
+          (h) => _DiscoveredHost(
+            id: h.endpoint,
+            name: h.name,
+            address: h.endpoint,
+            platform: 'NSD',
+          ),
+        )
+        .toList();
+  }
+
+  /// 当前展示的配对设备：有 providers 时来自真实无线配对记录。
+  List<_PairedDevice> get _pairedDevices {
+    final providers = widget.providers;
+    if (providers == null) return _demoPairedDevices;
+    final record = providers.wirelessPairing;
+    if (!record.hasTarget) return const <_PairedDevice>[];
+    return <_PairedDevice>[
+      _PairedDevice(
+        id: record.target,
+        name: record.target,
+        address: record.target,
+        capabilities: <String>[record.state.label],
+        online: record.state == OxWirelessState.connected,
+      ),
+    ];
+  }
+
+  /// 远程任务：当前没有实现，返回空列表。
+  List<_RemoteTask> get _remoteTasks {
+    if (widget.providers == null) return _demoRemoteTasks;
+    return const <_RemoteTask>[];
+  }
+
+  /// 执行一次真实扫描。
+  Future<void> _scan() async {
+    final service = widget.discovery;
+    if (service == null) return;
+    setState(() {
+      _scanning = true;
+      _scanNote = '';
+    });
+    final supported = await service.isSupported();
+    if (!supported) {
+      if (mounted) {
+        setState(() {
+          _scanning = false;
+          _found = const <OxDiscoveredHost>[];
+          _scanNote = '当前平台不支持设备发现。';
+        });
+      }
+      return;
+    }
+    final hosts = await service.discover();
+    if (mounted) {
+      setState(() {
+        _scanning = false;
+        _found = hosts;
+        _scanNote = hosts.isEmpty ? '未发现可连接的主机。' : '发现 ${hosts.length} 台主机。';
+      });
+    }
+  }
+
   @override
   void dispose() {
     _pinCtrl.dispose();
     super.dispose();
   }
 
+  /// 扫描入口：有真实服务时走通道，否则保留演示行为。
   Future<void> _scanLan() async {
+    if (widget.discovery != null) {
+      await _scan();
+      return;
+    }
     setState(() => _scanning = true);
     await Future<void>.delayed(const Duration(milliseconds: 500));
     if (!mounted) return;
@@ -268,6 +364,17 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
           ),
           SizedBox(height: sp.sm),
         ],
+        if (_scanNote.isNotEmpty) ...[
+          Text(_scanNote, style: t.typography.bodyMuted),
+          SizedBox(height: sp.sm),
+        ],
+        if (widget.discovery != null && _discovered.isEmpty && !_scanning)
+          OxCard(
+            child: Text(
+              '没有发现可连接的主机。确认桌面端已启动 Harness 并开启局域网发现。',
+              style: t.typography.bodyMuted,
+            ),
+          ),
         ..._discovered.map((host) {
           return Padding(
             padding: EdgeInsets.only(bottom: sp.sm),
@@ -357,6 +464,8 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
                           destructive: true,
                         );
                         if (!ok) return;
+                        // 对话框关闭期间页面可能已被销毁，setState 前必须确认。
+                        if (!mounted) return;
                         setState(
                           () => _pairedDevices.removeWhere((d) => d.id == dev.id),
                         );

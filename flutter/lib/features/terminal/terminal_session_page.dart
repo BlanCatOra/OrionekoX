@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -6,6 +8,7 @@ import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
+import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 
 class TerminalSessionPage extends StatefulWidget {
   const TerminalSessionPage({
@@ -13,11 +16,19 @@ class TerminalSessionPage extends StatefulWidget {
     this.providers,
     this.controller,
     this.bridge,
+    this.v4ShellMode = false,
+    this.onReturnToOriginCard,
   });
 
   final OxAppProviders? providers;
   final OxTerminalController? controller;
   final OxTerminalBridge? bridge;
+
+  /// 是否作为 v4 外壳下的全黑沉浸式终端页运行（顶栏由外壳统一提供）。
+  final bool v4ShellMode;
+
+  /// 从对话工具卡进入终端时的返回原卡片回调。
+  final VoidCallback? onReturnToOriginCard;
 
   @override
   State<TerminalSessionPage> createState() => _TerminalSessionPageState();
@@ -26,6 +37,7 @@ class TerminalSessionPage extends StatefulWidget {
 class _TerminalSessionPageState extends State<TerminalSessionPage> {
   late final OxTerminalController _controller;
   late final bool _ownsController;
+  bool _v4ExtraKeysExpanded = false;
 
   @override
   void initState() {
@@ -45,6 +57,10 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.v4ShellMode) {
+      return _buildV4FullBleedTerminal(context);
+    }
+
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
 
@@ -88,6 +104,354 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildV4FullBleedTerminal(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final media = MediaQuery.of(context);
+    final safeBottom = media.padding.bottom;
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final sessions = _controller.sessions;
+        final current = _controller.activeSession;
+
+        return ColoredBox(
+          color: const Color(0xFF0B0C0B),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (sessions.length > 1)
+                    _buildV4DarkSessionStrip(t, sessions),
+                  Expanded(
+                    child: current == null
+                        ? _buildV4DarkEmptyState(t)
+                        : OxTerminalCanvas(
+                            key: ValueKey<String>(
+                              'tty_v4_${current.id}_${_controller.inputEpoch}',
+                            ),
+                            controller: _controller,
+                            v4FullBleed: true,
+                          ),
+                  ),
+                ],
+              ),
+              if (widget.onReturnToOriginCard != null)
+                Positioned(
+                  left: 13,
+                  bottom: (_v4ExtraKeysExpanded ? 112.0 : 67.0) + safeBottom,
+                  child: _buildV4ReturnOriginPill(t),
+                ),
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 9 + safeBottom,
+                child: _buildV4FloatingGlassKeys(t, current),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildV4DarkSessionStrip(
+    OxThemeTokens t,
+    List<OxPtySessionEntry> sessions,
+  ) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      decoration: const BoxDecoration(
+        color: Color(0xFF111210),
+        border: Border(bottom: BorderSide(color: Color(0x17FFFFFF))),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (var i = 0; i < sessions.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              _V4SessionTabChip(
+                label:
+                    '${sessions[i].name}${sessions[i].alive ? '' : ' · 已退出'}',
+                selected: i == _controller.activeIndex,
+                onTap: () => _controller.switchSession(i),
+                onClose: () => _controller.closeSession(i),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildV4DarkEmptyState(OxThemeTokens t) {
+    final supported = _controller.isPlatformSupported;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(28, 20, 28, 96),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                supported ? '暂无活动终端会话' : '当前环境无原生 PTY 桥接',
+                style: t.typography.mono.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFFE8E5DC),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                supported
+                    ? '点击下方创建真实本地 Shell 会话；进入后轻点终端屏幕即可直接唤起系统输入法。'
+                    : _controller.unsupportedReason,
+                style: t.typography.mono.copyWith(
+                  fontSize: 12.5,
+                  height: 1.55,
+                  color: const Color(0xFF9A968E),
+                ),
+              ),
+              if (supported) ...[
+                const SizedBox(height: 16),
+                Semantics(
+                  button: true,
+                  label: '创建本地终端会话',
+                  child: OxPressScale(
+                    onTap: () => _controller.createNewSession(),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: t.colors.accent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '+ 创建本地 Shell 会话',
+                        style: t.typography.body.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: t.colors.accentOn,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildV4ReturnOriginPill(OxThemeTokens t) {
+    final pill = Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xE030281E),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: const Color(0xFF6D5A47)),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        '‹ 回到工具卡',
+        style: t.typography.resolvedBodyReading.copyWith(
+          fontSize: 13.5,
+          height: 1.2,
+          color: const Color(0xFFF2DFCC),
+        ),
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      label: '回到工具卡',
+      child: OxPressScale(
+        onTap: widget.onReturnToOriginCard,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x66000000),
+                blurRadius: 18,
+                offset: Offset(0, 5),
+              ),
+            ],
+          ),
+          child: oxGlassEnabled
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                    child: pill,
+                  ),
+                )
+              : pill,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildV4FloatingGlassKeys(
+    OxThemeTokens t,
+    OxPtySessionEntry? current,
+  ) {
+    final ctrlActive = _controller.ctrlState != OxModifierState.off;
+    final ctrlLocked = _controller.ctrlState == OxModifierState.locked;
+
+    final barContent = Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xB81C1D1C),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0x22FFFFFF)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_v4ExtraKeysExpanded) ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _V4DarkKeyButton(
+                    label: '←',
+                    tooltip: '左移光标',
+                    onTap: () => _dispatchShortcut('←'),
+                  ),
+                  const SizedBox(width: 4),
+                  _V4DarkKeyButton(
+                    label: '→',
+                    tooltip: '右移光标',
+                    onTap: () => _dispatchShortcut('→'),
+                  ),
+                  const SizedBox(width: 4),
+                  _V4DarkKeyButton(
+                    label: 'Ctrl+C',
+                    tooltip: '发送中断信号',
+                    onTap: () => _dispatchShortcut('Ctrl+C'),
+                  ),
+                  const SizedBox(width: 4),
+                  _V4DarkKeyButton(
+                    label: '粘贴',
+                    tooltip: '粘贴剪贴板文本',
+                    onTap: () => _dispatchShortcut('粘贴'),
+                  ),
+                  const SizedBox(width: 4),
+                  _V4DarkKeyButton(
+                    label: 'A-',
+                    tooltip: '缩小字号',
+                    onTap: () => _controller.adjustFontSize(-1),
+                  ),
+                  const SizedBox(width: 4),
+                  _V4DarkKeyButton(
+                    label: 'A+',
+                    tooltip: '放大字号',
+                    onTap: () => _controller.adjustFontSize(1),
+                  ),
+                  if (current != null && current.alive) ...[
+                    const SizedBox(width: 4),
+                    _V4DarkKeyButton(
+                      label: '停止',
+                      tooltip: '结束当前终端进程',
+                      latched: true,
+                      onTap: _controller.stopActiveSession,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: _V4DarkKeyButton(
+                  label: 'Esc',
+                  tooltip: '发送 Escape',
+                  onTap: () => _dispatchShortcut('Esc'),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: _V4DarkKeyButton(
+                  label: ctrlLocked ? 'Ctrl·锁' : 'Ctrl',
+                  tooltip: '轻点单次组合，再点锁定 Ctrl',
+                  latched: ctrlActive,
+                  onTap: () => _controller.tapModifier('Ctrl'),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: _V4DarkKeyButton(
+                  label: 'Tab',
+                  tooltip: '补全或缩进',
+                  onTap: () => _dispatchShortcut('Tab'),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: _V4DarkKeyButton(
+                  label: '↑',
+                  semanticLabel: '上一条命令',
+                  tooltip: '历史上一条命令',
+                  onTap: () => _dispatchShortcut('↑'),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: GestureDetector(
+                  onLongPress: () => setState(
+                    () => _v4ExtraKeysExpanded = !_v4ExtraKeysExpanded,
+                  ),
+                  child: _V4DarkKeyButton(
+                    label: '↓',
+                    semanticLabel: '下一条命令',
+                    tooltip: '历史下一条命令（长按展开扩展键）',
+                    onTap: () => _dispatchShortcut('↓'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x78000000),
+            blurRadius: 26,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: oxGlassEnabled
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: barContent,
+              ),
+            )
+          : barContent,
     );
   }
 
@@ -407,44 +771,142 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     switch (label) {
       case 'Esc':
         _controller.sendSpecialKey(OxPtyKeyCode.escape);
-        break;
       case 'Tab':
         _controller.sendSpecialKey(OxPtyKeyCode.tab);
-        break;
       case '←':
         _controller.sendSpecialKey(OxPtyKeyCode.arrowLeft);
-        break;
       case '↓':
         _controller.sendSpecialKey(OxPtyKeyCode.arrowDown);
-        break;
       case '↑':
         _controller.sendSpecialKey(OxPtyKeyCode.arrowUp);
-        break;
       case '→':
         _controller.sendSpecialKey(OxPtyKeyCode.arrowRight);
-        break;
       case 'Ctrl+C':
         _controller.sendSpecialKey(
           0x63,
           extraModifiers: OxPtyKeyCode.modCtrl,
           unicode: true,
         );
-        break;
       case '粘贴':
         _controller.pasteFromClipboard();
-        break;
       case 'Home':
         _controller.sendSpecialKey(OxPtyKeyCode.home);
-        break;
       case 'End':
         _controller.sendSpecialKey(OxPtyKeyCode.end);
-        break;
       case 'PgUp':
         _controller.sendSpecialKey(OxPtyKeyCode.pageUp);
-        break;
       case 'PgDn':
         _controller.sendSpecialKey(OxPtyKeyCode.pageDown);
-        break;
     }
+  }
+}
+
+class _V4DarkKeyButton extends StatelessWidget {
+  const _V4DarkKeyButton({
+    required this.label,
+    required this.tooltip,
+    required this.onTap,
+    this.semanticLabel,
+    this.latched = false,
+  });
+
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
+  final String? semanticLabel;
+  final bool latched;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final bg = latched ? const Color(0xFF9E4F33) : const Color(0x12FFFFFF);
+    final fg = latched ? const Color(0xFFFFFFFF) : const Color(0xFFECE8DF);
+
+    return OxFluidTooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: semanticLabel ?? label,
+        child: OxPressScale(
+          pressedScale: 0.94,
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.mono.copyWith(
+                fontSize: 12.5,
+                height: 1.15,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _V4SessionTabChip extends StatelessWidget {
+  const _V4SessionTabChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    required this.onClose,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+      decoration: BoxDecoration(
+        color: selected ? const Color(0xFF28241E) : const Color(0x14FFFFFF),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: selected ? const Color(0xFF8C543A) : const Color(0x1FFFFFFF),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Text(
+              label,
+              style: t.typography.mono.copyWith(
+                fontSize: 11.5,
+                color: selected
+                    ? const Color(0xFFF2E5D5)
+                    : const Color(0xFFB4AEA3),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onClose,
+            child: const Padding(
+              padding: EdgeInsets.all(2),
+              child: Icon(Icons.close, size: 13, color: Color(0xFF9A948A)),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

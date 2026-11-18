@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
@@ -57,15 +58,36 @@ class _OxAppState extends State<OxApp> {
     _ownsRouter = widget.router == null;
     _ownsProviders = widget.providers == null;
     _router = widget.router ?? OxRouter();
-    _persistence = widget.persistence ?? OxPersistenceService();
+    _persistence = widget.persistence ??
+        (OxPersistenceService()..discardInterruptedWriteSync());
     _providers = widget.providers ?? OxAppProviders(persistence: _persistence);
     _providers.restoreFromDisk();
     _applyStartupRoot();
+    // 启动清理上次运行遗留的附件暂存副本。失败不阻断启动。
+    unawaited(_providers.cleanHarnessStaging());
   }
 
   void _applyStartupRoot() {
     if (_router.lastDeepLink != null) return;
     final rootKey = _providers.defaultStartupRoot;
+    if (rootKey == 'terminal') {
+      _router.switchTab(OxMainTab.chat);
+      _router.pushSubRoute(
+        OxSubRouteId.terminal,
+        onTab: OxMainTab.chat,
+        params: const <String, String>{'origin': 'rail'},
+      );
+      return;
+    }
+    if (rootKey == 'devices') {
+      _router.switchTab(OxMainTab.settings);
+      _router.pushSubRoute(
+        OxSubRouteId.crossPlatform,
+        onTab: OxMainTab.settings,
+        params: const <String, String>{'v4': 'devices'},
+      );
+      return;
+    }
     final targetTab = OxMainTab.values.firstWhere(
       (t) => t.name == rootKey,
       orElse: () => OxMainTab.chat,

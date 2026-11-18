@@ -53,30 +53,53 @@ class OxBadge extends StatelessWidget {
         border = c.danger;
     }
 
-    return Semantics(
-      label: label,
-      child: ClipPath(
-        clipper: const OxChamferClipper(primaryCut: 5, secondaryCut: 5),
-        child: CustomPaint(
-          foregroundPainter: OxChamferBorderPainter(
-            borderColor: border,
-            borderWidth: 1.0,
-            primaryCut: 5,
-            secondaryCut: 5,
-          ),
-          child: Container(
-            color: bg,
-            padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: 3),
-            child: Text(
-              label,
-              style: t.typography.topBarSubtitle.copyWith(
-                color: fg,
-                fontWeight: FontWeight.w600,
+    if (t.id == 'terminal_mono') {
+      return Semantics(
+        label: label,
+        child: ClipPath(
+          clipper: const OxChamferClipper(primaryCut: 5, secondaryCut: 5),
+          child: CustomPaint(
+            foregroundPainter: OxChamferBorderPainter(
+              borderColor: border,
+              borderWidth: 1.0,
+              primaryCut: 5,
+              secondaryCut: 5,
+            ),
+            child: Container(
+              color: bg,
+              padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: 3),
+              child: Text(
+                label,
+                style: t.typography.topBarSubtitle.copyWith(
+                  color: fg,
+                  fontWeight: FontWeight.w600,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
           ),
+        ),
+      );
+    }
+
+    return Semantics(
+      label: label,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: sp.sm + 2, vertical: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: border.withValues(alpha: 0.45)),
+        ),
+        child: Text(
+          label,
+          style: t.typography.topBarSubtitle.copyWith(
+            color: fg,
+            fontWeight: FontWeight.w600,
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
       ),
     );

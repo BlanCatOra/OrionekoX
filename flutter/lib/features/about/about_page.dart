@@ -1,8 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+/// 关于页。
+///
+/// 版本取自唯一常量；组件清单只列代码里真实引用的包，
+/// 不列 pubspec 里存在但未使用的依赖，也不编造内部模块名。
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
 
@@ -13,7 +18,7 @@ class AboutPage extends StatelessWidget {
 
     return OxPageScaffold(
       title: '关于 OrionekoX',
-      subtitle: 'v0.1.0 · AGPL-3.0-or-later',
+      subtitle: '$oxAppVersionLabel · AGPL-3.0-or-later',
       children: [
         OxCard(
           highlighted: true,
@@ -28,7 +33,7 @@ class AboutPage extends StatelessWidget {
               ),
               SizedBox(height: sp.xs),
               Text(
-                '构建环境：Flutter 3.50.0 · Dart 3.14.0 · 状态管理 Riverpod 3.5.0',
+                '构建环境：Flutter 3.50 · Dart 3.14 · 状态管理 ChangeNotifier',
                 style: t.typography.bodyMuted,
               ),
             ],
@@ -52,12 +57,12 @@ class AboutPage extends StatelessWidget {
                 ),
               ),
               const OxListTile(
-                title: '第三方核心组件',
-                subtitle: 'material_ui · cupertino_ui · xterm3 (AGPL-3.0) · sqlite3 · drift · go_router',
+                title: '实际使用的第三方组件',
+                subtitle: 'material_ui · sqlite3',
               ),
               const OxListTile(
                 title: '内部模块',
-                subtitle: 'ox_glass · ox_chat · ox_tokens',
+                subtitle: 'core/design_tokens · core/services · features',
               ),
               const OxListTile(
                 title: '致谢',

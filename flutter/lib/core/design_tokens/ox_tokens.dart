@@ -73,6 +73,64 @@ class OxColorTokens {
   /// 提示信息状态色。
   final Color info;
 
+  OxColorTokens copyWith({
+    Color? canvas,
+    Color? surface,
+    Color? surfaceElevated,
+    Color? surfaceSubtle,
+    Color? inkPrimary,
+    Color? inkSecondary,
+    Color? inkMuted,
+    Color? accent,
+    Color? accentOn,
+    Color? accentSoft,
+    Color? border,
+    Color? borderStrong,
+    Color? danger,
+    Color? success,
+    Color? warning,
+    Color? glassTint,
+    Color? glassFallback,
+    Color? glassBorder,
+    Color? glassHighlight,
+    Color? readingSurface,
+    Color? actionSurface,
+    Color? focusRing,
+    Color? selectionBg,
+    Color? disabledInk,
+    Color? disabledBg,
+    Color? info,
+  }) {
+    return OxColorTokens(
+      canvas: canvas ?? this.canvas,
+      surface: surface ?? this.surface,
+      surfaceElevated: surfaceElevated ?? this.surfaceElevated,
+      surfaceSubtle: surfaceSubtle ?? this.surfaceSubtle,
+      inkPrimary: inkPrimary ?? this.inkPrimary,
+      inkSecondary: inkSecondary ?? this.inkSecondary,
+      inkMuted: inkMuted ?? this.inkMuted,
+      accent: accent ?? this.accent,
+      accentOn: accentOn ?? this.accentOn,
+      accentSoft: accentSoft ?? this.accentSoft,
+      border: border ?? this.border,
+      borderStrong: borderStrong ?? this.borderStrong,
+      danger: danger ?? this.danger,
+      success: success ?? this.success,
+      warning: warning ?? this.warning,
+      glassTint: glassTint ?? this.glassTint,
+      glassFallback: glassFallback ?? this.glassFallback,
+      glassBorder: glassBorder ?? this.glassBorder,
+      glassHighlight: glassHighlight ?? this.glassHighlight,
+      readingSurface: readingSurface ?? this.readingSurface,
+      actionSurface: actionSurface ?? this.actionSurface,
+      focusRing: focusRing ?? this.focusRing,
+      selectionBg: selectionBg ?? this.selectionBg,
+      disabledInk: disabledInk ?? this.disabledInk,
+      disabledBg: disabledBg ?? this.disabledBg,
+      info: info ?? this.info,
+    );
+  }
+
   OxColorTokens lerp(OxColorTokens other, double t) {
     return OxColorTokens(
       canvas: Color.lerp(canvas, other.canvas, t)!,
@@ -138,7 +196,13 @@ class OxTypographyTokens {
   final TextStyle? bodyReading;
 
   TextStyle get resolvedPageTitle =>
-      pageTitle ?? sectionTitle.copyWith(fontSize: 22.0, fontWeight: FontWeight.w500, letterSpacing: -0.22, height: 1.25);
+      pageTitle ??
+      sectionTitle.copyWith(
+        fontSize: 22.0,
+        fontWeight: FontWeight.w500,
+        letterSpacing: -0.22,
+        height: 1.25,
+      );
 
   /// 时间戳与元信息样式。为 null 时由 [resolvedTimestamp] 从 [topBarSubtitle] 派生。
   final TextStyle? timestamp;
@@ -168,8 +232,118 @@ class OxTypographyTokens {
       bodyMuted: scaleStyle(bodyMuted),
       label: scaleStyle(label),
       mono: scaleStyle(mono),
+      pageTitle: pageTitle == null ? null : scaleStyle(pageTitle!),
       bodyReading: scaleStyle(resolvedBodyReading),
       timestamp: timestamp,
+    );
+  }
+
+  /// 按外观配置应用字体族、字号缩放、行高、字重与文字颜色投影。
+  OxTypographyTokens withAppearance({
+    String? uiFamily,
+    List<String>? uiFallback,
+    String? monoFamily,
+    List<String>? monoFallback,
+    double fontScale = 1.0,
+    double? bodyLineHeight,
+    FontWeight? bodyFontWeight,
+    Color? inkPrimary,
+    Color? inkSecondary,
+    Color? inkMuted,
+    Color? monoColor,
+  }) {
+    final factor = fontScale.clamp(0.75, 1.6);
+
+    TextStyle applyUi(
+      TextStyle s, {
+      required bool scaleSize,
+      Color? colorOverride,
+      double? heightOverride,
+      FontWeight? weightOverride,
+    }) {
+      final baseSize = s.fontSize ?? 14.0;
+      return s.copyWith(
+        fontFamily: uiFamily ?? s.fontFamily,
+        fontFamilyFallback: uiFallback ?? s.fontFamilyFallback,
+        fontSize: scaleSize ? baseSize * factor : baseSize,
+        height: heightOverride ?? s.height,
+        fontWeight: weightOverride ?? s.fontWeight,
+        color: colorOverride ?? s.color,
+      );
+    }
+
+    TextStyle applyMono(
+      TextStyle s, {
+      required bool scaleSize,
+      Color? colorOverride,
+    }) {
+      final baseSize = s.fontSize ?? 12.5;
+      return s.copyWith(
+        fontFamily: monoFamily ?? s.fontFamily,
+        fontFamilyFallback: monoFallback ?? s.fontFamilyFallback,
+        fontSize: scaleSize ? baseSize * factor : baseSize,
+        color: colorOverride ?? s.color,
+      );
+    }
+
+    return OxTypographyTokens(
+      display: applyUi(display, scaleSize: true, colorOverride: inkPrimary),
+      pageTitle: applyUi(
+        resolvedPageTitle,
+        scaleSize: true,
+        colorOverride: inkPrimary,
+      ),
+      sectionTitle: applyUi(
+        sectionTitle,
+        scaleSize: true,
+        colorOverride: inkPrimary,
+      ),
+      topBarTitle: applyUi(
+        topBarTitle,
+        scaleSize: false,
+        colorOverride: inkPrimary,
+      ),
+      topBarSubtitle: applyUi(
+        topBarSubtitle,
+        scaleSize: false,
+        colorOverride: inkMuted,
+      ),
+      cardTitle: applyUi(cardTitle, scaleSize: true, colorOverride: inkPrimary),
+      body: applyUi(
+        body,
+        scaleSize: true,
+        colorOverride: inkPrimary,
+        heightOverride: bodyLineHeight,
+        weightOverride: bodyFontWeight,
+      ),
+      bodyMuted: applyUi(
+        bodyMuted,
+        scaleSize: true,
+        colorOverride: inkSecondary,
+        heightOverride: bodyLineHeight == null
+            ? null
+            : (bodyLineHeight * 0.95).clamp(1.1, 2.0),
+      ),
+      label: applyUi(label, scaleSize: true, colorOverride: inkMuted),
+      mono: applyMono(
+        mono,
+        scaleSize: true,
+        colorOverride: monoColor ?? inkPrimary,
+      ),
+      bodyReading: applyUi(
+        resolvedBodyReading,
+        scaleSize: true,
+        colorOverride: inkPrimary,
+        heightOverride: bodyLineHeight == null
+            ? null
+            : (bodyLineHeight + 0.05).clamp(1.15, 2.2),
+        weightOverride: bodyFontWeight,
+      ),
+      timestamp: applyMono(
+        resolvedTimestamp,
+        scaleSize: false,
+        colorOverride: inkMuted,
+      ),
     );
   }
 
@@ -184,7 +358,11 @@ class OxTypographyTokens {
       bodyMuted: TextStyle.lerp(bodyMuted, other.bodyMuted, t)!,
       label: TextStyle.lerp(label, other.label, t)!,
       mono: TextStyle.lerp(mono, other.mono, t)!,
-      bodyReading: TextStyle.lerp(resolvedBodyReading, other.resolvedBodyReading, t)!,
+      bodyReading: TextStyle.lerp(
+        resolvedBodyReading,
+        other.resolvedBodyReading,
+        t,
+      )!,
       timestamp: TextStyle.lerp(resolvedTimestamp, other.resolvedTimestamp, t)!,
     );
   }
@@ -232,6 +410,32 @@ class OxSpacingTokens {
   final double fieldGroup;
   final double floatingInset;
   final double safeBottomBuffer;
+
+  /// 按间距倍率缩放分层间距令牌。
+  OxSpacingTokens scaled(double factor) {
+    final k = factor.clamp(0.7, 1.5);
+    if ((k - 1.0).abs() < 0.005) return this;
+    return OxSpacingTokens(
+      xxs: xxs * k,
+      xs: xs * k,
+      sm: sm * k,
+      md: md * k,
+      lg: lg * k,
+      xl: xl * k,
+      xxl: xxl * k,
+      xxxl: xxxl * k,
+      pageHorizontal: pageHorizontal * k,
+      cardPadding: cardPadding * k,
+      sectionGap: sectionGap * k,
+      listItemGap: listItemGap * k,
+      topBarHeight: topBarHeight,
+      inline: inline * k,
+      controlInner: controlInner * k,
+      fieldGroup: fieldGroup * k,
+      floatingInset: floatingInset * k,
+      safeBottomBuffer: safeBottomBuffer * k,
+    );
+  }
 }
 
 @immutable
@@ -265,6 +469,25 @@ class OxRadiusTokens {
   BorderRadius get chipBorderRadius => BorderRadius.all(Radius.circular(sm));
   BorderRadius get capsuleBorderRadius =>
       BorderRadius.all(Radius.circular(capsule));
+
+  /// 按自定义卡片圆角派生各层级圆角，保留胶囊控件圆角语义。
+  OxRadiusTokens withCardRadius(double cardRadius) {
+    final r = cardRadius.clamp(0.0, 32.0);
+    final base = lg > 0 ? lg : 14.0;
+    final ratio = r / base;
+    return OxRadiusTokens(
+      xs: (xs * ratio).clamp(0.0, 16.0),
+      sm: (sm * ratio).clamp(0.0, 20.0),
+      md: (md * ratio).clamp(0.0, 24.0),
+      lg: r,
+      xl: (xl * ratio).clamp(r, 32.0),
+      xxl: (xxl * ratio).clamp(r, 36.0),
+      capsule: capsule < r ? r : capsule,
+      pill: pill < r ? r : pill,
+      panel: (panel * ratio).clamp(r, 40.0),
+      sheet: (sheet * ratio).clamp(r, 44.0),
+    );
+  }
 }
 
 /// 组件几何令牌：触控高度、图标尺寸、描边宽度与悬浮抬升。
@@ -289,6 +512,28 @@ class OxComponentTokens {
   final double borderThin;
   final double borderFocus;
   final double floatingElevation;
+
+  OxComponentTokens copyWith({
+    double? buttonMinHeight,
+    double? rowMinHeight,
+    double? iconSm,
+    double? iconMd,
+    double? iconLg,
+    double? borderThin,
+    double? borderFocus,
+    double? floatingElevation,
+  }) {
+    return OxComponentTokens(
+      buttonMinHeight: buttonMinHeight ?? this.buttonMinHeight,
+      rowMinHeight: rowMinHeight ?? this.rowMinHeight,
+      iconSm: iconSm ?? this.iconSm,
+      iconMd: iconMd ?? this.iconMd,
+      iconLg: iconLg ?? this.iconLg,
+      borderThin: borderThin ?? this.borderThin,
+      borderFocus: borderFocus ?? this.borderFocus,
+      floatingElevation: floatingElevation ?? this.floatingElevation,
+    );
+  }
 }
 
 /// 材质与光学规则令牌。
@@ -307,6 +552,23 @@ class OxGlassTokens {
   final double borderWidth;
   final double defaultBackgroundIntensity;
   final double overlayScrimOpacity;
+
+  OxGlassTokens copyWith({
+    double? blurSigma,
+    double? saturation,
+    double? borderWidth,
+    double? defaultBackgroundIntensity,
+    double? overlayScrimOpacity,
+  }) {
+    return OxGlassTokens(
+      blurSigma: blurSigma ?? this.blurSigma,
+      saturation: saturation ?? this.saturation,
+      borderWidth: borderWidth ?? this.borderWidth,
+      defaultBackgroundIntensity:
+          defaultBackgroundIntensity ?? this.defaultBackgroundIntensity,
+      overlayScrimOpacity: overlayScrimOpacity ?? this.overlayScrimOpacity,
+    );
+  }
 }
 
 /// 动效时序令牌（毫秒）。
@@ -327,6 +589,37 @@ class OxMotionTokens {
   final int saveFeedbackMs;
   final int errorMs;
   final int dismissMs;
+
+  OxMotionTokens withMotionOverrides({
+    required bool enabled,
+    required bool reduceMotion,
+    double durationScale = 1.0,
+    int? baseDurationMs,
+  }) {
+    if (!enabled || reduceMotion) {
+      return const OxMotionTokens(
+        stateMs: 0,
+        selectionMs: 0,
+        pageEntranceMs: 0,
+        saveFeedbackMs: 0,
+        errorMs: 0,
+        dismissMs: 0,
+      );
+    }
+    final baseFactor = baseDurationMs == null
+        ? 1.0
+        : (baseDurationMs.clamp(0, 1200) / 180.0);
+    final k = (durationScale.clamp(0.25, 3.0) * baseFactor).clamp(0.0, 4.0);
+    if ((k - 1.0).abs() < 0.01) return this;
+    return OxMotionTokens(
+      stateMs: (stateMs * k).round(),
+      selectionMs: (selectionMs * k).round(),
+      pageEntranceMs: (pageEntranceMs * k).round(),
+      saveFeedbackMs: (saveFeedbackMs * k).round(),
+      errorMs: (errorMs * k).round(),
+      dismissMs: (dismissMs * k).round(),
+    );
+  }
 }
 
 @immutable
@@ -375,11 +668,7 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
           blurRadius: 28,
           offset: const Offset(0, 12),
         ),
-        BoxShadow(
-          color: colors.border,
-          blurRadius: 0,
-          spreadRadius: 1,
-        ),
+        BoxShadow(color: colors.border, blurRadius: 0, spreadRadius: 1),
       ];
 
   /// 按字号倍率与高对比度选项生成适配后的令牌快照。

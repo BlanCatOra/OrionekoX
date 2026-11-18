@@ -1,10 +1,16 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/features/tools/tools_page.dart';
 import 'agent_list_page.dart';
 import 'widgets/settings_group.dart';
 import 'widgets/settings_row.dart';
 
 class PaperInkSettingsPage extends StatefulWidget {
-  const PaperInkSettingsPage({super.key});
+  const PaperInkSettingsPage({super.key, this.providers});
+
+  /// 全局状态容器；传入后工具入口进入真实工具页。
+  final OxAppProviders? providers;
 
   @override
   State<PaperInkSettingsPage> createState() => _PaperInkSettingsPageState();
@@ -12,6 +18,15 @@ class PaperInkSettingsPage extends StatefulWidget {
 
 class _PaperInkSettingsPageState extends State<PaperInkSettingsPage> {
   final _searchCtrl = TextEditingController();
+
+  /// 打开工具与 MCP 页面，带上全局状态容器。
+  void _openTools(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ToolsPage(providers: widget.providers),
+      ),
+    );
+  }
   String _query = '';
   String _themeMode = '深墨';
   String _sendKey = 'Enter 发送';
@@ -206,8 +221,10 @@ class _PaperInkSettingsPageState extends State<PaperInkSettingsPage> {
           groupTitle: '工具',
           title: 'MCP 服务器',
           kind: PaperInkRowKind.navigation,
-          valueText: '4 个运行中',
-          onTap: () {},
+          valueText: widget.providers == null
+              ? '4 个运行中'
+              : '${widget.providers!.toolRegistry.tools.where((t) => t.source == OxToolSource.mcp).length} 个已登记',
+          onTap: () => _openTools(context),
         ),
         PaperInkSettingItem(
           id: 'skills',
@@ -224,7 +241,7 @@ class _PaperInkSettingsPageState extends State<PaperInkSettingsPage> {
           kind: PaperInkRowKind.picker,
           valueText: '写入前询问',
           options: const ['写入前询问', '沙箱自动放行', '仅只读'],
-          onPick: (_) {},
+          onPick: (_) => _openTools(context),
         ),
       ]),
       _GroupSpec('07', '关于', null, [

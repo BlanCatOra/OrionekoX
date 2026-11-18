@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import '../../../../core/design_tokens/ox_theme_scope.dart';
 import '../../../../core/design_tokens/ox_tokens.dart';
+import '../../../../core/services/home_apps/ox_home_apps_store.dart';
+import '../../widgets/home_apps_stream.dart';
 
 class PaperInkHomePage extends StatefulWidget {
   const PaperInkHomePage({
@@ -8,7 +12,15 @@ class PaperInkHomePage extends StatefulWidget {
     this.onOpenAgentEdit,
     this.onOpenSearch,
     this.onSelectSession,
+    this.providers,
+    this.runtime,
   });
+
+  /// 共享状态；传入后 Agent 列表读真实数据。
+  final OxAppProviders? providers;
+
+  /// 聊天运行时；传入后会话列表读真实数据。
+  final OxChatRuntimeController? runtime;
 
   final VoidCallback? onOpenAgentEdit;
   final VoidCallback? onOpenSearch;
@@ -21,13 +33,82 @@ class PaperInkHomePage extends StatefulWidget {
 class _PaperInkHomePageState extends State<PaperInkHomePage> {
   int _selectedFilterIndex = 0;
 
+  /// 首页微应用卡片流数据。首次安装为空，不伪造任何卡片。
+  final OxHomeAppsStore _homeApps = OxHomeAppsStore();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onChanged);
+    widget.runtime?.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.removeListener(_onChanged);
+    widget.runtime?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Agent 列表：有 providers 时读真实 Agent，否则用演示。
+  List<_HomeAgentSummary> get _agents {
+    final providers = widget.providers;
+    if (providers == null) return _demoAgents;
+    final agents = providers.agents;
+    if (agents.isEmpty) return const <_HomeAgentSummary>[];
+    return agents
+        .map(
+          (a) => _HomeAgentSummary(
+            id: a.id,
+            name: a.name,
+            role: a.systemPrompt.isEmpty
+                ? '未设置系统提示'
+                : _firstLineOf(a.systemPrompt),
+            status: a.usesHarness ? '宿主桥接' : '本地模型',
+            updatedAt: a.model.isEmpty ? '未指定模型' : a.model,
+          ),
+        )
+        .toList();
+  }
+
+  /// 会话列表：有 runtime 时读真实会话，否则用演示。
+  List<_HomeSessionItem> get _sessions {
+    final runtime = widget.runtime;
+    if (runtime == null) return _demoSessions;
+    return runtime.sessions.map((s) {
+      final messages = runtime.messagesOf(s.id);
+      final last = messages.isEmpty ? null : messages.last;
+      return _HomeSessionItem(
+        id: s.id,
+        title: s.title,
+        snippet: last == null
+            ? '还没有消息'
+            : (last.text.isEmpty ? '（无正文）' : _firstLineOf(last.text)),
+        time: s.updatedAt.isEmpty ? '未知时间' : s.updatedAt,
+        tag: messages.isEmpty ? '空会话' : '进行中',
+      );
+    }).toList();
+  }
+
+  /// 取首行，超长截断。
+  String _firstLineOf(String text) {
+    final line = text.trim().split('\n').first.trim();
+    if (line.length <= 32) return line;
+    return '${line.substring(0, 32)}…';
+  }
+
   static const List<String> _filters = <String>[
     '全部',
     '进行中',
     '草稿',
   ];
 
-  static const List<_HomeAgentSummary> _agents = <_HomeAgentSummary>[
+  /// 演示 Agent：仅在没有 providers 时使用。
+  static const List<_HomeAgentSummary> _demoAgents = <_HomeAgentSummary>[
     _HomeAgentSummary(
       id: 'researcher',
       name: '文献与综述助手',
@@ -44,7 +125,8 @@ class _PaperInkHomePageState extends State<PaperInkHomePage> {
     ),
   ];
 
-  static const List<_HomeSessionItem> _sessions = <_HomeSessionItem>[
+  /// 演示会话：仅在没有 runtime 时使用。
+  static const List<_HomeSessionItem> _demoSessions = <_HomeSessionItem>[
     _HomeSessionItem(
       id: 's1',
       title: '设计令牌迁移与窄屏适配检查',
@@ -102,6 +184,8 @@ class _PaperInkHomePageState extends State<PaperInkHomePage> {
                         padding: EdgeInsets.only(bottom: sp.sm),
                         child: _buildSessionCard(t, item),
                       )),
+                  SizedBox(height: sp.sectionGap),
+                  _buildHomeAppsSection(t),
                   SizedBox(height: sp.xl),
                 ],
               ),
@@ -109,6 +193,54 @@ class _PaperInkHomePageState extends State<PaperInkHomePage> {
           ],
         ),
       ),
+    );
+  }
+
+  /// 首页微应用卡片流区块。
+  ///
+  /// 编辑态下显示「完成 / 取消」，非编辑态显示「编辑」。
+  /// 卡片内容全部来自 [_homeApps]，首次安装为空。
+  Widget _buildHomeAppsSection(OxThemeTokens t) {
+    final editing = _homeApps.isEditing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildSectionHeader(
+          t,
+          title: '首页微应用',
+          actionLabel: editing ? '完成' : '编辑',
+          onAction: () {
+            setState(() {
+              if (editing) {
+                _homeApps.saveEdit();
+              } else {
+                _homeApps.beginEdit();
+              }
+            });
+          },
+        ),
+        if (editing)
+          Padding(
+            padding: EdgeInsets.only(top: t.spacing.xs),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                setState(_homeApps.cancelEdit);
+              },
+              child: Text(
+                '取消编辑',
+                style: t.typography.label.copyWith(color: t.colors.danger),
+              ),
+            ),
+          ),
+        SizedBox(height: t.spacing.sm),
+        OxHomeAppsStream(
+          store: _homeApps,
+          onChanged: () {
+            if (mounted) setState(() {});
+          },
+        ),
+      ],
     );
   }
 

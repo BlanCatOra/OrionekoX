@@ -1,8 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -20,6 +26,10 @@ class OxChatAttachment {
     required this.kind,
     required this.sizeLabel,
     this.durationLabel,
+    this.path = '',
+    this.mime = '',
+    this.sha256 = '',
+    this.bytes = -1,
   });
 
   final String id;
@@ -28,13 +38,53 @@ class OxChatAttachment {
   final String sizeLabel;
   final String? durationLabel;
 
+  /// 本地可读定位。旧记录只有显示名，该字段为空串，不能当作路径使用。
+  final String path;
+
+  /// 文件格式标识；空串表示按扩展名推断。
+  final String mime;
+
+  /// 内容摘要，64 位小写十六进制；空串表示尚未计算。
+  final String sha256;
+
+  /// 字节数；-1 表示未知，需要按文件实际长度读取。
+  final int bytes;
+
+  /// 是否具备可读取的本地定位。
+  bool get hasLocalFile => path.trim().isNotEmpty;
+
+  OxChatAttachment copyWith({
+    String? name,
+    String? sizeLabel,
+    String? path,
+    String? mime,
+    String? sha256,
+    int? bytes,
+  }) {
+    return OxChatAttachment(
+      id: id,
+      name: name ?? this.name,
+      kind: kind,
+      sizeLabel: sizeLabel ?? this.sizeLabel,
+      durationLabel: durationLabel,
+      path: path ?? this.path,
+      mime: mime ?? this.mime,
+      sha256: sha256 ?? this.sha256,
+      bytes: bytes ?? this.bytes,
+    );
+  }
+
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'name': name,
-        'kind': kind.name,
-        'sizeLabel': sizeLabel,
-        if (durationLabel != null) 'durationLabel': durationLabel,
-      };
+    'id': id,
+    'name': name,
+    'kind': kind.name,
+    'sizeLabel': sizeLabel,
+    if (durationLabel != null) 'durationLabel': durationLabel,
+    if (path.isNotEmpty) 'path': path,
+    if (mime.isNotEmpty) 'mime': mime,
+    if (sha256.isNotEmpty) 'sha256': sha256,
+    if (bytes >= 0) 'bytes': bytes,
+  };
 
   factory OxChatAttachment.fromJson(Map<String, dynamic> json) {
     final kindName = json['kind'] as String? ?? 'file';
@@ -48,11 +98,160 @@ class OxChatAttachment {
       kind: kind,
       sizeLabel: json['sizeLabel'] as String? ?? '',
       durationLabel: json['durationLabel'] as String?,
+      path: json['path'] as String? ?? '',
+      mime: json['mime'] as String? ?? '',
+      sha256: json['sha256'] as String? ?? '',
+      bytes: (json['bytes'] as num?)?.toInt() ?? -1,
     );
   }
 }
 
+/// 工具调用的终态。
+///
+/// 与布尔 success 相比，这里区分了「为什么没成功」：用户拒绝、被取消、
+/// 超时，以及结果晚于本轮结束才到达。晚回不是失败——它只是来晚了，
+/// 单独成条归档，不覆盖已结束的轮次。
+enum OxToolCallOutcome {
+  /// 已发起，尚无结果。
+  pending('等待结果'),
+
+  /// 正常返回。
+  success('成功'),
+
+  /// 执行报错。
+  failed('失败'),
+
+  /// 用户拒绝执行。
+  rejected('已拒绝'),
+
+  /// 被取消。
+  cancelled('已取消'),
+
+  /// 超时。
+  timeout('超时'),
+
+  /// 结果在本轮结束后才到达。
+  late('晚回');
+
+  const OxToolCallOutcome(this.label);
+
+  /// 可读终态名。
+  final String label;
+
+  /// 是否已终结（不再等待结果）。
+  bool get isTerminal => this != OxToolCallOutcome.pending;
+
+  /// 是否算作失败（拒绝、取消、超时、报错都算）。
+  ///
+  /// 晚回不算失败：它只是来晚了。
+  bool get isFailure =>
+      this == OxToolCallOutcome.failed ||
+      this == OxToolCallOutcome.rejected ||
+      this == OxToolCallOutcome.cancelled ||
+      this == OxToolCallOutcome.timeout;
+
+  /// 从持久化键还原；未知值按 pending 处理。
+  static OxToolCallOutcome fromKey(String? key) {
+    for (final o in OxToolCallOutcome.values) {
+      if (o.name == key) return o;
+    }
+    return OxToolCallOutcome.pending;
+  }
+}
+
 @immutable
+/// 本轮工具调用的组装记录。
+///
+/// 标准流式序列里，首片带 id/name，后续分片只带 index 与参数片段。
+/// 按 index 维护这份记录，才能把分片拼成一条完整调用。
+///
+/// 这是可变的工作副本，不是不可变数据模型。
+// ignore: must_be_immutable
+class _ToolCallSlot {
+  /// 后端给出的稳定调用标识；首片携带，后续分片为空。
+  String callId = '';
+
+  /// 函数名；首片携带。
+  String name = '';
+
+  /// 已建记录在 toolChain 里的位置；-1 表示还没建。
+  int traceIndex = -1;
+}
+
+/// 单轮流式内容块的可变拼装副本，按服务端 `index` 或分片到达顺序累积。
+class _MutableContentBlock {
+  _MutableContentBlock({
+    required this.index,
+    required this.type,
+    this.text = '',
+    this.thinking = '',
+    this.signature = '',
+    this.data = '',
+    this.id = '',
+    this.hasExplicitId = false,
+    this.name = '',
+    this.arguments = '',
+    this.hasTextField = false,
+  });
+
+  final int index;
+  String type;
+  String text;
+  String thinking;
+  String signature;
+  String data;
+  String id;
+  bool hasExplicitId;
+  String name;
+  String arguments;
+  bool hasTextField;
+}
+
+/// 单轮工具调用在 `reply.toolChain` 中的位置与调用快照。
+class _RoundToolCall {
+  const _RoundToolCall({required this.traceIndex, required this.trace});
+
+  final int traceIndex;
+  final OxToolCallTrace trace;
+}
+
+/// 等待用户审批的工具链挂起上下文，用于审批后精确续跑当前轮次。
+class _PendingToolApproval {
+  _PendingToolApproval({
+    required this.sessionId,
+    required this.reply,
+    required this.endpoint,
+    required this.headers,
+    required this.model,
+    required this.protocol,
+    required this.requestOptions,
+    required this.timeoutSec,
+    required this.conversationMessages,
+    required this.roundCalls,
+    required this.roundResults,
+    required this.pendingIndex,
+    required this.roundAssistantText,
+    required this.roundContentBlocks,
+    required this.roundDepth,
+  });
+
+  final String sessionId;
+  final OxChatMessage reply;
+  final Uri endpoint;
+  final Map<String, String> headers;
+  final String? model;
+  final OxProviderProtocol protocol;
+  final OxProviderRequestOptions? requestOptions;
+  final int? timeoutSec;
+  final List<Map<String, dynamic>> conversationMessages;
+  final List<_RoundToolCall> roundCalls;
+  final List<OxToolExecutionResult> roundResults;
+  final int pendingIndex;
+  final String roundAssistantText;
+  final List<Map<String, dynamic>> roundContentBlocks;
+  final int roundDepth;
+}
+
 class OxToolCallTrace {
   const OxToolCallTrace({
     required this.id,
@@ -61,6 +260,9 @@ class OxToolCallTrace {
     required this.outputSummary,
     required this.durationMs,
     required this.success,
+    this.callId = '',
+    this.isError = false,
+    this.outcome,
   });
 
   final String id;
@@ -70,16 +272,65 @@ class OxToolCallTrace {
   final int durationMs;
   final bool success;
 
+  /// 后端给出的稳定调用标识，用于把调用与结果配对。
+  ///
+  /// 旧记录没有该字段时为空串，此时按 [id] 配对。
+  final String callId;
+
+  /// 结果是否标记为失败。与 [success] 分开：成功执行但业务失败的工具
+  /// 结果是 `success=true, isError=true`。
+  final bool isError;
+
+  /// 显式终态；为空时由 [success] / [isError] 推导。
+  ///
+  /// 旧记录没有该字段，推导保证行为不变。
+  final OxToolCallOutcome? outcome;
+
+  /// 实际终态：显式值优先，否则按 success / isError 推导。
+  OxToolCallOutcome get resolvedOutcome {
+    final explicit = outcome;
+    if (explicit != null) return explicit;
+    if (isError) return OxToolCallOutcome.failed;
+    return success ? OxToolCallOutcome.success : OxToolCallOutcome.pending;
+  }
+
+  /// 配对用的键：优先后端调用标识。
+  String get pairingKey => callId.isNotEmpty ? callId : id;
+
+  OxToolCallTrace copyWith({
+    String? outputSummary,
+    int? durationMs,
+    bool? success,
+    bool? isError,
+    OxToolCallOutcome? outcome,
+  }) {
+    return OxToolCallTrace(
+      id: id,
+      toolName: toolName,
+      argsSummary: argsSummary,
+      outputSummary: outputSummary ?? this.outputSummary,
+      durationMs: durationMs ?? this.durationMs,
+      success: success ?? this.success,
+      callId: callId,
+      isError: isError ?? this.isError,
+      outcome: outcome ?? this.outcome,
+    );
+  }
+
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'toolName': toolName,
-        'argsSummary': argsSummary,
-        'outputSummary': outputSummary,
-        'durationMs': durationMs,
-        'success': success,
-      };
+    'id': id,
+    'toolName': toolName,
+    'argsSummary': argsSummary,
+    'outputSummary': outputSummary,
+    'durationMs': durationMs,
+    'success': success,
+    if (callId.isNotEmpty) 'callId': callId,
+    if (isError) 'isError': isError,
+    if (outcome != null) 'outcome': outcome!.name,
+  };
 
   factory OxToolCallTrace.fromJson(Map<String, dynamic> json) {
+    final rawOutcome = json['outcome'] as String?;
     return OxToolCallTrace(
       id: json['id'] as String? ?? '',
       toolName: json['toolName'] as String? ?? '',
@@ -87,6 +338,11 @@ class OxToolCallTrace {
       outputSummary: json['outputSummary'] as String? ?? '',
       durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
       success: json['success'] as bool? ?? true,
+      callId: json['callId'] as String? ?? '',
+      isError: json['isError'] as bool? ?? false,
+      outcome: rawOutcome == null
+          ? null
+          : OxToolCallOutcome.fromKey(rawOutcome),
     );
   }
 }
@@ -107,12 +363,12 @@ class OxChatSessionMeta {
   String modelOverride;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'title': title,
-        'agentId': agentId,
-        'updatedAt': updatedAt,
-        'modelOverride': modelOverride,
-      };
+    'id': id,
+    'title': title,
+    'agentId': agentId,
+    'updatedAt': updatedAt,
+    'modelOverride': modelOverride,
+  };
 
   factory OxChatSessionMeta.fromJson(Map<String, dynamic> json) {
     return OxChatSessionMeta(
@@ -132,8 +388,8 @@ class OxChatMessage {
     required this.text,
     this.rawMarkdown = '',
     this.thinkingText = '',
-    this.toolChain = const <OxToolCallTrace>[],
-    this.attachments = const <OxChatAttachment>[],
+    List<OxToolCallTrace>? toolChain,
+    List<OxChatAttachment>? attachments,
     this.approvalStatus,
     this.branches = const <String>[],
     this.branchIndex = 0,
@@ -141,8 +397,26 @@ class OxChatMessage {
     this.outputTokens = 0,
     this.latencyMs = 0,
     this.timestampLabel = '刚刚',
+    int? createdAtMs,
     this.deliveryState = 'sent',
-  });
+    this.turnId = '',
+    this.nativeSession = '',
+    this.backend = '',
+    List<Map<String, dynamic>>? harnessEvents,
+    List<Map<String, dynamic>>? replayContentBlocks,
+  }) : toolChain = toolChain == null
+           ? <OxToolCallTrace>[]
+           : List<OxToolCallTrace>.of(toolChain),
+       attachments = attachments == null
+           ? <OxChatAttachment>[]
+           : List<OxChatAttachment>.of(attachments),
+       harnessEvents = harnessEvents == null
+           ? <Map<String, dynamic>>[]
+           : List<Map<String, dynamic>>.of(harnessEvents),
+       replayContentBlocks = replayContentBlocks == null
+           ? <Map<String, dynamic>>[]
+           : List<Map<String, dynamic>>.of(replayContentBlocks),
+       createdAtMs = createdAtMs ?? DateTime.now().millisecondsSinceEpoch;
 
   final String id;
   final bool isUser;
@@ -158,26 +432,58 @@ class OxChatMessage {
   final int outputTokens;
   final int latencyMs;
   final String timestampLabel;
+
+  /// 消息产生的毫秒时间戳，用于统计与排序。
+  ///
+  /// 旧记录没有该字段，回读时按 0 处理并视为未知。
+  final int createdAtMs;
+
   /// 'streaming' | 'sent' | 'interrupted' | 'failed'
   String deliveryState;
 
+  /// 本轮所属的用户消息标识。回复行用它把结果归到发起它的那一轮。
+  ///
+  /// 旧记录为空串，表示该行在补齐字段之前产生。
+  String turnId;
+
+  /// 本轮使用的后端原生会话标识。
+  String nativeSession;
+
+  /// 产出这条消息的后端标识；空串表示本地 Provider。
+  String backend;
+
+  /// 原始 Harness 事件，按到达顺序保留服务端字段与标识。
+  ///
+  /// 只做追加，不裁剪不改写，回放与诊断都以它为准。
+  final List<Map<String, dynamic>> harnessEvents;
+
+  /// 最终回复轮的签名内容块快照（Anthropic `thinking`+`signature` / Gemini `thoughtSignature`）。
+  final List<Map<String, dynamic>> replayContentBlocks;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'isUser': isUser,
-        'text': text,
-        'rawMarkdown': rawMarkdown,
-        'thinkingText': thinkingText,
-        'toolChain': toolChain.map((t) => t.toJson()).toList(),
-        'attachments': attachments.map((a) => a.toJson()).toList(),
-        if (approvalStatus != null) 'approvalStatus': approvalStatus!.name,
-        'branches': branches,
-        'branchIndex': branchIndex,
-        'inputTokens': inputTokens,
-        'outputTokens': outputTokens,
-        'latencyMs': latencyMs,
-        'timestampLabel': timestampLabel,
-        'deliveryState': deliveryState,
-      };
+    'id': id,
+    'isUser': isUser,
+    'text': text,
+    'rawMarkdown': rawMarkdown,
+    'thinkingText': thinkingText,
+    'toolChain': toolChain.map((t) => t.toJson()).toList(),
+    'attachments': attachments.map((a) => a.toJson()).toList(),
+    if (approvalStatus != null) 'approvalStatus': approvalStatus!.name,
+    'branches': branches,
+    'branchIndex': branchIndex,
+    'inputTokens': inputTokens,
+    'outputTokens': outputTokens,
+    'latencyMs': latencyMs,
+    'timestampLabel': timestampLabel,
+    if (createdAtMs > 0) 'createdAtMs': createdAtMs,
+    'deliveryState': deliveryState,
+    if (turnId.isNotEmpty) 'turnId': turnId,
+    if (nativeSession.isNotEmpty) 'nativeSession': nativeSession,
+    if (backend.isNotEmpty) 'backend': backend,
+    if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
+    if (replayContentBlocks.isNotEmpty)
+      'replayContentBlocks': replayContentBlocks,
+  };
 
   factory OxChatMessage.fromJson(Map<String, dynamic> json) {
     final approvalName = json['approvalStatus'] as String?;
@@ -195,18 +501,21 @@ class OxChatMessage {
       text: json['text'] as String? ?? '',
       rawMarkdown: json['rawMarkdown'] as String? ?? '',
       thinkingText: json['thinkingText'] as String? ?? '',
-      toolChain: (json['toolChain'] as List<dynamic>?)
+      toolChain:
+          (json['toolChain'] as List<dynamic>?)
               ?.whereType<Map<String, dynamic>>()
               .map(OxToolCallTrace.fromJson)
               .toList() ??
           const <OxToolCallTrace>[],
-      attachments: (json['attachments'] as List<dynamic>?)
+      attachments:
+          (json['attachments'] as List<dynamic>?)
               ?.whereType<Map<String, dynamic>>()
               .map(OxChatAttachment.fromJson)
               .toList() ??
           const <OxChatAttachment>[],
       approvalStatus: approval,
-      branches: (json['branches'] as List<dynamic>?)
+      branches:
+          (json['branches'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
           const <String>[],
@@ -215,7 +524,23 @@ class OxChatMessage {
       outputTokens: (json['outputTokens'] as num?)?.toInt() ?? 0,
       latencyMs: (json['latencyMs'] as num?)?.toInt() ?? 0,
       timestampLabel: json['timestampLabel'] as String? ?? '刚刚',
+      createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
       deliveryState: rawDelivery == 'streaming' ? 'interrupted' : rawDelivery,
+      turnId: json['turnId'] as String? ?? '',
+      nativeSession: json['nativeSession'] as String? ?? '',
+      backend: json['backend'] as String? ?? '',
+      harnessEvents:
+          (json['harnessEvents'] as List<dynamic>?)
+              ?.whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList() ??
+          <Map<String, dynamic>>[],
+      replayContentBlocks:
+          (json['replayContentBlocks'] as List<dynamic>?)
+              ?.whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList() ??
+          <Map<String, dynamic>>[],
     );
   }
 }
@@ -225,10 +550,15 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxAppProviders? appProviders,
     OxPersistenceService? persistence,
     OxChatStreamService? streamService,
+    OxHarnessService? harnessService,
     bool seedInitialDemo = true,
-  })  : _appProviders = appProviders,
-        _persistence = persistence ?? appProviders?.persistence,
-        _streamService = streamService ?? OxChatStreamService() {
+  }) : _appProviders = appProviders,
+       _persistence = persistence ?? appProviders?.persistence,
+       _streamService = streamService ?? OxChatStreamService(),
+       _harnessService =
+           harnessService ??
+           appProviders?.harnessService ??
+           OxHarnessService() {
     final restored = _restoreFromPersistence();
     if (!restored && seedInitialDemo) {
       _seedDemoConversation();
@@ -250,9 +580,104 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   static const int _maxDraftChars = 8000;
 
+  /// 单轮对话中允许连续执行工具调用的最大轮次（与原生 OxAgentRuntime 对齐）。
+  static const int _maxToolRounds = 6;
+
   final OxAppProviders? _appProviders;
   final OxPersistenceService? _persistence;
   final OxChatStreamService _streamService;
+  final OxHarnessService _harnessService;
+
+  /// 等待用户确认的工具链上下文，键为回复消息 ID。
+  final Map<String, _PendingToolApproval> _pendingApprovals =
+      <String, _PendingToolApproval>{};
+
+  /// 当前进行中的 Harness 轮次句柄。
+  OxHarnessTurnHandle? _activeHarnessCall;
+
+  /// 当前轮次的操作令牌。
+  ///
+  /// 在第一处异步等待之前生成：准备、请求、接收、持久化、完成与取消
+  /// 全过程都由它标识。旧操作只能释放自己持有的令牌，不会清掉后来者。
+  Object? _activeOperationToken;
+
+  /// 当前轮次的操作令牌（只读，供诊断与测试）。
+  Object? get activeOperationToken => _activeOperationToken;
+
+  /// 已被取消的操作令牌。
+  ///
+  /// 取消后令牌会从 _activeOperationToken 清空，但旧请求的收尾仍要知道
+  /// 「这一轮是被取消的」，不能把它的回复状态改回 streaming，也不能
+  /// 释放新请求的所有权。
+  final Set<Object> _cancelledOperations = <Object>{};
+
+  /// 进行中的 compact 操作令牌；为空表示没有 compact 在跑。
+  ///
+  /// 用独立令牌而不是会话字符串：同一会话上先后两次压缩能被区分，
+  /// 旧操作的收尾不会释放新操作的状态。
+  Object? _activeCompactToken;
+
+  /// 进行中的 compact 所属会话，用于诊断。
+  String? _activeCompactOwner;
+
+  /// 是否有压缩正在进行。
+  bool get isCompacting => _activeCompactToken != null;
+
+  /// 进行中压缩所属的会话；没有时为 null。
+  String? get compactingSessionId => _activeCompactOwner;
+
+  /// 按会话归属的待发送附件。
+  ///
+  /// 选择结果写在这里，发送时绑定到本轮用户消息；切会话不会串到别的
+  /// 对话。每个会话是独立列表，多附件不会互相覆盖。
+  final Map<String, List<OxChatAttachment>> _pendingAttachments =
+      <String, List<OxChatAttachment>>{};
+
+  /// 当前会话的待发送附件。
+  List<OxChatAttachment> get pendingAttachments =>
+      List<OxChatAttachment>.unmodifiable(
+        _pendingAttachments[activeSessionId] ?? const <OxChatAttachment>[],
+      );
+
+  /// 添加一个待发送附件。同一路径重复选择时替换而不是重复追加。
+  void addPendingAttachment(OxChatAttachment attachment) {
+    final list = _pendingAttachments.putIfAbsent(
+      activeSessionId,
+      () => <OxChatAttachment>[],
+    );
+    final index = list.indexWhere((item) => item.path == attachment.path);
+    if (index >= 0) {
+      list[index] = attachment;
+    } else {
+      list.add(attachment);
+    }
+    _persistNow();
+    notifyListeners();
+  }
+
+  /// 移除一个待发送附件。
+  void removePendingAttachment(String attachmentId) {
+    final list = _pendingAttachments[activeSessionId];
+    if (list == null) return;
+    list.removeWhere((item) => item.id == attachmentId);
+    if (list.isEmpty) _pendingAttachments.remove(activeSessionId);
+    _persistNow();
+    notifyListeners();
+  }
+
+  /// 清空当前会话的待发送附件。
+  void clearPendingAttachments() {
+    if (_pendingAttachments.remove(activeSessionId) != null) {
+      _persistNow();
+      notifyListeners();
+    }
+  }
+
+  /// 当前 Harness 轮次所属会话，用于晚回归档。
+  String? _harnessSessionId;
+
+  /// 当前 Harness 轮次对应的回复消息。
+  OxChatMessage? _harnessReply;
 
   OxStreamPhase phase = OxStreamPhase.idle;
   String activeSessionId = 's_main';
@@ -269,6 +694,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   final List<OxChatSessionMeta> sessions = <OxChatSessionMeta>[];
 
   Timer? _streamTimer;
+
+  /// 是否已释放。dispose 后任何 notifyListeners 都会抛异常，
+  /// 定时器回调可能已在执行队列中，因此需要显式守卫。
+  bool _disposed = false;
   Timer? _draftPersistTimer;
   OxChatMessage? _streamingTarget;
   String _streamingFullText = '';
@@ -283,9 +712,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     sessions
       ..clear()
       ..addAll(
-        rawSessions
-            .whereType<Map<String, dynamic>>()
-            .map(OxChatSessionMeta.fromJson),
+        rawSessions.whereType<Map<String, dynamic>>().map(
+          OxChatSessionMeta.fromJson,
+        ),
       );
 
     final rawMessages = data['chatMessages'];
@@ -311,7 +740,30 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
-    final savedActive = data['sessionId'] as String? ??
+    // 恢复按会话保存的待发送附件。旧记录没有该字段时保持为空。
+    final rawPending = data['chatPendingAttachments'];
+    _pendingAttachments.clear();
+    if (rawPending is Map<String, dynamic>) {
+      for (final entry in rawPending.entries) {
+        final list = entry.value;
+        if (list is! List<dynamic>) continue;
+        final restored = <OxChatAttachment>[];
+        for (final item in list) {
+          if (item is! Map) continue;
+          try {
+            restored.add(
+              OxChatAttachment.fromJson(Map<String, dynamic>.from(item)),
+            );
+          } catch (_) {
+            // 单条损坏不影响其他附件恢复。
+          }
+        }
+        if (restored.isNotEmpty) _pendingAttachments[entry.key] = restored;
+      }
+    }
+
+    final savedActive =
+        data['sessionId'] as String? ??
         data['activeChatSessionId'] as String? ??
         '';
     if (savedActive.isNotEmpty && sessions.any((s) => s.id == savedActive)) {
@@ -329,8 +781,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final nonEmptyDrafts = <String, String>{};
     _drafts.forEach((k, v) {
       if (v.trim().isNotEmpty) {
-        nonEmptyDrafts[k] =
-            v.length > _maxDraftChars ? v.substring(0, _maxDraftChars) : v;
+        nonEmptyDrafts[k] = v.length > _maxDraftChars
+            ? v.substring(0, _maxDraftChars)
+            : v;
       }
     });
     existing.addAll(<String, dynamic>{
@@ -342,6 +795,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         (k, v) => MapEntry(k, v.map((m) => m.toJson()).toList()),
       ),
       'chatDrafts': nonEmptyDrafts,
+      'chatPendingAttachments': _pendingAttachments.map(
+        (k, v) => MapEntry(k, v.map((a) => a.toJson()).toList()),
+      ),
     });
     service.saveSync(existing);
   }
@@ -395,11 +851,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       OxChatMessage(
         id: 'm2',
         isUser: false,
-        thinkingText:
-            '1. 读取 lib/core/design_tokens/ox_tokens.dart\n2. 核对 topBarHeight = 56.0 与 topBarTitle = 14.0\n3. 运行 flutter analyze 确认零告警',
+        thinkingText: '1. 读取 lib/core/design_tokens/ox_tokens.dart\n2. 核对 topBarHeight = 56.0 与 topBarTitle = 14.0\n3. 运行 flutter analyze 确认零告警',
         text: '已完成核验：顶栏 56dp、标题 14sp，Row 文本均已包裹 Expanded，无横向或纵向溢出。',
-        rawMarkdown:
-            '### 核验结论\n- 顶栏高度：`56dp`\n- 标题字号：`14sp`（行高 `1.2`）\n- `Row` 内文本均已包裹 `Expanded`',
+        rawMarkdown: '### 核验结论\n- 顶栏高度：`56dp`\n- 标题字号：`14sp`（行高 `1.2`）\n- `Row` 内文本均已包裹 `Expanded`',
         toolChain: const <OxToolCallTrace>[
           OxToolCallTrace(
             id: 'tc1',
@@ -453,16 +907,26 @@ class OxChatRuntimeController extends ChangeNotifier {
   List<OxChatMessage> get messages =>
       _sessionMessages[activeSessionId] ?? <OxChatMessage>[];
 
+  /// 读取指定会话的消息，用于晚回结果与跨会话核对。
+  List<OxChatMessage> messagesOf(String sessionId) =>
+      _sessionMessages[sessionId] ?? <OxChatMessage>[];
+
   OxChatSessionMeta get activeSession => sessions.firstWhere(
-        (s) => s.id == activeSessionId,
-        orElse: () => sessions.first,
-      );
+    (s) => s.id == activeSessionId,
+    orElse: () => sessions.first,
+  );
 
   String get currentDraft => _drafts[activeSessionId] ?? '';
 
   String get activeAgentLabel {
     final agent = _appProviders?.resolveAgent(activeSession.agentId);
     return agent?.name ?? activeSession.agentId;
+  }
+
+  /// 指定 Agent 的显示名；未知时退回标识本身。
+  String agentLabelOf(String agentId) {
+    final agent = _appProviders?.resolveAgent(agentId);
+    return agent?.name ?? agentId;
   }
 
   String get activeEffectiveModel {
@@ -491,9 +955,23 @@ class OxChatRuntimeController extends ChangeNotifier {
     _persistNow();
   }
 
-  void createSession(String title, {String? agentId, String modelOverride = ''}) {
+  /// 会话标识生成序号：同一毫秒内连续创建时保证唯一。
+  int _sessionIdSeq = 0;
+
+  void createSession(
+    String title, {
+    String? agentId,
+    String modelOverride = '',
+  }) {
     flushDraftNow();
-    final id = 's_${DateTime.now().millisecondsSinceEpoch}';
+    // 毫秒时间戳单独不足以区分同一毫秒内的连续创建：追加递增序号，
+    // 并在冲突时继续递增，避免后建的会话覆盖先建的。
+    String candidate;
+    do {
+      _sessionIdSeq++;
+      candidate = 's_${DateTime.now().millisecondsSinceEpoch}_$_sessionIdSeq';
+    } while (sessions.any((s) => s.id == candidate));
+    final id = candidate;
     final targetAgentId = agentId ?? _appProviders?.currentAgentId ?? 'ox';
     sessions.insert(
       0,
@@ -528,10 +1006,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateActiveSessionBinding({
-    String? agentId,
-    String? modelOverride,
-  }) {
+  void updateActiveSessionBinding({String? agentId, String? modelOverride}) {
     if (agentId != null && agentId.trim().isNotEmpty) {
       activeSession.agentId = agentId.trim();
       _appProviders?.setAgent(activeSession.agentId);
@@ -553,15 +1028,60 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void deleteSession(String id) {
     if (sessions.length <= 1) return;
+    if (streamingSessionId == id || _harnessSessionId == id) {
+      stopStream();
+    }
+    _pendingApprovals.removeWhere((_, pending) => pending.sessionId == id);
     sessions.removeWhere((s) => s.id == id);
     _sessionMessages.remove(id);
     _drafts.remove(id);
+    // 会话被删除时一并清掉它的待发送附件引用（原文件按现有所有权保留）。
+    _pendingAttachments.remove(id);
+    // 会话被删除时一并清掉它在所有连接下的上下文与刷新序号。
+    _harnessContexts.removeWhere((key, _) => key.startsWith('$id\u0000'));
+    _harnessContextSerial.removeWhere((key, _) => key.startsWith('$id\u0000'));
     if (activeSessionId == id) {
       activeSessionId = sessions.first.id;
       _syncSelectionToAppProviders();
     }
     _persistNow();
     notifyListeners();
+  }
+
+  /// 清空全部会话数据，只保留一个空会话。
+  ///
+  /// 保留一个会话是因为运行时要求至少有一个活动会话；Agent、Provider
+  /// 与凭据不受影响。返回被清掉的会话数。
+  int clearAllSessions() {
+    if (_activeOperationToken != null ||
+        streamingSessionId != null ||
+        _harnessSessionId != null) {
+      stopStream();
+    }
+    _pendingApprovals.clear();
+    final removed = sessions.length;
+    final keepId = sessions.isEmpty ? '' : sessions.first.id;
+    sessions.clear();
+    _sessionMessages.clear();
+    _drafts.clear();
+    _pendingAttachments.clear();
+    _harnessContexts.clear();
+    _harnessContextSerial.clear();
+    sessions.add(
+      OxChatSessionMeta(
+        id: keepId.isEmpty
+            ? 's_${DateTime.now().millisecondsSinceEpoch}'
+            : keepId,
+        title: '新对话',
+        agentId: '',
+        updatedAt: DateTime.now().toIso8601String(),
+      ),
+    );
+    activeSessionId = sessions.first.id;
+    _syncSelectionToAppProviders();
+    _persistNow();
+    notifyListeners();
+    return removed;
   }
 
   void sendStreaming(String prompt) {
@@ -605,6 +1125,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
     _streamTimer?.cancel();
     _streamTimer = Timer.periodic(const Duration(milliseconds: 35), (timer) {
+      // 定时器回调可能已在执行队列中，dispose 后仍会跑一次。
+      if (_disposed) {
+        timer.cancel();
+        return;
+      }
       final target = _streamingTarget;
       if (target == null) {
         timer.cancel();
@@ -643,8 +1168,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     _runStreamLoop();
   }
 
-  /// 使用当前会话绑定的 Agent、Provider 端点与有效 model 发起真实 SSE 请求；
-  /// 未配置有效 Provider/model 时返回 false，保留输入框草稿并写入错误提示。
+  /// 使用当前会话绑定的 Agent 发起一轮请求。
+  ///
+  /// 先解析实际后端：配置了宿主桥接的 Agent 走 Harness，其余走本地
+  /// Provider 的 SSE。Harness 分支不要求 Provider/model 有效，因为模型
+  /// 由后端自己决定；未配置桥接地址时按配置错误处理并保留输入。
   Future<bool> sendMessageWithActiveConfig(String prompt) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) return false;
@@ -658,6 +1186,30 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final session = activeSession;
     final agent = providersState.resolveAgent(session.agentId);
+
+    // 并发语义必须在后端分流之前统一校验：API 与 Harness 走同一套
+    // 所有权规则，避免只保护其中一条分支。
+    if (_activeOperationToken != null) {
+      lastErrorMessage = '上一轮仍在进行，请等待结束或先停止。';
+      notifyListeners();
+      return false;
+    }
+    if (_activeCompactToken != null) {
+      lastErrorMessage = '正在压缩上下文，请等待完成。';
+      notifyListeners();
+      return false;
+    }
+
+    // Harness 分流必须在 Provider 校验之前：Harness 后端不需要本地
+    // Provider，也不需要本地 model。
+    if (providersState.agentUsesHarness(agent)) {
+      return _sendHarnessTurn(
+        prompt: trimmed,
+        agent: agent,
+        providersState: providersState,
+      );
+    }
+
     final provider = providersState.resolveProviderForAgent(agent);
     final model = providersState.resolveEffectiveModel(
       agentId: session.agentId,
@@ -671,25 +1223,41 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     lastErrorMessage = null;
-    final base = provider.endpoint.trim();
-    final endpoint = Uri.parse(
-      base.endsWith('/') ? '${base}chat/completions' : '$base/chat/completions',
+    final protocol = OxProviderRegistry.resolve(provider.protocol);
+    final endpoint = protocol.resolveChatUri(
+      baseUrl: provider.endpoint,
+      model: model,
+      apiKey: provider.apiKey,
+      authTypeOverride: provider.authType,
+      stream: true,
     );
-    final headers = <String, String>{
-      if (provider.apiKey.trim().isNotEmpty)
-        'Authorization': 'Bearer ${provider.apiKey.trim()}',
-    };
+    final headers = protocol.buildAuthHeaders(
+      apiKey: provider.apiKey,
+      headerName: provider.authHeaderName,
+      authTypeOverride: provider.authType,
+      customHeaders: provider.customHeaders,
+    );
+    final requestOptions = provider.toRequestOptions(
+      agentToolPolicy: agent.toolPolicy,
+    );
 
-    final history = <Map<String, String>>[
+    final history = <Map<String, Object?>>[
       if (agent.systemPrompt.trim().isNotEmpty)
-        <String, String>{'role': 'system', 'content': agent.systemPrompt.trim()},
-      ...(_sessionMessages[session.id] ?? const <OxChatMessage>[])
-          .where((m) => m.text.trim().isNotEmpty)
-          .map((m) => <String, String>{
-                'role': m.isUser ? 'user' : 'assistant',
-                'content': m.text,
-              }),
-      <String, String>{'role': 'user', 'content': trimmed},
+        <String, Object?>{
+          'role': 'system',
+          'content': agent.systemPrompt.trim(),
+        },
+      for (final m in (_sessionMessages[session.id] ?? const <OxChatMessage>[]))
+        if (m.text.trim().isNotEmpty)
+          <String, Object?>{
+            'role': m.isUser ? 'user' : 'assistant',
+            'content': m.text,
+            if (!m.isUser && m.replayContentBlocks.isNotEmpty)
+              'content_blocks': List<Map<String, dynamic>>.of(
+                m.replayContentBlocks,
+              ),
+          },
+      <String, Object?>{'role': 'user', 'content': trimmed},
     ];
 
     await sendLiveSse(
@@ -698,8 +1266,640 @@ class OxChatRuntimeController extends ChangeNotifier {
       prompt: trimmed,
       model: model,
       historyMessages: history,
+      protocol: protocol,
+      requestOptions: requestOptions,
+      timeoutSec: provider.timeoutSec,
     );
     return true;
+  }
+
+  /// 发起一轮 Harness 请求。
+  ///
+  /// 用户输入只入库一次；回复行带 turnId 指回本轮输入。所有回调按
+  /// 发起时的会话归档，切走再切回不会串到别的对话。
+  Future<bool> _sendHarnessTurn({
+    required String prompt,
+    required OxAgentSummary agent,
+    required OxAppProviders providersState,
+  }) async {
+    final config = providersState.resolveHarnessConfig(agent);
+    if (!config.isConfigured) {
+      lastErrorMessage = 'Harness 桥接地址未配置。请先在 Agent 设置里填写地址并测试连接。';
+      notifyListeners();
+      return false;
+    }
+    // 直接调用本方法时也要遵守同一套并发语义（上层入口已校验一次，
+    // 这里保留作为防御，两者规则一致）。
+    if (_activeOperationToken != null) {
+      lastErrorMessage = '上一轮仍在进行，请等待结束或先停止。';
+      notifyListeners();
+      return false;
+    }
+    if (_activeCompactToken != null) {
+      lastErrorMessage = '正在压缩上下文，请等待完成。';
+      notifyListeners();
+      return false;
+    }
+
+    final originSessionId = activeSessionId;
+    final reqToken = ++_streamTokenCounter;
+    // 操作令牌在第一处异步等待之前持有：准备、请求、接收、持久化与
+    // 结束全过程都由它标识。停止时按令牌取消，准备阶段也立即生效。
+    final operation = Object();
+    _activeOperationToken = operation;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final list = _sessionMessages.putIfAbsent(
+      originSessionId,
+      () => <OxChatMessage>[],
+    );
+
+    // 协议能力校验必须在消费草稿、清空待发送列表与写入本轮历史之前完成。
+    //
+    // 桥接按 messageId 索引附件，一条消息只带一个附件。本轮带多个可读
+    // 附件时直接拒绝：草稿、待发送列表与历史都不动，用户可移除多余附件
+    // 后重发，后续纯文字消息也不会被这条失败记录阻断。
+    final pending = List<OxChatAttachment>.of(
+      _pendingAttachments[originSessionId] ?? const <OxChatAttachment>[],
+    );
+    final pendingUsable = pending.where((a) => a.hasLocalFile).toList();
+    if (pendingUsable.length > 1) {
+      _releaseOperation(operation);
+      lastErrorMessage = '同一条消息暂只支持一个附件，请移除多余附件后重发。';
+      notifyListeners();
+      return false;
+    }
+
+    // 用户输入只入库一次，并把当前会话的待发送附件绑到这条消息上。
+    _expirePendingApprovalsForSession(originSessionId);
+    final userMessage = OxChatMessage(
+      id: 'u_$now',
+      isUser: true,
+      text: prompt,
+      rawMarkdown: prompt,
+      backend: config.harness,
+      attachments: pending,
+    );
+    list.add(userMessage);
+    // 附件已绑定到消息，待发送列表清空。
+    if (pending.isNotEmpty) _pendingAttachments.remove(originSessionId);
+
+    final reply = OxChatMessage(
+      id: 'a_${now + 1}',
+      isUser: false,
+      text: '',
+      deliveryState: 'streaming',
+      turnId: userMessage.id,
+      backend: config.harness,
+    );
+    list.add(reply);
+
+    _drafts.remove(originSessionId);
+    final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
+    if (originIdx >= 0) sessions[originIdx].updatedAt = '刚刚';
+
+    _activeStreamToken = reqToken;
+    _toolCallSlots.clear();
+    streamingSessionId = originSessionId;
+    _harnessSessionId = originSessionId;
+    _harnessReply = reply;
+    phase = OxStreamPhase.streaming;
+    lastErrorMessage = null;
+    // 首次写盘失败时立即收尾：不留 streaming 状态，也不留运行中令牌。
+    if (!_persistSafely()) {
+      _abortOperation(
+        operation: operation,
+        reqToken: reqToken,
+        reply: reply,
+        message: '本地存储暂时不可写，本轮未发送。存储恢复后可直接重发。',
+        sessionId: originSessionId,
+        restoreAttachments: pending,
+      );
+      return false;
+    }
+    notifyListeners();
+
+    // 输入快照：后续所有异步步骤只读这份副本。准备期间用户继续编辑、
+    // 删除或追加消息都不会改变正在遍历的输入。
+    final snapshot = List<OxChatMessage>.unmodifiable(list);
+
+    // 把持久历史转成 Harness 行。turnId 与 finalRow 来自持久记录，
+    // 只有完整回复才算 finalRow，中断与失败的行不参与完成回执。
+    final rows = <OxHarnessHistoryRow>[
+      for (final message in snapshot)
+        if (message.text.trim().isNotEmpty)
+          OxHarnessHistoryRow(
+            id: message.id,
+            role: message.isUser ? 'user' : 'assistant',
+            content: message.text,
+            turn: message.turnId,
+            finalRow: !message.isUser && message.deliveryState == 'sent',
+          ),
+    ];
+
+    // 附件按消息标识绑定归属：当前轮与历史轮都纳入清单。
+    // 历史消息里带多个附件的，只取第一个并保留其余为未发送记录，
+    // 不让历史失败记录阻断后续发送。
+    final attachments = <String, OxHarnessAttachment>{};
+    for (final message in snapshot) {
+      if (message.attachments.isEmpty) continue;
+      final usable = message.attachments.where((a) => a.hasLocalFile).toList();
+      if (usable.isEmpty) continue;
+      final attachment = usable.first;
+      try {
+        final described = await _harnessService.describeAttachment(
+          owner: originSessionId,
+          messageId: message.id,
+          filePath: attachment.path,
+          displayName: attachment.name,
+          kind: attachment.kind == OxAttachmentKind.image ? 'image' : 'file',
+          mime: attachment.mime,
+          knownSha256: attachment.sha256,
+          knownBytes: attachment.bytes,
+        );
+        // 每个 await 返回后核对：令牌仍是自己的、未取消、归属未变。
+        if (!_ownsOperation(operation, originSessionId)) {
+          _releaseOperation(operation);
+          return false;
+        }
+        attachments[message.id] = described;
+      } catch (error) {
+        if (!_ownsOperation(operation, originSessionId)) {
+          _releaseOperation(operation);
+          return false;
+        }
+        // 附件准备失败：保留输入与附件，把本轮标为失败。
+        // 待发送列表在绑定消息时已清空，这里恢复回来，用户可直接重发。
+        _abortOperation(
+          operation: operation,
+          reqToken: reqToken,
+          reply: reply,
+          message: '附件无法准备：${_describeHarnessError(error)}',
+          sessionId: originSessionId,
+          restoreAttachments: pending,
+        );
+        return false;
+      }
+    }
+
+    // 准备完成后再核对一次：准备期间被停止时不发起请求。
+    if (!_ownsOperation(operation, originSessionId)) {
+      _releaseOperation(operation);
+      return false;
+    }
+
+    // 晚回校验：令牌、回复对象与发起会话三者都要对得上，才允许写入。
+    bool isCurrent() =>
+        _activeStreamToken == reqToken &&
+        identical(_harnessReply, reply) &&
+        _harnessSessionId == originSessionId;
+
+    final handle = _harnessService.turn(
+      config: config,
+      owner: originSessionId,
+      userId: userMessage.id,
+      rows: rows,
+      system: agent.systemPrompt,
+      attachments: attachments,
+      callbacks: OxHarnessTurnCallbacks(
+        onText: (piece) {
+          if (!isCurrent()) return;
+          if (reply.deliveryState != 'streaming') return;
+          reply.text += piece;
+          reply.rawMarkdown = reply.text;
+          reply.branches = <String>[reply.text];
+          notifyListeners();
+        },
+        onEvent: (event) {
+          if (!isCurrent()) return;
+          // 原始事件原样保留，只追加不裁剪。
+          reply.harnessEvents.add(Map<String, dynamic>.from(event.raw));
+          notifyListeners();
+        },
+        onToolCall: (name, arguments) {
+          if (!isCurrent()) return;
+          // 调用标识取当前这条事件自己的 id：事件在回调前已入列，
+          // 因此最后一条 tool_call 就是本次调用。绝不从历史结果反推，
+          // 否则连续同名调用会拿到上一次的标识。
+          reply.toolChain.add(
+            OxToolCallTrace(
+              id: 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}',
+              toolName: name,
+              argsSummary: arguments,
+              outputSummary: '',
+              durationMs: 0,
+              success: true,
+              callId: _currentToolCallId(reply, name),
+            ),
+          );
+          notifyListeners();
+        },
+        onToolResult: (name, content, isError, {String? outcome}) {
+          if (!isCurrent()) return;
+          // 后端能给出明确终态时用它；否则按 isError 推导。
+          final resolved = outcome == null
+              ? (isError ? OxToolCallOutcome.failed : OxToolCallOutcome.success)
+              : OxToolCallOutcome.fromKey(outcome);
+          // 结果只按它自己的调用标识配对。带明确标识的未知或重复结果
+          // 不退回同名配对，避免污染其他调用。
+          final callId = _currentToolResultId(reply, name);
+          var index = callId.isEmpty
+              ? -1
+              : reply.toolChain.lastIndexWhere(
+                  (trace) =>
+                      trace.callId == callId && trace.outputSummary.isEmpty,
+                );
+          if (index < 0 && callId.isEmpty) {
+            // 只有结果本身没有标识时才退回「同名且尚无结果」。
+            index = reply.toolChain.lastIndexWhere(
+              (trace) => trace.toolName == name && trace.outputSummary.isEmpty,
+            );
+          }
+          if (index >= 0) {
+            reply.toolChain[index] = reply.toolChain[index].copyWith(
+              outputSummary: content,
+              success: resolved == OxToolCallOutcome.success,
+              isError: resolved.isFailure,
+              outcome: resolved,
+            );
+          } else {
+            // 没有对应调用的结果单独成条：带标识的孤立结果保留自己的
+            // 标识，便于追溯，也不会被错配到别的调用上。
+            reply.toolChain.add(
+              OxToolCallTrace(
+                id: 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}',
+                toolName: name,
+                argsSummary: '',
+                outputSummary: content,
+                durationMs: 0,
+                success: resolved == OxToolCallOutcome.success,
+                isError: resolved.isFailure,
+                callId: callId,
+                // 孤立结果（没有对应调用）按晚回归档：它来晚了，
+                // 不覆盖已结束的轮次。
+                outcome: OxToolCallOutcome.late,
+              ),
+            );
+          }
+          notifyListeners();
+        },
+        onStatus: (state, message) {
+          if (!isCurrent()) return;
+          // 状态只进状态字段，不混进正文。
+          //
+          // 桥接当前只产出 status 事件，没有独立的思考文本事件：因此
+          // thinkingText 保持为空，界面上思考块显示真实空态，而不是用
+          // 状态字符串冒充思考内容。
+          _lastHarnessStatus = message.isEmpty ? state : '$state · $message';
+          notifyListeners();
+        },
+        onContext: (context) {
+          if (!isCurrent()) return;
+          // done 携带的上下文写回发起它的会话与连接，切走或换配置后
+          // 都不会覆盖别的会话或别的连接。
+          _harnessContexts[_contextKeyFor(originSessionId, config.binding)] =
+              context;
+          notifyListeners();
+        },
+        onSession: (native) {
+          if (!isCurrent()) return;
+          reply.nativeSession = native;
+          notifyListeners();
+        },
+        onError: (message) {
+          if (!isCurrent()) return;
+          _failHarnessTurn(originSessionId, reply, message, reqToken);
+        },
+        onDone: (text, native) {
+          if (!isCurrent()) return;
+          if (reply.deliveryState != 'streaming') return;
+          // done 携带的最终文本优先：增量可能因分片丢失而不完整。
+          if (text.isNotEmpty) {
+            reply.text = text;
+            reply.rawMarkdown = text;
+            reply.branches = <String>[text];
+          }
+          reply.nativeSession = native;
+          reply.deliveryState = 'sent';
+          _lastHarnessStatus = null;
+          _clearHarnessTurn(reqToken);
+          _persistSafely();
+          notifyListeners();
+        },
+      ),
+    );
+
+    _activeHarnessCall = handle;
+    // 句柄可能已经结束（例如配置错误），结束后清掉引用。
+    unawaited(
+      handle.done.then((_) {
+        if (identical(_activeHarnessCall, handle)) {
+          _activeHarnessCall = null;
+        }
+      }),
+    );
+    return true;
+  }
+
+  /// 按「会话归属 + 连接指纹」保存的 Harness 上下文。
+  ///
+  /// 键同时包含 owner 与有效配置指纹：改 endpoint、token、cwd、model
+  /// 或换 Agent 后自然读不到旧连接的数据，旧连接的迟到结果也写不回。
+  final Map<String, Map<String, dynamic>> _harnessContexts =
+      <String, Map<String, dynamic>>{};
+
+  /// 上下文刷新序号，按「会话 + 指纹」递增：只有最后一次刷新能写入。
+  final Map<String, int> _harnessContextSerial = <String, int>{};
+
+  /// 当前会话在当前连接下的上下文键；无法解析配置时为 null。
+  String? get _currentContextKey {
+    final providersState = _appProviders;
+    if (providersState == null) return null;
+    final agent = providersState.resolveAgent(activeSession.agentId);
+    if (!providersState.agentUsesHarness(agent)) return null;
+    final config = providersState.resolveHarnessConfig(agent);
+    return _contextKeyFor(activeSessionId, config.binding);
+  }
+
+  /// 上下文缓存键：会话归属 + 连接指纹。
+  static String _contextKeyFor(String owner, String binding) =>
+      '$owner\u0000$binding';
+
+  /// 当前会话在当前连接下的 Harness 上下文；没有时为 null。
+  Map<String, dynamic>? get lastHarnessContext {
+    final key = _currentContextKey;
+    if (key == null) return null;
+    return _harnessContexts[key];
+  }
+
+  /// 最近一次后端状态文本，供状态胶囊显示。
+  String? _lastHarnessStatus;
+
+  /// 最近一次后端状态。
+  String? get lastHarnessStatus => _lastHarnessStatus;
+
+  /// 查询当前会话的 Harness 上下文。
+  ///
+  /// 使用该会话绑定的 Agent 的有效配置与精确归属查询，结果与当前真实
+  /// 会话对应。未配置桥接或没有会话时返回可操作提示。
+  Future<OxHarnessContextResult> refreshHarnessContext() async {
+    final providersState = _appProviders;
+    if (providersState == null) {
+      return const OxHarnessContextResult(ok: false, message: '全局状态容器未初始化');
+    }
+    final agent = providersState.resolveAgent(activeSession.agentId);
+    if (!providersState.agentUsesHarness(agent)) {
+      return const OxHarnessContextResult(
+        ok: false,
+        message: '当前 Agent 使用本地模型，没有 Harness 上下文',
+      );
+    }
+    final config = providersState.resolveHarnessConfig(agent);
+    if (!config.isConfigured) {
+      return const OxHarnessContextResult(
+        ok: false,
+        message: 'Harness 桥接地址未配置',
+      );
+    }
+    final owner = activeSessionId;
+    // 缓存键含连接指纹：换配置后旧数据自然失效，迟到结果也写不回。
+    final key = _contextKeyFor(owner, config.binding);
+    final serial = (_harnessContextSerial[key] ?? 0) + 1;
+    _harnessContextSerial[key] = serial;
+    final result = await _harnessService.context(config, owner);
+    // 只有最后一次刷新、且键仍是当前连接时才写入。
+    if (result.ok && _harnessContextSerial[key] == serial) {
+      _harnessContexts[key] = result.context;
+      if (owner == activeSessionId && !_disposed) notifyListeners();
+    }
+    return result;
+  }
+
+  /// 该会话的后端是否建议压缩上下文。
+  bool get harnessShouldCompact {
+    final providersState = _appProviders;
+    if (providersState == null) return false;
+    final agent = providersState.resolveAgent(activeSession.agentId);
+    if (!providersState.agentUsesHarness(agent)) return false;
+    final config = providersState.resolveHarnessConfig(agent);
+    if (!config.isConfigured) return false;
+    return _harnessService.shouldCompact(config, activeSessionId);
+  }
+
+  /// 运行后端原生 compact。
+  ///
+  /// 用户操作到达当前会话对应的桥接会话；进行中、完成与失败都由真实
+  /// 结果驱动。与发送互斥：本轮进行中不允许 compact，避免同一会话上
+  /// 两个请求交错。
+  Future<String> runHarnessCompact() async {
+    final providersState = _appProviders;
+    if (providersState == null) return '全局状态容器未初始化';
+    // 发送进行中不允许压缩（含准备阶段）。
+    if (_activeOperationToken != null) return '本轮仍在进行，请等待结束或先停止';
+    // 已经有一次压缩在跑：不重复触发。用令牌判断，同一会话上的
+    // 先后两次压缩能被区分。
+    if (_activeCompactToken != null) return '正在压缩上下文，请等待完成';
+    final agent = providersState.resolveAgent(activeSession.agentId);
+    if (!providersState.agentUsesHarness(agent)) {
+      return '当前 Agent 使用本地模型，没有 Harness 压缩';
+    }
+    final config = providersState.resolveHarnessConfig(agent);
+    if (!config.isConfigured) {
+      // 未配置桥接地址：与原生 `OxHarnessAdapter.requestCompact` 一致，
+      // 有 compact 模板时走模板路径，否则报「未配置」。
+      //
+      // 原生模板路径只在 oxlinux 容器场景真正执行（`runPersistent`）；
+      // 其余后端返回 `transport-not-connected`。Flutter 侧目前没有
+      // 「容器内一次性执行并捕获输出」的能力（只有 PTY 会话），
+      // 所以这里如实报告能力缺失，不假装执行成功。
+      if (config.hasCompactCommand) {
+        // 与原生 `OxHarnessAdapter.requestCompact` 一致：模板路径只在
+        // 容器场景真正执行（原生走 `OxContainerManager.runPersistent`）。
+        // Flutter 侧通过容器通道执行同一条命令。
+        final session = await _harnessService.nativeSessionOf(
+          activeSessionId,
+          config,
+        );
+        final command = config.resolveCompactCommand(session: session);
+        final container = providersState.containerService;
+        // 先刷新一次：状态可能是上次启动时的旧值。
+        await container.refresh();
+        if (!container.state.usable) {
+          return '已配置 compact 模板，但容器未就绪（${container.state.label}），'
+              '无法运行：$command';
+        }
+        final output = await container.runCommand(command);
+        if (output == null) {
+          return '已配置 compact 模板，但容器命令通道不可用，无法运行：$command';
+        }
+        return '容器 compact 完成：$output';
+      }
+      return 'Harness 桥接地址未配置';
+    }
+    final owner = activeSessionId;
+    final token = Object();
+    _activeCompactToken = token;
+    _activeCompactOwner = owner;
+    try {
+      final result = await _harnessService.compact(config, owner);
+      // 结果只回写到发起时的会话：切页或换配置后不覆盖新会话的状态。
+      if (owner == activeSessionId && identical(_activeCompactToken, token)) {
+        lastErrorMessage = result.contains('失败') ? result : null;
+        if (!_disposed) notifyListeners();
+      }
+      return result;
+    } finally {
+      // 只释放自己持有的令牌：旧操作的收尾不会清掉新操作的状态。
+      if (identical(_activeCompactToken, token)) {
+        _activeCompactToken = null;
+        _activeCompactOwner = null;
+      }
+    }
+  }
+
+  /// 取当前这条工具调用事件自己的标识。
+  ///
+  /// 事件在回调前已入列，因此最后一条 `tool_call` 就是本次调用。只读它
+  /// 自己的 `id`，不向历史结果借标识。
+  String _currentToolCallId(OxChatMessage reply, String name) {
+    final events = reply.harnessEvents;
+    for (var i = events.length - 1; i >= 0; i--) {
+      final event = events[i];
+      if (event['type'] != 'tool_call') continue;
+      if (event['name']?.toString() != name) continue;
+      return event['id']?.toString() ?? '';
+    }
+    return '';
+  }
+
+  /// 取当前这条工具结果事件自己的标识。
+  ///
+  /// 同样只读最后一条 `tool_result` 的 `id`，避免把上一次的结果标识
+  /// 用到这一次上。
+  String _currentToolResultId(OxChatMessage reply, String name) {
+    final events = reply.harnessEvents;
+    for (var i = events.length - 1; i >= 0; i--) {
+      final event = events[i];
+      if (event['type'] != 'tool_result') continue;
+      if (event['name']?.toString() != name) continue;
+      return event['id']?.toString() ?? '';
+    }
+    return '';
+  }
+
+  /// 把本轮标记为失败，保留已收到的内容。
+  ///
+  /// 传入 [operation] 时只在该操作仍持有时生效：旧操作的失败不会覆盖
+  /// 后来者的状态。
+  void _failHarnessTurn(
+    String sessionId,
+    OxChatMessage reply,
+    String message,
+    int reqToken, {
+    Object? operation,
+  }) {
+    if (operation != null && !identical(_activeOperationToken, operation)) {
+      return;
+    }
+    if (reply.deliveryState != 'streaming') return;
+    reply.deliveryState = 'failed';
+    if (reply.text.isEmpty) reply.text = message;
+    lastErrorMessage = message;
+    if (operation != null) {
+      _releaseOperation(operation);
+    } else {
+      _clearHarnessTurn(reqToken);
+    }
+    _persistSafely();
+    notifyListeners();
+  }
+
+  /// 这一轮是否仍归当前操作所有：令牌匹配、未取消、会话未变。
+  bool _ownsOperation(Object operation, String sessionId) {
+    if (!identical(_activeOperationToken, operation)) return false;
+    if (_harnessSessionId != sessionId) return false;
+    if (_activeHarnessCall?.isCancelled == true) return false;
+    return true;
+  }
+
+  /// 只释放自己持有的操作令牌，不清理后来者的状态。
+  void _releaseOperation(Object operation) {
+    if (!identical(_activeOperationToken, operation)) return;
+    _activeOperationToken = null;
+    if (_activeHarnessCall == null) {
+      _harnessSessionId = null;
+      _harnessReply = null;
+      streamingSessionId = null;
+      phase = OxStreamPhase.idle;
+    }
+  }
+
+  /// 安全持久化：写盘失败不向上抛，返回是否成功。
+  ///
+  /// 首轮写盘失败时如果直接抛出，本轮的所有权与运行态都来不及收尾。
+  /// 这里把失败转成返回值，由调用方决定如何结束本轮。
+  bool _persistSafely() {
+    try {
+      _persistNow();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 本轮在进入网络请求之前失败时的统一收尾。
+  ///
+  /// 覆盖首次写盘失败、附件准备异常与请求服务抛出：释放自己的令牌、
+  /// 把回复标为失败、恢复运行态，并保留可编辑输入与附件。
+  void _abortOperation({
+    required Object operation,
+    required int reqToken,
+    required OxChatMessage reply,
+    required String message,
+    required String sessionId,
+    List<OxChatAttachment>? restoreAttachments,
+  }) {
+    if (!identical(_activeOperationToken, operation)) return;
+    if (reply.deliveryState == 'streaming') {
+      reply.deliveryState = 'failed';
+    }
+    if (reply.text.isEmpty) reply.text = message;
+    lastErrorMessage = message;
+    // 附件与草稿保留：失败后用户可直接重发。
+    if (restoreAttachments != null && restoreAttachments.isNotEmpty) {
+      _pendingAttachments[sessionId] = List<OxChatAttachment>.of(
+        restoreAttachments,
+      );
+    }
+    if (_activeStreamToken == reqToken) {
+      _activeStreamToken = null;
+      streamingSessionId = null;
+      _streamingTarget = null;
+      phase = OxStreamPhase.idle;
+    }
+    _harnessReply = null;
+    _harnessSessionId = null;
+    _activeHarnessCall = null;
+    _activeOperationToken = null;
+    // 存储可能仍不可写：这里不再无条件写盘，避免递归失败。
+    notifyListeners();
+  }
+
+  /// 清掉当前 Harness 轮次的运行时引用。
+  void _clearHarnessTurn(int reqToken) {
+    if (_activeStreamToken == reqToken) {
+      _activeStreamToken = null;
+      streamingSessionId = null;
+      phase = OxStreamPhase.idle;
+    }
+    _activeHarnessCall = null;
+    _harnessSessionId = null;
+    _harnessReply = null;
+    _activeOperationToken = null;
+  }
+
+  static String _describeHarnessError(Object error) {
+    if (error is OxHarnessException) return error.message;
+    return error.toString();
   }
 
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
@@ -708,25 +1908,42 @@ class OxChatRuntimeController extends ChangeNotifier {
     required Map<String, String> headers,
     required String prompt,
     String? model,
-    List<Map<String, String>>? historyMessages,
+    List<Map<String, Object?>>? historyMessages,
+    OxProviderProtocol protocol = OxProviderRegistry.openAi,
+    OxProviderRequestOptions? requestOptions,
+    int? timeoutSec,
   }) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) return;
+    // 直接调用本入口时同样遵守并发语义：与上层分流前的校验一致。
+    if (_activeOperationToken != null) {
+      lastErrorMessage = '上一轮仍在进行，请等待结束或先停止。';
+      _notifySafely();
+      return;
+    }
+    if (_activeCompactToken != null) {
+      lastErrorMessage = '正在压缩上下文，请等待完成。';
+      _notifySafely();
+      return;
+    }
     final originSessionId = activeSessionId;
     final reqToken = ++_streamTokenCounter;
+    // 操作令牌在第一处异步等待之前持有：准备、请求、接收、持久化与
+    // 结束全过程都由它标识。停止时按令牌取消，准备阶段也立即生效。
+    final operation = Object();
+    _activeOperationToken = operation;
     final now = DateTime.now().millisecondsSinceEpoch;
     final list = _sessionMessages.putIfAbsent(
       originSessionId,
       () => <OxChatMessage>[],
     );
-    list.add(
-      OxChatMessage(
-        id: 'u_$now',
-        isUser: true,
-        text: trimmed,
-        rawMarkdown: trimmed,
-      ),
+    final userMsg = OxChatMessage(
+      id: 'u_$now',
+      isUser: true,
+      text: trimmed,
+      rawMarkdown: trimmed,
     );
+    list.add(userMsg);
     final reply = OxChatMessage(
       id: 'a_${now + 1}',
       isUser: false,
@@ -740,90 +1957,1199 @@ class OxChatRuntimeController extends ChangeNotifier {
       sessions[originIdx].updatedAt = '刚刚';
     }
     _activeStreamToken = reqToken;
+    _clearContentBlockBuffers();
     streamingSessionId = originSessionId;
+    // 记录本轮回复，取消时据此把状态改为中断。
+    _streamingTarget = reply;
     phase = OxStreamPhase.streaming;
-    _persistNow();
-    notifyListeners();
+    // 首次写盘失败时立即收尾：不留 streaming 状态，也不留运行中令牌。
+    if (!_persistSafely()) {
+      _abortOperation(
+        operation: operation,
+        reqToken: reqToken,
+        reply: reply,
+        message: '本地存储暂时不可写，本轮未发送。存储恢复后可直接重发。',
+        sessionId: originSessionId,
+      );
+      return;
+    }
+    _expirePendingApprovalsForSession(originSessionId);
+    _notifySafely();
 
-    await _streamService.streamCompletion(
+    final initialMessages = <Map<String, dynamic>>[
+      if (historyMessages != null)
+        for (final m in historyMessages)
+          <String, dynamic>{
+            'role': m['role']?.toString() ?? 'user',
+            'content': m['content']?.toString() ?? '',
+            if (m['content_blocks'] is List)
+              'content_blocks': m['content_blocks'],
+          }
+      else
+        <String, dynamic>{'role': 'user', 'content': trimmed},
+    ];
+
+    await _runSseLoopWithLifecycle(
+      reply: reply,
       endpoint: endpoint,
       headers: headers,
-      body: <String, dynamic>{
-        if (model != null && model.isNotEmpty) 'model': model,
-        'stream': true,
-        'messages': historyMessages ??
-            <Map<String, String>>[
-              <String, String>{'role': 'user', 'content': trimmed},
-            ],
-      },
+      model: model,
+      protocol: protocol,
+      requestOptions: requestOptions,
+      timeoutSec: timeoutSec,
+      conversationMessages: initialMessages,
       sessionId: originSessionId,
-      onDelta: (targetSid, delta) {
-        if (reply.deliveryState != 'streaming') return;
-        final targetList = _sessionMessages[targetSid];
-        if (targetList == null) return;
-        reply.text += delta;
-        reply.rawMarkdown = reply.text;
-        reply.branches = <String>[reply.text];
-        notifyListeners();
-      },
-      onDone: (targetSid) {
-        if (reply.deliveryState == 'streaming') {
-          reply.deliveryState = 'sent';
-        }
-        if (_activeStreamToken == reqToken) {
-          _activeStreamToken = null;
-          streamingSessionId = null;
-          phase = OxStreamPhase.idle;
-        }
-        _persistNow();
-        notifyListeners();
-      },
-      onError: (targetSid, err) {
-        if (reply.deliveryState != 'streaming') return;
-        reply.deliveryState = 'failed';
-        if (reply.text.isEmpty) {
-          reply.text = err;
-        }
-        if (_activeStreamToken == reqToken) {
-          _activeStreamToken = null;
-          streamingSessionId = null;
-          phase = activeSessionId == targetSid ? OxStreamPhase.error : OxStreamPhase.idle;
-          if (activeSessionId == targetSid) {
-            lastErrorMessage = err;
-          }
-        }
-        _persistNow();
-        notifyListeners();
-      },
+      operation: operation,
+      reqToken: reqToken,
     );
   }
 
+  /// 统一驱动 SSE 模型请求、多轮工具执行与异常/取消收尾。
+  Future<void> _runSseLoopWithLifecycle({
+    required OxChatMessage reply,
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required String? model,
+    required OxProviderProtocol protocol,
+    required OxProviderRequestOptions? requestOptions,
+    required int? timeoutSec,
+    required List<Map<String, dynamic>> conversationMessages,
+    required String sessionId,
+    required Object operation,
+    required int reqToken,
+    int initialRoundDepth = 0,
+    bool skipInitialRequest = false,
+    List<_RoundToolCall>? resumedRoundCalls,
+    List<OxToolExecutionResult>? resumedRoundResults,
+    int resumedStartIndex = 0,
+    bool resumedFirstConfirmed = false,
+    String resumedAssistantText = '',
+    List<Map<String, dynamic>>? resumedContentBlocks,
+  }) async {
+    try {
+      await _runSseLoop(
+        reply: reply,
+        endpoint: endpoint,
+        headers: headers,
+        model: model,
+        protocol: protocol,
+        requestOptions: requestOptions,
+        timeoutSec: timeoutSec,
+        conversationMessages: conversationMessages,
+        sessionId: sessionId,
+        operation: operation,
+        reqToken: reqToken,
+        initialRoundDepth: initialRoundDepth,
+        skipInitialRequest: skipInitialRequest,
+        resumedRoundCalls: resumedRoundCalls,
+        resumedRoundResults: resumedRoundResults,
+        resumedStartIndex: resumedStartIndex,
+        resumedFirstConfirmed: resumedFirstConfirmed,
+        resumedAssistantText: resumedAssistantText,
+        resumedContentBlocks: resumedContentBlocks,
+      );
+    } catch (error) {
+      if (_ownsSseOperation(
+        operation: operation,
+        reqToken: reqToken,
+        sessionId: sessionId,
+        reply: reply,
+      )) {
+        _finishSseError(
+          operation: operation,
+          reqToken: reqToken,
+          sessionId: sessionId,
+          reply: reply,
+          error: '请求失败：$error',
+        );
+      }
+    } finally {
+      // 兜底释放只在「本轮仍持有所有权且未转入审批挂起/终态」时生效。
+      if (_ownsSseOperation(
+        operation: operation,
+        reqToken: reqToken,
+        sessionId: sessionId,
+        reply: reply,
+      )) {
+        _finishSseSuccess(
+          operation: operation,
+          reqToken: reqToken,
+          sessionId: sessionId,
+          reply: reply,
+        );
+      }
+      _cancelledOperations.remove(operation);
+    }
+  }
+
+  /// 执行 SSE 多轮工具循环，直到返回最终正文、需要审批、达到预算或发生停止/错误。
+  Future<void> _runSseLoop({
+    required OxChatMessage reply,
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required String? model,
+    required OxProviderProtocol protocol,
+    required OxProviderRequestOptions? requestOptions,
+    required int? timeoutSec,
+    required List<Map<String, dynamic>> conversationMessages,
+    required String sessionId,
+    required Object operation,
+    required int reqToken,
+    int initialRoundDepth = 0,
+    bool skipInitialRequest = false,
+    List<_RoundToolCall>? resumedRoundCalls,
+    List<OxToolExecutionResult>? resumedRoundResults,
+    int resumedStartIndex = 0,
+    bool resumedFirstConfirmed = false,
+    String resumedAssistantText = '',
+    List<Map<String, dynamic>>? resumedContentBlocks,
+  }) async {
+    var depth = initialRoundDepth;
+    final messages = <Map<String, dynamic>>[...conversationMessages];
+    var skipRequest = skipInitialRequest;
+    var firstConfirmed = resumedFirstConfirmed;
+
+    while (true) {
+      if (!_ownsSseOperation(
+        operation: operation,
+        reqToken: reqToken,
+        sessionId: sessionId,
+        reply: reply,
+      )) {
+        return;
+      }
+
+      late final List<_RoundToolCall> roundCalls;
+      late final List<OxToolExecutionResult> roundResults;
+      late final int startIndex;
+      late final String roundAssistantText;
+      late final List<Map<String, dynamic>> roundContentBlocks;
+
+      if (skipRequest) {
+        skipRequest = false;
+        roundCalls = resumedRoundCalls ?? const <_RoundToolCall>[];
+        roundResults = List<OxToolExecutionResult>.of(
+          resumedRoundResults ?? const <OxToolExecutionResult>[],
+        );
+        startIndex = resumedStartIndex;
+        roundAssistantText = resumedAssistantText;
+        roundContentBlocks = List<Map<String, dynamic>>.of(
+          resumedContentBlocks ?? const <Map<String, dynamic>>[],
+        );
+      } else {
+        if (depth >= _maxToolRounds) {
+          _finishSseError(
+            operation: operation,
+            reqToken: reqToken,
+            sessionId: sessionId,
+            reply: reply,
+            error: '工具调用轮数达到上限（$_maxToolRounds），已停止。',
+          );
+          return;
+        }
+
+        _clearContentBlockBuffers();
+        final roundStartTraceIndex = reply.toolChain.length;
+        final beforeText = reply.text;
+        reply.text = '';
+        var streamDone = false;
+        var streamFailed = false;
+
+        final declarations = _toolDeclarations();
+        final requestBody = protocol.buildRequestBody(
+          model: model ?? '',
+          messages: messages,
+          tools: declarations,
+          stream: true,
+          options: requestOptions,
+        );
+        await _streamService.streamWithProtocol(
+          protocol: protocol,
+          timeoutSec: timeoutSec,
+          endpoint: endpoint,
+          headers: headers,
+          body: requestBody,
+          sessionId: sessionId,
+          onDelta: (targetSid, delta) {
+            if (!_ownsSseOperation(
+              operation: operation,
+              reqToken: reqToken,
+              sessionId: sessionId,
+              reply: reply,
+            )) {
+              return;
+            }
+            reply.text += delta;
+            reply.rawMarkdown = reply.text;
+            reply.branches = <String>[reply.text];
+            _notifySafely();
+          },
+          onThinking: (targetSid, delta) {
+            if (!_ownsSseOperation(
+              operation: operation,
+              reqToken: reqToken,
+              sessionId: sessionId,
+              reply: reply,
+            )) {
+              return;
+            }
+            reply.thinkingText += delta;
+            _notifySafely();
+          },
+          onToolCall: (targetSid, delta) {
+            if (!_ownsSseOperation(
+              operation: operation,
+              reqToken: reqToken,
+              sessionId: sessionId,
+              reply: reply,
+            )) {
+              return;
+            }
+            _applyToolCallDelta(reply, delta, roundDepth: depth);
+            _notifySafely();
+          },
+          onContentBlock: (targetSid, delta) {
+            if (!_ownsSseOperation(
+              operation: operation,
+              reqToken: reqToken,
+              sessionId: sessionId,
+              reply: reply,
+            )) {
+              return;
+            }
+            _applyContentBlockDelta(delta);
+          },
+          onDone: (targetSid) {
+            streamDone = true;
+          },
+          onError: (targetSid, err) {
+            streamFailed = true;
+            if (!_ownsSseOperation(
+              operation: operation,
+              reqToken: reqToken,
+              sessionId: sessionId,
+              reply: reply,
+            )) {
+              return;
+            }
+            if (reply.text.isEmpty && beforeText.isNotEmpty) {
+              reply.text = beforeText;
+            }
+            _finishSseError(
+              operation: operation,
+              reqToken: reqToken,
+              sessionId: sessionId,
+              reply: reply,
+              error: err,
+            );
+          },
+        );
+
+        if (streamFailed) return;
+        if (!_ownsSseOperation(
+          operation: operation,
+          reqToken: reqToken,
+          sessionId: sessionId,
+          reply: reply,
+        )) {
+          return;
+        }
+        if (!streamDone) {
+          _finishSseSuccess(
+            operation: operation,
+            reqToken: reqToken,
+            sessionId: sessionId,
+            reply: reply,
+          );
+          return;
+        }
+
+        roundCalls = <_RoundToolCall>[
+          for (var i = roundStartTraceIndex; i < reply.toolChain.length; i++)
+            _RoundToolCall(traceIndex: i, trace: reply.toolChain[i]),
+        ];
+        roundContentBlocks = _finalizeRoundContentBlocks(roundCalls);
+        if (roundCalls.isEmpty) {
+          if (_hasSignedBlocks(roundContentBlocks)) {
+            reply.replayContentBlocks
+              ..clear()
+              ..addAll(roundContentBlocks);
+          }
+          _finishSseSuccess(
+            operation: operation,
+            reqToken: reqToken,
+            sessionId: sessionId,
+            reply: reply,
+          );
+          return;
+        }
+
+        roundAssistantText = reply.text;
+        roundResults = <OxToolExecutionResult>[];
+        startIndex = 0;
+        firstConfirmed = false;
+      }
+
+      final providers = _appProviders;
+      if (providers == null) {
+        _finishSseError(
+          operation: operation,
+          reqToken: reqToken,
+          sessionId: sessionId,
+          reply: reply,
+          error: '全局状态容器未初始化，无法执行工具。',
+        );
+        return;
+      }
+
+      for (var i = startIndex; i < roundCalls.length; i++) {
+        if (!_ownsSseOperation(
+          operation: operation,
+          reqToken: reqToken,
+          sessionId: sessionId,
+          reply: reply,
+        )) {
+          return;
+        }
+        final entry = roundCalls[i];
+        final confirmed = firstConfirmed && i == startIndex;
+        final result = await _executeSingleToolCall(
+          providers,
+          entry,
+          confirmed: confirmed,
+        );
+
+        // 工具 await 后复核操作所有权、会话归属与取消状态。
+        if (!_ownsSseOperation(
+          operation: operation,
+          reqToken: reqToken,
+          sessionId: sessionId,
+          reply: reply,
+        )) {
+          return;
+        }
+
+        if (result.needsConfirmation) {
+          _updateToolTraceOutcome(reply, entry.traceIndex, result);
+          _pauseForToolApproval(
+            operation: operation,
+            reqToken: reqToken,
+            sessionId: sessionId,
+            reply: reply,
+            endpoint: endpoint,
+            headers: headers,
+            model: model,
+            protocol: protocol,
+            requestOptions: requestOptions,
+            timeoutSec: timeoutSec,
+            conversationMessages: messages,
+            roundCalls: roundCalls,
+            roundResults: roundResults,
+            pendingIndex: i,
+            roundAssistantText: roundAssistantText,
+            roundContentBlocks: roundContentBlocks,
+            roundDepth: depth,
+          );
+          return;
+        }
+
+        _updateToolTraceOutcome(reply, entry.traceIndex, result);
+        roundResults.add(result);
+        _notifySafely();
+      }
+      firstConfirmed = false;
+
+      // 构造下一轮规范化对话历史，携带按 index/到达顺序拼装的完整签名区块。
+      messages.add(<String, dynamic>{
+        'role': 'assistant',
+        'content': roundAssistantText,
+        if (roundContentBlocks.isNotEmpty) 'content_blocks': roundContentBlocks,
+        'tool_calls': <Map<String, dynamic>>[
+          for (final entry in roundCalls)
+            <String, dynamic>{
+              'id': entry.trace.callId,
+              'type': 'function',
+              'function': <String, dynamic>{
+                'name': entry.trace.toolName,
+                'arguments': entry.trace.argsSummary.isEmpty
+                    ? '{}'
+                    : entry.trace.argsSummary,
+              },
+            },
+        ],
+      });
+      for (final r in roundResults) {
+        messages.add(<String, dynamic>{
+          'role': 'tool',
+          'tool_call_id': r.callId,
+          'name': r.toolName,
+          'is_error': !r.ok,
+          'content': r.ok ? r.output : r.error,
+        });
+      }
+      depth += 1;
+    }
+  }
+
+  /// 校验 SSE 操作所有权、会话归属、未取消与消息流式状态。
+  bool _ownsSseOperation({
+    required Object operation,
+    required int reqToken,
+    required String sessionId,
+    required OxChatMessage reply,
+  }) {
+    if (_disposed) return false;
+    if (_cancelledOperations.contains(operation)) return false;
+    if (!identical(_activeOperationToken, operation)) return false;
+    if (_activeStreamToken != reqToken) return false;
+    if (streamingSessionId != sessionId) return false;
+    if (reply.deliveryState != 'streaming') return false;
+    final sessionList = _sessionMessages[sessionId];
+    if (sessionList == null || !sessionList.contains(reply)) return false;
+    return true;
+  }
+
+  void _finishSseSuccess({
+    required Object operation,
+    required int reqToken,
+    required String sessionId,
+    required OxChatMessage reply,
+  }) {
+    if (reply.deliveryState == 'streaming') {
+      reply.deliveryState = 'sent';
+    }
+    _clearSseTokens(operation: operation, reqToken: reqToken);
+    _persistSafely();
+    _notifySafely();
+  }
+
+  void _finishSseError({
+    required Object operation,
+    required int reqToken,
+    required String sessionId,
+    required OxChatMessage reply,
+    required String error,
+  }) {
+    reply.deliveryState = 'failed';
+    if (reply.text.isEmpty) {
+      reply.text = error;
+    }
+    final isActiveSession = activeSessionId == sessionId;
+    if (_activeStreamToken == reqToken) {
+      _activeStreamToken = null;
+      streamingSessionId = null;
+      _streamingTarget = null;
+      phase = isActiveSession ? OxStreamPhase.error : OxStreamPhase.idle;
+      if (isActiveSession) {
+        lastErrorMessage = error;
+      }
+    }
+    _clearContentBlockBuffers();
+    if (identical(_activeOperationToken, operation)) {
+      _activeOperationToken = null;
+    }
+    _persistSafely();
+    _notifySafely();
+  }
+
+  void _clearSseTokens({required Object operation, required int reqToken}) {
+    if (_activeStreamToken == reqToken) {
+      _activeStreamToken = null;
+      streamingSessionId = null;
+      _streamingTarget = null;
+      phase = OxStreamPhase.idle;
+    }
+    _clearContentBlockBuffers();
+    if (identical(_activeOperationToken, operation)) {
+      _activeOperationToken = null;
+    }
+  }
+
+  void _pauseForToolApproval({
+    required Object operation,
+    required int reqToken,
+    required String sessionId,
+    required OxChatMessage reply,
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required String? model,
+    required OxProviderProtocol protocol,
+    required OxProviderRequestOptions? requestOptions,
+    required int? timeoutSec,
+    required List<Map<String, dynamic>> conversationMessages,
+    required List<_RoundToolCall> roundCalls,
+    required List<OxToolExecutionResult> roundResults,
+    required int pendingIndex,
+    required String roundAssistantText,
+    required List<Map<String, dynamic>> roundContentBlocks,
+    required int roundDepth,
+  }) {
+    reply.approvalStatus = OxApprovalStatus.pending;
+    reply.deliveryState = 'sent';
+    _pendingApprovals[reply.id] = _PendingToolApproval(
+      sessionId: sessionId,
+      reply: reply,
+      endpoint: endpoint,
+      headers: headers,
+      model: model,
+      protocol: protocol,
+      requestOptions: requestOptions,
+      timeoutSec: timeoutSec,
+      conversationMessages: List<Map<String, dynamic>>.of(conversationMessages),
+      roundCalls: List<_RoundToolCall>.of(roundCalls),
+      roundResults: List<OxToolExecutionResult>.of(roundResults),
+      pendingIndex: pendingIndex,
+      roundAssistantText: roundAssistantText,
+      roundContentBlocks: List<Map<String, dynamic>>.of(roundContentBlocks),
+      roundDepth: roundDepth,
+    );
+    _clearSseTokens(operation: operation, reqToken: reqToken);
+    _persistSafely();
+    _notifySafely();
+  }
+
+  void _expirePendingApprovalsForSession(String sessionId) {
+    final keys = _pendingApprovals.entries
+        .where((e) => e.value.sessionId == sessionId)
+        .map((e) => e.key)
+        .toList();
+    for (final key in keys) {
+      final pending = _pendingApprovals.remove(key);
+      if (pending == null) continue;
+      final reply = pending.reply;
+      if (reply.approvalStatus == OxApprovalStatus.pending) {
+        reply.approvalStatus = OxApprovalStatus.timeout;
+      }
+      if (pending.pendingIndex >= 0 &&
+          pending.pendingIndex < pending.roundCalls.length) {
+        final pendingEntry = pending.roundCalls[pending.pendingIndex];
+        if (reply.toolChain.length > pendingEntry.traceIndex &&
+            reply.toolChain[pendingEntry.traceIndex].resolvedOutcome ==
+                OxToolCallOutcome.pending) {
+          _updateToolTraceOutcome(
+            reply,
+            pendingEntry.traceIndex,
+            OxToolExecutionResult(
+              callId: pendingEntry.trace.callId,
+              toolName: pendingEntry.trace.toolName,
+              ok: false,
+              error: '审批已过期',
+            ),
+            explicitOutcome: OxToolCallOutcome.timeout,
+          );
+        }
+      }
+    }
+  }
+
+  void _notifySafely() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 把一条工具调用增量归入回复的工具链。
+  ///
+  /// 带显式槽位索引的协议按 `index` 拼装分片；不带显式索引的协议按调用 ID
+  /// 配对或分配独立负索引槽位，并在服务端缺省调用 ID 时生成轮次内唯一标识。
+  void _applyToolCallDelta(
+    OxChatMessage reply,
+    OxStreamToolCallDelta delta, {
+    int roundDepth = 0,
+  }) {
+    late final _ToolCallSlot slot;
+    if (delta.hasExplicitIndex) {
+      final existingAtSlot = _toolCallSlots[delta.index];
+      if (existingAtSlot != null &&
+          existingAtSlot.callId.isNotEmpty &&
+          delta.id.isNotEmpty &&
+          existingAtSlot.callId != delta.id) {
+        _autoToolSlotSeq -= 1;
+        slot = _toolCallSlots.putIfAbsent(
+          _autoToolSlotSeq,
+          () => _ToolCallSlot(),
+        );
+      } else {
+        slot = _toolCallSlots.putIfAbsent(delta.index, () => _ToolCallSlot());
+      }
+    } else if (delta.id.isNotEmpty) {
+      _ToolCallSlot? matched;
+      for (final candidate in _toolCallSlots.values) {
+        if (candidate.callId == delta.id) {
+          matched = candidate;
+          break;
+        }
+      }
+      if (matched != null) {
+        slot = matched;
+      } else {
+        _autoToolSlotSeq -= 1;
+        slot = _toolCallSlots.putIfAbsent(
+          _autoToolSlotSeq,
+          () => _ToolCallSlot(),
+        );
+      }
+    } else {
+      _autoToolSlotSeq -= 1;
+      slot = _toolCallSlots.putIfAbsent(
+        _autoToolSlotSeq,
+        () => _ToolCallSlot(),
+      );
+    }
+
+    if (delta.id.isNotEmpty) slot.callId = delta.id;
+    if (delta.name.isNotEmpty) slot.name = delta.name;
+
+    if (slot.traceIndex < 0) {
+      final placeholder = slot.callId.isNotEmpty
+          ? slot.callId
+          : (delta.hasExplicitIndex
+                ? 'call-index-${delta.index}'
+                : 'call-r$roundDepth-${reply.toolChain.length + 1}');
+      if (!delta.hasExplicitIndex && slot.callId.isEmpty) {
+        slot.callId = placeholder;
+      }
+      reply.toolChain.add(
+        OxToolCallTrace(
+          id: 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}',
+          toolName: slot.name.isEmpty ? 'tool' : slot.name,
+          argsSummary: delta.arguments,
+          outputSummary: '',
+          durationMs: 0,
+          success: true,
+          callId: placeholder,
+        ),
+      );
+      slot.traceIndex = reply.toolChain.length - 1;
+      return;
+    }
+
+    final existing = reply.toolChain[slot.traceIndex];
+    final nextArgs = delta.replaceArguments
+        ? delta.arguments
+        : '${existing.argsSummary}${delta.arguments}';
+    reply.toolChain[slot.traceIndex] = OxToolCallTrace(
+      id: existing.id,
+      toolName: slot.name.isEmpty ? existing.toolName : slot.name,
+      argsSummary: nextArgs,
+      outputSummary: existing.outputSummary,
+      durationMs: existing.durationMs,
+      success: existing.success,
+      callId: slot.callId.isNotEmpty ? slot.callId : existing.callId,
+      isError: existing.isError,
+      outcome: existing.outcome,
+    );
+  }
+
+  /// 本轮工具调用的组装记录：index → 身份与位置。
+  final Map<int, _ToolCallSlot> _toolCallSlots = <int, _ToolCallSlot>{};
+  int _autoToolSlotSeq = 0;
+
+  /// 本轮内容块的按 `index` 组装表（用于 Anthropic 等显式块索引流）。
+  final Map<int, _MutableContentBlock> _indexedContentBlocks =
+      <int, _MutableContentBlock>{};
+
+  /// 本轮内容块的顺序到达组装表（用于 Gemini 等按分片到达顺序合并的流）。
+  final List<_MutableContentBlock> _sequentialContentBlocks =
+      <_MutableContentBlock>[];
+
+  void _clearContentBlockBuffers() {
+    _toolCallSlots.clear();
+    _autoToolSlotSeq = 0;
+    _indexedContentBlocks.clear();
+    _sequentialContentBlocks.clear();
+  }
+
+  /// 按协议流式规则累积内容块（含 Anthropic `thinking`+`signature` 与 Gemini `thoughtSignature`）。
+  void _applyContentBlockDelta(OxProviderContentBlockDelta delta) {
+    if (delta.hasExplicitIndex) {
+      final slot = _indexedContentBlocks.putIfAbsent(
+        delta.index,
+        () => _MutableContentBlock(index: delta.index, type: delta.type),
+      );
+      if (slot.type.isEmpty && delta.type.isNotEmpty) {
+        slot.type = delta.type;
+      }
+      if (delta.text.isNotEmpty) slot.text += delta.text;
+      if (delta.thinking.isNotEmpty) slot.thinking += delta.thinking;
+      if (delta.signature.isNotEmpty) slot.signature += delta.signature;
+      if (delta.data.isNotEmpty) slot.data += delta.data;
+      if (delta.id.isNotEmpty) slot.id = delta.id;
+      if (delta.hasExplicitId) slot.hasExplicitId = true;
+      if (delta.name.isNotEmpty) slot.name = delta.name;
+      if (delta.hasTextField) slot.hasTextField = true;
+      if (delta.replaceArguments) {
+        slot.arguments = delta.arguments;
+      } else if (delta.arguments.isNotEmpty) {
+        slot.arguments += delta.arguments;
+      }
+      return;
+    }
+
+    if (delta.type == 'thinking') {
+      if (_sequentialContentBlocks.isNotEmpty &&
+          _sequentialContentBlocks.last.type == 'thinking' &&
+          _sequentialContentBlocks.last.signature.isEmpty) {
+        final last = _sequentialContentBlocks.last;
+        last.thinking += delta.thinking;
+        last.signature += delta.signature;
+        if (delta.hasTextField) last.hasTextField = true;
+        return;
+      }
+    } else if (delta.type == 'text') {
+      if (_sequentialContentBlocks.isNotEmpty &&
+          _sequentialContentBlocks.last.type == 'text' &&
+          _sequentialContentBlocks.last.signature.isEmpty) {
+        final last = _sequentialContentBlocks.last;
+        last.text += delta.text;
+        last.signature += delta.signature;
+        if (delta.hasTextField) last.hasTextField = true;
+        return;
+      }
+    } else if (delta.type == 'tool_use' && delta.id.isNotEmpty) {
+      for (final existing in _sequentialContentBlocks) {
+        if (existing.type == 'tool_use' && existing.id == delta.id) {
+          if (delta.name.isNotEmpty) existing.name = delta.name;
+          if (delta.hasExplicitId) existing.hasExplicitId = true;
+          if (delta.signature.isNotEmpty) existing.signature = delta.signature;
+          if (delta.replaceArguments) {
+            existing.arguments = delta.arguments;
+          } else if (delta.arguments.isNotEmpty) {
+            existing.arguments += delta.arguments;
+          }
+          return;
+        }
+      }
+    }
+
+    _sequentialContentBlocks.add(
+      _MutableContentBlock(
+        index: _sequentialContentBlocks.length,
+        type: delta.type,
+        text: delta.text,
+        thinking: delta.thinking,
+        signature: delta.signature,
+        data: delta.data,
+        id: delta.id,
+        hasExplicitId: delta.hasExplicitId,
+        name: delta.name,
+        arguments: delta.arguments,
+        hasTextField: delta.hasTextField,
+      ),
+    );
+  }
+
+  /// 按升序 `index` 与到达顺序生成当前轮次的完整内容块列表，用于续轮原样回放。
+  List<Map<String, dynamic>> _finalizeRoundContentBlocks(
+    List<_RoundToolCall> roundCalls,
+  ) {
+    if (_indexedContentBlocks.isEmpty && _sequentialContentBlocks.isEmpty) {
+      return const <Map<String, dynamic>>[];
+    }
+    final sortedKeys = _indexedContentBlocks.keys.toList()..sort();
+    final ordered = <_MutableContentBlock>[
+      for (final k in sortedKeys) _indexedContentBlocks[k]!,
+      ..._sequentialContentBlocks,
+    ];
+
+    final out = <Map<String, dynamic>>[];
+    var toolCursor = 0;
+    for (final b in ordered) {
+      if (b.type == 'tool_use') {
+        final matchedCall = toolCursor < roundCalls.length
+            ? roundCalls[toolCursor].trace
+            : null;
+        toolCursor += 1;
+        final resolvedId = b.id.isNotEmpty ? b.id : (matchedCall?.callId ?? '');
+        final resolvedName = b.name.isNotEmpty
+            ? b.name
+            : (matchedCall?.toolName ?? '');
+        final resolvedArgs = b.arguments.isNotEmpty
+            ? b.arguments
+            : ((matchedCall != null && matchedCall.argsSummary.isNotEmpty)
+                  ? matchedCall.argsSummary
+                  : '{}');
+        out.add(<String, dynamic>{
+          'type': 'tool_use',
+          'id': resolvedId,
+          'has_explicit_id': b.hasExplicitId,
+          'name': resolvedName,
+          'arguments': resolvedArgs,
+          if (b.signature.isNotEmpty) 'signature': b.signature,
+        });
+      } else if (b.type == 'thinking') {
+        out.add(<String, dynamic>{
+          'type': 'thinking',
+          'thinking': b.thinking,
+          'signature': b.signature,
+          if (b.hasTextField) 'has_text_field': true,
+        });
+      } else if (b.type == 'redacted_thinking') {
+        out.add(<String, dynamic>{'type': 'redacted_thinking', 'data': b.data});
+      } else if (b.type == 'text') {
+        out.add(<String, dynamic>{
+          'type': 'text',
+          'text': b.text,
+          if (b.signature.isNotEmpty) 'signature': b.signature,
+          if (b.hasTextField) 'has_text_field': true,
+        });
+      }
+    }
+    return out;
+  }
+
+  static bool _hasSignedBlocks(List<Map<String, dynamic>> blocks) {
+    for (final b in blocks) {
+      final sig = b['signature']?.toString() ?? '';
+      if (sig.isNotEmpty) return true;
+      if (b['type'] == 'redacted_thinking' &&
+          (b['data']?.toString() ?? '').isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 已启用工具的声明，供请求体 `tools` 字段使用。
+  ///
+  /// 携带工具在注册表中的完整参数 Schema（含 `properties` 与 `required`）；
+  /// 没有可用工具时返回空列表，调用方据此不发 `tools` 字段。
+  List<Map<String, dynamic>> _toolDeclarations() {
+    final providers = _appProviders;
+    if (providers == null) return const <Map<String, dynamic>>[];
+    final tools = providers.toolRegistry.enabledTools;
+    if (tools.isEmpty) return const <Map<String, dynamic>>[];
+    return <Map<String, dynamic>>[
+      for (final t in tools)
+        <String, dynamic>{
+          'type': 'function',
+          'function': <String, dynamic>{
+            'name': t.name,
+            if (t.description.isNotEmpty) 'description': t.description,
+            'parameters': t.toParametersSchema(),
+          },
+        },
+    ];
+  }
+
+  Future<OxToolExecutionResult> _executeSingleToolCall(
+    OxAppProviders providers,
+    _RoundToolCall entry, {
+    bool confirmed = false,
+  }) async {
+    final trace = entry.trace;
+    final spec = providers.toolRegistry.byName(trace.toolName);
+    if (spec == null) {
+      return OxToolExecutionResult(
+        callId: trace.callId,
+        toolName: trace.toolName,
+        ok: false,
+        error: '工具未登记：${trace.toolName}',
+      );
+    }
+    final deny = providers.toolRegistry.denyReason(trace.toolName);
+    if (deny != null && deny.isNotEmpty) {
+      return OxToolExecutionResult(
+        callId: trace.callId,
+        toolName: trace.toolName,
+        ok: false,
+        error: deny,
+        deniedReason: deny,
+      );
+    }
+    final parsed = _parseToolArguments(trace.argsSummary);
+    if (parsed.error != null || parsed.args == null) {
+      return OxToolExecutionResult(
+        callId: trace.callId,
+        toolName: trace.toolName,
+        ok: false,
+        error: parsed.error ?? '工具参数无效',
+      );
+    }
+    return providers.toolExecutor.execute(
+      callId: trace.callId,
+      toolName: trace.toolName,
+      arguments: parsed.args!,
+      confirmed: confirmed,
+    );
+  }
+
+  void _updateToolTraceOutcome(
+    OxChatMessage reply,
+    int traceIndex,
+    OxToolExecutionResult r, {
+    OxToolCallOutcome? explicitOutcome,
+  }) {
+    if (traceIndex < 0 || traceIndex >= reply.toolChain.length) return;
+    final old = reply.toolChain[traceIndex];
+    final outcome =
+        explicitOutcome ??
+        (r.ok
+            ? OxToolCallOutcome.success
+            : (r.needsConfirmation
+                  ? OxToolCallOutcome.pending
+                  : (r.denied
+                        ? OxToolCallOutcome.rejected
+                        : OxToolCallOutcome.failed)));
+    reply.toolChain[traceIndex] = OxToolCallTrace(
+      id: old.id,
+      toolName: old.toolName,
+      argsSummary: old.argsSummary,
+      outputSummary: r.ok ? r.output : r.error,
+      durationMs: old.durationMs,
+      success: r.ok,
+      callId: old.callId,
+      isError: outcome.isFailure,
+      outcome: outcome,
+    );
+  }
+
+  /// 解析工具参数 JSON 字符串，仅接受空串或合法 JSON 对象；
+  /// 损坏 JSON 与非对象参数保留错误，不得转为空 Map 放行。
+  ({Map<String, dynamic>? args, String? error}) _parseToolArguments(
+    String raw,
+  ) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return (args: const <String, dynamic>{}, error: null);
+    }
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map<String, dynamic>) {
+        return (args: decoded, error: null);
+      }
+      if (decoded is Map) {
+        return (args: Map<String, dynamic>.from(decoded), error: null);
+      }
+      return (args: null, error: '工具参数必须是 JSON 对象，实际为 ${decoded.runtimeType}');
+    } catch (e) {
+      return (args: null, error: '工具参数 JSON 解析失败：$e');
+    }
+  }
+
+  /// 停止当前轮次。
+  ///
+  /// 覆盖 SSE 与 Harness 两条链路：Harness 的取消句柄在建立连接之前就已
+  /// 登记，因此建会话、等待响应头、正文空闲、持续正文与附件上传期间都能
+  /// 立即停止。已收到的正文保留，本轮标记为中断。
   void stopStream() {
     _streamTimer?.cancel();
-    _streamService.stop();
+    final harnessCall = _activeHarnessCall;
+    // Harness 轮次：取消句柄会断开当前阶段的连接。
+    // 准备阶段还没有句柄，因此同时清掉操作令牌——准备中的每个 await
+    // 返回后会发现令牌已不属于自己，不会再发起请求。
+    _activeHarnessCall = null;
+    final cancelled = _activeOperationToken;
+    if (cancelled != null) _cancelledOperations.add(cancelled);
+    _activeOperationToken = null;
+    // 压缩不在这里释放：远端压缩没有取消能力，仍在执行时必须保留
+    // 进行中状态与互斥，否则第二次压缩会被放行。
+    final harnessReply = _harnessReply;
+    if (harnessReply != null && harnessReply.deliveryState == 'streaming') {
+      harnessReply.deliveryState = 'interrupted';
+    }
+    _harnessReply = null;
+    _harnessSessionId = null;
+
     _activeStreamToken = null;
     if (_streamingTarget != null) {
       _streamingTarget!.deliveryState = 'interrupted';
+      _markInFlightToolsCancelled(_streamingTarget!);
     }
     if (streamingSessionId != null) {
       final list = _sessionMessages[streamingSessionId!];
-      if (list != null && list.isNotEmpty && list.last.deliveryState == 'streaming') {
+      if (list != null &&
+          list.isNotEmpty &&
+          list.last.deliveryState == 'streaming') {
         list.last.deliveryState = 'interrupted';
+        _markInFlightToolsCancelled(list.last);
       }
     }
     streamingSessionId = null;
     phase = OxStreamPhase.idle;
     _streamingTarget = null;
-    _persistNow();
-    notifyListeners();
+    _clearContentBlockBuffers();
+    // 先结束本轮所有权，再断开连接；断流引发的同步收尾只读取已取消状态。
+    _streamService.stop();
+    harnessCall?.cancel();
+    // 停止时存储可能也不可写：写盘失败不应让停止本身抛出。
+    _persistSafely();
+    _notifySafely();
+  }
+
+  void _markInFlightToolsCancelled(OxChatMessage reply) {
+    for (var i = 0; i < reply.toolChain.length; i++) {
+      final trace = reply.toolChain[i];
+      if (trace.resolvedOutcome == OxToolCallOutcome.pending &&
+          trace.outputSummary.isEmpty) {
+        reply.toolChain[i] = trace.copyWith(
+          outputSummary: '已取消',
+          success: false,
+          isError: true,
+          outcome: OxToolCallOutcome.cancelled,
+        );
+      }
+    }
   }
 
   void resolveApproval(String msgId, OxApprovalStatus status) {
-    final idx = messages.indexWhere((m) => m.id == msgId);
+    final list = _sessionMessages[activeSessionId];
+    if (list == null) return;
+    final idx = list.indexWhere((m) => m.id == msgId);
     if (idx == -1) return;
-    messages[idx].approvalStatus = status;
-    _persistNow();
-    notifyListeners();
+    final msg = list[idx];
+    if (msg.approvalStatus != OxApprovalStatus.pending) return;
+    if (status == OxApprovalStatus.pending) return;
+
+    final pending = _pendingApprovals[msgId];
+    if (pending == null) {
+      if (msg.toolChain.any(
+        (t) => t.resolvedOutcome == OxToolCallOutcome.pending,
+      )) {
+        final isRejected = status == OxApprovalStatus.rejected;
+        msg.approvalStatus = isRejected
+            ? OxApprovalStatus.rejected
+            : OxApprovalStatus.timeout;
+        for (var i = 0; i < msg.toolChain.length; i++) {
+          final t = msg.toolChain[i];
+          if (t.resolvedOutcome == OxToolCallOutcome.pending) {
+            msg.toolChain[i] = t.copyWith(
+              outputSummary: isRejected ? '用户拒绝执行：${t.toolName}' : '审批已过期',
+              success: false,
+              isError: true,
+              outcome: isRejected
+                  ? OxToolCallOutcome.rejected
+                  : OxToolCallOutcome.timeout,
+            );
+          }
+        }
+        if (!isRejected) {
+          lastErrorMessage = '该审批已过期，无法继续执行。';
+        }
+      } else {
+        msg.approvalStatus = status;
+      }
+      _persistSafely();
+      _notifySafely();
+      return;
+    }
+
+    final hasNewerUserTurn = list.skip(idx + 1).any((m) => m.isUser);
+    if (pending.sessionId != activeSessionId || hasNewerUserTurn) {
+      _pendingApprovals.remove(msgId);
+      final isRejected = status == OxApprovalStatus.rejected;
+      msg.approvalStatus = isRejected
+          ? OxApprovalStatus.rejected
+          : OxApprovalStatus.timeout;
+      if (pending.pendingIndex >= 0 &&
+          pending.pendingIndex < pending.roundCalls.length) {
+        final pendingEntry = pending.roundCalls[pending.pendingIndex];
+        if (msg.toolChain.length > pendingEntry.traceIndex &&
+            msg.toolChain[pendingEntry.traceIndex].resolvedOutcome ==
+                OxToolCallOutcome.pending) {
+          _updateToolTraceOutcome(
+            msg,
+            pendingEntry.traceIndex,
+            OxToolExecutionResult(
+              callId: pendingEntry.trace.callId,
+              toolName: pendingEntry.trace.toolName,
+              ok: false,
+              error: isRejected
+                  ? '用户拒绝执行：${pendingEntry.trace.toolName}'
+                  : '审批已过期',
+            ),
+            explicitOutcome: isRejected
+                ? OxToolCallOutcome.rejected
+                : OxToolCallOutcome.timeout,
+          );
+        }
+      }
+      if (!isRejected) {
+        lastErrorMessage = '该审批已过期，无法继续执行。';
+      }
+      _persistSafely();
+      _notifySafely();
+      return;
+    }
+
+    if (_activeOperationToken != null || _activeCompactToken != null) {
+      lastErrorMessage = _activeCompactToken != null
+          ? '正在压缩上下文，请等待完成。'
+          : '上一轮仍在进行，请等待结束或先停止。';
+      _notifySafely();
+      return;
+    }
+
+    _pendingApprovals.remove(msgId);
+    msg.approvalStatus = status;
+    unawaited(
+      _resumeAfterApproval(
+        pending,
+        approved: status == OxApprovalStatus.approved,
+      ),
+    );
+  }
+
+  Future<void> _resumeAfterApproval(
+    _PendingToolApproval pending, {
+    required bool approved,
+  }) async {
+    final operation = Object();
+    final reqToken = ++_streamTokenCounter;
+    _activeOperationToken = operation;
+    _activeStreamToken = reqToken;
+    streamingSessionId = pending.sessionId;
+    _streamingTarget = pending.reply;
+    phase = OxStreamPhase.streaming;
+    pending.reply.deliveryState = 'streaming';
+    lastErrorMessage = null;
+
+    var startIndex = pending.pendingIndex;
+    var firstConfirmed = approved;
+    final roundResults = List<OxToolExecutionResult>.of(pending.roundResults);
+
+    if (!approved) {
+      final rejectedEntry = pending.roundCalls[pending.pendingIndex];
+      final rejectedResult = OxToolExecutionResult(
+        callId: rejectedEntry.trace.callId,
+        toolName: rejectedEntry.trace.toolName,
+        ok: false,
+        error: '用户拒绝执行：${rejectedEntry.trace.toolName}',
+        deniedReason: 'denied by user',
+      );
+      _updateToolTraceOutcome(
+        pending.reply,
+        rejectedEntry.traceIndex,
+        rejectedResult,
+        explicitOutcome: OxToolCallOutcome.rejected,
+      );
+      roundResults.add(rejectedResult);
+      startIndex = pending.pendingIndex + 1;
+      firstConfirmed = false;
+    }
+
+    _persistSafely();
+    _notifySafely();
+
+    await _runSseLoopWithLifecycle(
+      reply: pending.reply,
+      endpoint: pending.endpoint,
+      headers: pending.headers,
+      model: pending.model,
+      protocol: pending.protocol,
+      requestOptions: pending.requestOptions,
+      timeoutSec: pending.timeoutSec,
+      conversationMessages: pending.conversationMessages,
+      sessionId: pending.sessionId,
+      operation: operation,
+      reqToken: reqToken,
+      initialRoundDepth: pending.roundDepth,
+      skipInitialRequest: true,
+      resumedRoundCalls: pending.roundCalls,
+      resumedRoundResults: roundResults,
+      resumedStartIndex: startIndex,
+      resumedFirstConfirmed: firstConfirmed,
+      resumedAssistantText: pending.roundAssistantText,
+      resumedContentBlocks: pending.roundContentBlocks,
+    );
   }
 
   void editMessage(String msgId, String newText) {
@@ -906,22 +3232,35 @@ class OxChatRuntimeController extends ChangeNotifier {
         : messages;
     if (format == OxExportFormat.markdown) {
       return source
-          .map((m) =>
-              '### ${m.isUser ? 'User' : 'Agent'} (${m.timestampLabel})\n${m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown}')
+          .map(
+            (m) =>
+                '### ${m.isUser ? 'User' : 'Agent'} (${m.timestampLabel})\n${m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown}',
+          )
           .join('\n\n');
     }
     final items = source
-        .map((m) =>
-            '{"id":"${m.id}","role":"${m.isUser ? 'user' : 'assistant'}","tokens":${m.inputTokens + m.outputTokens},"text":"${m.text.replaceAll('"', '\\"')}"}')
+        .map(
+          (m) =>
+              '{"id":"${m.id}","role":"${m.isUser ? 'user' : 'assistant'}","tokens":${m.inputTokens + m.outputTokens},"text":"${m.text.replaceAll('"', '\\"')}"}',
+        )
         .join(',');
     return '{"session":"${activeSession.title}","messages":[$items]}';
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _draftPersistTimer?.cancel();
     _streamTimer?.cancel();
     _streamService.stop();
+    _activeHarnessCall?.cancel();
+    _activeHarnessCall = null;
+    _pendingApprovals.clear();
+    final cancelled = _activeOperationToken;
+    if (cancelled != null) _cancelledOperations.add(cancelled);
+    _activeOperationToken = null;
+    _activeCompactToken = null;
+    _activeCompactOwner = null;
     super.dispose();
   }
 }

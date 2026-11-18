@@ -1,8 +1,40 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/ox_voice_chain_service.dart';
+import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
+import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
+import 'package:orionekox/core/services/settings/ox_app_version.dart';
+import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
+import 'package:orionekox/core/services/container/ox_container_service.dart';
+import 'package:orionekox/core/services/container/ox_platform_container_channel.dart';
+import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
+import 'package:orionekox/core/services/life/ox_life_store.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
+import 'package:orionekox/core/services/tools/ox_skill_store.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
+import 'package:orionekox/core/services/ox_mcp_process_service.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
+import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+
+/// 本地 Provider 直连的后端标识。其余标识走宿主桥接。
+const String oxHarnessApiBackend = 'api';
 
 enum OxLinkHealth { connected, degraded, offline }
 
@@ -39,31 +71,74 @@ class OxProviderConfig {
     required this.endpoint,
     required this.models,
     required this.selectedModel,
+    String? protocol,
     this.apiKey = '',
+    this.authType = '',
+    this.authHeaderName = '',
+    this.customHeaders = const <String, String>{},
     this.supportsTools = true,
     this.supportsVision = true,
     this.supportsThinking = false,
     this.supportsLongContext = true,
     this.isCustom = false,
     this.thinkingLevel = 'medium',
+    this.reasoningEffort = 'auto',
+    this.reasoningBudget = 0,
+    this.temperature,
+    this.topP,
+    this.topK = 0,
+    this.maxTokens = 0,
+    this.presencePenalty = 0.0,
+    this.frequencyPenalty = 0.0,
+    this.seed = -1,
+    this.stop = '',
+    this.toolChoice = 'auto',
+    this.parallelToolCalls = true,
+    this.extraBody = '',
     this.timeoutSec = 30,
     this.maxRetries = 2,
-  });
+  }) : _protocol = protocol ?? '';
 
   final String id;
   final String name;
   final String endpoint;
   final List<String> models;
   final String selectedModel;
+  final String _protocol;
   final String apiKey;
+  final String authType;
+  final String authHeaderName;
+  final Map<String, String> customHeaders;
   final bool supportsTools;
   final bool supportsVision;
   final bool supportsThinking;
   final bool supportsLongContext;
   final bool isCustom;
   final String thinkingLevel;
+  final String reasoningEffort;
+  final int reasoningBudget;
+  final double? temperature;
+  final double? topP;
+  final int topK;
+  final int maxTokens;
+  final double presencePenalty;
+  final double frequencyPenalty;
+  final int seed;
+  final String stop;
+  final String toolChoice;
+  final bool parallelToolCalls;
+  final String extraBody;
   final int timeoutSec;
   final int maxRetries;
+
+  /// 当前生效的协议标识（`openai`、`openai-responses`、`anthropic`、`gemini`）。
+  ///
+  /// 显式值优先；缺省时自定义端点保持 `openai`，预设按真实协议路由。
+  String get protocol => OxProviderRegistry.normalizeProtocol(
+    _protocol,
+    providerId: id,
+    isCustom: isCustom,
+  );
 
   bool get isLocalEndpoint {
     final lower = endpoint.trim().toLowerCase();
@@ -77,7 +152,51 @@ class OxProviderConfig {
   bool get isConfigured {
     if (endpoint.trim().isEmpty || selectedModel.trim().isEmpty) return false;
     if (isLocalEndpoint) return true;
+    final mode = authType.trim().toLowerCase();
+    if (mode == 'none') return true;
+    if (mode == 'custom' && customHeaders.isNotEmpty) return true;
     return apiKey.trim().isNotEmpty;
+  }
+
+  /// 解析当前生效的思考等级；显式 `reasoningEffort` 优先，其次在启用深度思考时读取 `thinkingLevel`。
+  String get effectiveReasoningEffort {
+    final explicit = reasoningEffort.trim().toLowerCase();
+    if (explicit.isNotEmpty && explicit != 'auto') return explicit;
+    if (supportsThinking) {
+      final level = thinkingLevel.trim().toLowerCase();
+      if (level.isNotEmpty && level != 'auto') return level;
+    }
+    return 'auto';
+  }
+
+  /// 将当前配置映射为协议层请求参数。
+  OxProviderRequestOptions toRequestOptions({String agentToolPolicy = 'auto'}) {
+    final stopList = <String>[
+      for (final part in stop.split(','))
+        if (part.trim().isNotEmpty) part.trim(),
+    ];
+    final explicitChoice = toolChoice.trim().toLowerCase();
+    final resolvedToolChoice =
+        (explicitChoice.isNotEmpty && explicitChoice != 'auto')
+        ? explicitChoice
+        : (agentToolPolicy == 'always'
+              ? 'required'
+              : (agentToolPolicy == 'never' ? 'none' : 'auto'));
+    return OxProviderRequestOptions(
+      temperature: temperature,
+      topP: topP,
+      topK: topK > 0 ? topK : null,
+      maxTokens: maxTokens > 0 ? maxTokens : null,
+      presencePenalty: presencePenalty != 0 ? presencePenalty : null,
+      frequencyPenalty: frequencyPenalty != 0 ? frequencyPenalty : null,
+      seed: seed >= 0 ? seed : null,
+      stop: stopList,
+      reasoningEffort: effectiveReasoningEffort,
+      reasoningBudget: reasoningBudget > 0 ? reasoningBudget : null,
+      toolChoice: resolvedToolChoice,
+      parallelToolCalls: parallelToolCalls,
+      extraBody: extraBody,
+    );
   }
 
   OxProviderConfig copyWith({
@@ -85,13 +204,32 @@ class OxProviderConfig {
     String? endpoint,
     List<String>? models,
     String? selectedModel,
+    String? protocol,
     String? apiKey,
+    String? authType,
+    String? authHeaderName,
+    Map<String, String>? customHeaders,
     bool? supportsTools,
     bool? supportsVision,
     bool? supportsThinking,
     bool? supportsLongContext,
     bool? isCustom,
     String? thinkingLevel,
+    String? reasoningEffort,
+    int? reasoningBudget,
+    double? temperature,
+    bool clearTemperature = false,
+    double? topP,
+    bool clearTopP = false,
+    int? topK,
+    int? maxTokens,
+    double? presencePenalty,
+    double? frequencyPenalty,
+    int? seed,
+    String? stop,
+    String? toolChoice,
+    bool? parallelToolCalls,
+    String? extraBody,
     int? timeoutSec,
     int? maxRetries,
   }) {
@@ -101,57 +239,156 @@ class OxProviderConfig {
       endpoint: endpoint ?? this.endpoint,
       models: models ?? this.models,
       selectedModel: selectedModel ?? this.selectedModel,
+      protocol: protocol ?? (_protocol.isEmpty ? null : _protocol),
       apiKey: apiKey ?? this.apiKey,
+      authType: authType ?? this.authType,
+      authHeaderName: authHeaderName ?? this.authHeaderName,
+      customHeaders: customHeaders ?? this.customHeaders,
       supportsTools: supportsTools ?? this.supportsTools,
       supportsVision: supportsVision ?? this.supportsVision,
       supportsThinking: supportsThinking ?? this.supportsThinking,
       supportsLongContext: supportsLongContext ?? this.supportsLongContext,
       isCustom: isCustom ?? this.isCustom,
       thinkingLevel: thinkingLevel ?? this.thinkingLevel,
+      reasoningEffort: reasoningEffort ?? this.reasoningEffort,
+      reasoningBudget: reasoningBudget ?? this.reasoningBudget,
+      temperature: clearTemperature ? null : (temperature ?? this.temperature),
+      topP: clearTopP ? null : (topP ?? this.topP),
+      topK: topK ?? this.topK,
+      maxTokens: maxTokens ?? this.maxTokens,
+      presencePenalty: presencePenalty ?? this.presencePenalty,
+      frequencyPenalty: frequencyPenalty ?? this.frequencyPenalty,
+      seed: seed ?? this.seed,
+      stop: stop ?? this.stop,
+      toolChoice: toolChoice ?? this.toolChoice,
+      parallelToolCalls: parallelToolCalls ?? this.parallelToolCalls,
+      extraBody: extraBody ?? this.extraBody,
       timeoutSec: timeoutSec ?? this.timeoutSec,
       maxRetries: maxRetries ?? this.maxRetries,
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'name': name,
-        'endpoint': endpoint,
-        'models': models,
-        'selectedModel': selectedModel,
-        'apiKey': apiKey,
-        'supportsTools': supportsTools,
-        'supportsVision': supportsVision,
-        'supportsThinking': supportsThinking,
-        'supportsLongContext': supportsLongContext,
-        'isCustom': isCustom,
-        'thinkingLevel': thinkingLevel,
-        'timeoutSec': timeoutSec,
-        'maxRetries': maxRetries,
-      };
+    'id': id,
+    'name': name,
+    'endpoint': endpoint,
+    'models': models,
+    'selectedModel': selectedModel,
+    'protocol': protocol,
+    'apiKey': apiKey,
+    if (authType.isNotEmpty) 'authType': authType,
+    if (authHeaderName.isNotEmpty) 'authHeaderName': authHeaderName,
+    if (customHeaders.isNotEmpty) 'customHeaders': customHeaders,
+    'supportsTools': supportsTools,
+    'supportsVision': supportsVision,
+    'supportsThinking': supportsThinking,
+    'supportsLongContext': supportsLongContext,
+    'isCustom': isCustom,
+    'thinkingLevel': thinkingLevel,
+    'reasoningEffort': reasoningEffort,
+    if (reasoningBudget > 0) 'reasoningBudget': reasoningBudget,
+    if (temperature != null) 'temperature': temperature,
+    if (topP != null) 'topP': topP,
+    if (topK > 0) 'topK': topK,
+    if (maxTokens > 0) 'maxTokens': maxTokens,
+    if (presencePenalty != 0) 'presencePenalty': presencePenalty,
+    if (frequencyPenalty != 0) 'frequencyPenalty': frequencyPenalty,
+    if (seed >= 0) 'seed': seed,
+    if (stop.isNotEmpty) 'stop': stop,
+    'toolChoice': toolChoice,
+    'parallelToolCalls': parallelToolCalls,
+    if (extraBody.isNotEmpty) 'extraBody': extraBody,
+    'timeoutSec': timeoutSec,
+    'maxRetries': maxRetries,
+  };
 
   factory OxProviderConfig.fromJson(Map<String, dynamic> json) {
-    final models = (json['models'] as List<dynamic>?)
+    final models =
+        (json['models'] as List<dynamic>?)
             ?.map((e) => e.toString())
             .where((e) => e.isNotEmpty)
             .toList() ??
         const <String>[];
+    final id = json['id'] as String? ?? 'provider_custom';
+    final isCustom = json['isCustom'] as bool? ?? false;
     final selected = json['selectedModel'] as String? ?? '';
+    final rawProtocol =
+        (json['protocol'] as String?) ?? (json['apiStyle'] as String?);
+    final resolvedProtocol = OxProviderRegistry.normalizeProtocol(
+      rawProtocol,
+      providerId: id,
+      isCustom: isCustom,
+    );
+
+    final rawHeaders = json['customHeaders'] ?? json['headers'];
+    final parsedHeaders = <String, String>{};
+    if (rawHeaders is Map) {
+      for (final entry in rawHeaders.entries) {
+        parsedHeaders[entry.key.toString()] = entry.value?.toString() ?? '';
+      }
+    } else if (rawHeaders is List) {
+      for (final item in rawHeaders) {
+        if (item is List && item.length >= 2) {
+          final k = item[0]?.toString().trim() ?? '';
+          if (k.isNotEmpty) parsedHeaders[k] = item[1]?.toString() ?? '';
+        }
+      }
+    }
+
+    final rawStop = json['stop'];
+    final parsedStop = rawStop is List
+        ? rawStop.map((e) => e.toString()).join(',')
+        : (rawStop is String ? rawStop : '');
+
+    final rawExtraBody = json['extraBody'] ?? json['extra_body'];
+    final parsedExtraBody = rawExtraBody is Map
+        ? jsonEncode(rawExtraBody)
+        : (rawExtraBody is String ? rawExtraBody : '');
+
+    final rawTemp = json['temperature'];
+    final rawTopP = json['topP'] ?? json['top_p'];
+    final rawTopK = json['topK'] ?? json['top_k'];
+    final rawMaxTokens = json['maxTokens'] ?? json['max_tokens'];
+    final rawPresence = json['presencePenalty'] ?? json['presence_penalty'];
+    final rawFrequency = json['frequencyPenalty'] ?? json['frequency_penalty'];
+    final rawEffort = json['reasoningEffort'] ?? json['reasoning_effort'];
+    final rawBudget = json['reasoningBudget'] ?? json['reasoning_budget'];
+    final rawToolChoice = json['toolChoice'] ?? json['tool_choice'];
+    final rawParallel =
+        json['parallelToolCalls'] ?? json['parallel_tool_calls'];
+
     return OxProviderConfig(
-      id: json['id'] as String? ?? 'provider_custom',
+      id: id,
       name: json['name'] as String? ?? '自定义服务商',
       endpoint: json['endpoint'] as String? ?? '',
       models: models,
       selectedModel: selected.isNotEmpty
           ? selected
           : (models.isNotEmpty ? models.first : ''),
+      protocol: resolvedProtocol,
       apiKey: json['apiKey'] as String? ?? '',
+      authType: json['authType'] as String? ?? '',
+      authHeaderName: json['authHeaderName'] as String? ?? '',
+      customHeaders: parsedHeaders,
       supportsTools: json['supportsTools'] as bool? ?? true,
       supportsVision: json['supportsVision'] as bool? ?? false,
       supportsThinking: json['supportsThinking'] as bool? ?? false,
       supportsLongContext: json['supportsLongContext'] as bool? ?? false,
-      isCustom: json['isCustom'] as bool? ?? false,
+      isCustom: isCustom,
       thinkingLevel: json['thinkingLevel'] as String? ?? 'medium',
+      reasoningEffort: rawEffort is String ? rawEffort : 'auto',
+      reasoningBudget: (rawBudget as num?)?.toInt() ?? 0,
+      temperature: (rawTemp as num?)?.toDouble(),
+      topP: (rawTopP as num?)?.toDouble(),
+      topK: (rawTopK as num?)?.toInt() ?? 0,
+      maxTokens: (rawMaxTokens as num?)?.toInt() ?? 0,
+      presencePenalty: (rawPresence as num?)?.toDouble() ?? 0.0,
+      frequencyPenalty: (rawFrequency as num?)?.toDouble() ?? 0.0,
+      seed: (json['seed'] as num?)?.toInt() ?? -1,
+      stop: parsedStop,
+      toolChoice: rawToolChoice is String ? rawToolChoice : 'auto',
+      parallelToolCalls: rawParallel is bool ? rawParallel : true,
+      extraBody: parsedExtraBody,
       timeoutSec: (json['timeoutSec'] as num?)?.toInt() ?? 30,
       maxRetries: (json['maxRetries'] as num?)?.toInt() ?? 2,
     );
@@ -169,6 +406,21 @@ class OxAgentSummary {
     this.pinned = false,
     this.builtIn = false,
     this.archived = false,
+    this.harness = oxHarnessApiBackend,
+    this.harnessEndpoint = '',
+    this.harnessToken = '',
+    this.harnessAuthType = 'bearer',
+    this.harnessHeaderName = '',
+    this.harnessCustomHeaders = '',
+    this.harnessKeyPool = '',
+    this.harnessTransport = '',
+    this.harnessCwd = '',
+    this.harnessModel = '',
+    this.harnessAgent = '',
+    this.harnessCompactCommand = '',
+    this.temperature = 0.7,
+    this.maxTokens = 4096,
+    this.toolPolicy = 'auto',
   });
 
   final String id;
@@ -180,6 +432,54 @@ class OxAgentSummary {
   final bool builtIn;
   final bool archived;
 
+  /// 后端标识：`api` 走本地 Provider，其余走宿主桥接。
+  final String harness;
+
+  /// 宿主桥接地址，可省略协议头。
+  final String harnessEndpoint;
+
+  /// bearer / header 使用的令牌。
+  final String harnessToken;
+
+  /// bearer / header / custom / none。
+  final String harnessAuthType;
+
+  /// header 鉴权使用的请求头名。
+  final String harnessHeaderName;
+
+  /// custom 鉴权直接展开的请求头，JSON 对象字符串。
+  final String harnessCustomHeaders;
+
+  /// 多 key 池，逗号或换行分隔。
+  final String harnessKeyPool;
+
+  /// 传输层偏好，空表示按地址自动判断。
+  final String harnessTransport;
+
+  /// 桥接侧工作目录。
+  final String harnessCwd;
+
+  /// 桥接侧模型名；空表示使用后端默认模型。
+  final String harnessModel;
+
+  /// 桥接侧 agent 名（OpenClaw 使用，其余后端忽略）。
+  final String harnessAgent;
+
+  /// 自定义 compact 命令模板。
+  final String harnessCompactCommand;
+
+  /// 采样温度，默认 0.7，与原生编辑器一致。
+  final double temperature;
+
+  /// 单轮最大 token，默认 4096，与原生编辑器一致。
+  final int maxTokens;
+
+  /// 工具策略：auto / always / never，与原生编辑器一致。
+  final String toolPolicy;
+
+  /// 这个 Agent 是否走宿主桥接。
+  bool get usesHarness => harness != oxHarnessApiBackend;
+
   OxAgentSummary copyWith({
     String? name,
     String? providerId,
@@ -188,6 +488,21 @@ class OxAgentSummary {
     bool? pinned,
     bool? builtIn,
     bool? archived,
+    String? harness,
+    String? harnessEndpoint,
+    String? harnessToken,
+    String? harnessAuthType,
+    String? harnessHeaderName,
+    String? harnessCustomHeaders,
+    String? harnessKeyPool,
+    String? harnessTransport,
+    String? harnessCwd,
+    String? harnessModel,
+    String? harnessAgent,
+    String? harnessCompactCommand,
+    double? temperature,
+    int? maxTokens,
+    String? toolPolicy,
   }) {
     return OxAgentSummary(
       id: id,
@@ -198,45 +513,314 @@ class OxAgentSummary {
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
       archived: archived ?? this.archived,
+      harness: harness ?? this.harness,
+      harnessEndpoint: harnessEndpoint ?? this.harnessEndpoint,
+      harnessToken: harnessToken ?? this.harnessToken,
+      harnessAuthType: harnessAuthType ?? this.harnessAuthType,
+      harnessHeaderName: harnessHeaderName ?? this.harnessHeaderName,
+      harnessCustomHeaders: harnessCustomHeaders ?? this.harnessCustomHeaders,
+      harnessKeyPool: harnessKeyPool ?? this.harnessKeyPool,
+      harnessTransport: harnessTransport ?? this.harnessTransport,
+      harnessCwd: harnessCwd ?? this.harnessCwd,
+      harnessModel: harnessModel ?? this.harnessModel,
+      harnessAgent: harnessAgent ?? this.harnessAgent,
+      harnessCompactCommand:
+          harnessCompactCommand ?? this.harnessCompactCommand,
+      temperature: temperature ?? this.temperature,
+      maxTokens: maxTokens ?? this.maxTokens,
+      toolPolicy: toolPolicy ?? this.toolPolicy,
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'name': name,
-        'providerId': providerId,
-        'model': model,
-        'systemPrompt': systemPrompt,
-        'pinned': pinned,
-        'builtIn': builtIn,
-        'archived': archived,
-      };
+    'id': id,
+    'name': name,
+    'providerId': providerId,
+    'model': model,
+    'systemPrompt': systemPrompt,
+    'pinned': pinned,
+    'builtIn': builtIn,
+    'archived': archived,
+    'harness': harness,
+    'harnessEndpoint': harnessEndpoint,
+    'harnessToken': harnessToken,
+    'harnessAuthType': harnessAuthType,
+    'harnessHeaderName': harnessHeaderName,
+    'harnessCustomHeaders': harnessCustomHeaders,
+    'harnessKeyPool': harnessKeyPool,
+    'harnessTransport': harnessTransport,
+    'harnessCwd': harnessCwd,
+    'harnessModel': harnessModel,
+    'harnessAgent': harnessAgent,
+    'harnessCompactCommand': harnessCompactCommand,
+    'temperature': temperature,
+    'maxTokens': maxTokens,
+    'toolPolicy': toolPolicy,
+  };
 
+  /// 从持久记录还原。
+  ///
+  /// 旧记录没有 Harness 字段：`harness` 缺省为 `api`，其余为空串，
+  /// 因此老配置继续走本地 Provider，行为不变。字段类型异常时同样回退到
+  /// 默认值：一条坏记录不能让整个 Agent 列表读不出来。
   factory OxAgentSummary.fromJson(Map<String, dynamic> json) {
+    final harness = _readString(json, 'harness').trim();
     return OxAgentSummary(
-      id: json['id'] as String? ?? 'ox',
-      name: json['name'] as String? ?? 'Ox 助手',
-      providerId: json['providerId'] as String? ?? '',
-      model: json['model'] as String? ?? '',
-      systemPrompt: json['systemPrompt'] as String? ?? '',
-      pinned: json['pinned'] as bool? ?? false,
-      builtIn: json['builtIn'] as bool? ?? false,
-      archived: json['archived'] as bool? ?? false,
+      id: _readString(json, 'id', fallback: 'ox'),
+      name: _readString(json, 'name', fallback: 'Ox 助手'),
+      providerId: _readString(json, 'providerId'),
+      model: _readString(json, 'model'),
+      systemPrompt: _readString(json, 'systemPrompt'),
+      pinned: _readBool(json, 'pinned'),
+      builtIn: _readBool(json, 'builtIn'),
+      archived: _readBool(json, 'archived'),
+      harness: harness.isEmpty ? oxHarnessApiBackend : harness,
+      harnessEndpoint: _readString(json, 'harnessEndpoint'),
+      harnessToken: _readString(json, 'harnessToken'),
+      harnessAuthType: _normalizeAuthType(_readString(json, 'harnessAuthType')),
+      harnessHeaderName: _readString(json, 'harnessHeaderName'),
+      harnessCustomHeaders: _readString(json, 'harnessCustomHeaders'),
+      harnessKeyPool: _readString(json, 'harnessKeyPool'),
+      harnessTransport: _readString(json, 'harnessTransport'),
+      harnessCwd: _readString(json, 'harnessCwd'),
+      harnessModel: _readString(json, 'harnessModel'),
+      harnessAgent: _readString(json, 'harnessAgent'),
+      harnessCompactCommand: _readString(json, 'harnessCompactCommand'),
+      temperature: _readDouble(
+        json,
+        'temperature',
+        fallback: 0.7,
+      ).clamp(0.0, 2.0),
+      maxTokens: _readInt(json, 'maxTokens', fallback: 4096).clamp(1, 200000),
+      toolPolicy: _normalizeToolPolicy(_readString(json, 'toolPolicy')),
     );
+  }
+
+  /// 读取字符串字段；类型不符或缺失时用默认值。
+  static String _readString(
+    Map<String, dynamic> json,
+    String key, {
+    String fallback = '',
+  }) {
+    final value = json[key];
+    return value is String ? value : fallback;
+  }
+
+  /// 读取浮点字段；类型不符或缺失时用默认值。
+  static double _readDouble(
+    Map<String, dynamic> json,
+    String key, {
+    required double fallback,
+  }) {
+    final value = json[key];
+    return value is num ? value.toDouble() : fallback;
+  }
+
+  /// 读取整数字段；类型不符或缺失时用默认值。
+  static int _readInt(
+    Map<String, dynamic> json,
+    String key, {
+    required int fallback,
+  }) {
+    final value = json[key];
+    return value is num ? value.toInt() : fallback;
+  }
+
+  /// 工具策略归一：空或未知按 auto，与原生实现一致。
+  static String _normalizeToolPolicy(String? raw) {
+    final value = (raw ?? '').trim().toLowerCase();
+    switch (value) {
+      case 'auto':
+      case 'always':
+      case 'never':
+        return value;
+      default:
+        return 'auto';
+    }
+  }
+
+  /// 读取布尔字段；类型不符或缺失时按 false。
+  static bool _readBool(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    return value is bool ? value : false;
+  }
+
+  /// 鉴权方式归一：空或未知按 bearer，与原生实现一致。
+  static String _normalizeAuthType(String? raw) {
+    final value = (raw ?? '').trim().toLowerCase();
+    switch (value) {
+      case 'header':
+      case 'custom':
+      case 'none':
+      case 'bearer':
+        return value;
+      default:
+        return 'bearer';
+    }
   }
 }
 
 class OxAppProviders extends ChangeNotifier {
   OxAppProviders({
-    OxThemeVariant initialTheme = OxThemeVariant.obsidianGlass,
+    OxThemeVariant initialTheme = OxThemeVariant.paperInk,
     this.persistence,
-  }) : themeController = OxThemeController(initialTheme) {
+    OxHarnessService? harnessService,
+  }) : themeController = OxThemeController(initialTheme),
+       // ignore: prefer_initializing_formals
+       _harnessService = harnessService {
     themeController.addListener(_handleThemeChanged);
+    persistence?.onVaultErrorChanged = _handleVaultErrorChanged;
+    _lastCredentialError = persistence?.lastVaultError;
     _seedDefaultsIfEmpty();
   }
 
   final OxThemeController themeController;
+  late final OxThemeSkinService themeSkinService =
+      OxThemeSkinService.fromStatePath(persistence?.filePath ?? '');
   final OxPersistenceService? persistence;
+
+  bool _disposed = false;
+  String? _lastCredentialError;
+
+  /// 最近一次凭据加解密、密文校验或持久化失败原因；正常时为 null。
+  String? get lastCredentialError => _lastCredentialError;
+
+  /// 当前检测到损坏或不可解密密文的槽位映射（只读）。
+  Map<String, String> get corruptedCredentialSlots =>
+      persistence?.corruptedSlots ?? const <String, String>{};
+
+  void clearCredentialError() {
+    if (_lastCredentialError == null) return;
+    _lastCredentialError = null;
+    if (!_disposed) notifyListeners();
+  }
+
+  void _handleVaultErrorChanged(String? error) {
+    if (_disposed || _lastCredentialError == error) return;
+    _lastCredentialError = error;
+    notifyListeners();
+  }
+
+  /// 外部注入的 Harness 服务。为空时按持久化路径惰性建立。
+  OxHarnessService? _harnessService;
+
+  /// 本实例是否拥有 Harness 服务（决定 dispose 时是否清理）。
+  bool _ownsHarnessService = false;
+
+  /// 工具注册表：保存工具清单、授权策略与启用状态。
+  final OxToolRegistry toolRegistry = OxToolRegistry();
+
+  /// 工具执行链：把模型给出的工具调用接到真实执行上。
+  ///
+  /// 策略判定用 [toolRegistry]，MCP 工具走 [mcpProcessService]。
+  /// 未登记的工具不执行；无执行通道时如实报错。
+  late final OxToolExecutor toolExecutor = OxToolExecutor(
+    registry: toolRegistry,
+    mcpService: mcpProcessService,
+  );
+
+  /// MCP 进程服务：JSON-RPC 请求/响应与超时。
+  ///
+  /// 未启动时 [OxToolExecutor] 会把它当作「无可用通道」，不假装能调。
+  OxMcpProcessService? mcpProcessService;
+
+  /// 技能存储：已安装技能包与启用状态。
+  final OxSkillStore skillStore = OxSkillStore();
+
+  /// 记忆存储：Markdown 事实源 + 可重建 FTS 索引，按 Agent 隔离。
+  final OxMemoryStore memoryStore = OxMemoryStore();
+
+  /// 容器服务：安装、启停与诊断。
+  ///
+  /// 走平台通道（`orionekox/container`）；非 Android 平台或通道未注册时，
+  /// 每次调用抛 `MissingPluginException`，由服务层落 error 并保留原因，
+  /// 不静默假装可用。
+  final OxContainerService containerService = OxContainerService(
+    channel: OxPlatformContainerChannel(),
+  );
+
+  /// Agent 统计服务：从会话与消息聚合使用情况。
+  ///
+  /// 由调用方注入会话与消息来源（聊天运行时），避免 providers 反向依赖。
+  OxAgentStatsService? agentStatsService;
+
+  /// 诊断服务：收集真实运行状态。
+  late final OxDiagnosticsService diagnosticsService = OxDiagnosticsService(
+    containerService: containerService,
+    harnessService: harnessService,
+    harnessConfig: () {
+      final agent = resolveAgent(_currentAgentId);
+      if (!agentUsesHarness(agent)) return null;
+      return resolveHarnessConfig(agent);
+    },
+    memoryStore: memoryStore,
+    toolRegistry: toolRegistry,
+    agentId: () => _currentAgentId,
+    persistencePath: persistence?.filePath,
+    appVersion: oxAppVersion,
+  );
+
+  /// 语音链路服务：录音、识别、思考、切句、合成与播放阶段。
+  final OxVoiceChainService voiceChain = OxVoiceChainService();
+
+  /// 通知同步服务：后台任务通知的摘要与派发记录。
+  final OxNotificationSyncService notificationSync =
+      OxNotificationSyncService();
+
+  /// 工作区存储：文件对象、来源状态与选中摘录。
+  final OxWorkspaceStore workspaceStore = OxWorkspaceStore();
+
+  /// 收藏存储：卡片、引用、文件与项目。
+  final OxCollectionStore collectionStore = OxCollectionStore();
+
+  /// 生活条目存储：待办、日历、天气与倒数日。
+  final OxLifeStore lifeStore = OxLifeStore();
+
+  /// 桌面挂件与微应用存储：日历、倒数日、便笺、待办等真实用户卡片。
+  final OxHomeAppsStore homeAppsStore = OxHomeAppsStore();
+
+  /// 终端历史存储：已关闭会话的命令与输出。
+  final OxTerminalHistoryStore terminalHistory = OxTerminalHistoryStore();
+
+  /// 文件传输记录存储。
+  final OxTransferStore transferStore = OxTransferStore();
+
+  /// 备份服务：导出快照、预检导入、合并导入。
+  ///
+  /// 导出读取磁盘密文状态并剥离未封装明文，绝不将设备绑定密文解封为明文导出。
+  late final OxBackupService backupService = OxBackupService(
+    readState: () =>
+        persistence?.loadForBackupExportSync() ??
+        OxStateSecretCodec.sanitizeForBackupExport(_composeStateMap()),
+  );
+
+  /// Harness 服务。
+  ///
+  /// 首次访问时按持久化状态文件所在目录建立，之后复用同一实例：
+  /// 运行时重复 build 不会创建多个服务，也不会重复清理暂存目录。
+  /// 外部注入的实例由注入方负责生命周期，这里不关闭。
+  OxHarnessService get harnessService {
+    final existing = _harnessService;
+    if (existing != null) return existing;
+    final created = OxHarnessService.fromStatePath(persistence?.filePath ?? '');
+    _harnessService = created;
+    _ownsHarnessService = true;
+    return created;
+  }
+
+  /// 是否已经建立 Harness 服务（用于判断是否需要启动清理）。
+  bool get hasHarnessService => _harnessService != null;
+
+  /// 启动时清理上次运行遗留的附件暂存副本。
+  ///
+  /// 只清理本服务暂存目录下的上传临时文件；失败不影响启动。
+  Future<int> cleanHarnessStaging() async {
+    try {
+      return await harnessService.cleanStagingDirectory();
+    } catch (_) {
+      return 0;
+    }
+  }
 
   String _currentAgentId = 'ox';
   String _currentSessionId = 's_main';
@@ -247,7 +831,33 @@ class OxAppProviders extends ChangeNotifier {
   double _fontScale = 1.0;
   bool _highContrast = false;
   double _backgroundIntensity = 1.0;
+  bool _semanticLabels = false;
+  String _wallpaperPreset = 'warmPaper';
+  String _customWallpaperPath = '';
+  double _wallpaperBlurRadius = 0.0;
+  final Map<String, double> _pageBackgroundIntensities = <String, double>{
+    'chat': 1.0,
+    'apps': 1.0,
+    'terminal': 1.0,
+    'devices': 1.0,
+    'settings': 1.0,
+  };
+  double _cardRadius = 20.0;
+  bool _permFsWrite = false;
+  bool _permNetAccess = true;
+  bool _permExecCmd = false;
+  bool _telemetry = false;
+  bool _redactLogs = true;
+  double _terminalFontSize = 13.0;
+  String _terminalCursor = 'block';
+  int _terminalScrollback = 5000;
+  OxWirelessPairingRecord _wirelessPairing = const OxWirelessPairingRecord();
   String _terminalDraft = '';
+
+  /// 首用引导是否已完成。
+  bool _onboardingCompleted = false;
+
+  final List<OxMcpServerConfig> _mcpServers = <OxMcpServerConfig>[];
 
   final List<OxProviderConfig> _providers = <OxProviderConfig>[];
   final List<OxAgentSummary> _agents = <OxAgentSummary>[];
@@ -261,7 +871,221 @@ class OxAppProviders extends ChangeNotifier {
   double get fontScale => _fontScale;
   bool get highContrast => _highContrast;
   double get backgroundIntensity => _backgroundIntensity;
+
+  /// 语义标签增强是否开启。
+  bool get semanticLabels => _semanticLabels;
+
+  /// 当前壁纸预设标识。
+  String get wallpaperPreset => _wallpaperPreset;
+
+  /// 用户上传的全局壁纸本地路径；为空表示使用主题预设纹理。
+  String get customWallpaperPath => _customWallpaperPath;
+
+  /// 壁纸模糊半径，单位像素。
+  double get wallpaperBlurRadius => _wallpaperBlurRadius;
+
+  /// 各页面独立背景强度快照（键：chat / apps / terminal / devices / settings，默认均 1.0）。
+  Map<String, double> get pageBackgroundIntensities =>
+      Map<String, double>.unmodifiable(_pageBackgroundIntensities);
+
+  /// 读取指定页面的独立背景强度（缺省为 1.0）。
+  double pageBackgroundIntensity(String pageKey) =>
+      (_pageBackgroundIntensities[pageKey] ?? 1.0).clamp(0.0, 1.0);
+
+  /// 计算指定页面最终生效的背景强度（全局强度 × 页面强度）。
+  double effectiveBackgroundIntensity(String pageKey) =>
+      (_backgroundIntensity * pageBackgroundIntensity(pageKey)).clamp(0.0, 1.0);
+
+  /// 卡片圆角半径，单位像素。
+  double get cardRadius => _cardRadius;
+
+  /// Agent 是否可写入工作区文件。
+  bool get permFsWrite => _permFsWrite;
+
+  /// Agent 是否可访问外部网络。
+  bool get permNetAccess => _permNetAccess;
+
+  /// Agent 是否可执行终端命令。
+  bool get permExecCmd => _permExecCmd;
+
+  /// 是否开启匿名诊断遥测。
+  bool get telemetry => _telemetry;
+
+  /// 导出日志前是否自动脱敏。
+  bool get redactLogs => _redactLogs;
+
+  /// 终端字号，单位 sp。
+  double get terminalFontSize => _terminalFontSize;
+
+  /// 终端光标样式：block / underline / bar。
+  String get terminalCursor => _terminalCursor;
+
+  /// 终端滚动缓冲区行数。
+  int get terminalScrollback => _terminalScrollback;
+
+  /// 无线调试配对记录。
+  OxWirelessPairingRecord get wirelessPairing => _wirelessPairing;
+
   String get terminalDraft => _terminalDraft;
+
+  /// 串行化所有异步确认写入，防止并发调用在加密等待期间基于过期集合覆盖彼此记录。
+  Future<void>? _saveQueueTail;
+
+  Future<T> _enqueueConfirmedMutation<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    final prev = _saveQueueTail;
+    late final Future<void> current;
+    Future<void> run() async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      } finally {
+        if (identical(_saveQueueTail, current)) {
+          _saveQueueTail = null;
+        }
+      }
+    }
+
+    current = prev == null ? run() : prev.then((_) => run());
+    _saveQueueTail = current;
+    return completer.future;
+  }
+
+  /// 首用引导是否已完成。
+  bool get onboardingCompleted => _onboardingCompleted;
+
+  /// 标记引导完成并持久化。
+  void completeOnboarding() {
+    if (_onboardingCompleted) return;
+    _onboardingCompleted = true;
+    persistNow();
+    notifyListeners();
+  }
+
+  /// 异步确认标记引导完成并等待串行持久化队列排空。
+  Future<bool> completeOnboardingAsync() {
+    return _enqueueConfirmedMutation<bool>(() async {
+      final svc = persistence;
+      if (svc != null) {
+        try {
+          await svc.saveConfirmed(
+            _composeStateMap(onboardingCompletedOverride: true),
+          );
+        } catch (e) {
+          _lastCredentialError = _describeVaultError(e);
+          if (!_disposed) notifyListeners();
+          return false;
+        }
+      }
+      _onboardingCompleted = true;
+      _lastCredentialError = persistence?.lastVaultError;
+      if (!_disposed) notifyListeners();
+      return true;
+    });
+  }
+
+  /// 已配置的 MCP 服务器，按添加顺序。
+  List<OxMcpServerConfig> get mcpServers =>
+      List<OxMcpServerConfig>.unmodifiable(_mcpServers);
+
+  /// 新增或更新一条 MCP 服务器配置。
+  void upsertMcpServer(OxMcpServerConfig config) {
+    final index = _mcpServers.indexWhere((s) => s.id == config.id);
+    final old = index >= 0 ? _mcpServers[index] : null;
+    final deleted = _deletedMcpSlots(old, config);
+    if (index >= 0) {
+      _mcpServers[index] = config;
+    } else {
+      _mcpServers.add(config);
+    }
+    persistNow(deletedSlots: deleted);
+    notifyListeners();
+  }
+
+  /// 异步确认保存 MCP 服务器配置：原生加密与原子落盘成功前不提交新凭据。
+  Future<bool> saveMcpServer(OxMcpServerConfig config) {
+    return _enqueueConfirmedMutation<bool>(() async {
+      final index = _mcpServers.indexWhere((s) => s.id == config.id);
+      final old = index >= 0 ? _mcpServers[index] : null;
+      final deleted = _deletedMcpSlots(old, config);
+      final nextList = List<OxMcpServerConfig>.of(_mcpServers);
+      if (index >= 0) {
+        nextList[index] = config;
+      } else {
+        nextList.add(config);
+      }
+
+      final svc = persistence;
+      if (svc != null) {
+        try {
+          await svc.saveConfirmed(
+            _composeStateMap(mcpServersOverride: nextList),
+            deletedSlots: deleted,
+          );
+        } catch (e) {
+          _lastCredentialError = _describeVaultError(e);
+          if (!_disposed) notifyListeners();
+          return false;
+        }
+      }
+
+      final commitIndex = _mcpServers.indexWhere((s) => s.id == config.id);
+      if (commitIndex >= 0) {
+        _mcpServers[commitIndex] = config;
+      } else {
+        _mcpServers.add(config);
+      }
+      _lastCredentialError = persistence?.lastVaultError;
+      if (!_disposed) notifyListeners();
+      return true;
+    });
+  }
+
+  /// 删除一条 MCP 服务器配置。
+  void removeMcpServer(String id) {
+    final before = _mcpServers.length;
+    _mcpServers.removeWhere((s) => s.id == id);
+    if (_mcpServers.length == before) return;
+    persistNow(deletedSlots: OxStateSecretCodec.slotsForMcpServer(id));
+    notifyListeners();
+  }
+
+  /// 异步确认删除一条 MCP 服务器配置及其关联凭据槽位。
+  Future<bool> removeMcpServerAsync(String id) {
+    return _enqueueConfirmedMutation<bool>(() async {
+      final nextList = _mcpServers.where((s) => s.id != id).toList();
+      if (nextList.length == _mcpServers.length) return true;
+      final deleted = OxStateSecretCodec.slotsForMcpServer(id);
+      final svc = persistence;
+      if (svc != null) {
+        try {
+          await svc.saveConfirmed(
+            _composeStateMap(mcpServersOverride: nextList),
+            deletedSlots: deleted,
+          );
+        } catch (e) {
+          _lastCredentialError = _describeVaultError(e);
+          if (!_disposed) notifyListeners();
+          return false;
+        }
+      }
+      _mcpServers.removeWhere((s) => s.id == id);
+      _lastCredentialError = persistence?.lastVaultError;
+      if (!_disposed) notifyListeners();
+      return true;
+    });
+  }
+
+  /// 切换启用状态。
+  void setMcpServerEnabled(String id, bool enabled) {
+    final index = _mcpServers.indexWhere((s) => s.id == id);
+    if (index < 0) return;
+    if (_mcpServers[index].enabled == enabled) return;
+    _mcpServers[index] = _mcpServers[index].copyWith(enabled: enabled);
+    persistNow();
+    notifyListeners();
+  }
 
   List<OxProviderConfig> get providers =>
       List<OxProviderConfig>.unmodifiable(_providers);
@@ -284,10 +1108,8 @@ class OxAppProviders extends ChangeNotifier {
     }
     return _agents.firstWhere(
       (a) => a.id == agentId && !a.archived,
-      orElse: () => _agents.firstWhere(
-        (a) => !a.archived,
-        orElse: () => _agents.first,
-      ),
+      orElse: () =>
+          _agents.firstWhere((a) => !a.archived, orElse: () => _agents.first),
     );
   }
 
@@ -311,6 +1133,62 @@ class OxAppProviders extends ChangeNotifier {
     return provider?.selectedModel.trim() ?? '';
   }
 
+  /// 该 Agent 是否走宿主桥接。
+  ///
+  /// 后端标识为空或 `api` 时走本地 Provider；其余标识只有在后端确实支持
+  /// 桥接时才算数，避免把 `oxlinux`、`lan`、`device` 误判成桥接后端。
+  bool agentUsesHarness(OxAgentSummary agent) =>
+      oxHarnessSupports(agent.harness);
+
+  /// 解析该 Agent 的有效 Harness 连接配置。
+  ///
+  /// 所有入口（发送、测试连接、上下文、compact）都从这里取配置，保证
+  /// 会话、Agent 与后端三者的继承关系只有一处定义。未配置桥接地址时
+  /// 返回的配置 [OxHarnessConnectionConfig.isConfigured] 为 false。
+  OxHarnessConnectionConfig resolveHarnessConfig(OxAgentSummary agent) {
+    return OxHarnessConnectionConfig(
+      harness: agent.harness.trim().isEmpty
+          ? oxHarnessApiBackend
+          : agent.harness.trim(),
+      endpoint: agent.harnessEndpoint,
+      token: agent.harnessToken,
+      authType: agent.harnessAuthType,
+      headerName: agent.harnessHeaderName,
+      customHeaders: _parseCustomHeaders(agent.harnessCustomHeaders),
+      keyPool: _parseKeyPool(agent.harnessKeyPool),
+      cwd: agent.harnessCwd,
+      model: agent.harnessModel,
+      agent: agent.harnessAgent,
+      compactCommand: agent.harnessCompactCommand,
+    );
+  }
+
+  /// 解析 custom 鉴权的请求头。JSON 损坏时按空处理，由校验报出。
+  static Map<String, String> _parseCustomHeaders(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return const <String, String>{};
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is! Map) return const <String, String>{};
+      return <String, String>{
+        for (final entry in decoded.entries)
+          entry.key.toString(): entry.value?.toString() ?? '',
+      };
+    } catch (_) {
+      return const <String, String>{};
+    }
+  }
+
+  /// 解析多 key 池：逗号或换行分隔，忽略空项。
+  static List<String> _parseKeyPool(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return const <String>[];
+    return <String>[
+      for (final part in text.split(RegExp(r'[,\n\r]+')))
+        if (part.trim().isNotEmpty) part.trim(),
+    ];
+  }
+
   void _seedDefaultsIfEmpty() {
     if (_providers.isEmpty) {
       _providers.addAll(const <OxProviderConfig>[
@@ -320,6 +1198,19 @@ class OxAppProviders extends ChangeNotifier {
           endpoint: 'https://api.openai.com/v1',
           models: <String>['gpt-4.1', 'o4-mini'],
           selectedModel: 'gpt-4.1',
+          protocol: 'openai',
+          supportsTools: true,
+          supportsVision: true,
+          supportsThinking: true,
+          supportsLongContext: true,
+        ),
+        OxProviderConfig(
+          id: 'openai_responses',
+          name: 'OpenAI Responses',
+          endpoint: 'https://api.openai.com/v1',
+          models: <String>['gpt-4.1', 'o4-mini'],
+          selectedModel: 'gpt-4.1',
+          protocol: 'openai-responses',
           supportsTools: true,
           supportsVision: true,
           supportsThinking: true,
@@ -331,6 +1222,19 @@ class OxAppProviders extends ChangeNotifier {
           endpoint: 'https://api.anthropic.com/v1',
           models: <String>['claude-3-7-sonnet', 'claude-3-5-haiku'],
           selectedModel: 'claude-3-7-sonnet',
+          protocol: 'anthropic',
+          supportsTools: true,
+          supportsVision: true,
+          supportsThinking: true,
+          supportsLongContext: true,
+        ),
+        OxProviderConfig(
+          id: 'gemini',
+          name: 'Google Gemini',
+          endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+          models: <String>['gemini-2.5-pro', 'gemini-2.5-flash'],
+          selectedModel: 'gemini-2.5-flash',
+          protocol: 'gemini',
           supportsTools: true,
           supportsVision: true,
           supportsThinking: true,
@@ -342,6 +1246,7 @@ class OxAppProviders extends ChangeNotifier {
           endpoint: 'http://127.0.0.1:11434/v1',
           models: <String>['qwen2.5-coder:14b'],
           selectedModel: 'qwen2.5-coder:14b',
+          protocol: 'openai',
           supportsTools: true,
           supportsVision: false,
           supportsThinking: false,
@@ -381,8 +1286,173 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void restoreFromDisk() {
-    final data = persistence?.loadSync();
-    if (data == null || data.isEmpty) return;
+    final svc = persistence;
+    final data = svc?.loadSync();
+    if (data == null || data.isEmpty) {
+      themeSkinService.restore(controller: themeController);
+      return;
+    }
+    _applyLoadedData(data);
+    _lastCredentialError = svc?.lastVaultError;
+    if (!_disposed) notifyListeners();
+    if (svc != null && svc.hasPendingUnlock) {
+      unawaited(_unlockPendingCredentialsAndRefresh());
+    }
+  }
+
+  /// 异步恢复磁盘状态并完成 Keystore 密文解封与旧明文迁移。
+  Future<void> restoreFromDiskAsync() async {
+    final svc = persistence;
+    if (svc == null) return;
+    final data = await svc.load();
+    if (data.isNotEmpty) {
+      _applyLoadedData(data);
+    }
+    _lastCredentialError = svc.lastVaultError;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _unlockPendingCredentialsAndRefresh() async {
+    final svc = persistence;
+    if (svc == null || _disposed) return;
+    await svc.initializeVault();
+    if (_disposed) return;
+    final refreshed = svc.loadSync();
+    if (refreshed.isNotEmpty) {
+      _refreshUnlockedCredentialsFromData(refreshed);
+    }
+    _lastCredentialError = svc.lastVaultError;
+    if (!_disposed) notifyListeners();
+  }
+
+  void _refreshUnlockedCredentialsFromData(Map<String, dynamic> data) {
+    final rawProviders = data['providers'];
+    if (rawProviders is List) {
+      for (final raw in rawProviders) {
+        if (raw is! Map) continue;
+        final id = raw['id']?.toString() ?? '';
+        final unlockedKey = raw['apiKey']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        final idx = _providers.indexWhere((p) => p.id == id);
+        if (idx < 0) continue;
+        final current = _providers[idx];
+        final headers = OxStateSecretCodec.decodeSecretMap(
+          raw['customHeaders'],
+        );
+        _providers[idx] = current.copyWith(
+          apiKey: current.apiKey.isEmpty && unlockedKey.isNotEmpty
+              ? unlockedKey
+              : null,
+          customHeaders: current.customHeaders.isEmpty && headers.isNotEmpty
+              ? headers
+              : null,
+        );
+      }
+    }
+    final rawAgents = data['agents'];
+    if (rawAgents is List) {
+      for (final raw in rawAgents) {
+        if (raw is! Map) continue;
+        final id = raw['id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        final idx = _agents.indexWhere((a) => a.id == id);
+        if (idx < 0) continue;
+        final cur = _agents[idx];
+        final tok = raw['harnessToken']?.toString() ?? '';
+        final hdr = raw['harnessCustomHeaders']?.toString() ?? '';
+        final pool = raw['harnessKeyPool']?.toString() ?? '';
+        _agents[idx] = cur.copyWith(
+          harnessToken: cur.harnessToken.isEmpty && tok.isNotEmpty ? tok : null,
+          harnessCustomHeaders:
+              cur.harnessCustomHeaders.isEmpty && hdr.isNotEmpty ? hdr : null,
+          harnessKeyPool: cur.harnessKeyPool.isEmpty && pool.isNotEmpty
+              ? pool
+              : null,
+        );
+      }
+    }
+    final rawMcp = data['mcpServers'];
+    if (rawMcp is List) {
+      for (final raw in rawMcp) {
+        if (raw is! Map<String, dynamic>) continue;
+        final parsed = OxMcpServerConfig.fromJson(raw);
+        final idx = _mcpServers.indexWhere((s) => s.id == parsed.id);
+        if (idx < 0) continue;
+        final cur = _mcpServers[idx];
+        _mcpServers[idx] = cur.copyWith(
+          headers: cur.headers.isEmpty && parsed.headers.isNotEmpty
+              ? parsed.headers
+              : null,
+          env: cur.env.isEmpty && parsed.env.isNotEmpty ? parsed.env : null,
+        );
+      }
+    }
+  }
+
+  void _applyLoadedData(Map<String, dynamic> data) {
+    // 工具注册表随其他状态一起恢复。
+    final rawMcp = data['mcpServers'];
+    if (rawMcp is List) {
+      _mcpServers
+        ..clear()
+        ..addAll(
+          rawMcp.whereType<Map<String, dynamic>>().map(
+            OxMcpServerConfig.fromJson,
+          ),
+        );
+    }
+    final rawTools = data['toolRegistry'];
+    if (rawTools is Map<String, dynamic>) {
+      toolRegistry.restore(rawTools);
+    } else if (rawTools is String) {
+      toolRegistry.restoreFromString(rawTools);
+    }
+
+    _onboardingCompleted = data['onboardingCompleted'] == true;
+
+    // 技能随其他状态一起恢复。
+    final rawSkills = data['skillStore'];
+    if (rawSkills is Map<String, dynamic>) {
+      skillStore.restore(rawSkills);
+    }
+
+    // 工作区文件随其他状态一起恢复。
+    final rawWorkspace = data['workspaceStore'];
+    if (rawWorkspace is Map<String, dynamic>) {
+      workspaceStore.restore(rawWorkspace);
+    }
+
+    // 收藏随其他状态一起恢复。
+    final rawCollection = data['collectionStore'];
+    if (rawCollection is Map<String, dynamic>) {
+      collectionStore.restore(rawCollection);
+    }
+
+    // 生活条目与桌面挂件随其他状态一起恢复。
+    final rawLife = data['lifeStore'];
+    if (rawLife is Map<String, dynamic>) {
+      lifeStore.restore(rawLife);
+    }
+    final rawHomeApps = data['homeAppsStore'];
+    if (rawHomeApps is Map<String, dynamic>) {
+      homeAppsStore.restore(rawHomeApps);
+    }
+
+    // 终端历史与传输记录随其他状态一起恢复。
+    final rawHistory = data['terminalHistory'];
+    if (rawHistory is Map<String, dynamic>) {
+      terminalHistory.restore(rawHistory);
+    }
+    final rawTransfers = data['transferStore'];
+    if (rawTransfers is Map<String, dynamic>) {
+      transferStore.restore(rawTransfers);
+    }
+
+    // 记忆记录随其他状态一起恢复，并重建索引。
+    final rawMemory = data['memoryStore'];
+    if (rawMemory is Map<String, dynamic>) {
+      memoryStore.restore(rawMemory);
+    }
 
     final themeName = data['theme'] as String?;
     if (themeName != null) {
@@ -429,35 +1499,188 @@ class OxAppProviders extends ChangeNotifier {
     if (data['fontScale'] is num) {
       _fontScale = (data['fontScale'] as num).toDouble().clamp(0.85, 1.35);
     }
+    if (data['semanticLabels'] is bool) {
+      _semanticLabels = data['semanticLabels'] as bool;
+    }
+    if (data['wallpaperPreset'] is String &&
+        (data['wallpaperPreset'] as String).trim().isNotEmpty) {
+      _wallpaperPreset = data['wallpaperPreset'] as String;
+    }
+    if (data['customWallpaperPath'] is String) {
+      _customWallpaperPath = (data['customWallpaperPath'] as String).trim();
+    }
+    if (data['wallpaperBlurRadius'] is num) {
+      _wallpaperBlurRadius = (data['wallpaperBlurRadius'] as num)
+          .toDouble()
+          .clamp(0.0, 40.0);
+    }
+    final rawPageBg = data['pageBackgroundIntensities'];
+    if (rawPageBg is Map) {
+      for (final entry in rawPageBg.entries) {
+        final v = entry.value;
+        if (v is num) {
+          _pageBackgroundIntensities[entry.key.toString()] =
+              v.toDouble().clamp(0.0, 1.0);
+        }
+      }
+    }
+    final rawPairing = data['wirelessPairing'];
+    if (rawPairing is Map<String, dynamic>) {
+      _wirelessPairing = OxWirelessPairingRecord.fromJson(rawPairing);
+    }
+    if (data['terminalFontSize'] is num) {
+      _terminalFontSize = (data['terminalFontSize'] as num).toDouble().clamp(
+        10.0,
+        22.0,
+      );
+    }
+    if (data['terminalCursor'] is String) {
+      final c = (data['terminalCursor'] as String).trim().toLowerCase();
+      if (c == 'block' || c == 'bar') {
+        _terminalCursor = c;
+      }
+    }
+    if (data['terminalScrollback'] is num) {
+      _terminalScrollback = (data['terminalScrollback'] as num).toInt().clamp(
+        1000,
+        100000,
+      );
+    }
+    if (data['telemetry'] is bool) {
+      _telemetry = data['telemetry'] as bool;
+    }
+    if (data['redactLogs'] is bool) {
+      _redactLogs = data['redactLogs'] as bool;
+    }
+    if (data['permFsWrite'] is bool) {
+      _permFsWrite = data['permFsWrite'] as bool;
+    }
+    if (data['permNetAccess'] is bool) {
+      _permNetAccess = data['permNetAccess'] as bool;
+    }
+    if (data['permExecCmd'] is bool) {
+      _permExecCmd = data['permExecCmd'] as bool;
+    }
+    if (data['cardRadius'] is num) {
+      _cardRadius = (data['cardRadius'] as num).toDouble().clamp(0.0, 32.0);
+    }
     if (data['highContrast'] is bool) {
       _highContrast = data['highContrast'] as bool;
     }
     if (data['backgroundIntensity'] is num) {
-      _backgroundIntensity =
-          (data['backgroundIntensity'] as num).toDouble().clamp(0.0, 1.0);
+      _backgroundIntensity = (data['backgroundIntensity'] as num)
+          .toDouble()
+          .clamp(0.0, 1.0);
     }
     if (data['terminalDraft'] is String) {
       _terminalDraft = data['terminalDraft'] as String;
     }
-    notifyListeners();
+    themeSkinService.restore(controller: themeController);
   }
 
-  void persistNow() {
+  Map<String, dynamic> _composeStateMap({
+    List<OxProviderConfig>? providersOverride,
+    String? activeProviderOverride,
+    List<OxAgentSummary>? agentsOverride,
+    List<OxMcpServerConfig>? mcpServersOverride,
+    bool? onboardingCompletedOverride,
+  }) {
     final existing = persistence?.loadSync() ?? <String, dynamic>{};
+    final effectiveProviders = providersOverride ?? _providers;
+    final effectiveAgents = agentsOverride ?? _agents;
+    final effectiveMcp = mcpServersOverride ?? _mcpServers;
     existing.addAll(<String, dynamic>{
       'theme': themeController.value.name,
       'defaultStartupRoot': _defaultStartupRoot,
-      'activeProviderId': _activeProviderId,
-      'providers': _providers.map((p) => p.toJson()).toList(),
-      'agents': _agents.map((a) => a.toJson()).toList(),
+      'activeProviderId': activeProviderOverride ?? _activeProviderId,
+      'providers': effectiveProviders.map((p) => p.toJson()).toList(),
+      'agents': effectiveAgents.map((a) => a.toJson()).toList(),
       'agentId': _currentAgentId,
       'sessionId': _currentSessionId,
       'fontScale': _fontScale,
       'highContrast': _highContrast,
+      'semanticLabels': _semanticLabels,
+      'wallpaperPreset': _wallpaperPreset,
+      'customWallpaperPath': _customWallpaperPath,
+      'wallpaperBlurRadius': _wallpaperBlurRadius,
+      'pageBackgroundIntensities': Map<String, double>.from(
+        _pageBackgroundIntensities,
+      ),
+      'cardRadius': _cardRadius,
+      'permFsWrite': _permFsWrite,
+      'permNetAccess': _permNetAccess,
+      'permExecCmd': _permExecCmd,
+      'telemetry': _telemetry,
+      'redactLogs': _redactLogs,
+      'terminalFontSize': _terminalFontSize,
+      'terminalCursor': _terminalCursor,
+      'terminalScrollback': _terminalScrollback,
+      'wirelessPairing': _wirelessPairing.toJson(),
       'backgroundIntensity': _backgroundIntensity,
+      'mcpServers': effectiveMcp.map((s) => s.toJson()).toList(),
+      'toolRegistry': toolRegistry.toJson(),
+      'memoryStore': memoryStore.toJson(),
+      'onboardingCompleted':
+          onboardingCompletedOverride ?? _onboardingCompleted,
+      'skillStore': skillStore.toJson(),
+      'workspaceStore': workspaceStore.toJson(),
+      'collectionStore': collectionStore.toJson(),
+      'lifeStore': lifeStore.toJson(),
+      'homeAppsStore': homeAppsStore.toJson(),
+      'terminalHistory': terminalHistory.toJson(),
+      'transferStore': transferStore.toJson(),
       'terminalDraft': _terminalDraft,
     });
-    persistence?.saveSync(existing);
+    return existing;
+  }
+
+  void persistNow({Set<String> deletedSlots = const <String>{}}) {
+    final svc = persistence;
+    if (svc == null) return;
+    final nextState = _composeStateMap();
+    try {
+      if (deletedSlots.isEmpty) {
+        svc.saveSync(nextState);
+      } else {
+        svc.deleteSlotsSync(deletedSlots, nextState);
+      }
+    } on OxVaultException catch (e) {
+      _lastCredentialError = e.message;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// 等待持久化串行队列中所有加密与写盘操作排空。
+  Future<void> flushPersistence({bool throwOnError = false}) async {
+    while (_saveQueueTail != null) {
+      await _saveQueueTail;
+    }
+    await persistence?.flush(throwOnError: throwOnError);
+  }
+
+  /// 导入备份 JSON：校验并加密凭据后再原子落盘，不让明文或他机损坏密文破坏本机数据。
+  Future<OxVaultImportResult> importBackupJson(String rawJson) {
+    return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
+      final merged = backupService.merge(rawJson);
+      final svc = persistence;
+      if (svc != null) {
+        final res = await svc.importMergedState(merged);
+        await restoreFromDiskAsync();
+        if (res.warningMessage != null) {
+          _lastCredentialError = res.warningMessage;
+          if (!_disposed) notifyListeners();
+        }
+        return res;
+      }
+      final hydrated = OxStateSecretCodec.hydrateLogicalState(
+        merged,
+        resolveMemoryValue: (_, rawVal) =>
+            isOxVaultWrapped(rawVal) ? '' : rawVal,
+      );
+      _applyLoadedData(hydrated);
+      if (!_disposed) notifyListeners();
+      return const OxVaultImportResult(skippedUnreadableSecrets: 0);
+    });
   }
 
   void setDefaultStartupRoot(String rootKey) {
@@ -476,14 +1699,70 @@ class OxAppProviders extends ChangeNotifier {
 
   void upsertProvider(OxProviderConfig config) {
     final idx = _providers.indexWhere((p) => p.id == config.id);
+    final old = idx >= 0 ? _providers[idx] : null;
+    final deleted = _deletedProviderSlots(old, config);
     if (idx >= 0) {
       _providers[idx] = config;
     } else {
       _providers.add(config);
     }
     _activeProviderId = config.id;
-    persistNow();
+    persistNow(deletedSlots: deleted);
     notifyListeners();
+  }
+
+  /// 异步确认保存 Provider 配置：原生加密与写盘成功前不覆盖既有内存与磁盘凭据。
+  Future<bool> saveProvider(OxProviderConfig config) {
+    return _enqueueConfirmedMutation<bool>(() => _saveProviderLocked(config));
+  }
+
+  Future<bool> _saveProviderLocked(OxProviderConfig config) async {
+    final idx = _providers.indexWhere((p) => p.id == config.id);
+    final old = idx >= 0 ? _providers[idx] : null;
+    final deleted = _deletedProviderSlots(old, config);
+    final nextProviders = List<OxProviderConfig>.of(_providers);
+    if (idx >= 0) {
+      nextProviders[idx] = config;
+    } else {
+      nextProviders.add(config);
+    }
+
+    final svc = persistence;
+    if (svc != null) {
+      try {
+        await svc.saveConfirmed(
+          _composeStateMap(
+            providersOverride: nextProviders,
+            activeProviderOverride: config.id,
+          ),
+          deletedSlots: deleted,
+        );
+      } catch (e) {
+        _lastCredentialError = _describeVaultError(e);
+        if (!_disposed) notifyListeners();
+        return false;
+      }
+    }
+
+    final commitIdx = _providers.indexWhere((p) => p.id == config.id);
+    if (commitIdx >= 0) {
+      _providers[commitIdx] = config;
+    } else {
+      _providers.add(config);
+    }
+    _activeProviderId = config.id;
+    _lastCredentialError = persistence?.lastVaultError;
+    if (!_disposed) notifyListeners();
+    return true;
+  }
+
+  /// 显式清空指定 Provider 的 API Key（含清除该槽位可能存在的损坏密文）。
+  Future<bool> deleteProviderCredential(String providerId) {
+    return _enqueueConfirmedMutation<bool>(() async {
+      final idx = _providers.indexWhere((p) => p.id == providerId);
+      if (idx < 0) return false;
+      return _saveProviderLocked(_providers[idx].copyWith(apiKey: ''));
+    });
   }
 
   void removeProvider(String providerId) {
@@ -492,19 +1771,121 @@ class OxAppProviders extends ChangeNotifier {
     if (_activeProviderId == providerId) {
       _activeProviderId = _providers.first.id;
     }
-    persistNow();
+    persistNow(deletedSlots: OxStateSecretCodec.slotsForProvider(providerId));
     notifyListeners();
   }
 
   void upsertAgent(OxAgentSummary agent) {
     final idx = _agents.indexWhere((a) => a.id == agent.id);
+    final old = idx >= 0 ? _agents[idx] : null;
+    final deleted = _deletedAgentSlots(old, agent);
     if (idx >= 0) {
       _agents[idx] = agent;
     } else {
       _agents.add(agent);
     }
-    persistNow();
+    persistNow(deletedSlots: deleted);
     notifyListeners();
+  }
+
+  /// 异步确认保存 Agent 配置（含 Harness 令牌、自定义鉴权头与多 Key 池）：
+  /// 原生加密与原子落盘成功前不确认保存、不覆盖既有有效数据。
+  Future<bool> saveAgent(OxAgentSummary agent) {
+    return _enqueueConfirmedMutation<bool>(() async {
+      final idx = _agents.indexWhere((a) => a.id == agent.id);
+      final old = idx >= 0 ? _agents[idx] : null;
+      final deleted = _deletedAgentSlots(old, agent);
+      final nextAgents = List<OxAgentSummary>.of(_agents);
+      if (idx >= 0) {
+        nextAgents[idx] = agent;
+      } else {
+        nextAgents.add(agent);
+      }
+
+      final svc = persistence;
+      if (svc != null) {
+        try {
+          await svc.saveConfirmed(
+            _composeStateMap(agentsOverride: nextAgents),
+            deletedSlots: deleted,
+          );
+        } catch (e) {
+          _lastCredentialError = _describeVaultError(e);
+          if (!_disposed) notifyListeners();
+          return false;
+        }
+      }
+
+      final commitIdx = _agents.indexWhere((a) => a.id == agent.id);
+      if (commitIdx >= 0) {
+        _agents[commitIdx] = agent;
+      } else {
+        _agents.add(agent);
+      }
+      _lastCredentialError = persistence?.lastVaultError;
+      if (!_disposed) notifyListeners();
+      return true;
+    });
+  }
+
+  Set<String> _deletedProviderSlots(
+    OxProviderConfig? old,
+    OxProviderConfig next,
+  ) {
+    final slot = OxStateSecretCodec.providerApiKeySlot(next.id);
+    return <String>{
+      if (next.apiKey.isEmpty &&
+          ((old != null && old.apiKey.isNotEmpty) ||
+              corruptedCredentialSlots.containsKey(slot)))
+        slot,
+      if (next.customHeaders.isEmpty && old?.customHeaders.isNotEmpty == true)
+        OxStateSecretCodec.providerHeadersSlot(next.id),
+    };
+  }
+
+  Set<String> _deletedAgentSlots(OxAgentSummary? old, OxAgentSummary next) {
+    final out = <String>{};
+    final tokenSlot = OxStateSecretCodec.agentHarnessTokenSlot(next.id);
+    if (next.harnessToken.isEmpty &&
+        ((old != null && old.harnessToken.isNotEmpty) ||
+            corruptedCredentialSlots.containsKey(tokenSlot))) {
+      out.add(tokenSlot);
+    }
+    final headersSlot = OxStateSecretCodec.agentCustomHeadersSlot(next.id);
+    if (next.harnessCustomHeaders.isEmpty &&
+        ((old != null && old.harnessCustomHeaders.isNotEmpty) ||
+            corruptedCredentialSlots.containsKey(headersSlot))) {
+      out.add(headersSlot);
+    }
+    final poolSlot = OxStateSecretCodec.agentKeyPoolSlot(next.id);
+    if (next.harnessKeyPool.isEmpty &&
+        ((old != null && old.harnessKeyPool.isNotEmpty) ||
+            corruptedCredentialSlots.containsKey(poolSlot))) {
+      out.add(poolSlot);
+    }
+    return out;
+  }
+
+  Set<String> _deletedMcpSlots(OxMcpServerConfig? old, OxMcpServerConfig next) {
+    final out = <String>{};
+    final headersSlot = OxStateSecretCodec.mcpHeadersSlot(next.id);
+    if (next.headers.isEmpty &&
+        ((old != null && old.headers.isNotEmpty) ||
+            corruptedCredentialSlots.containsKey(headersSlot))) {
+      out.add(headersSlot);
+    }
+    final envSlot = OxStateSecretCodec.mcpEnvSlot(next.id);
+    if (next.env.isEmpty &&
+        ((old != null && old.env.isNotEmpty) ||
+            corruptedCredentialSlots.containsKey(envSlot))) {
+      out.add(envSlot);
+    }
+    return out;
+  }
+
+  static String _describeVaultError(Object error) {
+    if (error is OxVaultException) return error.message;
+    return '凭据保存失败：$error';
   }
 
   void setAgent(String id) {
@@ -554,6 +1935,158 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
+  void updateSemanticLabels(bool enabled) {
+    if (_semanticLabels == enabled) return;
+    _semanticLabels = enabled;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateWallpaperPreset(String preset) {
+    final next = preset.trim();
+    if (next.isEmpty || _wallpaperPreset == next) return;
+    _wallpaperPreset = next;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateCustomWallpaperPath(String path) {
+    final next = path.trim();
+    if (_customWallpaperPath == next) return;
+    _customWallpaperPath = next;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updatePageBackgroundIntensity(String pageKey, double intensity) {
+    final key = pageKey.trim();
+    if (key.isEmpty) return;
+    final clamped = intensity.clamp(0.0, 1.0);
+    final current = _pageBackgroundIntensities[key] ?? 1.0;
+    if ((current - clamped).abs() < 0.01) return;
+    _pageBackgroundIntensities[key] = clamped;
+    persistNow();
+    notifyListeners();
+  }
+
+  void resetPageBackgroundIntensities() {
+    for (final k in <String>['chat', 'apps', 'terminal', 'devices', 'settings']) {
+      _pageBackgroundIntensities[k] = 1.0;
+    }
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateWallpaperBlurRadius(double radius) {
+    final clamped = radius.clamp(0.0, 40.0);
+    if ((_wallpaperBlurRadius - clamped).abs() < 0.01) return;
+    _wallpaperBlurRadius = clamped;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateCardRadius(double radius) {
+    final clamped = radius.clamp(0.0, 32.0);
+    if ((_cardRadius - clamped).abs() < 0.01) return;
+    _cardRadius = clamped;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updatePermFsWrite(bool enabled) {
+    if (_permFsWrite == enabled) return;
+    _permFsWrite = enabled;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updatePermNetAccess(bool enabled) {
+    if (_permNetAccess == enabled) return;
+    _permNetAccess = enabled;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updatePermExecCmd(bool enabled) {
+    if (_permExecCmd == enabled) return;
+    _permExecCmd = enabled;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateTelemetry(bool enabled) {
+    if (_telemetry == enabled) return;
+    _telemetry = enabled;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateRedactLogs(bool enabled) {
+    if (_redactLogs == enabled) return;
+    _redactLogs = enabled;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateTerminalFontSize(double size) {
+    final clamped = size.clamp(10.0, 22.0);
+    if ((_terminalFontSize - clamped).abs() < 0.01) return;
+    _terminalFontSize = clamped;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateTerminalCursor(String cursor) {
+    final next = cursor.trim().toLowerCase();
+    if (next != 'block' && next != 'bar') return;
+    if (_terminalCursor == next) return;
+    _terminalCursor = next;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateTerminalScrollback(int lines) {
+    final clamped = lines.clamp(1000, 100000);
+    if (_terminalScrollback == clamped) return;
+    _terminalScrollback = clamped;
+    persistNow();
+    notifyListeners();
+  }
+
+  /// 记下配对成功。
+  void markWirelessPaired(String host, int port) {
+    final h = host.trim();
+    if (h.isEmpty || port <= 0) return;
+    _wirelessPairing = OxWirelessPairingRecord(
+      state: OxWirelessState.paired,
+      host: h,
+      port: port,
+    );
+    persistNow();
+    notifyListeners();
+  }
+
+  /// 记下已连接。
+  void markWirelessConnected() {
+    if (_wirelessPairing.state == OxWirelessState.connected) return;
+    _wirelessPairing = _wirelessPairing.copyWith(
+      state: OxWirelessState.connected,
+    );
+    persistNow();
+    notifyListeners();
+  }
+
+  /// 清除配对记录。
+  void clearWirelessPairing() {
+    if (_wirelessPairing.state == OxWirelessState.notPaired &&
+        !_wirelessPairing.hasTarget) {
+      return;
+    }
+    _wirelessPairing = const OxWirelessPairingRecord();
+    persistNow();
+    notifyListeners();
+  }
+
   void updateTerminalDraft(String draft) {
     _terminalDraft = draft;
     persistNow();
@@ -561,8 +2094,19 @@ class OxAppProviders extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    if (identical(persistence?.onVaultErrorChanged, _handleVaultErrorChanged)) {
+      persistence?.onVaultErrorChanged = null;
+    }
     themeController.removeListener(_handleThemeChanged);
+    themeSkinService.dispose();
     themeController.dispose();
+    // Harness 服务没有常驻连接，只有按需请求；外部注入的实例由注入方
+    // 管理生命周期，这里不替换也不关闭。
+    if (_ownsHarnessService) {
+      _harnessService = null;
+      _ownsHarnessService = false;
+    }
     super.dispose();
   }
 }

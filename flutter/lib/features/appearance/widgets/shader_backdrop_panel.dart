@@ -50,7 +50,9 @@ class ShaderBackdropPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text('玻璃材质与背景着色器', style: t.typography.sectionTitle)),
+              Expanded(
+                child: Text('玻璃材质与背景着色器', style: t.typography.sectionTitle),
+              ),
               const OxBadge(label: 'FragmentProgram', tone: OxBadgeTone.accent),
             ],
           ),
@@ -69,15 +71,18 @@ class ShaderBackdropPanel extends StatelessWidget {
                 tone: config.shaderMaterial == kind
                     ? OxButtonTone.primary
                     : OxButtonTone.secondary,
-                onPressed: () => onChanged(config.copyWith(shaderMaterial: kind)),
+                onPressed: () =>
+                    onChanged(config.copyWith(shaderMaterial: kind)),
               );
             }).toList(),
           ),
           SizedBox(height: sp.md),
-          Text('玻璃强度：${(config.glassStrength * 100).round()}%',
-              style: t.typography.label),
+          Text(
+            '玻璃强度：${(config.glassStrength * 100).round()}%',
+            style: t.typography.label,
+          ),
           Slider(
-            value: config.glassStrength,
+            value: config.glassStrength.clamp(0.0, 1.0),
             min: 0.0,
             max: 1.0,
             activeColor: t.colors.accent,

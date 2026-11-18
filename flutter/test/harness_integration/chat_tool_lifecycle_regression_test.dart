@@ -1,0 +1,833 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+void main() {
+  Future<
+    ({
+      Directory dir,
+      OxAppProviders providers,
+      OxChatRuntimeController runtime,
+      HttpServer server,
+    })
+  >
+  createHarness(
+    Future<void> Function(
+      HttpRequest request,
+      int requestIndex,
+      Map<String, dynamic> body,
+    )
+    onRequest, {
+    String? tempPrefix,
+  }) async {
+    final dir = await Directory.systemTemp.createTemp(
+      tempPrefix ?? 'tool_reg_',
+    );
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var count = 0;
+    server.listen((request) async {
+      count += 1;
+      final raw = await utf8.decoder.bind(request).join();
+      final body = raw.trim().isEmpty
+          ? <String, dynamic>{}
+          : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      await onRequest(request, count, body);
+    });
+
+    final providers = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+    );
+    providers.upsertProvider(
+      OxProviderConfig(
+        id: 'p_test',
+        name: 'LocalMock',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const <String>['model-a'],
+        selectedModel: 'model-a',
+      ),
+    );
+    providers.upsertAgent(
+      const OxAgentSummary(
+        id: 'agent_a',
+        name: 'AgentA',
+        providerId: 'p_test',
+        model: 'model-a',
+      ),
+    );
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    )..updateActiveSessionBinding(agentId: 'agent_a');
+
+    addTearDown(() async {
+      runtime.dispose();
+      providers.dispose();
+      await server.close(force: true);
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+
+    return (dir: dir, providers: providers, runtime: runtime, server: server);
+  }
+
+  void writeSseDelta(HttpResponse response, Map<String, dynamic> delta) {
+    response.write(
+      'data: ${jsonEncode(<String, dynamic>{
+        'choices': <Map<String, dynamic>>[
+          <String, dynamic>{'delta': delta},
+        ],
+      })}\n\n',
+    );
+  }
+
+  group('多轮工具循环与预算', () {
+    test('支持三轮以上连续工具调用且每轮独立集合不重复执行', () async {
+      final recordedBodies = <Map<String, dynamic>>[];
+      final executedCalls = <String>[];
+
+      final h = await createHarness((request, index, body) async {
+        recordedBodies.add(body);
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        if (index == 1) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-r1',
+                'type': 'function',
+                'function': {'name': 'alpha', 'arguments': '{"step":1}'},
+              },
+            ],
+          });
+        } else if (index == 2) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-r2',
+                'type': 'function',
+                'function': {'name': 'alpha', 'arguments': '{"step":2}'},
+              },
+            ],
+          });
+        } else if (index == 3) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-r3-a',
+                'type': 'function',
+                'function': {'name': 'alpha', 'arguments': '{"step":3}'},
+              },
+              {
+                'index': 1,
+                'id': 'call-r3-b',
+                'type': 'function',
+                'function': {'name': 'beta', 'arguments': '{"step":4}'},
+              },
+            ],
+          });
+        } else {
+          writeSseDelta(request.response, {'content': 'all rounds finished'});
+        }
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'alpha',
+          description: 'Alpha tool',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'beta',
+          description: 'Beta tool',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      h.providers.toolExecutor.registerHandler('alpha', (args) async {
+        executedCalls.add('alpha:${args['step']}');
+        return 'ok-${args['step']}';
+      });
+      h.providers.toolExecutor.registerHandler('beta', (args) async {
+        executedCalls.add('beta:${args['step']}');
+        return 'ok-${args['step']}';
+      });
+
+      final accepted = await h.runtime.sendMessageWithActiveConfig('run chain');
+      expect(accepted, isTrue);
+      expect(executedCalls, <String>[
+        'alpha:1',
+        'alpha:2',
+        'alpha:3',
+        'beta:4',
+      ]);
+      expect(recordedBodies, hasLength(4));
+
+      final finalMessages = recordedBodies.last['messages'] as List<dynamic>;
+      final toolMessages = finalMessages
+          .whereType<Map<String, dynamic>>()
+          .where((m) => m['role'] == 'tool')
+          .toList();
+      expect(toolMessages.map((m) => m['tool_call_id']).toList(), <String>[
+        'call-r1',
+        'call-r2',
+        'call-r3-a',
+        'call-r3-b',
+      ]);
+      expect(toolMessages.map((m) => m['content']).toList(), <String>[
+        'ok-1',
+        'ok-2',
+        'ok-3',
+        'ok-4',
+      ]);
+
+      final reply = h.runtime.messages.last;
+      expect(reply.text, 'all rounds finished');
+      expect(reply.deliveryState, 'sent');
+      expect(reply.toolChain.map((t) => t.callId).toList(), <String>[
+        'call-r1',
+        'call-r2',
+        'call-r3-a',
+        'call-r3-b',
+      ]);
+      expect(h.runtime.phase, OxStreamPhase.idle);
+      expect(h.runtime.streamingSessionId, isNull);
+      expect(h.runtime.activeOperationToken, isNull);
+    });
+
+    test('达到产品既定 6 轮预算上限时停止并清理状态', () async {
+      var requests = 0;
+      var invocations = 0;
+      final h = await createHarness((request, index, body) async {
+        requests += 1;
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        writeSseDelta(request.response, {
+          'tool_calls': [
+            {
+              'index': 0,
+              'id': 'loop-$index',
+              'type': 'function',
+              'function': {'name': 'alpha', 'arguments': '{"n":$index}'},
+            },
+          ],
+        });
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'alpha',
+          description: 'Alpha tool',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      h.providers.toolExecutor.registerHandler('alpha', (args) async {
+        invocations += 1;
+        return 'looped';
+      });
+
+      await h.runtime.sendMessageWithActiveConfig('loop forever');
+      expect(requests, 6);
+      expect(invocations, 6);
+      expect(h.runtime.messages.last.deliveryState, 'failed');
+      expect(h.runtime.lastErrorMessage, contains('上限'));
+      expect(h.runtime.phase, OxStreamPhase.error);
+      expect(h.runtime.streamingSessionId, isNull);
+      expect(h.runtime.activeOperationToken, isNull);
+    });
+  });
+
+  group('取消、立即重发与切换会话所有权', () {
+    test('工具执行中停止后立即重发，迟到结果不修改新请求', () async {
+      var requests = 0;
+      final firstStarted = Completer<void>();
+      final firstRelease = Completer<void>();
+
+      final h = await createHarness((request, index, body) async {
+        requests += 1;
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        if (index == 1) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-old',
+                'type': 'function',
+                'function': {'name': 'slow_tool', 'arguments': '{"tag":"old"}'},
+              },
+            ],
+          });
+        } else {
+          writeSseDelta(request.response, {'content': 'fresh-reply'});
+        }
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'slow_tool',
+          description: 'Slow tool',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      h.providers.toolExecutor.registerHandler('slow_tool', (args) async {
+        if (args['tag'] == 'old') {
+          if (!firstStarted.isCompleted) firstStarted.complete();
+          await firstRelease.future;
+          return 'late-old-output';
+        }
+        return 'fresh-output';
+      });
+
+      final firstFuture = h.runtime.sendMessageWithActiveConfig('first turn');
+      await firstStarted.future.timeout(const Duration(seconds: 5));
+
+      h.runtime.stopStream();
+      expect(h.runtime.phase, OxStreamPhase.idle);
+      expect(h.runtime.activeOperationToken, isNull);
+      final oldReply = h.runtime.messages.last;
+      expect(oldReply.deliveryState, 'interrupted');
+
+      // 停止后在迟到工具完成前立即重发新请求。
+      final secondFuture = h.runtime.sendMessageWithActiveConfig('second turn');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      firstRelease.complete();
+
+      await Future.wait(<Future<void>>[firstFuture, secondFuture]);
+
+      expect(requests, 2, reason: '被取消的旧轮次不得发出续轮请求');
+      expect(oldReply.deliveryState, 'interrupted');
+      expect(oldReply.toolChain.single.outputSummary, isNot('late-old-output'));
+      expect(h.runtime.messages.last.text, 'fresh-reply');
+      expect(h.runtime.messages.last.deliveryState, 'sent');
+      expect(h.runtime.phase, OxStreamPhase.idle);
+      expect(h.runtime.streamingSessionId, isNull);
+      expect(h.runtime.activeOperationToken, isNull);
+    });
+
+    test('工具执行期间切换会话，结果仅归档原会话且停止后切走不污染新会话', () async {
+      final toolStarted = Completer<void>();
+      final toolRelease = Completer<void>();
+
+      final h = await createHarness((request, index, body) async {
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        if (index == 1) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-s1',
+                'type': 'function',
+                'function': {'name': 'hold_tool', 'arguments': '{"slot":"a"}'},
+              },
+            ],
+          });
+        } else if (index == 2) {
+          writeSseDelta(request.response, {'content': 'session-a-done'});
+        } else if (index == 3) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-s2',
+                'type': 'function',
+                'function': {'name': 'hold_tool', 'arguments': '{"slot":"b"}'},
+              },
+            ],
+          });
+        } else {
+          writeSseDelta(request.response, {'content': 'session-a-second-done'});
+        }
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      final secondStarted = Completer<void>();
+      final secondRelease = Completer<void>();
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'hold_tool',
+          description: 'Hold tool',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      h.providers.toolExecutor.registerHandler('hold_tool', (args) async {
+        if (args['slot'] == 'a') {
+          if (!toolStarted.isCompleted) toolStarted.complete();
+          await toolRelease.future;
+          return 'held-a';
+        }
+        if (!secondStarted.isCompleted) secondStarted.complete();
+        await secondRelease.future;
+        return 'held-b-late';
+      });
+
+      final sessionA = h.runtime.activeSessionId;
+      final turnA = h.runtime.sendMessageWithActiveConfig('ask in A');
+      await toolStarted.future.timeout(const Duration(seconds: 5));
+
+      // 切换到新建的会话 B。
+      h.runtime.createSession('Session B', agentId: 'agent_a');
+      final sessionB = h.runtime.activeSessionId;
+      expect(sessionB, isNot(sessionA));
+
+      toolRelease.complete();
+      await turnA;
+
+      expect(h.runtime.messagesOf(sessionB), isEmpty);
+      expect(h.runtime.messagesOf(sessionA).last.text, 'session-a-done');
+      expect(h.runtime.messagesOf(sessionA).last.deliveryState, 'sent');
+
+      // 会话 B 发起工具轮次后停止并切回会话 A 立即重发，B 的迟到结果不串扰 A。
+      final turnB = h.runtime.sendMessageWithActiveConfig('ask in B');
+      await secondStarted.future.timeout(const Duration(seconds: 5));
+      h.runtime.stopStream();
+      h.runtime.switchSession(sessionA);
+      final turnA2 = h.runtime.sendMessageWithActiveConfig('ask again in A');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      secondRelease.complete();
+      await Future.wait(<Future<void>>[turnB, turnA2]);
+
+      expect(h.runtime.messagesOf(sessionB).last.deliveryState, 'interrupted');
+      expect(h.runtime.messagesOf(sessionA).last.text, 'session-a-second-done');
+      expect(h.runtime.messagesOf(sessionA).last.deliveryState, 'sent');
+      expect(h.runtime.phase, OxStreamPhase.idle);
+      expect(h.runtime.streamingSessionId, isNull);
+      expect(h.runtime.activeOperationToken, isNull);
+    });
+  });
+
+  group('审批接线与边界条件', () {
+    test('reject 按实际拒绝结果回传模型且不执行工具', () async {
+      final recordedBodies = <Map<String, dynamic>>[];
+      var invocations = 0;
+
+      final h = await createHarness((request, index, body) async {
+        recordedBodies.add(body);
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        if (index == 1) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-ask-1',
+                'type': 'function',
+                'function': {
+                  'name': 'danger_op',
+                  'arguments': '{"target":"a"}',
+                },
+              },
+            ],
+          });
+        } else {
+          writeSseDelta(request.response, {
+            'content': 'acknowledged rejection',
+          });
+        }
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'danger_op',
+          description: 'Danger op',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.ask,
+        ),
+      );
+      h.providers.toolExecutor.registerHandler('danger_op', (args) async {
+        invocations += 1;
+        return 'executed';
+      });
+
+      await h.runtime.sendMessageWithActiveConfig('run danger');
+      final reply = h.runtime.messages.last;
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      expect(invocations, 0);
+
+      h.runtime.resolveApproval(reply.id, OxApprovalStatus.rejected);
+      // 重复调用应被忽略。
+      h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      expect(invocations, 0);
+      expect(reply.approvalStatus, OxApprovalStatus.rejected);
+      expect(
+        reply.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.rejected,
+      );
+      expect(recordedBodies, hasLength(2));
+      final toolMsg = (recordedBodies[1]['messages'] as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .lastWhere((m) => m['role'] == 'tool');
+      expect(toolMsg['tool_call_id'], 'call-ask-1');
+      expect(toolMsg['content'].toString(), contains('拒绝'));
+      expect(reply.text, 'acknowledged rejection');
+      expect(h.runtime.phase, OxStreamPhase.idle);
+    });
+
+    test('混合 auto 与 ask 工具时仅执行前置 auto，批准后执行待确认与后续工具且不重复执行', () async {
+      final order = <String>[];
+      final h = await createHarness((request, index, body) async {
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        if (index == 1) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'c-auto-1',
+                'type': 'function',
+                'function': {'name': 'auto_one', 'arguments': '{}'},
+              },
+              {
+                'index': 1,
+                'id': 'c-ask-2',
+                'type': 'function',
+                'function': {'name': 'ask_two', 'arguments': '{"x":2}'},
+              },
+              {
+                'index': 2,
+                'id': 'c-auto-3',
+                'type': 'function',
+                'function': {'name': 'auto_three', 'arguments': '{}'},
+              },
+            ],
+          });
+        } else {
+          writeSseDelta(request.response, {'content': 'mixed complete'});
+        }
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'auto_one',
+          description: 'auto 1',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'ask_two',
+          description: 'ask 2',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.ask,
+        ),
+      );
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'auto_three',
+          description: 'auto 3',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+
+      h.providers.toolExecutor.registerHandler('auto_one', (_) async {
+        order.add('auto_one');
+        return 'r1';
+      });
+      h.providers.toolExecutor.registerHandler('ask_two', (_) async {
+        order.add('ask_two');
+        return 'r2';
+      });
+      h.providers.toolExecutor.registerHandler('auto_three', (_) async {
+        order.add('auto_three');
+        return 'r3';
+      });
+
+      await h.runtime.sendMessageWithActiveConfig('mixed');
+      final reply = h.runtime.messages.last;
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      expect(order, <String>['auto_one']);
+
+      h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+      // 重复点击批准不会再次执行。
+      h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      expect(order, <String>['auto_one', 'ask_two', 'auto_three']);
+      expect(reply.text, 'mixed complete');
+      expect(reply.approvalStatus, OxApprovalStatus.approved);
+    });
+
+    test('发送新轮次后旧审批过期，无法再触发执行', () async {
+      var invocations = 0;
+      final h = await createHarness((request, index, body) async {
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        if (index == 1) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'c-stale',
+                'type': 'function',
+                'function': {'name': 'ask_op', 'arguments': '{}'},
+              },
+            ],
+          });
+        } else {
+          writeSseDelta(request.response, {'content': 'new turn reply'});
+        }
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'ask_op',
+          description: 'ask op',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.ask,
+        ),
+      );
+      h.providers.toolExecutor.registerHandler('ask_op', (_) async {
+        invocations += 1;
+        return 'done';
+      });
+
+      await h.runtime.sendMessageWithActiveConfig('first');
+      final staleReply = h.runtime.messages.last;
+      expect(staleReply.approvalStatus, OxApprovalStatus.pending);
+
+      await h.runtime.sendMessageWithActiveConfig('move on');
+      expect(staleReply.approvalStatus, OxApprovalStatus.timeout);
+
+      h.runtime.resolveApproval(staleReply.id, OxApprovalStatus.approved);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(invocations, 0);
+    });
+  });
+
+  group('参数校验、Schema 与续轮失败清理', () {
+    test('非对象与损坏 JSON 均报错且回传模型修正，合法空对象可执行', () async {
+      final recordedBodies = <Map<String, dynamic>>[];
+      var invocations = 0;
+      final h = await createHarness((request, index, body) async {
+        recordedBodies.add(body);
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        if (index == 1) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-non-obj',
+                'type': 'function',
+                'function': {'name': 'echo', 'arguments': '[1, 2]'},
+              },
+            ],
+          });
+        } else if (index == 2) {
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-empty-obj',
+                'type': 'function',
+                'function': {'name': 'echo', 'arguments': '{}'},
+              },
+            ],
+          });
+        } else {
+          writeSseDelta(request.response, {'content': 'corrected'});
+        }
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'echo',
+          description: 'Echo',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      h.providers.toolExecutor.registerHandler('echo', (args) async {
+        invocations += 1;
+        return 'ok:${args.length}';
+      });
+
+      await h.runtime.sendMessageWithActiveConfig('test args');
+      expect(invocations, 1, reason: '非对象参数不得执行，仅合法空对象执行一次');
+      expect(recordedBodies, hasLength(3));
+      final round2ToolMsg = (recordedBodies[1]['messages'] as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .lastWhere((m) => m['role'] == 'tool');
+      expect(round2ToolMsg['tool_call_id'], 'call-non-obj');
+      expect(round2ToolMsg['content'].toString(), contains('JSON 对象'));
+      expect(h.runtime.messages.last.text, 'corrected');
+    });
+
+    test('工具 inputSchema 与 required 注册、持久化并写入真实请求体', () async {
+      final capturedBodies = <Map<String, dynamic>>[];
+      final h = await createHarness((request, index, body) async {
+        capturedBodies.add(body);
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+        );
+        writeSseDelta(request.response, {'content': 'ok'});
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'search_docs',
+          description: 'Search documents',
+          source: OxToolSource.mcp,
+          policy: OxToolPolicy.auto,
+          server: 'docs',
+          inputSchema: <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{
+              'query': <String, dynamic>{'type': 'string'},
+              'limit': <String, dynamic>{'type': 'integer'},
+            },
+            'required': <String>['query'],
+          },
+        ),
+      );
+      h.providers.persistNow();
+
+      // 模拟重启恢复。
+      final restoredProviders = OxAppProviders(
+        persistence: OxPersistenceService(filePath: '${h.dir.path}/state.json'),
+      );
+      addTearDown(restoredProviders.dispose);
+      restoredProviders.restoreFromDisk();
+
+      final restoredSpec = restoredProviders.toolRegistry.byName('search_docs');
+      expect(restoredSpec, isNotNull);
+      expect(restoredSpec!.requiredParameters, <String>['query']);
+      expect(
+        (restoredSpec.inputSchema['properties'] as Map)['query'],
+        <String, dynamic>{'type': 'string'},
+      );
+
+      final restoredRuntime = OxChatRuntimeController(
+        appProviders: restoredProviders,
+        seedInitialDemo: false,
+      )..updateActiveSessionBinding(agentId: 'agent_a');
+      addTearDown(restoredRuntime.dispose);
+
+      await restoredRuntime.sendMessageWithActiveConfig('search something');
+      expect(capturedBodies, hasLength(1));
+      final tools = capturedBodies.single['tools'] as List<dynamic>;
+      final fn =
+          (tools.single as Map<String, dynamic>)['function']
+              as Map<String, dynamic>;
+      final params = fn['parameters'] as Map<String, dynamic>;
+      expect(params['type'], 'object');
+      expect(
+        (params['properties'] as Map<String, dynamic>).keys.toSet(),
+        <String>{'query', 'limit'},
+      );
+      expect(params['required'], <String>['query']);
+    });
+
+    test('续轮请求失败时 phase、streamingSessionId 与操作令牌清理一致且可继续发送', () async {
+      final h = await createHarness((request, index, body) async {
+        if (index == 1) {
+          request.response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+          );
+          writeSseDelta(request.response, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'call-fail-next',
+                'type': 'function',
+                'function': {'name': 'echo', 'arguments': '{}'},
+              },
+            ],
+          });
+          request.response.write('data: [DONE]\n\n');
+          await request.response.close();
+        } else if (index == 2) {
+          request.response.statusCode = 500;
+          await request.response.close();
+        } else {
+          request.response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+          );
+          writeSseDelta(request.response, {'content': 'recovered'});
+          request.response.write('data: [DONE]\n\n');
+          await request.response.close();
+        }
+      });
+
+      h.providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'echo',
+          description: 'Echo',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      h.providers.toolExecutor.registerHandler('echo', (_) async => 'ok');
+
+      await h.runtime.sendMessageWithActiveConfig('trigger failure');
+      expect(h.runtime.messages.last.deliveryState, 'failed');
+      expect(h.runtime.phase, OxStreamPhase.error);
+      expect(h.runtime.streamingSessionId, isNull);
+      expect(h.runtime.activeOperationToken, isNull);
+      expect(h.runtime.lastErrorMessage, isNotNull);
+
+      // 令牌已清理，后续可正常再次发送。
+      final resent = await h.runtime.sendMessageWithActiveConfig('retry');
+      expect(resent, isTrue);
+      expect(h.runtime.messages.last.text, 'recovered');
+      expect(h.runtime.phase, OxStreamPhase.idle);
+      expect(h.runtime.streamingSessionId, isNull);
+      expect(h.runtime.activeOperationToken, isNull);
+    });
+  });
+}

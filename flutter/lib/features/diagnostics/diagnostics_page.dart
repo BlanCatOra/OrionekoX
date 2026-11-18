@@ -1,11 +1,17 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/settings/ox_app_version.dart';
+import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 class DiagnosticsPage extends StatefulWidget {
-  const DiagnosticsPage({super.key});
+  const DiagnosticsPage({super.key, this.providers});
+
+  /// 全局状态容器；传入后显示真实诊断结果。
+  final OxAppProviders? providers;
 
   @override
   State<DiagnosticsPage> createState() => _DiagnosticsPageState();
@@ -14,6 +20,44 @@ class DiagnosticsPage extends StatefulWidget {
 class _DiagnosticsPageState extends State<DiagnosticsPage> {
   bool _showPayload = false;
   bool _showLogs = false;
+
+  /// 真实诊断结果；没有 providers 时为空。
+  List<OxDiagnosticItem> _items = const <OxDiagnosticItem>[];
+
+  /// 是否正在刷新。
+  bool _refreshing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  /// 执行真实诊断。
+  Future<void> _refresh() async {
+    final service = widget.providers?.diagnosticsService;
+    if (service == null) return;
+    setState(() => _refreshing = true);
+    final items = await service.runAll();
+    if (!mounted) return;
+    setState(() {
+      _items = items;
+      _refreshing = false;
+    });
+  }
+
+  OxBadgeTone _toneOf(OxDiagnosticStatus status) {
+    switch (status) {
+      case OxDiagnosticStatus.ok:
+        return OxBadgeTone.success;
+      case OxDiagnosticStatus.warn:
+        return OxBadgeTone.warning;
+      case OxDiagnosticStatus.fail:
+        return OxBadgeTone.danger;
+      case OxDiagnosticStatus.unknown:
+        return OxBadgeTone.neutral;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -35,24 +79,48 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                     padding: EdgeInsets.zero,
                     child: Column(
                       children: [
-                        const OxListTile(
-                          title: '运行指标',
-                          subtitle: '59.8 FPS · 内存 118 MB · 本地库 18.4 MB',
-                          trailing: OxBadge(
-                            label: '正常',
-                            tone: OxBadgeTone.success,
+                        if (widget.providers == null) ...[
+                          const OxListTile(
+                            title: '运行指标',
+                            subtitle: '59.8 FPS · 内存 118 MB · 本地库 18.4 MB',
+                            trailing: OxBadge(
+                              label: '正常',
+                              tone: OxBadgeTone.success,
+                            ),
                           ),
-                        ),
-                        Divider(color: c.border, height: 1),
-                        OxListTile(
-                          title: '版本与更新',
-                          subtitle: 'OrionekoX v0.9.4 (Flutter 3.50)',
-                          trailing: OxButton(
-                            label: '检查更新',
-                            tone: OxButtonTone.ghost,
-                            onPressed: () {},
+                          Divider(color: c.border, height: 1),
+                          OxListTile(
+                            title: '版本与更新',
+                            subtitle: 'OrionekoX $oxAppVersionLabel (Flutter 3.50)',
+                            trailing: OxButton(
+                              label: '检查更新',
+                              tone: OxButtonTone.ghost,
+                              onPressed: () {},
+                            ),
                           ),
-                        ),
+                        ] else ...[
+                          for (var i = 0; i < _items.length; i++) ...[
+                            if (i > 0) Divider(color: c.border, height: 1),
+                            OxListTile(
+                              title: _items[i].title,
+                              subtitle: _items[i].detail,
+                              trailing: OxBadge(
+                                label: _items[i].status.label,
+                                tone: _toneOf(_items[i].status),
+                              ),
+                            ),
+                          ],
+                          if (_items.isEmpty)
+                            OxListTile(
+                              title: '尚未运行诊断',
+                              subtitle: _refreshing ? '正在检查…' : '点击刷新重新检查',
+                              trailing: OxButton(
+                                label: '刷新',
+                                tone: OxButtonTone.ghost,
+                                onPressed: _refresh,
+                              ),
+                            ),
+                        ],
                       ],
                     ),
                   ),

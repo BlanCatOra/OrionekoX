@@ -35,15 +35,17 @@ void main() {
       await tester.enterText(inputField, '未配置密钥时的草稿内容');
       await tester.pump(const Duration(milliseconds: 350));
 
-      await tester.tap(find.text('发送'));
+      await tester.tap(find.bySemanticsLabel('发送'));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('尚未配置可用的服务商或模型'), findsOneWidget);
       final textFieldWidget = tester.widget<TextField>(inputField);
       expect(textFieldWidget.controller?.text, equals('未配置密钥时的草稿内容'));
 
-      // 3) 进入会话设置页，从当前绑定 Provider 实际可用模型（default activeProvider 为 openai_compatible: gpt-4.1 / o4-mini）选择 o4-mini
-      await tester.tap(find.text('设置').first);
+      // 3) 通过顶栏更多菜单进入会话设置页，从当前绑定 Provider 实际可用模型（default activeProvider 为 openai_compatible: gpt-4.1 / o4-mini）选择 o4-mini
+      await tester.tap(find.bySemanticsLabel('更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('会话设置'));
       await tester.pumpAndSettle();
       expect(find.byType(SessionSettingsPage), findsOneWidget);
 

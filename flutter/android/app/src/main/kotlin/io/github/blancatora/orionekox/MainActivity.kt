@@ -1,12 +1,20 @@
 package io.github.blancatora.orionekox
 
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.github.blancatora.orionekox.runtime.OxContainerRuntime
+import io.github.blancatora.orionekox.runtime.OxDeviceDiscoveryRuntime
+import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
+import io.github.blancatora.orionekox.runtime.OxVaultRuntime
 import org.telegram.ox.terminalnative.TerminalPty
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -16,12 +24,36 @@ class MainActivity : FlutterActivity() {
     private val sessions = ConcurrentHashMap<String, ManagedPty>()
     private var eventSink: EventChannel.EventSink? = null
 
+    /// 文件选择器运行时；onActivityResult 需要转发给它。
+    private var filePicker: OxFilePickerRuntime? = null
+    private var containerRuntime: OxContainerRuntime? = null
+    private var vaultRuntime: OxVaultRuntime? = null
+
     private class ManagedPty(
         val sessionId: String,
         val pty: TerminalPty,
         @Volatile var frameDirty: Boolean = false,
         @Volatile var frameScheduled: Boolean = false,
     )
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -49,9 +81,73 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 handleTerminalCall(call, result)
             }
+
+        // 局域网设备发现：NSD 有界扫描。
+        //
+        // 原生 OxDeviceDiscovery 在 TMessagesProj 模块里，Flutter 工程
+        // 只 include 了 :terminalnative，那个类编译时不可见。这里用
+        // runtime/OxDeviceDiscoveryRuntime.kt 的等价实现。
+        val discoveryRuntime = OxDeviceDiscoveryRuntime(applicationContext)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            OxDeviceDiscoveryRuntime.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            discoveryRuntime.handle(call, result)
+        }
+
+        // 容器运行时：安装/检查/启动/关闭。
+        //
+        // 平台类放在 runtime/ 下，这里只做注册。状态一律按磁盘实物判断，
+        // 杀进程重启后仍能正确报告「就绪」。
+        containerRuntime?.release()
+        val container = OxContainerRuntime(applicationContext)
+        containerRuntime = container
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            OxContainerRuntime.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            container.handle(call, result)
+        }
+
+        // 文件选择器：用 SAF，不靠存储权限。
+        //
+        // Dart 侧一直在调 orionekox/file_picker，但这里从未注册——
+        // 真机上点「选择文件」只会拿到 MissingPluginException。
+        val picker = OxFilePickerRuntime(this)
+        filePicker = picker
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            OxFilePickerRuntime.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            picker.handle(call, result)
+        }
+
+        // AndroidKeyStore AES-GCM 凭据加密桥接。
+        vaultRuntime?.release()
+        val vault = OxVaultRuntime()
+        vaultRuntime = vault
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            OxVaultRuntime.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            vault.handle(call, result)
+        }
+    }
+
+    /// 把选择器结果转给文件选择通道；其它请求码交回父类。
+    @Deprecated("FlutterActivity 仍走 onActivityResult 转发")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        val picker = filePicker
+        if (picker != null && picker.onActivityResult(requestCode, resultCode, data)) {
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        releaseVaultRuntime()
+        releaseContainerRuntime()
         releaseAllSessions()
         eventSink = null
         mainHandler.removeCallbacksAndMessages(null)
@@ -59,10 +155,24 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        releaseVaultRuntime()
+        releaseContainerRuntime()
         releaseAllSessions()
         eventSink = null
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    private fun releaseVaultRuntime() {
+        val runtime = vaultRuntime
+        vaultRuntime = null
+        runtime?.release()
+    }
+
+    private fun releaseContainerRuntime() {
+        val runtime = containerRuntime
+        containerRuntime = null
+        runtime?.release()
     }
 
     private fun releaseAllSessions() {
@@ -90,11 +200,16 @@ class MainActivity : FlutterActivity() {
                 } else {
                     "/system/bin/sh"
                 }
+                val canonicalHome = runCatching {
+                    applicationContext.filesDir.canonicalPath
+                }.getOrElse {
+                    applicationContext.filesDir.absolutePath
+                }
                 val cwdArg = call.argument<String>("cwd")
                 val workDir = if (!cwdArg.isNullOrBlank() && File(cwdArg).isDirectory) {
-                    cwdArg
+                    runCatching { File(cwdArg).canonicalPath }.getOrElse { cwdArg }
                 } else {
-                    applicationContext.filesDir.absolutePath
+                    canonicalHome
                 }
                 val rows = (call.argument<Int>("rows") ?: 24).coerceIn(2, 300)
                 val columns = (call.argument<Int>("columns") ?: 80).coerceIn(2, 512)
@@ -111,9 +226,21 @@ class MainActivity : FlutterActivity() {
                 env["TERM"] = "xterm-256color"
                 env["COLORTERM"] = "truecolor"
                 env["CLICOLOR"] = "1"
-                env["HOME"] = applicationContext.filesDir.absolutePath
+                env["HOME"] = canonicalHome
                 env["PATH"] = System.getenv("PATH") ?: "/system/bin:/system/xbin"
                 env["LANG"] = "C.UTF-8"
+                if (executable == "/system/bin/sh") {
+                    val rcFile = File(applicationContext.filesDir, ".ox_mkshrc")
+                    runCatching {
+                        rcFile.writeText(
+                            "[ -r /system/etc/mkshrc ] && . /system/etc/mkshrc\n" +
+                                "PS1=\$'\u0001\\r\u0001\\e[32m\u0001''ox@local:'\$'\u0001\\e[0m\u0001''\${PWD/#\$HOME/\\~}\$ '\n"
+                        )
+                    }
+                    if (rcFile.exists()) {
+                        env["ENV"] = rcFile.absolutePath
+                    }
+                }
 
                 var holder: ManagedPty? = null
                 val listener = object : TerminalPty.Listener {

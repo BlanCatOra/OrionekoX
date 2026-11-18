@@ -64,7 +64,11 @@ class GlassAgentRow extends StatelessWidget {
                   radius: 21,
                   backgroundColor: fg.withValues(alpha: 0.14),
                   child: Text(
-                    agent.name.characters.first,
+                    // 名字可能为空（用户清空或外部导入），
+                    // characters.first 在空串上会抛 StateError。
+                    agent.name.characters.isEmpty
+                        ? '?'
+                        : agent.name.characters.first,
                     style: TextStyle(color: fg, fontWeight: FontWeight.w600),
                   ),
                 ),

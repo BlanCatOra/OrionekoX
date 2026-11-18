@@ -11,8 +11,8 @@ enum OxThemeVariant {
 /// 界面字体族。与 pubspec.yaml 中声明的 family 一致。
 const String uiFontFamily = 'IBM Plex Sans';
 
-/// 品牌与大标题衬线字体族（Cormorant Garamond + 中文字体回退）。
-const String displayFontFamily = 'Cormorant Garamond';
+/// 品牌与大标题衬线字体族（Android 原生映射 NotoSerif + NotoSerifCJK，桌面优先 Cormorant Garamond）。
+const String displayFontFamily = 'serif';
 
 /// 等宽字体族，终端、代码块与时间戳使用。
 const String monoFontFamily = 'IBM Plex Mono';
@@ -29,11 +29,14 @@ const List<String> cjkFontFallback = <String>[
 
 /// 中日韩衬线字形回退链。
 const List<String> serifCjkFallback = <String>[
+  'Cormorant Garamond',
   'Noto Serif SC',
+  'Noto Serif CJK SC',
   'Songti SC',
   'STSong',
-  'PingFang SC',
   'serif',
+  'PingFang SC',
+  'Noto Sans CJK SC',
 ];
 
 /// 等宽字形回退链。
@@ -50,53 +53,53 @@ abstract final class OxThemes {
     id: 'paper_ink',
     brightness: Brightness.light,
     colors: OxColorTokens(
-      canvas: Color(0xFFF4EFE4),
-      surface: Color(0xCCFCF9F2),
-      surfaceElevated: Color(0xF2FFFFFF),
-      surfaceSubtle: Color(0xFFEBE4D5),
-      inkPrimary: Color(0xFF1C1B18),
-      inkSecondary: Color(0xFF4F4B42),
-      inkMuted: Color(0xFF7A7367),
+      canvas: Color(0xFFFBF9F3),
+      surface: Color(0xD9FFFDF8),
+      surfaceElevated: Color(0xFFFDFBF7),
+      surfaceSubtle: Color(0xFFF2ECE1),
+      inkPrimary: Color(0xFF252019),
+      inkSecondary: Color(0xFF554C41),
+      inkMuted: Color(0xFF6E6459),
       accent: Color(0xFF9E3B24),
-      accentOn: Color(0xFFFDFBF7),
+      accentOn: Color(0xFFFAF6F0),
       accentSoft: Color(0x1E9E3B24),
-      border: Color(0x261C1B18),
+      border: Color(0xFFE3DBCE),
       borderStrong: Color(0xFF8A7F6B),
       danger: Color(0xFFB3261E),
-      success: Color(0xFF2E6F40),
+      success: Color(0xFF3D6841),
       warning: Color(0xFFA15C07),
-      glassTint: Color(0xBDFAF7F0),
-      glassFallback: Color(0xFFF9F6EE),
-      glassBorder: Color(0x381C1B18),
-      glassHighlight: Color(0xB3FFFFFF),
-      readingSurface: Color(0xFFFDFBF7),
-      actionSurface: Color(0xE6F4EFE4),
+      glassTint: Color(0xB8FFFDF8),
+      glassFallback: Color(0xFFFCF8EF),
+      glassBorder: Color(0xCCFFFFFF),
+      glassHighlight: Color(0xE6FFFFFF),
+      readingSurface: Color(0xFFEEE5D8),
+      actionSurface: Color(0xEBFAF6ED),
       focusRing: Color(0xFF9E3B24),
       selectionBg: Color(0x269E3B24),
       disabledInk: Color(0xFFA8A196),
       disabledBg: Color(0xFFEBE4D6),
-      info: Color(0xFF2B6CB0),
+      info: Color(0xFF3B6E9C),
     ),
     canvasGradient: LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
       colors: <Color>[
-        Color(0xFFFAF7F0),
-        Color(0xFFF4EFE4),
-        Color(0xFFEAE2D3),
+        Color(0xFFFBF9F3),
+        Color(0xFFF8F4EB),
+        Color(0xFFF3EDE1),
       ],
       stops: <double>[0.0, 0.58, 1.0],
     ),
     cardShadows: <BoxShadow>[
       BoxShadow(
-        color: Color(0x141C1B18),
-        blurRadius: 28,
-        offset: Offset(0, 12),
+        color: Color(0x0D2A2118),
+        blurRadius: 20,
+        offset: Offset(0, 6),
       ),
       BoxShadow(
-        color: Color(0x181C1B18),
+        color: Color(0xFFE3DBCE),
         blurRadius: 0,
-        spreadRadius: 1,
+        spreadRadius: 0.5,
       ),
     ],
     typography: OxTypographyTokens(
@@ -105,51 +108,52 @@ abstract final class OxThemes {
         fontFamilyFallback: serifCjkFallback,
         fontSize: 34,
         height: 1.15,
-        fontWeight: FontWeight.w400,
+        fontWeight: FontWeight.w500,
         letterSpacing: -0.68,
-        color: Color(0xFF1C1B18),
+        color: Color(0xFF252019),
       ),
       pageTitle: TextStyle(
         fontFamily: displayFontFamily,
         fontFamilyFallback: serifCjkFallback,
-        fontSize: 24,
-        height: 1.25,
-        fontWeight: FontWeight.w500,
-        letterSpacing: -0.24,
-        color: Color(0xFF1C1B18),
+        fontSize: 22,
+        height: 1.32,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.45,
+        color: Color(0xFF252019),
       ),
       sectionTitle: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
-        fontSize: 15.5,
-        height: 1.3,
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 16,
+        height: 1.35,
         fontWeight: FontWeight.w600,
-        color: Color(0xFF1C1B18),
+        color: Color(0xFF252019),
       ),
       topBarTitle: TextStyle(
         fontFamily: displayFontFamily,
         fontFamilyFallback: serifCjkFallback,
-        fontSize: 17.0,
-        height: 1.2,
-        fontWeight: FontWeight.w600,
-        color: Color(0xFF1C1B18),
+        fontSize: 18.0,
+        height: 1.18,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.3,
+        color: Color(0xFF252019),
       ),
       topBarSubtitle: TextStyle(
         fontFamily: uiFontFamily,
         fontFamilyFallback: cjkFontFallback,
-        fontSize: 11,
-        height: 1.2,
+        fontSize: 11.5,
+        height: 1.25,
         fontWeight: FontWeight.w500,
-        letterSpacing: 0.4,
-        color: Color(0xFF7A7367),
+        letterSpacing: 0.2,
+        color: Color(0xFF6E6459),
       ),
       cardTitle: TextStyle(
         fontFamily: displayFontFamily,
         fontFamilyFallback: serifCjkFallback,
-        fontSize: 17,
-        height: 1.3,
+        fontSize: 15.5,
+        height: 1.35,
         fontWeight: FontWeight.w600,
-        color: Color(0xFF1C1B18),
+        color: Color(0xFF252019),
       ),
       body: TextStyle(
         fontFamily: uiFontFamily,
@@ -157,53 +161,53 @@ abstract final class OxThemes {
         fontSize: 15,
         height: 1.6,
         fontWeight: FontWeight.w400,
-        color: Color(0xFF1C1B18),
+        color: Color(0xFF252019),
       ),
       bodyMuted: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 13.5,
         height: 1.5,
         fontWeight: FontWeight.w400,
-        color: Color(0xFF4F4B42),
+        color: Color(0xFF554C41),
       ),
       label: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
-        fontSize: 11,
-        height: 1.2,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 1.32,
-        color: Color(0xFF7A7367),
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 12,
+        height: 1.25,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0.3,
+        color: Color(0xFF6E6459),
       ),
       mono: TextStyle(
         fontFamily: monoFontFamily,
         fontFamilyFallback: monoFallback,
         fontSize: 12.5,
-        height: 1.45,
+        height: 1.48,
         fontWeight: FontWeight.w400,
-        color: Color(0xFF1C1B18),
+        color: Color(0xFF252019),
       ),
       bodyReading: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
-        fontSize: 15.5,
-        height: 1.65,
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 16,
+        height: 1.75,
         fontWeight: FontWeight.w400,
-        color: Color(0xFF1C1B18),
+        color: Color(0xFF252019),
       ),
       timestamp: TextStyle(
         fontFamily: monoFontFamily,
         fontFamilyFallback: monoFallback,
         fontSize: 11,
         height: 1.2,
-        fontWeight: FontWeight.w500,
-        color: Color(0xFF7A7367),
+        fontWeight: FontWeight.w400,
+        color: Color(0xFF6E6459),
       ),
     ),
     spacing: OxSpacingTokens(),
     radius: OxRadiusTokens(),
-    glass: OxGlassTokens(blurSigma: 8.0, saturation: 1.05, borderWidth: 1.0),
+    glass: OxGlassTokens(blurSigma: 14.0, saturation: 1.25, borderWidth: 1.0),
   );
 
   static const OxThemeTokens obsidianGlass = OxThemeTokens(
@@ -544,7 +548,9 @@ abstract final class OxThemes {
       statusBarColor: const Color(0x00000000),
       statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
       statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
-      systemNavigationBarColor: tokens.colors.canvas,
+      systemNavigationBarColor: const Color(0x00000000),
+      systemNavigationBarDividerColor: const Color(0x00000000),
+      systemNavigationBarContrastEnforced: false,
       systemNavigationBarIconBrightness:
           isDark ? Brightness.light : Brightness.dark,
     );
@@ -566,6 +572,26 @@ abstract final class OxThemes {
         onError: c.accentOn,
         surface: c.surface,
         onSurface: c.inkPrimary,
+      ),
+      switchTheme: SwitchThemeData(
+        trackOutlineWidth: const WidgetStatePropertyAll<double>(0),
+        trackOutlineColor:
+            const WidgetStatePropertyAll<Color>(Color(0x00000000)),
+        thumbColor: WidgetStateProperty.resolveWith<Color>((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return c.disabledInk;
+          }
+          return const Color(0xFFFFFFFF);
+        }),
+        trackColor: WidgetStateProperty.resolveWith<Color>((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return c.disabledBg;
+          }
+          if (states.contains(WidgetState.selected)) {
+            return c.accent;
+          }
+          return c.inkPrimary.withValues(alpha: 0.16);
+        }),
       ),
       textTheme: TextTheme(
         displaySmall: tokens.typography.display,

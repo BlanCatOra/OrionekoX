@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -14,7 +16,7 @@ class TerminalMonoOnboardingPage extends StatefulWidget {
 
   final Map<String, dynamic>? initialSnapshot;
   final void Function(Map<String, dynamic> snapshot)? onPersist;
-  final void Function(OnboardingDraft draft)? onComplete;
+  final FutureOr<void> Function(OnboardingDraft draft)? onComplete;
   final VoidCallback? onSkip;
 
   @override
@@ -25,6 +27,7 @@ class TerminalMonoOnboardingPage extends StatefulWidget {
 class _TerminalMonoOnboardingPageState
     extends State<TerminalMonoOnboardingPage> {
   late final OnboardingController _controller;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -466,10 +469,15 @@ class _TerminalMonoOnboardingPageState
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: enabled
-                  ? () {
+              onTap: (enabled && !_submitting)
+                  ? () async {
                       if (isLast) {
-                        widget.onComplete?.call(draft);
+                        setState(() => _submitting = true);
+                        try {
+                          await widget.onComplete?.call(draft);
+                        } finally {
+                          if (mounted) setState(() => _submitting = false);
+                        }
                       } else {
                         _controller.next();
                       }

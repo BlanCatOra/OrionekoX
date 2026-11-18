@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 
 import 'package:orionekox/features/settings/variants/paper_ink/settings_page.dart'
     as pi;

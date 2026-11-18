@@ -1,44 +1,134 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 
-/// 基于本地 JSON 文件的轻量持久化服务，用于跨重启保留主题、字号、
-/// 背景强度、当前 Agent/会话与草稿状态。
+/// 备份导入合并凭据后的落盘结果。
+class OxVaultImportResult {
+  const OxVaultImportResult({
+    required this.skippedUnreadableSecrets,
+    this.warningMessage,
+  });
+
+  /// 因跨设备密钥不匹配或密文损坏而未覆盖本机状态的凭据槽位数。
+  final int skippedUnreadableSecrets;
+  final String? warningMessage;
+}
+
+/// 基于本地 JSON 文件与原生 `OxVault`（AndroidKeyStore AES-GCM）的持久化服务。
+///
+/// 普通偏好保留在 JSON 中直接读写；所有凭据槽位在磁盘与 `.tmp` 临时文件中
+/// 仅以 `ox1:` 密文（或空串）落地，禁止新明文凭据写盘。同步 `saveSync`、异步确认
+/// `saveConfirmed` 与后台加密通过统一版本号、串行队列与独立临时文件保证提交顺序一致。
 class OxPersistenceService {
-  OxPersistenceService({String? filePath})
-      : _filePath = filePath ?? resolveDefaultStatePath();
+  OxPersistenceService({
+    String? filePath,
+    OxVaultClient? vaultClient,
+  })  : _filePath = filePath ?? resolveDefaultStatePath(),
+        _vault = vaultClient ?? OxPlatformVaultClient();
 
   static const MethodChannel _storageChannel =
       MethodChannel('orionekox/storage');
 
+  /// 临时文件后缀：写入先落到独立临时文件，再原子改名到目标路径。
+  static const String _tempSuffix = '.tmp';
+
   final String _filePath;
+  final OxVaultClient _vault;
 
   String get filePath => _filePath;
 
-  /// 异步解析并创建持久化实例：Android 优先向原生 MethodChannel 查询真实 filesDir，
-  /// 桌面端落入标准用户数据目录，测试或特殊环境可通过 overrideFilePath 注入隔离路径。
+  /// 已落盘确认的槽位密文（`slotKey -> ox1:...`）。
+  final Map<String, String> _committedWrapped = <String, String>{};
+
+  /// 会话内已验证的明文与密文配对缓存，避免未改动的密钥重复调用通道重加密。
+  final Map<String, ({String plaintext, String wrapped})> _wrappedCache =
+      <String, ({String plaintext, String wrapped})>{};
+
+  /// 已解封供内存态消费的明文凭据（`slotKey -> plaintext`）。
+  final Map<String, String> _unlockedSecrets = <String, String>{};
+
+  /// 通过同步 `saveSync` 写入、尚在排队加密或因非 Android 环境未能加密落盘的会话内明文。
+  /// 仅驻留内存以保证当次会话读取一致，严禁写入磁盘或 `.tmp`。
+  final Map<String, String> _sessionUnpersistedSecrets = <String, String>{};
+
+  /// 当前排队等待后台加密的槽位集合。
+  final Set<String> _slotWrapPending = <String>{};
+
+  /// 历史遗留且尚未完成 Keystore 迁移的磁盘明文凭据槽位（`slotKey -> rawPlain`）。
+  /// 在迁移成功或显式删除前，禁止用空串或半迁移状态覆盖原磁盘文件。
+  final Map<String, String> _legacyUnmigratedOnDisk = <String, String>{};
+
+  /// 磁盘存在 `ox1:` 密文但尚未完成异步解封的槽位；未显式覆盖/删除前不得被空串抹除。
+  final Set<String> _pendingUnlockSlots = <String>{};
+
+  /// 解密失败（密文损坏或密钥不匹配）的槽位及错误原因；未显式覆盖/删除前保留磁盘原值。
+  final Map<String, String> _corruptedSlots = <String, String>{};
+
+  /// 统一单调递增版本号：协调 `saveConfirmed`、`saveSync` 与后台加密的提交顺序。
+  int _revision = 0;
+
+  /// 权威逻辑状态基线与顶层键最新修订号。
+  final Map<String, dynamic> _committedLogicalBase = <String, dynamic>{};
+  final Map<String, int> _keyRevision = <String, int>{};
+  final Map<String, int> _slotRevision = <String, int>{};
+
+  /// 供 `deleteSlotsSync` 向 `saveSync` 传递显式删除槽位，保持 `saveSync(state)` 单参签名兼容子类。
+  final Set<String> _pendingSyncDeletedSlots = <String>{};
+
+  bool _diskInitialized = false;
+  bool _migrationFailed = false;
+  bool _migrationScheduled = false;
+  int _tempSeq = 0;
+
+  Future<void>? _serialTail;
+  Object? _lastQueueError;
+  String? _lastVaultError;
+
+  /// 凭据层可见错误回调，供状态容器同步展示给用户。
+  void Function(String? error)? onVaultErrorChanged;
+
+  /// 最近一次凭据加解密或密文校验错误；正常时为 null。
+  String? get lastVaultError => _lastVaultError;
+
+  /// 当前存在损坏或不可解密密文的槽位映射（只读）。
+  Map<String, String> get corruptedSlots =>
+      Map<String, String>.unmodifiable(_corruptedSlots);
+
+  /// 是否存在尚未完成异步解封的磁盘密文槽位。
+  bool get hasPendingUnlock => _pendingUnlockSlots.isNotEmpty;
+
+  /// 异步解析并创建持久化实例：清理上次中断残留的 `.tmp`，并完成既有密文解封与旧明文迁移。
   static Future<OxPersistenceService> create({
     String? overrideFilePath,
+    OxVaultClient? vaultClient,
   }) async {
+    String resolvedPath;
     if (overrideFilePath != null && overrideFilePath.trim().isNotEmpty) {
-      return OxPersistenceService(filePath: overrideFilePath.trim());
-    }
-    const envDir = String.fromEnvironment('OX_STATE_DIR', defaultValue: '');
-    if (envDir.isNotEmpty) {
-      return OxPersistenceService(
-        filePath: '$envDir${Platform.pathSeparator}orionekox_state.json',
-      );
-    }
-    if (Platform.isAndroid) {
-      final nativeDir = await queryNativeFilesDir();
-      if (nativeDir != null && nativeDir.isNotEmpty) {
-        return OxPersistenceService(
-          filePath: '$nativeDir${Platform.pathSeparator}orionekox_state.json',
-        );
+      resolvedPath = overrideFilePath.trim();
+    } else {
+      const envDir = String.fromEnvironment('OX_STATE_DIR', defaultValue: '');
+      if (envDir.isNotEmpty) {
+        resolvedPath =
+            '$envDir${Platform.pathSeparator}orionekox_state.json';
+      } else if (Platform.isAndroid) {
+        final nativeDir = await queryNativeFilesDir();
+        resolvedPath = (nativeDir != null && nativeDir.isNotEmpty)
+            ? '$nativeDir${Platform.pathSeparator}orionekox_state.json'
+            : resolveDefaultStatePath();
+      } else {
+        resolvedPath = resolveDefaultStatePath();
       }
     }
-    return OxPersistenceService(filePath: resolveDefaultStatePath());
+    final service = OxPersistenceService(
+      filePath: resolvedPath,
+      vaultClient: vaultClient,
+    );
+    await service.discardInterruptedWrite();
+    await service.initializeVault();
+    return service;
   }
 
   /// 同步解析默认持久化文件路径（不猜测任何第三方 Android 包目录）。
@@ -79,21 +169,944 @@ class OxPersistenceService {
     return null;
   }
 
-  Future<Map<String, dynamic>> load() async {
-    try {
-      final file = File(_filePath);
-      if (!await file.exists()) return <String, dynamic>{};
-      final raw = await file.readAsString();
-      if (raw.trim().isEmpty) return <String, dynamic>{};
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) return decoded;
-      return <String, dynamic>{};
-    } catch (_) {
-      return <String, dynamic>{};
+  /// 在串行队列中解封磁盘上的 `ox1:` 密文，并将历史遗留明文凭据迁移为加密格式。
+  Future<void> initializeVault() {
+    return _enqueueSerial<void>(() async {
+      await _unlockAndMigrateOnDisk();
+    });
+  }
+
+  /// 等待串行队列中所有挂起的加密与写盘任务全部排空。
+  ///
+  /// [throwOnError] 为 true 时，若最近一次异步任务失败则抛出对应异常。
+  Future<void> flush({bool throwOnError = false}) async {
+    while (_serialTail != null) {
+      await _serialTail;
+    }
+    if (throwOnError && _lastQueueError != null) {
+      final err = _lastQueueError!;
+      throw err;
     }
   }
 
+  Future<Map<String, dynamic>> load() async {
+    final raw = await _readRawDiskMapAsync();
+    if (raw.isEmpty) return <String, dynamic>{};
+
+    final slots = OxStateSecretCodec.extractSlots(raw);
+    final needsVaultPass = slots.entries.any((e) {
+      final v = e.value;
+      if (v.isEmpty) return false;
+      if (!isOxVaultWrapped(v)) return true;
+      return !_unlockedSecrets.containsKey(e.key) ||
+          _committedWrapped[e.key] != v;
+    });
+    if (needsVaultPass) {
+      await initializeVault();
+      final refreshed = await _readRawDiskMapAsync();
+      if (refreshed.isEmpty) return <String, dynamic>{};
+      return _hydrateFromDiskMap(refreshed, scheduleMigrationIfNeeded: false);
+    }
+    return _hydrateFromDiskMap(raw, scheduleMigrationIfNeeded: false);
+  }
+
   Map<String, dynamic> loadSync() {
+    final raw = _readRawDiskMapSync();
+    if (raw.isEmpty) return <String, dynamic>{};
+    return _hydrateFromDiskMap(raw, scheduleMigrationIfNeeded: true);
+  }
+
+  /// 读取供备份导出的磁盘状态副本：保留设备绑定密文，剥离任何未加密明文，不解封密文。
+  Map<String, dynamic> loadForBackupExportSync() {
+    final raw = _readRawDiskMapSync();
+    if (raw.isEmpty) return <String, dynamic>{};
+    return OxStateSecretCodec.sanitizeForBackupExport(raw);
+  }
+
+  /// 异步保存状态：若有明文凭据，必须先完成原生加密，再原子落盘，失败直接抛错且不覆盖旧数据。
+  Future<void> save(Map<String, dynamic> state) {
+    return saveConfirmed(state);
+  }
+
+  /// 事务型保存确认：所有新增、修改或待迁移的凭据必须经原生 Keystore 加密成功且原子写盘后才返回。
+  ///
+  /// 加密等待期间若有较新的同步偏好或草稿写入，按顶层键版本号合并保留新状态；
+  /// 任一环节失败时保留既有已提交密文与磁盘原文件不变，并抛出异常供上层阻断保存确认。
+  Future<void> saveConfirmed(
+    Map<String, dynamic> state, {
+    Set<String> deletedSlots = const <String>{},
+  }) {
+    _ensureDiskStateInitializedSync();
+    final snapshot = OxStateSecretCodec.deepCopyMap(state);
+    final enqueueRev = ++_revision;
+
+    final changedKeysAtEnqueue = <String>{
+      for (final key in snapshot.keys)
+        if (!_committedLogicalBase.containsKey(key) ||
+            !OxStateSecretCodec.deepEquals(
+              _committedLogicalBase[key],
+              snapshot[key],
+            ))
+          key,
+    };
+    final removedKeysAtEnqueue = <String>{
+      for (final key in _committedLogicalBase.keys)
+        if (!snapshot.containsKey(key)) key,
+    };
+
+    return _enqueueSerial<void>(() async {
+      final extracted = OxStateSecretCodec.extractSlots(snapshot);
+      final toWrap = <String, String>{};
+
+      for (final entry in _legacyUnmigratedOnDisk.entries) {
+        if (deletedSlots.contains(entry.key)) continue;
+        final cached = _wrappedCache[entry.key];
+        if (cached != null && cached.plaintext == entry.value) continue;
+        if (entry.value.isNotEmpty) {
+          toWrap[entry.key] = entry.value;
+        }
+      }
+
+      for (final entry in extracted.entries) {
+        final slot = entry.key;
+        final val = entry.value;
+        if (deletedSlots.contains(slot) || val.isEmpty) continue;
+        if (isOxVaultWrapped(val)) continue;
+        final cached = _wrappedCache[slot];
+        if (cached != null && cached.plaintext == val) continue;
+        toWrap[slot] = val;
+      }
+
+      Map<String, String> wrappedBatch = const <String, String>{};
+      if (toWrap.isNotEmpty) {
+        try {
+          wrappedBatch = await _vault.wrapBatch(toWrap);
+        } catch (e) {
+          _lastQueueError = e;
+          _setVaultError(_formatVaultError(e));
+          rethrow;
+        }
+      }
+
+      // 将本次确认快照与加密等待期间可能到达的较新修订按顶层键版本合并。
+      final mergedLogical = OxStateSecretCodec.deepCopyMap(_committedLogicalBase);
+      for (final key in removedKeysAtEnqueue) {
+        if ((_keyRevision[key] ?? 0) <= enqueueRev) {
+          mergedLogical.remove(key);
+        }
+      }
+      for (final key in changedKeysAtEnqueue) {
+        if ((_keyRevision[key] ?? 0) <= enqueueRev) {
+          mergedLogical[key] = OxStateSecretCodec.deepCopyValue(snapshot[key]);
+        }
+      }
+      for (final key in snapshot.keys) {
+        if (!mergedLogical.containsKey(key) &&
+            (_keyRevision[key] ?? 0) <= enqueueRev) {
+          mergedLogical[key] = OxStateSecretCodec.deepCopyValue(snapshot[key]);
+        }
+      }
+
+      final tempCache =
+          Map<String, ({String plaintext, String wrapped})>.of(_wrappedCache);
+      for (final entry in wrappedBatch.entries) {
+        final plain = toWrap[entry.key] ?? '';
+        if (plain.isNotEmpty && entry.value.isNotEmpty) {
+          tempCache[entry.key] = (plaintext: plain, wrapped: entry.value);
+        }
+      }
+
+      final mergedSlots = OxStateSecretCodec.extractSlots(mergedLogical);
+      final nextCommitted = Map<String, String>.of(_committedWrapped);
+      for (final slot in deletedSlots) {
+        if ((_slotRevision[slot] ?? 0) <= enqueueRev) {
+          nextCommitted.remove(slot);
+        }
+      }
+      for (final entry in mergedSlots.entries) {
+        final slot = entry.key;
+        final val = entry.value;
+        if (deletedSlots.contains(slot) &&
+            (_slotRevision[slot] ?? 0) <= enqueueRev) {
+          nextCommitted.remove(slot);
+          continue;
+        }
+        if (val.isEmpty) {
+          if (!_pendingUnlockSlots.contains(slot) &&
+              !_corruptedSlots.containsKey(slot) &&
+              !_slotWrapPending.contains(slot)) {
+            nextCommitted.remove(slot);
+          }
+        } else if (isOxVaultWrapped(val)) {
+          nextCommitted[slot] = val;
+        } else if (tempCache[slot]?.plaintext == val) {
+          nextCommitted[slot] = tempCache[slot]!.wrapped;
+        }
+      }
+
+      final diskState = OxStateSecretCodec.buildDiskSafeState(
+        mergedLogical,
+        resolveDiskValue: (slot, current) {
+          if (deletedSlots.contains(slot) &&
+              (_slotRevision[slot] ?? 0) <= enqueueRev) {
+            return '';
+          }
+          if (isOxVaultWrapped(current)) return current;
+          return nextCommitted[slot] ?? '';
+        },
+      );
+
+      try {
+        await _writeAtomicAsync(diskState);
+      } catch (e) {
+        _lastQueueError = e;
+        rethrow;
+      }
+
+      // 加密与原子写盘均已成功，统一提交内存态。
+      _wrappedCache
+        ..clear()
+        ..addAll(tempCache);
+      _committedWrapped
+        ..clear()
+        ..addAll(nextCommitted);
+
+      for (final key in removedKeysAtEnqueue) {
+        if ((_keyRevision[key] ?? 0) <= enqueueRev) {
+          _keyRevision[key] = enqueueRev;
+        }
+      }
+      for (final key in changedKeysAtEnqueue) {
+        if ((_keyRevision[key] ?? 0) <= enqueueRev) {
+          _keyRevision[key] = enqueueRev;
+        }
+      }
+      _committedLogicalBase
+        ..clear()
+        ..addAll(mergedLogical);
+
+      for (final slot in deletedSlots) {
+        if ((_slotRevision[slot] ?? 0) <= enqueueRev) {
+          _slotRevision[slot] = enqueueRev;
+          _legacyUnmigratedOnDisk.remove(slot);
+          _sessionUnpersistedSecrets.remove(slot);
+          _slotWrapPending.remove(slot);
+          _wrappedCache.remove(slot);
+          _unlockedSecrets.remove(slot);
+          _pendingUnlockSlots.remove(slot);
+          _corruptedSlots.remove(slot);
+        }
+      }
+
+      for (final slot in wrappedBatch.keys) {
+        _legacyUnmigratedOnDisk.remove(slot);
+      }
+      if (_legacyUnmigratedOnDisk.isEmpty) {
+        _migrationFailed = false;
+      }
+
+      for (final entry in mergedSlots.entries) {
+        final slot = entry.key;
+        final val = entry.value;
+        if (deletedSlots.contains(slot) &&
+            (_slotRevision[slot] ?? 0) <= enqueueRev) {
+          continue;
+        }
+        if (val.isNotEmpty && !isOxVaultWrapped(val)) {
+          if (_wrappedCache[slot]?.plaintext == val &&
+              _committedWrapped[slot] == _wrappedCache[slot]?.wrapped) {
+            _unlockedSecrets[slot] = val;
+            _sessionUnpersistedSecrets.remove(slot);
+            _slotWrapPending.remove(slot);
+            _pendingUnlockSlots.remove(slot);
+            _corruptedSlots.remove(slot);
+            if ((_slotRevision[slot] ?? 0) < enqueueRev) {
+              _slotRevision[slot] = enqueueRev;
+            }
+          }
+        } else if (val.isEmpty &&
+            !_pendingUnlockSlots.contains(slot) &&
+            !_corruptedSlots.containsKey(slot) &&
+            !_slotWrapPending.contains(slot)) {
+          _unlockedSecrets.remove(slot);
+          _sessionUnpersistedSecrets.remove(slot);
+          _wrappedCache.remove(slot);
+        }
+      }
+
+      _lastQueueError = null;
+      _refreshVaultErrorFromCorrupted();
+    });
+  }
+
+  /// 同步删除指定凭据槽位并保存状态；内部委托 [saveSync] 以保持测试子类覆写行为一致。
+  void deleteSlotsSync(Set<String> deletedSlots, Map<String, dynamic> state) {
+    if (deletedSlots.isEmpty) {
+      saveSync(state);
+      return;
+    }
+    _pendingSyncDeletedSlots.addAll(deletedSlots);
+    try {
+      saveSync(state);
+    } finally {
+      _pendingSyncDeletedSlots.clear();
+    }
+  }
+
+  /// 同步保存普通偏好，并将任何未加密的新凭据送入串行异步加密队列。
+  ///
+  /// 规则：
+  /// - 新明文绝不写入磁盘或 `.tmp`，既有已提交 `ox1:` 密文不被空串覆盖；
+  /// - 若原磁盘文件含有尚未完成迁移的历史明文凭据：迁移失败时拒绝覆盖原文件并抛出
+  ///   [OxVaultException]，迁移进行中则延迟整次写盘至异步加密完成后统一原子写入。
+  void saveSync(Map<String, dynamic> state) {
+    _ensureDiskStateInitializedSync();
+    final deletedSlots = Set<String>.of(_pendingSyncDeletedSlots);
+    final snapshot = OxStateSecretCodec.deepCopyMap(state);
+    final syncRev = ++_revision;
+
+    final removedKeys = <String>[
+      for (final key in _committedLogicalBase.keys)
+        if (!snapshot.containsKey(key)) key,
+    ];
+    for (final key in removedKeys) {
+      _committedLogicalBase.remove(key);
+      _keyRevision[key] = syncRev;
+    }
+    for (final entry in snapshot.entries) {
+      final key = entry.key;
+      if (!_committedLogicalBase.containsKey(key) ||
+          !OxStateSecretCodec.deepEquals(
+            _committedLogicalBase[key],
+            entry.value,
+          )) {
+        _committedLogicalBase[key] =
+            OxStateSecretCodec.deepCopyValue(entry.value);
+        _keyRevision[key] = syncRev;
+      }
+    }
+
+    for (final slot in deletedSlots) {
+      _slotRevision[slot] = syncRev;
+      _legacyUnmigratedOnDisk.remove(slot);
+      _sessionUnpersistedSecrets.remove(slot);
+      _slotWrapPending.remove(slot);
+      _committedWrapped.remove(slot);
+      _wrappedCache.remove(slot);
+      _unlockedSecrets.remove(slot);
+      _pendingUnlockSlots.remove(slot);
+      _corruptedSlots.remove(slot);
+    }
+
+    final extracted = OxStateSecretCodec.extractSlots(snapshot);
+
+    // 若原文件仍存在尚未完成加密迁移的旧明文凭据，绝不能用空串覆盖原文件，也不能向 .tmp 写明文。
+    if (_legacyUnmigratedOnDisk.isNotEmpty) {
+      for (final entry in extracted.entries) {
+        final slot = entry.key;
+        final val = entry.value;
+        if (deletedSlots.contains(slot)) continue;
+        if (val.isNotEmpty &&
+            !isOxVaultWrapped(val) &&
+            _legacyUnmigratedOnDisk[slot] != val) {
+          _slotRevision[slot] = syncRev;
+          _sessionUnpersistedSecrets[slot] = val;
+        }
+      }
+      if (_migrationFailed) {
+        final err = OxVaultException(
+          _lastVaultError ?? '旧版明文凭据尚未完成安全迁移，已拒绝覆盖原持久化文件',
+          code: 'LEGACY_MIGRATION_PENDING',
+        );
+        _lastQueueError = err;
+        _setVaultError(err.message);
+        throw err;
+      }
+      if (!_migrationScheduled) {
+        _migrationScheduled = true;
+        unawaited(
+          initializeVault().whenComplete(() {
+            _migrationScheduled = false;
+          }),
+        );
+      }
+      return;
+    }
+
+    final pendingWrap = <String, String>{};
+    for (final entry in extracted.entries) {
+      final slot = entry.key;
+      final val = entry.value;
+      if (deletedSlots.contains(slot)) continue;
+
+      if (val.isEmpty) {
+        if (!_pendingUnlockSlots.contains(slot) &&
+            !_corruptedSlots.containsKey(slot) &&
+            !_slotWrapPending.contains(slot)) {
+          _slotRevision[slot] = syncRev;
+          _sessionUnpersistedSecrets.remove(slot);
+          _committedWrapped.remove(slot);
+          _wrappedCache.remove(slot);
+          _unlockedSecrets.remove(slot);
+        }
+        continue;
+      }
+
+      if (isOxVaultWrapped(val)) {
+        _slotRevision[slot] = syncRev;
+        _sessionUnpersistedSecrets.remove(slot);
+        _slotWrapPending.remove(slot);
+        _committedWrapped[slot] = val;
+        continue;
+      }
+
+      final cached = _wrappedCache[slot];
+      if (cached != null && cached.plaintext == val) {
+        _slotRevision[slot] = syncRev;
+        _sessionUnpersistedSecrets.remove(slot);
+        _slotWrapPending.remove(slot);
+        _committedWrapped[slot] = cached.wrapped;
+        _unlockedSecrets[slot] = val;
+        _pendingUnlockSlots.remove(slot);
+        _corruptedSlots.remove(slot);
+      } else {
+        final alreadyFailedSameValue = _sessionUnpersistedSecrets[slot] == val &&
+            _lastVaultError != null &&
+            !_slotWrapPending.contains(slot);
+        _slotRevision[slot] = syncRev;
+        _sessionUnpersistedSecrets[slot] = val;
+        if (!alreadyFailedSameValue) {
+          _slotWrapPending.add(slot);
+          pendingWrap[slot] = val;
+        }
+      }
+    }
+
+    final syncDiskState = OxStateSecretCodec.buildDiskSafeState(
+      _committedLogicalBase,
+      resolveDiskValue: (slot, current) {
+        if (deletedSlots.contains(slot)) return '';
+        if (isOxVaultWrapped(current)) return current;
+        return _committedWrapped[slot] ?? '';
+      },
+    );
+
+    _writeAtomicSync(syncDiskState);
+    if (deletedSlots.isNotEmpty) {
+      _refreshVaultErrorFromCorrupted();
+    }
+
+    if (pendingWrap.isNotEmpty) {
+      _enqueueBackgroundWrap(pendingWrap, syncRev);
+    }
+  }
+
+  /// 导入合并后的备份数据：
+  /// - 空凭据不覆盖本机已有有效凭据；
+  /// - 同设备可解封的 `ox1:` 密文正常恢复；
+  /// - 跨设备或损坏的 `ox1:` 密文不覆盖本机有效凭据（无本机凭据则置空并记录告警）；
+  /// - 旧版备份中的明文凭据先经 Keystore 加密后再原子落盘。
+  Future<OxVaultImportResult> importMergedState(
+    Map<String, dynamic> mergedState,
+  ) {
+    _ensureDiskStateInitializedSync();
+    final snapshot = OxStateSecretCodec.deepCopyMap(mergedState);
+    final importRev = ++_revision;
+
+    return _enqueueSerial<OxVaultImportResult>(() async {
+      await _unlockAndMigrateOnDisk();
+
+      final incomingSlots = OxStateSecretCodec.extractSlots(snapshot);
+      final wrappedToVerify = <String, String>{};
+      final plainToWrap = <String, String>{};
+
+      for (final entry in _legacyUnmigratedOnDisk.entries) {
+        if (entry.value.isNotEmpty) {
+          plainToWrap[entry.key] = entry.value;
+        }
+      }
+
+      for (final entry in incomingSlots.entries) {
+        final slot = entry.key;
+        final val = entry.value;
+        if (val.isEmpty) continue;
+        if (isOxVaultWrapped(val)) {
+          wrappedToVerify[slot] = val;
+        } else {
+          plainToWrap[slot] = val;
+        }
+      }
+
+      var skippedCount = 0;
+      final verifiedWrapped = <String, String>{};
+      final verifiedPlain = <String, String>{};
+
+      if (wrappedToVerify.isNotEmpty) {
+        final unwrapped = await _vault.unwrapBatch(wrappedToVerify);
+        for (final entry in unwrapped.entries) {
+          final slot = entry.key;
+          final item = entry.value;
+          if (item.status == OxUnwrapStatus.ok) {
+            verifiedWrapped[slot] = wrappedToVerify[slot]!;
+            verifiedPlain[slot] = item.value;
+          } else if (item.status == OxUnwrapStatus.corrupted) {
+            skippedCount += 1;
+          }
+        }
+      }
+
+      if (plainToWrap.isNotEmpty) {
+        final newlyWrapped = await _vault.wrapBatch(plainToWrap);
+        for (final entry in newlyWrapped.entries) {
+          verifiedWrapped[entry.key] = entry.value;
+          verifiedPlain[entry.key] = plainToWrap[entry.key]!;
+        }
+      }
+
+      final nextCommitted = Map<String, String>.of(_committedWrapped);
+      final nextUnlocked = Map<String, String>.of(_unlockedSecrets);
+
+      for (final entry in incomingSlots.entries) {
+        final slot = entry.key;
+        final val = entry.value;
+        _slotRevision[slot] = importRev;
+        if (verifiedWrapped.containsKey(slot)) {
+          nextCommitted[slot] = verifiedWrapped[slot]!;
+          nextUnlocked[slot] = verifiedPlain[slot]!;
+          _wrappedCache[slot] = (
+            plaintext: verifiedPlain[slot]!,
+            wrapped: verifiedWrapped[slot]!,
+          );
+          _legacyUnmigratedOnDisk.remove(slot);
+          _sessionUnpersistedSecrets.remove(slot);
+          _slotWrapPending.remove(slot);
+          _corruptedSlots.remove(slot);
+          _pendingUnlockSlots.remove(slot);
+        } else if (val.isEmpty || isOxVaultWrapped(val)) {
+          // 备份中为空串或为无法解封的跨设备密文：若本机已有有效凭据则保留本机凭据，否则置空。
+          if (!_committedWrapped.containsKey(slot) ||
+              _corruptedSlots.containsKey(slot)) {
+            nextCommitted.remove(slot);
+            nextUnlocked.remove(slot);
+          }
+        }
+      }
+
+      final diskState = OxStateSecretCodec.buildDiskSafeState(
+        snapshot,
+        resolveDiskValue: (slot, _) => nextCommitted[slot] ?? '',
+      );
+      await _writeAtomicAsync(diskState);
+
+      _committedWrapped
+        ..clear()
+        ..addAll(nextCommitted);
+      _unlockedSecrets
+        ..clear()
+        ..addAll(nextUnlocked);
+      if (_legacyUnmigratedOnDisk.isEmpty) {
+        _migrationFailed = false;
+      }
+
+      final hydratedLogical = OxStateSecretCodec.hydrateLogicalState(
+        diskState,
+        resolveMemoryValue: (slot, _) => _unlockedSecrets[slot] ?? '',
+      );
+      _committedLogicalBase
+        ..clear()
+        ..addAll(hydratedLogical);
+      for (final key in hydratedLogical.keys) {
+        _keyRevision[key] = importRev;
+      }
+      _lastQueueError = null;
+
+      String? warning;
+      if (skippedCount > 0) {
+        warning = '备份中含 $skippedCount 项其他设备绑定或损坏的密文凭据，已保留本机凭据，其余项需重新填写。';
+        _setVaultError(warning);
+      } else {
+        _refreshVaultErrorFromCorrupted();
+      }
+      return OxVaultImportResult(
+        skippedUnreadableSecrets: skippedCount,
+        warningMessage: warning,
+      );
+    });
+  }
+
+  /// 清理上次写入被中断时残留的临时文件（含历史固定 `.tmp` 与并发序号 `.tmp`）。
+  Future<void> discardInterruptedWrite() async {
+    discardInterruptedWriteSync();
+  }
+
+  void discardInterruptedWriteSync() {
+    try {
+      final legacyTemp = File('$_filePath$_tempSuffix');
+      if (legacyTemp.existsSync()) legacyTemp.deleteSync();
+    } catch (_) {}
+    try {
+      final target = File(_filePath);
+      final dir = target.parent;
+      if (!dir.existsSync()) return;
+      final prefix = '${target.uri.pathSegments.last}.';
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = entity.uri.pathSegments.last;
+        if (name.startsWith(prefix) && name.endsWith(_tempSuffix)) {
+          try {
+            entity.deleteSync();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------- 内部实现
+
+  void _ensureDiskStateInitializedSync() {
+    if (_diskInitialized) return;
+    _diskInitialized = true;
+    final raw = _readRawDiskMapSync();
+    if (raw.isEmpty) return;
+
+    final diskSlots = OxStateSecretCodec.extractSlots(raw);
+    for (final entry in diskSlots.entries) {
+      final slot = entry.key;
+      final val = entry.value;
+      if (val.isEmpty) continue;
+      if (isOxVaultWrapped(val)) {
+        _committedWrapped[slot] = val;
+        if (!_unlockedSecrets.containsKey(slot) &&
+            !_corruptedSlots.containsKey(slot)) {
+          _pendingUnlockSlots.add(slot);
+        }
+      } else {
+        _legacyUnmigratedOnDisk[slot] = val;
+        _unlockedSecrets[slot] = val;
+      }
+    }
+
+    final hydrated = _hydrateFromDiskMap(raw, scheduleMigrationIfNeeded: false);
+    if (_committedLogicalBase.isEmpty) {
+      _committedLogicalBase.addAll(hydrated);
+    }
+  }
+
+  Future<T> _enqueueSerial<T>(Future<T> Function() task) {
+    final completer = Completer<T>();
+    final prev = _serialTail;
+    late final Future<void> current;
+    Future<void> run() async {
+      try {
+        final value = await task();
+        completer.complete(value);
+      } catch (e, st) {
+        completer.completeError(e, st);
+      } finally {
+        if (identical(_serialTail, current)) {
+          _serialTail = null;
+        }
+      }
+    }
+
+    current = prev == null ? run() : prev.then((_) => run());
+    _serialTail = current;
+    return completer.future;
+  }
+
+  void _enqueueBackgroundWrap(Map<String, String> pendingWrap, int gen) {
+    unawaited(
+      _enqueueSerial<void>(() async {
+        final activeToWrap = <String, String>{};
+        for (final entry in pendingWrap.entries) {
+          final slot = entry.key;
+          if ((_slotRevision[slot] ?? 0) != gen) continue;
+          final cached = _wrappedCache[slot];
+          if (cached != null &&
+              cached.plaintext == entry.value &&
+              _committedWrapped[slot] == cached.wrapped) {
+            _sessionUnpersistedSecrets.remove(slot);
+            _slotWrapPending.remove(slot);
+            continue;
+          }
+          activeToWrap[slot] = entry.value;
+        }
+        if (activeToWrap.isEmpty) return;
+
+        Map<String, String> wrapped;
+        try {
+          wrapped = await _vault.wrapBatch(activeToWrap);
+        } catch (e) {
+          for (final slot in activeToWrap.keys) {
+            if ((_slotRevision[slot] ?? 0) == gen) {
+              _slotWrapPending.remove(slot);
+            }
+          }
+          _lastQueueError = e;
+          _setVaultError(_formatVaultError(e));
+          return;
+        }
+
+        var changed = false;
+        for (final entry in wrapped.entries) {
+          final slot = entry.key;
+          final plain = activeToWrap[slot] ?? '';
+          if (plain.isNotEmpty && entry.value.isNotEmpty) {
+            _wrappedCache[slot] = (plaintext: plain, wrapped: entry.value);
+          }
+          if ((_slotRevision[slot] ?? 0) != gen) continue;
+          _slotWrapPending.remove(slot);
+          _sessionUnpersistedSecrets.remove(slot);
+          if (plain.isEmpty || entry.value.isEmpty) continue;
+          _committedWrapped[slot] = entry.value;
+          _unlockedSecrets[slot] = plain;
+          _pendingUnlockSlots.remove(slot);
+          _corruptedSlots.remove(slot);
+          changed = true;
+        }
+        if (!changed) return;
+
+        final baseState = _committedLogicalBase.isNotEmpty
+            ? _committedLogicalBase
+            : await _readRawDiskMapAsync();
+        if (baseState.isEmpty) return;
+        final diskState = OxStateSecretCodec.buildDiskSafeState(
+          baseState,
+          resolveDiskValue: (slot, current) {
+            if (isOxVaultWrapped(current)) return current;
+            return _committedWrapped[slot] ?? '';
+          },
+        );
+        try {
+          await _writeAtomicAsync(diskState);
+          _lastQueueError = null;
+          _refreshVaultErrorFromCorrupted();
+        } catch (e) {
+          _lastQueueError = e;
+          _setVaultError('凭据密文写盘失败：$e');
+        }
+      }),
+    );
+  }
+
+  Future<void> _unlockAndMigrateOnDisk() async {
+    final raw = await _readRawDiskMapAsync();
+    _diskInitialized = true;
+    if (raw.isEmpty) return;
+
+    final diskSlots = OxStateSecretCodec.extractSlots(raw);
+    final wrappedOnDisk = <String, String>{};
+    final legacyPlainOnDisk = <String, String>{};
+
+    for (final entry in diskSlots.entries) {
+      final slot = entry.key;
+      final val = entry.value;
+      if (val.isEmpty) continue;
+      if (isOxVaultWrapped(val)) {
+        _legacyUnmigratedOnDisk.remove(slot);
+        _committedWrapped[slot] = val;
+        final cached = _wrappedCache[slot];
+        if (cached != null &&
+            cached.wrapped == val &&
+            _unlockedSecrets[slot] == cached.plaintext) {
+          _pendingUnlockSlots.remove(slot);
+          continue;
+        }
+        wrappedOnDisk[slot] = val;
+      } else {
+        legacyPlainOnDisk[slot] = val;
+        _legacyUnmigratedOnDisk[slot] = val;
+        if (!_sessionUnpersistedSecrets.containsKey(slot)) {
+          _unlockedSecrets[slot] = val;
+        }
+      }
+    }
+
+    if (wrappedOnDisk.isNotEmpty) {
+      try {
+        final unwrapped = await _vault.unwrapBatch(wrappedOnDisk);
+        for (final entry in unwrapped.entries) {
+          final slot = entry.key;
+          final item = entry.value;
+          final rawWrapped = wrappedOnDisk[slot]!;
+          switch (item.status) {
+            case OxUnwrapStatus.ok:
+              _unlockedSecrets[slot] = item.value;
+              _wrappedCache[slot] =
+                  (plaintext: item.value, wrapped: rawWrapped);
+              _pendingUnlockSlots.remove(slot);
+              _corruptedSlots.remove(slot);
+            case OxUnwrapStatus.plaintext:
+              _unlockedSecrets[slot] = item.value;
+              legacyPlainOnDisk[slot] = item.value;
+              _legacyUnmigratedOnDisk[slot] = item.value;
+              _pendingUnlockSlots.remove(slot);
+              _corruptedSlots.remove(slot);
+            case OxUnwrapStatus.empty:
+              _unlockedSecrets.remove(slot);
+              _pendingUnlockSlots.remove(slot);
+              _corruptedSlots.remove(slot);
+            case OxUnwrapStatus.corrupted:
+              _unlockedSecrets.remove(slot);
+              _pendingUnlockSlots.remove(slot);
+              _corruptedSlots[slot] = item.error.isEmpty
+                  ? '密文损坏或无法由当前设备密钥解封'
+                  : item.error;
+          }
+        }
+        _refreshVaultErrorFromCorrupted();
+      } catch (e) {
+        // Keystore 暂时不可达时保留磁盘原密文与待解封标记，不覆盖为空。
+        _pendingUnlockSlots.addAll(wrappedOnDisk.keys);
+        _setVaultError(_formatVaultError(e));
+      }
+    }
+
+    final hydratedDisk = _hydrateFromDiskMap(
+      raw,
+      scheduleMigrationIfNeeded: false,
+    );
+    for (final entry in hydratedDisk.entries) {
+      if ((_keyRevision[entry.key] ?? 0) == 0) {
+        _committedLogicalBase[entry.key] = entry.value;
+      }
+    }
+    if (_committedLogicalBase.isNotEmpty) {
+      final refreshedBase = OxStateSecretCodec.hydrateLogicalState(
+        _committedLogicalBase,
+        resolveMemoryValue: (slot, cur) {
+          if (cur.isEmpty && (_slotRevision[slot] ?? 0) == 0) {
+            return _unlockedSecrets[slot] ?? '';
+          }
+          return cur;
+        },
+      );
+      _committedLogicalBase
+        ..clear()
+        ..addAll(refreshedBase);
+    }
+
+    if (legacyPlainOnDisk.isNotEmpty) {
+      final toMigrate = <String, String>{
+        ...legacyPlainOnDisk,
+        for (final entry in _sessionUnpersistedSecrets.entries)
+          if (entry.value.isNotEmpty) entry.key: entry.value,
+      };
+      try {
+        final migrated = await _vault.wrapBatch(toMigrate);
+        for (final entry in migrated.entries) {
+          final slot = entry.key;
+          final plain = toMigrate[slot] ?? '';
+          if (plain.isNotEmpty && entry.value.isNotEmpty) {
+            _committedWrapped[slot] = entry.value;
+            _wrappedCache[slot] = (plaintext: plain, wrapped: entry.value);
+            _unlockedSecrets[slot] = plain;
+            _legacyUnmigratedOnDisk.remove(slot);
+            _sessionUnpersistedSecrets.remove(slot);
+            _slotWrapPending.remove(slot);
+            _pendingUnlockSlots.remove(slot);
+            _corruptedSlots.remove(slot);
+          }
+        }
+        _migrationFailed = false;
+        final latestRaw = await _readRawDiskMapAsync();
+        final mergedBase = <String, dynamic>{
+          ...(latestRaw.isEmpty ? raw : latestRaw),
+          for (final entry in _committedLogicalBase.entries)
+            if ((_keyRevision[entry.key] ?? 0) > 0)
+              entry.key: OxStateSecretCodec.deepCopyValue(entry.value),
+        };
+        final migratedDisk = OxStateSecretCodec.buildDiskSafeState(
+          mergedBase,
+          resolveDiskValue: (slot, current) {
+            if (isOxVaultWrapped(current)) return current;
+            return _committedWrapped[slot] ?? '';
+          },
+        );
+        await _writeAtomicAsync(migratedDisk);
+        _lastQueueError = null;
+        _refreshVaultErrorFromCorrupted();
+      } catch (e) {
+        // 迁移中断或通道不可用时保留原磁盘文件不动，禁止写新明文或清空旧凭据。
+        _migrationFailed = true;
+        _lastQueueError = e;
+        _setVaultError(_formatVaultError(e));
+      }
+    }
+  }
+
+  Map<String, dynamic> _hydrateFromDiskMap(
+    Map<String, dynamic> raw, {
+    required bool scheduleMigrationIfNeeded,
+  }) {
+    _diskInitialized = true;
+    var hasLegacyPlaintext = false;
+    final hydrated = OxStateSecretCodec.hydrateLogicalState(
+      raw,
+      resolveMemoryValue: (slot, rawDiskValue) {
+        if (rawDiskValue.isEmpty) {
+          if (!_slotWrapPending.contains(slot) &&
+              !_sessionUnpersistedSecrets.containsKey(slot)) {
+            _committedWrapped.remove(slot);
+            _unlockedSecrets.remove(slot);
+          }
+          return _sessionUnpersistedSecrets[slot] ??
+              _unlockedSecrets[slot] ??
+              '';
+        }
+        if (isOxVaultWrapped(rawDiskValue)) {
+          _legacyUnmigratedOnDisk.remove(slot);
+          if (_committedWrapped[slot] != rawDiskValue) {
+            _committedWrapped[slot] = rawDiskValue;
+            final cached = _wrappedCache[slot];
+            if (cached != null && cached.wrapped == rawDiskValue) {
+              _unlockedSecrets[slot] = cached.plaintext;
+              _pendingUnlockSlots.remove(slot);
+            } else {
+              _unlockedSecrets.remove(slot);
+              if (!_corruptedSlots.containsKey(slot)) {
+                _pendingUnlockSlots.add(slot);
+              }
+            }
+          } else if (!_unlockedSecrets.containsKey(slot) &&
+              !_corruptedSlots.containsKey(slot)) {
+            _pendingUnlockSlots.add(slot);
+          }
+          return _sessionUnpersistedSecrets[slot] ??
+              _unlockedSecrets[slot] ??
+              '';
+        }
+        // 旧版明文字段：内存态立即可用，记录待迁移状态并在后台排入加密迁移队列。
+        hasLegacyPlaintext = true;
+        _legacyUnmigratedOnDisk[slot] = rawDiskValue;
+        _unlockedSecrets[slot] = rawDiskValue;
+        return _sessionUnpersistedSecrets[slot] ?? rawDiskValue;
+      },
+    );
+
+    if (_committedLogicalBase.isEmpty) {
+      _committedLogicalBase.addAll(OxStateSecretCodec.deepCopyMap(hydrated));
+    }
+
+    if (hasLegacyPlaintext &&
+        scheduleMigrationIfNeeded &&
+        !_migrationFailed &&
+        !_migrationScheduled) {
+      _migrationScheduled = true;
+      unawaited(
+        initializeVault().whenComplete(() {
+          _migrationScheduled = false;
+        }),
+      );
+    }
+    return hydrated;
+  }
+
+  Future<Map<String, dynamic>> _readRawDiskMapAsync() async {
+    return _readRawDiskMapSync();
+  }
+
+  Map<String, dynamic> _readRawDiskMapSync() {
     try {
       final file = File(_filePath);
       if (!file.existsSync()) return <String, dynamic>{};
@@ -107,15 +1120,46 @@ class OxPersistenceService {
     }
   }
 
-  Future<void> save(Map<String, dynamic> state) async {
-    final file = File(_filePath);
-    await file.parent.create(recursive: true);
-    await file.writeAsString(jsonEncode(state));
+  String _nextTempFilePath() => '$_filePath.${pid}_${++_tempSeq}$_tempSuffix';
+
+  Future<void> _writeAtomicAsync(Map<String, dynamic> diskSafeState) async {
+    _writeAtomicSync(diskSafeState);
   }
 
-  void saveSync(Map<String, dynamic> state) {
+  void _writeAtomicSync(Map<String, dynamic> diskSafeState) {
+    OxStateSecretCodec.assertNoPlaintextSecrets(diskSafeState);
     final file = File(_filePath);
     file.parent.createSync(recursive: true);
-    file.writeAsStringSync(jsonEncode(state));
+    final temp = File(_nextTempFilePath());
+    try {
+      temp.writeAsStringSync(jsonEncode(diskSafeState), flush: true);
+      temp.renameSync(_filePath);
+    } catch (_) {
+      try {
+        if (temp.existsSync()) temp.deleteSync();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  void _refreshVaultErrorFromCorrupted() {
+    if (_corruptedSlots.isEmpty) {
+      _setVaultError(null);
+    } else {
+      _setVaultError(
+        '检测到 ${_corruptedSlots.length} 项加密凭据损坏或与当前设备密钥不匹配，请重新填写密钥。',
+      );
+    }
+  }
+
+  void _setVaultError(String? message) {
+    if (_lastVaultError == message) return;
+    _lastVaultError = message;
+    onVaultErrorChanged?.call(message);
+  }
+
+  static String _formatVaultError(Object error) {
+    if (error is OxVaultException) return error.message;
+    return error.toString();
   }
 }

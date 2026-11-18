@@ -32,8 +32,11 @@ class OxCard extends StatelessWidget {
     final double defaultPad =
         t.spacing.cardPadding < 20.0 ? 20.0 : t.spacing.cardPadding;
     final effectivePadding = padding ?? EdgeInsets.all(defaultPad);
-    final useChamfer = chamfered ?? highlighted;
+    final useChamfer =
+        chamfered ?? (highlighted && t.id == 'terminal_mono');
     final borderColor = highlighted ? c.accent : c.border;
+    final resolvedLeftAccent =
+        leftAccentColor ?? (highlighted ? c.accent : null);
 
     Widget surface;
     if (useChamfer) {
@@ -44,7 +47,7 @@ class OxCard extends StatelessWidget {
           child: CustomPaint(
             foregroundPainter: OxChamferBorderPainter(
               borderColor: highlighted ? c.accent : c.glassBorder,
-              leftAccentColor: leftAccentColor ?? (highlighted ? c.accent : null),
+              leftAccentColor: resolvedLeftAccent,
             ),
             child: Container(
               width: double.infinity,
@@ -55,7 +58,7 @@ class OxCard extends StatelessWidget {
           ),
         ),
       );
-    } else if (t.glass.blurSigma > 0) {
+    } else if (t.glass.blurSigma > 0 && !highlighted) {
       surface = DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: t.radius.cardBorderRadius,
@@ -81,9 +84,12 @@ class OxCard extends StatelessWidget {
         width: double.infinity,
         padding: effectivePadding,
         decoration: BoxDecoration(
-          color: c.surface,
+          color: highlighted ? c.accentSoft : c.surface,
           borderRadius: t.radius.cardBorderRadius,
-          border: Border.all(color: borderColor),
+          border: Border.all(
+            color: borderColor,
+            width: highlighted ? 1.4 : 1.0,
+          ),
           boxShadow: t.resolvedCardShadows,
         ),
         child: child,

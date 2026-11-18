@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -16,7 +18,10 @@ enum _VoiceStage {
 }
 
 class NotificationsPage extends StatefulWidget {
-  const NotificationsPage({super.key});
+  const NotificationsPage({super.key, this.providers});
+
+  /// 全局状态容器；传入后显示真实语音链路阶段与通知记录。
+  final OxAppProviders? providers;
 
   @override
   State<NotificationsPage> createState() => _NotificationsPageState();
@@ -31,6 +36,77 @@ class _NotificationsPageState extends State<NotificationsPage> {
   bool _bluetoothRoute = false;
   final bool _lockScreenControls = true;
   _VoiceStage _voiceStage = _VoiceStage.idle;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.voiceChain.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.voiceChain.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 真实语音阶段；没有 providers 时用本地演示阶段。
+  OxVoicePhase? get _livePhase => widget.providers?.voiceChain.phase;
+
+  /// 页面阶段映射到服务阶段。
+  OxVoicePhase _servicePhaseOf(_VoiceStage stage) {
+    switch (stage) {
+      case _VoiceStage.idle:
+        return OxVoicePhase.idle;
+      case _VoiceStage.recording:
+        return OxVoicePhase.recording;
+      case _VoiceStage.recognizing:
+        return OxVoicePhase.recognizing;
+      case _VoiceStage.thinking:
+        return OxVoicePhase.thinking;
+      case _VoiceStage.splitting:
+        return OxVoicePhase.segmenting;
+      case _VoiceStage.synthesizing:
+        return OxVoicePhase.synthesizing;
+      case _VoiceStage.playing:
+        return OxVoicePhase.playing;
+      case _VoiceStage.paused:
+        return OxVoicePhase.paused;
+    }
+  }
+
+  /// 服务阶段映射到页面阶段。
+  _VoiceStage _pageStageOf(OxVoicePhase phase) {
+    switch (phase) {
+      case OxVoicePhase.idle:
+      case OxVoicePhase.interrupted:
+      case OxVoicePhase.failed:
+        return _VoiceStage.idle;
+      case OxVoicePhase.recording:
+        return _VoiceStage.recording;
+      case OxVoicePhase.recognizing:
+        return _VoiceStage.recognizing;
+      case OxVoicePhase.thinking:
+        return _VoiceStage.thinking;
+      case OxVoicePhase.segmenting:
+        return _VoiceStage.splitting;
+      case OxVoicePhase.synthesizing:
+        return _VoiceStage.synthesizing;
+      case OxVoicePhase.playing:
+        return _VoiceStage.playing;
+      case OxVoicePhase.paused:
+        return _VoiceStage.paused;
+    }
+  }
+
+  /// 当前展示的阶段：有真实服务时用服务状态。
+  _VoiceStage get _displayStage {
+    final phase = _livePhase;
+    return phase == null ? _voiceStage : _pageStageOf(phase);
+  }
 
   String _voiceStageLabel(_VoiceStage s) {
     switch (s) {
@@ -54,6 +130,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   void _advanceVoiceStage() {
+    final chain = widget.providers?.voiceChain;
+    if (chain != null) {
+      // 真实服务：按状态机推进；不允许的转换会被拒绝。
+      final current = _displayStage;
+      final next = _VoiceStage.values[
+          (current.index + 1) % _VoiceStage.values.length];
+      chain.transitionTo(_servicePhaseOf(next));
+      if (mounted) setState(() {});
+      return;
+    }
     setState(() {
       final next = (_voiceStage.index + 1) % _VoiceStage.values.length;
       _voiceStage = _VoiceStage.values[next];
@@ -130,8 +216,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                   style: t.typography.cardTitle),
                             ),
                             OxBadge(
-                              label: _voiceStageLabel(_voiceStage),
-                              tone: _voiceStage == _VoiceStage.idle
+                              label: _voiceStageLabel(_displayStage),
+                              tone: _displayStage == _VoiceStage.idle
                                   ? OxBadgeTone.neutral
                                   : OxBadgeTone.accent,
                             ),
@@ -142,7 +228,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           spacing: 6,
                           runSpacing: 6,
                           children: _VoiceStage.values.map((st) {
-                            final active = st == _voiceStage;
+                            final active = st == _displayStage;
                             return OxBadge(
                               label: _voiceStageLabel(st),
                               tone: active

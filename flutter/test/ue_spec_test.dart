@@ -12,9 +12,9 @@ import 'package:orionekox/features/life/life_hub_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 
 void main() {
-  testWidgets('首页默认深色主题且字号倍率四方一致传播', (tester) async {
+  testWidgets('首页默认暖色主题且字号倍率四方一致传播', (tester) async {
     final providers = OxAppProviders();
-    expect(providers.themeController.value, OxThemeVariant.obsidianGlass);
+    expect(providers.themeController.value, OxThemeVariant.paperInk);
 
     double? observedFontSize;
     await tester.pumpWidget(

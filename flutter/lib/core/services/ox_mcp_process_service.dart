@@ -9,10 +9,12 @@ class OxMcpProcessService {
   OxMcpProcessService({
     required this.command,
     this.arguments = const <String>[],
+    this.environment = const <String, String>{},
   });
 
   final String command;
   final List<String> arguments;
+  final Map<String, String> environment;
 
   Process? _process;
   StreamSubscription<String>? _stdoutSub;
@@ -29,7 +31,11 @@ class OxMcpProcessService {
     status = OxMcpProcessStatus.starting;
     lastError = null;
     try {
-      final proc = await Process.start(command, arguments);
+      final proc = await Process.start(
+        command,
+        arguments,
+        environment: environment.isEmpty ? null : environment,
+      );
       _process = proc;
       status = OxMcpProcessStatus.running;
 

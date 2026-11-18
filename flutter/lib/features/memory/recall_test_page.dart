@@ -1,18 +1,30 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+/// 召回测试。
+///
+/// 输入关键词后调用当前 Agent 的真实记忆检索，展示命中的片段、
+/// 所属层与相关度。没有命中就如实说没有，不展示示例结果。
 class RecallTestPage extends StatefulWidget {
-  const RecallTestPage({super.key});
+  const RecallTestPage({super.key, this.providers});
+
+  /// 共享状态；传入后执行真实检索。
+  final OxAppProviders? providers;
 
   @override
   State<RecallTestPage> createState() => _RecallTestPageState();
 }
 
 class _RecallTestPageState extends State<RecallTestPage> {
-  final TextEditingController _queryCtrl =
-      TextEditingController(text: '窄屏顶栏标题应该多大？');
+  final TextEditingController _queryCtrl = TextEditingController();
+
+  /// 最近一次检索结果；null 表示还没检索。
+  List<OxMemoryFtsHit>? _hits;
+  String _lastQuery = '';
 
   @override
   void dispose() {
@@ -20,40 +32,111 @@ class _RecallTestPageState extends State<RecallTestPage> {
     super.dispose();
   }
 
+  /// 执行检索。
+  void _runSearch() {
+    final providers = widget.providers;
+    final query = _queryCtrl.text.trim();
+    if (providers == null || query.isEmpty) {
+      setState(() {
+        _hits = const <OxMemoryFtsHit>[];
+        _lastQuery = query;
+      });
+      return;
+    }
+    final hits = providers.memoryStore.search(
+      providers.currentAgentId,
+      query,
+    );
+    setState(() {
+      _hits = hits;
+      _lastQuery = query;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final hasLive = widget.providers != null;
+    final hits = _hits;
 
     return OxPageScaffold(
       title: '召回测试',
-      subtitle: '验证命中理由与相关度',
+      subtitle: hasLive ? '验证命中理由与相关度' : '未接入记忆库',
       children: [
         OxTextField(
           label: '测试问题',
+          hint: '输入关键词后点击检索',
           controller: _queryCtrl,
           onChanged: (_) => setState(() {}),
         ),
-        SizedBox(height: sp.md),
-        OxCard(
-          highlighted: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Row(
-                children: [
-                  Expanded(child: Text('命中 m3 · 360dp 窄屏布局规则')),
-                  OxBadge(label: '相关度 0.94', tone: OxBadgeTone.success),
-                ],
-              ),
-              SizedBox(height: sp.xs),
-              Text(
-                '命中原因：关键词“窄屏 / 顶栏标题”匹配 L2 结构化索引。',
+        SizedBox(height: sp.sm),
+        OxButton(
+          label: '检索',
+          expanded: true,
+          onPressed: hasLive && _queryCtrl.text.trim().isNotEmpty
+              ? _runSearch
+              : null,
+        ),
+        if (!hasLive) ...[
+          SizedBox(height: sp.xs),
+          Text('未接入记忆库，无法执行检索。', style: t.typography.bodyMuted),
+        ],
+        if (hits != null) ...[
+          SizedBox(height: sp.md),
+          if (hits.isEmpty)
+            OxCard(
+              child: Text(
+                _lastQuery.isEmpty
+                    ? '请输入关键词。'
+                    : '没有命中「$_lastQuery」的记忆。',
                 style: t.typography.bodyMuted,
               ),
-            ],
-          ),
-        ),
+            )
+          else ...[
+            Text(
+              '命中 ${hits.length} 条',
+              style: t.typography.label,
+            ),
+            SizedBox(height: sp.sm),
+            ...hits.map(
+              (hit) => Padding(
+                padding: EdgeInsets.only(bottom: sp.sm),
+                child: OxCard(
+                  highlighted: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '命中 ${hit.id} · ${hit.layer}',
+                              style: t.typography.cardTitle,
+                            ),
+                          ),
+                          OxBadge(
+                            label: '相关度 ${hit.rank.toStringAsFixed(2)}',
+                            tone: OxBadgeTone.success,
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: sp.xs),
+                      Text(hit.snippet, style: t.typography.bodyMuted),
+                      if (hit.sourceSession.isNotEmpty) ...[
+                        SizedBox(height: sp.xs),
+                        Text(
+                          '来源会话：${hit.sourceSession}',
+                          style: t.typography.topBarSubtitle,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ],
     );
   }

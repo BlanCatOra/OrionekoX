@@ -6,6 +6,58 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val targetPlatformProp = (project.findProperty("target-platform") as String?)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.toSet()
+    ?: emptySet()
+
+val requestedAbis: List<String> = when {
+    targetPlatformProp == setOf("android-arm64") -> listOf("arm64-v8a")
+    targetPlatformProp == setOf("android-x64") -> listOf("x86_64")
+    targetPlatformProp.containsAll(setOf("android-arm64", "android-x64")) ->
+        listOf("arm64-v8a", "x86_64")
+    else -> listOf("arm64-v8a", "x86_64")
+}
+
+val abiVersionSuffix: Int = when (requestedAbis.toSet()) {
+    setOf("arm64-v8a") -> 8
+    setOf("x86_64") -> 6
+    else -> 9
+}
+
+val signingProps = Properties().apply {
+    val propsFile = listOf(
+        rootProject.file("signing.local.properties"),
+        rootProject.file("../../signing.local.properties"),
+    ).firstOrNull { it.exists() }
+    propsFile?.inputStream()?.use { load(it) }
+}
+
+fun resolveSigningValue(primaryKey: String, fallbackKey: String): String? {
+    for (key in listOf(primaryKey, fallbackKey)) {
+        val v = signingProps.getProperty(key)
+            ?: (project.findProperty(key) as String?)
+            ?: System.getenv(key)
+        if (!v.isNullOrBlank()) return v.trim()
+    }
+    return null
+}
+
+val resolvedKeystoreFile = listOf(
+    rootProject.file("orioneko.keystore"),
+    rootProject.file("../../TMessagesProj/config/orioneko.keystore"),
+).firstOrNull { it.exists() }
+
+val resolvedStorePassword = resolveSigningValue("RELEASE_STORE_PASSWORD", "storePassword")
+val resolvedKeyAlias = resolveSigningValue("RELEASE_KEY_ALIAS", "keyAlias")
+val resolvedKeyPassword = resolveSigningValue("RELEASE_KEY_PASSWORD", "keyPassword")
+val hasLocalSigning = resolvedKeystoreFile != null &&
+    resolvedStorePassword != null &&
+    resolvedKeyAlias != null &&
+    resolvedKeyPassword != null
+
 android {
     namespace = "io.github.blancatora.orionekox"
     compileSdk = flutter.compileSdkVersion
@@ -20,45 +72,80 @@ android {
         applicationId = "io.github.blancatora.orionekox"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // 版本号由 pubspec.yaml 提供。拆分 APK 时 Flutter 会自动加上
-        // ABI 版本偏移：afat=9，afatArm64=8。
-        versionCode = flutter.versionCode
+        // 基础版本号由 pubspec.yaml 提供，末位按构建目标 ABI 派生：双架构=9，arm64=8，x86_64=6。
+        versionCode = flutter.versionCode * 10 + abiVersionSuffix
         versionName = flutter.versionName
+        ndk {
+            abiFilters.clear()
+            abiFilters.addAll(requestedAbis)
+        }
     }
 
-    // ABI 拆分由 Flutter 的 --split-per-abi 处理，它会自动加上 ABI 版本偏移：
-    // afat=9，afatArm64=8。Gradle 侧的 splits.abi 会与它冲突，不启用。
+    // 容器后端二进制：从产品仓库既有 jniLibs 打包进 APK。
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDirs(
+                rootProject.file("../../TMessagesProj/src/main/jniLibs"),
+            )
+        }
+    }
+
+    // 开启传统打包，使安装时将 .so 解压到 nativeLibraryDir，供 proot 可执行启动。
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            if (hasLocalSigning) {
+                storeFile = resolvedKeystoreFile
+                storePassword = resolvedStorePassword
+                keyAlias = resolvedKeyAlias
+                keyPassword = resolvedKeyPassword
+            }
+        }
+        if (hasLocalSigning) {
+            create("release") {
+                storeFile = resolvedKeystoreFile
+                storePassword = resolvedStorePassword
+                keyAlias = resolvedKeyAlias
+                keyPassword = resolvedKeyPassword
+            }
+        }
+    }
 
     buildTypes {
         debug {
             // 调试包使用独立包名后缀，可与正式包同时安装。
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            // 正式包使用本机签名；缺少配置时构建失败，不用调试签名冒充。
-            val keystoreFile = rootProject.file("orioneko.keystore")
-            val keystoreProps = rootProject.file("signing.local.properties")
-            if (keystoreFile.exists() && keystoreProps.exists()) {
-                val props = Properties().apply {
-                    keystoreProps.inputStream().use { load(it) }
-                }
-                signingConfigs {
-                    create("release") {
-                        storeFile = keystoreFile
-                        storePassword = props.getProperty("storePassword")
-                        keyAlias = props.getProperty("keyAlias")
-                        keyPassword = props.getProperty("keyPassword")
-                    }
-                }
-                signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasLocalSigning) {
+                signingConfigs.getByName("release")
             } else {
-                // 没有本机签名配置时使用调试签名，仅用于本机验证。
-                // 正式发布必须提供 signing.local.properties 与 orioneko.keystore。
-                signingConfig = signingConfigs.getByName("debug")
+                signingConfigs.getByName("debug")
             }
             isMinifyEnabled = false
             isShrinkResources = false
+        }
+    }
+}
+
+val requireReleaseSigning = (project.findProperty("requireReleaseSigning") as String?) == "true"
+if (requireReleaseSigning) {
+    tasks.configureEach {
+        if (name == "preReleaseBuild") {
+            doFirst {
+                if (!hasLocalSigning) {
+                    throw GradleException(
+                        "Release signing requires a local keystore and signing.local.properties or environment variables.",
+                    )
+                }
+            }
         }
     }
 }

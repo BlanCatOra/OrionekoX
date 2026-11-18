@@ -124,23 +124,54 @@ class OxOutboundAuditService {
     return record;
   }
 
+  /// 审计日志的临时文件后缀：写入先落它，再原子改名到目标路径。
+  ///
+  /// 审计记录是外发动作的唯一凭据，进程在写入中途被杀不能留下半截 JSON。
+  static const String _tempSuffix = '.tmp';
+
   Future<void> _persist() async {
     final file = auditFile;
     if (file == null) return;
     await file.parent.create(recursive: true);
     final encoded = jsonEncode(_memoryLog.map((e) => e.toJson()).toList());
-    await file.writeAsString(encoded, flush: true);
+    final temp = File('${file.path}$_tempSuffix');
+    await temp.writeAsString(encoded, flush: true);
+    await temp.rename(file.path);
   }
 
+  /// 读回审计记录。
+  ///
+  /// 文件缺失、为空或内容损坏时回落到内存日志，不抛异常——
+  /// 审计界面不能因为一次坏写就整页失败。
   Future<List<OxOutboundAuditRecord>> readBack() async {
     final file = auditFile;
-    if (file == null || !await file.exists()) {
+    if (file == null) return List<OxOutboundAuditRecord>.unmodifiable(_memoryLog);
+    try {
+      if (!await file.exists()) {
+        return List<OxOutboundAuditRecord>.unmodifiable(_memoryLog);
+      }
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) {
+        return List<OxOutboundAuditRecord>.unmodifiable(_memoryLog);
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        return List<OxOutboundAuditRecord>.unmodifiable(_memoryLog);
+      }
+      // 逐条解析：单条损坏（缺字段、时间戳非法、枚举名不匹配）
+      // 只跳过该条，不丢弃整份审计日志。
+      final out = <OxOutboundAuditRecord>[];
+      for (final item in decoded.whereType<Map<String, dynamic>>()) {
+        try {
+          out.add(OxOutboundAuditRecord.fromJson(item));
+        } catch (_) {
+          // 该条无法解析，跳过；其余记录仍然可读。
+        }
+      }
+      return out;
+    } catch (_) {
+      // 文件损坏或不可读：回落到内存日志，保证界面可用。
       return List<OxOutboundAuditRecord>.unmodifiable(_memoryLog);
     }
-    final raw = await file.readAsString();
-    final list = jsonDecode(raw) as List<dynamic>;
-    return list
-        .map((e) => OxOutboundAuditRecord.fromJson(e as Map<String, dynamic>))
-        .toList();
   }
 }

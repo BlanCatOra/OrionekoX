@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -40,7 +42,10 @@ class _WorkspaceFileNode {
 }
 
 class WorkspacePage extends StatefulWidget {
-  const WorkspacePage({super.key});
+  const WorkspacePage({super.key, this.providers});
+
+  /// 全局状态容器；传入后显示真实工作区文件。
+  final OxAppProviders? providers;
 
   @override
   State<WorkspacePage> createState() => _WorkspacePageState();
@@ -104,17 +109,107 @@ class _WorkspacePageState extends State<WorkspacePage> {
   @override
   void initState() {
     super.initState();
-    _editorController = TextEditingController(text: _files[0].content);
+    widget.providers?.addListener(_onChanged);
+    final initial = _source;
+    _editorController = TextEditingController(
+      text: initial.isEmpty ? '' : initial.first.content,
+    );
   }
 
   @override
   void dispose() {
+    widget.providers?.removeListener(_onChanged);
     _editorController.dispose();
     _previewScrollCtrl.dispose();
     super.dispose();
   }
 
-  _WorkspaceFileNode get _current => _files[_selectedIndex];
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 真实工作区文件；没有 providers 时为空。
+  List<_WorkspaceFileNode> get _liveFiles {
+    final store = widget.providers?.workspaceStore;
+    if (store == null) return const <_WorkspaceFileNode>[];
+    return store.files
+        .map(
+          (f) => _WorkspaceFileNode(
+            path: f.path,
+            kind: _kindOf(f.kind),
+            origin: _originOf(f.origin),
+            status: _statusOf(f.status),
+            content: f.content,
+            previousVersion: f.previousVersion,
+            selectedExcerpt: f.selectedExcerpt,
+          ),
+        )
+        .toList();
+  }
+
+  WorkspaceFileKind _kindOf(OxWorkspaceFileKind kind) {
+    switch (kind) {
+      case OxWorkspaceFileKind.code:
+        return WorkspaceFileKind.code;
+      case OxWorkspaceFileKind.image:
+        return WorkspaceFileKind.image;
+      case OxWorkspaceFileKind.pdf:
+        return WorkspaceFileKind.pdf;
+      case OxWorkspaceFileKind.html:
+        return WorkspaceFileKind.html;
+    }
+  }
+
+  WorkspaceOriginState _originOf(OxWorkspaceOrigin origin) {
+    switch (origin) {
+      case OxWorkspaceOrigin.originalReadOnly:
+        return WorkspaceOriginState.originalReadOnly;
+      case OxWorkspaceOrigin.agentModified:
+        return WorkspaceOriginState.agentModified;
+      case OxWorkspaceOrigin.snapshotReadOnly:
+        return WorkspaceOriginState.snapshotReadOnly;
+    }
+  }
+
+  WorkspaceAttachmentStatus _statusOf(OxWorkspaceStatus status) {
+    switch (status) {
+      case OxWorkspaceStatus.selecting:
+        return WorkspaceAttachmentStatus.selecting;
+      case OxWorkspaceStatus.processing:
+        return WorkspaceAttachmentStatus.processing;
+      case OxWorkspaceStatus.ready:
+        return WorkspaceAttachmentStatus.ready;
+      case OxWorkspaceStatus.failed:
+        return WorkspaceAttachmentStatus.failed;
+      case OxWorkspaceStatus.overLimit:
+        return WorkspaceAttachmentStatus.overLimit;
+      case OxWorkspaceStatus.missingOriginal:
+        return WorkspaceAttachmentStatus.missingOriginal;
+      case OxWorkspaceStatus.noPermission:
+        return WorkspaceAttachmentStatus.noPermission;
+    }
+  }
+
+  /// 当前数据源。
+  List<_WorkspaceFileNode> get _source =>
+      widget.providers == null ? _files : _liveFiles;
+
+  /// 当前选中文件；列表为空时返回占位对象，避免越界。
+  _WorkspaceFileNode get _current {
+    final list = _source;
+    if (list.isEmpty) {
+      return _WorkspaceFileNode(
+        path: '',
+        kind: WorkspaceFileKind.code,
+        origin: WorkspaceOriginState.originalReadOnly,
+        status: WorkspaceAttachmentStatus.missingOriginal,
+        content: '',
+        previousVersion: '',
+      );
+    }
+    final idx = _selectedIndex.clamp(0, list.length - 1);
+    return list[idx];
+  }
 
   bool get _isEditable =>
       _current.origin == WorkspaceOriginState.agentModified &&
@@ -176,8 +271,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   OxCard(
                     padding: EdgeInsets.zero,
                     child: Column(
-                      children: List<Widget>.generate(_files.length, (i) {
-                        final f = _files[i];
+                      children: List<Widget>.generate(_source.length, (i) {
+                        final f = _source[i];
                         return Column(
                           children: [
                             OxListTile(
@@ -201,7 +296,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                                 });
                               },
                             ),
-                            if (i < _files.length - 1)
+                            if (i < _source.length - 1)
                               Divider(color: c.border, height: 1),
                           ],
                         );

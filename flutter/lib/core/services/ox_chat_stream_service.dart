@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+
 /// 单次流式请求的独立取消句柄，避免跨请求共享布尔状态产生竞态。
 class OxStreamRequestHandle {
   HttpClient? client;
@@ -15,39 +17,242 @@ class OxStreamRequestHandle {
   }
 }
 
-/// SSE / HTTP 流式聊天客户端，支持独立请求句柄取消、按会话 ID 归档增量文本与异常保留。
+/// 一条工具调用的流式增量。
+///
+/// 分片协议中首个分片通常携带 `id` 与函数名，后续分片携带索引与参数片段；
+/// 整块下发协议可在完成事件中将 [replaceArguments] 置为 true 以完整参数定稿。
+class OxStreamToolCallDelta {
+  const OxStreamToolCallDelta({
+    required this.index,
+    this.hasExplicitIndex = true,
+    this.id = '',
+    this.name = '',
+    this.arguments = '',
+    this.replaceArguments = false,
+  });
+
+  /// 同一条调用在本次响应里的槽位序号。
+  final int index;
+
+  /// 服务端事件是否提供显式槽位索引。
+  final bool hasExplicitIndex;
+
+  /// 调用标识。
+  final String id;
+
+  /// 函数名。
+  final String name;
+
+  /// 参数片段或完整参数 JSON 字符串。
+  final String arguments;
+
+  /// 为 true 时用 [arguments] 替换已累积片段，避免完成事件重复追加。
+  final bool replaceArguments;
+
+  factory OxStreamToolCallDelta.fromProtocolDelta(OxProviderToolCallDelta d) {
+    return OxStreamToolCallDelta(
+      index: d.index,
+      hasExplicitIndex: d.hasExplicitIndex,
+      id: d.id,
+      name: d.name,
+      arguments: d.arguments,
+      replaceArguments: d.replaceArguments,
+    );
+  }
+
+  static OxStreamToolCallDelta fromJson(Map<String, dynamic> json) {
+    final fn = json['function'];
+    final fnMap = fn is Map ? Map<String, dynamic>.from(fn) : null;
+    return OxStreamToolCallDelta(
+      index: (json['index'] as num?)?.toInt() ?? 0,
+      hasExplicitIndex: true,
+      id: json['id'] is String ? json['id'] as String : '',
+      name: fnMap?['name'] is String ? fnMap!['name'] as String : '',
+      arguments: fnMap?['arguments'] is String
+          ? fnMap!['arguments'] as String
+          : '',
+    );
+  }
+}
+
+/// 一行 SSE 或单包响应解析出的增量，正文、思考、工具调用、内容块与流内错误分开。
+class OxStreamEvent {
+  const OxStreamEvent({
+    this.text = '',
+    this.thinking = '',
+    this.toolCalls = const <OxStreamToolCallDelta>[],
+    this.contentBlocks = const <OxProviderContentBlockDelta>[],
+    this.error = '',
+  });
+
+  /// 正文增量。
+  final String text;
+
+  /// 思考/推理增量。
+  final String thinking;
+
+  /// 工具调用增量。
+  final List<OxStreamToolCallDelta> toolCalls;
+
+  /// 内容块增量（含签名区块与块索引）。
+  final List<OxProviderContentBlockDelta> contentBlocks;
+
+  /// 流内错误消息。
+  final String error;
+
+  bool get isEmpty =>
+      text.isEmpty &&
+      thinking.isEmpty &&
+      toolCalls.isEmpty &&
+      contentBlocks.isEmpty &&
+      error.isEmpty;
+
+  factory OxStreamEvent.fromProtocolEvent(OxProviderStreamEvent e) {
+    return OxStreamEvent(
+      text: e.text,
+      thinking: e.thinking,
+      toolCalls: <OxStreamToolCallDelta>[
+        for (final tc in e.toolCalls)
+          OxStreamToolCallDelta.fromProtocolDelta(tc),
+      ],
+      contentBlocks: e.contentBlocks,
+      error: e.error,
+    );
+  }
+}
+
+/// SSE / HTTP 流式聊天客户端，支持独立请求句柄取消、按协议解析事件与异常保留。
 class OxChatStreamService {
   OxStreamRequestHandle? _activeHandle;
+  OxProviderProtocol? _nextProtocol;
+  int? _nextTimeoutSec;
+  void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
+  _nextOnContentBlock;
 
   /// 解析单行 SSE `data:` 负载并提取文本增量。
   static String? parseSseDataLine(String line) {
+    final event = parseSseEvent(line);
+    return event?.text;
+  }
+
+  /// 解析单行 SSE `data:` 负载，分出正文、思考、工具调用与流内错误。
+  ///
+  /// 传入 [protocol] 时按具体 Provider 协议解析；未传时保持通用兼容解析。
+  static OxStreamEvent? parseSseEvent(
+    String line, {
+    OxProviderProtocol? protocol,
+  }) {
     final trimmed = line.trim();
     if (!trimmed.startsWith('data:')) return null;
     final payload = trimmed.substring(5).trim();
     if (payload.isEmpty || payload == '[DONE]') return null;
-    if (payload.startsWith('{')) {
-      try {
-        final decoded = jsonDecode(payload);
-        if (decoded is Map<String, dynamic>) {
-          final delta = decoded['delta'] ?? decoded['text'] ?? decoded['content'];
-          if (delta is String) return delta;
-          final choices = decoded['choices'];
-          if (choices is List && choices.isNotEmpty) {
-            final first = choices.first;
-            if (first is Map<String, dynamic>) {
-              final deltaObj = first['delta'];
-              if (deltaObj is Map<String, dynamic> &&
-                  deltaObj['content'] is String) {
-                return deltaObj['content'] as String;
-              }
-            }
-          }
-        }
-      } catch (_) {
-        return payload;
-      }
+
+    if (protocol != null) {
+      final parsed = protocol.parseStreamEvent(payload);
+      return parsed == null ? null : OxStreamEvent.fromProtocolEvent(parsed);
     }
-    return payload;
+
+    if (!payload.startsWith('{')) {
+      return OxStreamEvent(text: payload);
+    }
+
+    Map<String, dynamic>? decoded;
+    try {
+      final raw = jsonDecode(payload);
+      if (raw is Map<String, dynamic>) decoded = raw;
+    } catch (_) {
+      return OxStreamEvent(text: payload);
+    }
+    if (decoded == null) return OxStreamEvent(text: payload);
+
+    final topDelta = decoded['delta'] ?? decoded['text'];
+    if (topDelta is String && topDelta.isNotEmpty) {
+      return OxStreamEvent(text: topDelta);
+    }
+
+    final choices = decoded['choices'];
+    if (choices is! List || choices.isEmpty) {
+      final topContent = decoded['content'];
+      if (topContent is String && topContent.isNotEmpty) {
+        return OxStreamEvent(text: topContent);
+      }
+      return null;
+    }
+
+    final first = choices.first;
+    if (first is! Map) return null;
+
+    final message = first['message'];
+    if (message is Map) {
+      return _eventFromDelta(Map<String, dynamic>.from(message));
+    }
+
+    final deltaObj = first['delta'];
+    if (deltaObj is! Map) return null;
+    return _eventFromDelta(Map<String, dynamic>.from(deltaObj));
+  }
+
+  static OxStreamEvent? _eventFromDelta(Map<String, dynamic> delta) {
+    final text = delta['content'];
+    final reasoning = delta['reasoning_content'] ?? delta['reasoning'];
+    final toolCalls = delta['tool_calls'];
+
+    final event = OxStreamEvent(
+      text: text is String ? text : '',
+      thinking: reasoning is String ? reasoning : '',
+      toolCalls: toolCalls is List
+          ? <OxStreamToolCallDelta>[
+              for (final tc in toolCalls)
+                if (tc is Map)
+                  OxStreamToolCallDelta.fromJson(Map<String, dynamic>.from(tc)),
+            ]
+          : const <OxStreamToolCallDelta>[],
+    );
+
+    if (event.isEmpty) return null;
+    return event;
+  }
+
+  /// 绑定具体 [protocol] 与 [timeoutSec] 后发起流式补全请求。
+  ///
+  /// 同步绑定后立即委托给 [streamCompletion]，保持子类对 [streamCompletion]
+  /// 的覆写签名完全兼容，同时避免跨异步等待共享状态。
+  Future<void> streamWithProtocol({
+    required OxProviderProtocol protocol,
+    int? timeoutSec,
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required Map<String, dynamic> body,
+    required String sessionId,
+    required void Function(String targetSessionId, String tokenDelta) onDelta,
+    required FutureOr<void> Function(String targetSessionId) onDone,
+    required void Function(String targetSessionId, String errorMessage) onError,
+    void Function(String targetSessionId, String thinkingDelta)? onThinking,
+    void Function(String targetSessionId, OxStreamToolCallDelta delta)?
+    onToolCall,
+    void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
+    onContentBlock,
+  }) {
+    _nextProtocol = protocol;
+    _nextTimeoutSec = timeoutSec;
+    _nextOnContentBlock = onContentBlock;
+    try {
+      return streamCompletion(
+        endpoint: endpoint,
+        headers: headers,
+        body: body,
+        sessionId: sessionId,
+        onDelta: onDelta,
+        onDone: onDone,
+        onError: onError,
+        onThinking: onThinking,
+        onToolCall: onToolCall,
+      );
+    } finally {
+      _nextProtocol = null;
+      _nextTimeoutSec = null;
+      _nextOnContentBlock = null;
+    }
   }
 
   Future<void> streamCompletion({
@@ -56,11 +261,24 @@ class OxChatStreamService {
     required Map<String, dynamic> body,
     required String sessionId,
     required void Function(String targetSessionId, String tokenDelta) onDelta,
-    required void Function(String targetSessionId) onDone,
+    required FutureOr<void> Function(String targetSessionId) onDone,
     required void Function(String targetSessionId, String errorMessage) onError,
+    void Function(String targetSessionId, String thinkingDelta)? onThinking,
+    void Function(String targetSessionId, OxStreamToolCallDelta delta)?
+    onToolCall,
   }) async {
+    final protocol = _nextProtocol;
+    final timeoutSec = _nextTimeoutSec;
+    final onContentBlock = _nextOnContentBlock;
+    _nextProtocol = null;
+    _nextTimeoutSec = null;
+    _nextOnContentBlock = null;
+
     final handle = OxStreamRequestHandle();
     final client = HttpClient();
+    if (timeoutSec != null && timeoutSec > 0) {
+      client.connectionTimeout = Duration(seconds: timeoutSec);
+    }
     handle.client = client;
     _activeHandle = handle;
 
@@ -75,23 +293,88 @@ class OxChatStreamService {
       final resp = await req.close();
       if (handle.cancelled) return;
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        final errBody = await _readErrorBodySafely(resp, handle);
         if (!handle.cancelled) {
-          onError(sessionId, '请求返回状态码 ${resp.statusCode}，已保留已接收文本。');
+          final detail = extractProtocolErrorDetail(errBody);
+          final message = detail.isEmpty
+              ? '请求返回状态码 ${resp.statusCode}，已保留已接收文本。'
+              : '请求返回状态码 ${resp.statusCode}（$detail），已保留已接收文本。';
+          onError(sessionId, message);
         }
         return;
       }
 
-      final lineStream =
-          resp.transform(utf8.decoder).transform(const LineSplitter());
+      final mimeType = resp.headers.contentType?.mimeType.toLowerCase() ?? '';
+      if (mimeType == 'application/json') {
+        final rawBody = await resp.transform(utf8.decoder).join();
+        if (handle.cancelled) return;
+        if (rawBody.trimLeft().startsWith('data:')) {
+          for (final line in const LineSplitter().convert(rawBody)) {
+            if (handle.cancelled) break;
+            final event = parseSseEvent(line, protocol: protocol);
+            if (event == null) continue;
+            if (_dispatchEvent(
+              event: event,
+              sessionId: sessionId,
+              handle: handle,
+              onDelta: onDelta,
+              onError: onError,
+              onThinking: onThinking,
+              onToolCall: onToolCall,
+              onContentBlock: onContentBlock,
+            )) {
+              return;
+            }
+          }
+        } else {
+          final parsed = protocol?.parseResponseBody(rawBody);
+          final event = parsed != null
+              ? OxStreamEvent.fromProtocolEvent(parsed)
+              : parseSseEvent('data: ${rawBody.trim()}');
+          if (event != null) {
+            if (_dispatchEvent(
+              event: event,
+              sessionId: sessionId,
+              handle: handle,
+              onDelta: onDelta,
+              onError: onError,
+              onThinking: onThinking,
+              onToolCall: onToolCall,
+              onContentBlock: onContentBlock,
+            )) {
+              return;
+            }
+          }
+        }
+        if (!handle.cancelled) {
+          await onDone(sessionId);
+        }
+        return;
+      }
+
+      final lineStream = resp
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
       await for (final line in lineStream) {
         if (handle.cancelled) break;
-        final delta = parseSseDataLine(line);
-        if (!handle.cancelled && delta != null && delta.isNotEmpty) {
-          onDelta(sessionId, delta);
+        final event = parseSseEvent(line, protocol: protocol);
+        if (event == null) continue;
+        if (handle.cancelled) break;
+        if (_dispatchEvent(
+          event: event,
+          sessionId: sessionId,
+          handle: handle,
+          onDelta: onDelta,
+          onError: onError,
+          onThinking: onThinking,
+          onToolCall: onToolCall,
+          onContentBlock: onContentBlock,
+        )) {
+          return;
         }
       }
       if (!handle.cancelled) {
-        onDone(sessionId);
+        await onDone(sessionId);
       }
     } catch (e) {
       if (!handle.cancelled) {
@@ -104,6 +387,55 @@ class OxChatStreamService {
         _activeHandle = null;
       }
     }
+  }
+
+  static bool _dispatchEvent({
+    required OxStreamEvent event,
+    required String sessionId,
+    required OxStreamRequestHandle handle,
+    required void Function(String targetSessionId, String tokenDelta) onDelta,
+    required void Function(String targetSessionId, String errorMessage) onError,
+    void Function(String targetSessionId, String thinkingDelta)? onThinking,
+    void Function(String targetSessionId, OxStreamToolCallDelta delta)?
+    onToolCall,
+    void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
+    onContentBlock,
+  }) {
+    if (handle.cancelled) return true;
+    if (event.error.isNotEmpty) {
+      onError(sessionId, event.error);
+      return true;
+    }
+    for (final cb in event.contentBlocks) {
+      onContentBlock?.call(sessionId, cb);
+    }
+    if (event.thinking.isNotEmpty) {
+      onThinking?.call(sessionId, event.thinking);
+    }
+    for (final tc in event.toolCalls) {
+      onToolCall?.call(sessionId, tc);
+    }
+    if (event.text.isNotEmpty) {
+      onDelta(sessionId, event.text);
+    }
+    return false;
+  }
+
+  static Future<String> _readErrorBodySafely(
+    HttpClientResponse resp,
+    OxStreamRequestHandle handle,
+  ) async {
+    final buf = StringBuffer();
+    try {
+      await for (final chunk in resp.transform(utf8.decoder)) {
+        if (handle.cancelled) break;
+        buf.write(chunk);
+        if (buf.length >= 4096) break;
+      }
+    } catch (_) {
+      // 忽略读取错误体时的连接异常。
+    }
+    return buf.toString();
   }
 
   void stop() {

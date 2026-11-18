@@ -105,32 +105,47 @@ class _OxButtonState extends State<OxButton> {
         borderColor = enabled ? c.danger : c.border;
         radius = t.radius.capsuleBorderRadius;
       case OxButtonTone.tintedCapsule:
-        bg = enabled ? c.accentSoft : c.disabledBg;
-        fg = enabled ? c.accent : c.disabledInk;
-        borderColor = enabled ? c.accent.withValues(alpha: 0.35) : c.border;
-        radius = t.radius.capsuleBorderRadius;
+        final isPaper = t.id == 'paper_ink';
+        bg = enabled
+            ? (isPaper ? const Color(0xFFF7EFDF) : c.accentSoft)
+            : c.disabledBg;
+        fg = enabled
+            ? (isPaper ? c.inkPrimary : c.accent)
+            : c.disabledInk;
+        borderColor = enabled
+            ? (isPaper
+                ? const Color(0xFFDBCEC0)
+                : c.accent.withValues(alpha: 0.35))
+            : c.border;
+        radius = t.radius.controlBorderRadius;
     }
 
-    final minHeight = widget.tone == OxButtonTone.ghost ? 40.0 : 44.0;
+    // 触控高度取设计令牌，不再按 tone 分档硬编码：
+    // 令牌 buttonMinHeight 是 48（Android Material 最小触控标准），
+    // 曾经这里写死 44 / ghost 40，令牌定义了却没人消费。
+    final minHeight = t.components.buttonMinHeight;
     final scale = _pressed && enabled ? 0.97 : 1.0;
 
     final isPrimary = widget.tone == OxButtonTone.primary;
     final isSecondary = widget.tone == OxButtonTone.secondary;
+    final useChamfer = isPrimary && t.id == 'terminal_mono';
 
     final innerBox = Container(
       constraints: BoxConstraints(minHeight: minHeight),
       padding: EdgeInsets.symmetric(horizontal: sp.lg, vertical: sp.sm),
-      decoration: isPrimary
+      decoration: useChamfer
           ? BoxDecoration(color: bg)
           : isSecondary
               ? const BoxDecoration(color: Color(0x00000000))
               : BoxDecoration(
                   color: bg,
                   borderRadius: radius,
-                  border: Border.all(
-                    color: borderColor,
-                    width: 1.0,
-                  ),
+                  border: borderColor.a > 0
+                      ? Border.all(
+                          color: borderColor,
+                          width: 1.0,
+                        )
+                      : null,
                 ),
       child: Row(
         mainAxisSize: widget.expanded ? MainAxisSize.max : MainAxisSize.min,
@@ -162,7 +177,7 @@ class _OxButtonState extends State<OxButton> {
       ),
     );
 
-    final Widget content = isPrimary
+    final Widget content = useChamfer
         ? ClipPath(
             clipper: const OxChamferClipper(primaryCut: 10, secondaryCut: 10),
             child: CustomPaint(

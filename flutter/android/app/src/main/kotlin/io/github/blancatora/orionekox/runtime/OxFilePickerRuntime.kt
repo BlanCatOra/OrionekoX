@@ -1,0 +1,156 @@
+package io.github.blancatora.orionekox.runtime
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+
+/**
+ * 文件选择器通道。
+ *
+ * 对应 Dart 侧 `OxFilePickerService` 的 `orionekox/file_picker`。
+ *
+ * 用 SAF（Storage Access Framework）而不是直接读路径：
+ * Android 10 起分区存储，外部路径基本读不到；SAF 返回 content:// URI，
+ * 用户授权什么就能读什么，不需要存储权限。
+ *
+ * 选中后把内容复制到应用私有目录再返回真实路径——Dart 侧要的是
+ * `File(path)` 能读的路径，content:// URI 它读不了。
+ *
+ * 失败一律用 `result.error` 带明确 code，由 Dart 侧映射成
+ * permissionDenied / error，不静默返回空列表假装用户取消。
+ */
+class OxFilePickerRuntime(private val activity: Activity) {
+
+    /** 进行中的请求；同一时间只允许一个选择器。 */
+    private var pending: MethodChannel.Result? = null
+
+    /** 请求码，避开 MainActivity 已用的。 */
+    private val requestCode = 0x0F11
+
+    fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "pickFiles" -> pickFiles(call, result)
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun pickFiles(call: MethodCall, result: MethodChannel.Result) {
+        if (pending != null) {
+            // 已有选择器在前台：不叠开第二个，如实报忙。
+            result.error("ALREADY_PICKING", "已有文件选择器在进行中", null)
+            return
+        }
+        val allowMultiple = call.argument<Boolean>("allowMultiple") ?: true
+        pending = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+        }
+        try {
+            activity.startActivityForResult(intent, requestCode)
+        } catch (t: Throwable) {
+            pending = null
+            result.error(
+                "PICKER_UNAVAILABLE",
+                t.message ?: t.javaClass.simpleName,
+                null,
+            )
+        }
+    }
+
+    /**
+     * 由 MainActivity 的 onActivityResult 转发。
+     *
+     * @return true 表示这次结果属于本通道。
+     */
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != this.requestCode) return false
+        val result = pending ?: return true
+        pending = null
+
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            // 用户取消：返回空列表，Dart 侧映射成 cancelled。
+            result.success(emptyList<String>())
+            return true
+        }
+
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) {
+            result.success(emptyList<String>())
+            return true
+        }
+
+        try {
+            val paths = uris.map { copyToCache(it) }
+            result.success(paths)
+        } catch (t: SecurityException) {
+            result.error(
+                "PERMISSION_DENIED",
+                t.message ?: "无法读取所选文件",
+                null,
+            )
+        } catch (t: Throwable) {
+            result.error(
+                "COPY_FAILED",
+                t.message ?: t.javaClass.simpleName,
+                null,
+            )
+        }
+        return true
+    }
+
+    /**
+     * 把 content:// URI 复制到应用私有目录，返回真实路径。
+     *
+     * 文件名优先取 SAF 提供的显示名；取不到就用 URI 末段。
+     * 同名文件加序号，不覆盖已有文件。
+     */
+    private fun copyToCache(uri: Uri): String {
+        val dir = File(activity.cacheDir, "picked").apply { mkdirs() }
+        val name = displayName(uri) ?: uri.lastPathSegment ?: "picked.bin"
+        var target = File(dir, name)
+        var n = 1
+        while (target.exists()) {
+            val dot = name.lastIndexOf('.')
+            target = if (dot > 0) {
+                File(dir, "${name.substring(0, dot)}_$n${name.substring(dot)}")
+            } else {
+                File(dir, "${name}_$n")
+            }
+            n++
+        }
+        val input = activity.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("无法打开所选文件")
+        input.use { ins ->
+            target.outputStream().use { out -> ins.copyTo(out) }
+        }
+        return target.absolutePath
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return try {
+            activity.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    companion object {
+        const val CHANNEL = "orionekox/file_picker"
+        const val REQUEST_CODE = 0x0F11
+    }
+}

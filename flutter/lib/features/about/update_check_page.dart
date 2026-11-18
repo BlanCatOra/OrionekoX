@@ -1,31 +1,69 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
-class UpdateCheckPage extends StatelessWidget {
+/// 检查更新。
+///
+/// 显示真实构建版本。当前没有远端更新源：Flutter 侧没有可用的发布
+/// 清单地址，因此不假装「已是最新」，而是如实说明未接入检查通道。
+class UpdateCheckPage extends StatefulWidget {
   const UpdateCheckPage({super.key});
 
   @override
+  State<UpdateCheckPage> createState() => _UpdateCheckPageState();
+}
+
+class _UpdateCheckPageState extends State<UpdateCheckPage> {
+  /// 是否已点过检查；点过才显示结果说明。
+  bool _checked = false;
+
+  @override
   Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+
     return OxPageScaffold(
       title: '检查更新',
-      subtitle: '当前 v0.9.4',
+      subtitle: '当前 $oxAppVersionLabel',
       children: [
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Expanded(child: Text('已是最新版本 v0.9.4')),
-                  OxBadge(label: '最新', tone: OxBadgeTone.success),
+                  Expanded(
+                    child: Text(
+                      '当前版本 $oxAppVersionLabel',
+                      style: t.typography.cardTitle,
+                    ),
+                  ),
+                  const OxBadge(
+                    label: '本地构建',
+                    tone: OxBadgeTone.neutral,
+                  ),
                 ],
               ),
-              const SizedBox(height: 12),
+              SizedBox(height: sp.sm),
+              Text(
+                '尚未接入远端更新源，无法在线比对是否有新版本。'
+                '需要更新时请从发布渠道获取新构建。',
+                style: t.typography.bodyMuted,
+              ),
+              if (_checked) ...[
+                SizedBox(height: sp.sm),
+                Text(
+                  '已检查：没有可用的更新源，未做任何网络请求。',
+                  style: t.typography.bodyMuted,
+                ),
+              ],
+              SizedBox(height: sp.md),
               OxButton(
                 label: '立即检查',
                 expanded: true,
-                onPressed: () {},
+                onPressed: () => setState(() => _checked = true),
               ),
             ],
           ),

@@ -2,11 +2,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class SessionListPage extends StatefulWidget {
-  const SessionListPage({super.key, this.onOpenSession});
+  const SessionListPage({super.key, this.onOpenSession, this.runtime});
 
   final void Function(String sessionId)? onOpenSession;
+
+  /// 聊天运行时；传入后显示真实会话列表，为空时保持原有演示数据。
+  final OxChatRuntimeController? runtime;
 
   @override
   State<SessionListPage> createState() => _SessionListPageState();
@@ -18,7 +22,39 @@ class _SessionListPageState extends State<SessionListPage> {
   bool _batchMode = false;
   final Set<String> _selected = <String>{};
 
-  static const List<Map<String, String>> _sessions = <Map<String, String>>[
+  @override
+  void initState() {
+    super.initState();
+    widget.runtime?.addListener(_onRuntimeChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.runtime?.removeListener(_onRuntimeChanged);
+    super.dispose();
+  }
+
+  void _onRuntimeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 真实会话列表；没有 runtime 时退回演示数据。
+  List<Map<String, String>> get _sessions {
+    final runtime = widget.runtime;
+    if (runtime == null) return _demoSessions;
+    return runtime.sessions
+        .map(
+          (s) => <String, String>{
+            'id': s.id,
+            'title': s.title,
+            'agent': runtime.agentLabelOf(s.agentId),
+            'time': s.updatedAt,
+          },
+        )
+        .toList();
+  }
+
+  static const List<Map<String, String>> _demoSessions = <Map<String, String>>[
     <String, String>{
       'id': 's9',
       'title': '项目资料与生活记录',
@@ -39,6 +75,20 @@ class _SessionListPageState extends State<SessionListPage> {
     },
   ];
 
+  /// 删除选中会话。有 runtime 时走真实删除，否则只清本地选择。
+  void _deleteSelected() {
+    final runtime = widget.runtime;
+    if (runtime != null) {
+      for (final id in _selected.toList()) {
+        runtime.deleteSession(id);
+      }
+    }
+    setState(() {
+      _selected.clear();
+      _batchMode = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -53,13 +103,26 @@ class _SessionListPageState extends State<SessionListPage> {
       title: '全部会话',
       subtitle: '按$_groupBy分组 · ${filtered.length} 条',
       showBack: false,
-      trailing: OxButton(
-        label: _batchMode ? '完成' : '批量',
-        tone: OxButtonTone.ghost,
-        onPressed: () => setState(() {
-          _batchMode = !_batchMode;
-          _selected.clear();
-        }),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_batchMode && _selected.isNotEmpty) ...[
+            OxButton(
+              label: '删除 ${_selected.length}',
+              tone: OxButtonTone.ghost,
+              onPressed: _deleteSelected,
+            ),
+            SizedBox(width: sp.xs),
+          ],
+          OxButton(
+            label: _batchMode ? '完成' : '批量',
+            tone: OxButtonTone.ghost,
+            onPressed: () => setState(() {
+              _batchMode = !_batchMode;
+              _selected.clear();
+            }),
+          ),
+        ],
       ),
       children: [
         OxTextField(

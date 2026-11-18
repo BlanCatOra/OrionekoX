@@ -2,24 +2,89 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class QuoteForwardPage extends StatefulWidget {
-  const QuoteForwardPage({super.key});
+  const QuoteForwardPage({super.key, this.runtime});
+
+  /// 聊天运行时；传入后引用与目标会话都来自真实数据。
+  final OxChatRuntimeController? runtime;
 
   @override
   State<QuoteForwardPage> createState() => _QuoteForwardPageState();
 }
 
 class _QuoteForwardPageState extends State<QuoteForwardPage> {
-  String _targetSession = '架构审阅会话';
-  final TextEditingController _noteController = TextEditingController(
-    text: '请基于这段令牌约束继续检查生活模块。',
-  );
+  /// 选中的目标会话标识；空表示未选。
+  String _targetSessionId = '';
+  final TextEditingController _noteController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.runtime?.addListener(_onChanged);
+  }
 
   @override
   void dispose() {
+    widget.runtime?.removeListener(_onChanged);
     _noteController.dispose();
     super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 被引用的消息：优先高亮消息，其次最后一条助手消息。
+  OxChatMessage? get _quoted {
+    final runtime = widget.runtime;
+    if (runtime == null) return null;
+    final highlighted = runtime.highlightedMessageId;
+    if (highlighted != null) {
+      final idx = runtime.messages.indexWhere((m) => m.id == highlighted);
+      if (idx >= 0) return runtime.messages[idx];
+    }
+    for (var i = runtime.messages.length - 1; i >= 0; i--) {
+      if (!runtime.messages[i].isUser) return runtime.messages[i];
+    }
+    return null;
+  }
+
+  /// 引用文本：真实消息正文，没有时为空。
+  String get _quoteText => _quoted?.text ?? '';
+
+  /// 可转发的目标会话（排除当前会话）。
+  List<OxChatSessionMeta> get _targets {
+    final runtime = widget.runtime;
+    if (runtime == null) return const <OxChatSessionMeta>[];
+    return runtime.sessions
+        .where((s) => s.id != runtime.activeSessionId)
+        .toList();
+  }
+
+  /// 执行转发：把引用与附加说明作为新消息发到目标会话。
+  ///
+  /// 只切换会话并写入草稿，不自动发送——发送仍由用户在聊天页确认。
+  void _forward() {
+    final runtime = widget.runtime;
+    if (runtime == null || _targetSessionId.isEmpty) return;
+    final quote = _quoteText;
+    final note = _noteController.text.trim();
+    final body = StringBuffer();
+    if (quote.isNotEmpty) body.writeln('> $quote');
+    if (note.isNotEmpty) body.writeln(note);
+    runtime.switchSession(_targetSessionId);
+    runtime.saveDraft(body.toString().trim());
+    Navigator.of(context).maybePop();
+  }
+
+  /// 目标会话显示名。
+  String get _targetLabel {
+    if (widget.runtime == null) return '架构审阅会话';
+    if (_targetSessionId.isEmpty) return '未选择';
+    final match = _targets.where((s) => s.id == _targetSessionId);
+    return match.isEmpty ? '未选择' : match.first.title;
   }
 
   @override
@@ -38,7 +103,9 @@ class _QuoteForwardPageState extends State<QuoteForwardPage> {
               Text('已选引用片段', style: t.typography.label),
               SizedBox(height: sp.xs),
               Text(
-                '“OxGlassSurface 的 tier 必须是 OxGlassBlurTier 枚举，不能传整数。”',
+                widget.runtime == null
+                    ? '“OxGlassSurface 的 tier 必须是 OxGlassBlurTier 枚举，不能传整数。”'
+                    : (_quoteText.isEmpty ? '当前没有可引用的消息' : '“$_quoteText”'),
                 style: t.typography.body,
               ),
             ],
@@ -58,23 +125,52 @@ class _QuoteForwardPageState extends State<QuoteForwardPage> {
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
-            children: <String>['架构审阅会话', '日常整理会话', '新开独立会话'].map((s) {
-              final selected = s == _targetSession;
-              return OxListTile(
-                title: s,
-                trailing: selected
-                    ? const OxBadge(label: '已选', tone: OxBadgeTone.accent)
-                    : null,
-                onTap: () => setState(() => _targetSession = s),
-              );
-            }).toList(),
+            children: widget.runtime == null
+                ? <String>['架构审阅会话', '日常整理会话', '新开独立会话'].map((s) {
+                    final selected = s == _targetLabel;
+                    return OxListTile(
+                      title: s,
+                      trailing: selected
+                          ? const OxBadge(
+                              label: '已选',
+                              tone: OxBadgeTone.accent,
+                            )
+                          : null,
+                      onTap: () => setState(() {}),
+                    );
+                  }).toList()
+                : _targets.isEmpty
+                    ? <Widget>[
+                        const OxListTile(
+                          title: '没有其他会话可转发',
+                          subtitle: '先创建另一个会话再回来。',
+                        ),
+                      ]
+                    : _targets.map((session) {
+                        final selected = session.id == _targetSessionId;
+                        return OxListTile(
+                          title: session.title,
+                          trailing: selected
+                              ? const OxBadge(
+                                  label: '已选',
+                                  tone: OxBadgeTone.accent,
+                                )
+                              : null,
+                          onTap: () =>
+                              setState(() => _targetSessionId = session.id),
+                        );
+                      }).toList(),
           ),
         ),
         SizedBox(height: sp.lg),
         OxButton(
-          label: '转发到「$_targetSession」',
+          label: '转发到「$_targetLabel」',
           expanded: true,
-          onPressed: () => Navigator.of(context).maybePop(),
+          onPressed: widget.runtime == null
+              ? () => Navigator.of(context).maybePop()
+              : (_targetSessionId.isEmpty
+                  ? null
+                  : () => _forward()),
         ),
       ],
     );

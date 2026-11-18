@@ -1,36 +1,121 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
-class MemorySourcePage extends StatelessWidget {
-  const MemorySourcePage({super.key});
+/// 记忆来源追溯。
+///
+/// 展示指定记忆的记录内容、所属层、来源会话与更新时间。
+/// 未传 providers 或找不到该 id 时显示空态，不编造来源。
+class MemorySourcePage extends StatefulWidget {
+  const MemorySourcePage({super.key, this.providers, this.memoryId});
+
+  /// 共享状态；传入后按 id 查真实记忆。
+  final OxAppProviders? providers;
+
+  /// 要追溯的记忆 id；为空时取当前 Agent 的第一条。
+  final String? memoryId;
+
+  @override
+  State<MemorySourcePage> createState() => _MemorySourcePageState();
+}
+
+class _MemorySourcePageState extends State<MemorySourcePage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 目标记忆；找不到时为 null。
+  OxMemoryRecord? get _record {
+    final providers = widget.providers;
+    if (providers == null) return null;
+    final records = providers.memoryStore.recordsOf(providers.currentAgentId);
+    if (records.isEmpty) return null;
+    final id = widget.memoryId;
+    if (id == null || id.isEmpty) return records.first;
+    for (final r in records) {
+      if (r.id == id) return r;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final hasLive = widget.providers != null;
+    final record = _record;
 
     return OxPageScaffold(
       title: '记忆来源追溯',
-      subtitle: 'm1 → 示例会话 · 项目资料',
+      subtitle: !hasLive
+          ? 'm1 → 示例会话 · 项目资料'
+          : (record == null ? '未找到该记忆' : '${record.layer.label} · ${record.id}'),
       children: [
-        OxCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const OxBadge(label: '原话摘录', tone: OxBadgeTone.accent),
-              SizedBox(height: sp.sm),
-              Text(
-                '“不要用 package:material_ui/material_ui.dart，Flutter 3.50 已废弃。”',
-                style: t.typography.body,
-              ),
-              SizedBox(height: sp.sm),
-              Text('来源文件：项目资料.md · 2026-11-14 17:26',
-                  style: t.typography.topBarSubtitle),
-            ],
+        if (hasLive && record == null)
+          OxCard(
+            child: Text(
+              widget.memoryId == null || widget.memoryId!.isEmpty
+                  ? '当前 Agent 还没有记忆记录，无法追溯来源。'
+                  : '找不到 id 为 ${widget.memoryId} 的记忆，可能已被删除。',
+              style: t.typography.bodyMuted,
+            ),
+          )
+        else if (record != null)
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                OxBadge(
+                  label: record.layer.label,
+                  tone: OxBadgeTone.accent,
+                ),
+                SizedBox(height: sp.sm),
+                Text(record.content, style: t.typography.body),
+                SizedBox(height: sp.sm),
+                Text(
+                  '来源会话：'
+                  '${record.sourceSession.isEmpty ? '未记录' : record.sourceSession}'
+                  ' · ${record.updatedAt.isEmpty ? '时间未知' : record.updatedAt}',
+                  style: t.typography.topBarSubtitle,
+                ),
+              ],
+            ),
+          )
+        else
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const OxBadge(label: '原话摘录', tone: OxBadgeTone.accent),
+                SizedBox(height: sp.sm),
+                Text(
+                  '“不要用 package:material_ui/material_ui.dart，'
+                  'Flutter 3.50 已废弃。”',
+                  style: t.typography.body,
+                ),
+                SizedBox(height: sp.sm),
+                Text(
+                  '来源文件：项目资料.md · 2026-11-14 17:26',
+                  style: t.typography.topBarSubtitle,
+                ),
+              ],
+            ),
           ),
-        ),
       ],
     );
   }

@@ -4,6 +4,9 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 enum _ToolViewTab { catalog, chain, matrix }
 
@@ -59,7 +62,13 @@ class _ChainStep {
 }
 
 class ToolExecutionChainPage extends StatefulWidget {
-  const ToolExecutionChainPage({super.key});
+  const ToolExecutionChainPage({super.key, this.providers, this.runtime});
+
+  /// 共享状态；传入后工具目录读真实注册表。
+  final OxAppProviders? providers;
+
+  /// 聊天运行时；传入后链路读当前会话的真实工具调用。
+  final OxChatRuntimeController? runtime;
 
   @override
   State<ToolExecutionChainPage> createState() => _ToolExecutionChainPageState();
@@ -70,7 +79,86 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   _ToolSource _sourceTab = _ToolSource.builtin;
   final Set<String> _expandedSteps = <String>{'st2', 'st3'};
 
-  final List<_ToolCatalogItem> _catalog = <_ToolCatalogItem>[
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onChanged);
+    widget.runtime?.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.removeListener(_onChanged);
+    widget.runtime?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 工具目录：有 providers 时来自真实注册表，否则用演示条目。
+  List<_ToolCatalogItem> get _catalog {
+    final registry = widget.providers?.toolRegistry;
+    if (registry == null) return _demoCatalog;
+    return registry.tools.map((spec) {
+      return _ToolCatalogItem(
+        id: spec.name,
+        name: spec.name,
+        source: _sourceOf(spec.source),
+        description: spec.description,
+        capabilities: spec.permissions,
+        dangerous: spec.policy == OxToolPolicy.deny,
+        enabled: spec.enabled,
+      );
+    }).toList();
+  }
+
+  /// 链路步骤：有 runtime 时来自当前会话的真实工具调用。
+  List<_ChainStep> get _chainSteps {
+    final runtime = widget.runtime;
+    if (runtime == null) return _demoChainSteps;
+    final steps = <_ChainStep>[];
+    var index = 0;
+    for (final message in runtime.messages) {
+      for (final trace in message.toolChain) {
+        index++;
+        steps.add(
+          _ChainStep(
+            id: trace.callId.isEmpty ? 'step-$index' : trace.callId,
+            stepNumber: index,
+            toolName: trace.toolName,
+            capability: trace.argsSummary,
+            args: trace.argsSummary,
+            output: trace.outputSummary,
+            durationMs: trace.durationMs,
+            status: trace.success
+                ? _ChainStepStatus.success
+                : _ChainStepStatus.failed,
+            failureCategory: trace.isError ? '执行错误' : null,
+          ),
+        );
+      }
+    }
+    return steps;
+  }
+
+  /// 注册表来源映射到页面来源。
+  _ToolSource _sourceOf(OxToolSource source) {
+    switch (source) {
+      case OxToolSource.builtin:
+        return _ToolSource.builtin;
+      case OxToolSource.mcp:
+        return _ToolSource.mcp;
+      case OxToolSource.skill:
+        return _ToolSource.skills;
+    }
+  }
+
+  /// 演示目录：仅在没有 providers 时使用。
+  List<_ToolCatalogItem> get _demoCatalog => _demoCatalogData;
+
+  static final List<_ToolCatalogItem> _demoCatalogData = <_ToolCatalogItem>[
     _ToolCatalogItem(
       id: 't1',
       name: 'workspace_reader',
@@ -125,7 +213,10 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     ),
   ];
 
-  final List<_ChainStep> _chainSteps = <_ChainStep>[
+  /// 演示链路：仅在没有 runtime 时使用。
+  List<_ChainStep> get _demoChainSteps => _demoChainData;
+
+  static final List<_ChainStep> _demoChainData = <_ChainStep>[
     _ChainStep(
       id: 'st1',
       stepNumber: 1,
@@ -286,6 +377,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                             );
                             if (!ok) return;
                           }
+                          // 对话框关闭期间页面可能已被销毁，setState 前必须确认。
+                          if (!mounted) return;
                           setState(() => tool.enabled = v);
                         },
                       ),
@@ -418,6 +511,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                                 destructive: true,
                               );
                               if (!ok) return;
+                              // 对话框关闭期间页面可能已被销毁，setState 前必须确认。
+                              if (!mounted) return;
                               setState(() {
                                 step.status = _ChainStepStatus.success;
                                 step.durationMs = 418;
@@ -503,6 +598,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                               );
                               if (!ok) return;
                             }
+                            // 对话框关闭期间页面可能已被销毁，setState 前必须确认。
+                            if (!mounted) return;
                             setState(() => rowMap[col] = !allowed);
                           },
                           child: Container(

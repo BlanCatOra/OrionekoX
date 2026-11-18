@@ -1,25 +1,117 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
-class ExternalConnectionsPage extends StatelessWidget {
-  const ExternalConnectionsPage({super.key});
+/// 外部连接。
+///
+/// 展示本应用记录的无线调试配对状态。状态只来自本应用自己的记录：
+/// 用户在系统设置里取消配对时应用不会知道，界面必须说明这一点。
+/// 未传 providers 时保留原有演示条目。
+class ExternalConnectionsPage extends StatefulWidget {
+  const ExternalConnectionsPage({super.key, this.providers});
+
+  /// 共享状态；传入后读真实配对记录。
+  final OxAppProviders? providers;
+
+  @override
+  State<ExternalConnectionsPage> createState() =>
+      _ExternalConnectionsPageState();
+}
+
+class _ExternalConnectionsPageState extends State<ExternalConnectionsPage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  OxBadgeTone _tone(OxWirelessState s) {
+    switch (s) {
+      case OxWirelessState.connected:
+        return OxBadgeTone.success;
+      case OxWirelessState.paired:
+        return OxBadgeTone.accent;
+      case OxWirelessState.off:
+        return OxBadgeTone.warning;
+      case OxWirelessState.notPaired:
+        return OxBadgeTone.neutral;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final providers = widget.providers;
+    final hasLive = providers != null;
+    final record = providers?.wirelessPairing ??
+        const OxWirelessPairingRecord();
+
     return OxPageScaffold(
       title: '外部连接',
-      subtitle: '局域网主机与设备配对',
+      subtitle: hasLive ? '本应用记录的配对状态' : '局域网主机与设备配对',
       children: [
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: OxListTile(
-            title: 'home-server.local:8080',
-            subtitle: '已配对 · mTLS 校验通过',
-            trailing: const OxBadge(label: '已连接', tone: OxBadgeTone.success),
-            onTap: () {},
+        if (!hasLive)
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: 'home-server.local:8080',
+              subtitle: '已配对 · mTLS 校验通过（演示数据）',
+              trailing: const OxBadge(
+                label: '已连接',
+                tone: OxBadgeTone.success,
+              ),
+            ),
+          )
+        else ...[
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: record.hasTarget ? record.target : '尚未配对',
+              subtitle: record.note,
+              trailing: OxBadge(
+                label: record.state.label,
+                tone: _tone(record.state),
+              ),
+            ),
           ),
-        ),
+          SizedBox(height: sp.md),
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('状态来源', style: t.typography.cardTitle),
+                SizedBox(height: sp.xs),
+                Text(
+                  '这里显示的是本应用自己的记录，不是系统权威状态。'
+                  '在系统设置里取消配对时，本应用不会自动知道。',
+                  style: t.typography.bodyMuted,
+                ),
+                if (record.hasTarget) ...[
+                  SizedBox(height: sp.sm),
+                  OxButton(
+                    label: '清除配对记录',
+                    tone: OxButtonTone.secondary,
+                    onPressed: () => providers.clearWirelessPairing(),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

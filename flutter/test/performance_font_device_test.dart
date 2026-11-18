@@ -113,7 +113,7 @@ void main() {
         home: Scaffold(
           body: ValueListenableBuilder<String>(
             valueListenable: notifier,
-            builder: (_, streamText, __) {
+            builder: (_, streamText, _) {
               return ListView(
                 children: [
                   _BuildCounterWidget(

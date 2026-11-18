@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -43,7 +45,10 @@ class _LifeEntry {
 }
 
 class LifeHubPage extends StatefulWidget {
-  const LifeHubPage({super.key});
+  const LifeHubPage({super.key, this.providers});
+
+  /// 全局状态容器；传入后显示真实生活条目。
+  final OxAppProviders? providers;
 
   @override
   State<LifeHubPage> createState() => _LifeHubPageState();
@@ -62,6 +67,56 @@ class _LifeHubPageState extends State<LifeHubPage> {
   String _coMode = '共读';
   String _coMaterial = '《存在与时间》第三章';
   String _coAgent = 'researcher';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onProvidersChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.removeListener(_onProvidersChanged);
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onProvidersChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 真实生活条目：有 providers 时来自共享存储。
+  List<_LifeEntry> get _liveEntries {
+    final store = widget.providers?.lifeStore;
+    if (store == null) return const <_LifeEntry>[];
+    return store.entries
+        .map(
+          (e) => _LifeEntry(
+            id: e.id,
+            module: _moduleOf(e.module),
+            title: e.title,
+            detail: e.detail,
+            metaTag: e.metaTag,
+            timestampLabel: e.timestampLabel,
+            done: e.done,
+            agentProposal:
+                e.agentProposal.isEmpty ? null : e.agentProposal,
+          ),
+        )
+        .toList();
+  }
+
+  /// 存储模块映射到页面模块：两者枚举名一一对应。
+  _LifeModule _moduleOf(OxLifeModule module) {
+    return _LifeModule.values.firstWhere(
+      (m) => m.name == module.name,
+      orElse: () => _LifeModule.todos,
+    );
+  }
+
+  /// 当前数据源。
+  List<_LifeEntry> get _source =>
+      widget.providers == null ? _entries : _liveEntries;
 
   final List<_LifeEntry> _entries = <_LifeEntry>[
     _LifeEntry(
@@ -142,12 +197,6 @@ class _LifeHubPageState extends State<LifeHubPage> {
     ),
   ];
 
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
   String _moduleLabel(_LifeModule m) {
     switch (m) {
       case _LifeModule.todos:
@@ -177,7 +226,7 @@ class _LifeHubPageState extends State<LifeHubPage> {
 
   List<_LifeEntry> get _filteredEntries {
     final q = _searchQuery.trim().toLowerCase();
-    final list = _entries.where((e) {
+    final list = _source.where((e) {
       if (e.module != _module) return false;
       if (_module == _LifeModule.todos) {
         if (_statusFilter == '未完成' && e.done) return false;
@@ -209,15 +258,27 @@ class _LifeHubPageState extends State<LifeHubPage> {
   }
 
   void _deleteEntry(String id) {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.lifeStore.remove(id);
+      providers.persistNow();
+    }
     setState(() {
-      _entries.removeWhere((e) => e.id == id);
+      if (providers == null) _entries.removeWhere((e) => e.id == id);
       _selectedIds.remove(id);
     });
   }
 
   void _deleteSelected() {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.lifeStore.removeAll(_selectedIds);
+      providers.persistNow();
+    }
     setState(() {
-      _entries.removeWhere((e) => _selectedIds.contains(e.id));
+      if (providers == null) {
+        _entries.removeWhere((e) => _selectedIds.contains(e.id));
+      }
       _selectedIds.clear();
       _multiSelect = false;
     });

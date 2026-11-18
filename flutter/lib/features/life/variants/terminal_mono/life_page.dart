@@ -127,7 +127,7 @@ class _TerminalMonoLifePageState extends State<TerminalMonoLifePage> {
         Expanded(
           flex: 6,
           child: Container(
-            height: 108,
+            constraints: const BoxConstraints(minHeight: 108),
             padding: EdgeInsets.all(sp.cardPadding),
             decoration: BoxDecoration(
               color: c.surface,

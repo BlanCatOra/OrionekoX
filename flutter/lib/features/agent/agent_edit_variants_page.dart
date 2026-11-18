@@ -1,0 +1,165 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent_edit/variants/obsidian_glass/agent_edit_page.dart';
+import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
+import 'package:orionekox/features/agent_edit/variants/terminal_mono/agent_edit_page.dart';
+
+/// Agent 编辑器的三个视觉变体入口。
+///
+/// 三个变体页各自是完整实现，但此前没有任何路由引用，用户无法进入。
+/// 这里按当前 Agent 的真实字段初始化，保存后写回同一个 Agent。
+class AgentEditVariantsPage extends StatefulWidget {
+  const AgentEditVariantsPage({super.key, this.providers, this.agentId});
+
+  /// 共享状态；为空时只展示变体，不写回。
+  final OxAppProviders? providers;
+
+  /// 要编辑的 Agent；为空时使用当前 Agent。
+  final String? agentId;
+
+  @override
+  State<AgentEditVariantsPage> createState() => _AgentEditVariantsPageState();
+}
+
+class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
+  OxAppProviders? get _providers => widget.providers;
+
+  String get _targetId =>
+      widget.agentId ?? _providers?.currentAgentId ?? '';
+
+  OxAgentSummary? get _agent => _providers?.resolveAgent(_targetId);
+
+  /// 把变体返回的草稿写回当前 Agent，其余字段保持不变。
+  void _save(Map<String, dynamic> draft) {
+    final providers = _providers;
+    final agent = _agent;
+    if (providers == null || agent == null) return;
+
+    final name = (draft['name'] as String?)?.trim() ?? '';
+    final prompt = (draft['prompt'] as String?)?.trim() ?? '';
+    final model = (draft['model'] as String?)?.trim() ?? '';
+    final temperature = draft['temperature'];
+
+    providers.upsertAgent(
+      agent.copyWith(
+        name: name.isEmpty ? null : name,
+        systemPrompt: prompt.isEmpty ? null : prompt,
+        model: model.isEmpty ? null : model,
+        temperature: temperature is num ? temperature.toDouble() : null,
+      ),
+    );
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final agent = _agent;
+    final name = agent?.name ?? '文献与综述助手';
+    final role = agent?.model.isNotEmpty == true ? agent!.model : '深度检索 · 结构化摘要';
+    final prompt = agent?.systemPrompt.isNotEmpty == true
+        ? agent!.systemPrompt
+        : '请优先核验一手来源，输出结构化结论并保留出处链接。';
+
+    return OxPageScaffold(
+      title: '编辑 Agent',
+      subtitle: agent == null ? '未选择 Agent' : '${agent.name} · 选择视觉变体',
+      children: [
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('三种视觉变体', style: t.typography.cardTitle),
+              SizedBox(height: sp.xs),
+              Text(
+                '同一份 Agent 配置，按当前氛围选择编辑界面。保存后写回同一个 Agent。',
+                style: t.typography.bodyMuted,
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        _VariantTile(
+          title: '暖纸朱砂',
+          subtitle: '纸张质感、朱砂强调',
+          onTap: () => _open(
+            PaperInkAgentEditPage(
+              initialName: name,
+              initialRole: role,
+              initialPrompt: prompt,
+              onSave: _save,
+              onCancel: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
+        SizedBox(height: sp.sm),
+        _VariantTile(
+          title: '深空冰蓝',
+          subtitle: '暗色玻璃、冰蓝高光',
+          onTap: () => _open(
+            ObsidianGlassAgentEditPage(
+              initialName: name,
+              initialRole: role,
+              initialPrompt: prompt,
+              onSave: _save,
+              onCancel: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
+        SizedBox(height: sp.sm),
+        _VariantTile(
+          title: '荧光终端',
+          subtitle: '等宽字体、终端绿',
+          onTap: () => _open(
+            TerminalMonoAgentEditPage(
+              initialName: name,
+              initialRole: role,
+              initialPrompt: prompt,
+              onSave: _save,
+              onCancel: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _open(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+}
+
+/// 单个变体入口。
+class _VariantTile extends StatelessWidget {
+  const _VariantTile({
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return OxCard(
+      padding: EdgeInsets.zero,
+      child: OxListTile(
+        title: title,
+        subtitle: subtitle,
+        trailing: Icon(
+          Icons.chevron_right,
+          size: 18,
+          color: t.colors.inkMuted,
+        ),
+        onTap: onTap,
+      ),
+    );
+  }
+}

@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -25,9 +28,15 @@ class SearchResultHit {
 }
 
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key, this.onNavigateHit});
+  const SearchPage({super.key, this.onNavigateHit, this.providers, this.runtime});
 
   final void Function(SearchResultHit hit)? onNavigateHit;
+
+  /// 全局状态容器；传入后检索真实会话、记忆与工具。
+  final OxAppProviders? providers;
+
+  /// 聊天运行时；用于读取真实会话与消息。
+  final OxChatRuntimeController? runtime;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -83,6 +92,8 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    widget.providers?.removeListener(_onChanged);
+    widget.runtime?.removeListener(_onChanged);
     _queryController.dispose();
     super.dispose();
   }
@@ -104,7 +115,79 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onChanged);
+    widget.runtime?.addListener(_onChanged);
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 页面范围映射到检索服务范围；文件与设置暂无真实来源。
+  OxSearchScope? get _serviceScope {
+    switch (_scope) {
+      case SearchScope.all:
+        return OxSearchScope.all;
+      case SearchScope.session:
+        return OxSearchScope.session;
+      case SearchScope.memory:
+        return OxSearchScope.memory;
+      case SearchScope.agent:
+        return OxSearchScope.tool;
+      case SearchScope.file:
+      case SearchScope.setting:
+        return null;
+    }
+  }
+
+  /// 真实检索结果；没有 providers 或 runtime 时为空。
+  List<SearchResultHit> get _liveResults {
+    final providers = widget.providers;
+    final runtime = widget.runtime;
+    final scope = _serviceScope;
+    if (providers == null || runtime == null || scope == null) {
+      return const <SearchResultHit>[];
+    }
+    final service = OxSearchService(
+      sessions: () => runtime.sessions
+          .map((s) => (id: s.id, title: s.title))
+          .toList(),
+      messagesOf: (sessionId) => runtime
+          .messagesOf(sessionId)
+          .map((m) => (id: m.id, isUser: m.isUser, text: m.text))
+          .toList(),
+      memoryStore: providers.memoryStore,
+      toolRegistry: providers.toolRegistry,
+      agentId: () => providers.currentAgentId,
+    );
+    return service.search(_query, scope).map(_toPageHit).toList();
+  }
+
+  /// 服务结果映射到页面结果。
+  SearchResultHit _toPageHit(OxSearchHit hit) {
+    final scope = switch (hit.scope) {
+      OxSearchScope.session => SearchScope.session,
+      OxSearchScope.memory => SearchScope.memory,
+      OxSearchScope.tool => SearchScope.agent,
+      OxSearchScope.all => SearchScope.all,
+    };
+    return SearchResultHit(
+      id: hit.id,
+      scope: scope,
+      title: hit.title,
+      locationPath: hit.locationPath,
+      snippet: hit.snippet,
+      score: hit.score,
+    );
+  }
+
   List<SearchResultHit> get _results {
+    if (widget.providers != null && widget.runtime != null) {
+      return _liveResults;
+    }
     final q = _query.trim().toLowerCase();
     final filtered = _corpus.where((item) {
       if (_scope != SearchScope.all && item.scope != _scope) return false;

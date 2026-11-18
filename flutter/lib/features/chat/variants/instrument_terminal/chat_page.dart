@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'runtime_projection.dart';
 import 'widgets/chat_composer.dart';
 import 'widgets/message_list.dart';
 
@@ -78,7 +80,11 @@ class TermChatMessage {
 }
 
 class InstrumentTerminalChatPage extends StatefulWidget {
-  const InstrumentTerminalChatPage({super.key});
+  const InstrumentTerminalChatPage({super.key, this.runtime});
+
+  /// 真实会话数据层。传入后消息与发送都由它驱动；
+  /// 为空时保留本地演示行为。
+  final OxChatRuntimeController? runtime;
 
   @override
   State<InstrumentTerminalChatPage> createState() =>
@@ -114,10 +120,31 @@ class _InstrumentTerminalChatPageState
     super.initState();
     _messages = _buildInitialMessages();
     _scrollController.addListener(_handleScroll);
+    final rt = widget.runtime;
+    if (rt != null) {
+      rt.addListener(_syncFromRuntime);
+      _syncFromRuntime();
+    }
+  }
+
+  /// 从真实数据层同步消息。
+  void _syncFromRuntime() {
+    final rt = widget.runtime;
+    if (rt == null || !mounted) return;
+    final projected = projectTermRuntimeMessages(
+      rt.messagesOf(rt.activeSessionId),
+    );
+    setState(() {
+      _messages = projected;
+      _isStreaming = rt.phase == OxStreamPhase.streaming ||
+          rt.phase == OxStreamPhase.reconnecting;
+    });
+    _scrollToBottomIfPinned();
   }
 
   @override
   void dispose() {
+    widget.runtime?.removeListener(_syncFromRuntime);
     _streamTimer?.cancel();
     _streamingNotifier?.dispose();
     _scrollController.removeListener(_handleScroll);
@@ -166,6 +193,14 @@ class _InstrumentTerminalChatPageState
     final text = _composerController.text.trim();
     if (text.isEmpty || _isStreaming) return;
     _composerController.clear();
+
+    // 有真实数据层时交给它驱动，不使用本地演示流。
+    final rt = widget.runtime;
+    if (rt != null) {
+      rt.sendStreaming(text);
+      _scrollToBottomIfPinned();
+      return;
+    }
 
     final userMsg = TermChatMessage(
       id: 't_${DateTime.now().microsecondsSinceEpoch}',

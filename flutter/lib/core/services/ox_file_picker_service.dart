@@ -30,12 +30,22 @@ class OxFilePickResult {
 /// 平台文件选择器桥接：Android 通过 MethodChannel 调用 SAF，Linux 通过桌面选择器，
 /// 统一校验单文件大小上限（默认 16 MB）与取消/无权限状态。
 class OxFilePickerService {
+  OxFilePickerService({bool? useDesktopPicker})
+      : _useDesktopPicker = useDesktopPicker ?? Platform.isLinux;
+
+  /// 是否走桌面选择器（zenity）。
+  ///
+  /// 默认按 [Platform.isLinux] 判断，但可注入：
+  /// - 测试里必须能关掉，否则会去跑 zenity 并在无显示环境挂住
+  /// - 桌面端在无 X11/Wayland 时也应能关掉，避免卡死
+  final bool _useDesktopPicker;
+
   static const MethodChannel _channel = MethodChannel('orionekox/file_picker');
   static const int maxAttachmentBytes = 16 * 1024 * 1024;
 
   Future<OxFilePickResult> pickFiles({bool allowMultiple = true}) async {
     try {
-      if (Platform.isLinux) {
+      if (_useDesktopPicker) {
         final result = await Process.run('zenity', <String>[
           '--file-selection',
           if (allowMultiple) '--multiple',

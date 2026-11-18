@@ -30,6 +30,21 @@ class OxHarnessService {
     );
   }
 
+  /// 从持久化状态文件路径推出应用私有根，再建立服务。
+  ///
+  /// 状态文件位于 `<root>/orionekox_state.json`，因此取其父目录作为根：
+  /// Android 上是原生 filesDir，桌面端是标准用户数据目录，测试可注入
+  /// 隔离目录。路径解析失败时退回系统临时目录，服务仍可用但记录不跨重启。
+  factory OxHarnessService.fromStatePath(String stateFilePath) {
+    final trimmed = stateFilePath.trim();
+    if (trimmed.isEmpty) {
+      return OxHarnessService.withRoot(Directory.systemTemp);
+    }
+    final file = File(trimmed);
+    final root = file.parent;
+    return OxHarnessService.withRoot(root);
+  }
+
   final OxHarnessConversationStore _store;
   final OxHarnessTransport _transport;
 
@@ -41,9 +56,46 @@ class OxHarnessService {
   /// 会话游标门面。
   OxHarnessSessions get sessions => _sessions;
 
+  /// 会话记录存储，供诊断与测试直接读写游标。
+  OxHarnessConversationStore get store => _store;
+
+  /// 最近一次探测结果，按连接指纹存放。
+  final Map<String, OxHarnessCapability> _capabilities =
+      <String, OxHarnessCapability>{};
+
+  /// 探测序号，按连接指纹递增：只有最后一次探测能写入结果。
+  final Map<String, int> _probeSerial = <String, int>{};
+
+  /// 读取某次连接已探测到的能力；没探测过返回未探测状态。
+  OxHarnessCapability capabilityOf(OxHarnessConnectionConfig config) {
+    if (!config.isConfigured) {
+      return OxHarnessCapability.unconfigured(config.harness);
+    }
+    return _capabilities[config.binding] ??
+        OxHarnessCapability.unprobed(config.harness);
+  }
+
   /// 探测连接能力。
-  Future<OxHarnessHealthResult> health(OxHarnessConnectionConfig config) =>
-      _transport.health(config);
+  ///
+  /// 结果按连接指纹存放：配置改变后指纹随之改变，旧探测结果自然不再被
+  /// 读到。同一指纹上的并发探测只有最后发起的那次能写入，先发后到的
+  /// 慢探测不会覆盖新结果。
+  Future<OxHarnessHealthResult> health(OxHarnessConnectionConfig config) async {
+    final key = config.binding;
+    final serial = (_probeSerial[key] ?? 0) + 1;
+    _probeSerial[key] = serial;
+    final result = await _transport.health(config);
+    if (_probeSerial[key] == serial) {
+      _capabilities[key] = result.capability;
+    }
+    return result;
+  }
+
+  /// 丢弃某次连接的探测结果，用于配置被清空或显式重置。
+  void forgetCapability(OxHarnessConnectionConfig config) {
+    _capabilities.remove(config.binding);
+    _probeSerial.remove(config.binding);
+  }
 
   /// 读取当前对话的桥接会话标识。
   Future<String> bridgeOf(
@@ -110,6 +162,40 @@ class OxHarnessService {
   /// 该对话的后端是否建议压缩上下文。
   bool shouldCompact(OxHarnessConnectionConfig config, String owner) =>
       _transport.shouldCompact(config, owner: owner);
+
+  /// 清理上次运行遗留的附件暂存副本。
+  ///
+  /// 只删除本服务暂存目录下、命名符合上传临时文件规则的普通文件：
+  /// - 不碰目录外的任何路径；
+  /// - 不碰符号链接；
+  /// - 不碰正在使用的暂存文件（调用方传入 active 集合）。
+  ///
+  /// 返回实际删除的文件数。目录不存在时返回 0。
+  Future<int> cleanStagingDirectory({
+    Set<String> active = const <String>{},
+  }) async {
+    final directory = stagingDirectory;
+    if (directory == null) return 0;
+    if (!await directory.exists()) return 0;
+    var removed = 0;
+    await for (final entity in directory.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.isEmpty
+          ? ''
+          : entity.uri.pathSegments.last;
+      if (!RegExp(r'^ox-upload-[0-9]+\.part$').hasMatch(name)) continue;
+      if (active.contains(entity.path)) continue;
+      // 符号链接一律跳过：暂存目录不接受链接。
+      if (await Link(entity.path).exists()) continue;
+      try {
+        await entity.delete();
+        removed += 1;
+      } catch (_) {
+        // 单个文件删不掉不影响其他清理，也不阻断启动。
+      }
+    }
+    return removed;
+  }
 
   /// 生成一条附件清单，供发送前核对归属。
   Future<OxHarnessAttachment> describeAttachment({

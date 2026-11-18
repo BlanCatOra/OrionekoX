@@ -3,12 +3,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 /// 全局开关。Impeller 在 Linux OpenGL 桌面后端下，[BackdropFilter] 会吞掉
-/// 其后绘制的内容层，因此桌面预览关闭玻璃。Android 端行为待真机验证。
+/// 其后绘制的内容层，因此桌面预览关闭玻璃。Android 端保持实时启用。
 bool oxGlassEnabled = true;
 
 /// 玻璃表面的模糊档位。按设备能力与场景降级。
 enum OxGlassBlurTier {
-  /// 不模糊，仅半透明填充。最低成本，也是不支持的平台的回退档。
+  /// 不模糊，仅半透明填充。最低成本，也是不支持平台的回退档。
   none,
 
   /// 静态模糊一次，滚动与动画期间复用结果。
@@ -18,11 +18,10 @@ enum OxGlassBlurTier {
   live,
 }
 
-/// 玻璃表面的完整表现参数。
+/// 玻璃表面的完整光学表现参数。
 ///
-/// 玻璃只用于编码层级的场合：需要透出上下文以维持空间关系的表面，
-/// 比如浮层、覆盖在内容上的工具栏、需要保持位置感的面板。
-/// 把玻璃铺满每张卡片，它会从层级信号退化为装饰噪声。
+/// 玻璃用于悬浮控制层、导航抽屉、输入胶囊、菜单与弹层，
+/// 按当前屏幕坐标实时采样底层内容与壁纸，前景文字保持清晰可读。
 class OxGlassSurface extends StatelessWidget {
   const OxGlassSurface({
     super.key,
@@ -42,35 +41,64 @@ class OxGlassSurface extends StatelessWidget {
   /// 玻璃内部的内容。始终绘制在清晰前景层，模糊只作用于背后的背景。
   final Widget child;
 
-  /// 高斯模糊的 sigma。20 左右是起点，按实际背景调。
+  /// 高斯模糊的 sigma。
   final double blurSigma;
 
-  /// 饱和度补偿。模糊会洗掉颜色，1.1–1.4 之间找回层次。
+  /// 饱和度补偿（1.0 为原始饱和度；1.2–1.55 补偿高斯模糊带来的色彩衰减）。
   final double saturation;
 
-  /// 表面圆角。嵌套圆角应按「内 = 外 − padding」计算，且不小于 4。
+  /// 表面圆角。
   final BorderRadius borderRadius;
 
   /// 叠在模糊之上的半透明填充色。
   final Color tintColor;
 
-  /// 不支持模糊时的完全不透明替代色。玻璃失效时界面仍要成立。
+  /// 不支持模糊或关闭透明度时的不透明替代色。
   final Color fallbackColor;
 
-  /// 外描边。发丝级，色阶颜色 6–10% 不透明度。
+  /// 外描边颜色。
   final Color borderColor;
 
   /// 外描边宽度。
   final double borderWidth;
 
-  /// 内顶高光。深色主题的抬升感主要来自这里，不来自投影。
+  /// 内顶光学高光颜色。
   final Color innerHighlightColor;
 
   /// 模糊档位。
   final OxGlassBlurTier tier;
 
-  /// 内容内边距。内圆角应按「外圆角 − padding」计算。
+  /// 内容内边距。
   final EdgeInsetsGeometry padding;
+
+  static ui.ColorFilter _saturationFilter(double sat) {
+    final s = sat.clamp(0.0, 2.5);
+    final inv = 1.0 - s;
+    final r = 0.2126 * inv;
+    final g = 0.7152 * inv;
+    final b = 0.0722 * inv;
+    return ui.ColorFilter.matrix(<double>[
+      r + s, g, b, 0, 0,
+      r, g + s, b, 0, 0,
+      r, g, b + s, 0, 0,
+      0, 0, 0, 1, 0,
+    ]);
+  }
+
+  ui.ImageFilter _buildOpticalFilter() {
+    final blurFilter = ui.ImageFilter.blur(
+      sigmaX: blurSigma,
+      sigmaY: blurSigma,
+      tileMode: TileMode.clamp,
+    );
+    if ((saturation - 1.0).abs() < 0.02) {
+      return blurFilter;
+    }
+    return ui.ImageFilter.compose(
+      outer: _saturationFilter(saturation),
+      inner: blurFilter,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +106,6 @@ class OxGlassSurface extends StatelessWidget {
 
     final Widget surface = DecoratedBox(
       decoration: BoxDecoration(
-        // 有模糊时用半透明叠加；无模糊时退回不透明，保证可读性。
         color: blur ? tintColor : fallbackColor,
         borderRadius: borderRadius,
         border: Border.all(color: borderColor, width: borderWidth),
@@ -87,7 +114,6 @@ class OxGlassSurface extends StatelessWidget {
         borderRadius: borderRadius,
         child: Stack(
           children: <Widget>[
-            // 内顶高光：深色主题的抬升感来自这条线，不是投影。
             Positioned(
               left: 0,
               right: 0,
@@ -95,7 +121,14 @@ class OxGlassSurface extends StatelessWidget {
               height: 1,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: innerHighlightColor,
+                  gradient: LinearGradient(
+                    colors: <Color>[
+                      innerHighlightColor,
+                      innerHighlightColor.withValues(
+                        alpha: (innerHighlightColor.a * 0.45).clamp(0.0, 1.0),
+                      ),
+                    ],
+                  ),
                   borderRadius: BorderRadius.vertical(
                     top: borderRadius.topLeft,
                   ),
@@ -115,11 +148,7 @@ class OxGlassSurface extends StatelessWidget {
     return ClipRRect(
       borderRadius: borderRadius,
       child: BackdropFilter(
-        filter: ui.ImageFilter.blur(
-          sigmaX: blurSigma,
-          sigmaY: blurSigma,
-          tileMode: TileMode.clamp,
-        ),
+        filter: _buildOpticalFilter(),
         child: surface,
       ),
     );

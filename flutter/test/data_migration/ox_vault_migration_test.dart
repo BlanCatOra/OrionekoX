@@ -1,0 +1,977 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
+import 'package:orionekox/features/backup/backup_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/data_security/credentials_page.dart';
+import 'package:orionekox/features/onboarding/onboarding_variants_page.dart';
+import 'package:orionekox/features/providers/providers_page.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
+
+import 'synthetic_keyed_vault.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tempDir;
+  late String statePath;
+
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('ox_vault_migration_');
+    statePath = '${tempDir.path}${Platform.pathSeparator}state.json';
+  });
+
+  tearDown(() async {
+    if (await tempDir.exists()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  Future<void> pumpThemed(
+    WidgetTester tester,
+    OxAppProviders providers,
+    Widget child,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: Builder(builder: (_) => child),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+
+  group('Platform vault channel and non-Android status reporting', () {
+    const channel = MethodChannel(OxVaultClient.channelName);
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('reports accurate unsupportedPlatform state when channel is absent on desktop', () async {
+      final client = OxPlatformVaultClient(
+        channel: channel,
+        isAndroidOverride: false,
+      );
+      final availability = await client.checkAvailability();
+      expect(availability.isAvailable, isFalse);
+      expect(availability.state, OxVaultPlatformState.unsupportedPlatform);
+      expect(availability.code, 'UNSUPPORTED_PLATFORM');
+
+      await expectLater(
+        client.wrapBatch(const <String, String>{
+          'provider:p:apiKey': 'synthetic-key',
+        }),
+        throwsA(
+          isA<OxVaultException>().having(
+            (e) => e.code,
+            'code',
+            'UNSUPPORTED_PLATFORM',
+          ),
+        ),
+      );
+    });
+
+    test(
+      'reports channelMissing when running on Android without native handler',
+      () async {
+        final client = OxPlatformVaultClient(
+          channel: channel,
+          isAndroidOverride: true,
+        );
+        final availability = await client.checkAvailability();
+        expect(availability.isAvailable, isFalse);
+        expect(availability.state, OxVaultPlatformState.channelMissing);
+        expect(availability.code, 'CHANNEL_MISSING');
+
+        await expectLater(
+          client.wrapBatch(const <String, String>{
+            'provider:p:apiKey': 'synthetic-key',
+          }),
+          throwsA(
+            isA<OxVaultException>().having(
+              (e) => e.code,
+              'code',
+              'CHANNEL_MISSING',
+            ),
+          ),
+        );
+      },
+    );
+
+    test('invokes orionekox/vault wrapBatch and unwrapBatch protocol and rejects non-ox1 output', () async {
+      var returnMalformed = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+            if (call.method == 'isAvailable') {
+              return <String, dynamic>{'ok': true};
+            }
+            if (call.method == 'wrapBatch') {
+              final entries =
+                  (call.arguments as Map)['entries'] as Map<dynamic, dynamic>;
+              if (returnMalformed) {
+                return <String, dynamic>{
+                  'ok': true,
+                  'entries': <String, String>{
+                    for (final k in entries.keys)
+                      k.toString(): 'plaintext-leak',
+                  },
+                };
+              }
+              return <String, dynamic>{
+                'ok': true,
+                'entries': <String, String>{
+                  for (final e in entries.entries)
+                    e.key.toString():
+                        'ox1:${base64Encode(utf8.encode(e.value.toString()))}',
+                },
+              };
+            }
+            if (call.method == 'unwrapBatch') {
+              final entries =
+                  (call.arguments as Map)['entries'] as Map<dynamic, dynamic>;
+              return <String, dynamic>{
+                'ok': true,
+                'entries': <String, dynamic>{
+                  for (final e in entries.entries)
+                    e.key.toString(): <String, dynamic>{
+                      'status': 'ok',
+                      'value': utf8.decode(
+                        base64Decode(e.value.toString().substring(4)),
+                      ),
+                    },
+                },
+              };
+            }
+            return null;
+          });
+
+      final client = OxPlatformVaultClient(channel: channel);
+      final availability = await client.checkAvailability();
+      expect(availability.isAvailable, isTrue);
+
+      final wrapped = await client.wrapBatch(const <String, String>{
+        'provider:p1:apiKey': 'synthetic-secret-1',
+      });
+      expect(wrapped['provider:p1:apiKey'], startsWith('ox1:'));
+
+      final unwrapped = await client.unwrapBatch(wrapped);
+      expect(unwrapped['provider:p1:apiKey']?.status, OxUnwrapStatus.ok);
+      expect(unwrapped['provider:p1:apiKey']?.value, 'synthetic-secret-1');
+
+      returnMalformed = true;
+      await expectLater(
+        client.wrapBatch(const <String, String>{
+          'provider:p1:apiKey': 'synthetic-secret-1',
+        }),
+        throwsA(
+          isA<OxVaultException>().having(
+            (e) => e.code,
+            'code',
+            'INVALID_CIPHERTEXT',
+          ),
+        ),
+      );
+    });
+  });
+
+  group('Provider, Agent, Harness, and MCP credential encryption and restart recovery', () {
+    test('encrypts all credential fields on disk with zero plaintext in state or tmp files and recovers on restart', () async {
+      final vault = SyntheticKeyedVault();
+      final persistence1 = await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: vault,
+      );
+      final providers1 = OxAppProviders(persistence: persistence1);
+
+      expect(
+        await providers1.saveProvider(
+          const OxProviderConfig(
+            id: 'openai_compatible',
+            name: 'Synthetic Provider',
+            endpoint: 'https://api.example.test/v1',
+            models: <String>['model-a'],
+            selectedModel: 'model-a',
+            apiKey: 'synthetic-provider-secret-alpha',
+          ),
+        ),
+        isTrue,
+      );
+
+      expect(
+        await providers1.saveAgent(
+          const OxAgentSummary(
+            id: 'ox',
+            name: 'Synthetic Agent',
+            harness: 'claude',
+            harnessEndpoint: 'http://127.0.0.1:8787',
+            harnessToken: 'synthetic-harness-token-beta',
+            harnessAuthType: 'custom',
+            harnessCustomHeaders: '{"X-Auth":"synthetic-header-secret"}',
+            harnessKeyPool: 'synthetic-pool-1,synthetic-pool-2',
+          ),
+        ),
+        isTrue,
+      );
+
+      expect(
+        await providers1.saveMcpServer(
+          const OxMcpServerConfig(
+            id: 'mcp_1',
+            name: 'Synthetic MCP',
+            command: 'uvx',
+            arguments: <String>['mcp-fetch'],
+            headers: <String, String>{
+              'Authorization': 'Bearer synthetic-mcp-hdr',
+            },
+            env: <String, String>{'MCP_API_TOKEN': 'synthetic-mcp-env'},
+          ),
+        ),
+        isTrue,
+      );
+
+      providers1.updateFontScale(1.25);
+      await providers1.flushPersistence(throwOnError: true);
+
+      final rawDisk = await File(statePath).readAsString();
+      expect(rawDisk, isNot(contains('synthetic-provider-secret-alpha')));
+      expect(rawDisk, isNot(contains('synthetic-harness-token-beta')));
+      expect(rawDisk, isNot(contains('synthetic-header-secret')));
+      expect(rawDisk, isNot(contains('synthetic-pool-1')));
+      expect(rawDisk, isNot(contains('synthetic-mcp-hdr')));
+      expect(rawDisk, isNot(contains('synthetic-mcp-env')));
+      expect(rawDisk, contains('ox1:'));
+
+      // 核对目录内无残留 .tmp 临时文件。
+      final leftoverTmp = tempDir
+          .listSync()
+          .where((e) => e.path.endsWith('.tmp'))
+          .toList();
+      expect(leftoverTmp, isEmpty);
+
+      providers1.dispose();
+
+      // 模拟 Android 进程冷启动恢复。
+      final persistence2 = await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: vault,
+      );
+      final providers2 = OxAppProviders(persistence: persistence2)
+        ..restoreFromDisk();
+      addTearDown(providers2.dispose);
+
+      expect(providers2.fontScale, closeTo(1.25, 0.01));
+      expect(
+        providers2.activeProvider?.apiKey,
+        'synthetic-provider-secret-alpha',
+      );
+      final restoredAgent = providers2.resolveAgent('ox');
+      expect(restoredAgent.harnessToken, 'synthetic-harness-token-beta');
+      expect(
+        restoredAgent.harnessCustomHeaders,
+        '{"X-Auth":"synthetic-header-secret"}',
+      );
+      expect(restoredAgent.harnessKeyPool, 'synthetic-pool-1,synthetic-pool-2');
+      final restoredMcp = providers2.mcpServers.single;
+      expect(restoredMcp.headers, <String, String>{
+        'Authorization': 'Bearer synthetic-mcp-hdr',
+      });
+      expect(restoredMcp.env, <String, String>{
+        'MCP_API_TOKEN': 'synthetic-mcp-env',
+      });
+    });
+
+    test('migrates legacy plaintext fields on disk and recovers cleanly after interrupted migration', () async {
+      final legacyState = <String, dynamic>{
+        'theme': 'terminalMono',
+        'providers': <dynamic>[
+          <String, dynamic>{
+            'id': 'openai_compatible',
+            'name': 'Legacy Provider',
+            'endpoint': 'https://api.example.test/v1',
+            'models': <String>['m1'],
+            'selectedModel': 'm1',
+            'apiKey': 'legacy-plain-provider-key',
+          },
+        ],
+        'agents': <dynamic>[
+          <String, dynamic>{
+            'id': 'ox',
+            'name': 'Legacy Agent',
+            'harness': 'claude',
+            'harnessEndpoint': 'http://127.0.0.1:8787',
+            'harness_token': 'legacy-plain-harness-token',
+            'api_key': 'legacy-agent-api-key',
+          },
+        ],
+        'mcpServers': <dynamic>[
+          <String, dynamic>{
+            'id': 'm1',
+            'name': 'Legacy MCP',
+            'command': 'node',
+            'env': <String, String>{'SECRET_ENV': 'legacy-plain-mcp-env'},
+          },
+        ],
+      };
+      await File(statePath).writeAsString(jsonEncode(legacyState));
+
+      final vault = SyntheticKeyedVault()..failWrap = true;
+
+      // 首次启动迁移失败：保持原文件有效明文不丢失，且暴露明确错误。
+      final interrupted = await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: vault,
+      );
+      expect(interrupted.lastVaultError, isNotNull);
+      final diskAfterFailure =
+          jsonDecode(await File(statePath).readAsString()) as Map;
+      expect(
+        (diskAfterFailure['providers'] as List).single['apiKey'],
+        'legacy-plain-provider-key',
+      );
+
+      // Keystore 恢复正常后重新读取：完成加密迁移并清理旧键名。
+      vault.failWrap = false;
+      final recovered = await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: vault,
+      );
+      final rawMigrated = await File(statePath).readAsString();
+      expect(rawMigrated, isNot(contains('legacy-plain-provider-key')));
+      expect(rawMigrated, isNot(contains('legacy-plain-harness-token')));
+      expect(rawMigrated, isNot(contains('legacy-agent-api-key')));
+      expect(rawMigrated, isNot(contains('legacy-plain-mcp-env')));
+      expect(rawMigrated, isNot(contains('harness_token')));
+      expect(rawMigrated, contains('ox1:'));
+
+      final hydrated = recovered.loadSync();
+      expect(
+        (hydrated['providers'] as List).single['apiKey'],
+        'legacy-plain-provider-key',
+      );
+      expect(
+        (hydrated['agents'] as List).single['harnessToken'],
+        'legacy-plain-harness-token',
+      );
+      expect((hydrated['mcpServers'] as List).single['env'], <String, String>{
+        'SECRET_ENV': 'legacy-plain-mcp-env',
+      });
+      expect(recovered.lastVaultError, isNull);
+    });
+  });
+
+  group('Concurrent runtime draft saves, explicit deletion, and corrupted ciphertext handling', () {
+    test('chat runtime draft save during in-flight saveProvider preserves both new provider and draft', () async {
+      final gate = Completer<void>();
+      final started = Completer<void>();
+      final vault = SyntheticKeyedVault()
+        ..wrapGate = gate
+        ..wrapStarted = started;
+
+      final persistence = OxPersistenceService(
+        filePath: statePath,
+        vaultClient: vault,
+      );
+      final providers = OxAppProviders(persistence: persistence);
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        persistence: persistence,
+        seedInitialDemo: false,
+      );
+      addTearDown(() async {
+        if (!gate.isCompleted) gate.complete();
+        await providers.flushPersistence();
+        runtime.dispose();
+        providers.dispose();
+      });
+
+      final saveFuture = providers.saveProvider(
+        const OxProviderConfig(
+          id: 'custom_concurrent',
+          name: 'Concurrent Provider',
+          endpoint: 'https://api.example.test/v1',
+          models: <String>['m1'],
+          selectedModel: 'm1',
+          apiKey: 'synthetic-concurrent-key',
+        ),
+      );
+      await started.future.timeout(const Duration(seconds: 5));
+
+      // 加密挂起期间，聊天运行时同步落盘新草稿。
+      runtime.saveDraft('draft written while keystore busy');
+      runtime.flushDraftNow();
+
+      vault.wrapGate = null;
+      gate.complete();
+      expect(await saveFuture, isTrue);
+      await providers.flushPersistence(throwOnError: true);
+
+      final raw = await File(statePath).readAsString();
+      expect(raw, isNot(contains('synthetic-concurrent-key')));
+      final disk = jsonDecode(raw) as Map<String, dynamic>;
+      expect(
+        (disk['providers'] as List).map((e) => (e as Map)['id']),
+        contains('custom_concurrent'),
+      );
+      expect(
+        (disk['chatDrafts'] as Map).values,
+        contains('draft written while keystore busy'),
+      );
+    });
+
+    test('explicit credential deletion removes ciphertext from disk while failed save preserves prior credential', () async {
+      final vault = SyntheticKeyedVault();
+      final persistence = await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: vault,
+      );
+      final providers = OxAppProviders(persistence: persistence);
+      addTearDown(providers.dispose);
+
+      expect(
+        await providers.saveProvider(
+          const OxProviderConfig(
+            id: 'openai_compatible',
+            name: 'Primary',
+            endpoint: 'https://api.example.test/v1',
+            models: <String>['m1'],
+            selectedModel: 'm1',
+            apiKey: 'synthetic-valid-key-v1',
+          ),
+        ),
+        isTrue,
+      );
+
+      // 后续修改时原生加密失败：保留 v1 有效凭据，不覆盖为空或错误值。
+      vault.failWrap = true;
+      expect(
+        await providers.saveProvider(
+          const OxProviderConfig(
+            id: 'openai_compatible',
+            name: 'Primary',
+            endpoint: 'https://api.example.test/v1',
+            models: <String>['m1'],
+            selectedModel: 'm1',
+            apiKey: 'synthetic-unencrypted-key-v2',
+          ),
+        ),
+        isFalse,
+      );
+      expect(providers.lastCredentialError, isNotNull);
+      expect(providers.activeProvider?.apiKey, 'synthetic-valid-key-v1');
+
+      final diskAfterFailedUpdate =
+          jsonDecode(await File(statePath).readAsString()) as Map;
+      final savedProviderDisk = (diskAfterFailedUpdate['providers'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((p) => p['id'] == 'openai_compatible');
+      expect(savedProviderDisk['apiKey'], startsWith('ox1:'));
+
+      // 恢复正常后显式清空凭据：密文从磁盘移除。
+      vault.failWrap = false;
+      expect(
+        await providers.deleteProviderCredential('openai_compatible'),
+        isTrue,
+      );
+      expect(providers.activeProvider?.apiKey, isEmpty);
+      final diskAfterDelete =
+          jsonDecode(await File(statePath).readAsString()) as Map;
+      final deletedProviderDisk = (diskAfterDelete['providers'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((p) => p['id'] == 'openai_compatible');
+      expect(deletedProviderDisk['apiKey'], isEmpty);
+    });
+
+    testWidgets(
+      'corrupted ciphertext surfaces visible error, preserves disk record during preference save, and never leaks ox1 prefix',
+      (tester) async {
+        final corruptedDisk = <String, dynamic>{
+          'providers': <dynamic>[
+            <String, dynamic>{
+              'id': 'openai_compatible',
+              'name': 'Corrupted Provider',
+              'endpoint': 'https://api.example.test/v1',
+              'models': <String>['m1'],
+              'selectedModel': 'm1',
+              'apiKey': 'ox1:corrupted_not_valid_gcm',
+            },
+          ],
+        };
+        File(statePath).writeAsStringSync(jsonEncode(corruptedDisk));
+
+        final vault = SyntheticKeyedVault();
+        final persistence = (await tester.runAsync(
+          () => OxPersistenceService.create(
+            overrideFilePath: statePath,
+            vaultClient: vault,
+          ),
+        ))!;
+        final providers = OxAppProviders(persistence: persistence)
+          ..restoreFromDisk();
+        addTearDown(providers.dispose);
+
+        // 内存态绝不把损坏的 ox1:... 当成明文密钥使用。
+        expect(providers.activeProvider?.apiKey, isEmpty);
+        expect(
+          providers.corruptedCredentialSlots,
+          contains('provider:openai_compatible:apiKey'),
+        );
+        expect(providers.lastCredentialError, isNotNull);
+
+        // 普通偏好修改不抹除磁盘上的原密文记录。
+        providers.updateHighContrast(true);
+        final diskAfterPref =
+            jsonDecode(File(statePath).readAsStringSync()) as Map;
+        expect(
+          (diskAfterPref['providers'] as List).single['apiKey'],
+          'ox1:corrupted_not_valid_gcm',
+        );
+
+        // 凭据管理页可见展示错误提示。
+        await pumpThemed(
+          tester,
+          providers,
+          CredentialsPage(providers: providers),
+        );
+        expect(find.textContaining('损坏或与当前设备密钥不匹配'), findsOneWidget);
+      },
+    );
+  });
+
+  group('UI controls await encryption confirmation before confirming save', () {
+    testWidgets(
+      'ProvidersPage does not confirm save when encryption fails and confirms after success',
+      (tester) async {
+        final vault = SyntheticKeyedVault()..failWrap = true;
+        final persistence = OxPersistenceService(
+          filePath: statePath,
+          vaultClient: vault,
+        );
+        final providers = OxAppProviders(persistence: persistence);
+        addTearDown(providers.dispose);
+
+        await pumpThemed(
+          tester,
+          providers,
+          ProvidersPage(providersState: providers),
+        );
+
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.at(1), 'synthetic-ui-provider-key');
+        await tester.pump(const Duration(milliseconds: 50));
+
+        await tester.tap(find.text('保存'));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.text('已保存'), findsNothing);
+        expect(
+          find.textContaining('Synthetic keystore wrap failure'),
+          findsOneWidget,
+        );
+        expect(providers.activeProvider?.apiKey, isEmpty);
+
+        vault.failWrap = false;
+        await tester.tap(find.text('保存'));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.text('已保存'), findsOneWidget);
+        expect(providers.activeProvider?.apiKey, 'synthetic-ui-provider-key');
+      },
+    );
+
+    testWidgets(
+      'HarnessConnectionPage blocks route pop and shows error when token encryption fails',
+      (tester) async {
+        final vault = SyntheticKeyedVault()..failWrap = true;
+        final persistence = OxPersistenceService(
+          filePath: statePath,
+          vaultClient: vault,
+        );
+        final providers = OxAppProviders(
+          persistence: persistence,
+          harnessService: OxHarnessService.fromStatePath(statePath),
+        );
+        addTearDown(providers.dispose);
+
+        await tester.runAsync(
+          () => providers.saveAgent(
+            const OxAgentSummary(
+              id: 'h_agent',
+              name: 'Bridge Agent',
+              harness: 'claude',
+              harnessEndpoint: 'http://127.0.0.1:8787',
+            ),
+          ),
+        );
+
+        var popped = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: OxThemeHost(
+              controller: providers.themeController,
+              child: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () async {
+                    await Navigator.of(ctx).push<bool>(
+                      MaterialPageRoute<bool>(
+                        builder: (_) => HarnessConnectionPage(
+                          providers: providers,
+                          agentId: 'h_agent',
+                        ),
+                      ),
+                    );
+                    popped = true;
+                  },
+                  child: const Text('OPEN_HARNESS'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('OPEN_HARNESS'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // 填写桥接令牌并尝试保存。
+        final textFields = find.byType(TextField);
+        await tester.enterText(textFields.at(1), 'synthetic-bridge-token');
+        await tester.pump(const Duration(milliseconds: 50));
+
+        await tester.tap(find.text('保存').first);
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(popped, isFalse);
+        expect(find.byType(HarnessConnectionPage), findsOneWidget);
+        expect(providers.resolveAgent('h_agent').harnessToken, isEmpty);
+
+        vault.failWrap = false;
+        await tester.tap(find.text('保存').first);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(popped, isTrue);
+        expect(
+          providers.resolveAgent('h_agent').harnessToken,
+          'synthetic-bridge-token',
+        );
+      },
+    );
+
+    testWidgets(
+      'OnboardingVariantsPage does not mark onboarding completed if credential encryption fails',
+      (tester) async {
+        final vault = SyntheticKeyedVault()..failWrap = true;
+        final persistence = OxPersistenceService(
+          filePath: statePath,
+          vaultClient: vault,
+        );
+        final providers = OxAppProviders(persistence: persistence);
+        addTearDown(providers.dispose);
+
+        Future<void> scrollDown() async {
+          final scrollable = find.byType(Scrollable);
+          if (scrollable.evaluate().isNotEmpty) {
+            await tester.drag(scrollable.last, const Offset(0, -800));
+            await tester.pump(const Duration(milliseconds: 150));
+          }
+        }
+
+        await pumpThemed(
+          tester,
+          providers,
+          OnboardingVariantsPage(providers: providers),
+        );
+        await tester.tap(find.text('暖纸朱砂'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await scrollDown();
+        await tester.tap(find.text('我已阅读并理解开源协议与 AI 编码说明'));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.text('继续'));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await scrollDown();
+        await tester.tap(find.text('我了解本地留存机制并自行承担工具调用风险'));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.text('继续'));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // 默认 API Key 直连模式，进入填写步骤。
+        await scrollDown();
+        await tester.tap(find.text('继续'));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await scrollDown();
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.at(1), 'synthetic-onboarding-api-key');
+        await tester.pump(const Duration(milliseconds: 100));
+        await scrollDown();
+        await tester.tap(find.text('继续'));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await scrollDown();
+        await tester.tap(find.text('继续'));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await scrollDown();
+        await tester.tap(find.text('完成并进入首页'));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // 原生加密失败：不能标记引导完成，且弹出错误对话框。
+        expect(providers.onboardingCompleted, isFalse);
+        expect(find.text('凭据加密保存失败'), findsOneWidget);
+      },
+    );
+  });
+
+  test('Provider custom authentication headers stay encrypted on disk and in export', () async {
+    final vault = SyntheticKeyedVault();
+    final persistence = OxPersistenceService(
+      filePath: statePath,
+      vaultClient: vault,
+    );
+    final providers = OxAppProviders(persistence: persistence);
+    addTearDown(providers.dispose);
+    const secret = 'synthetic-provider-auth-header';
+    final provider = providers.providers.first.copyWith(
+      authType: 'custom',
+      customHeaders: const {'X-Auth-Token': secret},
+    );
+
+    expect(await providers.saveProvider(provider), isTrue);
+    final raw = File(statePath).readAsStringSync();
+    expect(raw, isNot(contains(secret)));
+    final disk = jsonDecode(raw) as Map;
+    expect(
+      (disk['providers'] as List).first['customHeaders'],
+      startsWith('ox1:'),
+    );
+    expect(
+      providers.backupService.exportJson(OxBackupScope.all),
+      isNot(contains(secret)),
+    );
+
+    final restarted = OxAppProviders(
+      persistence: await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: vault,
+      ),
+    )..restoreFromDisk();
+    addTearDown(restarted.dispose);
+    expect(restarted.providers.first.customHeaders, {'X-Auth-Token': secret});
+    expect(
+      await restarted.saveProvider(provider.copyWith(customHeaders: const {})),
+      isTrue,
+    );
+    expect(
+      (jsonDecode(File(statePath).readAsStringSync())['providers'] as List)
+          .first,
+      isNot(contains('customHeaders')),
+    );
+  });
+
+  group('Backup export and import credential compatibility', () {
+    test('backup export keeps device-bound ox1 ciphertext without decrypting and preserves local credentials on cross-device import', () async {
+      final deviceAVault = SyntheticKeyedVault(deviceKeyId: 'device_a');
+      final pathA = '${tempDir.path}${Platform.pathSeparator}device_a.json';
+      final persistenceA = await OxPersistenceService.create(
+        overrideFilePath: pathA,
+        vaultClient: deviceAVault,
+      );
+      final providersA = OxAppProviders(persistence: persistenceA);
+      addTearDown(providersA.dispose);
+
+      await providersA.saveProvider(
+        const OxProviderConfig(
+          id: 'openai_compatible',
+          name: 'Exported OpenAI',
+          endpoint: 'https://exported.example.test/v1',
+          models: <String>['gpt-4.1'],
+          selectedModel: 'gpt-4.1',
+          apiKey: 'synthetic-device-a-secret',
+        ),
+      );
+      await providersA.saveProvider(
+        const OxProviderConfig(
+          id: 'remote_extra',
+          name: 'Remote Extra',
+          endpoint: 'https://extra.example.test/v1',
+          models: <String>['m-extra'],
+          selectedModel: 'm-extra',
+          apiKey: 'synthetic-device-a-extra',
+        ),
+      );
+
+      final exportedJson = providersA.backupService.exportJson(
+        OxBackupScope.all,
+      );
+      // 导出快照绝不包含明文凭据，保留设备绑定 ox1 密文。
+      expect(exportedJson, isNot(contains('synthetic-device-a-secret')));
+      expect(exportedJson, isNot(contains('synthetic-device-a-extra')));
+      expect(exportedJson, contains('ox1:'));
+
+      // 同设备恢复：密文正常解封还原。
+      final pathASame =
+          '${tempDir.path}${Platform.pathSeparator}device_a_restored.json';
+      final persistenceASame = await OxPersistenceService.create(
+        overrideFilePath: pathASame,
+        vaultClient: SyntheticKeyedVault(deviceKeyId: 'device_a'),
+      );
+      final providersASame = OxAppProviders(persistence: persistenceASame);
+      addTearDown(providersASame.dispose);
+
+      final sameRes = await providersASame.importBackupJson(exportedJson);
+      expect(sameRes.skippedUnreadableSecrets, 0);
+      expect(sameRes.warningMessage, isNull);
+      expect(
+        providersASame.providers
+            .firstWhere((p) => p.id == 'openai_compatible')
+            .apiKey,
+        'synthetic-device-a-secret',
+      );
+
+      // 跨设备导入（device_b）：保留本机已有有效密钥，跳过不可解封的他机密文并给出明确提示。
+      final deviceBVault = SyntheticKeyedVault(deviceKeyId: 'device_b');
+      final pathB = '${tempDir.path}${Platform.pathSeparator}device_b.json';
+      final persistenceB = await OxPersistenceService.create(
+        overrideFilePath: pathB,
+        vaultClient: deviceBVault,
+      );
+      final providersB = OxAppProviders(persistence: persistenceB);
+      addTearDown(providersB.dispose);
+
+      await providersB.saveProvider(
+        const OxProviderConfig(
+          id: 'openai_compatible',
+          name: 'Local OpenAI',
+          endpoint: 'https://local.example.test/v1',
+          models: <String>['gpt-4.1'],
+          selectedModel: 'gpt-4.1',
+          apiKey: 'synthetic-device-b-local-secret',
+        ),
+      );
+
+      final crossRes = await providersB.importBackupJson(exportedJson);
+      expect(crossRes.skippedUnreadableSecrets, 2);
+      expect(crossRes.warningMessage, contains('已保留本机凭据'));
+      expect(providersB.lastCredentialError, contains('已保留本机凭据'));
+
+      final mergedPrimary = providersB.providers.firstWhere(
+        (p) => p.id == 'openai_compatible',
+      );
+      expect(mergedPrimary.endpoint, 'https://exported.example.test/v1');
+      expect(mergedPrimary.apiKey, 'synthetic-device-b-local-secret');
+
+      final mergedExtra = providersB.providers.firstWhere(
+        (p) => p.id == 'remote_extra',
+      );
+      expect(mergedExtra.apiKey, isEmpty);
+    });
+
+    test('importing legacy backup with plaintext credentials wraps them via vault before writing disk', () async {
+      final vault = SyntheticKeyedVault(deviceKeyId: 'device_legacy_import');
+      final persistence = await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: vault,
+      );
+      final providers = OxAppProviders(persistence: persistence);
+      addTearDown(providers.dispose);
+
+      final legacyBackup = jsonEncode(<String, dynamic>{
+        'format': 'orionekox.backup',
+        'version': 1,
+        'scope': 'all',
+        'data': <String, dynamic>{
+          'providers': <dynamic>[
+            <String, dynamic>{
+              'id': 'openai_compatible',
+              'name': 'Legacy Backup Provider',
+              'endpoint': 'https://legacy.example.test/v1',
+              'models': <String>['m1'],
+              'selectedModel': 'm1',
+              'apiKey': 'synthetic-legacy-backup-plain',
+            },
+          ],
+        },
+      });
+
+      final res = await providers.importBackupJson(legacyBackup);
+      expect(res.skippedUnreadableSecrets, 0);
+      expect(
+        providers.providers
+            .firstWhere((p) => p.id == 'openai_compatible')
+            .apiKey,
+        'synthetic-legacy-backup-plain',
+      );
+
+      final rawDisk = await File(statePath).readAsString();
+      expect(rawDisk, isNot(contains('synthetic-legacy-backup-plain')));
+      expect(rawDisk, contains('ox1:'));
+    });
+
+    testWidgets(
+      'BackupPage displays cross-device unreadable credential warning after import',
+      (tester) async {
+        final vaultA = SyntheticKeyedVault(deviceKeyId: 'dev_1');
+        final vaultB = SyntheticKeyedVault(deviceKeyId: 'dev_2');
+        final backupJson = jsonEncode(<String, dynamic>{
+          'format': 'orionekox.backup',
+          'version': 1,
+          'scope': 'all',
+          'data': <String, dynamic>{
+            'providers': <dynamic>[
+              <String, dynamic>{
+                'id': 'p_cross',
+                'name': 'Cross Provider',
+                'endpoint': 'https://cross.example.test/v1',
+                'models': <String>['m1'],
+                'selectedModel': 'm1',
+                'apiKey': vaultA.encodeForCurrentDevice(
+                  'synthetic-dev1-secret',
+                ),
+              },
+            ],
+          },
+        });
+
+        final persistence = (await tester.runAsync(
+          () => OxPersistenceService.create(
+            overrideFilePath: statePath,
+            vaultClient: vaultB,
+          ),
+        ))!;
+        final providers = OxAppProviders(persistence: persistence);
+        addTearDown(providers.dispose);
+
+        await pumpThemed(tester, providers, BackupPage(providers: providers));
+
+        await tester.enterText(find.byType(TextField).first, backupJson);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await tester.tap(find.text('按预检方案导入'));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        await tester.tap(find.text('开始导入'));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.textContaining('已保留本机凭据'), findsOneWidget);
+      },
+    );
+  });
+}

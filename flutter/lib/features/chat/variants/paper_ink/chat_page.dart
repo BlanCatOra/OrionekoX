@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+import 'runtime_projection.dart';
 import 'widgets/chat_composer.dart';
 import 'widgets/message_list.dart';
 
@@ -78,7 +81,11 @@ class PaperChatMessage {
 }
 
 class PaperInkChatPage extends StatefulWidget {
-  const PaperInkChatPage({super.key});
+  const PaperInkChatPage({super.key, this.runtime});
+
+  /// 真实会话数据层。传入后消息与发送都由它驱动；
+  /// 为空时保留本地演示行为（无全局状态时的既有约定）。
+  final OxChatRuntimeController? runtime;
 
   @override
   State<PaperInkChatPage> createState() => _PaperInkChatPageState();
@@ -110,10 +117,29 @@ class _PaperInkChatPageState extends State<PaperInkChatPage> {
     super.initState();
     _messages = _buildInitialMessages();
     _scrollController.addListener(_handleScroll);
+    final rt = widget.runtime;
+    if (rt != null) {
+      rt.addListener(_syncFromRuntime);
+      _syncFromRuntime();
+    }
+  }
+
+  /// 从真实数据层同步消息。
+  void _syncFromRuntime() {
+    final rt = widget.runtime;
+    if (rt == null || !mounted) return;
+    final projected = projectRuntimeMessages(rt.messagesOf(rt.activeSessionId));
+    setState(() {
+      _messages = projected;
+      _isStreaming = rt.phase == OxStreamPhase.streaming ||
+          rt.phase == OxStreamPhase.reconnecting;
+    });
+    _scrollToBottomIfPinned();
   }
 
   @override
   void dispose() {
+    widget.runtime?.removeListener(_syncFromRuntime);
     _streamTimer?.cancel();
     _streamingNotifier?.dispose();
     _scrollController.removeListener(_handleScroll);
@@ -163,6 +189,14 @@ class _PaperInkChatPageState extends State<PaperInkChatPage> {
     final text = _composerController.text.trim();
     if (text.isEmpty || _isStreaming) return;
     _composerController.clear();
+
+    // 有真实数据层时交给它驱动，不使用本地演示流。
+    final rt = widget.runtime;
+    if (rt != null) {
+      rt.sendStreaming(text);
+      _scrollToBottomIfPinned();
+      return;
+    }
 
     final userMsg = PaperChatMessage(
       id: 'msg_${DateTime.now().microsecondsSinceEpoch}',

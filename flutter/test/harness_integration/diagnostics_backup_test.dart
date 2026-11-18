@@ -1,0 +1,65 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/settings/ox_app_version.dart';
+import 'package:orionekox/features/backup/backup_page.dart';
+import 'package:orionekox/features/diagnostics/diagnostics_page.dart';
+
+void main() {
+  late Directory dir;
+  late OxAppProviders providers;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('diagbackup_');
+    providers = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+    );
+  });
+
+  tearDown(() async {
+    providers.dispose();
+    if (await dir.exists()) await dir.delete(recursive: true);
+  });
+
+  Future<void> pump(WidgetTester tester, Widget page) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: Builder(builder: (context) => page),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  group('诊断页版本', () {
+    testWidgets('演示分支显示真实版本', (tester) async {
+      await pump(tester, const DiagnosticsPage());
+      expect(find.textContaining(oxAppVersionLabel), findsWidgets);
+      // 旧的写死版本不能出现。
+      expect(find.textContaining('v0.9.4'), findsNothing);
+    });
+  });
+
+  group('备份页历史', () {
+    testWidgets('有 providers 时不列假备份文件', (tester) async {
+      await pump(tester, BackupPage(providers: providers));
+      expect(find.textContaining('没有历史备份记录'), findsOneWidget);
+      // 假文件名与假大小不能出现。
+      expect(find.textContaining('orionekox_20261113.oxbak'), findsNothing);
+      expect(find.textContaining('4.2 MB'), findsNothing);
+    });
+
+    testWidgets('无 providers 时演示条目标注演示数据', (tester) async {
+      await pump(tester, const BackupPage());
+      expect(find.textContaining('orionekox_20261113.oxbak'), findsOneWidget);
+      expect(find.textContaining('演示数据'), findsWidgets);
+    });
+  });
+}

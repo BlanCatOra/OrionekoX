@@ -6,6 +6,28 @@ import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:ox_glass/ox_glass.dart';
 
+/// 供 OxShell 向下传递二级路由返回回调，使 OxPageScaffold 在壳内也能显示返回箭头。
+class OxShellPopScope extends InheritedWidget {
+  const OxShellPopScope({
+    super.key,
+    required this.canPop,
+    required this.onPop,
+    required super.child,
+  });
+
+  final bool canPop;
+  final VoidCallback onPop;
+
+  static OxShellPopScope? maybeOf(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<OxShellPopScope>();
+  }
+
+  @override
+  bool updateShouldNotify(OxShellPopScope oldWidget) {
+    return canPop != oldWidget.canPop;
+  }
+}
+
 class OxPageScaffold extends StatelessWidget {
   const OxPageScaffold({
     super.key,
@@ -82,7 +104,10 @@ class OxPageScaffold extends StatelessWidget {
   Widget _buildTopBar(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
-    final canPop = showBack && Navigator.of(context).canPop();
+    final shellPop = OxShellPopScope.maybeOf(context);
+    final navCanPop = Navigator.of(context).canPop();
+    final canPop = showBack &&
+        (navCanPop || (shellPop != null && shellPop.canPop));
     final topPad = MediaQuery.paddingOf(context).top;
 
     final inner = Padding(
@@ -98,7 +123,14 @@ class OxPageScaffold extends StatelessWidget {
           if (canPop || onBack != null)
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: onBack ?? () => Navigator.of(context).maybePop(),
+              onTap: onBack ??
+                  () {
+                    if (navCanPop) {
+                      Navigator.of(context).maybePop();
+                    } else if (shellPop != null && shellPop.canPop) {
+                      shellPop.onPop();
+                    }
+                  },
               child: Padding(
                 padding: EdgeInsets.only(right: sp.sm, top: sp.xs, bottom: sp.xs),
                 child: OxIcon(

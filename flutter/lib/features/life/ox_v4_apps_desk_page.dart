@@ -1,0 +1,1865 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
+import 'package:orionekox/core/services/life/ox_life_store.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/life/life_hub_page.dart';
+
+/// v4 应用桌面（Desk）：还原大号日期头、双列错落网格、编辑态碰撞换位、
+/// 精选预设添加、保存与回滚、可选奶牛猫桌宠及 OXMD 控制协议说明。
+///
+/// 正式启动时完全读取 [OxHomeAppsStore] 与 [OxLifeStore]，新装初始为空，
+/// 不注入任何演示卡片或示例待办。
+class OxV4AppsDeskPage extends StatefulWidget {
+  const OxV4AppsDeskPage({
+    super.key,
+    required this.providers,
+    this.initialDate,
+    this.onOpenTerminal,
+    this.onOpenChat,
+    this.onOpenMemory,
+  });
+
+  final OxAppProviders providers;
+  final DateTime? initialDate;
+  final VoidCallback? onOpenTerminal;
+  final VoidCallback? onOpenChat;
+  final VoidCallback? onOpenMemory;
+
+  @override
+  State<OxV4AppsDeskPage> createState() => _OxV4AppsDeskPageState();
+}
+
+class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
+  static const List<String> _weekdaysShort = <String>[
+    '一',
+    '二',
+    '三',
+    '四',
+    '五',
+    '六',
+    '日',
+  ];
+
+  static const List<String> _weekdaysFull = <String>[
+    '星期一',
+    '星期二',
+    '星期三',
+    '星期四',
+    '星期五',
+    '星期六',
+    '星期日',
+  ];
+
+  late DateTime _selectedDate;
+  int _weekOffset = 0;
+  bool _addTrayOpen = false;
+  int? _draggingIndex;
+  int? _hoverIndex;
+  Offset? _petDragStart;
+
+  OxHomeAppsStore get _store => widget.providers.homeAppsStore;
+  OxLifeStore get _lifeStore => widget.providers.lifeStore;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = widget.initialDate ?? DateTime.now();
+    _selectedDate = DateTime(now.year, now.month, now.day, 12);
+    widget.providers.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _persistAndRefresh() {
+    widget.providers.persistNow();
+    if (mounted) setState(() {});
+  }
+
+  DateTime get _weekMonday {
+    final base = widget.initialDate ?? DateTime.now();
+    final noon = DateTime(base.year, base.month, base.day, 12);
+    final monday = noon.subtract(Duration(days: noon.weekday - 1));
+    return monday.add(Duration(days: _weekOffset * 7));
+  }
+
+  DateTime _visibleDay(int dayIndex) =>
+      _weekMonday.add(Duration(days: dayIndex));
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  void _enterEditMode() {
+    if (_store.isEditing) return;
+    _store.beginEdit();
+    setState(() {});
+  }
+
+  void _saveEditMode() {
+    if (!_store.isEditing) return;
+    _store.saveEdit();
+    _addTrayOpen = false;
+    _persistAndRefresh();
+  }
+
+  void _cancelEditMode() {
+    if (!_store.isEditing) return;
+    _store.cancelEdit();
+    _addTrayOpen = false;
+    if (mounted) setState(() {});
+  }
+
+  void _addPresetApp(OxHomeAppType type) {
+    final int defaultSpan = switch (type) {
+      OxHomeAppType.calendar ||
+      OxHomeAppType.note ||
+      OxHomeAppType.desktopPet => 2,
+      _ => 1,
+    };
+    _store.add(
+      OxHomeApp.create(
+        type: type,
+        title: type == OxHomeAppType.note ? '便笺' : type.label,
+        span: defaultSpan,
+      ),
+    );
+    _addTrayOpen = false;
+    if (!_store.isEditing) {
+      _persistAndRefresh();
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _addCuratedDeskSet() {
+    _store.add(
+      OxHomeApp.create(type: OxHomeAppType.calendar, title: '日历', span: 2),
+    );
+    _store.add(
+      OxHomeApp.create(
+        type: OxHomeAppType.countdown,
+        title: '倒数日',
+        span: 1,
+        targetDays: 7,
+      ),
+    );
+    _store.add(
+      OxHomeApp.create(type: OxHomeAppType.todo, title: '待办', span: 1),
+    );
+    _store.add(
+      OxHomeApp.create(type: OxHomeAppType.note, title: '便笺', span: 2),
+    );
+    _addTrayOpen = false;
+    _persistAndRefresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final media = MediaQuery.of(context);
+    final bottomPad = media.padding.bottom + 28.0;
+    final apps = _store.apps;
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(16, 14, 16, bottomPad),
+          children: [
+            _buildDeskHeader(t),
+            if (_addTrayOpen) ...[
+              const SizedBox(height: 12),
+              _buildAddWidgetSheet(t),
+            ],
+            const SizedBox(height: 14),
+            if (apps.isEmpty)
+              _buildEmptyDesk(t)
+            else
+              _buildBentoGrid(context, t, apps),
+            const SizedBox(height: 18),
+            _buildFooterLinks(context, t),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDeskHeader(OxThemeTokens t) {
+    final c = t.colors;
+    final editing = _store.isEditing;
+    final dayNumber = '${_selectedDate.day}';
+    final monthText = '${_selectedDate.month}月';
+    final dowText = _weekdaysFull[_selectedDate.weekday - 1];
+
+    return Wrap(
+      spacing: 12,
+      runSpacing: 8,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Text(
+              dayNumber,
+              style: t.typography.display.copyWith(
+                fontFamily: displayFontFamily,
+                fontFamilyFallback: serifCjkFallback,
+                fontSize: 50,
+                height: 0.96,
+                fontWeight: FontWeight.w500,
+                letterSpacing: -1.4,
+                color: c.accent,
+              ),
+            ),
+            const SizedBox(width: 11),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  monthText,
+                  style: t.typography.resolvedBodyReading.copyWith(
+                    fontSize: 13.5,
+                    height: 1.3,
+                    color: c.inkSecondary,
+                  ),
+                ),
+                Text(
+                  dowText,
+                  style: t.typography.resolvedBodyReading.copyWith(
+                    fontSize: 13.5,
+                    height: 1.3,
+                    color: c.inkSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: editing
+              ? [
+                  // 编辑态：保存左侧保留添加新应用的控件
+                  _DeskActionPill(
+                    label: '+ 添加',
+                    semanticLabel: '添加应用',
+                    active: _addTrayOpen,
+                    onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
+                  ),
+                  _DeskActionPill(
+                    label: '保存',
+                    semanticLabel: '保存应用布局',
+                    active: true,
+                    onTap: _saveEditMode,
+                  ),
+                  _DeskActionPill(
+                    label: '取消',
+                    semanticLabel: '取消编辑并恢复布局',
+                    active: false,
+                    onTap: _cancelEditMode,
+                  ),
+                ]
+              : [
+                  _DeskActionPill(
+                    label: '编辑',
+                    semanticLabel: '编辑桌面应用',
+                    active: false,
+                    onTap: _enterEditMode,
+                  ),
+                  _DeskActionPill(
+                    label: '+',
+                    semanticLabel: '添加桌面应用',
+                    circular: true,
+                    active: _addTrayOpen,
+                    onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
+                  ),
+                ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAddWidgetSheet(OxThemeTokens t) {
+    final c = t.colors;
+    final isPaper = t.id == 'paper_ink';
+
+    const primaryCatalog = <({OxHomeAppType type, String label})>[
+      (type: OxHomeAppType.calendar, label: '日历'),
+      (type: OxHomeAppType.countdown, label: '倒数日'),
+      (type: OxHomeAppType.todo, label: '待办'),
+      (type: OxHomeAppType.note, label: '便笺'),
+      (type: OxHomeAppType.desktopPet, label: '奶牛猫桌宠'),
+      (type: OxHomeAppType.weather, label: '天气'),
+      (type: OxHomeAppType.terminalPortal, label: '终端入口'),
+      (type: OxHomeAppType.memoryPortal, label: '记忆入口'),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: isPaper ? const Color(0xEBFCF9F2) : c.surfaceElevated,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: c.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x121C1712),
+            blurRadius: 20,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '添加桌面应用',
+                  style: t.typography.bodyMuted.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: c.inkSecondary,
+                  ),
+                ),
+              ),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openOxmdProtocolSheet(context),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Text(
+                    'OXMD 说明 ›',
+                    style: t.typography.label.copyWith(
+                      fontSize: 12,
+                      color: c.accent,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final item in primaryCatalog)
+                _PresetChipButton(
+                  label: '+ ${item.label}',
+                  onTap: () => _addPresetApp(item.type),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyDesk(OxThemeTokens t) {
+    final c = t.colors;
+    final isPaper = t.id == 'paper_ink';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      decoration: BoxDecoration(
+        color: isPaper ? const Color(0xD9FCF7EC) : c.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isPaper ? const Color(0xFFDDD2C4) : c.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '尚未添加桌面应用',
+            style: t.typography.cardTitle.copyWith(fontSize: 16),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '可按需添加日历、倒数日、待办、便笺或可选奶牛猫桌宠；进入编辑态后支持长按与拖拽碰撞换位。',
+            style: t.typography.bodyMuted.copyWith(fontSize: 13.5),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OxButton(
+                label: '添加精选四件套',
+                onPressed: _addCuratedDeskSet,
+              ),
+              OxButton(
+                label: '+ 自定义添加',
+                tone: OxButtonTone.secondary,
+                onPressed: () => setState(() => _addTrayOpen = true),
+              ),
+              OxButton(
+                label: 'OXMD 协议',
+                tone: OxButtonTone.ghost,
+                onPressed: () => _openOxmdProtocolSheet(context),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBentoGrid(
+    BuildContext context,
+    OxThemeTokens t,
+    List<OxHomeApp> apps,
+  ) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 10.0;
+        final totalW = constraints.maxWidth;
+        final halfW = math.max(120.0, (totalW - gap) / 2.0);
+
+        final rows = <Widget>[];
+        var i = 0;
+        while (i < apps.length) {
+          final current = apps[i];
+          if (current.span >= 2 || totalW < 310) {
+            rows.add(
+              SizedBox(
+                width: totalW,
+                child: _buildInteractiveWidgetTile(
+                  context,
+                  t,
+                  current,
+                  i,
+                  tileWidth: totalW,
+                ),
+              ),
+            );
+            i += 1;
+          } else if (i + 1 < apps.length && apps[i + 1].span == 1) {
+            final rightApp = apps[i + 1];
+            final leftIdx = i;
+            final rightIdx = i + 1;
+            rows.add(
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: halfW,
+                      child: _buildInteractiveWidgetTile(
+                        context,
+                        t,
+                        current,
+                        leftIdx,
+                        tileWidth: halfW,
+                      ),
+                    ),
+                    const SizedBox(width: gap),
+                    SizedBox(
+                      width: halfW,
+                      child: _buildInteractiveWidgetTile(
+                        context,
+                        t,
+                        rightApp,
+                        rightIdx,
+                        tileWidth: halfW,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+            i += 2;
+          } else {
+            rows.add(
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: halfW,
+                  child: _buildInteractiveWidgetTile(
+                    context,
+                    t,
+                    current,
+                    i,
+                    tileWidth: halfW,
+                  ),
+                ),
+              ),
+            );
+            i += 1;
+          }
+          if (i < apps.length) {
+            rows.add(const SizedBox(height: gap));
+          }
+        }
+
+        return AnimatedSize(
+          duration: OxMotionScope.of(context)
+              .scale(const Duration(milliseconds: 220)),
+          curve: Curves.easeOutCubic,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: rows,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildInteractiveWidgetTile(
+    BuildContext context,
+    OxThemeTokens t,
+    OxHomeApp app,
+    int index, {
+    required double tileWidth,
+  }) {
+    final editing = _store.isEditing;
+    final isHovered = _hoverIndex == index && _draggingIndex != null;
+    final isDragging = _draggingIndex == index;
+
+    final cardVisual = _buildStyledWidgetSurface(
+      context,
+      t,
+      app,
+      editing: editing,
+      hovered: isHovered,
+    );
+
+    if (!editing) {
+      return GestureDetector(
+        onLongPress: _enterEditMode,
+        child: cardVisual,
+      );
+    }
+
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (details) {
+        if (details.data == index) return false;
+        if (_hoverIndex != index) {
+          setState(() => _hoverIndex = index);
+        }
+        return true;
+      },
+      onLeave: (_) {
+        if (_hoverIndex == index) {
+          setState(() => _hoverIndex = null);
+        }
+      },
+      onAcceptWithDetails: (details) {
+        _store.moveTo(from: details.data, to: index);
+        setState(() {
+          _draggingIndex = null;
+          _hoverIndex = null;
+        });
+      },
+      builder: (context, _, _) {
+        return Draggable<int>(
+          data: index,
+          onDragStarted: () => setState(() => _draggingIndex = index),
+          onDraggableCanceled: (_, _) => setState(() {
+            _draggingIndex = null;
+            _hoverIndex = null;
+          }),
+          onDragEnd: (_) => setState(() {
+            _draggingIndex = null;
+            _hoverIndex = null;
+          }),
+          feedback: Material(
+            color: const Color(0x00000000),
+            child: SizedBox(
+              width: tileWidth,
+              child: Transform.scale(
+                scale: 1.03,
+                child: Opacity(opacity: 0.94, child: cardVisual),
+              ),
+            ),
+          ),
+          childWhenDragging: Opacity(
+            opacity: 0.32,
+            child: cardVisual,
+          ),
+          child: Opacity(
+            opacity: isDragging ? 0.45 : 1.0,
+            child: cardVisual,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildStyledWidgetSurface(
+    BuildContext context,
+    OxThemeTokens t,
+    OxHomeApp app, {
+    required bool editing,
+    required bool hovered,
+  }) {
+    final c = t.colors;
+    final isPaper = t.id == 'paper_ink';
+
+    final Color bg;
+    final Color borderColor;
+    var isDarkCard = false;
+    var isLinedNote = false;
+
+    switch (app.type) {
+      case OxHomeAppType.countdown:
+        bg = isPaper ? const Color(0xFFF0DFD0) : c.surfaceElevated;
+        borderColor = isPaper ? const Color(0xFFE0CCB9) : c.border;
+      case OxHomeAppType.todo:
+        isDarkCard = isPaper;
+        bg = isPaper ? const Color(0xFF29271F) : c.surfaceElevated;
+        borderColor = isPaper ? const Color(0xFF29271F) : c.borderStrong;
+      case OxHomeAppType.note:
+        isLinedNote = isPaper;
+        bg = isPaper ? const Color(0xFFFBF6E9) : c.surface;
+        borderColor = isPaper ? const Color(0xFFDDD2C4) : c.border;
+      case OxHomeAppType.calendar:
+        bg = isPaper ? const Color(0xC2F7EEDF) : c.surface;
+        borderColor = isPaper ? const Color(0xFFDDD2C4) : c.border;
+      default:
+        bg = isPaper ? const Color(0xD9FCF7EC) : c.surface;
+        borderColor = isPaper ? const Color(0xFFDDD2C4) : c.border;
+    }
+
+    final effectiveBorder = hovered
+        ? c.accent
+        : (editing ? c.accent.withValues(alpha: 0.58) : borderColor);
+
+    final innerContent = switch (app.type) {
+      OxHomeAppType.calendar => _buildCalendarBody(t, app),
+      OxHomeAppType.countdown => _buildCountdownBody(context, t, app),
+      OxHomeAppType.todo => _buildTodoBody(context, t, app, dark: isDarkCard),
+      OxHomeAppType.note => _buildNoteBody(context, t, app),
+      OxHomeAppType.desktopPet => _buildCowCatPetBody(context, t, app),
+      OxHomeAppType.weather => _buildWeatherBody(context, t, app),
+      OxHomeAppType.terminalPortal => _buildPortalBody(
+          t,
+          title: app.title,
+          subtitle: '打开本地 PTY 终端会话',
+          onTap: widget.onOpenTerminal,
+        ),
+      OxHomeAppType.sessionPortal => _buildPortalBody(
+          t,
+          title: app.title,
+          subtitle: '返回当前 Agent 对话工作台',
+          onTap: widget.onOpenChat,
+        ),
+      OxHomeAppType.memoryPortal => _buildPortalBody(
+          t,
+          title: app.title,
+          subtitle: '查看 Markdown 记忆源与检索索引',
+          onTap: widget.onOpenMemory,
+        ),
+    };
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        CustomPaint(
+          foregroundPainter: editing
+              ? _DashedRRectPainter(
+                  color: c.accent.withValues(alpha: hovered ? 0.85 : 0.48),
+                  radius: 18,
+                  strokeWidth: hovered ? 1.8 : 1.2,
+                )
+              : null,
+          child: Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(18),
+              border: editing
+                  ? null
+                  : Border.all(
+                      color: effectiveBorder,
+                      width: hovered ? 1.8 : 1.0,
+                    ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x0A2A2118),
+                  blurRadius: 16,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(17),
+              child: Stack(
+                children: [
+                  if (isLinedNote)
+                    const Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(painter: _LinedNotePainter()),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
+                    child: innerContent,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (editing) ...[
+          Positioned(
+            top: -7,
+            right: -7,
+            child: Semantics(
+              button: true,
+              label: '移除${app.title}',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  _store.remove(app.id);
+                  setState(() {});
+                },
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: c.accent,
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x28000000),
+                        blurRadius: 6,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.close,
+                    size: 14,
+                    color: c.accentOn,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: -7,
+            left: 10,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                _store.updateApp(
+                  app.copyWith(span: app.span >= 2 ? 1 : 2),
+                );
+                setState(() {});
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: c.surfaceElevated,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: c.borderStrong),
+                ),
+                child: Text(
+                  app.span >= 2 ? '双列宽' : '单列宽',
+                  style: t.typography.label.copyWith(
+                    fontSize: 10.5,
+                    color: c.inkSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCalendarBody(OxThemeTokens t, OxHomeApp app) {
+    final c = t.colors;
+    final midWeek = _visibleDay(3);
+    final headerMonth = '${midWeek.year}年${midWeek.month}月';
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Semantics(
+              button: true,
+              label: '上一周',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() => _weekOffset -= 1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Text(
+                    '‹',
+                    style: t.typography.body.copyWith(
+                      fontSize: 16,
+                      color: c.inkSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                headerMonth,
+                textAlign: TextAlign.center,
+                style: t.typography.resolvedBodyReading.copyWith(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            Semantics(
+              button: true,
+              label: '下一周',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() => _weekOffset += 1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Text(
+                    '›',
+                    style: t.typography.resolvedBodyReading.copyWith(
+                      fontSize: 16,
+                      color: c.inkSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (final d in _weekdaysShort)
+              Expanded(
+                child: Text(
+                  d,
+                  textAlign: TextAlign.center,
+                  style: t.typography.resolvedBodyReading.copyWith(
+                    fontSize: 11.5,
+                    color: c.inkMuted,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: List<Widget>.generate(7, (idx) {
+            final day = _visibleDay(idx);
+            final selected = _sameDay(day, _selectedDate);
+            return Expanded(
+              child: Center(
+                child: Semantics(
+                  button: true,
+                  selected: selected,
+                  label: '${day.month}月${day.day}日',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: _store.isEditing
+                        ? null
+                        : () => setState(() => _selectedDate = day),
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: selected
+                          ? BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: c.accent,
+                            )
+                          : null,
+                      alignment: Alignment.center,
+                      child: Text(
+                        '${day.day}',
+                        style: t.typography.resolvedBodyReading.copyWith(
+                          fontSize: 13,
+                          height: 1.1,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w400,
+                          color: selected ? c.accentOn : c.inkPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCountdownBody(
+    BuildContext context,
+    OxThemeTokens t,
+    OxHomeApp app,
+  ) {
+    final c = t.colors;
+    final hasTarget = app.targetDays > 0;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _store.isEditing ? null : () => _editCountdownSheet(context, app),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      app.title.isEmpty ? '倒数日' : app.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.resolvedBodyReading.copyWith(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      hasTarget ? '轻点调整目标天数' : '轻点设置目标天数',
+                      style: t.typography.resolvedBodyReading.copyWith(
+                        fontSize: 11.5,
+                        color: c.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    hasTarget ? '${app.targetDays}' : '—',
+                    style: t.typography.display.copyWith(
+                      fontFamily: displayFontFamily,
+                      fontFamilyFallback: serifCjkFallback,
+                      fontSize: 32,
+                      height: 1.0,
+                      color: c.accent,
+                    ),
+                  ),
+                  if (hasTarget) ...[
+                    const SizedBox(width: 2),
+                    Text(
+                      '天',
+                      style: t.typography.label.copyWith(
+                        fontSize: 12,
+                        color: c.inkSecondary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTodoBody(
+    BuildContext context,
+    OxThemeTokens t,
+    OxHomeApp app, {
+    required bool dark,
+  }) {
+    final c = t.colors;
+    final fg = dark ? const Color(0xFFF8F1E1) : c.inkPrimary;
+    final muted = dark ? const Color(0xFFC3B5A1) : c.inkMuted;
+    final dotBg = dark ? const Color(0xFF514C3E) : c.surfaceSubtle;
+    final todos = _lifeStore.ofModule(OxLifeModule.todos);
+    final doneCount = todos.where((e) => e.done).length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '待办',
+                style: t.typography.label.copyWith(
+                  fontSize: 12,
+                  color: muted,
+                ),
+              ),
+            ),
+            Text(
+              todos.isEmpty ? '0' : '$doneCount/${todos.length}',
+              style: t.typography.resolvedTimestamp.copyWith(
+                fontSize: 11.5,
+                color: muted,
+              ),
+            ),
+            if (!_store.isEditing) ...[
+              const SizedBox(width: 6),
+              Semantics(
+                button: true,
+                label: '新增待办',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _addTodoPrompt(context),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Text(
+                      '+',
+                      style: t.typography.body.copyWith(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (todos.isEmpty)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _store.isEditing ? null : () => _addTodoPrompt(context),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                '轻点添加待办事项…',
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: 13,
+                  color: muted,
+                ),
+              ),
+            ),
+          )
+        else
+          for (final item in todos.take(4))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _store.isEditing
+                    ? null
+                    : () {
+                        _lifeStore.toggleDone(item.id);
+                        _persistAndRefresh();
+                      },
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 16,
+                      height: 16,
+                      margin: const EdgeInsets.only(top: 2),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dotBg,
+                      ),
+                      alignment: Alignment.center,
+                      child: item.done
+                          ? Text(
+                              '✓',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                              ),
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.resolvedBodyReading.copyWith(
+                          fontSize: 13.2,
+                          height: 1.38,
+                          color: item.done ? muted : fg,
+                          decoration: item.done
+                              ? TextDecoration.lineThrough
+                              : TextDecoration.none,
+                          decorationColor: muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _buildNoteBody(
+    BuildContext context,
+    OxThemeTokens t,
+    OxHomeApp app,
+  ) {
+    final c = t.colors;
+    final hasText = app.content.trim().isNotEmpty;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _store.isEditing ? null : () => _editNoteSheet(context, app),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 74),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    app.title.isEmpty ? '便笺' : app.title,
+                    style: t.typography.label.copyWith(
+                      fontSize: 12,
+                      color: c.inkMuted,
+                    ),
+                  ),
+                ),
+                Text(
+                  '点按可写',
+                  style: t.typography.label.copyWith(
+                    fontSize: 11.5,
+                    color: c.inkMuted,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+            Text(
+              hasText ? app.content : '记录本机灵感、待办备忘或工作流摘要…',
+              style: t.typography.resolvedBodyReading.copyWith(
+                fontSize: 14,
+                height: 1.85,
+                color: hasText ? c.inkPrimary : c.inkMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCowCatPetBody(
+    BuildContext context,
+    OxThemeTokens t,
+    OxHomeApp app,
+  ) {
+    final c = t.colors;
+    final boundAgent = app.linkedAgentId.isEmpty
+        ? null
+        : widget.providers.resolveAgent(app.linkedAgentId);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                app.title.isEmpty ? '奶牛猫桌宠' : app.title,
+                style: t.typography.cardTitle.copyWith(fontSize: 14),
+              ),
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _store.isEditing ? null : () => _configurePetSheet(context, app),
+              child: OxBadge(
+                label: boundAgent != null && app.deliverToAgent
+                    ? '已绑 ${boundAgent.name}'
+                    : '配置绑定 ›',
+                tone: boundAgent != null && app.deliverToAgent
+                    ? OxBadgeTone.accent
+                    : OxBadgeTone.neutral,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final stageW = constraints.maxWidth;
+            const stageH = 78.0;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: _store.isEditing
+                  ? null
+                  : (d) {
+                      final part = _hitTestPetPart(d.localPosition, stageW, stageH);
+                      _store.recordPetEvent(
+                        appId: app.id,
+                        type: OxPetEventType.tap,
+                        part: part,
+                      );
+                      _persistAndRefresh();
+                    },
+              onPanStart: _store.isEditing
+                  ? null
+                  : (d) => _petDragStart = d.globalPosition,
+              onPanEnd: _store.isEditing
+                  ? null
+                  : (d) {
+                      final start = _petDragStart;
+                      _petDragStart = null;
+                      if (start == null) return;
+                      final end = d.globalPosition;
+                      if ((end - start).distance <= 8) return;
+                      _store.recordPetEvent(
+                        appId: app.id,
+                        type: OxPetEventType.dragEnd,
+                        part: OxPetPart.body,
+                        fromX: start.dx.round(),
+                        fromY: start.dy.round(),
+                        toX: end.dx.round(),
+                        toY: end.dy.round(),
+                      );
+                      _persistAndRefresh();
+                    },
+              child: Container(
+                width: double.infinity,
+                height: stageH,
+                decoration: BoxDecoration(
+                  color: c.surfaceSubtle.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                alignment: Alignment.center,
+                child: const SizedBox(
+                  width: 96,
+                  height: 68,
+                  child: CustomPaint(painter: _CowCatPainter()),
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        Text(
+          app.mood.isEmpty ? '轻点头部、左右爪或拖动互动' : app.mood,
+          style: t.typography.label.copyWith(
+            fontSize: 11.5,
+            color: c.inkSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  OxPetPart _hitTestPetPart(Offset local, double width, double height) {
+    if (local.dy < height * 0.38) return OxPetPart.head;
+    if (local.dy > height * 0.65) {
+      if (local.dx < width * 0.4) return OxPetPart.leftHand;
+      if (local.dx > width * 0.6) return OxPetPart.rightHand;
+    }
+    return OxPetPart.body;
+  }
+
+  Widget _buildWeatherBody(
+    BuildContext context,
+    OxThemeTokens t,
+    OxHomeApp app,
+  ) {
+    final c = t.colors;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _store.isEditing
+          ? null
+          : () async {
+              final val = await OxDialog.prompt(
+                context,
+                title: '设置城市与天气备注',
+                label: '天气或地点说明（留空保持未获取状态）',
+                initialValue: app.content,
+              );
+              if (val == null || !mounted) return;
+              _store.updateApp(app.copyWith(content: val));
+              _persistAndRefresh();
+            },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            app.title.isEmpty ? '天气' : app.title,
+            style: t.typography.label.copyWith(color: c.inkMuted),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            app.content.isEmpty ? '尚未配置天气源（点按记录地点）' : app.content,
+            style: t.typography.body.copyWith(
+              fontSize: 13.5,
+              color: app.content.isEmpty ? c.inkMuted : c.inkPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPortalBody(
+    OxThemeTokens t, {
+    required String title,
+    required String subtitle,
+    VoidCallback? onTap,
+  }) {
+    final c = t.colors;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _store.isEditing ? null : onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: t.typography.cardTitle.copyWith(fontSize: 14),
+                ),
+              ),
+              Text('↗', style: t.typography.body.copyWith(color: c.accent)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooterLinks(BuildContext context, OxThemeTokens t) {
+    final c = t.colors;
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => LifeHubPage(providers: widget.providers),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            child: Text(
+              '全部生活模块（日记 / 信件 / 纪念日）›',
+              style: t.typography.bodyMuted.copyWith(
+                fontSize: 12.5,
+                color: c.inkSecondary,
+              ),
+            ),
+          ),
+        ),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _openOxmdProtocolSheet(context),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            child: Text(
+              'OXMD 控制项 ›',
+              style: t.typography.bodyMuted.copyWith(
+                fontSize: 12.5,
+                color: c.accent,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _editCountdownSheet(BuildContext context, OxHomeApp app) async {
+    final titleCtrl = TextEditingController(text: app.title);
+    final daysCtrl = TextEditingController(
+      text: app.targetDays > 0 ? '${app.targetDays}' : '7',
+    );
+    await OxSheet.show<void>(
+      context,
+      title: '编辑倒数日',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OxTextField(controller: titleCtrl, label: '事项标题'),
+          const SizedBox(height: 10),
+          OxTextField(
+            controller: daysCtrl,
+            label: '剩余天数（正整数）',
+            mono: true,
+          ),
+          const SizedBox(height: 14),
+          OxButton(
+            label: '保存',
+            expanded: true,
+            onPressed: () {
+              final days = int.tryParse(daysCtrl.text.trim()) ?? app.targetDays;
+              _store.updateApp(
+                app.copyWith(
+                  title: titleCtrl.text.trim().isEmpty
+                      ? '倒数日'
+                      : titleCtrl.text.trim(),
+                  targetDays: math.max(0, days),
+                ),
+              );
+              _persistAndRefresh();
+              Navigator.of(context).pop();
+            },
+          ),
+        ],
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    titleCtrl.dispose();
+    daysCtrl.dispose();
+  }
+
+  Future<void> _editNoteSheet(BuildContext context, OxHomeApp app) async {
+    final ctrl = TextEditingController(text: app.content);
+    await OxSheet.show<void>(
+      context,
+      title: '编辑便笺',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OxTextField(
+            controller: ctrl,
+            label: '便笺正文',
+            maxLines: 5,
+          ),
+          const SizedBox(height: 14),
+          OxButton(
+            label: '保存便笺',
+            expanded: true,
+            onPressed: () {
+              _store.updateApp(app.copyWith(content: ctrl.text.trim()));
+              _persistAndRefresh();
+              Navigator.of(context).pop();
+            },
+          ),
+        ],
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    ctrl.dispose();
+  }
+
+  Future<void> _addTodoPrompt(BuildContext context) async {
+    final text = await OxDialog.prompt(
+      context,
+      title: '新增待办',
+      label: '待办事项标题',
+      confirmLabel: '添加',
+    );
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    _lifeStore.upsert(
+      OxLifeEntry(
+        id: 'todo_${DateTime.now().microsecondsSinceEpoch}',
+        module: OxLifeModule.todos,
+        title: text.trim(),
+        timestampLabel: '今天',
+      ),
+    );
+    _persistAndRefresh();
+  }
+
+  Future<void> _configurePetSheet(BuildContext context, OxHomeApp app) async {
+    var selectedAgent = app.linkedAgentId.isEmpty
+        ? widget.providers.currentAgentId
+        : app.linkedAgentId;
+    var deliver = app.deliverToAgent;
+
+    await OxSheet.show<void>(
+      context,
+      title: '奶牛猫桌宠事件绑定',
+      child: StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final t = OxThemeScope.of(ctx);
+          final agents = widget.providers.agents;
+          final events = _store.petEvents.take(5).toList();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('目标 Agent', style: t.typography.label),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OxButton(
+                    label: '不绑定',
+                    tone: selectedAgent.isEmpty
+                        ? OxButtonTone.primary
+                        : OxButtonTone.secondary,
+                    onPressed: () => setSheetState(() => selectedAgent = ''),
+                  ),
+                  for (final ag in agents)
+                    OxButton(
+                      label: ag.name,
+                      tone: selectedAgent == ag.id
+                          ? OxButtonTone.primary
+                          : OxButtonTone.secondary,
+                      onPressed: () =>
+                          setSheetState(() => selectedAgent = ag.id),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              OxListTile(
+                title: '将点击部位与拖动坐标传给绑定 Agent',
+                subtitle: '部位包含 head / left_hand / right_hand / body',
+                trailing: Switch(
+                  value: deliver,
+                  activeThumbColor: t.colors.accent,
+                  onChanged: (v) => setSheetState(() => deliver = v),
+                ),
+              ),
+              if (events.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text('最近事件记录', style: t.typography.label),
+                const SizedBox(height: 4),
+                for (final ev in events)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '${ev.timeLabel} · ${ev.type.wireName}(${ev.part.wireName}) · ${ev.deliveryStatus.label}',
+                      style: t.typography.mono.copyWith(fontSize: 11.5),
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 12),
+              OxButton(
+                label: '保存绑定',
+                expanded: true,
+                onPressed: () {
+                  _store.linkPetAgent(
+                    appId: app.id,
+                    agentId: selectedAgent,
+                    deliver: deliver,
+                  );
+                  _persistAndRefresh();
+                  Navigator.of(ctx).pop();
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openOxmdProtocolSheet(BuildContext context) async {
+    final t = OxThemeScope.of(context);
+    await OxSheet.show<void>(
+      context,
+      title: 'OXMD 应用组件与事件协议',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('可编辑数据入口', style: t.typography.cardTitle),
+          const SizedBox(height: 4),
+          Text(
+            '• homeAppsStore：管理桌面应用的卡片顺序、列宽（1 列 / 2 列）、倒数日目标天数、便笺正文与桌宠绑定。\n'
+            '• lifeStore：管理待办（todos）、笔记（notes）、日记（journal）、信件与纪念日条目。\n'
+            '• memory.md + SQLite FTS：Agent 可读写工作区 Markdown 原文并重建检索索引。',
+            style: t.typography.bodyMuted,
+          ),
+          const SizedBox(height: 12),
+          Text('桌宠与交互事件格式', style: t.typography.cardTitle),
+          const SizedBox(height: 4),
+          Text(
+            'type: tap | drag_end\n'
+            'part: head | left_hand | right_hand | body\n'
+            'deliveryStatus: delivered | pendingNoAgent | localOnly',
+            style: t.typography.mono,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeskActionPill extends StatelessWidget {
+  const _DeskActionPill({
+    required this.label,
+    required this.semanticLabel,
+    required this.active,
+    required this.onTap,
+    this.circular = false,
+  });
+
+  final String label;
+  final String semanticLabel;
+  final bool active;
+  final bool circular;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final isPaper = t.id == 'paper_ink';
+
+    final bg = active
+        ? c.accent
+        : (isPaper ? const Color(0x0F211E1B) : c.surfaceSubtle);
+    final fg = active ? c.accentOn : c.inkPrimary;
+
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: OxPressScale(
+        onTap: onTap,
+        child: Container(
+          constraints: BoxConstraints(
+            minWidth: circular ? 40 : 44,
+            minHeight: 40,
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: circular ? 11 : 13,
+            vertical: 8,
+          ),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                label,
+                style: t.typography.resolvedBodyReading.copyWith(
+                  fontSize: circular ? 17 : 13,
+                  height: 1.15,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedRRectPainter extends CustomPainter {
+  const _DashedRRectPainter({
+    required this.color,
+    required this.radius,
+    this.strokeWidth = 1.2,
+  });
+
+  final Color color;
+  final double radius;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(radius),
+    );
+    final path = Path()..addRRect(rrect);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    for (final metric in path.computeMetrics()) {
+      var dist = 0.0;
+      while (dist < metric.length) {
+        final next = math.min(dist + 5.5, metric.length);
+        canvas.drawPath(metric.extractPath(dist, next), paint);
+        dist += 9.5;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedRRectPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.radius != radius ||
+      oldDelegate.strokeWidth != strokeWidth;
+}
+
+class _PresetChipButton extends StatelessWidget {
+  const _PresetChipButton({
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final isPaper = t.id == 'paper_ink';
+
+    return Material(
+      color: isPaper ? const Color(0x12211E1B) : c.surfaceSubtle,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 38),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: t.typography.body.copyWith(
+              fontSize: 12.5,
+              color: c.inkPrimary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LinedNotePainter extends CustomPainter {
+  const _LinedNotePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final linePaint = Paint()
+      ..color = const Color(0xFFE9DFCC)
+      ..strokeWidth = 1.0;
+    for (double y = 34.0; y < size.height; y += 26.0) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LinedNotePainter oldDelegate) => false;
+}
+
+/// 极简奶牛猫矢量绘制：仅用于用户主动添加的可选桌宠小组件。
+class _CowCatPainter extends CustomPainter {
+  const _CowCatPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2 + 4;
+
+    final whiteFill = Paint()..color = const Color(0xFFFCF9F2);
+    final inkSpot = Paint()..color = const Color(0xFF23201C);
+    final outline = Paint()
+      ..color = const Color(0xFF3A332C)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeJoin = StrokeJoin.round;
+    final blush = Paint()..color = const Color(0x66D98A6C);
+
+    // 身体圆角底座
+    final bodyRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(cx, cy + 12), width: 52, height: 28),
+      const Radius.circular(14),
+    );
+    canvas.drawRRect(bodyRect, whiteFill);
+
+    // 背部黑斑
+    canvas.save();
+    canvas.clipRRect(bodyRect);
+    canvas.drawCircle(Offset(cx + 12, cy + 8), 13, inkSpot);
+    canvas.restore();
+    canvas.drawRRect(bodyRect, outline);
+
+    // 头部与猫耳
+    final headPath = Path()
+      ..moveTo(cx - 18, cy - 4)
+      ..lineTo(cx - 21, cy - 22)
+      ..lineTo(cx - 8, cy - 14)
+      ..quadraticBezierTo(cx, cy - 16, cx + 8, cy - 14)
+      ..lineTo(cx + 21, cy - 22)
+      ..lineTo(cx + 18, cy - 4)
+      ..quadraticBezierTo(cx + 20, cy + 10, cx, cy + 10)
+      ..quadraticBezierTo(cx - 20, cy + 10, cx - 18, cy - 4)
+      ..close();
+
+    canvas.drawPath(headPath, whiteFill);
+    canvas.save();
+    canvas.clipPath(headPath);
+    // 奶牛猫左耳与右额黑斑
+    canvas.drawCircle(Offset(cx - 16, cy - 15), 11, inkSpot);
+    canvas.drawCircle(Offset(cx + 15, cy - 13), 10, inkSpot);
+    canvas.restore();
+    canvas.drawPath(headPath, outline);
+
+    // 双眼与小鼻
+    canvas.drawCircle(Offset(cx - 7, cy - 2), 2.1, inkSpot);
+    canvas.drawCircle(Offset(cx + 7, cy - 2), 2.1, inkSpot);
+    canvas.drawCircle(Offset(cx - 11, cy + 2), 2.8, blush);
+    canvas.drawCircle(Offset(cx + 11, cy + 2), 2.8, blush);
+
+    final mouth = Path()
+      ..moveTo(cx - 2.5, cy + 2.5)
+      ..quadraticBezierTo(cx, cy + 4.8, cx + 2.5, cy + 2.5);
+    canvas.drawPath(mouth, outline);
+
+    // 左右前爪
+    final leftPaw = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(cx - 13, cy + 24), width: 11, height: 8),
+      const Radius.circular(4),
+    );
+    final rightPaw = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(cx + 13, cy + 24), width: 11, height: 8),
+      const Radius.circular(4),
+    );
+    canvas.drawRRect(leftPaw, whiteFill);
+    canvas.drawRRect(leftPaw, outline);
+    canvas.drawRRect(rightPaw, whiteFill);
+    canvas.drawRRect(rightPaw, outline);
+  }
+
+  @override
+  bool shouldRepaint(_CowCatPainter oldDelegate) => false;
+}

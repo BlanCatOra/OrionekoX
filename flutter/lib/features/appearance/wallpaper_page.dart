@@ -1,37 +1,203 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 class WallpaperPage extends StatefulWidget {
-  const WallpaperPage({super.key});
+  const WallpaperPage({
+    super.key,
+    this.providers,
+    this.filePicker,
+  });
+
+  /// 全局状态容器；传入后背景与各页面强度写回真实持久化状态。
+  final OxAppProviders? providers;
+
+  /// 文件选择服务；测试可注入。
+  final OxFilePickerService? filePicker;
 
   @override
   State<WallpaperPage> createState() => _WallpaperPageState();
 }
 
 class _WallpaperPageState extends State<WallpaperPage> {
-  double _blur = 20.0;
-  double _dim = 0.25;
-  String _preset = '宣纸纹理';
+  double _localBlur = 20.0;
+  double _localIntensity = 1.0;
+  String _localPreset = '宣纸纹理';
+  String _localCustomPath = '';
+  final Map<String, double> _localPageIntensities = <String, double>{
+    'chat': 1.0,
+    'apps': 1.0,
+    'devices': 1.0,
+    'settings': 1.0,
+  };
+
+  static const List<({String key, String label})> _pageEntries =
+      <({String key, String label})>[
+    (key: 'chat', label: '对话页强度'),
+    (key: 'apps', label: '应用页强度'),
+    (key: 'devices', label: '设备页强度'),
+    (key: 'settings', label: '设置页强度'),
+  ];
+
+  static const List<String> _presets = <String>[
+    '宣纸纹理',
+    '深空极光',
+    '蓝色棱纹',
+    '纯色无背景',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  double get _intensity =>
+      widget.providers?.backgroundIntensity ?? _localIntensity;
+
+  String get _presetName {
+    final raw = widget.providers?.wallpaperPreset ?? _localPreset;
+    return raw == 'warmPaper' ? '宣纸纹理' : raw;
+  }
+
+  double get _blurRadius =>
+      widget.providers?.wallpaperBlurRadius ?? _localBlur;
+
+  String get _customPath =>
+      widget.providers?.customWallpaperPath ?? _localCustomPath;
+
+  double _pageIntensity(String key) =>
+      widget.providers?.pageBackgroundIntensity(key) ??
+      (_localPageIntensities[key] ?? 1.0);
+
+  void _setPreset(String value) {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.updateWallpaperPreset(value);
+      return;
+    }
+    setState(() => _localPreset = value);
+  }
+
+  void _setBlurRadius(double value) {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.updateWallpaperBlurRadius(value);
+      return;
+    }
+    setState(() => _localBlur = value);
+  }
+
+  void _setGlobalIntensity(double value) {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.updateBackgroundIntensity(value);
+      return;
+    }
+    setState(() => _localIntensity = value);
+  }
+
+  void _setPageIntensity(String key, double value) {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.updatePageBackgroundIntensity(key, value);
+      return;
+    }
+    setState(() => _localPageIntensities[key] = value.clamp(0.0, 1.0));
+  }
+
+  void _setCustomPath(String path) {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.updateCustomWallpaperPath(path);
+      return;
+    }
+    setState(() => _localCustomPath = path);
+  }
+
+  Future<void> _pickWallpaperImage() async {
+    final picker = widget.filePicker ?? OxFilePickerService();
+    final res = await picker.pickFiles();
+    if (!mounted) return;
+    if (res.outcome == OxPickOutcome.selected && res.files.isNotEmpty) {
+      final path = res.files.first.path;
+      if (path.trim().isNotEmpty) {
+        _setCustomPath(path);
+        OxToast.show(context, '已应用自定义壁纸：${res.files.first.name}');
+      }
+    } else if (res.message != null && res.message!.isNotEmpty) {
+      OxToast.show(context, res.message!);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final hasCustom = _customPath.isNotEmpty;
 
     return OxPageScaffold(
       title: '壁纸与背景',
-      subtitle: _preset,
+      subtitle: hasCustom ? '自定义壁纸已启用' : _presetName,
       children: [
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('全局壁纸来源', style: t.typography.cardTitle),
+              SizedBox(height: sp.xs),
+              Text(
+                hasCustom ? _customPath : '当前使用内置预设：$_presetName',
+                style: t.typography.bodyMuted,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              SizedBox(height: sp.sm),
+              Wrap(
+                spacing: sp.sm,
+                runSpacing: sp.sm,
+                children: [
+                  OxButton(
+                    label: '上传自定义壁纸',
+                    onPressed: _pickWallpaperImage,
+                  ),
+                  if (hasCustom)
+                    OxButton(
+                      label: '清除自定义图',
+                      tone: OxButtonTone.secondary,
+                      onPressed: () => _setCustomPath(''),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
         Wrap(
           spacing: sp.sm,
           runSpacing: sp.sm,
-          children: <String>['宣纸纹理', '深空极光', '纯色无背景'].map((p) {
+          children: _presets.map((p) {
+            final selected = !hasCustom && _presetName == p;
             return OxButton(
               label: p,
-              tone: _preset == p ? OxButtonTone.primary : OxButtonTone.secondary,
-              onPressed: () => setState(() => _preset = p),
+              tone: selected ? OxButtonTone.primary : OxButtonTone.secondary,
+              onPressed: () {
+                if (hasCustom) _setCustomPath('');
+                _setPreset(p);
+              },
             );
           }).toList(),
         ),
@@ -40,22 +206,70 @@ class _WallpaperPageState extends State<WallpaperPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('模糊强度：${_blur.round()}', style: t.typography.label),
+              Text(
+                '全局背景强度：${(_intensity * 100).round()}%',
+                style: t.typography.label,
+              ),
               Slider(
-                value: _blur,
+                value: _intensity.clamp(0.0, 1.0),
+                min: 0,
+                max: 1.0,
+                activeColor: t.colors.accent,
+                onChanged: _setGlobalIntensity,
+              ),
+              Text('模糊强度：${_blurRadius.round()}', style: t.typography.label),
+              Slider(
+                value: _blurRadius.clamp(0.0, 40.0),
                 min: 0,
                 max: 40,
                 activeColor: t.colors.accent,
-                onChanged: (v) => setState(() => _blur = v),
+                onChanged: _setBlurRadius,
               ),
-              Text('暗化遮罩：${(_dim * 100).round()}%', style: t.typography.label),
-              Slider(
-                value: _dim,
-                min: 0,
-                max: 0.8,
-                activeColor: t.colors.accent,
-                onChanged: (v) => setState(() => _dim = v),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('各页面独立强度（默认 100%）', style: t.typography.cardTitle),
+                  ),
+                  OxButton(
+                    label: '重置',
+                    tone: OxButtonTone.ghost,
+                    onPressed: () {
+                      final providers = widget.providers;
+                      if (providers != null) {
+                        providers.resetPageBackgroundIntensities();
+                      } else {
+                        setState(() {
+                          for (final e in _pageEntries) {
+                            _localPageIntensities[e.key] = 1.0;
+                          }
+                        });
+                      }
+                    },
+                  ),
+                ],
               ),
+              SizedBox(height: sp.xs),
+              for (final entry in _pageEntries) ...[
+                Text(
+                  '${entry.label}：${(_pageIntensity(entry.key) * 100).round()}%',
+                  style: t.typography.label,
+                ),
+                Slider(
+                  value: _pageIntensity(entry.key).clamp(0.0, 1.0),
+                  min: 0.0,
+                  max: 1.0,
+                  activeColor: t.colors.accent,
+                  onChanged: (v) => _setPageIntensity(entry.key, v),
+                ),
+              ],
             ],
           ),
         ),

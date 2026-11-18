@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -26,7 +27,11 @@ class _ContextSlice {
 }
 
 class ContextGovernancePage extends StatefulWidget {
-  const ContextGovernancePage({super.key});
+  const ContextGovernancePage({super.key, this.runtime});
+
+  /// 聊天运行时；传入后页面显示该会话的真实 Harness 上下文，
+  /// 并可触发真实的上下文刷新与原生压缩。为空时保持原有演示数据。
+  final OxChatRuntimeController? runtime;
 
   @override
   State<ContextGovernancePage> createState() => _ContextGovernancePageState();
@@ -34,6 +39,91 @@ class ContextGovernancePage extends StatefulWidget {
 
 class _ContextGovernancePageState extends State<ContextGovernancePage> {
   bool _compareMode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.runtime?.addListener(_onRuntimeChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.runtime?.removeListener(_onRuntimeChanged);
+    super.dispose();
+  }
+
+  void _onRuntimeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 刷新是否进行中。
+  bool _refreshing = false;
+
+  /// 压缩是否进行中。
+  bool _compacting = false;
+
+  /// 最近一次操作的结果文本。
+  String? _lastActionMessage;
+
+  /// 真实 Harness 上下文；没有 runtime 或没有数据时为 null。
+  Map<String, dynamic>? get _liveContext => widget.runtime?.lastHarnessContext;
+
+  /// 真实数据下的副标题：未知项分别显示未知，不猜测数值。
+  String _liveSubtitle(int? tokens, int? budget) {
+    if (tokens == null && budget == null) {
+      return '尚未查询上下文';
+    }
+    final tokenText = tokens == null ? '用量未知' : '$tokens tok';
+    final budgetText = budget == null ? '预算未知' : '$budget tok';
+    return '本轮快照 $tokenText / $budgetText';
+  }
+
+  /// 刷新真实上下文。结果由 runtime 按会话归属保存。
+  Future<void> _refreshContext() async {
+    final runtime = widget.runtime;
+    if (runtime == null || _refreshing) return;
+    setState(() {
+      _refreshing = true;
+      _lastActionMessage = null;
+    });
+    try {
+      final result = await runtime.refreshHarnessContext();
+      if (!mounted) return;
+      setState(() {
+        _lastActionMessage = result.ok ? result.message : '刷新失败：${result.message}';
+      });
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  /// 触发原生压缩。进行中、完成与失败都由真实结果驱动。
+  Future<void> _compactContext() async {
+    final runtime = widget.runtime;
+    if (runtime == null || _compacting) return;
+    setState(() {
+      _compacting = true;
+      _lastActionMessage = null;
+    });
+    try {
+      final result = await runtime.runHarnessCompact();
+      if (!mounted) return;
+      setState(() => _lastActionMessage = result);
+    } finally {
+      if (mounted) setState(() => _compacting = false);
+    }
+  }
+
+  /// 真实 token 用量与预算；未知时返回 null。
+  int? get _livePromptTokens {
+    final value = _liveContext?['prompt_tokens'];
+    return value is num ? value.toInt() : null;
+  }
+
+  int? get _liveBudget {
+    final value = _liveContext?['context_budget'];
+    return value is num ? value.toInt() : null;
+  }
   bool _simulateTightBudget = false;
   bool _includeStaleMemory = false;
   bool _compressToolOutput = false;
@@ -133,22 +223,88 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final slices = _buildSlices();
+    // 绑定 runtime 的产品页面只展示实际得到的数据：
+    // - 有 token 与预算：显示两者
+    // - 只有其中一项：另一项显示「未知」
+    // - 都没有：显示真实空态
+    // 未绑定 runtime 时才使用演示数据（预览入口）。
+    final bound = widget.runtime != null;
+    final slices = bound ? const <_ContextSlice>[] : _buildSlices();
     final baseTokens = slices.fold<int>(0, (sum, s) => sum + s.tokens);
-    final totalTokens = baseTokens + (_includeStaleMemory ? 340 : 0);
-    final budgetLimit = _simulateTightBudget ? 2048 : 128000;
-    final overBudget = totalTokens > budgetLimit;
+    final liveTokens = _livePromptTokens;
+    final liveBudget = _liveBudget;
+    final totalTokens = bound
+        ? (liveTokens ?? 0)
+        : (baseTokens + (_includeStaleMemory ? 340 : 0));
+    final budgetLimit = bound
+        ? (liveBudget ?? 0)
+        : (_simulateTightBudget ? 2048 : 128000);
+    final overBudget = bound
+        ? (liveTokens != null && liveBudget != null && totalTokens > budgetLimit)
+        : totalTokens > budgetLimit;
+    final hasLive = bound && (liveTokens != null || liveBudget != null);
+    final subtitle = bound
+        ? _liveSubtitle(liveTokens, liveBudget)
+        : '本轮快照 $totalTokens / $budgetLimit tok · 示例数据';
 
     return OxPageScaffold(
       title: '上下文治理',
-      subtitle: '本轮快照 $totalTokens / $budgetLimit tok',
-      trailing: OxButton(
-        label: _compareMode ? '退出对比' : '对比模式',
-        tone: OxButtonTone.ghost,
-        onPressed: () => setState(() => _compareMode = !_compareMode),
+      subtitle: subtitle,
+      trailing: Flexible(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.runtime != null) ...[
+                OxButton(
+                  label: _refreshing ? '刷新中…' : '刷新',
+                  tone: OxButtonTone.ghost,
+                  busy: _refreshing,
+                  onPressed: _refreshing ? null : _refreshContext,
+                ),
+                SizedBox(width: sp.xs),
+                OxButton(
+                  label: _compacting ? '压缩中…' : '压缩',
+                  tone: OxButtonTone.ghost,
+                  busy: _compacting,
+                  onPressed: _compacting ? null : _compactContext,
+                ),
+                SizedBox(width: sp.xs),
+              ],
+              OxButton(
+                label: _compareMode ? '退出对比' : '对比模式',
+                tone: OxButtonTone.ghost,
+                onPressed: () => setState(() => _compareMode = !_compareMode),
+              ),
+            ],
+          ),
+        ),
       ),
       children: [
-        _buildBudgetCard(t, totalTokens, budgetLimit, overBudget, slices),
+        if (_lastActionMessage != null) ...[
+          OxCard(
+            child: Text(_lastActionMessage!, style: t.typography.bodyMuted),
+          ),
+          SizedBox(height: sp.md),
+        ],
+        if (bound && !hasLive)
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('尚未查询上下文', style: t.typography.cardTitle),
+                SizedBox(height: sp.xs),
+                Text(
+                  '点击右上角「刷新」读取当前会话的上下文用量。',
+                  style: t.typography.bodyMuted,
+                ),
+              ],
+            ),
+          )
+        else
+          _buildBudgetCard(t, totalTokens, budgetLimit, overBudget, slices),
         SizedBox(height: sp.md),
         _buildEditImpactCard(t),
         SizedBox(height: sp.md),

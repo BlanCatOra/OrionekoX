@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
@@ -14,20 +15,36 @@ class PresetManagerPanel extends StatelessWidget {
     required this.onSaveAsCustomPreset,
     required this.onDeleteCustomPreset,
     required this.onImportJson,
+    this.activeVariant,
+    this.onSelectVariant,
+    this.exportJsonBuilder,
+    this.importNotice,
+    this.importNoticeIsWarning = false,
   });
 
   final OxThemeController themeController;
+  final OxThemeVariant? activeVariant;
+  final void Function(OxThemeVariant variant)? onSelectVariant;
   final List<OxAppearancePreset> customPresets;
   final OxAppearanceConfig currentConfig;
+  final String Function()? exportJsonBuilder;
+  final String? importNotice;
+  final bool importNoticeIsWarning;
   final void Function(OxAppearancePreset preset) onApplyCustomPreset;
   final void Function(String name) onSaveAsCustomPreset;
   final void Function(String id) onDeleteCustomPreset;
-  final void Function(String jsonText) onImportJson;
+
+  /// 解析并导入 JSON；成功返回 null，输入损坏或非法时返回错误说明文本。
+  final String? Function(String jsonText) onImportJson;
+
+  String _resolvedExportJson() =>
+      exportJsonBuilder?.call() ?? currentConfig.exportJson(pretty: true);
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final selectedVariant = activeVariant ?? themeController.value;
 
     return OxCard(
       child: Column(
@@ -39,11 +56,17 @@ class PresetManagerPanel extends StatelessWidget {
             spacing: sp.sm,
             runSpacing: sp.sm,
             children: OxThemeVariant.values.map((variant) {
-              final active = themeController.value == variant;
+              final active = selectedVariant == variant;
               return OxButton(
                 label: variant.name,
                 tone: active ? OxButtonTone.primary : OxButtonTone.secondary,
-                onPressed: () => themeController.select(variant),
+                onPressed: () {
+                  if (onSelectVariant != null) {
+                    onSelectVariant!(variant);
+                  } else {
+                    themeController.select(variant);
+                  }
+                },
               );
             }).toList(),
           ),
@@ -74,6 +97,31 @@ class PresetManagerPanel extends StatelessWidget {
               ),
             ),
           ],
+          if (importNotice != null && importNotice!.trim().isNotEmpty) ...[
+            SizedBox(height: sp.sm),
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.all(sp.sm),
+              decoration: BoxDecoration(
+                color: importNoticeIsWarning
+                    ? t.colors.warning.withValues(alpha: 0.14)
+                    : t.colors.accentSoft,
+                borderRadius: t.radius.controlBorderRadius,
+                border: Border.all(
+                  color: importNoticeIsWarning
+                      ? t.colors.warning
+                      : t.colors.border,
+                ),
+              ),
+              child: Text(
+                importNotice!,
+                key: const ValueKey<String>('ox_skin_import_notice'),
+                style: t.typography.bodyMuted.copyWith(
+                  color: t.colors.inkPrimary,
+                ),
+              ),
+            ),
+          ],
           SizedBox(height: sp.sm),
           Wrap(
             spacing: sp.sm,
@@ -92,11 +140,7 @@ class PresetManagerPanel extends StatelessWidget {
               OxButton(
                 label: '导出 JSON',
                 tone: OxButtonTone.ghost,
-                onPressed: () => OxSheet.show<void>(
-                  context,
-                  title: '导出外观预设 JSON',
-                  child: Text(currentConfig.exportJson(), style: t.typography.mono),
-                ),
+                onPressed: () => _openExportSheet(context),
               ),
             ],
           ),
@@ -106,7 +150,7 @@ class PresetManagerPanel extends StatelessWidget {
   }
 
   Future<void> _openSavePresetSheet(BuildContext context) async {
-    final ctrl = TextEditingController(text: '我的夜间预设');
+    final ctrl = TextEditingController(text: '自定义改版方案');
     await OxSheet.show<void>(
       context,
       title: '保存为自定义预设',
@@ -119,37 +163,103 @@ class PresetManagerPanel extends StatelessWidget {
             label: '保存',
             expanded: true,
             onPressed: () {
-              onSaveAsCustomPreset(ctrl.text.trim());
+              final trimmed = ctrl.text.trim();
+              if (trimmed.isEmpty) return;
+              onSaveAsCustomPreset(trimmed);
               Navigator.of(context).pop();
             },
           ),
         ],
       ),
     );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
     ctrl.dispose();
   }
 
   Future<void> _openImportSheet(BuildContext context) async {
-    final ctrl = TextEditingController(text: currentConfig.exportJson());
+    final ctrl = TextEditingController();
+    String? errorText;
     await OxSheet.show<void>(
       context,
       title: '导入预设 JSON',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OxTextField(label: '粘贴配置 JSON', controller: ctrl, maxLines: 4, mono: true),
-          const SizedBox(height: 12),
-          OxButton(
-            label: '解析并应用',
-            expanded: true,
-            onPressed: () {
-              onImportJson(ctrl.text);
-              Navigator.of(context).pop();
-            },
-          ),
-        ],
+      child: StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final sheetTokens = OxThemeScope.of(sheetCtx);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              OxTextField(
+                label: '粘贴配置 JSON',
+                hint: '{"schema":"oxskin/1", ...}',
+                controller: ctrl,
+                maxLines: 5,
+                mono: true,
+              ),
+              if (errorText != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorText!,
+                  key: const ValueKey<String>('ox_skin_import_error'),
+                  style: sheetTokens.typography.bodyMuted.copyWith(
+                    color: sheetTokens.colors.danger,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              OxButton(
+                label: '解析并应用',
+                expanded: true,
+                onPressed: () {
+                  final err = onImportJson(ctrl.text);
+                  if (err != null) {
+                    setSheetState(() => errorText = err);
+                    return;
+                  }
+                  Navigator.of(sheetCtx).pop();
+                },
+              ),
+            ],
+          );
+        },
       ),
     );
+    await Future<void>.delayed(const Duration(milliseconds: 250));
     ctrl.dispose();
+  }
+
+  Future<void> _openExportSheet(BuildContext context) async {
+    final jsonOut = _resolvedExportJson();
+    await OxSheet.show<void>(
+      context,
+      title: '导出外观预设 JSON',
+      child: Builder(
+        builder: (sheetCtx) {
+          final t = OxThemeScope.of(sheetCtx);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(
+                jsonOut,
+                key: const ValueKey<String>('ox_skin_export_json'),
+                style: t.typography.mono,
+              ),
+              SizedBox(height: t.spacing.md),
+              OxButton(
+                label: '复制 JSON',
+                tone: OxButtonTone.tintedCapsule,
+                expanded: true,
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: jsonOut));
+                  Navigator.of(sheetCtx).pop();
+                  OxToast.show(context, '已复制外观 JSON');
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 }

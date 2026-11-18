@@ -1,0 +1,290 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/attachments_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/message_branches_page.dart';
+import 'package:orionekox/features/chat/message_detail_page.dart';
+import 'package:orionekox/features/chat/session_list_page.dart';
+
+void main() {
+  late Directory dir;
+  late OxAppProviders providers;
+  late OxChatRuntimeController runtime;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('chat_pages_');
+    providers = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+    );
+    runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+  });
+
+  tearDown(() async {
+    runtime.dispose();
+    providers.dispose();
+    if (await dir.exists()) await dir.delete(recursive: true);
+  });
+
+  Future<void> pump(WidgetTester tester, Widget page) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: Builder(builder: (context) => page),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+
+  group('会话列表页', () {
+    testWidgets('传入运行时显示真实会话', (tester) async {
+      runtime.createSession('第二个会话', agentId: 'ox');
+      await pump(tester, SessionListPage(runtime: runtime));
+
+      // 真实会话标题出现。
+      expect(find.text('第二个会话'), findsOneWidget);
+      // 演示会话不出现。
+      expect(find.text('项目资料与生活记录'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('未传运行时保持演示数据', (tester) async {
+      await pump(tester, const SessionListPage());
+      expect(find.text('项目资料与生活记录'), findsOneWidget);
+    });
+
+    testWidgets('批量删除写回运行时', (tester) async {
+      runtime.createSession('待删除会话', agentId: 'ox');
+      final targetId = runtime.activeSessionId;
+      final before = runtime.sessions.length;
+
+      await pump(tester, SessionListPage(runtime: runtime));
+      await tester.tap(find.text('批量'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('待删除会话'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('删除 1'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(runtime.sessions.length, lessThan(before));
+      expect(runtime.sessions.any((s) => s.id == targetId), isFalse);
+    });
+
+    testWidgets('点击会话调用打开回调', (tester) async {
+      String? opened;
+      runtime.createSession('可打开会话', agentId: 'ox');
+      await pump(
+        tester,
+        SessionListPage(runtime: runtime, onOpenSession: (id) => opened = id),
+      );
+      await tester.tap(find.text('可打开会话'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(opened, isNotNull);
+    });
+  });
+
+  group('消息分支页', () {
+    testWidgets('显示真实消息的分支', (tester) async {
+      runtime.messages.add(
+        OxChatMessage(
+          id: 'm1',
+          isUser: false,
+          text: '分支二',
+          branches: const <String>['分支一', '分支二'],
+          branchIndex: 1,
+        ),
+      );
+      await pump(
+        tester,
+        MessageBranchesPage(runtime: runtime, messageId: 'm1'),
+      );
+
+      expect(find.textContaining('分支一'), findsOneWidget);
+      expect(find.textContaining('分支二'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('切换分支写回运行时', (tester) async {
+      runtime.messages.add(
+        OxChatMessage(
+          id: 'm1',
+          isUser: false,
+          text: '分支二',
+          branches: const <String>['分支一', '分支二'],
+          branchIndex: 1,
+        ),
+      );
+      await pump(
+        tester,
+        MessageBranchesPage(runtime: runtime, messageId: 'm1'),
+      );
+
+      await tester.tap(find.textContaining('分支一'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final msg = runtime.messages.firstWhere((m) => m.id == 'm1');
+      expect(msg.branchIndex, 0);
+      expect(msg.text, '分支一');
+    });
+
+    testWidgets('未传运行时保持演示分支', (tester) async {
+      await pump(tester, const MessageBranchesPage());
+      expect(find.textContaining('精简版重构方案'), findsOneWidget);
+    });
+  });
+
+  group('消息详情页', () {
+    testWidgets('显示真实正文与标识', (tester) async {
+      runtime.messages.add(
+        OxChatMessage(
+          id: 'msg_real',
+          isUser: false,
+          text: '真实回复内容',
+          rawMarkdown: '**真实回复内容**',
+          backend: 'claude',
+          deliveryState: 'sent',
+        ),
+      );
+      await pump(
+        tester,
+        MessageDetailPage(runtime: runtime, messageId: 'msg_real'),
+      );
+
+      expect(find.textContaining('msg_real'), findsOneWidget);
+      expect(find.text('真实回复内容'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('原始 Markdown 切换显示 rawMarkdown', (tester) async {
+      runtime.messages.add(
+        OxChatMessage(
+          id: 'msg_real',
+          isUser: false,
+          text: '渲染文本',
+          rawMarkdown: '**原始文本**',
+        ),
+      );
+      await pump(
+        tester,
+        MessageDetailPage(runtime: runtime, messageId: 'msg_real'),
+      );
+
+      await tester.tap(find.text('原始 Markdown'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('**原始文本**'), findsOneWidget);
+    });
+
+    testWidgets('显示真实工具链', (tester) async {
+      runtime.messages.add(
+        OxChatMessage(
+          id: 'msg_tool',
+          isUser: false,
+          text: '带工具',
+          toolChain: <OxToolCallTrace>[
+            const OxToolCallTrace(
+              id: 'tc1',
+              toolName: 'shell',
+              argsSummary: 'ls',
+              outputSummary: '文件列表',
+              durationMs: 12,
+              success: true,
+              callId: 'c1',
+            ),
+          ],
+        ),
+      );
+      await pump(
+        tester,
+        MessageDetailPage(runtime: runtime, messageId: 'msg_tool'),
+      );
+
+      expect(find.textContaining('shell'), findsOneWidget);
+      expect(find.text('文件列表'), findsOneWidget);
+    });
+
+    testWidgets('未传运行时保持演示内容', (tester) async {
+      await pump(tester, const MessageDetailPage());
+      expect(find.textContaining('msg_094'), findsOneWidget);
+    });
+  });
+
+  group('附件页', () {
+    testWidgets('显示待发送附件', (tester) async {
+      runtime.addPendingAttachment(
+        const OxChatAttachment(
+          id: 'a1',
+          name: 'note.txt',
+          kind: OxAttachmentKind.file,
+          sizeLabel: '7 B',
+          path: '/tmp/note.txt',
+        ),
+      );
+      await pump(tester, AttachmentsPage(runtime: runtime));
+
+      expect(find.text('note.txt'), findsOneWidget);
+      expect(find.textContaining('共 1 个文件'), findsOneWidget);
+      // 演示附件不出现。
+      expect(find.text('项目资料.md'), findsNothing);
+    });
+
+    testWidgets('显示已发送消息的附件', (tester) async {
+      runtime.messages.add(
+        OxChatMessage(
+          id: 'm1',
+          isUser: false,
+          text: '带附件',
+          attachments: const <OxChatAttachment>[
+            OxChatAttachment(
+              id: 'a2',
+              name: 'sent.pdf',
+              kind: OxAttachmentKind.file,
+              sizeLabel: '2 KB',
+              path: '/tmp/sent.pdf',
+            ),
+          ],
+        ),
+      );
+      await pump(tester, AttachmentsPage(runtime: runtime));
+      expect(find.text('sent.pdf'), findsOneWidget);
+    });
+
+    testWidgets('删除待发送附件写回运行时', (tester) async {
+      runtime.addPendingAttachment(
+        const OxChatAttachment(
+          id: 'a1',
+          name: 'note.txt',
+          kind: OxAttachmentKind.file,
+          sizeLabel: '7 B',
+          path: '/tmp/note.txt',
+        ),
+      );
+      await pump(tester, AttachmentsPage(runtime: runtime));
+      expect(runtime.pendingAttachments, hasLength(1));
+
+      await tester.tap(find.text('删除'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(runtime.pendingAttachments, isEmpty);
+    });
+
+    testWidgets('无附件时显示空态', (tester) async {
+      await pump(tester, AttachmentsPage(runtime: runtime));
+      expect(find.text('当前会话暂无附件'), findsOneWidget);
+    });
+
+    testWidgets('未传运行时保持演示数据', (tester) async {
+      await pump(tester, const AttachmentsPage());
+      expect(find.text('项目资料.md'), findsOneWidget);
+    });
+  });
+}

@@ -499,6 +499,21 @@ class OxTerminalController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 直接设置字号，供设置页写回时同步。
+  void setFontSize(double size) {
+    final clamped = size.clamp(10.0, 22.0);
+    if ((_fontSize - clamped).abs() < 0.01) return;
+    _fontSize = clamped;
+    notifyListeners();
+  }
+
+  /// 直接设置光标样式，供设置页写回时同步。
+  void setCursorStyle(OxTerminalCursorStyle style) {
+    if (_cursorStyle == style) return;
+    _cursorStyle = style;
+    notifyListeners();
+  }
+
   void adjustFontSize(double delta) {
     _fontSize = (_fontSize + delta).clamp(10.0, 22.0);
     notifyListeners();
@@ -525,7 +540,12 @@ class OxTerminalController extends ChangeNotifier {
     final toClose = _sessions.toList();
     _sessions.clear();
     for (final s in toClose) {
-      _bridge.closeSession(s.id);
+      // dispose 是同步的，无法 await；但必须吞掉异常，
+      // 否则平台通道已卸载时会产生未捕获的 Future 异常。
+      // 逐个独立捕获，避免一个失败影响其余会话的回收。
+      unawaited(
+        _bridge.closeSession(s.id).catchError((Object _) => false),
+      );
     }
     super.dispose();
   }

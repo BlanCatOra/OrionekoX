@@ -1,0 +1,111 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/features/appearance/font_settings_page.dart';
+import 'package:orionekox/features/appearance/theme_editor_page.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
+
+/// 界面截图：把关键页面渲染成 PNG，作为可核对的视觉证据。
+///
+/// 与真机截图的区别：
+/// - **天然脱敏**：测试环境无真实账号、无真实令牌、无用户数据
+/// - **天然关联源码**：截图由同一 commit 的代码渲染，`--update-goldens` 重跑即复现
+/// - **可判定**：像素差异会让测试失败，不是「看一眼觉得还行」
+///
+/// 真机只多验「系统字体渲染、真实屏幕密度、动画中间态」。
+///
+/// 产物在 `test/goldens/`，用 `--update-goldens` 生成或更新。
+void main() {
+  Widget host(Widget child, {OxThemeVariant variant = OxThemeVariant.obsidianGlass}) {
+    return MediaQuery(
+      data: const MediaQueryData(size: Size(390, 844)),
+      child: MaterialApp(
+        home: OxThemeHost(
+          controller: OxThemeController(variant),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  group('Harness 连接配置页', () {
+    testWidgets('截图：默认状态', (tester) async {
+      final providers = OxAppProviders();
+      await tester.pumpWidget(
+        host(HarnessConnectionPage(providers: providers)),
+      );
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(HarnessConnectionPage),
+        matchesGoldenFile('goldens/harness_connection_default.png'),
+      );
+    });
+
+    testWidgets('截图：已填桥接地址', (tester) async {
+      final providers = OxAppProviders();
+      providers.upsertAgent(
+        const OxAgentSummary(
+          id: 'ox',
+          name: '测试助手',
+          harness: 'claude',
+          harnessEndpoint: 'http://127.0.0.1:8080',
+          harnessToken: 'masked-token',
+          harnessCwd: '/workspace',
+          harnessModel: 'claude-sonnet',
+        ),
+      );
+      await tester.pumpWidget(
+        host(HarnessConnectionPage(providers: providers, agentId: 'ox')),
+      );
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(HarnessConnectionPage),
+        matchesGoldenFile('goldens/harness_connection_filled.png'),
+      );
+    });
+  });
+
+  group('主题编辑器', () {
+    for (final variant in OxThemeVariant.values) {
+      testWidgets('截图：${variant.name}', (tester) async {
+        final providers = OxAppProviders();
+        await tester.pumpWidget(
+          host(
+            ThemeEditorPage(providers: providers),
+            variant: variant,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await expectLater(
+          find.byType(ThemeEditorPage),
+          matchesGoldenFile('goldens/theme_editor_${variant.name}.png'),
+        );
+      });
+    }
+  });
+
+  group('字体设置', () {
+    testWidgets('截图：默认字号', (tester) async {
+      final providers = OxAppProviders();
+      await tester.pumpWidget(host(FontSettingsPage(providers: providers)));
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(FontSettingsPage),
+        matchesGoldenFile('goldens/font_settings_default.png'),
+      );
+    });
+
+    testWidgets('截图：放大字号', (tester) async {
+      final providers = OxAppProviders();
+      providers.updateFontScale(1.3);
+      await tester.pumpWidget(host(FontSettingsPage(providers: providers)));
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(FontSettingsPage),
+        matchesGoldenFile('goldens/font_settings_large.png'),
+      );
+    });
+  });
+}

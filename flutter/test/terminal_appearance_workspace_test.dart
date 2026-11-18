@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_center_page.dart';
 import 'package:orionekox/features/life/life_hub_page.dart';
@@ -29,7 +30,7 @@ void main() {
 
   testWidgets('外观中心支持草稿取消回滚与保存', (tester) async {
     double latestScale = 1.0;
-    final controller = OxThemeController();
+    final controller = OxThemeController(OxThemeVariant.paperInk);
     await tester.pumpWidget(
       MaterialApp(
         home: OxThemeHost(
@@ -43,7 +44,29 @@ void main() {
       ),
     );
     expect(find.text('已保存'), findsOneWidget);
+    expect(controller.value, OxThemeVariant.paperInk);
+
+    // 切换草稿预设：预览更新但不提前改动已保存主题控制器，点击取消后完整回滚
+    await tester.tap(find.text('terminalMono'));
+    await tester.pumpAndSettle();
+    expect(find.text('保存方案'), findsOneWidget);
+    expect(find.text('取消'), findsOneWidget);
+    expect(controller.value, OxThemeVariant.paperInk);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('已保存'), findsOneWidget);
+    expect(controller.value, OxThemeVariant.paperInk);
     expect(latestScale, 1.0);
+
+    // 再次修改草稿并点击保存方案，确认持久化同步到控制器
+    await tester.tap(find.text('obsidianGlass'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存方案'));
+    await tester.pumpAndSettle();
+    expect(find.text('已保存'), findsOneWidget);
+    expect(controller.value, OxThemeVariant.obsidianGlass);
+    await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
 

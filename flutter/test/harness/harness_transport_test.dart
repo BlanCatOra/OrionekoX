@@ -345,7 +345,7 @@ class _TurnRecorder {
   OxHarnessTurnCallbacks get callbacks => OxHarnessTurnCallbacks(
         onText: texts.add,
         onToolCall: (name, args) => toolCalls.add('$name|$args'),
-        onToolResult: (name, content, isError) =>
+        onToolResult: (name, content, isError, {String? outcome}) =>
             toolResults.add('$name|$content|$isError'),
         onStatus: (state, message) => statuses.add('$state|$message'),
         onContext: contexts.add,

@@ -4,6 +4,9 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/settings/ox_secret_mask.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 enum _SecurityTab { overview, backupRestore, privacyCreds, permissions, diagnostics }
 
@@ -74,7 +77,13 @@ class _AgentPermissionScope {
 }
 
 class DataSecurityHubPage extends StatefulWidget {
-  const DataSecurityHubPage({super.key});
+  const DataSecurityHubPage({super.key, this.providers, this.runtime});
+
+  /// 共享状态；传入后读真实凭据、权限与记忆。
+  final OxAppProviders? providers;
+
+  /// 聊天运行时；传入后读真实会话与附件计数。
+  final OxChatRuntimeController? runtime;
 
   @override
   State<DataSecurityHubPage> createState() => _DataSecurityHubPageState();
@@ -83,7 +92,55 @@ class DataSecurityHubPage extends StatefulWidget {
 class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
   _SecurityTab _tab = _SecurityTab.overview;
 
-  final List<_StorageSlice> _storage = <_StorageSlice>[
+  /// 存储切片：有 providers/runtime 时用真实计数，否则用演示。
+  List<_StorageSlice> get _storage {
+    final providers = widget.providers;
+    final runtime = widget.runtime;
+    if (providers == null && runtime == null) return _demoStorage;
+
+    final sessions = runtime?.sessions.length ?? 0;
+    var messages = 0;
+    var attachments = 0;
+    if (runtime != null) {
+      for (final session in runtime.sessions) {
+        final list = runtime.messagesOf(session.id);
+        messages += list.length;
+        for (final m in list) {
+          attachments += m.attachments.length;
+        }
+      }
+    }
+    final memories = providers?.memoryStore.allRecords.length ?? 0;
+
+    return <_StorageSlice>[
+      _StorageSlice(
+        id: 'st_chat',
+        name: '会话记录',
+        sizeMb: 0,
+        detail: '$sessions 个会话 · $messages 条消息',
+        cleanable: false,
+      ),
+      _StorageSlice(
+        id: 'st_mem',
+        name: '记忆事实源',
+        sizeMb: 0,
+        detail: '$memories 条记忆',
+        cleanable: false,
+      ),
+      _StorageSlice(
+        id: 'st_att',
+        name: '附件与图片',
+        sizeMb: 0,
+        detail: '$attachments 个附件引用',
+        cleanable: false,
+      ),
+    ];
+  }
+
+  /// 演示存储切片：仅在没有 providers/runtime 时使用。
+  List<_StorageSlice> get _demoStorage => _demoStorageData;
+
+  static final List<_StorageSlice> _demoStorageData = <_StorageSlice>[
     _StorageSlice(
       id: 'st_chat',
       name: '会话记录',
@@ -128,7 +185,16 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
   double _restoreProgress = 0.0;
   String? _restoreSummary;
 
-  final List<_BackupConflict> _conflicts = <_BackupConflict>[
+  /// 备份冲突：当前没有真实比对来源，有 providers 时为空。
+  List<_BackupConflict> get _conflicts {
+    if (widget.providers != null) return const <_BackupConflict>[];
+    return _demoConflicts;
+  }
+
+  /// 演示冲突：仅在没有 providers 时使用。
+  List<_BackupConflict> get _demoConflicts => _demoConflictsData;
+
+  static final List<_BackupConflict> _demoConflictsData = <_BackupConflict>[
     _BackupConflict(
       id: 'cf1',
       itemName: '请求超时设置 (30s -> 60s)',
@@ -144,7 +210,27 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
   String _retentionPolicy = '永久保留';
   String _logLevel = 'INFO';
   bool _telemetryEnabled = false;
-  final List<_CredentialItem> _credentials = <_CredentialItem>[
+  /// 凭据：有 providers 时读真实 Provider 并脱敏，否则用演示。
+  List<_CredentialItem> get _credentials {
+    final providers = widget.providers;
+    if (providers == null) return _demoCredentials;
+    return providers.providers
+        .where((p) => hasSecret(p.apiKey))
+        .map(
+          (p) => _CredentialItem(
+            id: p.id,
+            provider: p.name,
+            maskedKey: maskSecret(p.apiKey),
+            lastUsed: p.selectedModel,
+          ),
+        )
+        .toList();
+  }
+
+  /// 演示凭据：仅在没有 providers 时使用。
+  List<_CredentialItem> get _demoCredentials => _demoCredentialsData;
+
+  static final List<_CredentialItem> _demoCredentialsData = <_CredentialItem>[
     _CredentialItem(
       id: 'cr1',
       provider: 'Google Gemini',
@@ -159,7 +245,33 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
     ),
   ];
 
-  final List<_AgentPermissionScope> _permScopes = <_AgentPermissionScope>[
+  /// 权限范围：有 providers 时读真实 Agent 与权限开关，否则用演示。
+  List<_AgentPermissionScope> get _permScopes {
+    final providers = widget.providers;
+    if (providers == null) return _demoPermScopes;
+    final agents = providers.agents;
+    if (agents.isEmpty) return const <_AgentPermissionScope>[];
+    final fs = providers.permFsWrite ? '可写' : '只读';
+    final cmd = providers.permExecCmd ? '可执行' : '禁止执行';
+    final net = providers.permNetAccess ? '允许' : '禁止';
+    return agents
+        .map(
+          (a) => _AgentPermissionScope(
+            agentId: a.name,
+            fileScope: '工作区文件：$fs',
+            commandScope: '终端命令：$cmd',
+            networkScope: '外部网络：$net',
+            deviceScope: a.usesHarness ? '宿主桥接' : '本地模型',
+          ),
+        )
+        .toList();
+  }
+
+  /// 演示权限范围：仅在没有 providers 时使用。
+  List<_AgentPermissionScope> get _demoPermScopes => _demoPermScopesData;
+
+  static final List<_AgentPermissionScope> _demoPermScopesData =
+      <_AgentPermissionScope>[
     _AgentPermissionScope(
       agentId: 'architect',
       fileScope: 'lib/** (读写)',
@@ -540,6 +652,13 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
           ),
         ),
         SizedBox(height: sp.md),
+        if (widget.providers?.lastCredentialError != null) ...[
+          OxErrorState(
+            whatHappened: widget.providers!.lastCredentialError!,
+            howToFix: '前往对应配置重新填写密钥，或移除失效凭据。',
+          ),
+          SizedBox(height: sp.md),
+        ],
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
@@ -550,8 +669,18 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 trailing: OxButton(
                   label: '删除',
                   tone: OxButtonTone.ghost,
-                  onPressed: () =>
-                      setState(() => _credentials.removeWhere((c) => c.id == cred.id)),
+                  onPressed: () async {
+                    final liveProviders = widget.providers;
+                    if (liveProviders != null) {
+                      await liveProviders.deleteProviderCredential(cred.id);
+                      if (mounted) setState(() {});
+                    } else {
+                      setState(
+                        () => _demoCredentialsData
+                            .removeWhere((c) => c.id == cred.id),
+                      );
+                    }
+                  },
                 ),
               );
             }).toList(),

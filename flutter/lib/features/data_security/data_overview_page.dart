@@ -1,27 +1,147 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/settings/ox_data_usage.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
-class DataOverviewPage extends StatelessWidget {
-  const DataOverviewPage({super.key});
+/// 数据概览。
+///
+/// 数字来自真实来源：状态文件字节数、会话数、记忆条数、附件条数。
+/// 读不到的项显示「未知」，不填占位数字。
+class DataOverviewPage extends StatefulWidget {
+  const DataOverviewPage({
+    super.key,
+    this.providers,
+    this.runtime,
+    this.readBytes,
+  });
+
+  /// 共享状态；传入后统计记忆与状态文件。
+  final OxAppProviders? providers;
+
+  /// 聊天运行时；传入后统计会话与附件。
+  final OxChatRuntimeController? runtime;
+
+  /// 读取状态文件字节数；测试可注入，默认读真实文件。
+  final Future<int> Function(String path)? readBytes;
+
+  @override
+  State<DataOverviewPage> createState() => _DataOverviewPageState();
+}
+
+class _DataOverviewPageState extends State<DataOverviewPage> {
+  OxDataUsage _usage = const OxDataUsage();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onChanged);
+    widget.runtime?.addListener(_onChanged);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.removeListener(_onChanged);
+    widget.runtime?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 重新读取真实占用。
+  Future<void> _refresh() async {
+    final providers = widget.providers;
+    final runtime = widget.runtime;
+    if (providers == null && runtime == null) return;
+
+    final path = providers?.persistence?.filePath ?? '';
+    final reader = widget.readBytes ?? readStateFileBytes;
+    final bytes = await reader(path);
+
+    var attachments = -1;
+    var sessions = -1;
+    if (runtime != null) {
+      sessions = runtime.sessions.length;
+      var count = 0;
+      for (final session in runtime.sessions) {
+        for (final message in runtime.messagesOf(session.id)) {
+          count += message.attachments.length;
+        }
+      }
+      attachments = count;
+    }
+
+    final usage = OxDataUsage(
+      stateFileBytes: bytes,
+      sessionCount: sessions,
+      memoryCount: providers?.memoryStore.allRecords.length ?? -1,
+      attachmentCount: attachments,
+    );
+    if (mounted) setState(() => _usage = usage);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return const OxPageScaffold(
+    final t = OxThemeScope.of(context);
+    final hasLive = widget.providers != null || widget.runtime != null;
+    final usage = _usage;
+
+    return OxPageScaffold(
       title: '数据概览',
-      subtitle: '本地总占用 18.4 MB',
+      subtitle: hasLive
+          ? (usage.hasData ? '本地真实占用' : '暂无可读数据')
+          : '演示数据',
       children: [
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              OxListTile(title: '会话记录', subtitle: '4.8 MB · 28 个会话'),
-              OxListTile(title: '长期记忆库', subtitle: '1.2 MB · 64 条记忆'),
-              OxListTile(title: '附件与图片缓存', subtitle: '9.6 MB'),
-              OxListTile(title: 'SQLite 索引库', subtitle: '2.8 MB'),
-            ],
+        if (hasLive && !usage.hasData)
+          OxCard(
+            child: Text(
+              '还没有可统计的本地数据。产生会话或记忆后这里会显示真实占用。',
+              style: t.typography.bodyMuted,
+            ),
+          )
+        else
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                OxListTile(
+                  title: '状态文件',
+                  subtitle: usage.stateFileLabel,
+                ),
+                OxListTile(
+                  title: '会话记录',
+                  subtitle: usage.sessionCount < 0
+                      ? '未知'
+                      : '${usage.sessionCount} 个会话',
+                ),
+                OxListTile(
+                  title: '长期记忆库',
+                  subtitle: usage.memoryCount < 0
+                      ? '未知'
+                      : '${usage.memoryCount} 条记忆',
+                ),
+                OxListTile(
+                  title: '附件',
+                  subtitle: usage.attachmentCount < 0
+                      ? '未知'
+                      : '${usage.attachmentCount} 个附件',
+                ),
+              ],
+            ),
           ),
-        ),
+        if (hasLive) ...[
+          SizedBox(height: t.spacing.md),
+          OxButton(
+            label: '重新统计',
+            tone: OxButtonTone.secondary,
+            onPressed: _refresh,
+          ),
+        ],
       ],
     );
   }

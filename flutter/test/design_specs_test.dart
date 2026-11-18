@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
-import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_action_guard.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -88,11 +87,11 @@ void main() {
     }
   });
 
-  test('OxThemeController 默认深色并支持主题切换', () {
+  test('OxThemeController 默认暖色并支持主题切换', () {
     final controller = OxThemeController();
-    expect(controller.value, OxThemeVariant.obsidianGlass);
-    controller.select(OxThemeVariant.paperInk);
     expect(controller.value, OxThemeVariant.paperInk);
+    controller.select(OxThemeVariant.obsidianGlass);
+    expect(controller.value, OxThemeVariant.obsidianGlass);
     controller.select(OxThemeVariant.terminalMono);
     expect(controller.value, OxThemeVariant.terminalMono);
     controller.dispose();
@@ -342,7 +341,7 @@ void main() {
 
   test('OxAppProviders 初始状态与主题切换一致', () {
     final providers = OxAppProviders();
-    expect(providers.themeController.value, OxThemeVariant.obsidianGlass);
+    expect(providers.themeController.value, OxThemeVariant.paperInk);
     providers.updateFontScale(1.15);
     expect(providers.fontScale, 1.15);
     providers.dispose();

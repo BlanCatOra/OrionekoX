@@ -186,7 +186,16 @@ class TerminalController extends ChangeNotifier {
 
   List<TerminalSession> get sessions => List.unmodifiable(_sessions);
   int get activeIndex => _activeIndex;
-  TerminalSession get activeSession => _sessions[_activeIndex];
+  /// 当前会话。
+  ///
+  /// 索引可能因外部状态变化而失配，夹紧到有效范围；
+  /// 列表为空时抛明确错误，而不是让 RangeError 冒到界面。
+  TerminalSession get activeSession {
+    if (_sessions.isEmpty) {
+      throw StateError('没有可用的终端会话');
+    }
+    return _sessions[_activeIndex.clamp(0, _sessions.length - 1)];
+  }
   ContainerStatusInfo get container => _container;
   TerminalMode get mode => _mode;
 
@@ -222,6 +231,9 @@ class TerminalController extends ChangeNotifier {
 
   void closeSession(int index) {
     if (_sessions.length <= 1) return;
+    // 索引越界时直接忽略：removeAt 会抛 RangeError，
+    // 而关闭一个不存在的会话本就不该让页面崩。
+    if (index < 0 || index >= _sessions.length) return;
     _sessions.removeAt(index);
     if (_activeIndex >= _sessions.length) {
       _activeIndex = _sessions.length - 1;

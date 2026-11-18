@@ -1,5 +1,15 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
+import 'package:orionekox/core/widgets/ox_cached_image.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
@@ -13,12 +23,16 @@ class AppearanceCenterPage extends StatefulWidget {
   const AppearanceCenterPage({
     super.key,
     required this.themeController,
+    this.skinService,
+    this.filePicker,
     this.initialFontScale = 1.0,
     this.onMotionChanged,
     this.onFontScaleChanged,
   });
 
   final OxThemeController themeController;
+  final OxThemeSkinService? skinService;
+  final OxFilePickerService? filePicker;
   final double initialFontScale;
   final void Function(OxMotionConfig next)? onMotionChanged;
   final void Function(double fontScale)? onFontScaleChanged;
@@ -30,37 +44,70 @@ class AppearanceCenterPage extends StatefulWidget {
 class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   final ScrollController _scrollCtrl = ScrollController();
   double _scrollProgress = 0.0;
-  late OxAppearanceConfig _savedConfig;
-  late OxAppearanceConfig _draftConfig;
-  bool _hasUnsavedDraft = false;
 
-  final List<OxAppearancePreset> _customPresets = <OxAppearancePreset>[
-    const OxAppearancePreset(
-      id: 'custom_1',
-      name: '深夜阅读 · 柔焦',
-      isBuiltin: false,
-      config: OxAppearanceConfig(
-        customRadius: 16.0,
-        accentHex: 0xFF6BA6FF,
-        surfaceHex: 0xFF161922,
-        wallpaperPreset: '深空极光',
-        wallpaperDim: 0.45,
-      ),
-    ),
-  ];
+  OxThemeSkinService? _ownedFallbackService;
+  late OxSkinSavedSnapshot _savedSnapshot;
+  late OxThemeVariant _draftVariant;
+  late OxAppearanceConfig _draftConfig;
+  late OxSkinDocument _draftDocument;
+  bool _hasUnsavedDraft = false;
+  String? _importNotice;
+  bool _importNoticeIsWarning = false;
+
+  OxThemeSkinService get _service =>
+      widget.skinService ??
+      OxThemeSkinService.ofController(widget.themeController) ??
+      (_ownedFallbackService ??= OxThemeSkinService());
 
   @override
   void initState() {
     super.initState();
-    _savedConfig = OxAppearanceConfig(fontScale: widget.initialFontScale);
-    _draftConfig = _savedConfig;
+    _loadInitialState();
     _scrollCtrl.addListener(_onScroll);
+  }
+
+  void _loadInitialState() {
+    final svc = _service;
+    if (svc.hasSavedCustomSkin && svc.savedSnapshot != null) {
+      _savedSnapshot = svc.savedSnapshot!;
+    } else if (widget.themeController.hasCommittedSkin &&
+        widget.themeController.committedConfig != null) {
+      final v = widget.themeController.value;
+      final cfg = widget.themeController.committedConfig!;
+      final doc =
+          widget.themeController.committedDocument ??
+          OxSkinProjection.syncConfigToDocument(cfg, baseVariant: v);
+      _savedSnapshot = OxSkinSavedSnapshot(
+        baseVariant: v,
+        config: cfg,
+        document: doc,
+        revision: svc.revision,
+        isCustomized: true,
+      );
+    } else {
+      _savedSnapshot = svc.effectiveSaved(
+        fallbackVariant: widget.themeController.value,
+        fallbackFontScale: widget.initialFontScale,
+      );
+    }
+
+    _draftVariant = _savedSnapshot.baseVariant;
+    _draftConfig = _savedSnapshot.config;
+    _draftDocument = _savedSnapshot.document.copy();
+    _hasUnsavedDraft = false;
+
+    if (svc.lastRestoreWarning != null &&
+        svc.lastRestoreWarning!.trim().isNotEmpty) {
+      _importNotice = svc.lastRestoreWarning;
+      _importNoticeIsWarning = true;
+    }
   }
 
   @override
   void dispose() {
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
+    _ownedFallbackService?.dispose();
     super.dispose();
   }
 
@@ -72,220 +119,491 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     }
   }
 
-  void _updateDraft(OxAppearanceConfig next) {
+  void _selectDraftVariant(OxThemeVariant nextVariant) {
+    final nextConfig = OxAppearanceConfig.forVariant(
+      nextVariant,
+      fontScale: _draftConfig.fontScale,
+    ).copyWith(extensions: _draftConfig.extensions);
+    final nextDoc = OxSkinProjection.syncConfigToDocument(
+      nextConfig,
+      baseVariant: nextVariant,
+      baseDocument: _draftDocument,
+    );
     setState(() {
-      _draftConfig = next;
+      _draftVariant = nextVariant;
+      _draftConfig = nextConfig;
+      _draftDocument = nextDoc;
       _hasUnsavedDraft = true;
     });
-    widget.onMotionChanged?.call(
-      OxMotionConfig(
-        enabled: next.motionEnabled,
-        durationScale: next.motionScale,
-        reduceMotion: next.reduceMotion,
-      ),
+  }
+
+  void _updateDraft(OxAppearanceConfig next) {
+    final nextDoc = OxSkinProjection.syncConfigToDocument(
+      next,
+      baseVariant: _draftVariant,
+      baseDocument: _draftDocument,
     );
-    widget.onFontScaleChanged?.call(next.fontScale);
+    setState(() {
+      _draftConfig = next;
+      _draftDocument = nextDoc;
+      _hasUnsavedDraft = true;
+    });
+  }
+
+  void _applyCustomPreset(OxAppearancePreset preset) {
+    final nextVariant = preset.baseVariant;
+    final nextDoc =
+        preset.document?.copy() ??
+        OxSkinProjection.syncConfigToDocument(
+          preset.config,
+          baseVariant: nextVariant,
+        );
+    setState(() {
+      _draftVariant = nextVariant;
+      _draftConfig = preset.config;
+      _draftDocument = nextDoc;
+      _hasUnsavedDraft = true;
+      _importNotice = '已载入预设「${preset.name}」至预览草稿，点击保存方案生效';
+      _importNoticeIsWarning = false;
+    });
+  }
+
+  void _saveAsCustomPreset(String name) {
+    final saved = _service.saveRevisionAsPreset(
+      name: name,
+      variant: _draftVariant,
+      config: _draftConfig,
+      document: _draftDocument,
+    );
+    if (saved == null) {
+      OxToast.show(context, '保存预设失败');
+      return;
+    }
+    setState(() {
+      _importNotice = '已将当前改版存为预设「${saved.name}」';
+      _importNoticeIsWarning = false;
+    });
+    OxToast.show(context, '已保存预设「${saved.name}」');
+  }
+
+  void _deleteCustomPreset(String id) {
+    _service.deletePreset(id);
+    setState(() {});
+  }
+
+  String? _handleImportJson(String rawJson) {
+    try {
+      final previewDraft = _service.importForPreview(
+        rawJson,
+        fallbackVariant: _draftVariant,
+      );
+      final importRes = previewDraft.importResult;
+      final isWarn =
+          (importRes != null &&
+          (importRes.unavailableAssets.isNotEmpty ||
+              (importRes.exactCount == 0 && importRes.approxCount == 0)));
+      setState(() {
+        _draftVariant = previewDraft.baseVariant;
+        _draftConfig = previewDraft.config;
+        _draftDocument = previewDraft.document;
+        _hasUnsavedDraft = true;
+        _importNotice = importRes?.summaryMessage;
+        _importNoticeIsWarning = isWarn;
+      });
+      return null;
+    } on OxSkinImportException catch (e) {
+      setState(() {
+        _importNotice = e.message;
+        _importNoticeIsWarning = true;
+      });
+      return e.message;
+    }
+  }
+
+  String _exportCurrentDraftJson() {
+    return _service.exportSkinJson(
+      variant: _draftVariant,
+      config: _draftConfig,
+      document: _draftDocument,
+      pretty: true,
+    );
   }
 
   void _commitSave() {
+    final res = _service.saveCommitted(
+      variant: _draftVariant,
+      config: _draftConfig,
+      document: _draftDocument,
+      controller: widget.themeController,
+    );
+    if (!res.ok || res.snapshot == null) {
+      final err = res.error ?? '保存失败';
+      setState(() {
+        _importNotice = err;
+        _importNoticeIsWarning = true;
+      });
+      OxToast.show(context, err);
+      return;
+    }
+    final committed = res.snapshot!;
     setState(() {
-      _savedConfig = _draftConfig;
+      _savedSnapshot = committed;
+      _draftVariant = committed.baseVariant;
+      _draftConfig = committed.config;
+      _draftDocument = committed.document.copy();
       _hasUnsavedDraft = false;
     });
-    widget.onFontScaleChanged?.call(_savedConfig.fontScale);
-    OxToast.show(context, '已保存外观方案与字号设置（${(_savedConfig.fontScale * 14).round()}sp 基准）');
+    widget.onFontScaleChanged?.call(committed.config.fontScale);
+    widget.onMotionChanged?.call(
+      OxMotionConfig(
+        enabled: committed.config.motionEnabled,
+        durationScale: committed.config.motionScale,
+        reduceMotion: committed.config.reduceMotion,
+      ),
+    );
+    OxToast.show(
+      context,
+      '已保存外观方案与字号设置（${(committed.config.fontScale * 15).round()}sp 基准）',
+    );
   }
 
   void _cancelDraft() {
     setState(() {
-      _draftConfig = _savedConfig;
+      _draftVariant = _savedSnapshot.baseVariant;
+      _draftConfig = _savedSnapshot.config;
+      _draftDocument = _savedSnapshot.document.copy();
       _hasUnsavedDraft = false;
+      _importNotice = null;
+      _importNoticeIsWarning = false;
     });
-    widget.onFontScaleChanged?.call(_savedConfig.fontScale);
   }
 
   void _resetInherited() {
-    const base = OxAppearanceConfig();
+    final targetVariant = _savedSnapshot.baseVariant;
+    final ok = _service.resetToInherited(
+      variant: targetVariant,
+      controller: widget.themeController,
+    );
+    if (!ok) {
+      OxToast.show(context, '重置失败');
+      return;
+    }
+    final fresh = _service.effectiveSaved(fallbackVariant: targetVariant);
     setState(() {
-      _draftConfig = base;
-      _savedConfig = base;
+      _savedSnapshot = fresh;
+      _draftVariant = fresh.baseVariant;
+      _draftConfig = fresh.config;
+      _draftDocument = fresh.document.copy();
       _hasUnsavedDraft = false;
+      _importNotice = null;
+      _importNoticeIsWarning = false;
     });
-    widget.onFontScaleChanged?.call(base.fontScale);
+    widget.onFontScaleChanged?.call(fresh.config.fontScale);
     widget.onMotionChanged?.call(const OxMotionConfig());
+  }
+
+  Widget _buildLivePreviewBanner(OxThemeTokens t) {
+    final sp = t.spacing;
+    final wallpaperPath = _draftConfig.customWallpaperPath;
+    final hasValidWallpaperFile =
+        wallpaperPath != null &&
+        wallpaperPath.isNotEmpty &&
+        OxSkinAssetAuditor.checkWallpaperFile(wallpaperPath).available;
+
+    final (boxFit, alignment) = switch (_draftConfig.wallpaperCrop) {
+      OxWallpaperCropMode.center => (BoxFit.cover, Alignment.center),
+      OxWallpaperCropMode.topFocus => (BoxFit.cover, Alignment.topCenter),
+      OxWallpaperCropMode.fullFit => (BoxFit.contain, Alignment.center),
+    };
+
+    Widget backdropContent = Padding(
+      padding: EdgeInsets.all(sp.md),
+      child: Container(
+        key: const ValueKey<String>('ox_skin_preview_card'),
+        padding: EdgeInsets.all(sp.md),
+        decoration: BoxDecoration(
+          color: t.colors.surface,
+          borderRadius: t.radius.cardBorderRadius,
+          border: Border.all(
+            color: t.colors.accent.withValues(
+              alpha: (0.45 + 0.45 * _scrollProgress).clamp(0.0, 1.0),
+            ),
+            width: t.components.buttonMinHeight > 0 ? 1.0 : 1.0,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _hasUnsavedDraft ? '草稿预览 · ${t.id}' : '已生效方案 · ${t.id}',
+                    key: const ValueKey<String>('ox_skin_preview_title'),
+                    style: t.typography.cardTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                SizedBox(width: sp.xs),
+                OxBadge(
+                  label:
+                      '${(_draftConfig.backgroundIntensity * 100).round()}% 背景',
+                  tone: OxBadgeTone.accent,
+                ),
+              ],
+            ),
+            SizedBox(height: sp.xs),
+            Text(
+              '正文与色彩令牌实时预览 · ${_draftConfig.wallpaperPreset}',
+              key: const ValueKey<String>('ox_skin_preview_body'),
+              style: t.typography.body,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            SizedBox(height: sp.xs),
+            Container(
+              key: const ValueKey<String>('ox_skin_preview_reading_surface'),
+              width: double.infinity,
+              padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: sp.xs),
+              decoration: BoxDecoration(
+                color: t.colors.readingSurface,
+                borderRadius: t.radius.controlBorderRadius,
+                border: Border.all(color: t.colors.border),
+              ),
+              child: Text(
+                '字号 ${_draftConfig.fontScale.toStringAsFixed(2)}x · 行高 ${_draftConfig.lineHeight.toStringAsFixed(2)} · 圆角 ${_draftConfig.customRadius.round()}dp',
+                key: const ValueKey<String>('ox_skin_preview_mono'),
+                style: t.typography.mono,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (_draftConfig.wallpaperBlur > 0.5 && hasValidWallpaperFile) {
+      backdropContent = ClipRRect(
+        borderRadius: t.radius.cardBorderRadius,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(
+            sigmaX: _draftConfig.wallpaperBlur * 0.35,
+            sigmaY: _draftConfig.wallpaperBlur * 0.35,
+          ),
+          child: backdropContent,
+        ),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: t.radius.cardBorderRadius,
+      child: DecoratedBox(
+        key: const ValueKey<String>('ox_skin_preview_backdrop'),
+        decoration: BoxDecoration(
+          gradient: t.resolvedCanvasGradient,
+          borderRadius: t.radius.cardBorderRadius,
+          border: Border.all(color: t.colors.border),
+        ),
+        child: Stack(
+          children: [
+            if (hasValidWallpaperFile)
+              Positioned.fill(
+                child: Opacity(
+                  opacity: _draftConfig.backgroundIntensity.clamp(0.0, 1.0),
+                  child: Image(
+                    image: oxLocalImageProvider(wallpaperPath),
+                    key: const ValueKey<String>(
+                      'ox_skin_preview_wallpaper_img',
+                    ),
+                    fit: boxFit,
+                    alignment: alignment,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            if (_draftConfig.wallpaperDim > 0.005)
+              Positioned.fill(
+                child: ColoredBox(
+                  key: const ValueKey<String>('ox_skin_preview_dim_scrim'),
+                  color: Color.fromRGBO(
+                    0,
+                    0,
+                    0,
+                    (_draftConfig.wallpaperDim * 0.65).clamp(0.0, 0.75),
+                  ),
+                ),
+              ),
+            backdropContent,
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final sp = t.spacing;
-    final accent = Color(_draftConfig.accentHex);
+    final previewTokens = _service.previewTokens(
+      _draftConfig,
+      baseVariant: _draftVariant,
+      draftDocument: _draftDocument,
+    );
+    final previewMotion = OxMotionConfig(
+      enabled: _draftConfig.motionEnabled,
+      durationScale: _draftConfig.motionScale,
+      reduceMotion: _draftConfig.reduceMotion,
+    );
 
-    return Scaffold(
-      backgroundColor: t.colors.canvas,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: CustomScrollView(
-                controller: _scrollCtrl,
-                slivers: [
-                  SliverAppBar(
-                    pinned: true,
-                    expandedHeight: 132,
-                    backgroundColor: Color.lerp(
-                      t.colors.canvas,
-                      t.colors.surface,
-                      _scrollProgress,
-                    ),
-                    elevation: 0,
-                    title: Text(
-                      '外观中心',
-                      style: t.typography.topBarTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    flexibleSpace: FlexibleSpaceBar(
-                      background: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          sp.pageHorizontal,
-                          56,
-                          sp.pageHorizontal,
-                          sp.sm,
-                        ),
-                        child: Container(
-                          padding: EdgeInsets.all(sp.md),
-                          decoration: BoxDecoration(
-                            color: Color(_draftConfig.surfaceHex),
-                            borderRadius: BorderRadius.all(
-                              Radius.circular(_draftConfig.customRadius),
-                            ),
-                            border: Border.all(
-                              color: accent.withValues(
-                                alpha: 0.4 + 0.6 * _scrollProgress,
+    return OxMotionScope(
+      config: previewMotion,
+      child: Theme(
+        data: OxThemes.toMaterialTheme(previewTokens),
+        child: OxThemeScope(
+          tokens: previewTokens,
+          child: Builder(
+            builder: (previewContext) {
+              final t = OxThemeScope.of(previewContext);
+              final sp = t.spacing;
+
+              return Scaffold(
+                backgroundColor: t.colors.canvas,
+                body: SafeArea(
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: CustomScrollView(
+                          controller: _scrollCtrl,
+                          slivers: [
+                            SliverAppBar(
+                              pinned: true,
+                              backgroundColor: Color.lerp(
+                                t.colors.canvas,
+                                t.colors.surface,
+                                _scrollProgress,
                               ),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _hasUnsavedDraft
-                                          ? '草稿预览 · ${t.id}'
-                                          : '已生效方案 · ${t.id}',
-                                      style: t.typography.cardTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                              elevation: 0,
+                              title: Text(
+                                '外观中心',
+                                style: t.typography.topBarTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              actions: [
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    right: sp.pageHorizontal,
+                                  ),
+                                  child: Center(
+                                    child: OxBadge(
+                                      label: _hasUnsavedDraft ? '未保存草稿' : '已同步',
+                                      tone: _hasUnsavedDraft
+                                          ? OxBadgeTone.warning
+                                          : OxBadgeTone.accent,
                                     ),
-                                    Text(
-                                      '字号 ${_draftConfig.fontScale.toStringAsFixed(2)}x · 着色器 ${_draftConfig.shaderMaterial.name}',
-                                      style: t.typography.topBarSubtitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
+                                  ),
                                 ),
+                              ],
+                            ),
+                            SliverPadding(
+                              padding: EdgeInsets.all(sp.pageHorizontal),
+                              sliver: SliverList(
+                                delegate: SliverChildListDelegate(<Widget>[
+                                  _buildLivePreviewBanner(t),
+                                  SizedBox(height: sp.md),
+                                  PresetManagerPanel(
+                                    themeController: widget.themeController,
+                                    activeVariant: _draftVariant,
+                                    onSelectVariant: _selectDraftVariant,
+                                    customPresets: _service.presets,
+                                    currentConfig: _draftConfig,
+                                    exportJsonBuilder: _exportCurrentDraftJson,
+                                    importNotice: _importNotice,
+                                    importNoticeIsWarning:
+                                        _importNoticeIsWarning,
+                                    onApplyCustomPreset: _applyCustomPreset,
+                                    onSaveAsCustomPreset: _saveAsCustomPreset,
+                                    onDeleteCustomPreset: _deleteCustomPreset,
+                                    onImportJson: _handleImportJson,
+                                  ),
+                                  SizedBox(height: sp.md),
+                                  ThemeEditorPanel(
+                                    config: _draftConfig,
+                                    onChanged: _updateDraft,
+                                  ),
+                                  SizedBox(height: sp.md),
+                                  WallpaperPanel(
+                                    config: _draftConfig,
+                                    filePicker: widget.filePicker,
+                                    onChanged: _updateDraft,
+                                  ),
+                                  SizedBox(height: sp.md),
+                                  TypographyMotionPanel(
+                                    config: _draftConfig,
+                                    onChanged: _updateDraft,
+                                  ),
+                                  SizedBox(height: sp.md),
+                                  ShaderBackdropPanel(
+                                    config: _draftConfig,
+                                    onChanged: _updateDraft,
+                                  ),
+                                  SizedBox(height: sp.xl),
+                                ]),
                               ),
-                              OxBadge(
-                                label: '${(_draftConfig.glassStrength * 100).round()}% 玻璃',
-                                tone: OxBadgeTone.accent,
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ),
-                  SliverPadding(
-                    padding: EdgeInsets.all(sp.pageHorizontal),
-                    sliver: SliverList(
-                      delegate: SliverChildListDelegate(<Widget>[
-                        PresetManagerPanel(
-                          themeController: widget.themeController,
-                          customPresets: _customPresets,
-                          currentConfig: _draftConfig,
-                          onApplyCustomPreset: (p) => _updateDraft(p.config),
-                          onSaveAsCustomPreset: (name) {
-                            if (name.isEmpty) return;
-                            setState(() {
-                              _customPresets.add(
-                                OxAppearancePreset(
-                                  id: 'cp_${DateTime.now().millisecondsSinceEpoch}',
-                                  name: name,
-                                  isBuiltin: false,
-                                  config: _draftConfig,
+                      Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: sp.pageHorizontal,
+                          vertical: sp.sm,
+                        ),
+                        decoration: BoxDecoration(
+                          color: t.colors.surface,
+                          border: Border(
+                            top: BorderSide(color: t.colors.border),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: OxButton(
+                                label: '恢复继承',
+                                tone: OxButtonTone.ghost,
+                                onPressed: _resetInherited,
+                              ),
+                            ),
+                            const Spacer(),
+                            if (_hasUnsavedDraft) ...[
+                              Flexible(
+                                child: OxButton(
+                                  label: '取消',
+                                  tone: OxButtonTone.secondary,
+                                  onPressed: _cancelDraft,
                                 ),
-                              );
-                            });
-                          },
-                          onDeleteCustomPreset: (id) {
-                            setState(() => _customPresets.removeWhere((p) => p.id == id));
-                          },
-                          onImportJson: (jsonText) {
-                            if (jsonText.contains('16')) {
-                              _updateDraft(_draftConfig.copyWith(customRadius: 16.0));
-                            }
-                          },
+                              ),
+                              SizedBox(width: sp.xs),
+                            ],
+                            Flexible(
+                              child: OxButton(
+                                label: _hasUnsavedDraft ? '保存方案' : '已保存',
+                                tone: OxButtonTone.tintedCapsule,
+                                onPressed: _hasUnsavedDraft
+                                    ? _commitSave
+                                    : null,
+                              ),
+                            ),
+                          ],
                         ),
-                        SizedBox(height: sp.md),
-                        ThemeEditorPanel(config: _draftConfig, onChanged: _updateDraft),
-                        SizedBox(height: sp.md),
-                        WallpaperPanel(config: _draftConfig, onChanged: _updateDraft),
-                        SizedBox(height: sp.md),
-                        TypographyMotionPanel(
-                          config: _draftConfig,
-                          onChanged: _updateDraft,
-                        ),
-                        SizedBox(height: sp.md),
-                        ShaderBackdropPanel(
-                          config: _draftConfig,
-                          onChanged: _updateDraft,
-                        ),
-                        SizedBox(height: sp.xl),
-                      ]),
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: sp.pageHorizontal,
-                vertical: sp.sm,
-              ),
-              decoration: BoxDecoration(
-                color: t.colors.surface,
-                border: Border(top: BorderSide(color: t.colors.border)),
-              ),
-              child: Row(
-                children: [
-                  OxButton(
-                    label: '恢复继承',
-                    tone: OxButtonTone.ghost,
-                    onPressed: _resetInherited,
-                  ),
-                  const Spacer(),
-                  if (_hasUnsavedDraft) ...[
-                    OxButton(
-                      label: '取消',
-                      tone: OxButtonTone.secondary,
-                      onPressed: _cancelDraft,
-                    ),
-                    SizedBox(width: sp.sm),
-                  ],
-                  OxButton(
-                    label: _hasUnsavedDraft ? '保存方案' : '已保存',
-                    tone: OxButtonTone.tintedCapsule,
-                    onPressed: _hasUnsavedDraft ? _commitSave : null,
-                  ),
-                ],
-              ),
-            ),
-          ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );

@@ -255,7 +255,14 @@ class OxHarnessFileConversationStore implements OxHarnessConversationStore {
     if (bytes.length > _maxRecordBytes) {
       throw OxHarnessException('Harness 连接记录过大，未继续发送');
     }
-    final decoded = jsonDecode(utf8.decode(bytes));
+    // 损坏的记录统一转成业务异常：调用方只需要处理一种错误类型，
+    // 也能据此把该会话标记为需要重新建立，而不是让整个流程崩掉。
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      throw OxHarnessException('Harness 会话记录格式无效');
+    }
     if (decoded is! Map) {
       throw OxHarnessException('Harness 会话记录格式无效');
     }

@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -38,9 +40,12 @@ class _MemoryRecord {
 }
 
 class MemoryPage extends StatefulWidget {
-  const MemoryPage({super.key, this.onOpenSourceSession});
+  const MemoryPage({super.key, this.onOpenSourceSession, this.providers});
 
   final void Function(String sessionId)? onOpenSourceSession;
+
+  /// 全局状态容器；传入后显示真实记忆记录。
+  final OxAppProviders? providers;
 
   @override
   State<MemoryPage> createState() => _MemoryPageState();
@@ -51,6 +56,61 @@ class _MemoryPageState extends State<MemoryPage> {
   MemorySortMode _sortMode = MemorySortMode.relevance;
   final TextEditingController _recallController = TextEditingController();
   String _recallQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onProvidersChanged);
+  }
+
+  void _onProvidersChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 删除一条记录：有 providers 时写回存储，否则只改本地演示数据。
+  void _removeRecord(_MemoryRecord record) {
+    final store = widget.providers?.memoryStore;
+    if (store != null) {
+      final agentId = widget.providers!.currentAgentId;
+      for (final layer in OxMemoryLayer.values) {
+        store.remove(agentId, record.id, layer);
+      }
+      widget.providers!.persistNow();
+      if (mounted) setState(() {});
+    } else {
+      setState(() => _records.removeWhere((e) => e.id == record.id));
+    }
+  }
+
+  /// 真实记忆记录；没有 providers 时用演示数据。
+  ///
+  /// 存储按 L1/L2/L3 三层保存，页面按 L0-L3 四层展示：L1 记录填到 l1，
+  /// L2 填到 l2，L3 填到 l3，l0 留空表示没有更细的原始层。
+  List<_MemoryRecord> get _liveRecords {
+    final store = widget.providers?.memoryStore;
+    if (store == null) return const <_MemoryRecord>[];
+    final agentId = widget.providers!.currentAgentId;
+    final records = store.recordsOf(agentId);
+    return records
+        .map(
+          (r) => _MemoryRecord(
+            id: r.id,
+            l0: '',
+            l1: r.layer == OxMemoryLayer.l1 ? r.content : '',
+            l2: r.layer == OxMemoryLayer.l2 ? r.content : '',
+            l3: r.layer == OxMemoryLayer.l3 ? r.content : '',
+            sourceSession: r.sourceSession,
+            ageLabel: r.updatedAt.isEmpty ? '未知' : r.updatedAt,
+            hitCount: 0,
+            confidence: 1.0,
+          ),
+        )
+        .toList();
+  }
+
+  /// 当前展示的记录来源。
+  List<_MemoryRecord> get _source =>
+      widget.providers == null ? _records : _liveRecords;
 
   final List<_MemoryRecord> _records = <_MemoryRecord>[
     _MemoryRecord(
@@ -92,6 +152,7 @@ class _MemoryPageState extends State<MemoryPage> {
 
   @override
   void dispose() {
+    widget.providers?.removeListener(_onProvidersChanged);
     _recallController.dispose();
     super.dispose();
   }
@@ -99,8 +160,8 @@ class _MemoryPageState extends State<MemoryPage> {
   List<_MemoryRecord> get _visibleRecords {
     final q = _recallQuery.trim().toLowerCase();
     final filtered = q.isEmpty
-        ? List<_MemoryRecord>.from(_records)
-        : _records.where((r) {
+        ? List<_MemoryRecord>.from(_source)
+        : _source.where((r) {
             return r.l0.toLowerCase().contains(q) ||
                 r.l1.toLowerCase().contains(q) ||
                 r.l2.toLowerCase().contains(q) ||
@@ -213,7 +274,7 @@ class _MemoryPageState extends State<MemoryPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '共 ${_records.length} 条 · 常驻 ${_records.where((e) => e.pinned).length}',
+                  '共 ${_source.length} 条 · 常驻 ${_source.where((e) => e.pinned).length}',
                   style: t.typography.topBarSubtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -457,7 +518,7 @@ class _MemoryPageState extends State<MemoryPage> {
                         destructive: true,
                       );
                       if (!confirmed) return;
-                      setState(() => _records.removeWhere((e) => e.id == r.id));
+                      _removeRecord(r);
                       if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
                     },
                   ),

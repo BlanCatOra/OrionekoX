@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -70,9 +72,12 @@ class _TimelineEvent {
 }
 
 class MemoryWorkbenchPage extends StatefulWidget {
-  const MemoryWorkbenchPage({super.key, this.onJumpToSession});
+  const MemoryWorkbenchPage({super.key, this.onJumpToSession, this.providers});
 
   final void Function(String sessionId)? onJumpToSession;
+
+  /// 全局状态容器；传入后使用共享记忆存储与真实记录。
+  final OxAppProviders? providers;
 
   @override
   State<MemoryWorkbenchPage> createState() => _MemoryWorkbenchPageState();
@@ -196,7 +201,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   @override
   void initState() {
     super.initState();
+    widget.providers?.addListener(_onProvidersChanged);
     _mdSourceCtrl = TextEditingController(text: _serializeMarkdown());
+    // 有共享存储时不再自建索引：事实源与索引都由存储维护。
+    if (widget.providers != null) {
+      _ftsService = null;
+      return;
+    }
     try {
       _ftsService = OxMemoryFtsService()
         ..rebuildFromMarkdown(_mdSourceCtrl.text);
@@ -207,15 +218,45 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   @override
   void dispose() {
+    widget.providers?.removeListener(_onProvidersChanged);
     _ftsService?.dispose();
     _recallCtrl.dispose();
     _mdSourceCtrl.dispose();
     super.dispose();
   }
 
+  void _onProvidersChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 当前展示的记忆条目：有 providers 时来自共享存储。
+  List<_MemoryItem> get _source {
+    final store = widget.providers?.memoryStore;
+    if (store == null) return _items;
+    final agentId = widget.providers!.currentAgentId;
+    return store
+        .recordsOf(agentId)
+        .map(
+          (r) => _MemoryItem(
+            id: r.id,
+            l0Raw: r.layer == OxMemoryLayer.l1 ? r.content : '',
+            l1Summary: r.layer == OxMemoryLayer.l1 ? r.content : '',
+            l2Structured: r.layer == OxMemoryLayer.l2 ? r.content : '',
+            l3LongTerm: r.layer == OxMemoryLayer.l3 ? r.content : '',
+            sourceSession: r.sourceSession,
+            sourceQuote: r.content,
+            sourceTime: r.updatedAt,
+            confidence: 1.0,
+            hitCount: 0,
+            revisions: const <_MemoryRevision>[],
+          ),
+        )
+        .toList();
+  }
+
   String _serializeMarkdown() {
     final buf = StringBuffer('# OrionekoX 记忆事实源 (memory.md)\n\n');
-    for (final item in _items) {
+    for (final item in _source) {
       final flags = <String>[
         if (item.pinned) '置顶',
         if (item.markedWrong) '标错',
@@ -259,7 +300,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     setState(() {
       _rebuildingIndex = false;
       _rebuildProgress = 1.0;
-      _rebuildStatus = '索引重建完成：SQLite FTS5 已索引 ${_ftsService?.rebuildFromMarkdown(_mdSourceCtrl.text) ?? _items.length} 条切片';
+      _rebuildStatus = '索引重建完成：SQLite FTS5 已索引 ${_ftsService?.rebuildFromMarkdown(_mdSourceCtrl.text) ?? _source.length} 条切片';
     });
   }
 
@@ -350,7 +391,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           onSelectLayer: (next) => setState(() => _layer = next),
         ),
         SizedBox(height: sp.md),
-        ..._items.map((item) {
+        ..._source.map((item) {
           final confPct = '${(item.confidence * 100).round()}%';
           return Padding(
             padding: EdgeInsets.only(bottom: sp.sm),
@@ -436,7 +477,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   Widget _buildRecallTab(OxThemeTokens t) {
     final sp = t.spacing;
     final q = _recallCtrl.text.trim().toLowerCase();
-    final hits = _items.where((item) {
+    final hits = _source.where((item) {
       if (q.isEmpty) return true;
       return item.l0Raw.toLowerCase().contains(q) ||
           item.l1Summary.toLowerCase().contains(q) ||

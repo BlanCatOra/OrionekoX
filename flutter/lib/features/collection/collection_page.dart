@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -31,9 +33,12 @@ class _CollectionItem {
 }
 
 class CollectionPage extends StatefulWidget {
-  const CollectionPage({super.key, this.onJumpToSession});
+  const CollectionPage({super.key, this.onJumpToSession, this.providers});
 
   final void Function(String sessionName)? onJumpToSession;
+
+  /// 全局状态容器；传入后显示真实收藏。
+  final OxAppProviders? providers;
 
   @override
   State<CollectionPage> createState() => _CollectionPageState();
@@ -44,6 +49,61 @@ class _CollectionPageState extends State<CollectionPage> {
   String _typeFilter = '全部';
   String _timeFilter = '全部时间';
   String _sourceFilter = '全部来源';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.providers?.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.providers?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 真实收藏条目；没有 providers 时为空。
+  List<_CollectionItem> get _liveItems {
+    final store = widget.providers?.collectionStore;
+    if (store == null) return const <_CollectionItem>[];
+    return store.entries
+        .map(
+          (e) => _CollectionItem(
+            id: e.id,
+            kind: _kindOf(e.kind),
+            title: e.title,
+            excerpt: e.excerpt,
+            sourceName: e.sourceName,
+            timeBucket: e.timeBucket,
+            savedAt: e.savedAt,
+            linkedSession: e.linkedSession,
+            tags: e.tags,
+          ),
+        )
+        .toList();
+  }
+
+  /// 存储类型映射到页面类型。
+  CollectionKind _kindOf(OxCollectionKind kind) {
+    switch (kind) {
+      case OxCollectionKind.card:
+        return CollectionKind.card;
+      case OxCollectionKind.quote:
+        return CollectionKind.quote;
+      case OxCollectionKind.file:
+        return CollectionKind.file;
+      case OxCollectionKind.project:
+        return CollectionKind.project;
+    }
+  }
+
+  /// 当前数据源。
+  List<_CollectionItem> get _source =>
+      widget.providers == null ? _items : _liveItems;
 
   final List<_CollectionItem> _items = <_CollectionItem>[
     _CollectionItem(
@@ -119,7 +179,7 @@ class _CollectionPageState extends State<CollectionPage> {
   }
 
   List<_CollectionItem> get _filtered {
-    return _items.where((item) {
+    return _source.where((item) {
       if (_typeFilter != '全部' && _kindLabel(item.kind) != _typeFilter) {
         return false;
       }
@@ -138,6 +198,25 @@ class _CollectionPageState extends State<CollectionPage> {
     if (oldIndex < newIndex) newIndex -= 1;
     final moved = visible[oldIndex];
     final target = visible[newIndex];
+    final store = widget.providers?.collectionStore;
+    if (store != null) {
+      // 真实存储：按目标位置逐次移动，保持与页面一致。
+      final currentIndex = store.entries.indexWhere((e) => e.id == moved.id);
+      final targetIndex = store.entries.indexWhere((e) => e.id == target.id);
+      if (currentIndex >= 0 && targetIndex >= 0) {
+        while (store.entries.indexWhere((e) => e.id == moved.id) <
+            store.entries.indexWhere((e) => e.id == target.id)) {
+          if (!store.moveDown(moved.id)) break;
+        }
+        while (store.entries.indexWhere((e) => e.id == moved.id) >
+            store.entries.indexWhere((e) => e.id == target.id)) {
+          if (!store.moveUp(moved.id)) break;
+        }
+      }
+      widget.providers!.persistNow();
+      if (mounted) setState(() {});
+      return;
+    }
     setState(() {
       _items.remove(moved);
       final targetIdx = _items.indexOf(target);

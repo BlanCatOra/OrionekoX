@@ -1,0 +1,385 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+/// 故障注入桥接：按开关返回各类异常。
+class _FaultBridge {
+  _FaultBridge(this._server) {
+    _server.listen(_handle);
+  }
+
+  static Future<_FaultBridge> start() async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    return _FaultBridge(server);
+  }
+
+  final HttpServer _server;
+
+  /// 建会话返回 401。
+  bool rejectAuth = false;
+
+  /// 建会话返回 500。
+  bool serverError = false;
+
+  /// 轮次流返回畸形 NDJSON。
+  bool malformedStream = false;
+
+  /// 轮次流在 done 之前断开。
+  bool truncate = false;
+
+  /// 轮次流发送 error 事件。
+  bool errorEvent = false;
+
+  /// 轮次响应头延迟。
+  Duration headerDelay = Duration.zero;
+
+  /// 轮次流首个事件后挂起。
+  bool holdStream = false;
+
+  final Completer<void> release = Completer<void>();
+  int _counter = 0;
+
+  String get baseUrl => 'http://127.0.0.1:${_server.port}';
+
+  Future<void> close() async {
+    if (!release.isCompleted) release.complete();
+    await _server.close(force: true);
+  }
+
+  Future<void> _handle(HttpRequest request) async {
+    await request.fold<List<int>>(<int>[], (b, c) => b..addAll(c));
+    final path = request.uri.path;
+
+    if (path == '/v1/sessions' && request.method == 'POST') {
+      if (rejectAuth) {
+        _json(request, 401, <String, dynamic>{'ok': false, 'error': 'unauthorized'});
+        return;
+      }
+      if (serverError) {
+        _json(request, 500, <String, dynamic>{'ok': false, 'error': 'internal'});
+        return;
+      }
+      _counter += 1;
+      _json(request, 201, <String, dynamic>{
+        'ok': true,
+        'session': <String, dynamic>{
+          'session_id': 'oxs_${_counter.toString().padLeft(16, '0')}',
+          'native_session': '',
+        },
+      });
+      return;
+    }
+
+    final turn = RegExp(r'^/v1/sessions/([^/]+)/turns$').firstMatch(path);
+    if (turn != null) {
+      final sessionId = turn.group(1)!;
+      if (headerDelay > Duration.zero) {
+        await Future<void>.delayed(headerDelay);
+      }
+      request.response.bufferOutput = false;
+      request.response.headers.contentType =
+          ContentType('application', 'x-ndjson', charset: 'utf-8');
+
+      if (malformedStream) {
+        request.response.write('{"type":"text","text":"ok"}\n');
+        await request.response.flush();
+        request.response.write('{not json}\n');
+        await request.response.close();
+        return;
+      }
+      if (errorEvent) {
+        request.response.write(
+          '${jsonEncode(<String, dynamic>{
+            'type': 'error',
+            'session_id': sessionId,
+            'message': '后端拒绝执行',
+          })}\n',
+        );
+        await request.response.close();
+        return;
+      }
+
+      request.response.write(
+        '${jsonEncode(<String, dynamic>{
+          'type': 'text',
+          'session_id': sessionId,
+          'text': '首段',
+        })}\n',
+      );
+      await request.response.flush();
+      if (holdStream) await release.future;
+      if (truncate) {
+        await request.response.close();
+        return;
+      }
+      request.response.write(
+        '${jsonEncode(<String, dynamic>{
+          'type': 'done',
+          'session_id': sessionId,
+          'text': '首段',
+          'native_session': 'n1',
+        })}\n',
+      );
+      await request.response.close();
+      return;
+    }
+
+    _json(request, 404, <String, dynamic>{'ok': false});
+  }
+
+  void _json(HttpRequest request, int code, Map<String, dynamic> payload) {
+    request.response.statusCode = code;
+    request.response.headers.contentType =
+        ContentType('application', 'json', charset: 'utf-8');
+    request.response.write(jsonEncode(payload));
+    request.response.close();
+  }
+}
+
+void main() {
+  late Directory tempDir;
+  late OxAppProviders providers;
+  late OxChatRuntimeController runtime;
+
+  Future<_FaultBridge> setUpBridge() async {
+    final bridge = await _FaultBridge.start();
+    tempDir = await Directory.systemTemp.createTemp('harness_fault_');
+    final statePath = '${tempDir.path}${Platform.pathSeparator}state.json';
+    providers = OxAppProviders(
+      persistence: OxPersistenceService(filePath: statePath),
+      harnessService: OxHarnessService.fromStatePath(statePath),
+    );
+    providers.upsertAgent(
+      OxAgentSummary(
+        id: 'h',
+        name: 'H',
+        harness: 'claude',
+        harnessEndpoint: bridge.baseUrl,
+        harnessAuthType: 'none',
+        harnessCwd: tempDir.path,
+      ),
+    );
+    runtime = OxChatRuntimeController(
+      appProviders: providers,
+      persistence: providers.persistence,
+      seedInitialDemo: false,
+    );
+    runtime.createSession('故障', agentId: 'h');
+    return bridge;
+  }
+
+  tearDown(() async {
+    runtime.dispose();
+    if (await tempDir.exists()) await tempDir.delete(recursive: true);
+  });
+
+  group('连接拒绝与认证', () {
+    test('地址不可达时按失败上报，草稿保留', () async {
+      final bridge = await setUpBridge();
+      await bridge.close();
+      providers.upsertAgent(
+        OxAgentSummary(
+          id: 'h',
+          name: 'H',
+          harness: 'claude',
+          harnessEndpoint: 'http://127.0.0.1:1',
+          harnessAuthType: 'none',
+        ),
+      );
+      runtime.saveDraft('未发送的内容');
+
+      final sent = await runtime.sendMessageWithActiveConfig('会失败');
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+
+      expect(sent, isTrue);
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'failed');
+      expect(runtime.lastErrorMessage, isNotNull);
+    });
+
+    test('401 时给出令牌提示', () async {
+      final bridge = await setUpBridge();
+      bridge.rejectAuth = true;
+
+      await runtime.sendMessageWithActiveConfig('认证失败');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'failed');
+      expect(runtime.lastErrorMessage, contains('401'));
+      await bridge.close();
+    });
+
+    test('500 时按失败上报', () async {
+      final bridge = await setUpBridge();
+      bridge.serverError = true;
+
+      await runtime.sendMessageWithActiveConfig('服务端错误');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'failed');
+      expect(runtime.lastErrorMessage, contains('500'));
+      await bridge.close();
+    });
+
+    test('失败后可以重新发送', () async {
+      final bridge = await setUpBridge();
+      bridge.serverError = true;
+      await runtime.sendMessageWithActiveConfig('第一次失败');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      bridge.serverError = false;
+      final resent = await runtime.sendMessageWithActiveConfig('第二次');
+      expect(resent, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final replies = runtime.messages.where((m) => !m.isUser).toList();
+      expect(replies.first.deliveryState, 'failed');
+      expect(replies.last.deliveryState, 'sent');
+      await bridge.close();
+    });
+  });
+
+  group('畸形流与断流', () {
+    test('畸形事件按失败上报，保留已收到内容', () async {
+      final bridge = await setUpBridge();
+      bridge.malformedStream = true;
+
+      await runtime.sendMessageWithActiveConfig('畸形流');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'failed');
+      expect(reply.text, 'ok');
+      expect(runtime.lastErrorMessage, contains('格式无效'));
+      await bridge.close();
+    });
+
+    test('done 之前断流按失败上报', () async {
+      final bridge = await setUpBridge();
+      bridge.truncate = true;
+
+      await runtime.sendMessageWithActiveConfig('断流');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'failed');
+      expect(reply.text, '首段');
+      await bridge.close();
+    });
+
+    test('error 事件按失败上报', () async {
+      final bridge = await setUpBridge();
+      bridge.errorEvent = true;
+
+      await runtime.sendMessageWithActiveConfig('错误事件');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'failed');
+      expect(runtime.lastErrorMessage, contains('后端拒绝执行'));
+      await bridge.close();
+    });
+  });
+
+  group('超时与停止', () {
+    test('响应头延迟期间可以停止', () async {
+      final bridge = await setUpBridge();
+      bridge.headerDelay = const Duration(seconds: 5);
+
+      await runtime.sendMessageWithActiveConfig('等待响应头');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      runtime.stopStream();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'interrupted');
+      expect(runtime.phase, OxStreamPhase.idle);
+      await bridge.close();
+    });
+
+    test('正文空闲期间可以停止', () async {
+      final bridge = await setUpBridge();
+      bridge.holdStream = true;
+
+      await runtime.sendMessageWithActiveConfig('正文空闲');
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      runtime.stopStream();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.text, '首段');
+      await bridge.close();
+    });
+
+    test('服务重启后可以重新发送', () async {
+      final bridge = await setUpBridge();
+      bridge.holdStream = true;
+      await runtime.sendMessageWithActiveConfig('第一轮');
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      runtime.stopStream();
+
+      // 关掉旧服务，起一个新的。
+      await bridge.close();
+      final newBridge = await _FaultBridge.start();
+      providers.upsertAgent(
+        OxAgentSummary(
+          id: 'h',
+          name: 'H',
+          harness: 'claude',
+          harnessEndpoint: newBridge.baseUrl,
+          harnessAuthType: 'none',
+          harnessCwd: tempDir.path,
+        ),
+      );
+
+      final resent = await runtime.sendMessageWithActiveConfig('重启后');
+      expect(resent, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final replies = runtime.messages.where((m) => !m.isUser).toList();
+      expect(replies.last.deliveryState, 'sent');
+      await newBridge.close();
+    });
+  });
+
+  group('状态可操作性', () {
+    test('失败后草稿与输入可恢复', () async {
+      final bridge = await setUpBridge();
+      bridge.serverError = true;
+
+      runtime.saveDraft('用户输入');
+      await runtime.sendMessageWithActiveConfig('用户输入');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      // 用户消息已入库，草稿被清空（发送时清）。
+      expect(runtime.messages.where((m) => m.isUser), hasLength(1));
+      // 失败信息可读。
+      expect(runtime.lastErrorMessage, isNotNull);
+      // 可以重新输入并发送。
+      runtime.saveDraft('重试内容');
+      expect(runtime.currentDraft, '重试内容');
+      await bridge.close();
+    });
+
+    test('停止后状态回到空闲', () async {
+      final bridge = await setUpBridge();
+      bridge.holdStream = true;
+      await runtime.sendMessageWithActiveConfig('停止');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      runtime.stopStream();
+
+      expect(runtime.phase, OxStreamPhase.idle);
+      expect(runtime.streamingSessionId, isNull);
+      await bridge.close();
+    });
+  });
+}

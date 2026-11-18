@@ -1,0 +1,699 @@
+import 'dart:convert';
+
+import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+
+/// Anthropic Messages 协议实现（`/messages`）。
+class OxAnthropicProtocol extends OxProviderProtocol {
+  const OxAnthropicProtocol();
+
+  static const String apiVersion = '2023-06-01';
+  static const int defaultMaxTokens = 4096;
+
+  @override
+  String get id => 'anthropic';
+
+  @override
+  String get displayName => 'Anthropic Messages';
+
+  @override
+  OxProviderAuthType get authType => OxProviderAuthType.header;
+
+  @override
+  String chatUrl(String baseUrl) {
+    final base = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.endsWith('/messages')) return base;
+    return '$base/messages';
+  }
+
+  @override
+  Map<String, dynamic> buildRequestBody({
+    required String model,
+    required List<Map<String, dynamic>> messages,
+    List<Map<String, dynamic>> tools = const <Map<String, dynamic>>[],
+    double? temperature,
+    int? maxTokens,
+    bool stream = true,
+    OxProviderRequestOptions? options,
+  }) {
+    final systemBuf = StringBuffer();
+    final convertedMessages = <Map<String, dynamic>>[];
+
+    var idx = 0;
+    while (idx < messages.length) {
+      final m = messages[idx];
+      final role = m['role']?.toString() ?? 'user';
+
+      if (role == 'system') {
+        final sysText = m['content']?.toString() ?? '';
+        if (sysText.isNotEmpty) {
+          if (systemBuf.isNotEmpty) systemBuf.write('\n\n');
+          systemBuf.write(sysText);
+        }
+        idx += 1;
+        continue;
+      }
+
+      if (role == 'assistant') {
+        final rawBlocks = m['content_blocks'];
+        if (rawBlocks is List && rawBlocks.isNotEmpty) {
+          final blocks = <Map<String, dynamic>>[];
+          for (final rb in rawBlocks) {
+            if (rb is! Map) continue;
+            final bType = rb['type']?.toString() ?? '';
+            if (bType == 'thinking') {
+              final sig = rb['signature']?.toString() ?? '';
+              if (sig.isNotEmpty) {
+                blocks.add(<String, dynamic>{
+                  'type': 'thinking',
+                  'thinking': rb['thinking']?.toString() ?? '',
+                  'signature': sig,
+                });
+              }
+            } else if (bType == 'redacted_thinking') {
+              final data = rb['data']?.toString() ?? '';
+              if (data.isNotEmpty) {
+                blocks.add(<String, dynamic>{
+                  'type': 'redacted_thinking',
+                  'data': data,
+                });
+              }
+            } else if (bType == 'text') {
+              final t = rb['text']?.toString() ?? '';
+              if (t.isNotEmpty) {
+                blocks.add(<String, dynamic>{'type': 'text', 'text': t});
+              }
+            } else if (bType == 'tool_use') {
+              blocks.add(<String, dynamic>{
+                'type': 'tool_use',
+                'id': rb['id']?.toString() ?? '',
+                'name': rb['name']?.toString() ?? '',
+                'input': _decodeToolInputObject(rb['arguments']),
+              });
+            }
+          }
+          if (blocks.isNotEmpty) {
+            convertedMessages.add(<String, dynamic>{
+              'role': 'assistant',
+              'content': blocks,
+            });
+            idx += 1;
+            continue;
+          }
+        }
+
+        final text = m['content']?.toString() ?? '';
+        final rawCalls = m['tool_calls'];
+        if (rawCalls is List && rawCalls.isNotEmpty) {
+          final blocks = <Map<String, dynamic>>[];
+          if (text.isNotEmpty) {
+            blocks.add(<String, dynamic>{'type': 'text', 'text': text});
+          }
+          for (final rawCall in rawCalls) {
+            if (rawCall is! Map) continue;
+            final fn = rawCall['function'];
+            if (fn is! Map) continue;
+            blocks.add(<String, dynamic>{
+              'type': 'tool_use',
+              'id': rawCall['id']?.toString() ?? '',
+              'name': fn['name']?.toString() ?? '',
+              'input': _decodeToolInputObject(fn['arguments']),
+            });
+          }
+          convertedMessages.add(<String, dynamic>{
+            'role': 'assistant',
+            'content': blocks,
+          });
+        } else {
+          convertedMessages.add(<String, dynamic>{
+            'role': 'assistant',
+            'content': text,
+          });
+        }
+        idx += 1;
+        continue;
+      }
+
+      if (role == 'tool') {
+        // 同一轮连续多条工具结果合并为单条 user 消息的 tool_result 块数组。
+        final resultBlocks = <Map<String, dynamic>>[];
+        while (idx < messages.length &&
+            messages[idx]['role']?.toString() == 'tool') {
+          final tm = messages[idx];
+          final isError = tm['is_error'] == true;
+          resultBlocks.add(<String, dynamic>{
+            'type': 'tool_result',
+            'tool_use_id': tm['tool_call_id']?.toString() ?? '',
+            'content': tm['content']?.toString() ?? '',
+            if (isError) 'is_error': true,
+          });
+          idx += 1;
+        }
+        convertedMessages.add(<String, dynamic>{
+          'role': 'user',
+          'content': resultBlocks,
+        });
+        continue;
+      }
+
+      convertedMessages.add(<String, dynamic>{
+        'role': 'user',
+        'content': m['content']?.toString() ?? '',
+      });
+      idx += 1;
+    }
+
+    final effectiveTemp = temperature ?? options?.temperature;
+    final requestedMax = maxTokens ?? options?.maxTokens;
+    final thinkingBudget = _resolveThinkingBudget(options);
+    var resolvedMaxTokens = (requestedMax != null && requestedMax > 0)
+        ? requestedMax
+        : defaultMaxTokens;
+    if (thinkingBudget != null && resolvedMaxTokens <= thinkingBudget) {
+      resolvedMaxTokens = thinkingBudget + 1024;
+    }
+
+    final body = <String, dynamic>{
+      if (model.isNotEmpty) 'model': model,
+      'max_tokens': resolvedMaxTokens,
+      'stream': stream,
+      if (systemBuf.isNotEmpty) 'system': systemBuf.toString(),
+      'messages': convertedMessages,
+    };
+
+    if (tools.isNotEmpty) {
+      final convertedTools = <Map<String, dynamic>>[];
+      for (final t in tools) {
+        final fn = t['function'];
+        if (fn is Map) {
+          final schema = fn['parameters'];
+          convertedTools.add(<String, dynamic>{
+            'name': fn['name']?.toString() ?? '',
+            if (fn['description'] is String &&
+                (fn['description'] as String).isNotEmpty)
+              'description': fn['description'],
+            'input_schema': schema is Map
+                ? Map<String, dynamic>.from(schema)
+                : <String, dynamic>{'type': 'object'},
+          });
+        } else if (t['name'] is String && t['input_schema'] is Map) {
+          convertedTools.add(Map<String, dynamic>.from(t));
+        }
+      }
+      if (convertedTools.isNotEmpty) {
+        body['tools'] = convertedTools;
+        final choice = (options?.toolChoice ?? 'auto').trim().toLowerCase();
+        final disableParallel = options != null && !options.parallelToolCalls;
+        if (choice == 'required' || choice == 'any') {
+          body['tool_choice'] = <String, dynamic>{
+            'type': 'any',
+            if (disableParallel) 'disable_parallel_tool_use': true,
+          };
+        } else if (choice == 'none') {
+          body['tool_choice'] = <String, dynamic>{'type': 'none'};
+        } else if (disableParallel) {
+          body['tool_choice'] = <String, dynamic>{
+            'type': 'auto',
+            'disable_parallel_tool_use': true,
+          };
+        }
+      }
+    }
+
+    if (thinkingBudget != null) {
+      body['thinking'] = <String, dynamic>{
+        'type': 'enabled',
+        'budget_tokens': thinkingBudget,
+      };
+    }
+
+    if (effectiveTemp != null) body['temperature'] = effectiveTemp;
+    if (options?.topP != null) body['top_p'] = options!.topP;
+    if (options?.topK != null && options!.topK! > 0) {
+      body['top_k'] = options.topK;
+    }
+    if (options != null && options.stop.isNotEmpty) {
+      body['stop_sequences'] = options.stop;
+    }
+
+    if (options != null) {
+      final extra = options.decodeExtraBody();
+      for (final entry in extra.entries) {
+        if (entry.key == 'messages' ||
+            entry.key == 'system' ||
+            entry.key == 'stream') {
+          continue;
+        }
+        body[entry.key] = entry.value;
+      }
+    }
+
+    return body;
+  }
+
+  static int? _resolveThinkingBudget(OxProviderRequestOptions? options) {
+    if (options == null) return null;
+    if (options.reasoningBudget != null && options.reasoningBudget! > 0) {
+      return options.reasoningBudget! < 1024 ? 1024 : options.reasoningBudget!;
+    }
+    switch (options.reasoningEffort.trim().toLowerCase()) {
+      case 'low':
+        return 1024;
+      case 'medium':
+        return 4096;
+      case 'high':
+        return 8192;
+      default:
+        return null;
+    }
+  }
+
+  static Map<String, dynamic> _decodeToolInputObject(Object? rawArgs) {
+    if (rawArgs is Map) return Map<String, dynamic>.from(rawArgs);
+    if (rawArgs is String && rawArgs.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawArgs);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {
+        // 非对象参数回退为空对象结构，避免破坏请求体 schema。
+      }
+    }
+    return <String, dynamic>{};
+  }
+
+  @override
+  String parseStreamLine(String data) {
+    return parseStreamEvent(data)?.text ?? '';
+  }
+
+  @override
+  List<OxProviderToolCall> parseStreamToolCalls(String data) {
+    final trimmed = data.trim();
+    if (trimmed.isEmpty || trimmed == '[DONE]') {
+      return const <OxProviderToolCall>[];
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return const <OxProviderToolCall>[];
+    }
+    if (decoded is! Map) return const <OxProviderToolCall>[];
+
+    final type = decoded['type']?.toString() ?? '';
+    if (type == 'content_block_start') {
+      final block = decoded['content_block'];
+      if (block is Map && block['type']?.toString() == 'tool_use') {
+        final name = block['name']?.toString() ?? '';
+        if (name.isEmpty) return const <OxProviderToolCall>[];
+        final input = block['input'];
+        final args = input is Map ? jsonEncode(input) : '{}';
+        return <OxProviderToolCall>[
+          OxProviderToolCall(
+            id: block['id']?.toString() ?? '',
+            name: name,
+            arguments: args,
+          ),
+        ];
+      }
+    }
+
+    final content = decoded['content'];
+    if (content is List) {
+      final out = <OxProviderToolCall>[];
+      for (final block in content) {
+        if (block is! Map || block['type']?.toString() != 'tool_use') continue;
+        final name = block['name']?.toString() ?? '';
+        if (name.isEmpty) continue;
+        final input = block['input'];
+        out.add(
+          OxProviderToolCall(
+            id: block['id']?.toString() ?? '',
+            name: name,
+            arguments: input is Map ? jsonEncode(input) : '{}',
+          ),
+        );
+      }
+      return out;
+    }
+
+    return const <OxProviderToolCall>[];
+  }
+
+  @override
+  OxProviderStreamEvent? parseStreamEvent(String data) {
+    final trimmed = data.trim();
+    if (trimmed.isEmpty || trimmed == '[DONE]') return null;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map) return null;
+    final map = Map<String, dynamic>.from(decoded);
+    final type = map['type']?.toString() ?? '';
+
+    if (type == 'error') {
+      final detail = extractProtocolErrorDetail(trimmed);
+      return OxProviderStreamEvent(
+        error: detail.isEmpty ? 'Anthropic stream error' : detail,
+      );
+    }
+
+    final blockIndex = (map['index'] as num?)?.toInt() ?? 0;
+
+    if (type == 'content_block_start') {
+      final block = map['content_block'];
+      if (block is! Map) return null;
+      final blockType = block['type']?.toString() ?? '';
+      if (blockType == 'tool_use') {
+        final id = block['id']?.toString() ?? '';
+        final name = block['name']?.toString() ?? '';
+        final input = block['input'];
+        final initialArgs = (input is Map && input.isNotEmpty)
+            ? jsonEncode(input)
+            : '';
+        return OxProviderStreamEvent(
+          toolCalls: <OxProviderToolCallDelta>[
+            OxProviderToolCallDelta(
+              index: blockIndex,
+              hasExplicitIndex: true,
+              id: id,
+              name: name,
+              arguments: initialArgs,
+            ),
+          ],
+          contentBlocks: <OxProviderContentBlockDelta>[
+            OxProviderContentBlockDelta(
+              index: blockIndex,
+              hasExplicitIndex: true,
+              type: 'tool_use',
+              id: id,
+              hasExplicitId: id.isNotEmpty,
+              name: name,
+              arguments: initialArgs,
+            ),
+          ],
+        );
+      }
+      if (blockType == 'thinking') {
+        final t = block['thinking'] is String
+            ? block['thinking'] as String
+            : '';
+        final sig = block['signature'] is String
+            ? block['signature'] as String
+            : '';
+        return OxProviderStreamEvent(
+          thinking: t,
+          contentBlocks: <OxProviderContentBlockDelta>[
+            OxProviderContentBlockDelta(
+              index: blockIndex,
+              hasExplicitIndex: true,
+              type: 'thinking',
+              thinking: t,
+              signature: sig,
+            ),
+          ],
+        );
+      }
+      if (blockType == 'redacted_thinking') {
+        final data = block['data'] is String ? block['data'] as String : '';
+        return OxProviderStreamEvent(
+          contentBlocks: <OxProviderContentBlockDelta>[
+            OxProviderContentBlockDelta(
+              index: blockIndex,
+              hasExplicitIndex: true,
+              type: 'redacted_thinking',
+              data: data,
+            ),
+          ],
+        );
+      }
+      if (blockType == 'text') {
+        final t = block['text'] is String ? block['text'] as String : '';
+        return OxProviderStreamEvent(
+          text: t,
+          contentBlocks: <OxProviderContentBlockDelta>[
+            OxProviderContentBlockDelta(
+              index: blockIndex,
+              hasExplicitIndex: true,
+              type: 'text',
+              text: t,
+              hasTextField: true,
+            ),
+          ],
+        );
+      }
+      return null;
+    }
+
+    if (type == 'content_block_delta') {
+      final delta = map['delta'];
+      if (delta is! Map) return null;
+      final deltaType = delta['type']?.toString() ?? '';
+
+      if (deltaType == 'thinking_delta' || delta['thinking'] is String) {
+        final thinking = delta['thinking'];
+        if (thinking is String && thinking.isNotEmpty) {
+          return OxProviderStreamEvent(
+            thinking: thinking,
+            contentBlocks: <OxProviderContentBlockDelta>[
+              OxProviderContentBlockDelta(
+                index: blockIndex,
+                hasExplicitIndex: true,
+                type: 'thinking',
+                thinking: thinking,
+              ),
+            ],
+          );
+        }
+        return null;
+      }
+
+      if (deltaType == 'signature_delta' || delta['signature'] is String) {
+        final sig = delta['signature'];
+        if (sig is String && sig.isNotEmpty) {
+          return OxProviderStreamEvent(
+            contentBlocks: <OxProviderContentBlockDelta>[
+              OxProviderContentBlockDelta(
+                index: blockIndex,
+                hasExplicitIndex: true,
+                type: 'thinking',
+                signature: sig,
+              ),
+            ],
+          );
+        }
+        return null;
+      }
+
+      if (deltaType == 'input_json_delta' || delta['partial_json'] is String) {
+        final partial = delta['partial_json'];
+        if (partial is String && partial.isNotEmpty) {
+          return OxProviderStreamEvent(
+            toolCalls: <OxProviderToolCallDelta>[
+              OxProviderToolCallDelta(
+                index: blockIndex,
+                hasExplicitIndex: true,
+                arguments: partial,
+              ),
+            ],
+            contentBlocks: <OxProviderContentBlockDelta>[
+              OxProviderContentBlockDelta(
+                index: blockIndex,
+                hasExplicitIndex: true,
+                type: 'tool_use',
+                arguments: partial,
+              ),
+            ],
+          );
+        }
+        return null;
+      }
+
+      if (deltaType == 'text_delta' || delta['text'] is String) {
+        final text = delta['text'];
+        if (text is String && text.isNotEmpty) {
+          return OxProviderStreamEvent(
+            text: text,
+            contentBlocks: <OxProviderContentBlockDelta>[
+              OxProviderContentBlockDelta(
+                index: blockIndex,
+                hasExplicitIndex: true,
+                type: 'text',
+                text: text,
+                hasTextField: true,
+              ),
+            ],
+          );
+        }
+      }
+      return null;
+    }
+
+    if (type == 'message_start') {
+      final msg = map['message'];
+      if (msg is Map && msg['content'] is List) {
+        final initialContent = msg['content'] as List<Object?>;
+        if (initialContent.isNotEmpty) {
+          return _parseContentBlocks(initialContent);
+        }
+      }
+      return null;
+    }
+
+    // 非流式完整 message 响应。
+    if (map['content'] is List) {
+      return _parseContentBlocks(map['content'] as List<Object?>);
+    }
+
+    if (type.isEmpty && map['error'] != null) {
+      final detail = extractProtocolErrorDetail(trimmed);
+      if (detail.isNotEmpty) return OxProviderStreamEvent(error: detail);
+    }
+
+    return null;
+  }
+
+  @override
+  OxProviderStreamEvent? parseResponseBody(String rawBody) {
+    final trimmed = rawBody.trim();
+    if (trimmed.isEmpty) return null;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map) return null;
+    final map = Map<String, dynamic>.from(decoded);
+    if (map['error'] != null) {
+      final detail = extractProtocolErrorDetail(trimmed);
+      if (detail.isNotEmpty) return OxProviderStreamEvent(error: detail);
+    }
+    final content = map['content'];
+    if (content is List) {
+      return _parseContentBlocks(content);
+    }
+    return parseStreamEvent(trimmed);
+  }
+
+  OxProviderStreamEvent? _parseContentBlocks(List<Object?> content) {
+    final textBuf = StringBuffer();
+    final thinkingBuf = StringBuffer();
+    final toolCalls = <OxProviderToolCallDelta>[];
+    final contentBlocks = <OxProviderContentBlockDelta>[];
+
+    for (var i = 0; i < content.length; i++) {
+      final block = content[i];
+      if (block is! Map) continue;
+      final blockType = block['type']?.toString() ?? '';
+      if (blockType == 'text' && block['text'] is String) {
+        final t = block['text'] as String;
+        textBuf.write(t);
+        contentBlocks.add(
+          OxProviderContentBlockDelta(
+            index: i,
+            hasExplicitIndex: true,
+            type: 'text',
+            text: t,
+            hasTextField: true,
+          ),
+        );
+      } else if (blockType == 'thinking') {
+        final t = block['thinking'] is String
+            ? block['thinking'] as String
+            : '';
+        final sig = block['signature'] is String
+            ? block['signature'] as String
+            : '';
+        thinkingBuf.write(t);
+        contentBlocks.add(
+          OxProviderContentBlockDelta(
+            index: i,
+            hasExplicitIndex: true,
+            type: 'thinking',
+            thinking: t,
+            signature: sig,
+          ),
+        );
+      } else if (blockType == 'redacted_thinking') {
+        final data = block['data'] is String ? block['data'] as String : '';
+        contentBlocks.add(
+          OxProviderContentBlockDelta(
+            index: i,
+            hasExplicitIndex: true,
+            type: 'redacted_thinking',
+            data: data,
+          ),
+        );
+      } else if (blockType == 'tool_use') {
+        final name = block['name']?.toString() ?? '';
+        if (name.isEmpty) continue;
+        final id = block['id']?.toString() ?? '';
+        final input = block['input'];
+        final encoded = input is Map ? jsonEncode(input) : '{}';
+        toolCalls.add(
+          OxProviderToolCallDelta(
+            index: i,
+            hasExplicitIndex: true,
+            id: id,
+            name: name,
+            arguments: encoded,
+            replaceArguments: true,
+          ),
+        );
+        contentBlocks.add(
+          OxProviderContentBlockDelta(
+            index: i,
+            hasExplicitIndex: true,
+            type: 'tool_use',
+            id: id,
+            hasExplicitId: id.isNotEmpty,
+            name: name,
+            arguments: encoded,
+            replaceArguments: true,
+          ),
+        );
+      }
+    }
+
+    final event = OxProviderStreamEvent(
+      text: textBuf.toString(),
+      thinking: thinkingBuf.toString(),
+      toolCalls: toolCalls,
+      contentBlocks: contentBlocks,
+    );
+    return event.isEmpty ? null : event;
+  }
+
+  @override
+  Map<String, String> buildAuthHeaders({
+    required String apiKey,
+    String? headerName,
+    String? authTypeOverride,
+    Map<String, String>? customHeaders,
+  }) {
+    final trimmedKey = apiKey.trim();
+    final mode = (authTypeOverride ?? '').trim().toLowerCase();
+    final base = <String, String>{'anthropic-version': apiVersion};
+
+    if (mode == 'none' || mode == 'query') {
+      // 保留版本头，不附带密钥头。
+    } else if (mode == 'custom') {
+      return sanitizeAndMergeHeaders(base, customHeaders, apiKey: trimmedKey);
+    } else if (mode == 'header' &&
+        headerName != null &&
+        headerName.trim().isNotEmpty) {
+      if (trimmedKey.isNotEmpty) {
+        base[headerName.trim()] = trimmedKey;
+      }
+    } else {
+      if (trimmedKey.isNotEmpty) {
+        base['x-api-key'] = trimmedKey;
+      }
+    }
+
+    return sanitizeAndMergeHeaders(base, customHeaders, apiKey: trimmedKey);
+  }
+}

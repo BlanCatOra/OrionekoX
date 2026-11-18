@@ -8,6 +8,8 @@ enum OxIconGlyph {
   navLife,
   navWorkspace,
   navSettings,
+  navTerminal,
+  navDevices,
   send,
   attach,
   more,
@@ -176,17 +178,59 @@ class _OxIconPainter extends CustomPainter {
         break;
       case OxIconGlyph.navSettings:
       case OxIconGlyph.settings:
-        if (filled) canvas.drawCircle(const Offset(12, 12), 7.2, fill);
-        canvas.drawCircle(const Offset(12, 12), 3.0, stroke);
-        canvas.drawCircle(const Offset(12, 12), 7.2, stroke);
+        if (filled) canvas.drawCircle(const Offset(12, 12), 4.2, fill);
+        canvas.drawCircle(const Offset(12, 12), 3.2, stroke);
         for (final pt in const [
-          [Offset(12, 3), Offset(12, 4.8)],
-          [Offset(12, 19.2), Offset(12, 21)],
-          [Offset(3, 12), Offset(4.8, 12)],
-          [Offset(19.2, 12), Offset(21, 12)],
+          [Offset(12, 3), Offset(12, 5.2)],
+          [Offset(12, 18.8), Offset(12, 21)],
+          [Offset(3, 12), Offset(5.2, 12)],
+          [Offset(18.8, 12), Offset(21, 12)],
+          [Offset(5.6, 5.6), Offset(7.2, 7.2)],
+          [Offset(16.8, 16.8), Offset(18.4, 18.4)],
+          [Offset(18.4, 5.6), Offset(16.8, 7.2)],
+          [Offset(7.2, 16.8), Offset(5.6, 18.4)],
         ]) {
           canvas.drawLine(pt[0], pt[1], stroke);
         }
+        break;
+      case OxIconGlyph.navTerminal:
+        final termRect = RRect.fromRectAndRadius(
+          const Rect.fromLTWH(3.5, 4.5, 17, 15),
+          const Radius.circular(3.0),
+        );
+        if (filled) canvas.drawRRect(termRect, fill);
+        canvas.drawRRect(termRect, stroke);
+        canvas.drawPath(
+          Path()
+            ..moveTo(7.5, 9.5)
+            ..lineTo(10.5, 12.2)
+            ..lineTo(7.5, 14.9),
+          stroke,
+        );
+        canvas.drawLine(
+          const Offset(12.5, 15),
+          const Offset(16.5, 15),
+          stroke,
+        );
+        break;
+      case OxIconGlyph.navDevices:
+        final rackTop = RRect.fromRectAndRadius(
+          const Rect.fromLTWH(3.5, 5.0, 17, 5.8),
+          const Radius.circular(2.0),
+        );
+        final rackBot = RRect.fromRectAndRadius(
+          const Rect.fromLTWH(3.5, 13.2, 17, 5.8),
+          const Radius.circular(2.0),
+        );
+        if (filled) {
+          canvas.drawRRect(rackTop, fill);
+          canvas.drawRRect(rackBot, fill);
+        }
+        canvas.drawRRect(rackTop, stroke);
+        canvas.drawRRect(rackBot, stroke);
+        final dotPaint = Paint()..color = color;
+        canvas.drawCircle(const Offset(7.2, 7.9), 1.1, dotPaint);
+        canvas.drawCircle(const Offset(7.2, 16.1), 1.1, dotPaint);
         break;
       case OxIconGlyph.send:
         final arrow = Path()

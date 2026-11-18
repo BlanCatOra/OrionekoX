@@ -2,9 +2,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class MessageDetailPage extends StatefulWidget {
-  const MessageDetailPage({super.key});
+  const MessageDetailPage({super.key, this.runtime, this.messageId});
+
+  /// 聊天运行时；传入后显示该消息的真实详情。
+  final OxChatRuntimeController? runtime;
+
+  /// 目标消息标识。
+  final String? messageId;
 
   @override
   State<MessageDetailPage> createState() => _MessageDetailPageState();
@@ -14,13 +21,58 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   bool _showRawMarkdown = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.runtime?.addListener(_onRuntimeChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.runtime?.removeListener(_onRuntimeChanged);
+    super.dispose();
+  }
+
+  void _onRuntimeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 目标消息；没有 runtime 或找不到时为空。
+  OxChatMessage? get _message {
+    final runtime = widget.runtime;
+    final id = widget.messageId;
+    if (runtime == null || id == null) return null;
+    final idx = runtime.messages.indexWhere((m) => m.id == id);
+    return idx == -1 ? null : runtime.messages[idx];
+  }
+
+  /// 副标题：有真实消息时显示它的标识与后端。
+  String get _subtitle {
+    final msg = _message;
+    if (msg == null) return 'msg_094 · gemini-2.5-pro · 1.84s';
+    final backend = msg.backend.isEmpty ? '本地' : msg.backend;
+    return '${msg.id} · $backend · ${msg.deliveryState}';
+  }
+
+  /// 正文：真实消息优先，其次演示文本。
+  String get _body {
+    final msg = _message;
+    if (msg == null) {
+      return _showRawMarkdown
+          ? '## 校验结果\n- 已迁移至 `material_ui`\n- 360dp 窄屏无溢出'
+          : '校验结果：已迁移至 material_ui，360dp 窄屏无溢出。';
+    }
+    return _showRawMarkdown ? msg.rawMarkdown : msg.text;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final msg = _message;
 
     return OxPageScaffold(
       title: '消息详情',
-      subtitle: 'msg_094 · gemini-2.5-pro · 1.84s',
+      subtitle: _subtitle,
       children: [
         OxCard(
           highlighted: true,
@@ -64,25 +116,44 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
               ),
               SizedBox(height: sp.sm),
               Text(
-                _showRawMarkdown
-                    ? '## 校验结果\n- 已迁移至 `material_ui`\n- 360dp 窄屏无溢出'
-                    : '校验结果：已迁移至 material_ui，360dp 窄屏无溢出。',
+                _body,
                 style: _showRawMarkdown ? t.typography.mono : t.typography.body,
               ),
             ],
           ),
         ),
         SizedBox(height: sp.md),
-        const OxCard(
+        OxCard(
           padding: EdgeInsets.zero,
           child: Column(
             children: [
-              OxListTile(
-                title: '工具调用：workspace_reader',
-                subtitle: '读取 lib/core/design_tokens/ox_tokens.dart · 42ms',
-                trailing: OxBadge(label: '成功', tone: OxBadgeTone.success),
-              ),
-              OxListTile(
+              if (msg != null && msg.toolChain.isNotEmpty)
+                for (final trace in msg.toolChain)
+                  OxListTile(
+                    title: '工具调用：${trace.toolName}',
+                    subtitle: trace.outputSummary.isEmpty
+                        ? '尚无结果'
+                        : trace.outputSummary,
+                    trailing: OxBadge(
+                      label: trace.success ? '成功' : '失败',
+                      tone: trace.success
+                          ? OxBadgeTone.success
+                          : OxBadgeTone.warning,
+                    ),
+                  )
+              else
+                const OxListTile(
+                  title: '工具调用：workspace_reader',
+                  subtitle: '读取 lib/core/design_tokens/ox_tokens.dart · 42ms',
+                  trailing: OxBadge(label: '成功', tone: OxBadgeTone.success),
+                ),
+              if (msg != null && msg.attachments.isNotEmpty)
+                for (final a in msg.attachments)
+                  OxListTile(
+                    title: '附件：${a.name}',
+                    subtitle: '${a.kind.name} · ${a.sizeLabel}',
+                  ),
+              const OxListTile(
                 title: '采样参数',
                 subtitle: 'temperature=0.3 · thinking=medium',
               ),

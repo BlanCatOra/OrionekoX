@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/semantics.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -62,7 +61,7 @@ void main() {
     // 卡片：label 由 semanticLabel 提供，并标记为可点击与已选中
     final card = tester.getSemantics(find.byKey(cardKey));
     expect(card.label, contains('操作卡片'));
-    expect(card.hasFlag(SemanticsFlag.isButton), isTrue);
+    expect(card.flagsCollection.isButton, isTrue);
 
     // 列表行：标题与副标题进入语义树
     final tile = tester.getSemantics(find.byKey(tileKey));

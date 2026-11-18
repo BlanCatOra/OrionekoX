@@ -7,9 +7,14 @@ import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 /// 原生终端帧画布：屏幕本身是唯一 IME 输入焦点面，无任何可见命令输入框；
 /// 仅在中文/IME 组合确认上屏（commit）时发送 UTF-8 字节，切换会话使旧输入失效。
 class OxTerminalCanvas extends StatefulWidget {
-  const OxTerminalCanvas({super.key, required this.controller});
+  const OxTerminalCanvas({
+    super.key,
+    required this.controller,
+    this.v4FullBleed = false,
+  });
 
   final OxTerminalController controller;
+  final bool v4FullBleed;
 
   @override
   State<OxTerminalCanvas> createState() => _OxTerminalCanvasState();
@@ -29,7 +34,10 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     super.initState();
     _boundSessionId = widget.controller.activeSession?.id ?? '';
     _boundEpoch = widget.controller.inputEpoch;
-    _focusNode = FocusNode(debugLabel: 'OxTerminalCanvasFocus_$_boundEpoch');
+    _focusNode = FocusNode(debugLabel: 'OxTerminalCanvasFocus_$_boundEpoch')
+      ..addListener(() {
+        if (mounted) setState(() {});
+      });
     _imeController = _TerminalImeEditingController(
       onCommitText: _handleImeCommit,
       onComposingChanged: _handleComposingChanged,
@@ -216,9 +224,14 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final isV4 = widget.v4FullBleed;
+    final fgColor = isV4 ? const Color(0xFFE8E5DC) : t.colors.inkPrimary;
+    final bgColor = isV4 ? const Color(0xFF0B0C0B) : t.colors.readingSurface;
+    final cursorColor = isV4 ? const Color(0xFFE8D9B5) : t.colors.accent;
     final monoStyle = t.typography.mono.copyWith(
       fontSize: widget.controller.fontSize,
-      height: 1.22,
+      height: isV4 ? 1.45 : 1.22,
+      color: fgColor,
     );
     _measureCellMetrics(monoStyle);
 
@@ -228,13 +241,14 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
         final session = widget.controller.activeSession;
         return LayoutBuilder(
           builder: (context, constraints) {
-            const horizontalPad = 12.0;
-            const verticalPad = 10.0;
+            final horizontalPad = isV4 ? 15.0 : 12.0;
+            final topPad = isV4 ? 12.0 : 10.0;
+            final bottomPad = isV4 ? 82.0 : 10.0;
             final innerW = (constraints.maxWidth - horizontalPad * 2).clamp(
               16.0,
               double.infinity,
             );
-            final innerH = (constraints.maxHeight - verticalPad * 2).clamp(
+            final innerH = (constraints.maxHeight - topPad - bottomPad).clamp(
               16.0,
               double.infinity,
             );
@@ -258,19 +272,23 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
                 child: Container(
                   width: double.infinity,
                   height: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: horizontalPad,
-                    vertical: verticalPad,
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPad,
+                    topPad,
+                    horizontalPad,
+                    bottomPad,
                   ),
-                  decoration: BoxDecoration(
-                    color: t.colors.readingSurface,
-                    borderRadius: t.radius.cardBorderRadius,
-                    border: Border.all(
-                      color: _focusNode.hasFocus
-                          ? t.colors.accent
-                          : t.colors.borderStrong,
-                    ),
-                  ),
+                  decoration: isV4
+                      ? BoxDecoration(color: bgColor)
+                      : BoxDecoration(
+                          color: bgColor,
+                          borderRadius: t.radius.cardBorderRadius,
+                          border: Border.all(
+                            color: _focusNode.hasFocus
+                                ? t.colors.accent
+                                : t.colors.borderStrong,
+                          ),
+                        ),
                   child: Semantics(
                     container: true,
                     label: '终端屏幕',
@@ -287,9 +305,10 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
                               cellWidth: _cellWidth,
                               lineHeight: _lineHeight,
                               baseTextStyle: monoStyle,
-                              defaultForeground: t.colors.inkPrimary,
-                              cursorColor: t.colors.accent,
+                              defaultForeground: fgColor,
+                              cursorColor: cursorColor,
                               composingText: _composingPreview,
+                              focused: _focusNode.hasFocus,
                             ),
                           ),
                         ),
@@ -404,6 +423,7 @@ class _OxTerminalCellsPainter extends CustomPainter {
     required this.defaultForeground,
     required this.cursorColor,
     required this.composingText,
+    this.focused = true,
   });
 
   final OxTerminalFrame? frame;
@@ -415,6 +435,7 @@ class _OxTerminalCellsPainter extends CustomPainter {
   final Color defaultForeground;
   final Color cursorColor;
   final String composingText;
+  final bool focused;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -498,10 +519,54 @@ class _OxTerminalCellsPainter extends CustomPainter {
     if (scrollOffset == 0 && visible.cursorVisible) {
       final cx = visible.cursorColumn * cellWidth;
       final cy = visible.cursorRow * lineHeight;
-      bgPaint.color = cursorColor.withValues(alpha: 0.85);
       if (cursorStyle == OxTerminalCursorStyle.block) {
-        canvas.drawRect(Rect.fromLTWH(cx, cy, cellWidth, lineHeight), bgPaint);
+        if (focused) {
+          bgPaint
+            ..style = PaintingStyle.fill
+            ..color = cursorColor.withValues(alpha: 0.90);
+          canvas.drawRect(
+            Rect.fromLTWH(cx, cy, cellWidth, lineHeight),
+            bgPaint,
+          );
+          final cursorCellIdx =
+              8 + (visible.cursorRow * visible.columns + visible.cursorColumn) * 10;
+          if (cursorCellIdx + 9 < visible.cells.length &&
+              visible.cells[cursorCellIdx] > 0) {
+            final underSb = StringBuffer();
+            for (var i = 0; i < 6 && visible.cells[cursorCellIdx + i] > 0; i++) {
+              underSb.writeCharCode(
+                OxTerminalFrame.scalar(visible.cells[cursorCellIdx + i]),
+              );
+            }
+            final underGlyph = underSb.toString();
+            if (underGlyph.isNotEmpty) {
+              final invPainter = TextPainter(
+                text: TextSpan(
+                  text: underGlyph,
+                  style: baseTextStyle.copyWith(
+                    color: const Color(0xFF0B0C0B),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                textDirection: TextDirection.ltr,
+              )..layout();
+              invPainter.paint(canvas, Offset(cx, cy));
+            }
+          }
+        } else {
+          final hollowPaint = Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2
+            ..color = cursorColor.withValues(alpha: 0.85);
+          canvas.drawRect(
+            Rect.fromLTWH(cx + 0.6, cy + 0.6, cellWidth - 1.2, lineHeight - 1.2),
+            hollowPaint,
+          );
+        }
       } else {
+        bgPaint
+          ..style = PaintingStyle.fill
+          ..color = cursorColor.withValues(alpha: focused ? 0.9 : 0.55);
         canvas.drawRect(Rect.fromLTWH(cx, cy, 2.0, lineHeight), bgPaint);
       }
 
@@ -530,6 +595,7 @@ class _OxTerminalCellsPainter extends CustomPainter {
         oldDelegate.cursorStyle != cursorStyle ||
         oldDelegate.cellWidth != cellWidth ||
         oldDelegate.lineHeight != lineHeight ||
-        oldDelegate.composingText != composingText;
+        oldDelegate.composingText != composingText ||
+        oldDelegate.focused != focused;
   }
 }

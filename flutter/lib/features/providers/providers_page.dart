@@ -1,9 +1,9 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
+import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_glass/ox_glass.dart';
 
@@ -21,10 +21,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late final bool _ownsStore;
 
   int _selectedProviderIndex = 0;
-  bool _testing = false;
+  bool _saving = false;
+  bool? _lastSaveOk;
+  String _lastSaveDetail = '';
+  String? _testingProviderId;
+  bool get _testing => _testingProviderId == _current.id;
   bool? _lastTestOk;
   String _lastTestDetail = '';
 
+  late String _draftProtocol;
   late String _draftEndpoint;
   late String _draftApiKey;
   late String _draftModel;
@@ -41,7 +46,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
       (p) => p.id == _store.activeProviderId,
     );
     _selectedProviderIndex = activeIdx >= 0 ? activeIdx : 0;
-    _syncDraftFromSelected();
+    // 空列表时没有可同步的 Provider，跳过草稿初始化。
+    if (_store.providers.isNotEmpty) {
+      _syncDraftFromSelected();
+    }
   }
 
   @override
@@ -52,10 +60,22 @@ class _ProvidersPageState extends State<ProvidersPage> {
     super.dispose();
   }
 
-  OxProviderConfig get _current => _store.providers[_selectedProviderIndex];
+  /// 当前选中的 Provider。
+  ///
+  /// 索引可能因外部删除而越界（本页不监听 store 变化），
+  /// 因此夹紧到有效范围，避免 RangeError。
+  OxProviderConfig get _current {
+    final list = _store.providers;
+    if (list.isEmpty) {
+      throw StateError('没有可用的 Provider');
+    }
+    final idx = _selectedProviderIndex.clamp(0, list.length - 1);
+    return list[idx];
+  }
 
   void _syncDraftFromSelected() {
     final p = _current;
+    _draftProtocol = p.protocol;
     _draftEndpoint = p.endpoint;
     _draftApiKey = p.apiKey;
     _draftModel = p.selectedModel;
@@ -64,12 +84,13 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _maxRetries = p.maxRetries;
   }
 
-  void _saveCurrentProvider() {
+  OxProviderConfig _draftProvider() {
     final trimmedModel = _draftModel.trim();
     final updatedModels = trimmedModel.isEmpty
         ? _current.models
         : <String>{trimmedModel, ..._current.models}.toList();
-    final updated = _current.copyWith(
+    return _current.copyWith(
+      protocol: _draftProtocol,
       endpoint: _draftEndpoint.trim(),
       apiKey: _draftApiKey.trim(),
       selectedModel: trimmedModel,
@@ -78,68 +99,56 @@ class _ProvidersPageState extends State<ProvidersPage> {
       timeoutSec: _timeoutSec,
       maxRetries: _maxRetries,
     );
-    _store.upsertProvider(updated);
+  }
+
+  Future<bool> _saveCurrentProvider() async {
+    if (_saving) return false;
+    final updated = _draftProvider();
     setState(() {
-      _lastTestOk = null;
+      _saving = true;
+      _lastSaveOk = null;
+      _lastSaveDetail = '';
     });
+    final ok = await _store.saveProvider(updated);
+    if (!mounted) return ok;
+    setState(() {
+      _saving = false;
+      _lastSaveOk = ok;
+      if (ok) {
+        _lastTestOk = null;
+        _lastSaveDetail = updated.apiKey.isNotEmpty ? '凭据已加密保存' : '配置已保存';
+      } else {
+        _lastSaveDetail = _store.lastCredentialError ?? '凭据加密保存失败，原配置未变更';
+      }
+    });
+    return ok;
   }
 
   Future<void> _runTest() async {
-    _saveCurrentProvider();
-    final target = _current;
-    if (target.endpoint.trim().isEmpty) {
-      setState(() {
-        _testing = false;
-        _lastTestOk = false;
-        _lastTestDetail = 'API Endpoint 不能为空';
-      });
-      return;
-    }
-
+    if (_testingProviderId != null || _saving) return;
+    final target = _draftProvider();
     setState(() {
-      _testing = true;
+      _testingProviderId = target.id;
       _lastTestOk = null;
       _lastTestDetail = '';
     });
 
-    final sw = Stopwatch()..start();
-    final client = HttpClient()
-      ..connectionTimeout = Duration(seconds: target.timeoutSec);
-    try {
-      final base = target.endpoint.trim();
-      final probeUrl = base.endsWith('/') ? '${base}models' : '$base/models';
-      final req = await client.getUrl(Uri.parse(probeUrl));
-      if (target.apiKey.trim().isNotEmpty) {
-        req.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Bearer ${target.apiKey.trim()}',
-        );
-      }
-      final resp = await req.close().timeout(
-            Duration(seconds: target.timeoutSec),
-          );
-      await resp.drain<void>();
-      sw.stop();
-      if (!mounted) return;
-      final ok = resp.statusCode >= 200 && resp.statusCode < 300;
-      setState(() {
-        _testing = false;
-        _lastTestOk = ok;
-        _lastTestDetail = ok
-            ? '连接成功 · HTTP ${resp.statusCode} · 延迟 ${sw.elapsedMilliseconds}ms'
-            : '端点返回异常状态码 HTTP ${resp.statusCode}';
-      });
-    } catch (e) {
-      sw.stop();
-      if (!mounted) return;
-      setState(() {
-        _testing = false;
-        _lastTestOk = false;
-        _lastTestDetail = '连接失败：$e';
-      });
-    } finally {
-      client.close(force: true);
-    }
+    final result = await probeOxProvider(
+      protocolId: target.protocol,
+      endpoint: target.endpoint,
+      apiKey: target.apiKey,
+      authType: target.authType,
+      authHeaderName: target.authHeaderName,
+      customHeaders: target.customHeaders,
+      timeout: Duration(seconds: target.timeoutSec),
+    );
+    if (!mounted) return;
+    setState(() {
+      _testingProviderId = null;
+      if (_store.providers.isEmpty || _current.id != target.id) return;
+      _lastTestOk = result.ok;
+      _lastTestDetail = result.detail;
+    });
   }
 
   @override
@@ -149,6 +158,32 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final sp = t.spacing;
     final providers = _store.providers;
 
+    // 没有 Provider 时不渲染依赖 _current 的卡片，避免读取越界。
+    if (providers.isEmpty) {
+      return Scaffold(
+        backgroundColor: c.canvas,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildTopBar(t),
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(sp.pageHorizontal),
+                    child: Text(
+                      '还没有服务商配置。添加一个后才能测试连接与选择模型。',
+                      style: t.typography.bodyMuted,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: c.canvas,
       body: SafeArea(
@@ -156,9 +191,34 @@ class _ProvidersPageState extends State<ProvidersPage> {
           children: [
             _buildTopBar(t),
             Expanded(
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: EdgeInsets.all(sp.pageHorizontal),
-                children: [
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                  if (_lastSaveOk == false) ...[
+                    OxErrorState(
+                      whatHappened: _lastSaveDetail,
+                      howToFix: '核对系统安全存储状态后重试；既有有效凭据已保留。',
+                      onRetry: () {
+                        _saveCurrentProvider();
+                      },
+                    ),
+                    SizedBox(height: sp.md),
+                  ] else if (_lastSaveOk == true) ...[
+                    OxCard(
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(_lastSaveDetail)),
+                          const OxBadge(
+                            label: '已保存',
+                            tone: OxBadgeTone.success,
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(height: sp.md),
+                  ],
                   Text('服务商', style: t.typography.sectionTitle),
                   SizedBox(height: sp.sm),
                   Wrap(
@@ -173,6 +233,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
                         onPressed: () {
                           setState(() {
                             _selectedProviderIndex = i;
+                            _lastSaveOk = null;
+                            _lastSaveDetail = '';
                             _lastTestOk = null;
                             _syncDraftFromSelected();
                           });
@@ -187,10 +249,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   _buildEndpointCard(t),
                   SizedBox(height: sp.md),
                   if (_testing)
-                    const OxLoadingState(
-                      title: '连接测试中',
-                      stage: '校验端点与模型列表',
-                    )
+                    const OxLoadingState(title: '连接测试中', stage: '校验端点与模型列表')
                   else if (_lastTestOk == true)
                     OxCard(
                       highlighted: true,
@@ -212,7 +271,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   SizedBox(height: sp.md),
                   _buildAdvancedCard(t),
                   SizedBox(height: sp.xl),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -251,13 +311,20 @@ class _ProvidersPageState extends State<ProvidersPage> {
           OxButton(
             label: '保存',
             tone: OxButtonTone.primary,
-            onPressed: _saveCurrentProvider,
+            busy: _saving,
+            onPressed: _saving
+                ? null
+                : () {
+                    _saveCurrentProvider();
+                  },
           ),
           SizedBox(width: sp.sm),
           OxButton(
             label: '测试连接',
             tone: OxButtonTone.secondary,
-            onPressed: _testing ? null : _runTest,
+            onPressed: (_testingProviderId != null || _saving)
+                ? null
+                : _runTest,
           ),
         ],
       ),
@@ -340,6 +407,22 @@ class _ProvidersPageState extends State<ProvidersPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('连接配置', style: t.typography.sectionTitle),
+          SizedBox(height: sp.sm),
+          Text('Protocol', style: t.typography.bodyMuted),
+          SizedBox(height: sp.xs),
+          Wrap(
+            spacing: sp.sm,
+            runSpacing: sp.sm,
+            children: OxProviderRegistry.selectableProtocolIds.map((protoId) {
+              return OxButton(
+                label: OxProviderRegistry.displayNameOf(protoId),
+                tone: _draftProtocol == protoId
+                    ? OxButtonTone.primary
+                    : OxButtonTone.secondary,
+                onPressed: () => setState(() => _draftProtocol = protoId),
+              );
+            }).toList(),
+          ),
           SizedBox(height: sp.sm),
           OxTextField(
             label: 'API Endpoint',

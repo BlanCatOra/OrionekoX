@@ -168,14 +168,50 @@ class OxLongTaskService {
   String exportSnapshotJson() =>
       jsonEncode(_tasks.values.map((e) => e.toJson()).toList());
 
-  void restoreFromSnapshotJson(String raw) {
-    _tasks.clear();
-    _idempotencyIndex.clear();
-    final list = jsonDecode(raw) as List<dynamic>;
-    for (final item in list) {
-      final cp = OxLongTaskCheckpoint.fromJson(item as Map<String, dynamic>);
-      _tasks[cp.taskId] = cp;
-      _idempotencyIndex[cp.idempotencyKey] = cp.taskId;
+  /// 从快照恢复任务检查点。
+  ///
+  /// 先完整解析再替换内存状态：快照损坏时保留现有任务，
+  /// 不让一次坏读把用户正在跑的长任务清空。
+  /// 返回是否恢复成功；失败时 [lastRestoreError] 说明原因。
+  bool restoreFromSnapshotJson(String raw) {
+    final List<dynamic> list;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        lastRestoreError = '快照不是数组';
+        return false;
+      }
+      list = decoded;
+    } catch (e) {
+      lastRestoreError = '快照解析失败：$e';
+      return false;
     }
+
+    final restored = <String, OxLongTaskCheckpoint>{};
+    final index = <String, String>{};
+    try {
+      for (final item in list) {
+        if (item is! Map<String, dynamic>) continue;
+        final cp = OxLongTaskCheckpoint.fromJson(item);
+        restored[cp.taskId] = cp;
+        index[cp.idempotencyKey] = cp.taskId;
+      }
+    } catch (e) {
+      // 单条损坏：整体不替换，保留现有任务。
+      lastRestoreError = '快照条目损坏：$e';
+      return false;
+    }
+
+    _tasks
+      ..clear()
+      ..addAll(restored);
+    _idempotencyIndex
+      ..clear()
+      ..addAll(index);
+    lastRestoreError = '';
+    return true;
   }
+
+  /// 最近一次恢复失败的原因；成功时为空串。
+  String lastRestoreError = '';
 }
