@@ -1656,181 +1656,218 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ),
             ),
           ),
-          _settingsSectionHeader(t, '偏好'),
-          OxCard(
-            chamfered: false,
-            padding: EdgeInsets.zero,
+          OxFadeSlideIn(
+            key: const ValueKey<String>('settings_group_0'),
+            delay: Duration.zero,
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                OxListTile(
-                  title: '外观与主题',
-                  trailing: OxButton(
-                    label: _themeLabel(widget.providers.themeController.value),
-                    tone: OxButtonTone.tintedCapsule,
-                    size: OxButtonSize.compact,
-                    onPressed: _cycleTheme,
-                  ),
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.appearanceHub),
-                ),
-                OxListTile(
-                  title: '默认起始页',
-                  trailing: _trailingValueText(
-                    t,
-                    _startupRootLabel(widget.providers.defaultStartupRoot),
-                  ),
-                  showChevron: true,
-                  onTap: () => _openStartupRootSheet(context),
-                ),
-                OxListTile(
-                  title: '减弱动效',
-                  trailing: OxSwitch(
-                    value: reduceMotion,
-                    semanticLabel: '减弱动效',
-                    onChanged: (v) {
-                      widget.providers.updateMotion(
-                        motion.copyWith(reduceMotion: v, enabled: true),
-                      );
-                    },
-                  ),
-                ),
-                OxListTile(
-                  title: '日志导出自动脱敏',
-                  showDivider: false,
-                  trailing: OxSwitch(
-                    value: widget.providers.redactLogs,
-                    semanticLabel: '日志导出自动脱敏',
-                    onChanged: widget.providers.updateRedactLogs,
+                _settingsSectionHeader(t, '偏好'),
+                OxCard(
+                  chamfered: false,
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      OxListTile(
+                        title: '外观与主题',
+                        trailing: OxButton(
+                          label: _themeLabel(widget.providers.themeController.value),
+                          tone: OxButtonTone.tintedCapsule,
+                          size: OxButtonSize.compact,
+                          onPressed: _cycleTheme,
+                        ),
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.appearanceHub),
+                      ),
+                      OxListTile(
+                        title: '默认起始页',
+                        trailing: _trailingValueText(
+                          t,
+                          _startupRootLabel(widget.providers.defaultStartupRoot),
+                        ),
+                        showChevron: true,
+                        onTap: () => _openStartupRootSheet(context),
+                      ),
+                      OxListTile(
+                        title: '减弱动效',
+                        trailing: OxSwitch(
+                          value: reduceMotion,
+                          semanticLabel: '减弱动效',
+                          onChanged: (v) {
+                            widget.providers.updateMotion(
+                              motion.copyWith(reduceMotion: v, enabled: true),
+                            );
+                          },
+                        ),
+                      ),
+                      OxListTile(
+                        title: '日志导出自动脱敏',
+                        showDivider: false,
+                        trailing: OxSwitch(
+                          value: widget.providers.redactLogs,
+                          semanticLabel: '日志导出自动脱敏',
+                          onChanged: widget.providers.updateRedactLogs,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 18),
-          _settingsSectionHeader(t, '模型与智能体'),
-          OxCard(
-            chamfered: false,
-            padding: EdgeInsets.zero,
+          OxFadeSlideIn(
+            key: const ValueKey<String>('settings_group_1'),
+            delay: const Duration(milliseconds: 24),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                OxListTile(
-                  title: '模型与 API 密钥',
-                  subtitle: activeProvider == null
-                      ? null
-                      : '${activeProvider.name} · ${activeProvider.selectedModel}',
-                  trailing: OxBadge(
-                    label: providerReady ? '已就绪' : '待配置',
-                    tone: providerReady
-                        ? OxBadgeTone.success
-                        : OxBadgeTone.accent,
+                _settingsSectionHeader(t, '模型与智能体'),
+                OxCard(
+                  chamfered: false,
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      OxListTile(
+                        title: '模型与 API 密钥',
+                        subtitle: activeProvider == null
+                            ? null
+                            : '${activeProvider.name} · ${activeProvider.selectedModel}',
+                        trailing: OxBadge(
+                          label: providerReady ? '已就绪' : '待配置',
+                          tone: providerReady
+                              ? OxBadgeTone.success
+                              : OxBadgeTone.accent,
+                        ),
+                        showChevron: true,
+                        onTap: () =>
+                            widget.router.pushSubRoute(OxSubRouteId.providers),
+                      ),
+                      OxListTile(
+                        title: '智能体与人设',
+                        trailing: _trailingValueText(
+                          t,
+                          widget.providers.currentAgent.name,
+                        ),
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.agentWorkspace),
+                      ),
+                      OxListTile(
+                        title: '工具、MCP 与执行链',
+                        showChevron: true,
+                        onTap: () =>
+                            widget.router.pushSubRoute(OxSubRouteId.toolChain),
+                      ),
+                      OxListTile(
+                        title: '上下文治理',
+                        showChevron: true,
+                        showDivider: false,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.contextGovernance),
+                      ),
+                    ],
                   ),
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.providers),
-                ),
-                OxListTile(
-                  title: '智能体与人设',
-                  trailing: _trailingValueText(
-                    t,
-                    widget.providers.currentAgent.name,
-                  ),
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.agentWorkspace),
-                ),
-                OxListTile(
-                  title: '工具、MCP 与执行链',
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.toolChain),
-                ),
-                OxListTile(
-                  title: '上下文治理',
-                  showChevron: true,
-                  showDivider: false,
-                  onTap: () => widget.router
-                      .pushSubRoute(OxSubRouteId.contextGovernance),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 18),
-          _settingsSectionHeader(t, '工作空间与数据'),
-          OxCard(
-            chamfered: false,
-            padding: EdgeInsets.zero,
+          OxFadeSlideIn(
+            key: const ValueKey<String>('settings_group_2'),
+            delay: const Duration(milliseconds: 48),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                OxListTile(
-                  title: '记忆系统',
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.memoryWorkbench),
-                ),
-                OxListTile(
-                  title: '工作区与资料',
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.workspaceFiles),
-                ),
-                OxListTile(
-                  title: '终端与容器',
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.terminalSettings),
-                ),
-                OxListTile(
-                  title: '自动化与外部连接',
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.automationRules),
-                ),
-                OxListTile(
-                  title: '数据、备份与隐私',
-                  showChevron: true,
-                  showDivider: false,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.dataSecurityHub),
+                _settingsSectionHeader(t, '工作空间与数据'),
+                OxCard(
+                  chamfered: false,
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      OxListTile(
+                        title: '记忆系统',
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.memoryWorkbench),
+                      ),
+                      OxListTile(
+                        title: '工作区与资料',
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.workspaceFiles),
+                      ),
+                      OxListTile(
+                        title: '终端与容器',
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.terminalSettings),
+                      ),
+                      OxListTile(
+                        title: '自动化与外部连接',
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.automationRules),
+                      ),
+                      OxListTile(
+                        title: '数据、备份与隐私',
+                        showChevron: true,
+                        showDivider: false,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.dataSecurityHub),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 18),
-          _settingsSectionHeader(t, '系统'),
-          OxCard(
-            chamfered: false,
-            padding: EdgeInsets.zero,
+          OxFadeSlideIn(
+            key: const ValueKey<String>('settings_group_3'),
+            delay: const Duration(milliseconds: 72),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                OxListTile(
-                  title: '通知与语音',
-                  showChevron: true,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          NotificationsPage(providers: widget.providers),
-                    ),
+                _settingsSectionHeader(t, '系统'),
+                OxCard(
+                  chamfered: false,
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      OxListTile(
+                        title: '通知与语音',
+                        showChevron: true,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                NotificationsPage(providers: widget.providers),
+                          ),
+                        ),
+                      ),
+                      OxListTile(
+                        title: '无障碍',
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.accessibility),
+                      ),
+                      OxListTile(
+                        title: '开发者诊断',
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.diagnostics),
+                      ),
+                      OxListTile(
+                        title: '关于 OrionekoX',
+                        trailing: _trailingValueText(t, oxAppVersionLabel),
+                        showChevron: true,
+                        showDivider: false,
+                        onTap: () =>
+                            widget.router.pushSubRoute(OxSubRouteId.about),
+                      ),
+                    ],
                   ),
-                ),
-                OxListTile(
-                  title: '无障碍',
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.accessibility),
-                ),
-                OxListTile(
-                  title: '开发者诊断',
-                  showChevron: true,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.diagnostics),
-                ),
-                OxListTile(
-                  title: '关于 OrionekoX',
-                  trailing: _trailingValueText(t, oxAppVersionLabel),
-                  showChevron: true,
-                  showDivider: false,
-                  onTap: () => widget.router.pushSubRoute(OxSubRouteId.about),
                 ),
               ],
             ),

@@ -145,6 +145,7 @@ class _OxListTileState extends State<OxListTile> {
     return Semantics(
       button: hasTap,
       selected: widget.selected,
+      explicitChildNodes: widget.trailing != null,
       label: widget.subtitle == null
           ? widget.title
           : '${widget.title}，${widget.subtitle}',

@@ -251,6 +251,7 @@ class _OxButtonState extends State<OxButton> {
     return Semantics(
       button: true,
       enabled: enabled,
+      onTap: enabled ? () => _handleTap(motion) : null,
       label: widget.semanticLabel ?? widget.label,
       child: ExcludeSemantics(
         child: GestureDetector(

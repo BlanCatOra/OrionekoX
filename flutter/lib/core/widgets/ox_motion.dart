@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -318,46 +319,91 @@ class OxFadeSlideIn extends StatefulWidget {
     super.key,
     required this.child,
     this.delayMs = 0,
+    this.delay,
+    this.duration = const Duration(milliseconds: 220),
+    this.offsetY = 6.0,
   });
 
   final Widget child;
   final int delayMs;
+  final Duration? delay;
+  final Duration duration;
+  final double offsetY;
 
   @override
   State<OxFadeSlideIn> createState() => _OxFadeSlideInState();
 }
 
-class _OxFadeSlideInState extends State<OxFadeSlideIn> {
-  bool _visible = false;
+class _OxFadeSlideInState extends State<OxFadeSlideIn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final CurvedAnimation _curve;
+  Timer? _delayTimer;
+  bool _started = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.delayMs <= 0) {
-      _visible = true;
+    _ctrl = AnimationController(vsync: this, duration: widget.duration);
+    _curve = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final motion = OxMotionScope.of(context);
+    final scaledDuration = motion.scale(widget.duration);
+    if (scaledDuration == Duration.zero) {
+      _delayTimer?.cancel();
+      _delayTimer = null;
+      _ctrl.value = 1.0;
+      _started = true;
       return;
     }
-    Future<void>.delayed(Duration(milliseconds: widget.delayMs), () {
-      if (mounted) setState(() => _visible = true);
+    _ctrl.duration = scaledDuration;
+    if (_started) return;
+    _started = true;
+
+    final rawDelay = widget.delay ?? Duration(milliseconds: widget.delayMs);
+    final scaledDelay = motion.scale(rawDelay);
+    if (scaledDelay <= Duration.zero) {
+      _ctrl.forward();
+      return;
+    }
+    _delayTimer = Timer(scaledDelay, () {
+      if (mounted) _ctrl.forward();
     });
+  }
+
+  @override
+  void dispose() {
+    _delayTimer?.cancel();
+    _delayTimer = null;
+    _curve.dispose();
+    _ctrl.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final motion = OxMotionScope.of(context);
-    final duration = motion.scale(const Duration(milliseconds: 200));
-    if (duration == Duration.zero) return widget.child;
+    if (!motion.enabled || motion.reduceMotion) {
+      return widget.child;
+    }
 
-    return AnimatedOpacity(
-      opacity: _visible ? 1.0 : 0.0,
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      child: AnimatedSlide(
-        offset: _visible ? Offset.zero : const Offset(0, 0.03),
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        child: widget.child,
-      ),
+    return AnimatedBuilder(
+      animation: _curve,
+      builder: (context, child) {
+        final t = _curve.value;
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, widget.offsetY * (1.0 - t)),
+            child: child,
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }

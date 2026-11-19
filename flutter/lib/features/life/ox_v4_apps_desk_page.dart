@@ -591,9 +591,13 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     );
 
     if (!editing) {
-      return GestureDetector(
-        onLongPress: _enterEditMode,
-        child: cardVisual,
+      return OxFadeSlideIn(
+        key: ValueKey<String>('desk_fade_${app.id}'),
+        delay: Duration(milliseconds: math.min(index * 25, 100)),
+        child: GestureDetector(
+          onLongPress: _enterEditMode,
+          child: cardVisual,
+        ),
       );
     }
 
@@ -1209,25 +1213,28 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    app.title.isEmpty ? '便笺' : app.title,
+            Padding(
+              padding: EdgeInsets.only(right: _store.isEditing ? 20 : 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      app.title.isEmpty ? '便笺' : app.title,
+                      style: t.typography.label.copyWith(
+                        fontSize: 12,
+                        color: c.inkMuted,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '点按可写',
                     style: t.typography.label.copyWith(
-                      fontSize: 12,
+                      fontSize: 11.5,
                       color: c.inkMuted,
                     ),
                   ),
-                ),
-                Text(
-                  '点按可写',
-                  style: t.typography.label.copyWith(
-                    fontSize: 11.5,
-                    color: c.inkMuted,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 7),
             Text(

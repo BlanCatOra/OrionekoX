@@ -1374,14 +1374,17 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ? const Color(0xA1FFFAEF)
         : (t.glass.blurSigma > 0 ? c.glassTint : c.surface);
     final capsuleBorder = _composerFocused
-        ? c.accent
+        ? c.accent.withValues(alpha: isPaper ? 0.36 : 0.48)
         : (isPaper
             ? (_scrolledAwayFromBottom
                 ? const Color(0xD4DAC6AE)
                 : const Color(0xCCDAC6AE))
             : c.glassBorder);
 
-    final capsuleContent = Container(
+    final capsuleContent = AnimatedContainer(
+      duration: OxMotionScope.of(context)
+          .scale(const Duration(milliseconds: 180)),
+      curve: Curves.easeOutCubic,
       constraints: const BoxConstraints(minHeight: 56),
       padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
       decoration: BoxDecoration(
@@ -1389,7 +1392,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: capsuleBorder,
-          width: _composerFocused ? 1.4 : 1.0,
+          width: _composerFocused ? 1.15 : 1.0,
         ),
       ),
       child: Row(

@@ -52,23 +52,23 @@ class PresetManagerPanel extends StatelessWidget {
         children: [
           Text('预设管理（内置 + 自定义）', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
-            children: OxThemeVariant.values.map((variant) {
-              final active = selectedVariant == variant;
-              return OxButton(
-                label: variant.name,
-                tone: active ? OxButtonTone.primary : OxButtonTone.secondary,
-                onPressed: () {
-                  if (onSelectVariant != null) {
-                    onSelectVariant!(variant);
-                  } else {
-                    themeController.select(variant);
-                  }
-                },
-              );
-            }).toList(),
+          OxSegmentedControl<OxThemeVariant>(
+            items: OxThemeVariant.values
+                .map(
+                  (variant) => OxSegmentItem<OxThemeVariant>(
+                    value: variant,
+                    label: variant.name,
+                  ),
+                )
+                .toList(),
+            selectedValue: selectedVariant,
+            onChanged: (variant) {
+              if (onSelectVariant != null) {
+                onSelectVariant!(variant);
+              } else {
+                themeController.select(variant);
+              }
+            },
           ),
           if (customPresets.isNotEmpty) ...[
             SizedBox(height: sp.md),
@@ -85,11 +85,13 @@ class PresetManagerPanel extends StatelessWidget {
                     OxButton(
                       label: '应用',
                       tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
                       onPressed: () => onApplyCustomPreset(preset),
                     ),
                     OxButton(
                       label: '删',
                       tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
                       onPressed: () => onDeleteCustomPreset(preset.id),
                     ),
                   ],
@@ -130,16 +132,19 @@ class PresetManagerPanel extends StatelessWidget {
               OxButton(
                 label: '存为新预设',
                 tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
                 onPressed: () => _openSavePresetSheet(context),
               ),
               OxButton(
                 label: '导入 JSON',
                 tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
                 onPressed: () => _openImportSheet(context),
               ),
               OxButton(
                 label: '导出 JSON',
                 tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
                 onPressed: () => _openExportSheet(context),
               ),
             ],

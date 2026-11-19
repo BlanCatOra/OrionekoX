@@ -289,5 +289,105 @@ void main() {
       themeCtrl.dispose();
       providers.dispose();
     });
+
+    testWidgets('OxFadeSlideIn 支持减弱动态零计时器跳过且提前卸载无泄漏', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OxThemes.toMaterialTheme(OxThemes.paperInk),
+          home: OxThemeScope(
+            tokens: OxThemes.paperInk,
+            child: const OxMotionScope(
+              config: OxMotionConfig(),
+              child: Scaffold(
+                body: OxFadeSlideIn(
+                  delay: Duration(milliseconds: 180),
+                  child: Text('延迟滑入元素'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('延迟滑入元素'), findsOneWidget);
+
+      // 在延迟定时器触发前卸载组件，确保 Timer 干净取消。
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // 减弱动态模式下直接显示子元素且无计时器残留。
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OxThemes.toMaterialTheme(OxThemes.paperInk),
+          home: OxThemeScope(
+            tokens: OxThemes.paperInk,
+            child: const OxMotionScope(
+              config: OxMotionConfig(reduceMotion: true),
+              child: Scaffold(
+                body: OxFadeSlideIn(
+                  delay: Duration(milliseconds: 180),
+                  child: Text('直切元素'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('直切元素'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('外观中心使用分段控件切换预设且编辑态便笺标题让位删除按钮', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('OrionekoX'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('添加精选四件套'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('编辑'));
+      await tester.pumpAndSettle();
+
+      final noteHintFinder = find.text('点按可写');
+      final removeNoteFinder = find.bySemanticsLabel('移除便笺');
+      if (noteHintFinder.evaluate().isNotEmpty &&
+          removeNoteFinder.evaluate().isNotEmpty) {
+        final hintRect = tester.getRect(noteHintFinder.first);
+        final removeRect = tester.getRect(removeNoteFinder.first);
+        expect(hintRect.overlaps(removeRect), isFalse);
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OxThemes.toMaterialTheme(OxThemes.paperInk),
+          home: OxThemeScope(
+            tokens: OxThemes.paperInk,
+            child: OxMotionScope(
+              config: const OxMotionConfig(),
+              child: AppearanceCenterPage(
+                themeController: providers.themeController,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(OxSegmentedControl<OxThemeVariant>),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      router.dispose();
+      providers.dispose();
+    });
   });
 }

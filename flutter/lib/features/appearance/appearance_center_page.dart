@@ -481,12 +481,28 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                               leading: OxTopBarBackAction.maybeLeading(
                                 previewContext,
                               ),
-                              backgroundColor: Color.lerp(
+                              backgroundColor: Color.alphaBlend(
+                                t.colors.surface.withValues(
+                                  alpha: (0.85 * _scrollProgress).clamp(0.0, 1.0),
+                                ),
                                 t.colors.canvas,
-                                t.colors.surface,
-                                _scrollProgress,
                               ),
+                              surfaceTintColor: Colors.transparent,
                               elevation: 0,
+                              scrolledUnderElevation: 0,
+                              bottom: PreferredSize(
+                                preferredSize: const Size.fromHeight(0.8),
+                                child: ColoredBox(
+                                  color: t.colors.border.withValues(
+                                    alpha: (0.28 + 0.50 * _scrollProgress)
+                                        .clamp(0.0, 1.0),
+                                  ),
+                                  child: const SizedBox(
+                                    height: 0.8,
+                                    width: double.infinity,
+                                  ),
+                                ),
+                              ),
                               title: Text(
                                 '外观中心',
                                 style: t.typography.topBarTitle,
