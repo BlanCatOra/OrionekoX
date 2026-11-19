@@ -179,7 +179,12 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
         child: ListView(
-          padding: EdgeInsets.fromLTRB(16, 14, 16, bottomPad),
+          padding: EdgeInsets.fromLTRB(
+            t.spacing.pageHorizontal,
+            14,
+            t.spacing.pageHorizontal,
+            bottomPad,
+          ),
           children: [
             _buildDeskHeader(t),
             AnimatedSize(
@@ -204,8 +209,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               _buildEmptyDesk(t)
             else
               _buildBentoGrid(context, t, apps),
-            const SizedBox(height: 18),
-            _buildFooterLinks(context, t),
           ],
         ),
       ),
@@ -389,6 +392,28 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   onTap: () => _addPresetApp(item.type),
                 ),
             ],
+          ),
+          const SizedBox(height: 10),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              setState(() => _addTrayOpen = false);
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => LifeHubPage(providers: widget.providers),
+                ),
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                '全部生活模块（日记 / 信件 / 纪念日）›',
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: 12,
+                  color: c.inkSecondary,
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -785,10 +810,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             ),
           ),
           Positioned(
-            top: -7,
-            left: 10,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            bottom: -9,
+            right: 10,
+            child: OxPressScale(
               onTap: () {
                 _store.updateApp(
                   app.copyWith(span: app.span >= 2 ? 1 : 2),
@@ -796,11 +820,18 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 setState(() {});
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                 decoration: BoxDecoration(
                   color: c.surfaceElevated,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(color: c.borderStrong),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x1418130E),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
                 ),
                 child: Text(
                   app.span >= 2 ? '双列宽' : '单列宽',
@@ -1034,47 +1065,50 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '待办',
-                style: t.typography.label.copyWith(
-                  fontSize: 12,
+        Padding(
+          padding: EdgeInsets.only(right: _store.isEditing ? 18 : 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '待办',
+                  style: t.typography.label.copyWith(
+                    fontSize: 12,
+                    color: muted,
+                  ),
+                ),
+              ),
+              Text(
+                todos.isEmpty ? '0' : '$doneCount/${todos.length}',
+                style: t.typography.resolvedTimestamp.copyWith(
+                  fontSize: 11.5,
                   color: muted,
                 ),
               ),
-            ),
-            Text(
-              todos.isEmpty ? '0' : '$doneCount/${todos.length}',
-              style: t.typography.resolvedTimestamp.copyWith(
-                fontSize: 11.5,
-                color: muted,
-              ),
-            ),
-            if (!_store.isEditing) ...[
-              const SizedBox(width: 6),
-              Semantics(
-                button: true,
-                label: '新增待办',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _addTodoPrompt(context),
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: Text(
-                      '+',
-                      style: t.typography.body.copyWith(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: fg,
+              if (!_store.isEditing) ...[
+                const SizedBox(width: 6),
+                Semantics(
+                  button: true,
+                  label: '新增待办',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _addTodoPrompt(context),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Text(
+                        '+',
+                        style: t.typography.body.copyWith(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: fg,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
         const SizedBox(height: 8),
         if (todos.isEmpty)
@@ -1107,7 +1141,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
+                    AnimatedContainer(
+                      duration: OxMotionScope.of(context)
+                          .scale(const Duration(milliseconds: 180)),
+                      curve: Curves.easeOutCubic,
                       width: 16,
                       height: 16,
                       margin: const EdgeInsets.only(top: 2),
@@ -1116,16 +1153,20 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         color: dotBg,
                       ),
                       alignment: Alignment.center,
-                      child: item.done
-                          ? Text(
-                              '✓',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: fg,
-                              ),
-                            )
-                          : null,
+                      child: AnimatedScale(
+                        scale: item.done ? 1.0 : 0.0,
+                        duration: OxMotionScope.of(context)
+                            .scale(const Duration(milliseconds: 180)),
+                        curve: Curves.easeOutBack,
+                        child: Text(
+                          '✓',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: fg,
+                          ),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -1391,50 +1432,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     );
   }
 
-  Widget _buildFooterLinks(BuildContext context, OxThemeTokens t) {
-    final c = t.colors;
-    return Wrap(
-      spacing: 12,
-      runSpacing: 4,
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => LifeHubPage(providers: widget.providers),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-            child: Text(
-              '全部生活模块（日记 / 信件 / 纪念日）›',
-              style: t.typography.bodyMuted.copyWith(
-                fontSize: 12.5,
-                color: c.inkSecondary,
-              ),
-            ),
-          ),
-        ),
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => _openOxmdProtocolSheet(context),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-            child: Text(
-              'OXMD 控制项 ›',
-              style: t.typography.bodyMuted.copyWith(
-                fontSize: 12.5,
-                color: c.accent,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   Future<void> _editCountdownSheet(BuildContext context, OxHomeApp app) async {
     await OxSheet.show<void>(
       context,
@@ -1559,35 +1556,23 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             children: [
               Text('目标 Agent', style: t.typography.label),
               const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OxButton(
-                    label: '不绑定',
-                    tone: selectedAgent.isEmpty
-                        ? OxButtonTone.primary
-                        : OxButtonTone.secondary,
-                    onPressed: () => setSheetState(() => selectedAgent = ''),
-                  ),
+              OxChoiceChipGroup<String>(
+                items: [
+                  const OxSegmentItem(value: '', label: '不绑定'),
                   for (final ag in agents)
-                    OxButton(
-                      label: ag.name,
-                      tone: selectedAgent == ag.id
-                          ? OxButtonTone.primary
-                          : OxButtonTone.secondary,
-                      onPressed: () =>
-                          setSheetState(() => selectedAgent = ag.id),
-                    ),
+                    OxSegmentItem(value: ag.id, label: ag.name),
                 ],
+                selectedValue: selectedAgent,
+                onChanged: (next) => setSheetState(() => selectedAgent = next),
               ),
               const SizedBox(height: 12),
               OxListTile(
                 title: '将点击部位与拖动坐标传给绑定 Agent',
                 subtitle: '部位包含 head / left_hand / right_hand / body',
-                trailing: Switch(
+                showDivider: false,
+                trailing: OxSwitch(
                   value: deliver,
-                  activeThumbColor: t.colors.accent,
+                  semanticLabel: '传递桌宠交互坐标',
                   onChanged: (v) => setSheetState(() => deliver = v),
                 ),
               ),

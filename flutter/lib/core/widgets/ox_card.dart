@@ -4,7 +4,7 @@ import 'package:orionekox/core/widgets/ox_chamfer.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:ox_glass/ox_glass.dart';
 
-class OxCard extends StatelessWidget {
+class OxCard extends StatefulWidget {
   const OxCard({
     super.key,
     required this.child,
@@ -25,18 +25,31 @@ class OxCard extends StatelessWidget {
   final String? semanticLabel;
 
   @override
+  State<OxCard> createState() => _OxCardState();
+}
+
+class _OxCardState extends State<OxCard> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final motion = OxMotionScope.of(context);
-    final double defaultPad =
-        t.spacing.cardPadding < 20.0 ? 20.0 : t.spacing.cardPadding;
-    final effectivePadding = padding ?? EdgeInsets.all(defaultPad);
+    final isPaper = t.id == 'paper_ink';
+    final effectivePadding =
+        widget.padding ?? EdgeInsets.all(t.spacing.cardPadding);
     final useChamfer =
-        chamfered ?? (highlighted && t.id == 'terminal_mono');
-    final borderColor = highlighted ? c.accent : c.border;
+        widget.chamfered ?? (widget.highlighted && t.id == 'terminal_mono');
+
+    final Color cardBg = widget.highlighted
+        ? (isPaper ? const Color(0xFFFAF2E6) : c.surfaceElevated)
+        : c.surface;
+    final Color borderColor = widget.highlighted
+        ? c.accent.withValues(alpha: isPaper ? 0.42 : 0.52)
+        : (isPaper ? const Color(0xFFE1D7C8) : c.border);
     final resolvedLeftAccent =
-        leftAccentColor ?? (highlighted ? c.accent : null);
+        widget.leftAccentColor ?? (widget.highlighted ? c.accent : null);
 
     Widget surface;
     if (useChamfer) {
@@ -46,37 +59,43 @@ class OxCard extends StatelessWidget {
           clipper: const OxChamferClipper(),
           child: CustomPaint(
             foregroundPainter: OxChamferBorderPainter(
-              borderColor: highlighted ? c.accent : c.glassBorder,
+              borderColor: widget.highlighted ? c.accent : c.glassBorder,
               leftAccentColor: resolvedLeftAccent,
             ),
             child: Container(
               width: double.infinity,
               padding: effectivePadding,
-              color: highlighted ? c.accentSoft : c.surface,
-              child: child,
+              color: cardBg,
+              child: widget.child,
             ),
           ),
         ),
       );
-    } else if (t.glass.blurSigma > 0 && !highlighted) {
-      surface = DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: t.radius.cardBorderRadius,
-          boxShadow: t.resolvedCardShadows,
-        ),
-        child: OxGlassSurface(
-          blurSigma: t.glass.blurSigma,
-          saturation: t.glass.saturation,
-          borderRadius: t.radius.cardBorderRadius,
-          tintColor: c.glassTint,
-          fallbackColor: c.surface,
-          borderColor: c.glassBorder,
-          borderWidth: t.glass.borderWidth,
-          innerHighlightColor: c.glassHighlight,
-          tier: OxGlassBlurTier.none,
-          padding: effectivePadding,
-          child: child,
-        ),
+    } else if (t.glass.blurSigma > 0 && !widget.highlighted) {
+      surface = LayoutBuilder(
+        builder: (context, constraints) {
+          final glassBox = DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: t.radius.cardBorderRadius,
+              boxShadow: t.resolvedCardShadows,
+            ),
+            child: OxGlassSurface(
+              blurSigma: t.glass.blurSigma,
+              saturation: t.glass.saturation,
+              borderRadius: t.radius.cardBorderRadius,
+              tintColor: c.glassTint,
+              fallbackColor: cardBg,
+              borderColor: borderColor,
+              borderWidth: 1.0,
+              innerHighlightColor: c.glassHighlight,
+              tier: OxGlassBlurTier.none,
+              padding: effectivePadding,
+              child: widget.child,
+            ),
+          );
+          if (!constraints.hasBoundedWidth) return glassBox;
+          return SizedBox(width: double.infinity, child: glassBox);
+        },
       );
     } else {
       surface = AnimatedContainer(
@@ -84,34 +103,51 @@ class OxCard extends StatelessWidget {
         width: double.infinity,
         padding: effectivePadding,
         decoration: BoxDecoration(
-          color: highlighted ? c.accentSoft : c.surface,
+          color: cardBg,
           borderRadius: t.radius.cardBorderRadius,
           border: Border.all(
             color: borderColor,
-            width: highlighted ? 1.4 : 1.0,
+            width: 1.0,
           ),
           boxShadow: t.resolvedCardShadows,
         ),
-        child: child,
+        child: widget.child,
       );
     }
 
-    final Widget interactive = onTap == null
-        ? surface
-        : Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              borderRadius: t.radius.cardBorderRadius,
-              onTap: onTap,
-              child: surface,
-            ),
+    Widget interactive;
+    if (widget.onTap == null) {
+      interactive = surface;
+    } else {
+      final scaleDuration = _pressed
+          ? motion.scale(const Duration(milliseconds: 90))
+          : motion.scale(const Duration(milliseconds: 200));
+      interactive = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: () {
+          OxHaptics.trigger(
+            OxHapticKind.tap,
+            enabled: motion.hapticsEnabled,
           );
+          widget.onTap?.call();
+        },
+        child: AnimatedScale(
+          scale: (_pressed && scaleDuration > Duration.zero) ? 0.985 : 1.0,
+          duration: scaleDuration,
+          curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
+          child: surface,
+        ),
+      );
+    }
 
     return Semantics(
       container: true,
-      button: onTap != null,
-      selected: highlighted,
-      label: semanticLabel,
+      button: widget.onTap != null,
+      selected: widget.highlighted,
+      label: widget.semanticLabel,
       child: interactive,
     );
   }

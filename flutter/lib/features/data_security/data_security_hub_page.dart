@@ -362,57 +362,31 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
       children: [
         _buildTabs(t),
         SizedBox(height: sp.md),
-        if (_tab == _SecurityTab.overview) _buildOverviewTab(t),
-        if (_tab == _SecurityTab.backupRestore) _buildBackupTab(t),
-        if (_tab == _SecurityTab.privacyCreds) _buildPrivacyTab(t),
-        if (_tab == _SecurityTab.permissions) _buildPermissionsTab(t),
-        if (_tab == _SecurityTab.diagnostics) _buildDiagnosticsTab(t),
+        OxAnimatedTabBody(
+          tabKey: _tab,
+          child: switch (_tab) {
+            _SecurityTab.overview => _buildOverviewTab(t),
+            _SecurityTab.backupRestore => _buildBackupTab(t),
+            _SecurityTab.privacyCreds => _buildPrivacyTab(t),
+            _SecurityTab.permissions => _buildPermissionsTab(t),
+            _SecurityTab.diagnostics => _buildDiagnosticsTab(t),
+          },
+        ),
       ],
     );
   }
 
   Widget _buildTabs(OxThemeTokens t) {
-    final sp = t.spacing;
-    return Wrap(
-      spacing: sp.xs + 2,
-      runSpacing: sp.xs + 2,
-      children: [
-        OxButton(
-          label: '数据概览',
-          tone: _tab == _SecurityTab.overview
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _SecurityTab.overview),
-        ),
-        OxButton(
-          label: '备份恢复',
-          tone: _tab == _SecurityTab.backupRestore
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _SecurityTab.backupRestore),
-        ),
-        OxButton(
-          label: '隐私与凭据',
-          tone: _tab == _SecurityTab.privacyCreds
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _SecurityTab.privacyCreds),
-        ),
-        OxButton(
-          label: '权限范围',
-          tone: _tab == _SecurityTab.permissions
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _SecurityTab.permissions),
-        ),
-        OxButton(
-          label: '诊断崩溃',
-          tone: _tab == _SecurityTab.diagnostics
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _SecurityTab.diagnostics),
-        ),
+    return OxChoiceChipGroup<_SecurityTab>(
+      items: const <OxSegmentItem<_SecurityTab>>[
+        OxSegmentItem(value: _SecurityTab.overview, label: '数据概览'),
+        OxSegmentItem(value: _SecurityTab.backupRestore, label: '备份恢复'),
+        OxSegmentItem(value: _SecurityTab.privacyCreds, label: '隐私与凭据'),
+        OxSegmentItem(value: _SecurityTab.permissions, label: '权限范围'),
+        OxSegmentItem(value: _SecurityTab.diagnostics, label: '诊断崩溃'),
       ],
+      selectedValue: _tab,
+      onChanged: (next) => setState(() => _tab = next),
     );
   }
 
@@ -500,32 +474,30 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
             children: [
               Text('导出备份（预计 $estSize）', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
-              Wrap(
-                spacing: sp.xs + 2,
-                runSpacing: sp.xs + 2,
-                children: _ExportScope.values.map((s) {
-                  return OxButton(
-                    label: _scopeLabel(s),
-                    tone: _exportScope == s
-                        ? OxButtonTone.primary
-                        : OxButtonTone.secondary,
-                    onPressed: () => setState(() => _exportScope = s),
-                  );
-                }).toList(),
+              OxSegmentedControl<_ExportScope>(
+                items: _ExportScope.values
+                    .map(
+                      (s) => OxSegmentItem<_ExportScope>(
+                        value: s,
+                        label: _scopeLabel(s),
+                      ),
+                    )
+                    .toList(),
+                selectedValue: _exportScope,
+                onChanged: (s) => setState(() => _exportScope = s),
               ),
               SizedBox(height: sp.sm),
-              Wrap(
-                spacing: sp.xs + 2,
-                runSpacing: sp.xs + 2,
-                children: _ExportFormat.values.map((f) {
-                  return OxButton(
-                    label: _formatLabel(f),
-                    tone: _exportFormat == f
-                        ? OxButtonTone.primary
-                        : OxButtonTone.ghost,
-                    onPressed: () => setState(() => _exportFormat = f),
-                  );
-                }).toList(),
+              OxSegmentedControl<_ExportFormat>(
+                items: _ExportFormat.values
+                    .map(
+                      (f) => OxSegmentItem<_ExportFormat>(
+                        value: f,
+                        label: _formatLabel(f),
+                      ),
+                    )
+                    .toList(),
+                selectedValue: _exportFormat,
+                onChanged: (f) => setState(() => _exportFormat = f),
               ),
               SizedBox(height: sp.sm),
               OxButton(
@@ -576,6 +548,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                                 ? '保留本地'
                                 : '跳过'),
                         tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
                         onPressed: () => setState(() {
                           final next =
                               (cf.action.index + 1) % _ConflictAction.values.length;
@@ -585,9 +558,13 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                     ),
                   );
                 }),
-                if (_restoring)
-                  OxLoadingState(title: '正在执行恢复', progress: _restoreProgress)
-                else if (_restoreSummary != null)
+                if (_restoring) ...[
+                  const OxBlueFlutedGlassBanner(
+                    label: '正在校验并写入备份数据…',
+                  ),
+                  SizedBox(height: sp.sm),
+                  OxLoadingState(title: '正在执行恢复', progress: _restoreProgress),
+                ] else if (_restoreSummary != null)
                   OxBadge(label: _restoreSummary!, tone: OxBadgeTone.success)
                 else
                   OxButton(
@@ -614,37 +591,30 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
             children: [
               Text('隐私与留存策略', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
-              Wrap(
-                spacing: sp.xs + 2,
-                children: <String>['永久保留', '90 天自动清理', '30 天自动清理'].map((p) {
-                  return OxButton(
-                    label: p,
-                    tone: _retentionPolicy == p
-                        ? OxButtonTone.primary
-                        : OxButtonTone.secondary,
-                    onPressed: () => setState(() => _retentionPolicy = p),
-                  );
-                }).toList(),
+              OxChoiceChipGroup<String>(
+                items: const <OxSegmentItem<String>>[
+                  OxSegmentItem(value: '永久保留', label: '永久保留'),
+                  OxSegmentItem(value: '90 天自动清理', label: '90 天自动清理'),
+                  OxSegmentItem(value: '30 天自动清理', label: '30 天自动清理'),
+                ],
+                selectedValue: _retentionPolicy,
+                onChanged: (p) => setState(() => _retentionPolicy = p),
               ),
               SizedBox(height: sp.sm),
-              Wrap(
-                spacing: sp.xs + 2,
-                children: <String>['WARN', 'INFO', 'DEBUG'].map((lvl) {
-                  return OxButton(
-                    label: '日志: $lvl',
-                    tone: _logLevel == lvl
-                        ? OxButtonTone.primary
-                        : OxButtonTone.ghost,
-                    onPressed: () => setState(() => _logLevel = lvl),
-                  );
-                }).toList(),
+              OxSegmentedControl<String>(
+                items: const <OxSegmentItem<String>>[
+                  OxSegmentItem(value: 'WARN', label: '日志: WARN'),
+                  OxSegmentItem(value: 'INFO', label: '日志: INFO'),
+                  OxSegmentItem(value: 'DEBUG', label: '日志: DEBUG'),
+                ],
+                selectedValue: _logLevel,
+                onChanged: (lvl) => setState(() => _logLevel = lvl),
               ),
               OxListTile(
                 title: '匿名遥测',
                 subtitle: _telemetryEnabled ? '已开启' : '已关闭（零数据上传）',
-                trailing: Switch(
+                trailing: OxSwitch(
                   value: _telemetryEnabled,
-                  activeThumbColor: t.colors.accent,
                   onChanged: (v) => setState(() => _telemetryEnabled = v),
                 ),
               ),
@@ -669,6 +639,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 trailing: OxButton(
                   label: '删除',
                   tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
                   onPressed: () async {
                     final liveProviders = widget.providers;
                     if (liveProviders != null) {

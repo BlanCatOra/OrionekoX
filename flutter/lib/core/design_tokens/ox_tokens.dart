@@ -381,8 +381,8 @@ class OxSpacingTokens {
     this.xxl = 32.0,
     this.xxxl = 48.0,
     this.pageHorizontal = 20.0,
-    this.cardPadding = 18.0,
-    this.sectionGap = 32.0,
+    this.cardPadding = 16.0,
+    this.sectionGap = 20.0,
     this.listItemGap = 10.0,
     this.topBarHeight = 56.0,
     this.inline = 4.0,
@@ -664,11 +664,10 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
         BoxShadow(
           color: brightness == Brightness.dark
               ? const Color(0x28000000)
-              : const Color(0x14111111),
-          blurRadius: 28,
-          offset: const Offset(0, 12),
+              : const Color(0x0D1C1712),
+          blurRadius: 18,
+          offset: const Offset(0, 6),
         ),
-        BoxShadow(color: colors.border, blurRadius: 0, spreadRadius: 1),
       ];
 
   /// 按字号倍率与高对比度选项生成适配后的令牌快照。

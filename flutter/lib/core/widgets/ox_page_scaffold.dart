@@ -1,10 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
-import 'package:orionekox/core/widgets/ox_chamfer.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
-import 'package:ox_glass/ox_glass.dart';
 
 /// 供 OxShell 向下传递二级路由返回回调，使 OxPageScaffold 及自建顶栏页在壳内也能显示返回箭头。
 class OxShellPopScope extends InheritedWidget {
@@ -34,7 +32,7 @@ class OxTopBarBackAction extends StatelessWidget {
     super.key,
     this.onBack,
     this.color,
-    this.rightSpacing = 8.0,
+    this.rightSpacing = 6.0,
   });
 
   final VoidCallback? onBack;
@@ -95,12 +93,12 @@ class OxTopBarBackAction extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           onTap: onBack ?? () => popContext(context),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
+            constraints: const BoxConstraints(minWidth: 38, minHeight: 44),
             child: Align(
               alignment: Alignment.centerLeft,
               widthFactor: 1.0,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.only(right: 6),
                 child: OxIcon(OxIconGlyph.back, size: 20, color: c),
               ),
             ),
@@ -135,7 +133,6 @@ class OxPageScaffold extends StatelessWidget {
     final sp = t.spacing;
     final isTerminal = t.id == 'terminal_mono';
 
-    // 将渐变置于最外层并铺满整屏，关闭内部 Scaffold 二次键盘收缩，由底部缓冲单一承接输入法高度。
     return SizedBox.expand(
       child: DecoratedBox(
         decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
@@ -165,7 +162,7 @@ class OxPageScaffold extends StatelessWidget {
                         child: ListView(
                           padding: EdgeInsets.fromLTRB(
                             sp.pageHorizontal,
-                            sp.sm,
+                            sp.md,
                             sp.pageHorizontal,
                             sp.pageHorizontal,
                           ),
@@ -192,18 +189,26 @@ class OxPageScaffold extends StatelessWidget {
   Widget _buildTopBar(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
+    final isPaper = t.id == 'paper_ink';
     final shellPop = OxShellPopScope.maybeOf(context);
     final navCanPop = Navigator.of(context).canPop();
     final canPop = showBack &&
         (navCanPop || (shellPop != null && shellPop.canPop));
     final topPad = MediaQuery.paddingOf(context).top;
 
-    final inner = Padding(
+    final inner = Container(
+      constraints: BoxConstraints(minHeight: 54 + topPad),
       padding: EdgeInsets.fromLTRB(
         sp.pageHorizontal,
-        topPad + sp.sm,
+        topPad + 6,
         sp.pageHorizontal,
-        sp.sm,
+        6,
+      ),
+      decoration: BoxDecoration(
+        color: isPaper ? const Color(0xEBFAF8F2) : c.surface,
+        border: Border(
+          bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -219,22 +224,17 @@ class OxPageScaffold extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    OxDiamondAccent(size: 8, color: c.accent),
-                    SizedBox(width: sp.xs + 2),
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: t.typography.resolvedPageTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
+                Text(
+                  title,
+                  style: t.typography.topBarTitle.copyWith(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                if (subtitle != null) ...[
-                  SizedBox(height: sp.xxs),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 1),
                   Text(
                     subtitle!,
                     style: t.typography.topBarSubtitle,
@@ -253,29 +253,7 @@ class OxPageScaffold extends StatelessWidget {
       ),
     );
 
-    if (t.glass.blurSigma > 0) {
-      return OxGlassSurface(
-        blurSigma: t.glass.blurSigma,
-        saturation: t.glass.saturation,
-        borderRadius: BorderRadius.zero,
-        tintColor: c.glassTint,
-        fallbackColor: c.surfaceSubtle,
-        borderColor: c.border,
-        borderWidth: 0.5,
-        innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.none,
-        padding: EdgeInsets.zero,
-        child: inner,
-      );
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: c.surfaceSubtle,
-        border: Border(bottom: BorderSide(color: c.border)),
-      ),
-      child: inner,
-    );
+    return RepaintBoundary(child: inner);
   }
 }
 

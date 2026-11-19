@@ -1,12 +1,15 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/integrations/mcp_servers_page.dart';
+import 'package:orionekox/features/integrations/skills_manage_page.dart';
+import 'package:orionekox/features/tools/tools_page.dart';
 
 enum _ToolViewTab { catalog, chain, matrix }
 
@@ -291,31 +294,64 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       children: [
         _buildTopViewTabs(t),
         SizedBox(height: sp.md),
-        if (_viewTab == _ToolViewTab.catalog) _buildCatalogTab(t),
-        if (_viewTab == _ToolViewTab.chain) _buildChainTab(t),
-        if (_viewTab == _ToolViewTab.matrix) _buildMatrixTab(t),
+        OxAnimatedTabBody(
+          tabKey: _viewTab,
+          child: switch (_viewTab) {
+            _ToolViewTab.catalog => _buildCatalogTab(t),
+            _ToolViewTab.chain => _buildChainTab(t),
+            _ToolViewTab.matrix => _buildMatrixTab(t),
+          },
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
+                title: 'MCP 服务管理',
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => McpServersPage(providers: widget.providers),
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: 'Skills 技能包',
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        SkillsManagePage(providers: widget.providers),
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: '已注册工具总览',
+                showChevron: true,
+                showDivider: false,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ToolsPage(providers: widget.providers),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildTopViewTabs(OxThemeTokens t) {
-    final sp = t.spacing;
-    final tabs = <Map<String, Object>>[
-      <String, Object>{'tab': _ToolViewTab.catalog, 'label': '工具目录'},
-      <String, Object>{'tab': _ToolViewTab.chain, 'label': '执行链时间轴'},
-      <String, Object>{'tab': _ToolViewTab.matrix, 'label': '权限矩阵'},
-    ];
-    return Wrap(
-      spacing: sp.sm,
-      runSpacing: sp.sm,
-      children: tabs.map((entry) {
-        final tab = entry['tab']! as _ToolViewTab;
-        return OxButton(
-          label: entry['label']! as String,
-          tone: _viewTab == tab ? OxButtonTone.primary : OxButtonTone.secondary,
-          onPressed: () => setState(() => _viewTab = tab),
-        );
-      }).toList(),
+    return OxSegmentedControl<_ToolViewTab>(
+      items: const <OxSegmentItem<_ToolViewTab>>[
+        OxSegmentItem(value: _ToolViewTab.catalog, label: '工具目录'),
+        OxSegmentItem(value: _ToolViewTab.chain, label: '执行链时间轴'),
+        OxSegmentItem(value: _ToolViewTab.matrix, label: '权限矩阵'),
+      ],
+      selectedValue: _viewTab,
+      onChanged: (next) => setState(() => _viewTab = next),
     );
   }
 
@@ -326,16 +362,12 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: sp.sm,
-          runSpacing: sp.sm,
-          children: _ToolSource.values.map((s) {
-            return OxButton(
-              label: _sourceLabel(s),
-              tone: _sourceTab == s ? OxButtonTone.primary : OxButtonTone.ghost,
-              onPressed: () => setState(() => _sourceTab = s),
-            );
-          }).toList(),
+        OxSegmentedControl<_ToolSource>(
+          items: _ToolSource.values
+              .map((s) => OxSegmentItem<_ToolSource>(value: s, label: _sourceLabel(s)))
+              .toList(),
+          selectedValue: _sourceTab,
+          onChanged: (next) => setState(() => _sourceTab = next),
         ),
         SizedBox(height: sp.md),
         ...items.map((tool) {
@@ -360,11 +392,9 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                         const OxBadge(label: '高危', tone: OxBadgeTone.danger),
                         SizedBox(width: sp.xs),
                       ],
-                      Switch(
+                      OxSwitch(
                         value: tool.enabled,
-                        activeThumbColor: tool.dangerous
-                            ? t.colors.danger
-                            : t.colors.accent,
+                        semanticLabel: tool.name,
                         onChanged: (v) async {
                           if (v && tool.dangerous) {
                             final ok = await OxDialog.confirm(
@@ -377,7 +407,6 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                             );
                             if (!ok) return;
                           }
-                          // 对话框关闭期间页面可能已被销毁，setState 前必须确认。
                           if (!mounted) return;
                           setState(() => tool.enabled = v);
                         },

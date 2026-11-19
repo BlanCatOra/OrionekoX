@@ -3,6 +3,9 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/about/feedback_logs_page.dart';
+import 'package:orionekox/features/about/shortcuts_page.dart';
+import 'package:orionekox/features/about/update_check_page.dart';
 
 /// 关于页。
 ///
@@ -21,7 +24,6 @@ class AboutPage extends StatelessWidget {
       subtitle: '$oxAppVersionLabel · AGPL-3.0-or-later',
       children: [
         OxCard(
-          highlighted: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -45,8 +47,46 @@ class AboutPage extends StatelessWidget {
           child: Column(
             children: [
               OxListTile(
+                title: '检查更新',
+                subtitle: oxAppVersionLabel,
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const UpdateCheckPage(),
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: '快捷键速查',
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ShortcutsPage(),
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: '反馈与日志',
+                showChevron: true,
+                showDivider: false,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const FeedbackLogsPage(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
                 title: '开源协议',
                 subtitle: 'GNU Affero General Public License v3.0 or later',
+                showChevron: true,
                 onTap: () => OxSheet.show<void>(
                   context,
                   title: 'AGPL-3.0-or-later 摘要',
@@ -67,6 +107,7 @@ class AboutPage extends StatelessWidget {
               const OxListTile(
                 title: '致谢',
                 subtitle: '开源社区与全部参与测试、审阅的贡献者',
+                showDivider: false,
               ),
             ],
           ),

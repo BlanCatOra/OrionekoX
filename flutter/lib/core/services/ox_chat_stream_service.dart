@@ -286,9 +286,11 @@ class OxChatStreamService {
       final req = await client.postUrl(endpoint);
       if (handle.cancelled) return;
       headers.forEach((k, v) => req.headers.set(k, v));
+      final payloadBytes = utf8.encode(jsonEncode(body));
       req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
       req.headers.contentType = ContentType.json;
-      req.write(jsonEncode(body));
+      req.contentLength = payloadBytes.length;
+      req.add(payloadBytes);
 
       final resp = await req.close();
       if (handle.cancelled) return;

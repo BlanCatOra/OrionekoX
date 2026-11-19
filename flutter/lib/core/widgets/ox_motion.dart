@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 
 enum OxMotionPriority { page, overlay, local, control }
 
@@ -75,7 +78,8 @@ class OxMotionScope extends InheritedWidget {
   bool updateShouldNotify(OxMotionScope oldWidget) => config != oldWidget.config;
 }
 
-class OxCollapsible extends StatelessWidget {
+/// 连续高度折叠容器（无宽度跳变，支持快速反转中断，减弱动效直切）。
+class OxCollapsible extends StatefulWidget {
   const OxCollapsible({
     super.key,
     required this.expanded,
@@ -86,14 +90,225 @@ class OxCollapsible extends StatelessWidget {
   final Widget child;
 
   @override
+  State<OxCollapsible> createState() => _OxCollapsibleState();
+}
+
+class _OxCollapsibleState extends State<OxCollapsible>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final CurvedAnimation _sizeCurve;
+  late final CurvedAnimation _opacityCurve;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+      reverseDuration: const Duration(milliseconds: 170),
+      value: widget.expanded ? 1.0 : 0.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed && mounted) {
+          setState(() {});
+        }
+      });
+    _sizeCurve = CurvedAnimation(
+      parent: _ctrl,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _opacityCurve = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Interval(0.15, 1.0, curve: Curves.easeOut),
+      reverseCurve: Curves.easeIn,
+    );
+  }
+
+  @override
+  void didUpdateWidget(OxCollapsible oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.expanded == oldWidget.expanded) return;
+    final motion = OxMotionScope.of(context);
+    final enter = motion.scale(const Duration(milliseconds: 220));
+    if (enter == Duration.zero) {
+      _ctrl.value = widget.expanded ? 1.0 : 0.0;
+    } else if (widget.expanded) {
+      _ctrl.duration = enter;
+      _ctrl.forward();
+    } else {
+      _ctrl.reverseDuration = motion.scale(const Duration(milliseconds: 170));
+      _ctrl.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _sizeCurve.dispose();
+    _opacityCurve.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final motion = OxMotionScope.of(context);
-    return AnimatedCrossFade(
-      duration: motion.scale(const Duration(milliseconds: 220)),
-      firstChild: const SizedBox.shrink(),
-      secondChild: child,
-      crossFadeState:
-          expanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+    if (!motion.enabled || motion.reduceMotion) {
+      return widget.expanded ? widget.child : const SizedBox.shrink();
+    }
+    if (!widget.expanded && _ctrl.isDismissed) {
+      return const SizedBox.shrink();
+    }
+    return ClipRect(
+      child: SizeTransition(
+        alignment: Alignment.topCenter,
+        sizeFactor: _sizeCurve,
+        child: FadeTransition(
+          opacity: _opacityCurve,
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// 分页标签切换平滑容器：顶部对齐防止高度跳动，减弱动效直切。
+class OxAnimatedTabBody extends StatelessWidget {
+  const OxAnimatedTabBody({
+    super.key,
+    required this.tabKey,
+    required this.child,
+  });
+
+  final Object tabKey;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = OxMotionScope.of(context);
+    final duration = motion.scale(const Duration(milliseconds: 190));
+    final keyedChild = KeyedSubtree(
+      key: ValueKey<Object>(tabKey),
+      child: child,
+    );
+    if (duration == Duration.zero) {
+      return keyedChild;
+    }
+    return AnimatedSwitcher(
+      duration: duration,
+      reverseDuration: motion.scale(const Duration(milliseconds: 130)),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (currentChild, previousChildren) {
+        return Stack(
+          alignment: Alignment.topCenter,
+          children: <Widget>[
+            ...previousChildren,
+            ?currentChild,
+          ],
+        );
+      },
+      transitionBuilder: (childWidget, animation) {
+        final slide = Tween<Offset>(
+          begin: const Offset(0, 0.02),
+          end: Offset.zero,
+        ).animate(animation);
+        return FadeTransition(
+          opacity: animation,
+          child: SlideTransition(position: slide, child: childWidget),
+        );
+      },
+      child: keyedChild,
+    );
+  }
+}
+
+/// 轻量化三点矩阵脉冲加载指示器（对应点阵反馈；减弱动效即时保持静态）。
+class OxDotMatrixPulse extends StatefulWidget {
+  const OxDotMatrixPulse({
+    super.key,
+    this.color,
+    this.dotSize = 4.5,
+  });
+
+  final Color? color;
+  final double dotSize;
+
+  @override
+  State<OxDotMatrixPulse> createState() => _OxDotMatrixPulseState();
+}
+
+class _OxDotMatrixPulseState extends State<OxDotMatrixPulse>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 960),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = OxMotionScope.of(context);
+    final baseColor = widget.color ?? OxThemeScope.of(context).colors.accent;
+    final reduce = !motion.enabled || motion.reduceMotion;
+
+    if (reduce) {
+      if (_ctrl.isAnimating) _ctrl.stop();
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: List<Widget>.generate(3, (i) {
+          return Container(
+            width: widget.dotSize,
+            height: widget.dotSize,
+            margin: EdgeInsets.only(right: i < 2 ? 3.0 : 0),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: baseColor.withValues(alpha: i == 1 ? 0.9 : 0.45),
+            ),
+          );
+        }),
+      );
+    }
+
+    if (!_ctrl.isAnimating) _ctrl.repeat();
+
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List<Widget>.generate(3, (i) {
+            final phase = (_ctrl.value - i * 0.18) % 1.0;
+            final wave = 0.5 + 0.5 * math.sin(phase * math.pi * 2);
+            final scale = 0.72 + 0.36 * wave;
+            final alpha = 0.35 + 0.65 * wave;
+            return Container(
+              margin: EdgeInsets.only(right: i < 2 ? 3.0 : 0),
+              child: Transform.scale(
+                scale: scale,
+                child: Container(
+                  width: widget.dotSize,
+                  height: widget.dotSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: baseColor.withValues(alpha: alpha),
+                  ),
+                ),
+              ),
+            );
+          }),
+        );
+      },
     );
   }
 }
@@ -118,6 +333,10 @@ class _OxFadeSlideInState extends State<OxFadeSlideIn> {
   @override
   void initState() {
     super.initState();
+    if (widget.delayMs <= 0) {
+      _visible = true;
+      return;
+    }
     Future<void>.delayed(Duration(milliseconds: widget.delayMs), () {
       if (mounted) setState(() => _visible = true);
     });
@@ -132,9 +351,11 @@ class _OxFadeSlideInState extends State<OxFadeSlideIn> {
     return AnimatedOpacity(
       opacity: _visible ? 1.0 : 0.0,
       duration: duration,
+      curve: Curves.easeOutCubic,
       child: AnimatedSlide(
         offset: _visible ? Offset.zero : const Offset(0, 0.03),
         duration: duration,
+        curve: Curves.easeOutCubic,
         child: widget.child,
       ),
     );
@@ -160,6 +381,7 @@ class OxSavePulse extends StatelessWidget {
     return AnimatedScale(
       scale: active ? 1.03 : 1.0,
       duration: duration,
+      curve: Curves.easeOutBack,
       child: child,
     );
   }

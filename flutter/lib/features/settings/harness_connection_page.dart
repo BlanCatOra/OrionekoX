@@ -295,6 +295,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       trailing: OxButton(
         label: '保存',
         tone: OxButtonTone.primary,
+        size: OxButtonSize.compact,
         busy: _saving,
         onPressed: _saving ? null : _saveAndClose,
       ),
@@ -342,27 +343,27 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             ],
           ),
           SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.xs + 2,
-            runSpacing: sp.xs + 2,
-            children: _backends.map((id) {
-              final selected = _harness == id;
-              return OxButton(
-                label: _backendDisplayName(id),
-                tone: selected ? OxButtonTone.primary : OxButtonTone.secondary,
-                onPressed: () {
-                  if (_harness == id) return;
-                  _probeEpoch += 1;
-                  setState(() {
-                    _harness = id;
-                    _testing = false;
-                    _probeCapability = null;
-                    _probeErrorMessage = null;
-                    _lastTestedFingerprint = '';
-                  });
-                },
-              );
-            }).toList(),
+          OxChoiceChipGroup<String>(
+            items: _backends
+                .map(
+                  (id) => OxSegmentItem<String>(
+                    value: id,
+                    label: _backendDisplayName(id),
+                  ),
+                )
+                .toList(),
+            selectedValue: _harness,
+            onChanged: (id) {
+              if (_harness == id) return;
+              _probeEpoch += 1;
+              setState(() {
+                _harness = id;
+                _testing = false;
+                _probeCapability = null;
+                _probeErrorMessage = null;
+                _lastTestedFingerprint = '';
+              });
+            },
           ),
         ],
       ),
@@ -436,9 +437,16 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             style: t.typography.body.copyWith(color: detailColor),
           ),
           SizedBox(height: sp.sm),
+          if (_testing) ...[
+            const OxBlueFlutedGlassBanner(
+              label: '正在向桥接端点发起健康检查…',
+            ),
+            SizedBox(height: sp.sm),
+          ],
           OxButton(
             label: _testing ? '正在测试…' : '测试连接',
             tone: OxButtonTone.secondary,
+            size: OxButtonSize.compact,
             busy: _testing,
             onPressed: hasEndpoint && !_testing ? _testConnection : null,
           ),
@@ -470,25 +478,23 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             overflow: TextOverflow.ellipsis,
           ),
           SizedBox(height: sp.xs),
-          Wrap(
-            spacing: sp.xs + 2,
-            runSpacing: sp.xs + 2,
-            children: _authModes.map((mode) {
-              final id = mode['id']!;
-              return OxButton(
-                label: mode['label']!,
-                tone: _authType == id
-                    ? OxButtonTone.primary
-                    : OxButtonTone.secondary,
-                onPressed: () {
-                  if (_authType == id) return;
-                  setState(() {
-                    _authType = id;
-                    _probeErrorMessage = null;
-                  });
-                },
-              );
-            }).toList(),
+          OxChoiceChipGroup<String>(
+            items: _authModes
+                .map(
+                  (mode) => OxSegmentItem<String>(
+                    value: mode['id']!,
+                    label: mode['label']!,
+                  ),
+                )
+                .toList(),
+            selectedValue: _authType,
+            onChanged: (id) {
+              if (_authType == id) return;
+              setState(() {
+                _authType = id;
+                _probeErrorMessage = null;
+              });
+            },
           ),
           if (_authType == 'header') ...[
             SizedBox(height: sp.sm),

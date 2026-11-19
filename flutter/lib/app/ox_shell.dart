@@ -11,6 +11,7 @@ import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -58,6 +59,7 @@ import 'package:orionekox/features/integrations/automation_rules_page.dart';
 import 'package:orionekox/features/integrations/external_connections_page.dart';
 import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
+import 'package:orionekox/features/life/life_hub_page.dart';
 import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
 import 'package:orionekox/features/memory/memory_diff_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
@@ -65,17 +67,14 @@ import 'package:orionekox/features/memory/memory_timeline_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 import 'package:orionekox/features/notifications/notifications_page.dart';
-import 'package:orionekox/features/onboarding/onboarding_variants_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
-import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
 import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
-import 'package:orionekox/features/tools/tools_page.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 
@@ -105,14 +104,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final AnimationController _subRouteCtrl;
   late final AnimationController _destFadeCtrl;
   late final AnimationController _moreMenuCtrl;
-  final TextEditingController _deepLinkCtrl = TextEditingController(
-    text: 'ox://memory/recall',
-  );
 
   final GlobalKey<OxV4DevicesPageState> _devicesPageKey =
       GlobalKey<OxV4DevicesPageState>();
   bool _moreMenuOpen = false;
-  bool _showAdvancedSettings = false;
   bool _devicesInPairMode = false;
   int _focusChatEpoch = 0;
   double _dragStartX = 0.0;
@@ -248,7 +243,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatRuntime.flushDraftNow();
     _chatRuntime.dispose();
     _lifecycle.detach();
-    _deepLinkCtrl.dispose();
     super.dispose();
   }
 
@@ -282,6 +276,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _openDrawer() {
+    FocusManager.instance.primaryFocus?.unfocus();
     _closeMoreMenu();
     final motion = widget.providers.motion;
     if (!motion.enabled || motion.reduceMotion) {
@@ -515,7 +510,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     activeSub?.subRoute == OxSubRouteId.terminal;
                 final overlaySecondary = _isOverlaySecondaryView;
                 final rootSubActive = activeSub != null && !overlaySecondary;
-                final drawerMaxW = math.min(media.size.width - 28.0, 365.0);
+                final drawerMaxW = math.min(media.size.width * 0.80, 336.0);
                 final screenW = media.size.width <= 0 ? 400.0 : media.size.width;
                 final shellCanPop = widget.router.hasSubRoute ||
                     _isDevicesPairSubView ||
@@ -703,9 +698,42 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                                 .scale(
                                                               const Duration(
                                                                 milliseconds:
-                                                                    180,
+                                                                    200,
                                                               ),
                                                             ),
+                                                            switchInCurve: Curves
+                                                                .easeOutCubic,
+                                                            switchOutCurve:
+                                                                Curves
+                                                                    .easeInCubic,
+                                                            transitionBuilder: (
+                                                              childWidget,
+                                                              animation,
+                                                            ) {
+                                                              final slide = Tween<
+                                                                  Offset>(
+                                                                begin:
+                                                                    const Offset(
+                                                                  0.05,
+                                                                  0,
+                                                                ),
+                                                                end:
+                                                                    Offset.zero,
+                                                              ).animate(
+                                                                animation,
+                                                              );
+                                                              return FadeTransition(
+                                                                opacity:
+                                                                    animation,
+                                                                child:
+                                                                    SlideTransition(
+                                                                  position:
+                                                                      slide,
+                                                                  child:
+                                                                      childWidget,
+                                                                ),
+                                                              );
+                                                            },
                                                             child:
                                                                 _cachedOverlayWidget!,
                                                           ),
@@ -1004,7 +1032,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                   28,
                                                   22,
                                                   16,
-                                                  0.28 * progress,
+                                                  0.36 * progress,
                                                 ),
                                               ),
                                             ),
@@ -1075,11 +1103,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final topInset = MediaQuery.paddingOf(context).top;
     final isPaper = t.id == 'paper_ink';
 
+    final sp = t.spacing;
     final bgColor = isDarkTerminal
         ? const Color(0xFF0E0F0D)
-        : (isPaper ? const Color(0xF5FBF9F3) : c.surface);
-    final borderColor =
-        isDarkTerminal ? const Color(0x14FFFFFF) : c.border;
+        : (isPaper ? const Color(0xEBFAF8F2) : c.surface);
+    final borderColor = isDarkTerminal
+        ? const Color(0x14FFFFFF)
+        : c.border.withValues(alpha: 0.72);
     final fgColor = isDarkTerminal ? const Color(0xFFE8E5DC) : c.inkPrimary;
     final mutedFg = isDarkTerminal ? const Color(0xFFC2BAAA) : c.inkSecondary;
 
@@ -1093,7 +1123,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onTap: () => _devicesPageKey.currentState?.exitPairView(),
           child: Container(
             constraints: const BoxConstraints(minHeight: 44, minWidth: 64),
-            padding: const EdgeInsets.symmetric(horizontal: 4),
             alignment: Alignment.centerLeft,
             child: Text(
               '‹ 设备',
@@ -1115,20 +1144,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onTap: _returnFromToolTerminal,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44, minWidth: 64),
-            padding: const EdgeInsets.symmetric(horizontal: 4),
             alignment: Alignment.centerLeft,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '‹ 对话',
-                  style: t.typography.body.copyWith(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                    color: fgColor,
-                  ),
-                ),
-              ],
+            child: Text(
+              '‹ 对话',
+              style: t.typography.body.copyWith(
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+                color: fgColor,
+              ),
             ),
           ),
         ),
@@ -1142,16 +1165,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onTap: _openDrawer,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 2),
             alignment: Alignment.centerLeft,
             child: Text(
               'OrionekoX',
               style: t.typography.topBarTitle.copyWith(
                 fontFamily: displayFontFamily,
                 fontFamilyFallback: serifCjkFallback,
-                fontSize: 23,
+                fontSize: 22.5,
                 fontWeight: FontWeight.w700,
-                letterSpacing: -0.9,
+                letterSpacing: -0.8,
                 color: fgColor,
               ),
             ),
@@ -1167,7 +1189,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onTap: _openDrawer,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
             alignment: Alignment.centerLeft,
             child: Text(
               _destinationTitle(_activeDestination),
@@ -1181,12 +1202,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       );
     }
 
+    final double rightPad = math.max(4.0, sp.pageHorizontal - 12.0);
     final bar = Container(
       height: 54 + topInset,
-      padding: EdgeInsets.fromLTRB(16, topInset, 12, 0),
+      padding: EdgeInsets.fromLTRB(sp.pageHorizontal, topInset, rightPad, 0),
       decoration: BoxDecoration(
         color: bgColor,
-        border: Border(bottom: BorderSide(color: borderColor)),
+        border: Border(bottom: BorderSide(color: borderColor, width: 0.8)),
       ),
       child: Stack(
         alignment: Alignment.center,
@@ -1266,22 +1288,34 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (dest == OxV4NavDestination.chat) {
       items.addAll([
         _popoverMenuItem(t, '新对话', '+', itemFg, _createNewChat),
-        _popoverMenuItem(t, '模型与密钥', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.providers);
-        }),
-        _popoverMenuItem(t, '配对新设备', '', itemFg, _openDevicePairing),
-        _popoverMenuItem(t, '会话列表', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.chatSessions);
-        }),
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }),
         _popoverMenuItem(t, '上下文治理', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.contextGovernance);
         }),
-        _popoverMenuItem(t, '工具与执行链', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.toolChain);
-        }),
+        Divider(height: 8, color: menuBorder),
+        _popoverMenuItem(
+          t,
+          '全局搜索',
+          '',
+          itemFg,
+          () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => SearchPage(
+                providers: widget.providers,
+                runtime: _chatRuntime,
+              ),
+            ),
+          ),
+        ),
+        _popoverMenuItem(
+          t,
+          '外观 (${_themeLabel(widget.providers.themeController.value)})',
+          '',
+          itemFg,
+          _cycleTheme,
+        ),
       ]);
     } else if (dest == OxV4NavDestination.terminal) {
       items.addAll([
@@ -1296,37 +1330,30 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '文件传输', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.fileTransfer);
         }),
-        _popoverMenuItem(t, '容器管理', '', itemFg, () {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => ContainerManagePage(providers: widget.providers),
-            ),
-          );
-        }),
       ]);
     } else if (dest == OxV4NavDestination.apps) {
       items.addAll([
-        _popoverMenuItem(t, '配对新设备', '', itemFg, _openDevicePairing),
-        _popoverMenuItem(t, '我的收藏', '', itemFg, () {
+        _popoverMenuItem(t, '生活记录库', '', itemFg, () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => LifeHubPage(providers: widget.providers),
+            ),
+          );
+        }),
+        _popoverMenuItem(t, '资料与收藏', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.lifeCollection);
         }),
         _popoverMenuItem(t, '记忆系统', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.memoryWorkbench);
         }),
-        _popoverMenuItem(t, '工作区文件', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.workspaceFiles);
-        }),
       ]);
     } else if (dest == OxV4NavDestination.devices) {
       items.addAll([
         _popoverMenuItem(t, '输入 6 位码配对', '', itemFg, _openDevicePairing),
-        _popoverMenuItem(t, '跨端与导出工作台', '', itemFg, () {
+        _popoverMenuItem(t, '跨端与导出', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.crossPlatform);
         }),
-        _popoverMenuItem(t, '外部连接', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.externalConnections);
-        }),
-        _popoverMenuItem(t, '全局连接状态', '', itemFg, () {
+        _popoverMenuItem(t, '连接状态', '', itemFg, () {
           _openConnectionInspector(context);
         }),
       ]);
@@ -1335,43 +1362,29 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '外观中心', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.appearanceCenter);
         }),
-        _popoverMenuItem(t, '诊断信息', '', itemFg, () {
+        _popoverMenuItem(t, '开发者诊断', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.diagnostics);
         }),
-      ]);
-    }
-
-    items.add(
-      Divider(height: 8, color: menuBorder),
-    );
-    items.add(
-      _popoverMenuItem(
-        t,
-        '全局搜索',
-        '',
-        itemFg,
-        () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => SearchPage(
-              providers: widget.providers,
-              runtime: _chatRuntime,
+        Divider(height: 8, color: menuBorder),
+        _popoverMenuItem(
+          t,
+          '全局搜索',
+          '',
+          itemFg,
+          () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => SearchPage(
+                providers: widget.providers,
+                runtime: _chatRuntime,
+              ),
             ),
           ),
         ),
-      ),
-    );
-    items.add(
-      _popoverMenuItem(
-        t,
-        '切换主题 (${_themeLabel(widget.providers.themeController.value)})',
-        '',
-        itemFg,
-        _cycleTheme,
-      ),
-    );
+      ]);
+    }
 
     final card = Container(
-      width: 196,
+      width: 174,
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: menuBg,
@@ -1586,24 +1599,55 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
+  Widget _settingsSectionHeader(OxThemeTokens t, String label) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+      child: Text(
+        label,
+        style: t.typography.label.copyWith(
+          fontSize: 12,
+          color: t.colors.inkMuted,
+          fontWeight: FontWeight.w500,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
+
+  Widget _trailingValueText(OxThemeTokens t, String value) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 132),
+      child: Text(
+        value,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: t.typography.bodyMuted.copyWith(
+          fontSize: 13,
+          color: t.colors.inkMuted,
+        ),
+      ),
+    );
+  }
+
   Widget _buildSettingsHub(BuildContext context, OxThemeTokens t) {
     final sp = t.spacing;
-    final c = t.colors;
     final motion = widget.providers.motion;
     final reduceMotion = !motion.enabled || motion.reduceMotion;
+    final activeProvider = widget.providers.activeProvider;
+    final providerReady = activeProvider?.isConfigured ?? false;
 
     return SafeArea(
       top: false,
       child: ListView(
         padding: EdgeInsets.fromLTRB(
-          18,
-          12,
-          18,
-          sp.xl + 20,
+          sp.pageHorizontal,
+          14,
+          sp.pageHorizontal,
+          sp.xl + 24,
         ),
         children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.only(bottom: 16),
             child: Text(
               '设置',
               style: t.typography.resolvedPageTitle.copyWith(
@@ -1612,27 +1656,38 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ),
             ),
           ),
+          _settingsSectionHeader(t, '偏好'),
           OxCard(
             chamfered: false,
             padding: EdgeInsets.zero,
             child: Column(
               children: [
                 OxListTile(
-                  title: '默认起始页',
-                  subtitle:
-                      '当前：${_startupRootLabel(widget.providers.defaultStartupRoot)}',
+                  title: '外观与主题',
                   trailing: OxButton(
-                    label: '选择',
+                    label: _themeLabel(widget.providers.themeController.value),
                     tone: OxButtonTone.tintedCapsule,
-                    onPressed: () => _openStartupRootSheet(context),
+                    size: OxButtonSize.compact,
+                    onPressed: _cycleTheme,
                   ),
+                  showChevron: true,
+                  onTap: () =>
+                      widget.router.pushSubRoute(OxSubRouteId.appearanceHub),
+                ),
+                OxListTile(
+                  title: '默认起始页',
+                  trailing: _trailingValueText(
+                    t,
+                    _startupRootLabel(widget.providers.defaultStartupRoot),
+                  ),
+                  showChevron: true,
                   onTap: () => _openStartupRootSheet(context),
                 ),
                 OxListTile(
                   title: '减弱动效',
-                  subtitle: '停用胶囊形变、模糊过渡与棱纹扫描动画',
-                  trailing: Switch(
+                  trailing: OxSwitch(
                     value: reduceMotion,
+                    semanticLabel: '减弱动效',
                     onChanged: (v) {
                       widget.providers.updateMotion(
                         motion.copyWith(reduceMotion: v, enabled: true),
@@ -1641,309 +1696,142 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                   ),
                 ),
                 OxListTile(
-                  title: '外观主题',
-                  subtitle: '当前：${_themeLabel(widget.providers.themeController.value)}',
-                  trailing: OxButton(
-                    label: '切换',
-                    tone: OxButtonTone.tintedCapsule,
-                    onPressed: _cycleTheme,
-                  ),
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.appearanceCenter),
-                ),
-                OxListTile(
                   title: '日志导出自动脱敏',
-                  subtitle: '仅在本地工作区保留凭据与索引',
                   showDivider: false,
-                  trailing: Switch(
+                  trailing: OxSwitch(
                     value: widget.providers.redactLogs,
+                    semanticLabel: '日志导出自动脱敏',
                     onChanged: widget.providers.updateRedactLogs,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
+          _settingsSectionHeader(t, '模型与智能体'),
           OxCard(
             chamfered: false,
             padding: EdgeInsets.zero,
             child: Column(
               children: [
                 OxListTile(
-                  title: '模型服务商与 API 密钥',
-                  subtitle: widget.providers.activeProvider == null
-                      ? '未配置模型服务商'
-                      : '${widget.providers.activeProvider!.name} · ${widget.providers.activeProvider!.selectedModel}',
+                  title: '模型与 API 密钥',
+                  subtitle: activeProvider == null
+                      ? null
+                      : '${activeProvider.name} · ${activeProvider.selectedModel}',
                   trailing: OxBadge(
-                    label: (widget.providers.activeProvider?.isConfigured ??
-                            false)
-                        ? '已就绪'
-                        : '待配置',
-                    tone:
-                        (widget.providers.activeProvider?.isConfigured ?? false)
-                            ? OxBadgeTone.success
-                            : OxBadgeTone.accent,
+                    label: providerReady ? '已就绪' : '待配置',
+                    tone: providerReady
+                        ? OxBadgeTone.success
+                        : OxBadgeTone.accent,
                   ),
+                  showChevron: true,
                   onTap: () =>
                       widget.router.pushSubRoute(OxSubRouteId.providers),
                 ),
                 OxListTile(
-                  title: 'Agent 与人设工作区',
-                  subtitle: '模型配置、agents.md / memory.md / soul.md',
+                  title: '智能体与人设',
+                  trailing: _trailingValueText(
+                    t,
+                    widget.providers.currentAgent.name,
+                  ),
+                  showChevron: true,
                   onTap: () =>
                       widget.router.pushSubRoute(OxSubRouteId.agentWorkspace),
                 ),
                 OxListTile(
-                  title: '当前 Agent 与 Harness 桥接',
-                  subtitle: widget.providers.currentAgent.name,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.agentDetail),
-                ),
-                OxListTile(
-                  title: '设备配对与局域网协同',
-                  subtitle: widget.providers.wirelessPairing.hasTarget
-                      ? widget.providers.wirelessPairing.target
-                      : '管理主机与 6 位码配对',
-                  onTap: () => _selectDestination(OxV4NavDestination.devices),
-                ),
-                OxListTile(
                   title: '工具、MCP 与执行链',
-                  subtitle: '工具权限矩阵与 MCP 服务管理',
+                  showChevron: true,
                   onTap: () =>
                       widget.router.pushSubRoute(OxSubRouteId.toolChain),
                 ),
                 OxListTile(
                   title: '上下文治理',
-                  subtitle: '请求快照、Token 预算与压缩',
+                  showChevron: true,
                   showDivider: false,
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.contextGovernance),
+                  onTap: () => widget.router
+                      .pushSubRoute(OxSubRouteId.contextGovernance),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
+          _settingsSectionHeader(t, '工作空间与数据'),
           OxCard(
             chamfered: false,
             padding: EdgeInsets.zero,
             child: Column(
               children: [
                 OxListTile(
-                  title: '外观、字体与壁纸',
-                  subtitle: '主题编辑器、字体缩放、壁纸与动效参数',
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.appearanceHub),
-                ),
-                OxListTile(
                   title: '记忆系统',
-                  subtitle: 'Markdown 事实源与 SQLite FTS 索引',
+                  showChevron: true,
                   onTap: () =>
                       widget.router.pushSubRoute(OxSubRouteId.memoryWorkbench),
                 ),
                 OxListTile(
                   title: '工作区与资料',
-                  subtitle: '文件对象、差异与附件状态',
+                  showChevron: true,
                   onTap: () =>
                       widget.router.pushSubRoute(OxSubRouteId.workspaceFiles),
                 ),
                 OxListTile(
-                  title: '终端与容器设置',
-                  subtitle: '字号、光标、历史、文件传输与容器管理',
+                  title: '终端与容器',
+                  showChevron: true,
                   onTap: () =>
                       widget.router.pushSubRoute(OxSubRouteId.terminalSettings),
                 ),
                 OxListTile(
-                  title: '数据、备份与安全',
-                  subtitle: '加密备份导出、凭据库、隐私与诊断',
-                  onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.dataSecurityHub),
-                ),
-                OxListTile(
                   title: '自动化与外部连接',
-                  subtitle: '触发规则、Webhook 与外部服务',
+                  showChevron: true,
                   onTap: () =>
                       widget.router.pushSubRoute(OxSubRouteId.automationRules),
                 ),
                 OxListTile(
-                  title: '关于与系统工具',
-                  subtitle: '通知、全局搜索、首用引导、无障碍与快捷键',
+                  title: '数据、备份与隐私',
+                  showChevron: true,
                   showDivider: false,
                   onTap: () =>
-                      widget.router.pushSubRoute(OxSubRouteId.about),
+                      widget.router.pushSubRoute(OxSubRouteId.dataSecurityHub),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
+          _settingsSectionHeader(t, '系统'),
           OxCard(
             chamfered: false,
             padding: EdgeInsets.zero,
             child: Column(
               children: [
                 OxListTile(
-                  title: '更多系统页面与调试入口',
-                  subtitle: _showAdvancedSettings ? '点击收起' : '深链跳转、全部外观子页、日志与画廊',
-                  showDivider: _showAdvancedSettings,
-                  trailing: OxIcon(
-                    _showAdvancedSettings
-                        ? OxIconGlyph.chevronDown
-                        : OxIconGlyph.chevronRight,
-                    size: 16,
-                    color: c.inkMuted,
-                  ),
-                  onTap: () => setState(
-                    () => _showAdvancedSettings = !_showAdvancedSettings,
+                  title: '通知与语音',
+                  showChevron: true,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          NotificationsPage(providers: widget.providers),
+                    ),
                   ),
                 ),
-                if (_showAdvancedSettings) ...[
-                  Padding(
-                    padding: EdgeInsets.all(sp.md),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: OxTextField(
-                            controller: _deepLinkCtrl,
-                            hint: 'ox://chat/s9 或 ox://settings/appearance',
-                            mono: true,
-                          ),
-                        ),
-                        SizedBox(width: sp.sm),
-                        OxButton(
-                          label: '打开',
-                          onPressed: () =>
-                              widget.router.openDeepLink(_deepLinkCtrl.text),
-                        ),
-                      ],
-                    ),
-                  ),
-                  OxListTile(
-                    title: '通知与语音链',
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            NotificationsPage(providers: widget.providers),
-                      ),
-                    ),
-                  ),
-                  OxListTile(
-                    title: '全局搜索',
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => SearchPage(
-                          providers: widget.providers,
-                          runtime: _chatRuntime,
-                        ),
-                      ),
-                    ),
-                  ),
-                  OxListTile(
-                    title: '首用引导',
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            OnboardingVariantsPage(providers: widget.providers),
-                      ),
-                    ),
-                  ),
-                  OxListTile(
-                    title: '容器与终端',
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            ContainerManagePage(providers: widget.providers),
-                      ),
-                    ),
-                  ),
-                  OxListTile(
-                    title: '工具与 MCP 列表',
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ToolsPage(providers: widget.providers),
-                      ),
-                    ),
-                  ),
-                  OxListTile(
-                    title: '主题编辑器',
-                    onTap: () => widget.router
-                        .pushSubRoute(OxSubRouteId.appearanceThemeEditor),
-                  ),
-                  OxListTile(
-                    title: '壁纸',
-                    onTap: () => widget.router
-                        .pushSubRoute(OxSubRouteId.appearanceWallpaper),
-                  ),
-                  OxListTile(
-                    title: '字体',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.appearanceFont),
-                  ),
-                  OxListTile(
-                    title: '动效',
-                    onTap: () => widget.router
-                        .pushSubRoute(OxSubRouteId.appearanceMotion),
-                  ),
-                  OxListTile(
-                    title: 'Agent 模板',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.agentTemplate),
-                  ),
-                  OxListTile(
-                    title: '外部连接',
-                    onTap: () => widget.router
-                        .pushSubRoute(OxSubRouteId.externalConnections),
-                  ),
-                  OxListTile(
-                    title: '终端历史',
-                    onTap: () => widget.router
-                        .pushSubRoute(OxSubRouteId.terminalHistory),
-                  ),
-                  OxListTile(
-                    title: '文件传输',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.fileTransfer),
-                  ),
-                  OxListTile(
-                    title: '无障碍',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.accessibility),
-                  ),
-                  OxListTile(
-                    title: '快捷键',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.shortcuts),
-                  ),
-                  OxListTile(
-                    title: '检查更新',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.updateCheck),
-                  ),
-                  OxListTile(
-                    title: '反馈与日志',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.feedbackLogs),
-                  ),
-                  OxListTile(
-                    title: '主题预设库',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.themePresets),
-                  ),
-                  OxListTile(
-                    title: '数据使用概览',
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.dataOverview),
-                  ),
-                  OxListTile(
-                    title: '组件画廊',
-                    onTap: () => widget.router
-                        .pushSubRoute(OxSubRouteId.componentGallery),
-                  ),
-                  OxListTile(
-                    title: '状态画廊',
-                    showDivider: false,
-                    onTap: () =>
-                        widget.router.pushSubRoute(OxSubRouteId.stateGallery),
-                  ),
-                ],
+                OxListTile(
+                  title: '无障碍',
+                  showChevron: true,
+                  onTap: () =>
+                      widget.router.pushSubRoute(OxSubRouteId.accessibility),
+                ),
+                OxListTile(
+                  title: '开发者诊断',
+                  showChevron: true,
+                  onTap: () =>
+                      widget.router.pushSubRoute(OxSubRouteId.diagnostics),
+                ),
+                OxListTile(
+                  title: '关于 OrionekoX',
+                  trailing: _trailingValueText(t, oxAppVersionLabel),
+                  showChevron: true,
+                  showDivider: false,
+                  onTap: () => widget.router.pushSubRoute(OxSubRouteId.about),
+                ),
               ],
             ),
           ),
@@ -2077,7 +1965,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           discovery: OxDeviceDiscoveryService(),
         );
       case OxSubRouteId.diagnostics:
-        return DiagnosticsPage(providers: widget.providers);
+        return DiagnosticsPage(
+          providers: widget.providers,
+          onOpenDeepLink: widget.router.openDeepLink,
+        );
       case OxSubRouteId.mcpServers:
         return McpServersPage(providers: widget.providers);
       case OxSubRouteId.skillsManage:

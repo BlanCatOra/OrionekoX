@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -6,7 +8,7 @@ import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:ox_glass/ox_glass.dart';
+import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 
 class ProvidersPage extends StatefulWidget {
   const ProvidersPage({super.key, this.providersState});
@@ -336,18 +338,20 @@ class _ProvidersPageState extends State<ProvidersPage> {
                         ? Padding(
                             padding: EdgeInsets.only(bottom: sp.md),
                             child: _testing
-                                ? const OxLoadingState(
-                                    title: '连接测试中',
-                                    stage: '校验端点与模型列表',
+                                ? const OxBlueFlutedGlassBanner(
+                                    label: '正在校验端点与可用模型…',
                                   )
                                 : (_lastTestOk == true
                                     ? OxCard(
-                                        highlighted: true,
                                         child: Row(
                                           children: [
                                             Expanded(
-                                              child: Text(_lastTestDetail),
+                                              child: Text(
+                                                _lastTestDetail,
+                                                style: t.typography.body,
+                                              ),
                                             ),
+                                            SizedBox(width: sp.sm),
                                             const OxBadge(
                                               label: '可用',
                                               tone: OxBadgeTone.success,
@@ -368,34 +372,31 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   ),
                   Text('服务商', style: t.typography.sectionTitle),
                   SizedBox(height: sp.sm),
-                  Wrap(
-                    spacing: sp.sm,
-                    runSpacing: sp.sm,
-                    children: [
-                      ...List<Widget>.generate(providers.length, (i) {
-                        return OxButton(
-                          label: providers[i].name,
-                          tone: i == _selectedProviderIndex
-                              ? OxButtonTone.primary
-                              : OxButtonTone.secondary,
-                          onPressed: () {
-                            setState(() {
-                              _selectedProviderIndex = i;
-                              _lastSaveOk = null;
-                              _lastSaveDetail = '';
-                              _lastTestOk = null;
-                              _syncDraftFromSelected();
-                            });
-                            _store.setActiveProvider(providers[i].id);
-                          },
-                        );
-                      }),
-                      OxButton(
-                        label: '+ 自定义',
-                        tone: OxButtonTone.ghost,
-                        onPressed: _openAddProviderSheet,
+                  OxChoiceChipGroup<int>(
+                    items: List<OxSegmentItem<int>>.generate(
+                      providers.length,
+                      (i) => OxSegmentItem<int>(
+                        value: i,
+                        label: providers[i].name,
                       ),
-                    ],
+                    ),
+                    selectedValue: _selectedProviderIndex,
+                    onChanged: (i) {
+                      setState(() {
+                        _selectedProviderIndex = i;
+                        _lastSaveOk = null;
+                        _lastSaveDetail = '';
+                        _lastTestOk = null;
+                        _syncDraftFromSelected();
+                      });
+                      _store.setActiveProvider(providers[i].id);
+                    },
+                    trailing: OxButton(
+                      label: '+ 自定义',
+                      tone: OxButtonTone.tintedCapsule,
+                      size: OxButtonSize.compact,
+                      onPressed: _openAddProviderSheet,
+                    ),
                   ),
                   SizedBox(height: sp.sectionGap),
                   _buildCapabilityFitCard(t),
@@ -420,8 +421,17 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Widget _buildTopBar(OxThemeTokens t, {bool hasProviders = true}) {
     final c = t.colors;
     final sp = t.spacing;
-    final inner = SizedBox(
+    final isPaper = t.id == 'paper_ink';
+
+    final bar = Container(
       height: sp.topBarHeight,
+      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+      decoration: BoxDecoration(
+        color: isPaper ? const Color(0xEBFAF8F2) : c.surface,
+        border: Border(
+          bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+        ),
+      ),
       child: Row(
         children: [
           const OxTopBarBackAction(),
@@ -447,8 +457,18 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
           if (hasProviders) ...[
             OxButton(
+              label: '测试连接',
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: (_testingProviderId != null || _saving)
+                  ? null
+                  : _runTest,
+            ),
+            SizedBox(width: sp.sm),
+            OxButton(
               label: '保存',
               tone: OxButtonTone.primary,
+              size: OxButtonSize.compact,
               busy: _saving,
               onPressed: _saving
                   ? null
@@ -456,43 +476,21 @@ class _ProvidersPageState extends State<ProvidersPage> {
                       _saveCurrentProvider();
                     },
             ),
-            SizedBox(width: sp.sm),
-            OxButton(
-              label: '测试连接',
-              tone: OxButtonTone.secondary,
-              onPressed: (_testingProviderId != null || _saving)
-                  ? null
-                  : _runTest,
-            ),
           ],
         ],
       ),
     );
 
-    if (t.glass.blurSigma > 0) {
-      return OxGlassSurface(
-        blurSigma: t.glass.blurSigma,
-        saturation: t.glass.saturation,
-        borderRadius: BorderRadius.zero,
-        tintColor: c.glassTint,
-        fallbackColor: c.surface,
-        borderColor: c.glassBorder,
-        borderWidth: t.glass.borderWidth,
-        innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.none,
-        padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-        child: inner,
+    if (oxGlassEnabled && t.glass.blurSigma > 0) {
+      return ClipRect(
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+          child: bar,
+        ),
       );
     }
 
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(bottom: BorderSide(color: c.border)),
-      ),
-      child: inner,
-    );
+    return bar;
   }
 
   Widget _buildCapabilityFitCard(OxThemeTokens t) {
@@ -547,22 +545,21 @@ class _ProvidersPageState extends State<ProvidersPage> {
         children: [
           Text('连接配置', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
-          Text('Protocol', style: t.typography.bodyMuted),
-          SizedBox(height: sp.xs),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
-            children: OxProviderRegistry.selectableProtocolIds.map((protoId) {
-              return OxButton(
-                label: OxProviderRegistry.displayNameOf(protoId),
-                tone: _draftProtocol == protoId
-                    ? OxButtonTone.primary
-                    : OxButtonTone.secondary,
-                onPressed: () => setState(() => _draftProtocol = protoId),
-              );
-            }).toList(),
+          Text('协议', style: t.typography.label),
+          SizedBox(height: sp.xs + 2),
+          OxChoiceChipGroup<String>(
+            items: OxProviderRegistry.selectableProtocolIds
+                .map(
+                  (protoId) => OxSegmentItem<String>(
+                    value: protoId,
+                    label: OxProviderRegistry.displayNameOf(protoId),
+                  ),
+                )
+                .toList(),
+            selectedValue: _draftProtocol,
+            onChanged: (protoId) => setState(() => _draftProtocol = protoId),
           ),
-          SizedBox(height: sp.sm),
+          SizedBox(height: sp.md),
           OxTextField(
             label: 'API Endpoint',
             controller: _endpointCtrl,
@@ -587,24 +584,18 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
           if (_current.models.isNotEmpty) ...[
             SizedBox(height: sp.sm),
-            Wrap(
-              spacing: sp.sm,
-              runSpacing: sp.sm,
-              children: _current.models.map((m) {
-                return OxButton(
-                  label: m,
-                  tone: _draftModel == m
-                      ? OxButtonTone.primary
-                      : OxButtonTone.ghost,
-                  onPressed: () {
-                    setState(() {
-                      _draftModel = m;
-                      _modelCtrl.text = m;
-                    });
-                    _saveCurrentProvider();
-                  },
-                );
-              }).toList(),
+            OxChoiceChipGroup<String>(
+              items: _current.models
+                  .map((m) => OxSegmentItem<String>(value: m, label: m))
+                  .toList(),
+              selectedValue: _draftModel,
+              onChanged: (m) {
+                setState(() {
+                  _draftModel = m;
+                  _modelCtrl.text = m;
+                });
+                _saveCurrentProvider();
+              },
             ),
           ],
         ],
@@ -620,21 +611,19 @@ class _ProvidersPageState extends State<ProvidersPage> {
         children: [
           Text('高级参数', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
-            children: <String>['low', 'medium', 'high'].map((level) {
-              return OxButton(
-                label: '思考: $level',
-                tone: _thinkingLevel == level
-                    ? OxButtonTone.primary
-                    : OxButtonTone.secondary,
-                onPressed: () {
-                  setState(() => _thinkingLevel = level);
-                  _saveCurrentProvider();
-                },
-              );
-            }).toList(),
+          Text('思考强度', style: t.typography.label),
+          SizedBox(height: sp.xs + 2),
+          OxSegmentedControl<String>(
+            items: const <OxSegmentItem<String>>[
+              OxSegmentItem(value: 'low', label: 'low'),
+              OxSegmentItem(value: 'medium', label: 'medium'),
+              OxSegmentItem(value: 'high', label: 'high'),
+            ],
+            selectedValue: _thinkingLevel,
+            onChanged: (level) {
+              setState(() => _thinkingLevel = level);
+              _saveCurrentProvider();
+            },
           ),
           SizedBox(height: sp.sm),
           OxListTile(
@@ -642,7 +631,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
             subtitle: '$_timeoutSec 秒',
             trailing: OxButton(
               label: _timeoutSec == 30 ? '改为 60s' : '改为 30s',
-              tone: OxButtonTone.ghost,
+              tone: OxButtonTone.tintedCapsule,
+              size: OxButtonSize.compact,
               onPressed: () {
                 setState(() => _timeoutSec = _timeoutSec == 30 ? 60 : 30);
                 _saveCurrentProvider();
@@ -652,9 +642,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
           OxListTile(
             title: '失败重试次数',
             subtitle: '最多 $_maxRetries 次',
+            showDivider: false,
             trailing: OxButton(
               label: '+1',
-              tone: OxButtonTone.ghost,
+              tone: OxButtonTone.tintedCapsule,
+              size: OxButtonSize.compact,
               onPressed: () {
                 setState(() => _maxRetries = (_maxRetries + 1) % 4);
                 _saveCurrentProvider();

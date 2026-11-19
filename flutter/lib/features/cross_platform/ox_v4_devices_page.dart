@@ -306,7 +306,12 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: ListView(
-            padding: EdgeInsets.fromLTRB(18, 12, 18, bottomPad),
+            padding: EdgeInsets.fromLTRB(
+              t.spacing.pageHorizontal,
+              14,
+              t.spacing.pageHorizontal,
+              bottomPad,
+            ),
             children: _inPairView
                 ? _buildPairViewChildren(context, t)
                 : _buildDevicesOverviewChildren(context, t),
@@ -441,6 +446,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                 OxButton(
                   label: pairing.hasTarget ? '重新配对' : '配对',
                   tone: OxButtonTone.tintedCapsule,
+                  size: OxButtonSize.compact,
                   onPressed: () => enterPairView(
                     presetEndpoint: pairing.hasTarget ? pairing.target : null,
                   ),
@@ -459,19 +465,6 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                       : (pairing.state == OxWirelessState.paired
                           ? OxBadgeTone.accent
                           : OxBadgeTone.neutral),
-                ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          PermissionsPage(providers: widget.providers),
-                    ),
-                  ),
-                  child: const OxBadge(
-                    label: 'Shizuku 与系统权限通道 ›',
-                    tone: OxBadgeTone.accent,
-                  ),
                 ),
                 if (pairing.hasTarget)
                   GestureDetector(
@@ -500,6 +493,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
           OxButton(
             label: _scanning ? '扫描中…' : '扫描局域网',
             tone: OxButtonTone.tintedCapsule,
+            size: OxButtonSize.compact,
             onPressed: _scanning ? null : _scanLanHosts,
           ),
         ],
@@ -521,7 +515,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
       if (_discovered == null && !_scanning)
         _DeviceSurfaceCard(
           child: Text(
-            '点击「扫描局域网」查找同一网络下的 Ox Host 节点，或点击右上角「配对设备」直接输入地址与 6 位配对码。',
+            '扫描同网段节点，或点击「配对设备」直接输入地址与 6 位码。',
             style: t.typography.bodyMuted.copyWith(fontSize: 13),
           ),
         )
@@ -552,6 +546,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                 OxButton(
                   label: '配对',
                   tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
                   onPressed: () =>
                       enterPairView(presetEndpoint: host.endpoint),
                 ),
@@ -560,29 +555,39 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
           ),
           const SizedBox(height: 10),
         ],
-      const SizedBox(height: 8),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => CrossPlatformPage(
-                providers: widget.providers,
-                discovery: widget.discovery,
+      const SizedBox(height: 18),
+      Text(
+        '跨端与系统通道',
+        style: t.typography.sectionTitle.copyWith(fontSize: 16),
+      ),
+      const SizedBox(height: 10),
+      OxCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            OxListTile(
+              title: 'Shizuku 与系统权限通道',
+              showChevron: true,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PermissionsPage(providers: widget.providers),
+                ),
               ),
             ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-            child: Text(
-              '高级跨端与桌面快捷键设置 ›',
-              style: t.typography.bodyMuted.copyWith(
-                fontSize: 12.5,
-                color: c.inkSecondary,
+            OxListTile(
+              title: '高级跨端与桌面快捷键设置',
+              showChevron: true,
+              showDivider: false,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => CrossPlatformPage(
+                    providers: widget.providers,
+                    discovery: widget.discovery,
+                  ),
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     ];
@@ -718,12 +723,14 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
           OxButton(
             label: '从剪贴板粘贴',
             tone: OxButtonTone.secondary,
+            size: OxButtonSize.compact,
             onPressed: _verifying ? null : _pasteFromClipboard,
           ),
           const SizedBox(width: 10),
           OxButton(
             label: '清空重填',
             tone: OxButtonTone.ghost,
+            size: OxButtonSize.compact,
             onPressed: _verifying
                 ? null
                 : () {

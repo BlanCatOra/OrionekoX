@@ -87,7 +87,6 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
       subtitle: '按氛围而非调色盘微调',
       children: [
         OxCard(
-          highlighted: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -101,16 +100,14 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
           ),
         ),
         SizedBox(height: sp.md),
-        Wrap(
-          spacing: sp.sm,
-          runSpacing: sp.sm,
-          children: <String>['暖纸朱砂', '深空冰蓝', '荧光终端'].map((m) {
-            return OxButton(
-              label: m,
-              tone: _mood == m ? OxButtonTone.primary : OxButtonTone.secondary,
-              onPressed: () => _setMood(m),
-            );
-          }).toList(),
+        OxSegmentedControl<String>(
+          items: const <OxSegmentItem<String>>[
+            OxSegmentItem(value: '暖纸朱砂', label: '暖纸朱砂'),
+            OxSegmentItem(value: '深空冰蓝', label: '深空冰蓝'),
+            OxSegmentItem(value: '荧光终端', label: '荧光终端'),
+          ],
+          selectedValue: _mood,
+          onChanged: _setMood,
         ),
         SizedBox(height: sp.md),
         OxCard(

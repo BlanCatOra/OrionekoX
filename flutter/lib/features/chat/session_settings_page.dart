@@ -91,18 +91,17 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
               children: [
                 Text('绑定智能体 (Agent)', style: t.typography.sectionTitle),
                 SizedBox(height: sp.sm),
-                Wrap(
-                  spacing: sp.sm,
-                  runSpacing: sp.sm,
-                  children: agents.map((ag) {
-                    return OxButton(
-                      label: ag.name,
-                      tone: _agentId == ag.id
-                          ? OxButtonTone.primary
-                          : OxButtonTone.secondary,
-                      onPressed: () => _applyAgentBinding(ag.id),
-                    );
-                  }).toList(),
+                OxChoiceChipGroup<String>(
+                  items: agents
+                      .map(
+                        (ag) => OxSegmentItem<String>(
+                          value: ag.id,
+                          label: ag.name,
+                        ),
+                      )
+                      .toList(),
+                  selectedValue: _agentId,
+                  onChanged: _applyAgentBinding,
                 ),
               ],
             ),
@@ -115,18 +114,17 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
             children: [
               Text('模型覆盖', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
-              Wrap(
-                spacing: sp.sm,
-                runSpacing: sp.sm,
-                children: modelChoices.map((m) {
-                  return OxButton(
-                    label: m.isEmpty ? '跟随 Agent 默认' : m,
-                    tone: _model == m
-                        ? OxButtonTone.primary
-                        : OxButtonTone.secondary,
-                    onPressed: () => _applyModelOverride(m),
-                  );
-                }).toList(),
+              OxChoiceChipGroup<String>(
+                items: modelChoices
+                    .map(
+                      (m) => OxSegmentItem<String>(
+                        value: m,
+                        label: m.isEmpty ? '跟随 Agent 默认' : m,
+                      ),
+                    )
+                    .toList(),
+                selectedValue: _model,
+                onChanged: _applyModelOverride,
               ),
               SizedBox(height: sp.md),
               Row(
@@ -156,7 +154,8 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                 subtitle: _memoryScope,
                 trailing: OxButton(
                   label: '切换',
-                  tone: OxButtonTone.ghost,
+                  tone: OxButtonTone.tintedCapsule,
+                  size: OxButtonSize.compact,
                   onPressed: () => setState(() {
                     _memoryScope = _memoryScope == '全局 + 本会话'
                         ? '仅本会话'
@@ -167,9 +166,10 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
               OxListTile(
                 title: '工具白名单：shell_runner',
                 subtitle: _allowShell ? '允许本会话执行终端命令' : '已禁止',
-                trailing: Switch(
+                showDivider: false,
+                trailing: OxSwitch(
                   value: _allowShell,
-                  activeThumbColor: t.colors.accent,
+                  semanticLabel: '允许终端命令工具',
                   onChanged: (v) => setState(() => _allowShell = v),
                 ),
               ),

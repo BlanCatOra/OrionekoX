@@ -3,7 +3,10 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/terminal/container_manage_page.dart';
+import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
+import 'package:orionekox/features/terminal/terminal_history_page.dart';
 
 /// 终端设置。
 ///
@@ -125,17 +128,15 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                   onChanged: _setFontSize,
                 ),
               ),
-              Wrap(
-                spacing: t.spacing.sm,
-                children: <String>['block', 'bar'].map((c) {
-                  return OxButton(
-                    label: '光标: ${c == 'block' ? '方块' : '竖线'}',
-                    tone: cursor == c
-                        ? OxButtonTone.primary
-                        : OxButtonTone.secondary,
-                    onPressed: () => _setCursor(c),
-                  );
-                }).toList(),
+              Text('光标样式', style: t.typography.label),
+              const SizedBox(height: 8),
+              OxSegmentedControl<String>(
+                items: const <OxSegmentItem<String>>[
+                  OxSegmentItem(value: 'block', label: '光标: 方块'),
+                  OxSegmentItem(value: 'bar', label: '光标: 竖线'),
+                ],
+                selectedValue: cursor,
+                onChanged: _setCursor,
               ),
             ],
           ),
@@ -146,12 +147,53 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
           child: OxListTile(
             title: '滚动缓冲区',
             subtitle: '$scrollback 行',
+            showDivider: false,
             trailing: OxButton(
               label: scrollback == 5000 ? '扩至 10000' : '恢复 5000',
-              tone: OxButtonTone.ghost,
+              tone: OxButtonTone.tintedCapsule,
+              size: OxButtonSize.compact,
               onPressed: () =>
                   _setScrollback(scrollback == 5000 ? 10000 : 5000),
             ),
+          ),
+        ),
+        SizedBox(height: t.spacing.md),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
+                title: '终端会话历史',
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        TerminalHistoryPage(providers: widget.providers),
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: '文件传输',
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        FileTransferPage(providers: widget.providers),
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: '本地容器管理',
+                showChevron: true,
+                showDivider: false,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        ContainerManagePage(providers: widget.providers),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],

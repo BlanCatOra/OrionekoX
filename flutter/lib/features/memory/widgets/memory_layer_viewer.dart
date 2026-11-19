@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 enum MemoryLayerKind { l0Raw, l1Summary, l2Structured, l3LongTerm }
@@ -29,19 +28,17 @@ class MemoryLayerViewer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    return Wrap(
-      spacing: t.spacing.xs + 2,
-      runSpacing: t.spacing.xs + 2,
-      children: MemoryLayerKind.values.map((layer) {
-        return OxButton(
-          label: _label(layer),
-          tone: activeLayer == layer
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => onSelectLayer(layer),
-        );
-      }).toList(),
+    return OxSegmentedControl<MemoryLayerKind>(
+      items: MemoryLayerKind.values
+          .map(
+            (layer) => OxSegmentItem<MemoryLayerKind>(
+              value: layer,
+              label: _label(layer),
+            ),
+          )
+          .toList(),
+      selectedValue: activeLayer,
+      onChanged: onSelectLayer,
     );
   }
 }

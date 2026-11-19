@@ -4,7 +4,6 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:ox_glass/ox_glass.dart';
 
 enum WorkspaceFileKind { code, image, pdf, html }
 
@@ -273,32 +272,28 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     child: Column(
                       children: List<Widget>.generate(_source.length, (i) {
                         final f = _source[i];
-                        return Column(
-                          children: [
-                            OxListTile(
-                              title: f.path,
-                              subtitle: _statusLabel(f.status),
-                              trailing: OxBadge(
-                                label: _statusLabel(f.status),
-                                tone: _statusTone(f.status),
-                              ),
-                              onTap: () {
-                                _current.scrollOffset =
-                                    _previewScrollCtrl.hasClients
-                                        ? _previewScrollCtrl.offset
-                                        : 0.0;
-                                setState(() {
-                                  _selectedIndex = i;
-                                  _editing = false;
-                                  _showDiff = false;
-                                  _imageZoomed = false;
-                                  _editorController.text = f.content;
-                                });
-                              },
-                            ),
-                            if (i < _source.length - 1)
-                              Divider(color: c.border, height: 1),
-                          ],
+                        return OxListTile(
+                          title: f.path,
+                          subtitle: _statusLabel(f.status),
+                          selected: i == _selectedIndex,
+                          showDivider: i < _source.length - 1,
+                          trailing: OxBadge(
+                            label: _statusLabel(f.status),
+                            tone: _statusTone(f.status),
+                          ),
+                          onTap: () {
+                            _current.scrollOffset =
+                                _previewScrollCtrl.hasClients
+                                    ? _previewScrollCtrl.offset
+                                    : 0.0;
+                            setState(() {
+                              _selectedIndex = i;
+                              _editing = false;
+                              _showDiff = false;
+                              _imageZoomed = false;
+                              _editorController.text = f.content;
+                            });
+                          },
                         );
                       }),
                     ),
@@ -353,29 +348,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
       ),
     );
 
-    if (t.glass.blurSigma > 0) {
-      return OxGlassSurface(
-        blurSigma: t.glass.blurSigma,
-        saturation: t.glass.saturation,
-        borderRadius: BorderRadius.zero,
-        tintColor: c.glassTint,
-        fallbackColor: c.surface,
-        borderColor: c.glassBorder,
-        borderWidth: t.glass.borderWidth,
-        innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.none,
+    final borderColor = c.border.withValues(alpha: 0.78);
+    return RepaintBoundary(
+      child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+        decoration: BoxDecoration(
+          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          border: Border(bottom: BorderSide(color: borderColor)),
+        ),
         child: inner,
-      );
-    }
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(bottom: BorderSide(color: c.border)),
       ),
-      child: inner,
     );
   }
 
@@ -427,7 +409,6 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
 
     return OxCard(
-      highlighted: _isEditable,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -441,12 +422,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   tone: _showDiff
                       ? OxButtonTone.primary
                       : OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
                   onPressed: () => setState(() => _showDiff = !_showDiff),
                 ),
               if (_isEditable)
                 OxButton(
                   label: _editing ? '保存版本' : '编辑文件',
                   tone: OxButtonTone.tintedCapsule,
+                  size: OxButtonSize.compact,
                   onPressed: () {
                     setState(() {
                       if (_editing) {
@@ -460,6 +443,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 OxButton(
                   label: _imageZoomed ? '还原尺寸' : '放大查看',
                   tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
                   onPressed: () => setState(() => _imageZoomed = !_imageZoomed),
                 ),
             ],

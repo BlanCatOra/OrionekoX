@@ -92,14 +92,9 @@ abstract final class OxThemes {
     ),
     cardShadows: <BoxShadow>[
       BoxShadow(
-        color: Color(0x0D2A2118),
-        blurRadius: 20,
-        offset: Offset(0, 6),
-      ),
-      BoxShadow(
-        color: Color(0xFFE3DBCE),
-        blurRadius: 0,
-        spreadRadius: 0.5,
+        color: Color(0x0A2A2118),
+        blurRadius: 18,
+        offset: Offset(0, 5),
       ),
     ],
     typography: OxTypographyTokens(
@@ -253,14 +248,9 @@ abstract final class OxThemes {
     ),
     cardShadows: <BoxShadow>[
       BoxShadow(
-        color: Color(0x33000000),
-        blurRadius: 28,
-        offset: Offset(0, 12),
-      ),
-      BoxShadow(
-        color: Color(0x14FFFFFF),
-        blurRadius: 0,
-        spreadRadius: 1,
+        color: Color(0x2E000000),
+        blurRadius: 24,
+        offset: Offset(0, 8),
       ),
     ],
     typography: OxTypographyTokens(
@@ -413,14 +403,9 @@ abstract final class OxThemes {
     ),
     cardShadows: <BoxShadow>[
       BoxShadow(
-        color: Color(0x2E000000),
-        blurRadius: 20,
-        offset: Offset(0, 8),
-      ),
-      BoxShadow(
-        color: Color(0x334A6B4A),
-        blurRadius: 0,
-        spreadRadius: 1,
+        color: Color(0x28000000),
+        blurRadius: 18,
+        offset: Offset(0, 6),
       ),
     ],
     typography: OxTypographyTokens(
@@ -558,10 +543,22 @@ abstract final class OxThemes {
 
   static ThemeData toMaterialTheme(OxThemeTokens tokens) {
     final c = tokens.colors;
+    final PageTransitionsBuilder pageBuilder = tokens.motion.stateMs == 0
+        ? const _ZeroPageTransitionsBuilder()
+        : const _OxParallaxPageTransitionsBuilder();
     return ThemeData(
       brightness: tokens.brightness,
       fontFamily: tokens.id == 'terminal_mono' ? monoFontFamily : uiFontFamily,
       scaffoldBackgroundColor: c.canvas,
+      pageTransitionsTheme: PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.android: pageBuilder,
+          TargetPlatform.iOS: pageBuilder,
+          TargetPlatform.linux: pageBuilder,
+          TargetPlatform.macOS: pageBuilder,
+          TargetPlatform.windows: pageBuilder,
+        },
+      ),
       colorScheme: ColorScheme(
         brightness: tokens.brightness,
         primary: c.accent,
@@ -606,5 +603,57 @@ abstract final class OxThemes {
       dividerColor: c.border,
       extensions: <ThemeExtension<dynamic>>[tokens],
     );
+  }
+}
+
+class _OxParallaxPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _OxParallaxPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final primaryCurve = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    final secondaryCurve = CurvedAnimation(
+      parent: secondaryAnimation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return SlideTransition(
+      position: Tween<Offset>(
+        begin: Offset.zero,
+        end: const Offset(-0.24, 0.0),
+      ).animate(secondaryCurve),
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1.0, 0.0),
+          end: Offset.zero,
+        ).animate(primaryCurve),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _ZeroPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _ZeroPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    return child;
   }
 }

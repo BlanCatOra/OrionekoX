@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/services/memory/ox_memory_store.dart';
-import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/ox_memory_fts_service.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/memory/widgets/memory_layer_viewer.dart';
@@ -317,10 +318,15 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         SizedBox(height: sp.md),
         _buildTabBar(t),
         SizedBox(height: sp.md),
-        if (_tab == _MemoryViewTab.library) _buildLibraryTab(t),
-        if (_tab == _MemoryViewTab.timeline) _buildTimelineTab(t),
-        if (_tab == _MemoryViewTab.recall) _buildRecallTab(t),
-        if (_tab == _MemoryViewTab.markdownSource) _buildMarkdownTab(t),
+        OxAnimatedTabBody(
+          tabKey: _tab,
+          child: switch (_tab) {
+            _MemoryViewTab.library => _buildLibraryTab(t),
+            _MemoryViewTab.timeline => _buildTimelineTab(t),
+            _MemoryViewTab.recall => _buildRecallTab(t),
+            _MemoryViewTab.markdownSource => _buildMarkdownTab(t),
+          },
+        ),
       ],
     );
   }
@@ -328,28 +334,41 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   Widget _buildIndexStatusCard(OxThemeTokens t) {
     final sp = t.spacing;
     return OxCard(
-      highlighted: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Expanded(child: Text('事实源与索引状态')),
+              Expanded(
+                child: Text(
+                  '事实源与索引状态',
+                  style: t.typography.cardTitle,
+                ),
+              ),
               OxBadge(
                 label: _rebuildingIndex ? '重建中' : '已同步',
-                tone: _rebuildingIndex ? OxBadgeTone.warning : OxBadgeTone.success,
+                tone:
+                    _rebuildingIndex ? OxBadgeTone.warning : OxBadgeTone.success,
               ),
             ],
           ),
           SizedBox(height: sp.xs),
           Text(_rebuildStatus, style: t.typography.bodyMuted),
           SizedBox(height: sp.sm),
-          if (_rebuildingIndex)
-            OxLoadingState(title: '重建 SQLite 索引', progress: _rebuildProgress)
-          else
+          if (_rebuildingIndex) ...[
+            OxBlueFlutedGlassBanner(label: _rebuildStatus),
+            SizedBox(height: sp.xs),
+            LinearProgressIndicator(
+              value: _rebuildProgress,
+              minHeight: 4,
+              backgroundColor: t.colors.surfaceSubtle,
+              valueColor: AlwaysStoppedAnimation<Color>(t.colors.accent),
+            ),
+          ] else
             OxButton(
               label: '重建 SQLite 索引',
-              tone: OxButtonTone.secondary,
+              tone: OxButtonTone.tintedCapsule,
+              size: OxButtonSize.compact,
               onPressed: _triggerIndexRebuild,
             ),
         ],
@@ -358,25 +377,18 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }
 
   Widget _buildTabBar(OxThemeTokens t) {
-    final sp = t.spacing;
-    final tabs = <Map<String, Object>>[
-      <String, Object>{'tab': _MemoryViewTab.library, 'label': '分层记忆'},
-      <String, Object>{'tab': _MemoryViewTab.timeline, 'label': '时间线'},
-      <String, Object>{'tab': _MemoryViewTab.recall, 'label': '召回测试'},
-      <String, Object>{'tab': _MemoryViewTab.markdownSource, 'label': 'Markdown 源'},
-    ];
-
-    return Wrap(
-      spacing: sp.xs + 2,
-      runSpacing: sp.xs + 2,
-      children: tabs.map((entry) {
-        final target = entry['tab']! as _MemoryViewTab;
-        return OxButton(
-          label: entry['label']! as String,
-          tone: _tab == target ? OxButtonTone.primary : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = target),
-        );
-      }).toList(),
+    return OxSegmentedControl<_MemoryViewTab>(
+      items: const <OxSegmentItem<_MemoryViewTab>>[
+        OxSegmentItem(value: _MemoryViewTab.library, label: '分层记忆'),
+        OxSegmentItem(value: _MemoryViewTab.timeline, label: '时间线'),
+        OxSegmentItem(value: _MemoryViewTab.recall, label: '召回测试'),
+        OxSegmentItem(
+          value: _MemoryViewTab.markdownSource,
+          label: 'Markdown 源',
+        ),
+      ],
+      selectedValue: _tab,
+      onChanged: (next) => setState(() => _tab = next),
     );
   }
 
@@ -390,12 +402,19 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           onSelectLayer: (next) => setState(() => _layer = next),
         ),
         SizedBox(height: sp.md),
-        ..._source.map((item) {
+        if (_source.isEmpty)
+          OxEmptyState(
+            title: '当前层级暂无记忆条目',
+            actionHint: '进行对话或写入本地记忆后，L0 原文与 L1 摘要会自动生成。',
+            actionLabel: '查看召回测试',
+            onAction: () => setState(() => _tab = _MemoryViewTab.recall),
+          )
+        else
+          ..._source.map((item) {
           final confPct = '${(item.confidence * 100).round()}%';
           return Padding(
             padding: EdgeInsets.only(bottom: sp.sm),
             child: OxCard(
-              highlighted: item.pinned,
               onTap: () => _openCorrectionSheet(item),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -508,7 +527,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             return Padding(
               padding: EdgeInsets.only(bottom: sp.sm),
               child: OxCard(
-                highlighted: score > 0.9,
                 onTap: () => _openCorrectionSheet(h),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
