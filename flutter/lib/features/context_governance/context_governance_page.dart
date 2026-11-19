@@ -261,6 +261,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                 OxButton(
                   label: _refreshing ? '刷新中…' : '刷新',
                   tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
                   busy: _refreshing,
                   onPressed: _refreshing ? null : _refreshContext,
                 ),
@@ -268,6 +269,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                 OxButton(
                   label: _compacting ? '压缩中…' : '压缩',
                   tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
                   busy: _compacting,
                   onPressed: _compacting ? null : _compactContext,
                 ),
@@ -276,6 +278,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
               OxButton(
                 label: _compareMode ? '退出对比' : '对比模式',
                 tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
                 onPressed: () => setState(() => _compareMode = !_compareMode),
               ),
             ],
@@ -401,6 +404,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
           OxButton(
             label: _simulateTightBudget ? '切回 128k 窗口' : '模拟 2k 窄窗口超预算',
             tone: OxButtonTone.ghost,
+            size: OxButtonSize.compact,
             onPressed: () =>
                 setState(() => _simulateTightBudget = !_simulateTightBudget),
           ),
@@ -417,18 +421,19 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
           OxListTile(
             title: '编辑影响：注入已过时记忆',
             subtitle: _includeStaleMemory ? '下一轮将增加 +340 tok' : '当前已自动排除',
-            trailing: Switch(
+            trailing: OxSwitch(
               value: _includeStaleMemory,
-              activeThumbColor: t.colors.accent,
+              semanticLabel: '注入已过时记忆',
               onChanged: (v) => setState(() => _includeStaleMemory = v),
             ),
           ),
           OxListTile(
             title: '编辑影响：压缩工具输出',
             subtitle: _compressToolOutput ? '已节省 250 tok' : '保留完整工具输出 (410 tok)',
-            trailing: Switch(
+            showDivider: false,
+            trailing: OxSwitch(
               value: _compressToolOutput,
-              activeThumbColor: t.colors.accent,
+              semanticLabel: '压缩工具输出',
               onChanged: (v) => setState(() => _compressToolOutput = v),
             ),
           ),
@@ -496,27 +501,20 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   Widget _buildCompareView(OxThemeTokens t) {
     final sp = t.spacing;
     return OxCard(
-      highlighted: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('请求差异对比', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
-            children: <String>['17:04 (v1)', '18:30 (v2)', '19:18 (当前)'].map((tp) {
-              return OxButton(
-                label: tp,
-                tone: (_compareSnapshotA == tp || _compareSnapshotB == tp)
-                    ? OxButtonTone.primary
-                    : OxButtonTone.secondary,
-                onPressed: () => setState(() {
-                  _compareSnapshotA = _compareSnapshotB;
-                  _compareSnapshotB = tp;
-                }),
-              );
-            }).toList(),
+          OxSegmentedControl<String>(
+            items: <String>['17:04 (v1)', '18:30 (v2)', '19:18 (当前)']
+                .map((tp) => OxSegmentItem<String>(value: tp, label: tp))
+                .toList(),
+            selectedValue: _compareSnapshotB,
+            onChanged: (tp) => setState(() {
+              _compareSnapshotA = _compareSnapshotB;
+              _compareSnapshotB = tp;
+            }),
           ),
           SizedBox(height: sp.sm),
           Text('对比：$_compareSnapshotA  →  $_compareSnapshotB',

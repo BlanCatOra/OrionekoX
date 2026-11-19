@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/data_security/privacy_settings_page.dart';
 
 void main() {
@@ -86,7 +87,7 @@ void main() {
   testWidgets('显示真实开关状态', (tester) async {
     providers.updateTelemetry(true);
     await pump(tester, PrivacySettingsPage(providers: providers));
-    final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+    final switches = tester.widgetList<OxSwitch>(find.byType(OxSwitch)).toList();
     expect(switches.length, 2);
     expect(switches[0].value, isTrue, reason: '遥测已开');
     expect(switches[1].value, isTrue, reason: '脱敏默认开');
@@ -96,16 +97,16 @@ void main() {
   testWidgets('切换遥测写回真实状态', (tester) async {
     await pump(tester, PrivacySettingsPage(providers: providers));
     expect(providers.telemetry, isFalse);
-    await tester.tap(find.byType(Switch).first);
+    await tester.tap(find.byType(OxSwitch).first);
     await tester.pump(const Duration(milliseconds: 200));
     expect(providers.telemetry, isTrue);
   });
 
   testWidgets('未传 providers 时保留本地演示行为', (tester) async {
     await pump(tester, const PrivacySettingsPage());
-    await tester.tap(find.byType(Switch).first);
+    await tester.tap(find.byType(OxSwitch).first);
     await tester.pump(const Duration(milliseconds: 200));
-    final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+    final switches = tester.widgetList<OxSwitch>(find.byType(OxSwitch)).toList();
     expect(switches[0].value, isTrue);
     expect(tester.takeException(), isNull);
   });

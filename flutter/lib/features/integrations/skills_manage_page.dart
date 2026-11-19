@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -80,7 +79,6 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
 
   @override
   Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
     final providers = widget.providers;
     final skills = _liveSkills;
     final enabledCount = providers == null
@@ -102,18 +100,19 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
                 OxListTile(
                   title: 'report-writing',
                   subtitle: '来源：本地技能目录 · v1.2',
-                  trailing: Switch(
+                  trailing: OxSwitch(
                     value: _demoReportSkill,
-                    activeThumbColor: t.colors.accent,
+                    semanticLabel: 'report-writing',
                     onChanged: (v) => _toggle('report-writing', v),
                   ),
                 ),
                 OxListTile(
                   title: 'google-sheets',
                   subtitle: '来源：官方扩展 · v2.0',
-                  trailing: Switch(
+                  showDivider: false,
+                  trailing: OxSwitch(
                     value: _demoSheetsSkill,
-                    activeThumbColor: t.colors.accent,
+                    semanticLabel: 'google-sheets',
                     onChanged: (v) => _toggle('google-sheets', v),
                   ),
                 ),
@@ -132,16 +131,17 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (final skill in skills)
+                for (var i = 0; i < skills.length; i++)
                   OxListTile(
-                    title: skill.name,
-                    subtitle: skill.version.isEmpty
-                        ? '来源：${skill.source.label}'
-                        : '来源：${skill.source.label} · ${skill.version}',
-                    trailing: Switch(
-                      value: skill.enabled,
-                      activeThumbColor: t.colors.accent,
-                      onChanged: (v) => _toggle(skill.name, v),
+                    title: skills[i].name,
+                    subtitle: skills[i].version.isEmpty
+                        ? '来源：${skills[i].source.label}'
+                        : '来源：${skills[i].source.label} · ${skills[i].version}',
+                    showDivider: i < skills.length - 1,
+                    trailing: OxSwitch(
+                      value: skills[i].enabled,
+                      semanticLabel: skills[i].name,
+                      onChanged: (v) => _toggle(skills[i].name, v),
                     ),
                   ),
               ],

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 
 class PaperInkAgentEditPage extends StatefulWidget {
   const PaperInkAgentEditPage({
@@ -339,8 +340,6 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
-    final c = t.colors;
-
     return Row(
       children: [
         Expanded(
@@ -363,9 +362,9 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
           ),
         ),
         SizedBox(width: t.spacing.sm),
-        Switch(
+        OxSwitch(
           value: value,
-          activeThumbColor: c.accent,
+          semanticLabel: title,
           onChanged: onChanged,
         ),
       ],

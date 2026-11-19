@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/about/accessibility_page.dart';
 import 'package:orionekox/features/appearance/font_settings_page.dart';
 
@@ -150,7 +151,7 @@ void main() {
       providers.updateHighContrast(true);
       await pump(tester, AccessibilityPage(providers: providers));
       // 找到高对比度开关，其值应为 true。
-      final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+      final switches = tester.widgetList<OxSwitch>(find.byType(OxSwitch)).toList();
       expect(switches.first.value, isTrue);
       expect(tester.takeException(), isNull);
     });
@@ -159,7 +160,7 @@ void main() {
       await pump(tester, AccessibilityPage(providers: providers));
       expect(providers.highContrast, isFalse);
 
-      await tester.tap(find.byType(Switch).first);
+      await tester.tap(find.byType(OxSwitch).first);
       await tester.pump(const Duration(milliseconds: 150));
 
       expect(providers.highContrast, isTrue);
@@ -167,7 +168,7 @@ void main() {
 
     testWidgets('未传 providers 时保持本地状态', (tester) async {
       await pump(tester, const AccessibilityPage());
-      final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+      final switches = tester.widgetList<OxSwitch>(find.byType(OxSwitch)).toList();
       expect(switches.first.value, isFalse);
       expect(tester.takeException(), isNull);
     });

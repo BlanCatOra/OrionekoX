@@ -4,7 +4,6 @@ import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:ox_glass/ox_glass.dart';
 
 enum _VoiceStage {
   idle,
@@ -170,7 +169,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   ),
                   SizedBox(height: sp.sm),
                   OxCard(
-                    highlighted: true,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -190,11 +188,13 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             OxButton(
                               label: '批准执行',
                               tone: OxButtonTone.tintedCapsule,
+                              size: OxButtonSize.compact,
                               onPressed: () {},
                             ),
                             OxButton(
                               label: '拒绝',
                               tone: OxButtonTone.secondary,
+                              size: OxButtonSize.compact,
                               onPressed: () {},
                             ),
                           ],
@@ -245,11 +245,13 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             OxButton(
                               label: '推进语音阶段',
                               tone: OxButtonTone.tintedCapsule,
+                              size: OxButtonSize.compact,
                               onPressed: _advanceVoiceStage,
                             ),
                             OxButton(
                               label: '打断并归零',
                               tone: OxButtonTone.danger,
+                              size: OxButtonSize.compact,
                               onPressed: () =>
                                   setState(() => _voiceStage = _VoiceStage.idle),
                             ),
@@ -266,9 +268,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         OxListTile(
                           title: '麦克风录音权限',
                           subtitle: _micGranted ? '已授权' : '未授权（点击开启）',
-                          trailing: Switch(
+                          trailing: OxSwitch(
                             value: _micGranted,
-                            activeThumbColor: c.accent,
+                            semanticLabel: '麦克风录音权限',
                             onChanged: (v) => setState(() => _micGranted = v),
                           ),
                         ),
@@ -276,9 +278,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           title: '音频焦点与来电暂停',
                           subtitle:
                               '焦点 ${_audioFocusActive ? '占用' : '释放'} · 来电自动暂停 ${_pauseOnCall ? '开启' : '关闭'}',
-                          trailing: Switch(
+                          trailing: OxSwitch(
                             value: _pauseOnCall,
-                            activeThumbColor: c.accent,
+                            semanticLabel: '音频焦点与来电暂停',
                             onChanged: (v) => setState(() => _pauseOnCall = v),
                           ),
                         ),
@@ -286,9 +288,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           title: '蓝牙耳机路由与锁屏控制',
                           subtitle:
                               '${_bluetoothRoute ? '蓝牙设备优先' : '扬声器/有线耳机'} · 锁屏控件 ${_lockScreenControls ? '显示' : '隐藏'}',
-                          trailing: Switch(
+                          showDivider: false,
+                          trailing: OxSwitch(
                             value: _bluetoothRoute,
-                            activeThumbColor: c.accent,
+                            semanticLabel: '蓝牙耳机路由与锁屏控制',
                             onChanged: (v) => setState(() => _bluetoothRoute = v),
                           ),
                         ),
@@ -305,9 +308,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         OxListTile(
                           title: '允许后台运行定时任务',
                           subtitle: '频率：每 6 小时 · 预算上限 50k tok/日',
-                          trailing: Switch(
+                          trailing: OxSwitch(
                             value: _backgroundAllowed,
-                            activeThumbColor: c.accent,
+                            semanticLabel: '允许后台运行定时任务',
                             onChanged: (v) =>
                                 setState(() => _backgroundAllowed = v),
                           ),
@@ -315,9 +318,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         OxListTile(
                           title: '安静时段 23:00–07:00',
                           subtitle: _quietHoursEnabled ? '仅静默记录，不弹窗' : '正常提醒',
-                          trailing: Switch(
+                          showDivider: false,
+                          trailing: OxSwitch(
                             value: _quietHoursEnabled,
-                            activeThumbColor: c.accent,
+                            semanticLabel: '安静时段',
                             onChanged: (v) =>
                                 setState(() => _quietHoursEnabled = v),
                           ),
@@ -367,29 +371,17 @@ class _NotificationsPageState extends State<NotificationsPage> {
       ),
     );
 
-    if (t.glass.blurSigma > 0) {
-      return OxGlassSurface(
-        blurSigma: t.glass.blurSigma,
-        saturation: t.glass.saturation,
-        borderRadius: BorderRadius.zero,
-        tintColor: c.glassTint,
-        fallbackColor: c.surface,
-        borderColor: c.glassBorder,
-        borderWidth: t.glass.borderWidth,
-        innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.none,
+    return RepaintBoundary(
+      child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+        decoration: BoxDecoration(
+          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          border: Border(
+            bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+          ),
+        ),
         child: inner,
-      );
-    }
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(bottom: BorderSide(color: c.border)),
       ),
-      child: inner,
     );
   }
 }

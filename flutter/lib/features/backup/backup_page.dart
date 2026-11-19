@@ -4,7 +4,6 @@ import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:ox_glass/ox_glass.dart';
 
 enum ExportScope { all, selectedAgent, settingsOnly }
 
@@ -173,18 +172,17 @@ class _BackupPageState extends State<BackupPage> {
                       children: [
                         Text('导出配置与归档', style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
-                        Wrap(
-                          spacing: sp.sm,
-                          runSpacing: sp.sm,
-                          children: ExportScope.values.map((s) {
-                            return OxButton(
-                              label: _scopeLabel(s),
-                              tone: _scope == s
-                                  ? OxButtonTone.primary
-                                  : OxButtonTone.secondary,
-                              onPressed: () => setState(() => _scope = s),
-                            );
-                          }).toList(),
+                        OxSegmentedControl<ExportScope>(
+                          items: ExportScope.values
+                              .map(
+                                (s) => OxSegmentItem<ExportScope>(
+                                  value: s,
+                                  label: _scopeLabel(s),
+                                ),
+                              )
+                              .toList(),
+                          selectedValue: _scope,
+                          onChanged: (s) => setState(() => _scope = s),
                         ),
                         SizedBox(height: sp.md),
                         OxButton(
@@ -204,7 +202,6 @@ class _BackupPageState extends State<BackupPage> {
                   ),
                   SizedBox(height: sp.sectionGap),
                   OxCard(
-                    highlighted: true,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -368,29 +365,17 @@ class _BackupPageState extends State<BackupPage> {
       ),
     );
 
-    if (t.glass.blurSigma > 0) {
-      return OxGlassSurface(
-        blurSigma: t.glass.blurSigma,
-        saturation: t.glass.saturation,
-        borderRadius: BorderRadius.zero,
-        tintColor: c.glassTint,
-        fallbackColor: c.surface,
-        borderColor: c.glassBorder,
-        borderWidth: t.glass.borderWidth,
-        innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.none,
+    return RepaintBoundary(
+      child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+        decoration: BoxDecoration(
+          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          border: Border(
+            bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+          ),
+        ),
         child: inner,
-      );
-    }
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(bottom: BorderSide(color: c.border)),
       ),
-      child: inner,
     );
   }
 }

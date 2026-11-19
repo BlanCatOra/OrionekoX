@@ -4,6 +4,7 @@ import 'package:orionekox/core/services/agents/ox_file_templates.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -270,33 +271,29 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       children: [
         _buildTopTabs(t),
         SizedBox(height: sp.md),
-        if (_tab == _AgentTab.list) _buildListTab(t),
-        if (_tab == _AgentTab.personaAndDocs) _buildPersonaDocsTab(t),
-        if (_tab == _AgentTab.quiz) _buildQuizTab(t),
-        if (_tab == _AgentTab.stats) _buildStatsTab(t),
+        OxAnimatedTabBody(
+          tabKey: _tab,
+          child: switch (_tab) {
+            _AgentTab.list => _buildListTab(t),
+            _AgentTab.personaAndDocs => _buildPersonaDocsTab(t),
+            _AgentTab.quiz => _buildQuizTab(t),
+            _AgentTab.stats => _buildStatsTab(t),
+          },
+        ),
       ],
     );
   }
 
   Widget _buildTopTabs(OxThemeTokens t) {
-    final sp = t.spacing;
-    final tabs = <Map<String, Object>>[
-      <String, Object>{'tab': _AgentTab.list, 'label': 'Agent 列表'},
-      <String, Object>{'tab': _AgentTab.personaAndDocs, 'label': '人设与设定文件'},
-      <String, Object>{'tab': _AgentTab.quiz, 'label': '性格问卷 (12题)'},
-      <String, Object>{'tab': _AgentTab.stats, 'label': '使用统计'},
-    ];
-    return Wrap(
-      spacing: sp.xs + 2,
-      runSpacing: sp.xs + 2,
-      children: tabs.map((entry) {
-        final tab = entry['tab']! as _AgentTab;
-        return OxButton(
-          label: entry['label']! as String,
-          tone: _tab == tab ? OxButtonTone.primary : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = tab),
-        );
-      }).toList(),
+    return OxChoiceChipGroup<_AgentTab>(
+      items: const <OxSegmentItem<_AgentTab>>[
+        OxSegmentItem(value: _AgentTab.list, label: 'Agent 列表'),
+        OxSegmentItem(value: _AgentTab.personaAndDocs, label: '人设与设定文件'),
+        OxSegmentItem(value: _AgentTab.quiz, label: '性格问卷 (12题)'),
+        OxSegmentItem(value: _AgentTab.stats, label: '使用统计'),
+      ],
+      selectedValue: _tab,
+      onChanged: (tab) => setState(() => _tab = tab),
     );
   }
 
@@ -314,6 +311,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
             OxButton(
               label: _gridCards ? '切为列表视图' : '切为卡片视图',
               tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
               onPressed: () => setState(() => _gridCards = !_gridCards),
             ),
           ],
@@ -441,22 +439,15 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         SizedBox(height: sp.md),
         Text('四个设定文件（按 Agent 隔离）', style: t.typography.sectionTitle),
         SizedBox(height: sp.sm),
-        Wrap(
-          spacing: sp.xs + 2,
-          runSpacing: sp.xs + 2,
-          children: _current.docs.keys.map((key) {
-            return OxButton(
-              label: key,
-              tone: _activeDocKey == key
-                  ? OxButtonTone.primary
-                  : OxButtonTone.secondary,
-              onPressed: () => setState(() => _activeDocKey = key),
-            );
-          }).toList(),
+        OxChoiceChipGroup<String>(
+          items: _current.docs.keys
+              .map((key) => OxSegmentItem<String>(value: key, label: key))
+              .toList(),
+          selectedValue: _activeDocKey,
+          onChanged: (key) => setState(() => _activeDocKey = key),
         ),
         SizedBox(height: sp.sm),
         OxCard(
-          highlighted: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -710,42 +701,33 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               OxBadge(label: stepTitles[step], tone: OxBadgeTone.accent),
               SizedBox(height: sp.md),
               if (step == 0)
-                Wrap(
-                  spacing: sp.sm,
-                  children: <String>['NX', 'AI', 'OX', 'DEV'].map((code) {
-                    return OxButton(
-                      label: '裁切头像: $code',
-                      tone: avatarCode == code
-                          ? OxButtonTone.primary
-                          : OxButtonTone.secondary,
-                      onPressed: () => setSheetState(() => avatarCode = code),
-                    );
-                  }).toList(),
+                OxChoiceChipGroup<String>(
+                  items: <String>['NX', 'AI', 'OX', 'DEV']
+                      .map((code) =>
+                          OxSegmentItem<String>(value: code, label: '裁切头像: $code'))
+                      .toList(),
+                  selectedValue: avatarCode,
+                  onChanged: (code) => setSheetState(() => avatarCode = code),
                 )
               else if (step == 1)
                 OxTextField(label: 'Agent 名称', controller: nameCtrl)
               else if (step == 2)
-                Wrap(
-                  spacing: sp.sm,
-                  children: <String>['gemini-2.5-pro', 'claude-3-7-sonnet']
-                      .map((m) {
-                    return OxButton(
-                      label: m,
-                      tone: model == m
-                          ? OxButtonTone.primary
-                          : OxButtonTone.secondary,
-                      onPressed: () => setSheetState(() => model = m),
-                    );
-                  }).toList(),
+                OxSegmentedControl<String>(
+                  items: <String>['gemini-2.5-pro', 'claude-3-7-sonnet']
+                      .map((m) => OxSegmentItem<String>(value: m, label: m))
+                      .toList(),
+                  selectedValue: model,
+                  onChanged: (m) => setSheetState(() => model = m),
                 )
               else if (step == 3)
                 OxTextField(label: '初始系统指令', controller: promptCtrl, maxLines: 3)
               else if (step == 4)
                 OxListTile(
                   title: 'workspace_reader (读文件)',
-                  trailing: Switch(
+                  showDivider: false,
+                  trailing: OxSwitch(
                     value: allowReader,
-                    activeThumbColor: t.colors.accent,
+                    semanticLabel: 'workspace_reader',
                     onChanged: (v) => setSheetState(() => allowReader = v),
                   ),
                 )

@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -63,7 +62,6 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
 
   @override
   Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
     return OxPageScaffold(
       title: '无障碍设置',
       subtitle: '对比度与读屏优化',
@@ -75,18 +73,19 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
               OxListTile(
                 title: '增强边框对比度',
                 subtitle: '提高卡片与按钮边界辨识度',
-                trailing: Switch(
+                trailing: OxSwitch(
                   value: _highContrast,
-                  activeThumbColor: t.colors.accent,
+                  semanticLabel: '增强边框对比度',
                   onChanged: _setHighContrast,
                 ),
               ),
               OxListTile(
                 title: '语义标签增强',
                 subtitle: '为图标按钮补充屏幕阅读器描述',
-                trailing: Switch(
+                showDivider: false,
+                trailing: OxSwitch(
                   value: _semanticLabels,
-                  activeThumbColor: t.colors.accent,
+                  semanticLabel: '语义标签增强',
                   onChanged: _setSemanticLabels,
                 ),
               ),

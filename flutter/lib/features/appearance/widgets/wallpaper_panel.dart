@@ -82,27 +82,21 @@ class WallpaperPanel extends StatelessWidget {
             ],
           ),
           SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
-            children: _presets.map((p) {
-              return OxButton(
-                label: p,
-                tone: config.wallpaperPreset == p && customPath == null
-                    ? OxButtonTone.primary
-                    : OxButtonTone.secondary,
-                onPressed: () => onChanged(
-                  config.copyWith(
-                    wallpaperPreset: p,
-                    clearCustomWallpaperPath: true,
-                    extensions: <String, dynamic>{
-                      ...config.extensions,
-                      'unavailableWallpaperImage': null,
-                    },
-                  ),
-                ),
-              );
-            }).toList(),
+          OxChoiceChipGroup<String>(
+            items: _presets
+                .map((p) => OxSegmentItem<String>(value: p, label: p))
+                .toList(),
+            selectedValue: customPath == null ? config.wallpaperPreset : '',
+            onChanged: (p) => onChanged(
+              config.copyWith(
+                wallpaperPreset: p,
+                clearCustomWallpaperPath: true,
+                extensions: <String, dynamic>{
+                  ...config.extensions,
+                  'unavailableWallpaperImage': null,
+                },
+              ),
+            ),
           ),
           if (customNotice != null) ...[
             SizedBox(height: sp.xs),
@@ -135,41 +129,28 @@ class WallpaperPanel extends StatelessWidget {
           SizedBox(height: sp.sm),
           Text('裁切区域', style: t.typography.label),
           SizedBox(height: sp.xs),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.xs,
-            children: OxWallpaperCropMode.values.map((mode) {
-              final label = switch (mode) {
-                OxWallpaperCropMode.center => '居中裁切',
-                OxWallpaperCropMode.topFocus => '顶部对齐',
-                OxWallpaperCropMode.fullFit => '完整适应',
-              };
-              return OxButton(
-                label: label,
-                tone: config.wallpaperCrop == mode
-                    ? OxButtonTone.primary
-                    : OxButtonTone.ghost,
-                onPressed: () =>
-                    onChanged(config.copyWith(wallpaperCrop: mode)),
-              );
-            }).toList(),
+          OxSegmentedControl<OxWallpaperCropMode>(
+            items: const <OxSegmentItem<OxWallpaperCropMode>>[
+              OxSegmentItem(value: OxWallpaperCropMode.center, label: '居中裁切'),
+              OxSegmentItem(value: OxWallpaperCropMode.topFocus, label: '顶部对齐'),
+              OxSegmentItem(value: OxWallpaperCropMode.fullFit, label: '完整适应'),
+            ],
+            selectedValue: config.wallpaperCrop,
+            onChanged: (mode) =>
+                onChanged(config.copyWith(wallpaperCrop: mode)),
           ),
           SizedBox(height: sp.sm),
           Text('按页面覆盖', style: t.typography.label),
           SizedBox(height: sp.xs),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.xs,
-            children: <String>['全局生效', '仅首页与对话', '按页面独立'].map((scope) {
-              return OxButton(
-                label: scope,
-                tone: config.wallpaperPageOverride == scope
-                    ? OxButtonTone.primary
-                    : OxButtonTone.ghost,
-                onPressed: () =>
-                    onChanged(config.copyWith(wallpaperPageOverride: scope)),
-              );
-            }).toList(),
+          OxSegmentedControl<String>(
+            items: const <OxSegmentItem<String>>[
+              OxSegmentItem(value: '全局生效', label: '全局生效'),
+              OxSegmentItem(value: '仅首页与对话', label: '仅首页与对话'),
+              OxSegmentItem(value: '按页面独立', label: '按页面独立'),
+            ],
+            selectedValue: config.wallpaperPageOverride,
+            onChanged: (scope) =>
+                onChanged(config.copyWith(wallpaperPageOverride: scope)),
           ),
           SizedBox(height: sp.sm),
           Text(

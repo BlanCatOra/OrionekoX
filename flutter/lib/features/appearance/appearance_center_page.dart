@@ -575,6 +575,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                               child: OxButton(
                                 label: '恢复继承',
                                 tone: OxButtonTone.ghost,
+                                size: OxButtonSize.compact,
                                 onPressed: _resetInherited,
                               ),
                             ),
@@ -584,6 +585,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                 child: OxButton(
                                   label: '取消',
                                   tone: OxButtonTone.secondary,
+                                  size: OxButtonSize.compact,
                                   onPressed: _cancelDraft,
                                 ),
                               ),
@@ -593,6 +595,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                               child: OxButton(
                                 label: _hasUnsavedDraft ? '保存方案' : '已保存',
                                 tone: OxButtonTone.tintedCapsule,
+                                size: OxButtonSize.compact,
                                 onPressed: _hasUnsavedDraft
                                     ? _commitSave
                                     : null,

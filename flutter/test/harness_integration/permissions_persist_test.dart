@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/data_security/permissions_page.dart';
 
 void main() {
@@ -95,7 +96,8 @@ void main() {
       providers.updatePermFsWrite(true);
       providers.updatePermExecCmd(true);
       await pump(tester, PermissionsPage(providers: providers));
-      final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+      final switches =
+          tester.widgetList<OxSwitch>(find.byType(OxSwitch)).toList();
       expect(switches.length, 3);
       expect(switches[0].value, isTrue, reason: '写文件已开');
       expect(switches[1].value, isTrue, reason: '网络默认开');
@@ -105,16 +107,17 @@ void main() {
     testWidgets('切换开关写回真实状态', (tester) async {
       await pump(tester, PermissionsPage(providers: providers));
       expect(providers.permFsWrite, isFalse);
-      await tester.tap(find.byType(Switch).first);
+      await tester.tap(find.byType(OxSwitch).first);
       await tester.pump(const Duration(milliseconds: 200));
       expect(providers.permFsWrite, isTrue);
     });
 
     testWidgets('未传 providers 时保留本地演示行为', (tester) async {
       await pump(tester, const PermissionsPage());
-      await tester.tap(find.byType(Switch).first);
+      await tester.tap(find.byType(OxSwitch).first);
       await tester.pump(const Duration(milliseconds: 200));
-      final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+      final switches =
+          tester.widgetList<OxSwitch>(find.byType(OxSwitch)).toList();
       expect(switches[0].value, isTrue);
       expect(tester.takeException(), isNull);
     });

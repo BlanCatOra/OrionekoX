@@ -99,7 +99,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
           : '${targetAgent.name} · ${targetAgent.usesHarness ? oxHarnessLabel(targetAgent.harness) : '本地模型'}',
       children: [
         OxCard(
-          highlighted: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -170,32 +169,30 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   activeColor: t.colors.accent,
                   onChanged: (v) => _updateSampling(temperature: v),
                 ),
-                Wrap(
-                  spacing: sp.sm,
-                  runSpacing: sp.sm,
-                  children: <String>['auto', 'always', 'never'].map((policy) {
-                    return OxButton(
-                      label: _toolPolicyLabel(policy),
-                      tone: targetAgent.toolPolicy == policy
-                          ? OxButtonTone.primary
-                          : OxButtonTone.secondary,
-                      onPressed: () => _updateSampling(toolPolicy: policy),
-                    );
-                  }).toList(),
+                OxSegmentedControl<String>(
+                  items: <String>['auto', 'always', 'never']
+                      .map(
+                        (policy) => OxSegmentItem<String>(
+                          value: policy,
+                          label: _toolPolicyLabel(policy),
+                        ),
+                      )
+                      .toList(),
+                  selectedValue: targetAgent.toolPolicy,
+                  onChanged: (policy) => _updateSampling(toolPolicy: policy),
                 ),
                 SizedBox(height: sp.sm),
-                Wrap(
-                  spacing: sp.sm,
-                  runSpacing: sp.sm,
-                  children: <int>[1024, 4096, 8192, 16384].map((tokens) {
-                    return OxButton(
-                      label: '$tokens',
-                      tone: targetAgent.maxTokens == tokens
-                          ? OxButtonTone.primary
-                          : OxButtonTone.secondary,
-                      onPressed: () => _updateSampling(maxTokens: tokens),
-                    );
-                  }).toList(),
+                OxSegmentedControl<int>(
+                  items: <int>[1024, 4096, 8192, 16384]
+                      .map(
+                        (tokens) => OxSegmentItem<int>(
+                          value: tokens,
+                          label: '$tokens',
+                        ),
+                      )
+                      .toList(),
+                  selectedValue: targetAgent.maxTokens,
+                  onChanged: (tokens) => _updateSampling(maxTokens: tokens),
                 ),
               ],
             ),
@@ -209,11 +206,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
               OxListTile(
                 title: '编辑 Agent',
                 subtitle: '暖纸朱砂 / 深空冰蓝 / 荧光终端三种变体',
-                trailing: Icon(
-                  Icons.chevron_right,
-                  size: 18,
-                  color: t.colors.inkMuted,
-                ),
+                showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => AgentEditVariantsPage(
@@ -226,7 +219,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
               OxListTile(
                 title: '结构化人设编辑器',
                 subtitle: '分段提示词、变量插入与版本历史',
-                trailing: Icon(Icons.chevron_right, size: 18, color: t.colors.inkMuted),
+                showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => const PersonaEditorPage(),
@@ -237,11 +230,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 OxListTile(
                   title: 'Harness 连接',
                   subtitle: '宿主桥接地址、鉴权与后端能力',
-                  trailing: Icon(
-                    Icons.chevron_right,
-                    size: 18,
-                    color: t.colors.inkMuted,
-                  ),
+                  showChevron: true,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => HarnessConnectionPage(
@@ -254,7 +243,8 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
               OxListTile(
                 title: '使用统计',
                 subtitle: 'Token 消耗、工具调用与活跃时段',
-                trailing: Icon(Icons.chevron_right, size: 18, color: t.colors.inkMuted),
+                showChevron: true,
+                showDivider: false,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => const AgentStatsPage(),

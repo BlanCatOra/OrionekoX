@@ -6,8 +6,14 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/about/accessibility_page.dart';
+import 'package:orionekox/features/agent/agent_detail_page.dart';
+import 'package:orionekox/features/appearance/appearance_center_page.dart';
+import 'package:orionekox/features/backup/backup_page.dart';
+import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/dev_gallery/component_gallery_page.dart';
 import 'package:orionekox/features/diagnostics/diagnostics_page.dart';
+import 'package:orionekox/features/notifications/notifications_page.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -225,6 +231,62 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();
+      providers.dispose();
+    });
+
+    testWidgets('二级设置页面统一使用 OxSwitch/OxSegmentedControl 且无原始 Switch 溢出',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final themeCtrl = OxThemeController();
+      final providers = OxAppProviders();
+      final List<Widget> pages = [
+        AccessibilityPage(providers: providers),
+        AppearanceCenterPage(themeController: themeCtrl),
+        AgentDetailPage(providers: providers),
+        BackupPage(providers: providers),
+        NotificationsPage(providers: providers),
+        CrossPlatformPage(providers: providers),
+      ];
+
+      Widget wrapPage(Widget page) {
+        return MaterialApp(
+          theme: OxThemes.toMaterialTheme(OxThemes.paperInk),
+          home: OxThemeScope(
+            tokens: OxThemes.paperInk,
+            child: OxMotionScope(
+              config: const OxMotionConfig(),
+              child: Scaffold(body: page),
+            ),
+          ),
+        );
+      }
+
+      for (final page in pages) {
+        await tester.pumpWidget(wrapPage(page));
+        await tester.pumpAndSettle();
+        expect(find.byType(Switch), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+
+      expect(
+        find.byWidgetPredicate((w) => w is OxChoiceChipGroup),
+        findsOneWidget,
+      );
+      expect(find.byType(OxAnimatedTabBody), findsOneWidget);
+
+      await tester.pumpWidget(wrapPage(BackupPage(providers: providers)));
+      await tester.pumpAndSettle();
+      expect(find.byType(OxSegmentedControl<ExportScope>), findsOneWidget);
+
+      await tester.pumpWidget(wrapPage(AccessibilityPage(providers: providers)));
+      await tester.pumpAndSettle();
+      expect(find.byType(OxSwitch), findsWidgets);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      themeCtrl.dispose();
       providers.dispose();
     });
   });

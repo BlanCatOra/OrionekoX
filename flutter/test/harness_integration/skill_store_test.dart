@@ -6,6 +6,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
 
 void main() {
@@ -201,7 +202,7 @@ void main() {
       await pump(tester, SkillsManagePage(providers: providers));
       expect(providers.skillStore.byName('toggle-me')!.enabled, isTrue);
 
-      await tester.tap(find.byType(Switch).first);
+      await tester.tap(find.byType(OxSwitch).first);
       await tester.pump(const Duration(milliseconds: 150));
 
       expect(providers.skillStore.byName('toggle-me')!.enabled, isFalse);

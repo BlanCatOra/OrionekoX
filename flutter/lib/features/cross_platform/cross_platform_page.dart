@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -279,52 +280,35 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: _buildActiveTabBody(t)),
+              Expanded(
+                child: OxAnimatedTabBody(
+                  tabKey: _tab,
+                  child: _buildActiveTabBody(t),
+                ),
+              ),
               SizedBox(width: sp.md),
               Expanded(child: _buildDesktopShortcutsPanel(t)),
             ],
           )
         else
-          _buildActiveTabBody(t),
+          OxAnimatedTabBody(
+            tabKey: _tab,
+            child: _buildActiveTabBody(t),
+          ),
       ],
     );
   }
 
   Widget _buildTabBar(OxThemeTokens t) {
-    final sp = t.spacing;
-    return Wrap(
-      spacing: sp.xs + 2,
-      runSpacing: sp.xs + 2,
-      children: [
-        OxButton(
-          label: '局域网发现',
-          tone: _tab == _CrossTab.lanDiscovery
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _CrossTab.lanDiscovery),
-        ),
-        OxButton(
-          label: '已配对设备',
-          tone: _tab == _CrossTab.pairedDevices
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _CrossTab.pairedDevices),
-        ),
-        OxButton(
-          label: '远程会话',
-          tone: _tab == _CrossTab.remoteSessions
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _CrossTab.remoteSessions),
-        ),
-        OxButton(
-          label: '桌面键鼠适配',
-          tone: _tab == _CrossTab.desktopLayout
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          onPressed: () => setState(() => _tab = _CrossTab.desktopLayout),
-        ),
+    return OxChoiceChipGroup<_CrossTab>(
+      items: const <OxSegmentItem<_CrossTab>>[
+        OxSegmentItem(value: _CrossTab.lanDiscovery, label: '局域网发现'),
+        OxSegmentItem(value: _CrossTab.pairedDevices, label: '已配对设备'),
+        OxSegmentItem(value: _CrossTab.remoteSessions, label: '远程会话'),
+        OxSegmentItem(value: _CrossTab.desktopLayout, label: '桌面键鼠适配'),
       ],
+      selectedValue: _tab,
+      onChanged: (next) => setState(() => _tab = next),
     );
   }
 

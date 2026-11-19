@@ -68,18 +68,19 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               OxListTile(
                 title: '界面过渡动画',
                 subtitle: '页面切换与列表入场',
-                trailing: Switch(
+                trailing: OxSwitch(
                   value: _enabled,
-                  activeThumbColor: t.colors.accent,
+                  semanticLabel: '界面过渡动画',
                   onChanged: (v) => _apply(_config.copyWith(enabled: v)),
                 ),
               ),
               OxListTile(
                 title: '减弱动态效果',
                 subtitle: '将位移与淡入降为零延迟',
-                trailing: Switch(
+                showDivider: false,
+                trailing: OxSwitch(
                   value: _reduceMotion,
-                  activeThumbColor: t.colors.accent,
+                  semanticLabel: '减弱动态效果',
                   onChanged: (v) =>
                       _apply(_config.copyWith(reduceMotion: v)),
                 ),

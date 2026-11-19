@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 class ObsidianGlassAgentEditPage extends StatefulWidget {
@@ -233,67 +234,66 @@ class _ObsidianGlassAgentEditPageState
     final sp = t.spacing;
     final ty = t.typography;
 
-    return OxGlassSurface(
-      blurSigma: t.glass.blurSigma,
-      saturation: t.glass.saturation,
-      borderRadius: BorderRadius.zero,
-      tintColor: c.glassTint,
-      fallbackColor: c.glassFallback,
-      borderColor: c.glassBorder,
-      borderWidth: t.glass.borderWidth,
-      innerHighlightColor: c.glassHighlight,
-      tier: OxGlassBlurTier.live,
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      child: SizedBox(
-        height: sp.topBarHeight,
-        child: Row(
-          children: [
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onCancel ?? () => Navigator.of(context).maybePop(),
-              child: Padding(
-                padding: EdgeInsets.all(sp.xs),
-                child: Icon(Icons.arrow_back, size: 20, color: c.inkPrimary),
-              ),
-            ),
-            SizedBox(width: sp.sm),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '编辑 Agent',
-                    style: ty.topBarTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    '暗夜玻璃 · Obsidian Glass',
-                    style: ty.topBarSubtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(width: sp.sm),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _handleSave,
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.xs + 2),
-                decoration: BoxDecoration(
-                  color: c.accent,
-                  borderRadius: t.radius.chipBorderRadius,
-                ),
-                child: Text(
-                  '保存',
-                  style: ty.label.copyWith(color: c.accentOn),
+    return RepaintBoundary(
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+        decoration: BoxDecoration(
+          color: c.surface,
+          border: Border(
+            bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+          ),
+        ),
+        child: SizedBox(
+          height: sp.topBarHeight,
+          child: Row(
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onCancel ?? () => Navigator.of(context).maybePop(),
+                child: Padding(
+                  padding: EdgeInsets.all(sp.xs),
+                  child: Icon(Icons.arrow_back, size: 20, color: c.inkPrimary),
                 ),
               ),
-            ),
-          ],
+              SizedBox(width: sp.sm),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '编辑 Agent',
+                      style: ty.topBarTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      '暗夜玻璃 · Obsidian Glass',
+                      style: ty.topBarSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(width: sp.sm),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _handleSave,
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.xs + 2),
+                  decoration: BoxDecoration(
+                    color: c.accent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '保存',
+                    style: ty.label.copyWith(color: c.accentOn),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -374,8 +374,6 @@ class _ObsidianGlassAgentEditPageState
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
-    final c = t.colors;
-
     return Row(
       children: [
         Expanded(
@@ -398,9 +396,9 @@ class _ObsidianGlassAgentEditPageState
           ),
         ),
         SizedBox(width: t.spacing.sm),
-        Switch(
+        OxSwitch(
           value: value,
-          activeThumbColor: c.accent,
+          semanticLabel: title,
           onChanged: onChanged,
         ),
       ],

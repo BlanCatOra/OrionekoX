@@ -62,19 +62,18 @@ class ShaderBackdropPanel extends StatelessWidget {
             style: t.typography.bodyMuted,
           ),
           SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
-            children: OxShaderMaterialKind.values.map((kind) {
-              return OxButton(
-                label: _shaderLabel(kind),
-                tone: config.shaderMaterial == kind
-                    ? OxButtonTone.primary
-                    : OxButtonTone.secondary,
-                onPressed: () =>
-                    onChanged(config.copyWith(shaderMaterial: kind)),
-              );
-            }).toList(),
+          OxChoiceChipGroup<OxShaderMaterialKind>(
+            items: OxShaderMaterialKind.values
+                .map(
+                  (kind) => OxSegmentItem<OxShaderMaterialKind>(
+                    value: kind,
+                    label: _shaderLabel(kind),
+                  ),
+                )
+                .toList(),
+            selectedValue: config.shaderMaterial,
+            onChanged: (kind) =>
+                onChanged(config.copyWith(shaderMaterial: kind)),
           ),
           SizedBox(height: sp.md),
           Text(
@@ -90,18 +89,18 @@ class ShaderBackdropPanel extends StatelessWidget {
           ),
           Text('性能与降级档位', style: t.typography.label),
           SizedBox(height: sp.xs),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
-            children: OxGlassPerformanceTier.values.map((tier) {
-              return OxButton(
-                label: _tierLabel(tier),
-                tone: config.glassTier == tier
-                    ? OxButtonTone.primary
-                    : OxButtonTone.ghost,
-                onPressed: () => onChanged(config.copyWith(glassTier: tier)),
-              );
-            }).toList(),
+          OxSegmentedControl<OxGlassPerformanceTier>(
+            items: OxGlassPerformanceTier.values
+                .map(
+                  (tier) => OxSegmentItem<OxGlassPerformanceTier>(
+                    value: tier,
+                    label: _tierLabel(tier),
+                  ),
+                )
+                .toList(),
+            selectedValue: config.glassTier,
+            onChanged: (tier) =>
+                onChanged(config.copyWith(glassTier: tier)),
           ),
         ],
       ),

@@ -102,75 +102,52 @@ class TypographyMotionPanel extends StatelessWidget {
                 ),
               ],
               SizedBox(height: sp.sm),
-              Wrap(
-                spacing: sp.sm,
-                runSpacing: sp.xs,
-                children: <String>['System', 'Noto Sans SC', 'Noto Serif SC']
-                    .map((f) {
-                      return OxButton(
-                        label: '界面: $f',
-                        tone: config.uiFontFamily == f
-                            ? OxButtonTone.primary
-                            : OxButtonTone.secondary,
-                        onPressed: () => onChanged(
-                          config.copyWith(
-                            uiFontFamily: f,
-                            clearCustomFontPath: true,
-                            extensions: <String, dynamic>{
-                              ...config.extensions,
-                              'unavailableUiFont': null,
-                              'unavailableFontPath': null,
-                            },
-                          ),
-                        ),
-                      );
-                    })
+              OxChoiceChipGroup<String>(
+                items: <String>['System', 'Noto Sans SC', 'Noto Serif SC']
+                    .map((f) => OxSegmentItem<String>(value: f, label: '界面: $f'))
                     .toList(),
-              ),
-              SizedBox(height: sp.xs),
-              Wrap(
-                spacing: sp.sm,
-                runSpacing: sp.xs,
-                children:
-                    <String>[
-                      'IBM Plex Mono',
-                      'JetBrains Mono',
-                      'Fira Code',
-                      'monospace',
-                    ].map((m) {
-                      return OxButton(
-                        label: '代码: $m',
-                        tone: config.monoFontFamily == m
-                            ? OxButtonTone.primary
-                            : OxButtonTone.ghost,
-                        onPressed: () => onChanged(
-                          config.copyWith(
-                            monoFontFamily: m,
-                            clearCustomCodeFontPath: true,
-                            extensions: <String, dynamic>{
-                              ...config.extensions,
-                              'unavailableMonoFont': null,
-                              'unavailableCodeFontPath': null,
-                            },
-                          ),
-                        ),
-                      );
-                    }).toList(),
+                selectedValue: config.uiFontFamily,
+                onChanged: (f) => onChanged(
+                  config.copyWith(
+                    uiFontFamily: f,
+                    clearCustomFontPath: true,
+                    extensions: <String, dynamic>{
+                      ...config.extensions,
+                      'unavailableUiFont': null,
+                      'unavailableFontPath': null,
+                    },
+                  ),
+                ),
               ),
               SizedBox(height: sp.sm),
-              Wrap(
-                spacing: sp.sm,
-                runSpacing: sp.xs,
-                children: <int>[400, 500, 600].map((w) {
-                  return OxButton(
-                    label: '字重 $w',
-                    tone: config.fontWeightValue == w
-                        ? OxButtonTone.primary
-                        : OxButtonTone.ghost,
-                    onPressed: () =>
-                        onChanged(config.copyWith(fontWeightValue: w)),
-                  );
-                }).toList(),
+              OxChoiceChipGroup<String>(
+                items: <String>[
+                  'IBM Plex Mono',
+                  'JetBrains Mono',
+                  'Fira Code',
+                  'monospace',
+                ].map((m) => OxSegmentItem<String>(value: m, label: '代码: $m')).toList(),
+                selectedValue: config.monoFontFamily,
+                onChanged: (m) => onChanged(
+                  config.copyWith(
+                    monoFontFamily: m,
+                    clearCustomCodeFontPath: true,
+                    extensions: <String, dynamic>{
+                      ...config.extensions,
+                      'unavailableMonoFont': null,
+                      'unavailableCodeFontPath': null,
+                    },
+                  ),
+                ),
+              ),
+              SizedBox(height: sp.sm),
+              OxSegmentedControl<int>(
+                items: <int>[400, 500, 600]
+                    .map((w) => OxSegmentItem<int>(value: w, label: '字重 $w'))
+                    .toList(),
+                selectedValue: config.fontWeightValue,
+                onChanged: (w) =>
+                    onChanged(config.copyWith(fontWeightValue: w)),
               ),
               SizedBox(height: sp.sm),
               Text(
@@ -209,9 +186,9 @@ class TypographyMotionPanel extends StatelessWidget {
               OxListTile(
                 title: '启用交互动效',
                 subtitle: '页面切换、展开折叠与弹层过渡',
-                trailing: Switch(
+                trailing: OxSwitch(
                   value: config.motionEnabled,
-                  activeThumbColor: t.colors.accent,
+                  semanticLabel: '启用交互动效',
                   onChanged: (v) =>
                       onChanged(config.copyWith(motionEnabled: v)),
                 ),
@@ -219,9 +196,10 @@ class TypographyMotionPanel extends StatelessWidget {
               OxListTile(
                 title: '减弱动态效果',
                 subtitle: '保留状态反馈，移除位移与缩放',
-                trailing: Switch(
+                showDivider: false,
+                trailing: OxSwitch(
                   value: config.reduceMotion,
-                  activeThumbColor: t.colors.accent,
+                  semanticLabel: '减弱动态效果',
                   onChanged: (v) => onChanged(config.copyWith(reduceMotion: v)),
                 ),
               ),

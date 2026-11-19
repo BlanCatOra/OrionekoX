@@ -6,6 +6,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/appearance/motion_settings_page.dart';
 import 'package:orionekox/features/appearance/wallpaper_page.dart';
 
@@ -150,7 +151,7 @@ void main() {
       expect(providers.motion.reduceMotion, isFalse);
 
       // 第二个开关是减弱动态。
-      final switches = find.byType(Switch);
+      final switches = find.byType(OxSwitch);
       await tester.tap(switches.at(1));
       await tester.pump(const Duration(milliseconds: 150));
 
@@ -161,7 +162,7 @@ void main() {
       await pump(tester, MotionSettingsPage(providers: providers));
       expect(providers.motion.enabled, isTrue);
 
-      await tester.tap(find.byType(Switch).first);
+      await tester.tap(find.byType(OxSwitch).first);
       await tester.pump(const Duration(milliseconds: 150));
 
       expect(providers.motion.enabled, isFalse);

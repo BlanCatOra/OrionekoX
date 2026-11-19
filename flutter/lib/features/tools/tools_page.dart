@@ -4,7 +4,6 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
-import 'package:ox_glass/ox_glass.dart';
 
 class _ToolEntry {
   _ToolEntry({
@@ -338,29 +337,17 @@ class _ToolsPageState extends State<ToolsPage> {
       ),
     );
 
-    if (t.glass.blurSigma > 0) {
-      return OxGlassSurface(
-        blurSigma: t.glass.blurSigma,
-        saturation: t.glass.saturation,
-        borderRadius: BorderRadius.zero,
-        tintColor: c.glassTint,
-        fallbackColor: c.surface,
-        borderColor: c.glassBorder,
-        borderWidth: t.glass.borderWidth,
-        innerHighlightColor: c.glassHighlight,
-        tier: OxGlassBlurTier.none,
+    return RepaintBoundary(
+      child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+        decoration: BoxDecoration(
+          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          border: Border(
+            bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+          ),
+        ),
         child: inner,
-      );
-    }
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(bottom: BorderSide(color: c.border)),
       ),
-      child: inner,
     );
   }
 }
