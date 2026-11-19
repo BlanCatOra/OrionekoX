@@ -92,6 +92,8 @@ class OxPaperBackdrop extends StatelessWidget {
               child: IgnorePointer(
                 child: RepaintBoundary(
                   child: CustomPaint(
+                    isComplex: true,
+                    willChange: false,
                     painter: _PaperGrainPainter(
                       opacity: (0.032 * effective).clamp(0.0, 0.052),
                     ),
@@ -101,15 +103,17 @@ class OxPaperBackdrop extends StatelessWidget {
             ),
             if (showBotanical) ...[
               Positioned(
-                top: -8,
-                left: -10,
-                width: 150,
-                height: 140,
+                top: 24,
+                left: -12,
+                width: 152,
+                height: 142,
                 child: IgnorePointer(
                   child: RepaintBoundary(
                     child: CustomPaint(
+                      isComplex: true,
+                      willChange: false,
                       painter: _TopBotanicalPainter(
-                        opacity: (0.078 * effective).clamp(0.0, 0.11),
+                        opacity: (0.088 * effective).clamp(0.0, 0.12),
                       ),
                     ),
                   ),
@@ -123,6 +127,8 @@ class OxPaperBackdrop extends StatelessWidget {
                 child: IgnorePointer(
                   child: RepaintBoundary(
                     child: CustomPaint(
+                      isComplex: true,
+                      willChange: false,
                       painter: _BotanicalSprigPainter(
                         opacity: (0.125 * effective).clamp(0.0, 0.17),
                       ),

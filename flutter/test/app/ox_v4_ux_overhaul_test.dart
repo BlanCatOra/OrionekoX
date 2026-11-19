@@ -14,6 +14,7 @@ import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/dev_gallery/component_gallery_page.dart';
 import 'package:orionekox/features/diagnostics/diagnostics_page.dart';
 import 'package:orionekox/features/notifications/notifications_page.dart';
+import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -383,10 +384,45 @@ void main() {
         find.byType(OxSegmentedControl<OxThemeVariant>),
         findsOneWidget,
       );
+      expect(find.text('宣纸墨迹'), findsWidgets);
+      expect(find.text('玄曜玻璃'), findsWidgets);
+      expect(find.text('荧光终端'), findsWidgets);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();
+      providers.dispose();
+    });
+
+    testWidgets('模型接入页默认收起协议与高级参数，点击后展开协议选项与请求超时', (tester) async {
+      final providers = OxAppProviders();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OxThemes.toMaterialTheme(OxThemes.paperInk),
+          home: OxThemeHost(
+            controller: providers.themeController,
+            child: OxMotionScope(
+              config: const OxMotionConfig(),
+              child: ProvidersPage(providersState: providers),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('协议与高级参数'), findsOneWidget);
+      expect(find.text('Anthropic Messages'), findsNothing);
+
+      final toggle = find.text('协议与高级参数');
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Anthropic Messages'), findsWidgets);
+      expect(find.text('请求超时'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
       providers.dispose();
     });
   });

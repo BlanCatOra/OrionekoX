@@ -602,6 +602,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   final modalOpen =
                                       _isDrawerVisible || _isMoreMenuVisible;
                                   final p = _subRouteCtrl.value.clamp(0.0, 1.0);
+                                  final curvedP =
+                                      const Cubic(0.22, 1.0, 0.36, 1.0)
+                                          .transform(p);
                                   final overlaySettled =
                                       overlaySecondary && p >= 0.999;
                                   final showOverlay =
@@ -631,27 +634,39 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                         child: Transform
                                                             .translate(
                                                           offset: Offset(
-                                                            -screenW * 0.24 * p,
+                                                            -screenW *
+                                                                0.18 *
+                                                                curvedP,
                                                             0,
                                                           ),
-                                                          child: Stack(
-                                                            fit: StackFit.expand,
-                                                            children: [
-                                                              rootChild!,
-                                                              if (p > 0.001)
-                                                                IgnorePointer(
-                                                                  child:
-                                                                      ColoredBox(
-                                                                    color: Color
-                                                                        .fromRGBO(
-                                                                      20,
-                                                                      16,
-                                                                      12,
-                                                                      0.12 * p,
+                                                          child:
+                                                              Transform.scale(
+                                                            scale: 1.0 -
+                                                                0.026 * curvedP,
+                                                            alignment: Alignment
+                                                                .centerRight,
+                                                            child: Stack(
+                                                              fit: StackFit
+                                                                  .expand,
+                                                              children: [
+                                                                rootChild!,
+                                                                if (curvedP >
+                                                                    0.001)
+                                                                  IgnorePointer(
+                                                                    child:
+                                                                        ColoredBox(
+                                                                      color: Color
+                                                                          .fromRGBO(
+                                                                        20,
+                                                                        16,
+                                                                        12,
+                                                                        0.14 *
+                                                                            curvedP,
+                                                                      ),
                                                                     ),
                                                                   ),
-                                                                ),
-                                                            ],
+                                                              ],
+                                                            ),
                                                           ),
                                                         ),
                                                       ),
@@ -666,30 +681,32 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                     excluding: modalOpen,
                                                     child: Transform.translate(
                                                       offset: Offset(
-                                                        screenW * (1.0 - p),
+                                                        screenW *
+                                                            (1.0 - curvedP),
                                                         0,
                                                       ),
                                                       child: RepaintBoundary(
                                                         child: DecoratedBox(
-                                                          decoration:
-                                                              (p > 0.001 &&
-                                                                      p < 0.999)
-                                                                  ? const BoxDecoration(
-                                                                      boxShadow: [
-                                                                        BoxShadow(
-                                                                          color: Color(
-                                                                            0x2414100C,
-                                                                          ),
-                                                                          blurRadius:
-                                                                              24,
-                                                                          offset: Offset(
-                                                                            -6,
-                                                                            0,
-                                                                          ),
-                                                                        ),
-                                                                      ],
-                                                                    )
-                                                                  : const BoxDecoration(),
+                                                          decoration: (curvedP >
+                                                                      0.001 &&
+                                                                  curvedP <
+                                                                      0.999)
+                                                              ? const BoxDecoration(
+                                                                  boxShadow: [
+                                                                    BoxShadow(
+                                                                      color: Color(
+                                                                        0x2814100C,
+                                                                      ),
+                                                                      blurRadius:
+                                                                          28,
+                                                                      offset: Offset(
+                                                                        -8,
+                                                                        0,
+                                                                      ),
+                                                                    ),
+                                                                  ],
+                                                                )
+                                                              : const BoxDecoration(),
                                                           child:
                                                               AnimatedSwitcher(
                                                             duration: widget
@@ -766,19 +783,31 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                             0.0,
                                             1.0,
                                           );
-                                          final v = Curves.easeOutCubic
-                                              .transform(rawV);
                                           if (rawV >= 0.999) return bodyChild!;
-                                          final scale = _lastToolTerminal ||
+                                          final v = const Cubic(
+                                            0.22,
+                                            1.0,
+                                            0.36,
+                                            1.0,
+                                          ).transform(rawV);
+                                          final isToolPortal =
+                                              _lastToolTerminal ||
                                                   _activeDestination ==
                                                       OxV4NavDestination
-                                                          .terminal
-                                              ? 0.985 + 0.015 * v
+                                                          .terminal;
+                                          final scale = isToolPortal
+                                              ? (0.952 + 0.048 * v)
                                               : 1.0;
                                           return Opacity(
-                                            opacity: 0.84 + 0.16 * v,
+                                            opacity: isToolPortal
+                                                ? (0.72 + 0.28 * v)
+                                                : (0.86 + 0.14 * v),
                                             child: Transform.translate(
-                                              offset: Offset(0, 6.0 * (1.0 - v)),
+                                              offset: Offset(
+                                                0,
+                                                (isToolPortal ? 11.0 : 5.0) *
+                                                    (1.0 - v),
+                                              ),
                                               child: Transform.scale(
                                                 scale: scale,
                                                 child: bodyChild,
@@ -2173,9 +2202,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   String _themeLabel(OxThemeVariant v) {
     switch (v) {
       case OxThemeVariant.paperInk:
-        return '纸墨';
+        return '宣纸';
       case OxThemeVariant.obsidianGlass:
-        return '深空';
+        return '玄曜';
       case OxThemeVariant.terminalMono:
         return '终端';
     }

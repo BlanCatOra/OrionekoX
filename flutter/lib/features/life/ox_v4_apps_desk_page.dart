@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -230,22 +231,29 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       children: [
         Row(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Text(
               dayNumber,
               style: t.typography.display.copyWith(
                 fontFamily: displayFontFamily,
                 fontFamilyFallback: serifCjkFallback,
-                fontSize: 50,
-                height: 0.96,
+                fontSize: 54,
+                height: 0.94,
                 fontWeight: FontWeight.w500,
-                letterSpacing: -1.4,
+                letterSpacing: -1.6,
+                fontFeatures: const <ui.FontFeature>[
+                  ui.FontFeature.tabularFigures(),
+                ],
                 color: c.accent,
               ),
             ),
-            const SizedBox(width: 11),
+            Container(
+              width: 0.85,
+              height: 24,
+              margin: const EdgeInsets.symmetric(horizontal: 11),
+              color: c.accent.withValues(alpha: 0.28),
+            ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -678,7 +686,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       case OxHomeAppType.todo:
         isDarkCard = isPaper;
         bg = isPaper ? const Color(0xFF29271F) : c.surfaceElevated;
-        borderColor = isPaper ? const Color(0xFF29271F) : c.borderStrong;
+        borderColor = isPaper ? const Color(0xFF3D392E) : c.borderStrong;
       case OxHomeAppType.note:
         isLinedNote = isPaper;
         bg = isPaper ? const Color(0xFFFBF6E9) : c.surface;
@@ -1797,11 +1805,22 @@ class _LinedNotePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final linePaint = Paint()
-      ..color = const Color(0xFFE9DFCC)
-      ..strokeWidth = 1.0;
-    for (double y = 34.0; y < size.height; y += 26.0) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+      ..color = const Color(0xB8E6DBC6)
+      ..strokeWidth = 0.75;
+    final xEnd = (size.width - 14.0).clamp(14.0, size.width);
+    for (double y = 40.0; y < size.height - 6.0; y += 26.0) {
+      canvas.drawLine(Offset(14.0, y), Offset(xEnd, y), linePaint);
     }
+    final sealPaint = Paint()
+      ..color = const Color(0x88A64036)
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(14.0, 10.0, 8.0, 2.2),
+        const Radius.circular(1.1),
+      ),
+      sealPaint,
+    );
   }
 
   @override

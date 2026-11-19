@@ -1566,7 +1566,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ? ClipRRect(
             borderRadius: BorderRadius.circular(999),
             child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+              filter: ui.ImageFilter.blur(
+                sigmaX: isPaper ? 5.5 : 7.5,
+                sigmaY: isPaper ? 5.5 : 7.5,
+              ),
               child: Stack(
                 children: [
                   capsuleContent,
@@ -1770,7 +1773,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       constraints: const BoxConstraints(minHeight: 42),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
-        color: isPaper ? const Color(0xDCF9EFE0) : c.surfaceElevated,
+        color: isPaper ? const Color(0xF2FAF1E2) : c.surfaceElevated,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: isPaper ? const Color(0xFFD8C5AE) : c.borderStrong,
@@ -1812,7 +1815,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
           ],
         ),
-        child: (oxGlassEnabled && t.glass.blurSigma > 0)
+        child: (!isPaper && oxGlassEnabled && t.glass.blurSigma > 0)
             ? ClipRRect(
                 borderRadius: BorderRadius.circular(999),
                 child: BackdropFilter(

@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_chamfer.dart';
@@ -73,7 +71,7 @@ class _OxCardState extends State<OxCard> {
           ),
         ),
       );
-    } else if (t.glass.blurSigma > 0 && !widget.highlighted) {
+    } else if (!isPaper && t.glass.blurSigma > 0 && !widget.highlighted) {
       surface = LayoutBuilder(
         builder: (context, constraints) {
           final glassBox = DecoratedBox(
@@ -180,20 +178,23 @@ class _OxArchivalInnerRimPainter extends CustomPainter {
     if (size.width <= radius * 2 || size.height <= 4) return;
     final left = radius * 0.65;
     final right = size.width - left;
-    final rimPaint = Paint()
-      ..shader = ui.Gradient.linear(
-        Offset(left, 1.0),
-        Offset(right, 1.0),
-        <Color>[
-          topRimColor.withValues(alpha: 0.0),
-          topRimColor,
-          topRimColor.withValues(alpha: 0.0),
-        ],
-        const <double>[0.0, 0.5, 1.0],
-      )
-      ..strokeWidth = 0.85
+    final fullSpanPaint = Paint()
+      ..color = topRimColor.withValues(alpha: topRimColor.a * 0.38)
+      ..strokeWidth = 0.8
       ..style = PaintingStyle.stroke;
-    canvas.drawLine(Offset(left, 1.1), Offset(right, 1.1), rimPaint);
+    canvas.drawLine(Offset(left, 1.1), Offset(right, 1.1), fullSpanPaint);
+    final inset = (size.width * 0.18).clamp(left, size.width * 0.42);
+    if (size.width - inset > inset) {
+      final centerPaint = Paint()
+        ..color = topRimColor.withValues(alpha: topRimColor.a * 0.82)
+        ..strokeWidth = 0.85
+        ..style = PaintingStyle.stroke;
+      canvas.drawLine(
+        Offset(inset, 1.1),
+        Offset(size.width - inset, 1.1),
+        centerPaint,
+      );
+    }
 
     if (leftAccentColor != null && size.height > radius) {
       final accentPaint = Paint()
