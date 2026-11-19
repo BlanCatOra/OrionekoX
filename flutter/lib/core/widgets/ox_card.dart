@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_chamfer.dart';
@@ -46,8 +48,8 @@ class _OxCardState extends State<OxCard> {
         ? (isPaper ? const Color(0xFFFAF2E6) : c.surfaceElevated)
         : c.surface;
     final Color borderColor = widget.highlighted
-        ? c.accent.withValues(alpha: isPaper ? 0.42 : 0.52)
-        : (isPaper ? const Color(0xFFE1D7C8) : c.border);
+        ? c.accent.withValues(alpha: isPaper ? 0.44 : 0.56)
+        : (isPaper ? const Color(0x1C342B22) : c.border);
     final resolvedLeftAccent =
         widget.leftAccentColor ?? (widget.highlighted ? c.accent : null);
 
@@ -98,20 +100,29 @@ class _OxCardState extends State<OxCard> {
         },
       );
     } else {
-      surface = AnimatedContainer(
-        duration: motion.scale(Duration(milliseconds: t.motion.selectionMs)),
-        width: double.infinity,
-        padding: effectivePadding,
-        decoration: BoxDecoration(
-          color: cardBg,
-          borderRadius: t.radius.cardBorderRadius,
-          border: Border.all(
-            color: borderColor,
-            width: 1.0,
-          ),
-          boxShadow: t.resolvedCardShadows,
+      surface = CustomPaint(
+        foregroundPainter: _OxArchivalInnerRimPainter(
+          radius: t.radius.cardBorderRadius.topLeft.x,
+          topRimColor: isPaper
+              ? const Color(0xC8FFFFFF)
+              : c.glassHighlight.withValues(alpha: 0.42),
+          leftAccentColor: resolvedLeftAccent,
         ),
-        child: widget.child,
+        child: AnimatedContainer(
+          duration: motion.scale(Duration(milliseconds: t.motion.selectionMs)),
+          width: double.infinity,
+          padding: effectivePadding,
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: t.radius.cardBorderRadius,
+            border: Border.all(
+              color: borderColor,
+              width: 0.85,
+            ),
+            boxShadow: t.resolvedCardShadows,
+          ),
+          child: widget.child,
+        ),
       );
     }
 
@@ -151,4 +162,59 @@ class _OxCardState extends State<OxCard> {
       child: interactive,
     );
   }
+}
+
+class _OxArchivalInnerRimPainter extends CustomPainter {
+  const _OxArchivalInnerRimPainter({
+    required this.radius,
+    required this.topRimColor,
+    required this.leftAccentColor,
+  });
+
+  final double radius;
+  final Color topRimColor;
+  final Color? leftAccentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= radius * 2 || size.height <= 4) return;
+    final left = radius * 0.65;
+    final right = size.width - left;
+    final rimPaint = Paint()
+      ..shader = ui.Gradient.linear(
+        Offset(left, 1.0),
+        Offset(right, 1.0),
+        <Color>[
+          topRimColor.withValues(alpha: 0.0),
+          topRimColor,
+          topRimColor.withValues(alpha: 0.0),
+        ],
+        const <double>[0.0, 0.5, 1.0],
+      )
+      ..strokeWidth = 0.85
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(left, 1.1), Offset(right, 1.1), rimPaint);
+
+    if (leftAccentColor != null && size.height > radius) {
+      final accentPaint = Paint()
+        ..color = leftAccentColor!.withValues(alpha: 0.78)
+        ..style = PaintingStyle.fill;
+      final barRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          1.2,
+          radius * 0.48,
+          2.4,
+          size.height - radius * 0.96,
+        ),
+        const Radius.circular(1.5),
+      );
+      canvas.drawRRect(barRect, accentPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_OxArchivalInnerRimPainter oldDelegate) =>
+      oldDelegate.radius != radius ||
+      oldDelegate.topRimColor != topRimColor ||
+      oldDelegate.leftAccentColor != leftAccentColor;
 }

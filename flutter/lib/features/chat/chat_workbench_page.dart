@@ -376,7 +376,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 ? BoxDecoration(
                     border: Border(
                       bottom: BorderSide(
-                        color: c.border.withValues(alpha: 0.78),
+                        color: c.border.withValues(alpha: 0.48),
+                        width: 0.6,
                       ),
                     ),
                   )
@@ -390,10 +391,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.resolvedPageTitle.copyWith(
-                      fontSize: hasMessages ? 22 : 20,
+                      fontSize: hasMessages ? 21.5 : 20,
                       height: 1.32,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.45,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.35,
                     ),
                   ),
                 ),
@@ -406,10 +407,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: isPaper ? const Color(0xFFF3EDE1) : c.surfaceSubtle,
+                      color: isPaper ? const Color(0x88FAF5EC) : c.surfaceSubtle,
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                        color: c.border.withValues(alpha: 0.8),
+                        color: c.border.withValues(alpha: 0.65),
+                        width: 0.75,
                       ),
                     ),
                     child: Row(
@@ -498,28 +500,30 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     ];
 
     return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 16),
+      padding: const EdgeInsets.only(top: 26, bottom: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Container(
+            width: 22,
+            height: 1.5,
+            margin: const EdgeInsets.only(bottom: 11),
+            decoration: BoxDecoration(
+              color: c.accent.withValues(alpha: 0.62),
+              borderRadius: BorderRadius.circular(1),
+            ),
+          ),
           Text(
             '当前会话暂无消息',
             style: t.typography.resolvedBodyReading.copyWith(
-              fontSize: 16,
+              fontSize: 16.5,
+              letterSpacing: 0.35,
               color: c.inkPrimary,
               fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            '直接输入消息即可开始，或配置当前会话模型。',
-            style: t.typography.bodyMuted.copyWith(
-              fontSize: 13.5,
-              color: c.inkMuted,
-            ),
-          ),
           if (widget.onOpenProviders != null) ...[
-            const SizedBox(height: 18),
+            const SizedBox(height: 20),
             OxCard(
               onTap: widget.onOpenProviders,
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
@@ -551,12 +555,28 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  OxBadge(
-                    label: providerReady ? '已就绪' : '待配置',
-                    tone: providerReady
-                        ? OxBadgeTone.success
-                        : OxBadgeTone.accent,
+                  const SizedBox(width: 10),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6.5,
+                        height: 6.5,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: providerReady ? c.success : c.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        providerReady ? '已就绪' : '待配置',
+                        style: t.typography.label.copyWith(
+                          fontSize: 12,
+                          color: providerReady ? c.success : c.accent,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(width: 6),
                   OxIcon(
@@ -568,7 +588,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               ),
             ),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -584,11 +604,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ),
                     decoration: BoxDecoration(
                       color: isPaper
-                          ? const Color(0xCCF3ECE0)
+                          ? const Color(0x94FAF5EC)
                           : c.surfaceSubtle,
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                        color: c.border.withValues(alpha: 0.85),
+                        color: c.border.withValues(alpha: 0.72),
+                        width: 0.75,
                       ),
                     ),
                     child: Text(
@@ -844,7 +865,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (m.isUser) {
       final bubbleColor = selected || isHighlighted
           ? c.selectionBg
-          : (isPaper ? const Color(0xFFEEE5D8) : c.readingSurface);
+          : (isPaper ? const Color(0xFFEBE0CF) : c.readingSurface);
       return GestureDetector(
         onLongPress: () => _openMessageActionsSheet(m),
         onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
@@ -862,14 +883,16 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               decoration: BoxDecoration(
                 color: bubbleColor,
                 borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(18),
-                  topRight: Radius.circular(18),
-                  bottomLeft: Radius.circular(18),
+                  topLeft: Radius.circular(20),
+                  topRight: Radius.circular(20),
+                  bottomLeft: Radius.circular(20),
                   bottomRight: Radius.circular(5),
                 ),
                 border: selected || isHighlighted
                     ? Border.all(color: c.accent, width: 1.2)
-                    : null,
+                    : (isPaper
+                        ? Border.all(color: const Color(0x18342B22), width: 0.7)
+                        : null),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1303,6 +1326,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             '${tc.durationMs}ms',
                             style: t.typography.resolvedTimestamp.copyWith(
                               fontSize: 10.5,
+                              fontFeatures: const [ui.FontFeature.tabularFigures()],
                             ),
                           ),
                         ],
@@ -2813,9 +2837,14 @@ class _OriginPulseWrapperState extends State<_OriginPulseWrapper>
             borderRadius: BorderRadius.circular(13),
             boxShadow: [
               BoxShadow(
-                color: widget.accent.withValues(alpha: 0.26 * halo),
+                color: widget.accent.withValues(alpha: 0.24 * halo),
+                blurRadius: 0,
+                spreadRadius: 2.2 * halo,
+              ),
+              BoxShadow(
+                color: widget.accent.withValues(alpha: 0.16 * halo),
                 blurRadius: 14 * halo,
-                spreadRadius: 2.5 * halo,
+                spreadRadius: 1.0 * halo,
               ),
             ],
           ),

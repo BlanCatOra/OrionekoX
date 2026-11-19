@@ -40,6 +40,14 @@ class PresetManagerPanel extends StatelessWidget {
   String _resolvedExportJson() =>
       exportJsonBuilder?.call() ?? currentConfig.exportJson(pretty: true);
 
+  String _variantPoeticLabel(OxThemeVariant variant) {
+    return switch (variant) {
+      OxThemeVariant.paperInk => '宣纸墨迹',
+      OxThemeVariant.obsidianGlass => '玄曜玻璃',
+      OxThemeVariant.terminalMono => '荧光终端',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -50,14 +58,14 @@ class PresetManagerPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('预设管理（内置 + 自定义）', style: t.typography.sectionTitle),
+          Text('主题意境', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
           OxSegmentedControl<OxThemeVariant>(
             items: OxThemeVariant.values
                 .map(
                   (variant) => OxSegmentItem<OxThemeVariant>(
                     value: variant,
-                    label: variant.name,
+                    label: _variantPoeticLabel(variant),
                   ),
                 )
                 .toList(),

@@ -218,7 +218,7 @@ class ThemeEditorPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('主题编辑器（点击色块取色）', style: t.typography.sectionTitle),
+          Text('设色与圆角', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
           Row(
             children: [

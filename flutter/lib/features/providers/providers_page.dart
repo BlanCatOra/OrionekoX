@@ -39,6 +39,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late String _thinkingLevel;
   late int _timeoutSec;
   late int _maxRetries;
+  bool _advancedOpen = false;
 
   final TextEditingController _endpointCtrl = TextEditingController();
   final TextEditingController _apiKeyCtrl = TextEditingController();
@@ -399,11 +400,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
                     ),
                   ),
                   SizedBox(height: sp.sectionGap),
-                  _buildCapabilityFitCard(t),
-                  SizedBox(height: sp.md),
                   _buildEndpointCard(t),
                   SizedBox(height: sp.md),
-                  _buildAdvancedCard(t),
+                  _buildProtocolAndAdvancedCard(t),
                   SizedBox(
                     height: OxKeyboardGeometry.of(context)
                         .scrollBottomPadding(sp.xl),
@@ -493,46 +492,49 @@ class _ProvidersPageState extends State<ProvidersPage> {
     return bar;
   }
 
-  Widget _buildCapabilityFitCard(OxThemeTokens t) {
-    final sp = t.spacing;
-    return OxCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('当前模型能力支持', style: t.typography.sectionTitle),
-          SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
+  Widget _buildCapabilityStrip(OxThemeTokens t) {
+    final c = t.colors;
+    final items = <({String label, bool active, Color dotColor})>[
+      (label: '工具调用', active: _current.supportsTools, dotColor: c.success),
+      (label: '视觉读图', active: _current.supportsVision, dotColor: c.success),
+      (label: '深度思考', active: _current.supportsThinking, dotColor: c.accent),
+      (
+        label: '长上下文',
+        active: _current.supportsLongContext,
+        dotColor: c.success,
+      ),
+    ];
+
+    return Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (final item in items)
+          Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              OxBadge(
-                label: _current.supportsTools ? '工具调用 · 支持' : '工具调用 · 不支持',
-                tone: _current.supportsTools
-                    ? OxBadgeTone.success
-                    : OxBadgeTone.warning,
+              Container(
+                width: 5.5,
+                height: 5.5,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: item.active
+                      ? item.dotColor
+                      : c.inkMuted.withValues(alpha: 0.35),
+                ),
               ),
-              OxBadge(
-                label: _current.supportsVision ? '视觉读图 · 支持' : '视觉读图 · 不支持',
-                tone: _current.supportsVision
-                    ? OxBadgeTone.success
-                    : OxBadgeTone.neutral,
-              ),
-              OxBadge(
-                label: _current.supportsThinking ? '深度思考 · 支持' : '深度思考 · 不支持',
-                tone: _current.supportsThinking
-                    ? OxBadgeTone.accent
-                    : OxBadgeTone.neutral,
-              ),
-              OxBadge(
-                label: _current.supportsLongContext ? '长上下文 · 支持' : '长上下文 · 受限',
-                tone: _current.supportsLongContext
-                    ? OxBadgeTone.success
-                    : OxBadgeTone.warning,
+              const SizedBox(width: 5),
+              Text(
+                item.label,
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: 12,
+                  color: item.active ? c.inkSecondary : c.inkMuted,
+                ),
               ),
             ],
           ),
-        ],
-      ),
+      ],
     );
   }
 
@@ -544,21 +546,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('连接配置', style: t.typography.sectionTitle),
-          SizedBox(height: sp.sm),
-          Text('协议', style: t.typography.label),
           SizedBox(height: sp.xs + 2),
-          OxChoiceChipGroup<String>(
-            items: OxProviderRegistry.selectableProtocolIds
-                .map(
-                  (protoId) => OxSegmentItem<String>(
-                    value: protoId,
-                    label: OxProviderRegistry.displayNameOf(protoId),
-                  ),
-                )
-                .toList(),
-            selectedValue: _draftProtocol,
-            onChanged: (protoId) => setState(() => _draftProtocol = protoId),
-          ),
+          _buildCapabilityStrip(t),
           SizedBox(height: sp.md),
           OxTextField(
             label: 'API Endpoint',
@@ -603,54 +592,105 @@ class _ProvidersPageState extends State<ProvidersPage> {
     );
   }
 
-  Widget _buildAdvancedCard(OxThemeTokens t) {
+  Widget _buildProtocolAndAdvancedCard(OxThemeTokens t) {
     final sp = t.spacing;
+    final protoLabel = OxProviderRegistry.displayNameOf(_draftProtocol);
     return OxCard(
+      padding: EdgeInsets.zero,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('高级参数', style: t.typography.sectionTitle),
-          SizedBox(height: sp.sm),
-          Text('思考强度', style: t.typography.label),
-          SizedBox(height: sp.xs + 2),
-          OxSegmentedControl<String>(
-            items: const <OxSegmentItem<String>>[
-              OxSegmentItem(value: 'low', label: 'low'),
-              OxSegmentItem(value: 'medium', label: 'medium'),
-              OxSegmentItem(value: 'high', label: 'high'),
-            ],
-            selectedValue: _thinkingLevel,
-            onChanged: (level) {
-              setState(() => _thinkingLevel = level);
-              _saveCurrentProvider();
-            },
-          ),
-          SizedBox(height: sp.sm),
           OxListTile(
-            title: '请求超时',
-            subtitle: '$_timeoutSec 秒',
-            trailing: OxButton(
-              label: _timeoutSec == 30 ? '改为 60s' : '改为 30s',
-              tone: OxButtonTone.tintedCapsule,
-              size: OxButtonSize.compact,
-              onPressed: () {
-                setState(() => _timeoutSec = _timeoutSec == 30 ? 60 : 30);
-                _saveCurrentProvider();
-              },
+            title: '协议与高级参数',
+            subtitle: '$protoLabel · $_thinkingLevel · ${_timeoutSec}s',
+            showDivider: _advancedOpen,
+            trailing: AnimatedRotation(
+              turns: _advancedOpen ? 0.25 : 0.0,
+              duration: OxMotionScope.of(context)
+                  .scale(const Duration(milliseconds: 180)),
+              curve: Curves.easeOutCubic,
+              child: OxIcon(
+                OxIconGlyph.chevronRight,
+                size: 14,
+                color: t.colors.inkMuted,
+              ),
             ),
+            onTap: () => setState(() => _advancedOpen = !_advancedOpen),
           ),
-          OxListTile(
-            title: '失败重试次数',
-            subtitle: '最多 $_maxRetries 次',
-            showDivider: false,
-            trailing: OxButton(
-              label: '+1',
-              tone: OxButtonTone.tintedCapsule,
-              size: OxButtonSize.compact,
-              onPressed: () {
-                setState(() => _maxRetries = (_maxRetries + 1) % 4);
-                _saveCurrentProvider();
-              },
+          OxCollapsible(
+            expanded: _advancedOpen,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                sp.cardPadding,
+                sp.sm,
+                sp.cardPadding,
+                sp.sm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('协议', style: t.typography.label),
+                  SizedBox(height: sp.xs + 2),
+                  OxChoiceChipGroup<String>(
+                    items: OxProviderRegistry.selectableProtocolIds
+                        .map(
+                          (protoId) => OxSegmentItem<String>(
+                            value: protoId,
+                            label: OxProviderRegistry.displayNameOf(protoId),
+                          ),
+                        )
+                        .toList(),
+                    selectedValue: _draftProtocol,
+                    onChanged: (protoId) =>
+                        setState(() => _draftProtocol = protoId),
+                  ),
+                  SizedBox(height: sp.md),
+                  Text('思考强度', style: t.typography.label),
+                  SizedBox(height: sp.xs + 2),
+                  OxSegmentedControl<String>(
+                    items: const <OxSegmentItem<String>>[
+                      OxSegmentItem(value: 'low', label: 'low'),
+                      OxSegmentItem(value: 'medium', label: 'medium'),
+                      OxSegmentItem(value: 'high', label: 'high'),
+                    ],
+                    selectedValue: _thinkingLevel,
+                    onChanged: (level) {
+                      setState(() => _thinkingLevel = level);
+                      _saveCurrentProvider();
+                    },
+                  ),
+                  SizedBox(height: sp.sm),
+                  OxListTile(
+                    title: '请求超时',
+                    subtitle: '$_timeoutSec 秒',
+                    trailing: OxButton(
+                      label: _timeoutSec == 30 ? '改为 60s' : '改为 30s',
+                      tone: OxButtonTone.tintedCapsule,
+                      size: OxButtonSize.compact,
+                      onPressed: () {
+                        setState(
+                          () => _timeoutSec = _timeoutSec == 30 ? 60 : 30,
+                        );
+                        _saveCurrentProvider();
+                      },
+                    ),
+                  ),
+                  OxListTile(
+                    title: '失败重试次数',
+                    subtitle: '最多 $_maxRetries 次',
+                    showDivider: false,
+                    trailing: OxButton(
+                      label: '+1',
+                      tone: OxButtonTone.tintedCapsule,
+                      size: OxButtonSize.compact,
+                      onPressed: () {
+                        setState(() => _maxRetries = (_maxRetries + 1) % 4);
+                        _saveCurrentProvider();
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

@@ -46,6 +46,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
 
+    final advancedToggle = find.text('协议与高级参数');
+    await tester.ensureVisible(advancedToggle);
+    await tester.tap(advancedToggle);
+    await tester.pumpAndSettle();
+
     final anthropicChip = find.text('Anthropic Messages');
     await tester.ensureVisible(anthropicChip);
     await tester.pump(const Duration(milliseconds: 50));

@@ -302,6 +302,15 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     widget.onMotionChanged?.call(const OxMotionConfig());
   }
 
+  String _themeIdLabel(String id) {
+    return switch (id) {
+      'paper_ink' => '宣纸墨迹',
+      'obsidian_glass' => '玄曜玻璃',
+      'terminal_mono' => '荧光终端',
+      _ => id,
+    };
+  }
+
   Widget _buildLivePreviewBanner(OxThemeTokens t) {
     final sp = t.spacing;
     final wallpaperPath = _draftConfig.customWallpaperPath;
@@ -339,7 +348,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
               children: [
                 Expanded(
                   child: Text(
-                    _hasUnsavedDraft ? '草稿预览 · ${t.id}' : '已生效方案 · ${t.id}',
+                    _hasUnsavedDraft
+                        ? '草稿预览 · ${_themeIdLabel(t.id)}'
+                        : '当前意境 · ${_themeIdLabel(t.id)}',
                     key: const ValueKey<String>('ox_skin_preview_title'),
                     style: t.typography.cardTitle,
                     maxLines: 1,

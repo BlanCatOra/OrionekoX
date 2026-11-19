@@ -316,7 +316,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         else ...[
           Row(
             children: [
-              Expanded(child: Text('本轮请求快照（点击展开原文）', style: t.typography.sectionTitle)),
+              Expanded(child: Text('请求快照', style: t.typography.sectionTitle)),
               OxButton(
                 label: _expandedSlices.length == slices.length ? '全部收起' : '全部展开',
                 tone: OxButtonTone.ghost,

@@ -1159,21 +1159,23 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     } else if (!isWide) {
       leftControl = Semantics(
         button: true,
+        onTap: _openDrawer,
         label: '打开 OrionekoX 导航面板',
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
+        child: OxPressScale(
+          pressedScale: 0.968,
           onTap: _openDrawer,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.only(right: 8),
             alignment: Alignment.centerLeft,
             child: Text(
               'OrionekoX',
               style: t.typography.topBarTitle.copyWith(
                 fontFamily: displayFontFamily,
                 fontFamilyFallback: serifCjkFallback,
-                fontSize: 22.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.8,
+                fontSize: 21.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.3,
                 color: fgColor,
               ),
             ),
@@ -1203,13 +1205,29 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
 
     final double rightPad = math.max(4.0, sp.pageHorizontal - 12.0);
+    final bool seamlessPaperBar = isPaper && !isDarkTerminal;
     final bar = Container(
       height: 54 + topInset,
       padding: EdgeInsets.fromLTRB(sp.pageHorizontal, topInset, rightPad, 0),
-      decoration: BoxDecoration(
-        color: bgColor,
-        border: Border(bottom: BorderSide(color: borderColor, width: 0.8)),
-      ),
+      decoration: seamlessPaperBar
+          ? const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0xF5F6F1E7),
+                  Color(0xDCF6F1E7),
+                  Color(0x00F6F1E7),
+                ],
+                stops: [0.0, 0.74, 1.0],
+              ),
+            )
+          : BoxDecoration(
+              color: bgColor,
+              border: Border(
+                bottom: BorderSide(color: borderColor, width: 0.8),
+              ),
+            ),
       child: Stack(
         alignment: Alignment.center,
         children: [

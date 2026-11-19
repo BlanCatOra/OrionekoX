@@ -99,22 +99,38 @@ class OxPaperBackdrop extends StatelessWidget {
                 ),
               ),
             ),
-            if (showBotanical)
+            if (showBotanical) ...[
               Positioned(
-                right: -23,
-                bottom: 64,
-                width: 185,
-                height: 185,
+                top: -8,
+                left: -10,
+                width: 150,
+                height: 140,
                 child: IgnorePointer(
                   child: RepaintBoundary(
                     child: CustomPaint(
-                      painter: _BotanicalSprigPainter(
-                        opacity: (0.068 * effective).clamp(0.0, 0.095),
+                      painter: _TopBotanicalPainter(
+                        opacity: (0.078 * effective).clamp(0.0, 0.11),
                       ),
                     ),
                   ),
                 ),
               ),
+              Positioned(
+                right: -14,
+                bottom: 52,
+                width: 176,
+                height: 176,
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _BotanicalSprigPainter(
+                        opacity: (0.125 * effective).clamp(0.0, 0.17),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
           child,
         ],
@@ -151,30 +167,35 @@ class _PaperGrainPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || opacity <= 0) return;
     final darkSpeck = Paint()
-      ..color = Color.fromRGBO(96, 78, 58, opacity)
+      ..color = Color.fromRGBO(108, 86, 62, opacity * 1.15)
       ..strokeWidth = 1.0
       ..strokeCap = StrokeCap.round;
     final lightSpeck = Paint()
-      ..color = Color.fromRGBO(255, 253, 248, opacity * 1.4)
+      ..color = Color.fromRGBO(255, 253, 248, opacity * 1.55)
       ..strokeWidth = 1.0
       ..strokeCap = StrokeCap.round;
+    final fiberPaint = Paint()
+      ..color = Color.fromRGBO(118, 96, 72, opacity * 0.72)
+      ..strokeWidth = 0.65
+      ..strokeCap = StrokeCap.round;
 
-    const tile = 112.0;
+    const tile = 88.0;
     final cols = (size.width / tile).ceil();
     final rows = (size.height / tile).ceil();
     final darkPts = <Offset>[];
     final lightPts = <Offset>[];
 
     const pattern = <Offset>[
-      Offset(12, 18),
-      Offset(47, 9),
-      Offset(88, 27),
-      Offset(29, 54),
-      Offset(73, 46),
-      Offset(101, 79),
-      Offset(17, 91),
-      Offset(61, 88),
-      Offset(42, 104),
+      Offset(11, 15),
+      Offset(33, 8),
+      Offset(55, 21),
+      Offset(77, 13),
+      Offset(22, 41),
+      Offset(66, 37),
+      Offset(44, 58),
+      Offset(81, 63),
+      Offset(15, 74),
+      Offset(58, 81),
     ];
 
     for (var r = 0; r < rows; r++) {
@@ -191,6 +212,15 @@ class _PaperGrainPainter extends CustomPainter {
             }
           }
         }
+        // 棉麻宣纸短纤维微痕。
+        final f1 = Offset(ox + 28, oy + 24);
+        if (f1.dx + 4 <= size.width && f1.dy + 2 <= size.height) {
+          canvas.drawLine(f1, Offset(f1.dx + 3.4, f1.dy + 1.1), fiberPaint);
+        }
+        final f2 = Offset(ox + 62, oy + 69);
+        if (f2.dx + 3 <= size.width && f2.dy + 3 <= size.height) {
+          canvas.drawLine(f2, Offset(f2.dx + 2.6, f2.dy - 1.8), fiberPaint);
+        }
       }
     }
 
@@ -203,8 +233,52 @@ class _PaperGrainPainter extends CustomPainter {
       oldDelegate.opacity != opacity;
 }
 
+class _TopBotanicalPainter extends CustomPainter {
+  const _TopBotanicalPainter({this.opacity = 0.08});
+
+  final double opacity;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (opacity <= 0) return;
+    final sx = size.width / 150.0;
+    final sy = size.height / 140.0;
+    final stemPaint = Paint()
+      ..color = Color.fromRGBO(125, 104, 82, opacity)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..strokeCap = StrokeCap.round;
+
+    final twig = Path()
+      ..moveTo(14 * sx, 0)
+      ..cubicTo(22 * sx, 38 * sy, 48 * sx, 68 * sy, 86 * sx, 94 * sy)
+      ..moveTo(42 * sx, 58 * sy)
+      ..cubicTo(30 * sx, 76 * sy, 22 * sx, 96 * sy, 24 * sx, 114 * sy);
+
+    final leafA = Path()
+      ..moveTo(64 * sx, 78 * sy)
+      ..cubicTo(78 * sx, 72 * sy, 92 * sx, 78 * sy, 96 * sx, 87 * sy)
+      ..cubicTo(82 * sx, 88 * sy, 70 * sx, 84 * sy, 64 * sx, 78 * sy)
+      ..close();
+
+    final leafB = Path()
+      ..moveTo(31 * sx, 74 * sy)
+      ..cubicTo(16 * sx, 80 * sy, 14 * sx, 92 * sy, 22 * sx, 97 * sy)
+      ..cubicTo(28 * sx, 90 * sy, 31 * sx, 82 * sy, 31 * sx, 74 * sy)
+      ..close();
+
+    canvas.drawPath(twig, stemPaint);
+    canvas.drawPath(leafA, stemPaint);
+    canvas.drawPath(leafB, stemPaint);
+  }
+
+  @override
+  bool shouldRepaint(_TopBotanicalPainter oldDelegate) =>
+      oldDelegate.opacity != opacity;
+}
+
 class _BotanicalSprigPainter extends CustomPainter {
-  const _BotanicalSprigPainter({this.opacity = 0.068});
+  const _BotanicalSprigPainter({this.opacity = 0.125});
 
   final double opacity;
 
@@ -219,35 +293,50 @@ class _BotanicalSprigPainter extends CustomPainter {
       ..strokeWidth = 1.15
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
+    final veinPaint = Paint()
+      ..color = Color.fromRGBO(125, 104, 82, opacity * 0.65)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.75
+      ..strokeCap = StrokeCap.round;
 
     final stem = Path()
-      ..moveTo(178 * sx, 138 * sy)
+      ..moveTo(176 * sx, 138 * sy)
       ..cubicTo(132 * sx, 126 * sy, 94 * sx, 102 * sy, 42 * sx, 146 * sy)
       ..moveTo(118 * sx, 118 * sy)
-      ..cubicTo(100 * sx, 94 * sy, 84 * sx, 78 * sy, 56 * sx, 70 * sy);
+      ..cubicTo(100 * sx, 94 * sy, 84 * sx, 74 * sy, 56 * sx, 64 * sy);
 
     final leaf1 = Path()
       ..moveTo(92 * sx, 118 * sy)
-      ..cubicTo(86 * sx, 130 * sy, 74 * sx, 132 * sy, 71 * sx, 124 * sy)
-      ..cubicTo(79 * sx, 118 * sy, 88 * sx, 116 * sy, 92 * sx, 118 * sy)
+      ..cubicTo(86 * sx, 132 * sy, 73 * sx, 135 * sy, 69 * sx, 125 * sy)
+      ..cubicTo(78 * sx, 118 * sy, 88 * sx, 116 * sy, 92 * sx, 118 * sy)
       ..close();
 
     final leaf2 = Path()
-      ..moveTo(84 * sx, 86 * sy)
-      ..cubicTo(76 * sx, 76 * sy, 80 * sx, 65 * sy, 89 * sx, 66 * sy)
-      ..cubicTo(91 * sx, 75 * sy, 88 * sx, 82 * sy, 84 * sx, 86 * sy)
+      ..moveTo(86 * sx, 84 * sy)
+      ..cubicTo(77 * sx, 72 * sy, 82 * sx, 59 * sy, 92 * sx, 61 * sy)
+      ..cubicTo(94 * sx, 71 * sy, 90 * sx, 79 * sy, 86 * sx, 84 * sy)
       ..close();
 
     final leaf3 = Path()
       ..moveTo(64 * sx, 132 * sy)
-      ..cubicTo(54 * sx, 140 * sy, 44 * sx, 136 * sy, 45 * sx, 128 * sy)
-      ..cubicTo(53 * sx, 126 * sy, 60 * sx, 129 * sy, 64 * sx, 132 * sy)
+      ..cubicTo(53 * sx, 142 * sy, 42 * sx, 137 * sy, 43 * sx, 128 * sy)
+      ..cubicTo(52 * sx, 125 * sy, 60 * sx, 128 * sy, 64 * sx, 132 * sy)
       ..close();
+
+    final veins = Path()
+      ..moveTo(90 * sx, 119 * sy)
+      ..lineTo(74 * sx, 126 * sy)
+      ..moveTo(86 * sx, 82 * sy)
+      ..lineTo(89 * sx, 67 * sy)
+      ..moveTo(62 * sx, 131 * sy)
+      ..lineTo(48 * sx, 131 * sy);
 
     canvas.drawPath(stem, paint);
     canvas.drawPath(leaf1, paint);
     canvas.drawPath(leaf2, paint);
     canvas.drawPath(leaf3, paint);
+    canvas.drawPath(veins, veinPaint);
+    canvas.drawCircle(Offset(54 * sx, 63 * sy), 1.6 * sx, paint);
   }
 
   @override
