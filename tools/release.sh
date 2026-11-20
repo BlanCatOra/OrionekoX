@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# 正式候选四包构建、强校验与受控发版脚本（S10 / D11 硬闸版）。
+# 正式候选四包构建、强校验与受控发版脚本（Flutter 前端版）。
 #
 # 用法：
 #   tools/release.sh <version> [--publish] [--install-serial <adb_serial>]
 #
 # 硬闸约束：
-#   1. 同一干净 main commit 顺序构建全部 4 个 APK（双 ABI 与 arm64 的 Standalone + Debug）及 SHA256SUMS.txt。
+#   1. 同一干净 main commit 顺序构建全部 4 个 APK（双 ABI 与 arm64 的正式包 + 调试包）及 SHA256SUMS.txt。
 #   2. 严禁使用 `|| true` 忽略校验失败；任一包名、版本、ABI、debuggable、签名证书、脱敏或远端冲突即刻中止。
 #   3. 严禁使用 `--clobber` 覆盖已发布 tag 或 Release 资产。
-#   4. 严禁自动猜测“第一个在线设备”；仅在显式传入 `--install-serial <serial>` 时安装并回读校验。
+#   4. 严禁自动猜测"第一个在线设备"；仅在显式传入 `--install-serial <serial>` 时安装并回读校验。
 set -euo pipefail
 
 usage() {
-  echo "用法: tools/release.sh <version> [--publish] [--install-serial <adb_serial>]" >&2
+  echo "用法: tools/release.sh <version> [--publish] [--install-serial <serial>]" >&2
   exit 2
 }
 
@@ -49,6 +49,7 @@ cd "$ROOT"
 export JAVA_HOME ANDROID_HOME OX_RELEASE_CERT_SHA256
 
 ADB="$ANDROID_HOME/platform-tools/adb"
+FLUTTER_DIR="$ROOT/flutter"
 OUT="dist/release-$VERSION"
 NOTES="$OUT/notes.md"
 mkdir -p "$OUT"
@@ -58,22 +59,68 @@ if [ ! -f "$NOTES" ]; then
   exit 1
 fi
 
-echo "== 1/4 顺序构建同候选四 APK 矩阵 =="
-./gradlew :TMessagesProj:testDebugUnitTest \
-  :TMessagesProj_AppStandalone:assembleAfatStandalone \
-  :TMessagesProj_AppStandalone:assembleAfatArm64Standalone \
-  :TMessagesProj_AppStandalone:assembleAfatDebug \
-  :TMessagesProj_AppStandalone:assembleAfatArm64Debug
+# Flutter SDK 路径：优先用 fvm 3.50.0，回退到 PATH 中的 flutter。
+if [ -x "$HOME/fvm/versions/3.50.0/bin/flutter" ]; then
+  FLUTTER="$HOME/fvm/versions/3.50.0/bin/flutter"
+elif command -v flutter &>/dev/null; then
+  FLUTTER="$(command -v flutter)"
+else
+  echo "未找到 Flutter SDK（3.50.0）。请安装 fvm 或将 flutter 加入 PATH。" >&2
+  exit 1
+fi
+
+echo "== 1/4 顺序构建同候选四 APK 矩阵（Flutter 前端）=="
+
+# 1a. Java 层单元测试（后端业务逻辑校验）
+./gradlew :TMessagesProj:testDebugUnitTest
+
+# Flutter build apk 在 --target-platform 不同时，输出均写至同一路径：
+#   flutter/build/app/outputs/flutter-apk/app-release.apk（正式）
+#   flutter/build/app/outputs/flutter-apk/app-debug.apk（调试）
+# 因此：先构建单架构 → 立即复制 → 再构建双架构 → 立即复制。
 
 DUAL_REL="$OUT/OrionekoX-$VERSION-arm64-v8a_x86_64.apk"
 ARM_REL="$OUT/OrionekoX-$VERSION-arm64-v8a.apk"
 DUAL_DBG="$OUT/OrionekoX-$VERSION-arm64-v8a_x86_64-debug.apk"
 ARM_DBG="$OUT/OrionekoX-$VERSION-arm64-v8a-debug.apk"
 
-cp TMessagesProj_AppStandalone/build/outputs/apk/afat/standalone/app.apk "$DUAL_REL"
-cp TMessagesProj_AppStandalone/build/outputs/apk/afatArm64/standalone/app.apk "$ARM_REL"
-cp TMessagesProj_AppStandalone/build/outputs/apk/afat/debug/app.apk "$DUAL_DBG"
-cp TMessagesProj_AppStandalone/build/outputs/apk/afatArm64/debug/app.apk "$ARM_DBG"
+# 1b. 正式包 — 仅 arm64（先构建，立即复制）
+(
+  cd "$FLUTTER_DIR"
+  "$FLUTTER" build apk --release \
+    -Ptarget-platform=android-arm64 \
+    -PrequireReleaseSigning=true \
+    --target-platform android-arm64
+)
+cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-release.apk" "$ARM_REL"
+
+# 1c. 正式包 — 双架构（覆盖构建，立即复制）
+(
+  cd "$FLUTTER_DIR"
+  "$FLUTTER" build apk --release \
+    -Ptarget-platform=android-arm64,android-x64 \
+    -PrequireReleaseSigning=true \
+    --target-platform android-arm64,android-x64
+)
+cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-release.apk" "$DUAL_REL"
+
+# 1d. 调试包 — 仅 arm64
+(
+  cd "$FLUTTER_DIR"
+  "$FLUTTER" build apk --debug \
+    -Ptarget-platform=android-arm64 \
+    --target-platform android-arm64
+)
+cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-debug.apk" "$ARM_DBG"
+
+# 1e. 调试包 — 双架构
+(
+  cd "$FLUTTER_DIR"
+  "$FLUTTER" build apk --debug \
+    -Ptarget-platform=android-arm64,android-x64 \
+    --target-platform android-arm64,android-x64
+)
+cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-debug.apk" "$DUAL_DBG"
 
 (
   cd "$OUT"
