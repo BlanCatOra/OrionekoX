@@ -39,7 +39,7 @@ class LiquidGlassHomePage extends StatelessWidget {
                       ),
                       const SizedBox(height: 18),
                       LiquidGlassAgentCard(
-                        agentName: '零号 · 主力助理',
+                        agentName: '默认助手',
                         messageCount: 1248,
                         memoryCount: 386,
                         daysTogether: 418,
@@ -69,7 +69,7 @@ class LiquidGlassHomePage extends StatelessWidget {
                       ),
                     ),
                     child: const Text(
-                      '开始与零号对话',
+                      '开始对话',
                       style: TextStyle(
                         fontFamily: 'IBM Plex Sans',
                         fontSize: 15,

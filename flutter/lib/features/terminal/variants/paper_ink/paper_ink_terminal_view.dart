@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../../terminal_models.dart';
 
-/// 纸张与墨：像一份持续走纸的工程电传卷轴，暖宣纸底色 + 浓墨等宽字 + 朱砂红批注。
+/// 纸墨配色终端视图：暖白底色、深色等宽字体与砖红强调色。
 /// 对比度校验：浓墨 #1C1917 对宣纸 #F6F1E7 对比度 ≈ 15.2:1 (远超 4.5:1)。
 class PaperInkTerminalView extends StatefulWidget {
   const PaperInkTerminalView({super.key});
@@ -81,7 +81,7 @@ class _PaperInkTerminalViewState extends State<PaperInkTerminalView> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '执行卷宗 · ${container.imageTag}',
+                              '终端会话 · ${container.imageTag}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(

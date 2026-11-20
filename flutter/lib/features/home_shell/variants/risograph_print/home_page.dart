@@ -38,7 +38,7 @@ class RisographHomePage extends StatelessWidget {
                       ),
                       const SizedBox(height: 22),
                       RisographAgentCard(
-                        agentName: '零号',
+                        agentName: '默认助手',
                         daysTogether: 418,
                         messageCount: 1248,
                         memoryCount: 386,
@@ -69,7 +69,7 @@ class RisographHomePage extends StatelessWidget {
                       ),
                     ),
                     child: const Text(
-                      '开始对话 · 零号',
+                      '开始对话',
                       style: TextStyle(
                         fontFamily: 'IBM Plex Sans',
                         fontSize: 15,

@@ -37,7 +37,7 @@ class InstrumentTerminalHomePage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       InstrumentAgentFocus(
-                        agentName: '零号 · LOCAL-EXEC',
+                        agentName: '默认助手 · 本地执行',
                         runtimeTag: 'READY // SESSION #1248',
                         messageCount: 1248,
                         memoryCount: 386,

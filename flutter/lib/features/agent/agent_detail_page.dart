@@ -205,7 +205,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
             children: [
               OxListTile(
                 title: '编辑 Agent',
-                subtitle: '暖纸朱砂 / 深空冰蓝 / 荧光终端三种变体',
+                subtitle: '浅色纸墨 / 深色玻璃 / 深色终端',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(

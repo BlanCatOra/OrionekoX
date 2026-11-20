@@ -42,7 +42,7 @@ class _GlassThinkingBlockState extends State<GlassThinkingBlock> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    widget.isStreaming ? '正在推演…' : '思考过程',
+                    widget.isStreaming ? '思考中…' : '思考过程',
                     style: const TextStyle(
                       fontSize: 12.5,
                       color: Color(0xFF94A3B8),

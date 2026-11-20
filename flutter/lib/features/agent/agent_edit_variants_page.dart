@@ -76,7 +76,7 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               Text('三种视觉变体', style: t.typography.cardTitle),
               SizedBox(height: sp.xs),
               Text(
-                '同一份 Agent 配置，按当前氛围选择编辑界面。保存后写回同一个 Agent。',
+                '同一份 Agent 配置，可切换不同主题样式预览与编辑。保存后写回同一个 Agent。',
                 style: t.typography.bodyMuted,
               ),
             ],
@@ -84,8 +84,8 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
         ),
         SizedBox(height: sp.md),
         _VariantTile(
-          title: '暖纸朱砂',
-          subtitle: '纸张质感、朱砂强调',
+          title: '浅色纸墨',
+          subtitle: '暖白底色与衬线标题',
           onTap: () => _open(
             PaperInkAgentEditPage(
               initialName: name,
@@ -98,8 +98,8 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
         ),
         SizedBox(height: sp.sm),
         _VariantTile(
-          title: '深空冰蓝',
-          subtitle: '暗色玻璃、冰蓝高光',
+          title: '深色玻璃',
+          subtitle: '深色半透明毛玻璃面板',
           onTap: () => _open(
             ObsidianGlassAgentEditPage(
               initialName: name,
@@ -112,8 +112,8 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
         ),
         SizedBox(height: sp.sm),
         _VariantTile(
-          title: '荧光终端',
-          subtitle: '等宽字体、终端绿',
+          title: '深色终端',
+          subtitle: '纯黑底色与等宽字体',
           onTap: () => _open(
             TerminalMonoAgentEditPage(
               initialName: name,

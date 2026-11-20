@@ -2202,9 +2202,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   String _themeLabel(OxThemeVariant v) {
     switch (v) {
       case OxThemeVariant.paperInk:
-        return '宣纸';
+        return '纸墨';
       case OxThemeVariant.obsidianGlass:
-        return '玄曜';
+        return '玻璃';
       case OxThemeVariant.terminalMono:
         return '终端';
     }

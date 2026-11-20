@@ -10,7 +10,7 @@ import 'package:orionekox/features/onboarding/variants/terminal_mono/onboarding_
 
 /// 首用引导的三个视觉变体入口。
 ///
-/// 三个变体页各自是完整实现，但此前只有暖纸朱砂接了路由，
+/// 三个变体页各自是完整实现，但此前只有浅色纸墨接了路由，
 /// 另两个无法进入。这里统一入口，完成或跳过后写回同一份状态。
 class OnboardingVariantsPage extends StatefulWidget {
   const OnboardingVariantsPage({super.key, this.providers});
@@ -153,7 +153,7 @@ class _OnboardingVariantsPageState extends State<OnboardingVariantsPage> {
               Text('三种引导样式', style: t.typography.cardTitle),
               SizedBox(height: sp.xs),
               Text(
-                '同一套引导步骤，按当前氛围选择界面。完成或跳过后都会标记引导已完成。',
+                '同一套引导步骤，提供三种主题样式预览。完成或跳过后都会标记引导已完成。',
                 style: t.typography.bodyMuted,
               ),
             ],
@@ -161,24 +161,24 @@ class _OnboardingVariantsPageState extends State<OnboardingVariantsPage> {
         ),
         SizedBox(height: sp.md),
         _VariantTile(
-          title: '暖纸朱砂',
-          subtitle: '纸张质感、朱砂强调',
+          title: '浅色纸墨',
+          subtitle: '暖白底色与衬线标题',
           onTap: () => _open(
             PaperInkOnboardingPage(onComplete: _complete, onSkip: _skip),
           ),
         ),
         SizedBox(height: sp.sm),
         _VariantTile(
-          title: '深空冰蓝',
-          subtitle: '暗色玻璃、冰蓝高光',
+          title: '深色玻璃',
+          subtitle: '深色半透明毛玻璃面板',
           onTap: () => _open(
             ObsidianGlassOnboardingPage(onComplete: _complete, onSkip: _skip),
           ),
         ),
         SizedBox(height: sp.sm),
         _VariantTile(
-          title: '荧光终端',
-          subtitle: '等宽字体、终端绿',
+          title: '深色终端',
+          subtitle: '纯黑底色与等宽字体',
           onTap: () => _open(
             TerminalMonoOnboardingPage(onComplete: _complete, onSkip: _skip),
           ),

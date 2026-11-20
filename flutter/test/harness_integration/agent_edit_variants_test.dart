@@ -44,9 +44,9 @@ void main() {
       tester,
       AgentEditVariantsPage(providers: providers, agentId: 'a1'),
     );
-    expect(find.text('暖纸朱砂'), findsOneWidget);
-    expect(find.text('深空冰蓝'), findsOneWidget);
-    expect(find.text('荧光终端'), findsOneWidget);
+    expect(find.text('浅色纸墨'), findsOneWidget);
+    expect(find.text('深色玻璃'), findsOneWidget);
+    expect(find.text('深色终端'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -57,7 +57,7 @@ void main() {
     expect(find.text('编辑 Agent'), findsOneWidget);
   });
 
-  testWidgets('暖纸朱砂变体可进入并带真实初值', (tester) async {
+  testWidgets('浅色纸墨变体可进入并带真实初值', (tester) async {
     providers.upsertAgent(
       const OxAgentSummary(
         id: 'a1',
@@ -71,34 +71,34 @@ void main() {
       tester,
       AgentEditVariantsPage(providers: providers, agentId: 'a1'),
     );
-    await tester.tap(find.text('暖纸朱砂'));
+    await tester.tap(find.text('浅色纸墨'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('审阅者'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('深空冰蓝变体可进入', (tester) async {
+  testWidgets('深色玻璃变体可进入', (tester) async {
     providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '审阅者'));
     providers.setAgent('a1');
     await pump(
       tester,
       AgentEditVariantsPage(providers: providers, agentId: 'a1'),
     );
-    await tester.tap(find.text('深空冰蓝'));
+    await tester.tap(find.text('深色玻璃'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('荧光终端变体可进入', (tester) async {
+  testWidgets('深色终端变体可进入', (tester) async {
     providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '审阅者'));
     providers.setAgent('a1');
     await pump(
       tester,
       AgentEditVariantsPage(providers: providers, agentId: 'a1'),
     );
-    await tester.tap(find.text('荧光终端'));
+    await tester.tap(find.text('深色终端'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
@@ -119,7 +119,7 @@ void main() {
       tester,
       AgentEditVariantsPage(providers: providers, agentId: 'a1'),
     );
-    await tester.tap(find.text('暖纸朱砂'));
+    await tester.tap(find.text('浅色纸墨'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 

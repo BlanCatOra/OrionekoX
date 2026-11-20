@@ -47,7 +47,7 @@ class _PaperThinkingBlockState extends State<PaperThinkingBlock> {
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      widget.isStreaming ? '推演中…' : '思考过程',
+                      widget.isStreaming ? '思考中…' : '思考过程',
                       style: const TextStyle(
                         fontSize: 12.5,
                         color: Color(0xFF68635B),

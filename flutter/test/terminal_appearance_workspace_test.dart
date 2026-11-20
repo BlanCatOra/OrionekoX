@@ -47,7 +47,7 @@ void main() {
     expect(controller.value, OxThemeVariant.paperInk);
 
     // 切换草稿预设：预览更新但不提前改动已保存主题控制器，点击取消后完整回滚
-    await tester.tap(find.text('荧光终端'));
+    await tester.tap(find.text('深色终端'));
     await tester.pumpAndSettle();
     expect(find.text('保存方案'), findsOneWidget);
     expect(find.text('取消'), findsOneWidget);
@@ -60,7 +60,7 @@ void main() {
     expect(latestScale, 1.0);
 
     // 再次修改草稿并点击保存方案，确认持久化同步到控制器
-    await tester.tap(find.text('玄曜玻璃'));
+    await tester.tap(find.text('深色玻璃'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存方案'));
     await tester.pumpAndSettle();

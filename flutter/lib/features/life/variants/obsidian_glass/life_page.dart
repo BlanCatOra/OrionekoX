@@ -111,7 +111,7 @@ class _ObsidianGlassLifePageState extends State<ObsidianGlassLifePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '日常 · 暗夜玻璃',
+                    '日常 · 深色玻璃',
                     style: ty.topBarTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

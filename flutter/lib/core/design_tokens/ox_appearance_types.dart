@@ -114,7 +114,7 @@ class OxAppearanceConfig {
     this.fontScale = 1.0,
     this.lineHeight = 1.45,
     this.fontWeightValue = 400,
-    this.wallpaperPreset = '宣纸纹理',
+    this.wallpaperPreset = '纸张纹理',
     this.customWallpaperPath,
     this.wallpaperCrop = OxWallpaperCropMode.center,
     this.wallpaperPageOverride = '仅首页与对话',
@@ -138,8 +138,8 @@ class OxAppearanceConfig {
   }) {
     final base = OxThemes.of(variant);
     final wallpaper = switch (variant) {
-      OxThemeVariant.paperInk => '宣纸纹理',
-      OxThemeVariant.obsidianGlass => '深空极光',
+      OxThemeVariant.paperInk => '纸张纹理',
+      OxThemeVariant.obsidianGlass => '深色渐变',
       OxThemeVariant.terminalMono => '纯色无图',
     };
     return OxAppearanceConfig(

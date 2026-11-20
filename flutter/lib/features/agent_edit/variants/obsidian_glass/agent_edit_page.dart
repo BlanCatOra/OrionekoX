@@ -268,7 +268,7 @@ class _ObsidianGlassAgentEditPageState
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '暗夜玻璃 · Obsidian Glass',
+                      '深色玻璃 · Obsidian Glass',
                       style: ty.topBarSubtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

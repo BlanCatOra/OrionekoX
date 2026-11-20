@@ -17,7 +17,21 @@ class WallpaperPanel extends StatelessWidget {
   final void Function(OxAppearanceConfig next) onChanged;
   final OxFilePickerService? filePicker;
 
-  static const List<String> _presets = <String>['宣纸纹理', '深空极光', '墨韵云雾', '纯色无图'];
+  static const List<String> _presets = <String>[
+    '纸张纹理',
+    '深色渐变',
+    '浅灰纹理',
+    '纯色无图',
+  ];
+
+  static String _normalizePresetLabel(String raw) {
+    return switch (raw) {
+      'warmPaper' || '宣纸纹理' => '纸张纹理',
+      '深空极光' => '深色渐变',
+      '墨韵云雾' => '浅灰纹理',
+      _ => raw,
+    };
+  }
 
   Future<void> _pickWallpaperImage(BuildContext context) async {
     final picker = filePicker ?? OxFilePickerService(useDesktopPicker: false);
@@ -86,7 +100,9 @@ class WallpaperPanel extends StatelessWidget {
             items: _presets
                 .map((p) => OxSegmentItem<String>(value: p, label: p))
                 .toList(),
-            selectedValue: customPath == null ? config.wallpaperPreset : '',
+            selectedValue: customPath == null
+                ? _normalizePresetLabel(config.wallpaperPreset)
+                : '',
             onChanged: (p) => onChanged(
               config.copyWith(
                 wallpaperPreset: p,

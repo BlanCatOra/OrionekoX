@@ -36,7 +36,10 @@ class OxPaperBackdrop extends StatelessWidget {
     final isPaper = t.id == 'paper_ink';
     final effective = intensity.clamp(0.0, 1.0);
     final normalizedPreset = preset.trim().isEmpty ? 'warmPaper' : preset.trim();
-    final isSolidNone = normalizedPreset == '纯色无背景' || effective <= 0.01;
+    final isSolidNone =
+        normalizedPreset == '纯色无背景' ||
+        normalizedPreset == '纯色无图' ||
+        effective <= 0.01;
     final hasCustomFile =
         customImagePath.isNotEmpty && File(customImagePath).existsSync();
 
@@ -57,7 +60,8 @@ class OxPaperBackdrop extends StatelessWidget {
                 ),
               ),
             )
-          else if (!isSolidNone && normalizedPreset == '深空极光')
+          else if (!isSolidNone &&
+              (normalizedPreset == '深色渐变' || normalizedPreset == '深空极光'))
             Positioned.fill(
               child: IgnorePointer(
                 child: Opacity(

@@ -1811,16 +1811,6 @@ class _LinedNotePainter extends CustomPainter {
     for (double y = 40.0; y < size.height - 6.0; y += 26.0) {
       canvas.drawLine(Offset(14.0, y), Offset(xEnd, y), linePaint);
     }
-    final sealPaint = Paint()
-      ..color = const Color(0x88A64036)
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(14.0, 10.0, 8.0, 2.2),
-        const Radius.circular(1.1),
-      ),
-      sealPaint,
-    );
   }
 
   @override

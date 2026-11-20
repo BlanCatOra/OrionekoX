@@ -150,7 +150,7 @@ void main() {
   /// find.text 找不到。
   Future<void> completeOnboardingAsLan(WidgetTester tester) async {
     await pump(tester, OnboardingVariantsPage(providers: providers));
-    await tester.tap(find.text('暖纸朱砂'));
+    await tester.tap(find.text('浅色纸墨'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -218,7 +218,7 @@ void main() {
   group('配置不完整时不发请求', () {
     testWidgets('跳过引导后 Agent 没有桥接地址，发送被拒绝', (tester) async {
       await pump(tester, OnboardingVariantsPage(providers: providers));
-      await tester.tap(find.text('暖纸朱砂'));
+      await tester.tap(find.text('浅色纸墨'));
       await tester.pump(const Duration(milliseconds: 300));
       // 直接找跳过入口。
       final skip = find.text('跳过');

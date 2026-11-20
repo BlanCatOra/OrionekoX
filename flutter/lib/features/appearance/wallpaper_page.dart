@@ -25,7 +25,7 @@ class WallpaperPage extends StatefulWidget {
 class _WallpaperPageState extends State<WallpaperPage> {
   double _localBlur = 20.0;
   double _localIntensity = 1.0;
-  String _localPreset = '宣纸纹理';
+  String _localPreset = '纸张纹理';
   String _localCustomPath = '';
   final Map<String, double> _localPageIntensities = <String, double>{
     'chat': 1.0,
@@ -43,8 +43,8 @@ class _WallpaperPageState extends State<WallpaperPage> {
   ];
 
   static const List<String> _presets = <String>[
-    '宣纸纹理',
-    '深空极光',
+    '纸张纹理',
+    '深色渐变',
     '蓝色棱纹',
     '纯色无背景',
   ];
@@ -70,7 +70,11 @@ class _WallpaperPageState extends State<WallpaperPage> {
 
   String get _presetName {
     final raw = widget.providers?.wallpaperPreset ?? _localPreset;
-    return raw == 'warmPaper' ? '宣纸纹理' : raw;
+    return switch (raw) {
+      'warmPaper' || '宣纸纹理' => '纸张纹理',
+      '深空极光' => '深色渐变',
+      _ => raw,
+    };
   }
 
   double get _blurRadius =>

@@ -80,19 +80,19 @@ void main() {
   });
 
   group('主题编辑器接线', () {
-    testWidgets('传入 providers 时显示真实氛围', (tester) async {
+    testWidgets('传入 providers 时显示真实预设主题', (tester) async {
       providers.themeController.select(OxThemeVariant.obsidianGlass);
       await pump(tester, ThemeEditorPage(providers: providers));
-      // 深空冰蓝对应 obsidianGlass。
-      expect(find.textContaining('深空冰蓝'), findsWidgets);
+      // 深色玻璃对应 obsidianGlass。
+      expect(find.textContaining('深色玻璃'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('切换氛围写回真实主题', (tester) async {
+    testWidgets('切换预设主题写回真实主题', (tester) async {
       providers.themeController.select(OxThemeVariant.paperInk);
       await pump(tester, ThemeEditorPage(providers: providers));
 
-      await tester.tap(find.text('荧光终端'));
+      await tester.tap(find.text('深色终端'));
       await tester.pump(const Duration(milliseconds: 150));
 
       expect(providers.themeController.value, OxThemeVariant.terminalMono);
@@ -100,7 +100,7 @@ void main() {
 
     testWidgets('未传 providers 时保持本地状态', (tester) async {
       await pump(tester, const ThemeEditorPage());
-      expect(find.textContaining('暖纸朱砂'), findsWidgets);
+      expect(find.textContaining('浅色纸墨'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 

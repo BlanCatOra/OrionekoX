@@ -133,7 +133,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         'agents.md': '# agents.md\n- 职责：深度检索与对比分析',
         'memory.md': '# memory.md\n- 私有文献索引与引用偏好。',
         'core.md': '',
-        'waifu.md': '# waifu.md\n- 书卷气、克制、条理清晰。',
+        'waifu.md': '# waifu.md\n- 平和、克制、条理清晰。',
       },
       tools: <String>['fetch-server', 'report-writing'],
       dialogCount: 19,

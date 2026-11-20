@@ -8,7 +8,7 @@ class GlassAgentListPage extends StatelessWidget {
   static const _agents = [
     GlassAgentData(
       id: 'gl_1',
-      name: '晨间简报官',
+      name: '日程简报助手',
       model: 'Claude 3.7 Sonnet',
       status: '在线',
       isOnline: true,

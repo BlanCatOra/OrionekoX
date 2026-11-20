@@ -10,11 +10,11 @@ import 'ox_tokens.dart';
 /// 皮肤文档、外观配置与渲染令牌之间的双向投影与同步。
 abstract final class OxSkinProjection {
   static const Map<String, String> _legacyWallpaperPresetMap = <String, String>{
-    'rain': '墨韵云雾',
-    'snow_night': '深空极光',
-    'snow_light': '宣纸纹理',
-    'snow_crystal': '宣纸纹理',
-    'snow_drift': '宣纸纹理',
+    'rain': '浅灰纹理',
+    'snow_night': '深色渐变',
+    'snow_light': '纸张纹理',
+    'snow_crystal': '纸张纹理',
+    'snow_drift': '纸张纹理',
   };
 
   /// 从皮肤文档解析基础主题变体。
@@ -182,7 +182,7 @@ abstract final class OxSkinProjection {
           _legacyWallpaperPresetMap[rawPreset] ??
           (OxSkinAssetAuditor.checkWallpaperPreset(rawPreset) == null
               ? rawPreset
-              : '宣纸纹理');
+              : '纸张纹理');
     }
     final rawImage = _nonEmptyStr(shellBg['image']);
     final validWallpaperPath =

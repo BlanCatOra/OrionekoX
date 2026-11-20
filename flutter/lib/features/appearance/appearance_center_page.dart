@@ -304,9 +304,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
 
   String _themeIdLabel(String id) {
     return switch (id) {
-      'paper_ink' => '宣纸墨迹',
-      'obsidian_glass' => '玄曜玻璃',
-      'terminal_mono' => '荧光终端',
+      'paper_ink' => '浅色纸墨',
+      'obsidian_glass' => '深色玻璃',
+      'terminal_mono' => '深色终端',
       _ => id,
     };
   }
@@ -350,7 +350,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                   child: Text(
                     _hasUnsavedDraft
                         ? '草稿预览 · ${_themeIdLabel(t.id)}'
-                        : '当前意境 · ${_themeIdLabel(t.id)}',
+                        : '当前主题 · ${_themeIdLabel(t.id)}',
                     key: const ValueKey<String>('ox_skin_preview_title'),
                     style: t.typography.cardTitle,
                     maxLines: 1,

@@ -130,6 +130,10 @@ abstract final class OxSkinAssetAuditor {
   };
 
   static const Set<String> builtinWallpaperPresets = <String>{
+    '纸张纹理',
+    '深色渐变',
+    '浅灰纹理',
+    '蓝色棱纹',
     '宣纸纹理',
     '深空极光',
     '墨韵云雾',
@@ -303,8 +307,8 @@ abstract final class OxSkinAssetAuditor {
       kind: OxSkinAssetKind.wallpaper,
       requested: trimmed,
       available: false,
-      fallbackUsed: '宣纸纹理',
-      message: '未内置壁纸预设「$trimmed」，回退至宣纸纹理',
+      fallbackUsed: '纸张纹理',
+      message: '未内置壁纸预设「$trimmed」，回退至纸张纹理',
     );
   }
 
@@ -379,11 +383,11 @@ abstract final class OxSkinAssetAuditor {
 /// 皮肤导入解析器：支持 `oxskin/1`、原有个性化皮肤快照与扁平/点号外部主题配置。
 abstract final class OxSkinImporter {
   static const Map<String, String> _legacyWallpaperPresetMap = <String, String>{
-    'rain': '墨韵云雾',
-    'snow_night': '深空极光',
-    'snow_light': '宣纸纹理',
-    'snow_crystal': '宣纸纹理',
-    'snow_drift': '宣纸纹理',
+    'rain': '浅灰纹理',
+    'snow_night': '深色渐变',
+    'snow_light': '纸张纹理',
+    'snow_crystal': '纸张纹理',
+    'snow_drift': '纸张纹理',
   };
 
   /// 解析一段 JSON 文本，返回只读皮肤补丁、字段映射记录与资源可用性说明。

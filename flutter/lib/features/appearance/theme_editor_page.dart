@@ -35,25 +35,25 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
     if (mounted) setState(() {});
   }
 
-  /// 氛围名与主题变体的对应关系。
+  /// 预设名与主题变体的对应关系。
   static const Map<String, OxThemeVariant> _moodToVariant =
       <String, OxThemeVariant>{
-        '暖纸朱砂': OxThemeVariant.paperInk,
-        '深空冰蓝': OxThemeVariant.obsidianGlass,
-        '荧光终端': OxThemeVariant.terminalMono,
+        '浅色纸墨': OxThemeVariant.paperInk,
+        '深色玻璃': OxThemeVariant.obsidianGlass,
+        '深色终端': OxThemeVariant.terminalMono,
       };
 
-  /// 当前氛围：有 providers 时由真实主题反推。
+  /// 当前预设主题：有 providers 时由真实主题反推。
   String get _mood {
     final controller = widget.providers?.themeController;
-    if (controller == null) return '暖纸朱砂';
+    if (controller == null) return '浅色纸墨';
     for (final entry in _moodToVariant.entries) {
       if (entry.value == controller.value) return entry.key;
     }
-    return '暖纸朱砂';
+    return '浅色纸墨';
   }
 
-  /// 切换氛围：有 providers 时写回真实主题。
+  /// 切换预设主题：有 providers 时写回真实主题。
   void _setMood(String mood) {
     final controller = widget.providers?.themeController;
     final variant = _moodToVariant[mood];
@@ -84,7 +84,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
 
     return OxPageScaffold(
       title: '主题编辑器',
-      subtitle: '按氛围而非调色盘微调',
+      subtitle: '切换预设主题与卡片圆角',
       children: [
         OxCard(
           child: Column(
@@ -102,9 +102,9 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
         SizedBox(height: sp.md),
         OxSegmentedControl<String>(
           items: const <OxSegmentItem<String>>[
-            OxSegmentItem(value: '暖纸朱砂', label: '暖纸朱砂'),
-            OxSegmentItem(value: '深空冰蓝', label: '深空冰蓝'),
-            OxSegmentItem(value: '荧光终端', label: '荧光终端'),
+            OxSegmentItem(value: '浅色纸墨', label: '浅色纸墨'),
+            OxSegmentItem(value: '深色玻璃', label: '深色玻璃'),
+            OxSegmentItem(value: '深色终端', label: '深色终端'),
           ],
           selectedValue: _mood,
           onChanged: _setMood,

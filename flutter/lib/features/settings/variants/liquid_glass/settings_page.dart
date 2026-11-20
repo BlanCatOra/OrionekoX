@@ -17,7 +17,7 @@ class _LiquidGlassSettingsPageState extends State<LiquidGlassSettingsPage> {
   bool _lan = true;
   bool _draft = true;
   bool _motion = true;
-  String _theme = '深空玻璃';
+  String _theme = '深色玻璃';
 
   @override
   void dispose() {
@@ -125,14 +125,14 @@ class _LiquidGlassSettingsPageState extends State<LiquidGlassSettingsPage> {
           title: '主题',
           kind: GlassRowKind.picker,
           valueText: _theme,
-          options: const ['深空玻璃', '晨雾浅', '跟随系统'],
+          options: const ['深色玻璃', '浅色', '跟随系统'],
           onPick: (v) => setState(() => _theme = v),
         ),
         GlassSettingItem(
           id: 'gl_wp',
           title: '壁纸与背景强度',
           kind: GlassRowKind.navigation,
-          valueText: '极光弥散 · 65%',
+          valueText: '深色渐变 · 65%',
           onTap: () {},
         ),
         GlassSettingItem(

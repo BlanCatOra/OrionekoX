@@ -696,7 +696,7 @@ void main() {
           providers,
           OnboardingVariantsPage(providers: providers),
         );
-        await tester.tap(find.text('暖纸朱砂'));
+        await tester.tap(find.text('浅色纸墨'));
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pump(const Duration(milliseconds: 300));
 

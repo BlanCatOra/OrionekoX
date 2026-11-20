@@ -16,33 +16,33 @@ class ThemeEditorPanel extends StatelessWidget {
   final void Function(OxAppearanceConfig next) onChanged;
 
   static const List<Map<String, Object>> _accentChoices = <Map<String, Object>>[
-    <String, Object>{'name': '朱砂红', 'hex': 0xFF9E3B24},
-    <String, Object>{'name': '冰川蓝', 'hex': 0xFF6BA6FF},
+    <String, Object>{'name': '砖红', 'hex': 0xFF9E3B24},
+    <String, Object>{'name': '浅蓝', 'hex': 0xFF6BA6FF},
     <String, Object>{'name': '终端绿', 'hex': 0xFF4ADE80},
-    <String, Object>{'name': '琥珀金', 'hex': 0xFFD97706},
-    <String, Object>{'name': '松烟青', 'hex': 0xFF2E6B47},
+    <String, Object>{'name': '琥珀黄', 'hex': 0xFFD97706},
+    <String, Object>{'name': '深绿', 'hex': 0xFF2E6B47},
   ];
 
   static const List<Map<String, Object>> _surfaceChoices =
       <Map<String, Object>>[
-        <String, Object>{'name': '暖宣纸', 'hex': 0xFFFDFBF7},
-        <String, Object>{'name': '纯白素纸', 'hex': 0xFFFFFFFF},
-        <String, Object>{'name': '黑曜石', 'hex': 0xFF161922},
-        <String, Object>{'name': '磷光黑', 'hex': 0xFF111411},
+        <String, Object>{'name': '暖白', 'hex': 0xFFFDFBF7},
+        <String, Object>{'name': '纯白', 'hex': 0xFFFFFFFF},
+        <String, Object>{'name': '深灰蓝', 'hex': 0xFF161922},
+        <String, Object>{'name': '炭黑', 'hex': 0xFF111411},
       ];
 
   static const List<Map<String, Object>> _canvasChoices = <Map<String, Object>>[
-    <String, Object>{'name': '纸墨暖底', 'hex': 0xFFF4EFE4},
-    <String, Object>{'name': '骨纸浅米', 'hex': 0xFFF6F2E9},
-    <String, Object>{'name': '深空夜底', 'hex': 0xFF0D0F16},
-    <String, Object>{'name': '纯黑墨底', 'hex': 0xFF060806},
+    <String, Object>{'name': '暖米白', 'hex': 0xFFF4EFE4},
+    <String, Object>{'name': '浅米色', 'hex': 0xFFF6F2E9},
+    <String, Object>{'name': '深蓝黑', 'hex': 0xFF0D0F16},
+    <String, Object>{'name': '纯黑', 'hex': 0xFF060806},
   ];
 
   static const List<Map<String, Object>> _inkChoices = <Map<String, Object>>[
-    <String, Object>{'name': '松烟墨', 'hex': 0xFF1C1B18},
-    <String, Object>{'name': '青墨深绿', 'hex': 0xFF0E2A24},
-    <String, Object>{'name': '雾白字', 'hex': 0xFFF2F4F8},
-    <String, Object>{'name': '荧光青白', 'hex': 0xFFE2ECE2},
+    <String, Object>{'name': '深褐黑', 'hex': 0xFF1C1B18},
+    <String, Object>{'name': '深青灰', 'hex': 0xFF0E2A24},
+    <String, Object>{'name': '浅灰白', 'hex': 0xFFF2F4F8},
+    <String, Object>{'name': '青白', 'hex': 0xFFE2ECE2},
   ];
 
   Future<void> _openColorPickerSheet(
@@ -218,7 +218,7 @@ class ThemeEditorPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('设色与圆角', style: t.typography.sectionTitle),
+          Text('颜色与圆角', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
           Row(
             children: [

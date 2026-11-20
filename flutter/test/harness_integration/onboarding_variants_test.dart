@@ -38,9 +38,9 @@ void main() {
 
   testWidgets('三个引导变体入口全部可见', (tester) async {
     await pump(tester, OnboardingVariantsPage(providers: providers));
-    expect(find.text('暖纸朱砂'), findsOneWidget);
-    expect(find.text('深空冰蓝'), findsOneWidget);
-    expect(find.text('荧光终端'), findsOneWidget);
+    expect(find.text('浅色纸墨'), findsOneWidget);
+    expect(find.text('深色玻璃'), findsOneWidget);
+    expect(find.text('深色终端'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -55,25 +55,25 @@ void main() {
     expect(find.text('已完成 · 可重新运行'), findsOneWidget);
   });
 
-  testWidgets('暖纸朱砂变体可进入', (tester) async {
+  testWidgets('浅色纸墨变体可进入', (tester) async {
     await pump(tester, OnboardingVariantsPage(providers: providers));
-    await tester.tap(find.text('暖纸朱砂'));
+    await tester.tap(find.text('浅色纸墨'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('深空冰蓝变体可进入', (tester) async {
+  testWidgets('深色玻璃变体可进入', (tester) async {
     await pump(tester, OnboardingVariantsPage(providers: providers));
-    await tester.tap(find.text('深空冰蓝'));
+    await tester.tap(find.text('深色玻璃'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('荧光终端变体可进入', (tester) async {
+  testWidgets('深色终端变体可进入', (tester) async {
     await pump(tester, OnboardingVariantsPage(providers: providers));
-    await tester.tap(find.text('荧光终端'));
+    await tester.tap(find.text('深色终端'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);

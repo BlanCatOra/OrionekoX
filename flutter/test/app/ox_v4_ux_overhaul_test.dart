@@ -49,9 +49,9 @@ void main() {
                             width: width,
                             child: OxSegmentedControl<String>(
                               items: const <OxSegmentItem<String>>[
-                                OxSegmentItem(value: 'a', label: '暖纸朱砂'),
-                                OxSegmentItem(value: 'b', label: '深空冰蓝'),
-                                OxSegmentItem(value: 'c', label: '荧光终端'),
+                                OxSegmentItem(value: 'a', label: '浅色纸墨'),
+                                OxSegmentItem(value: 'b', label: '深色玻璃'),
+                                OxSegmentItem(value: 'c', label: '深色终端'),
                               ],
                               selectedValue: selected,
                               onChanged: (next) =>
@@ -74,7 +74,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(OxChoiceChipGroup<String>), findsNothing);
 
-      await tester.tap(find.text('深空冰蓝'));
+      await tester.tap(find.text('深色玻璃'));
       await tester.pump();
       await tester.pumpAndSettle();
       expect(selected, 'b');
@@ -384,9 +384,9 @@ void main() {
         find.byType(OxSegmentedControl<OxThemeVariant>),
         findsOneWidget,
       );
-      expect(find.text('宣纸墨迹'), findsWidgets);
-      expect(find.text('玄曜玻璃'), findsWidgets);
-      expect(find.text('荧光终端'), findsWidgets);
+      expect(find.text('浅色纸墨'), findsWidgets);
+      expect(find.text('深色玻璃'), findsWidgets);
+      expect(find.text('深色终端'), findsWidgets);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());
