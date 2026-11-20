@@ -74,31 +74,30 @@ echo "== 1/4 顺序构建同候选四 APK 矩阵（Flutter 前端）=="
 # 1a. Java 层单元测试（后端业务逻辑校验）
 ./gradlew :TMessagesProj:testDebugUnitTest
 
-# Flutter build apk 在 --target-platform 不同时，输出均写至同一路径：
-#   flutter/build/app/outputs/flutter-apk/app-release.apk（正式）
-#   flutter/build/app/outputs/flutter-apk/app-debug.apk（调试）
-# 因此：先构建单架构 → 立即复制 → 再构建双架构 → 立即复制。
-
 DUAL_REL="$OUT/OrionekoX-$VERSION-arm64-v8a_x86_64.apk"
 ARM_REL="$OUT/OrionekoX-$VERSION-arm64-v8a.apk"
 DUAL_DBG="$OUT/OrionekoX-$VERSION-arm64-v8a_x86_64-debug.apk"
 ARM_DBG="$OUT/OrionekoX-$VERSION-arm64-v8a-debug.apk"
 
+# Flutter build apk 在不同 --target-platform 下输出均写至同一路径：
+#   flutter/build/app/outputs/flutter-apk/app-release.apk（正式）
+#   flutter/build/app/outputs/flutter-apk/app-debug.apk（调试）
+# 策略：先构建 arm64-only → 立即复制 → 再构建双架构 → 立即复制。
+# 注意：不要重复传 -Ptarget-platform 给 Gradle，flutter 工具本身已经传过了。
+
 # 1b. 正式包 — 仅 arm64（先构建，立即复制）
 (
   cd "$FLUTTER_DIR"
   "$FLUTTER" build apk --release \
-    -Ptarget-platform=android-arm64 \
     -PrequireReleaseSigning=true \
     --target-platform android-arm64
 )
 cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-release.apk" "$ARM_REL"
 
-# 1c. 正式包 — 双架构（覆盖构建，立即复制）
+# 1c. 正式包 — 双架构（fat APK，立即复制）
 (
   cd "$FLUTTER_DIR"
   "$FLUTTER" build apk --release \
-    -Ptarget-platform=android-arm64,android-x64 \
     -PrequireReleaseSigning=true \
     --target-platform android-arm64,android-x64
 )
@@ -108,7 +107,6 @@ cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-release.apk" "$DUAL_REL"
 (
   cd "$FLUTTER_DIR"
   "$FLUTTER" build apk --debug \
-    -Ptarget-platform=android-arm64 \
     --target-platform android-arm64
 )
 cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-debug.apk" "$ARM_DBG"
@@ -117,7 +115,6 @@ cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-debug.apk" "$ARM_DBG"
 (
   cd "$FLUTTER_DIR"
   "$FLUTTER" build apk --debug \
-    -Ptarget-platform=android-arm64,android-x64 \
     --target-platform android-arm64,android-x64
 )
 cp "$FLUTTER_DIR/build/app/outputs/flutter-apk/app-debug.apk" "$DUAL_DBG"
