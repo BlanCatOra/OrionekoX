@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_card.dart';
+import 'package:ox_motion/ox_motion.dart';
 
 /// 覆盖全应用的十种边界状态。
 enum OxStateKind {
@@ -186,15 +187,24 @@ class OxLoadingState extends StatelessWidget {
             ],
           ),
           SizedBox(height: sp.md),
-          ClipRRect(
-            borderRadius: t.radius.chipBorderRadius,
-            child: LinearProgressIndicator(
+          if (clamped != null)
+            OxSpringProgressBar(
               value: clamped,
-              minHeight: 6,
-              backgroundColor: c.surfaceSubtle,
-              valueColor: AlwaysStoppedAnimation<Color>(c.accent),
+              height: 6,
+              trackColor: c.surfaceMuted,
+              fillColor: c.accent,
+              borderRadius: t.radius.chipBorderRadius.topLeft.x,
+            )
+          else
+            ClipRRect(
+              borderRadius: t.radius.chipBorderRadius,
+              child: LinearProgressIndicator(
+                value: null,
+                minHeight: 6,
+                backgroundColor: c.surfaceSubtle,
+                valueColor: AlwaysStoppedAnimation<Color>(c.accent),
+              ),
             ),
-          ),
         ],
       ),
     );

@@ -100,5 +100,31 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('OxFrostedSheetSurface 支持拖拽指示条与毛玻璃回退渲染', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: OxFrostedSheetSurface(
+                tintColor: Color(0xF2FCF9F2),
+                fallbackColor: Color(0xFFFFFDF9),
+                borderColor: Color(0xFFD8CEBC),
+                highlightColor: Color(0xE6FFFFFF),
+                shadowColor: Color(0x18000000),
+                showDragHandle: true,
+                safeBottom: true,
+                padding: EdgeInsets.all(16),
+                child: Text('sheet-body'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('sheet-body'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

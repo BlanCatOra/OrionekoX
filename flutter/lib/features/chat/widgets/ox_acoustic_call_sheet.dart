@@ -121,7 +121,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
             const OxCallTranscriptLine(
               timestamp: '00:46',
               speaker: 'OX',
-              primaryText: '已记录到本机记忆工作台，需要现在逐条核对吗？',
+              primaryText: '已记录到记忆工作台，需要现在逐条核对吗？',
               secondaryText: 'Logged locally. Ready to walk through them.',
             ),
           ];

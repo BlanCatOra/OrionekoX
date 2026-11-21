@@ -10,6 +10,7 @@ export 'src/ox_motion_widgets.dart';
 export 'src/ox_radial_theme_reveal.dart';
 export 'src/ox_scroll_focus_strip.dart';
 export 'src/ox_spring_counter.dart';
+export 'src/ox_spring_progress_bar.dart';
 export 'src/ox_staggered_reveal.dart';
 export 'src/ox_swipe_back.dart';
 export 'src/ox_tactile_components.dart';

@@ -1,6 +1,6 @@
 name: ox_motion
-description: Ox 物理动效、弹簧计数器与手势交互组件库。
-version: 0.2.0
+description: Ox 物理动效、弹簧计数器、弹簧进度条与手势交互组件库。
+version: 0.3.0
 publish_to: none
 
 environment:

@@ -270,5 +270,91 @@ def run():
       await tester.tap(find.text('workspace_reader'));
       expect(tapped, isTrue);
     });
+
+    testWidgets('OxCodeDiffView 解析 Unified Diff 并展示增删统计与双列行号', (tester) async {
+      const diff = '''
+@@ -10,3 +10,3 @@
+ final tier = OxGlassBlurTier.none;
+-final opacity = 0.4;
++final opacity = 0.85;
+''';
+      final parsed = OxCodeDiffView.parseUnifiedDiff(diff);
+      expect(parsed.length, equals(4));
+      expect(parsed[1].oldLine, equals(10));
+      expect(parsed[2].kind, equals(OxDiffLineKind.removed));
+      expect(parsed[3].kind, equals(OxDiffLineKind.added));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: OxCodeDiffView.fromUnified(
+                  diff,
+                  fileLabel: 'ox_glass_surface.dart',
+                  palette: OxCodeDiffPalette.resolve(
+                    themeId: 'orrery_astral',
+                    brightness: Brightness.light,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('ox_glass_surface.dart'), findsOneWidget);
+      expect(find.text('+1'), findsOneWidget);
+      expect(find.text('-1'), findsOneWidget);
+      expect(find.text('final opacity = 0.85;'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('OxThinkingAccordion 在减弱动态下展开与收起零异常', (tester) async {
+      var expanded = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  return OxThinkingAccordion(
+                    content: '步骤一：校验设计系统语义令牌；步骤二：核对 360dp 零溢出。',
+                    expanded: expanded,
+                    streaming: true,
+                    durationLabel: '1.4s',
+                    onToggle: () => setState(() => expanded = !expanded),
+                    surfaceColor: const Color(0xFFF5F0E6),
+                    borderColor: const Color(0xFFD7CDBA),
+                    accentColor: const Color(0xFF9E3B24),
+                    headerTextStyle: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF4F463D),
+                    ),
+                    bodyTextStyle: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF3F372F),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('展开思考过程'), findsOneWidget);
+      expect(find.text('1.4s'), findsOneWidget);
+      expect(find.textContaining('校验设计系统语义令牌'), findsNothing);
+
+      await tester.tap(find.text('展开思考过程'));
+      await tester.pump();
+      expect(find.text('收起思考过程'), findsOneWidget);
+      expect(find.textContaining('校验设计系统语义令牌'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

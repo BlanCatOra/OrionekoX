@@ -1252,6 +1252,9 @@ class _OxConstellationTimelineViewState
     final compactMeta = entry.metaNote?.replaceFirst('ID ', '');
     final isExpired = entry.dateTag.contains('过期');
     final metaAccent = isExpired ? c.statusWarning : c.brandPrimary;
+    final compactDateTag = isExpired
+        ? entry.dateTag.replaceFirst(RegExp(r'\s*·\s*过期$'), '')
+        : entry.dateTag;
     final cleanDesc = entry.description.replaceAll('相关度 ', '相关度\u00A0');
     final textCol = Expanded(
       flex: 12,
@@ -1272,8 +1275,8 @@ class _OxConstellationTimelineViewState
               Expanded(
                 child: Text(
                   compactMeta == null
-                      ? '${entry.romanNumeral} · ${entry.dateTag}'
-                      : '${entry.romanNumeral} · ${entry.dateTag} · $compactMeta',
+                      ? '${entry.romanNumeral} · $compactDateTag'
+                      : '${entry.romanNumeral} · $compactDateTag · $compactMeta',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.mono.copyWith(

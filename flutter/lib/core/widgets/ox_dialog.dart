@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
@@ -8,7 +6,8 @@ import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
-import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart'
+    show OxFrostedSheetSurface, oxGlassEnabled;
 
 /// 在弹层与对话框子树内持有 [TextEditingController] 生命周期。
 ///
@@ -76,54 +75,17 @@ Widget _wrapModalGlass({
 }) {
   final c = t.colors;
   final useGlass = oxGlassEnabled && t.glass.blurSigma > 0;
-  final bg = useGlass ? c.glassTint : c.surfaceElevated;
-  final borderSide = BorderSide(
-    color: useGlass ? c.glassBorder : c.borderStrong,
-    width: t.components.borderThin,
-  );
-  final highlight = c.glassHighlight;
-
-  final decorated = DecoratedBox(
-    decoration: BoxDecoration(
-      color: bg,
-      borderRadius: borderRadius,
-      border: topOnlyBorder
-          ? Border(top: borderSide, left: borderSide, right: borderSide)
-          : Border.fromBorderSide(borderSide),
-      boxShadow: <BoxShadow>[
-        BoxShadow(
-          color: c.shadowColor,
-          blurRadius: 36,
-          offset: const Offset(0, 14),
-        ),
-      ],
-    ),
-    child: ClipRRect(
-      borderRadius: borderRadius,
-      child: Stack(
-        children: <Widget>[
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            height: 1,
-            child: ColoredBox(color: highlight),
-          ),
-          child,
-        ],
-      ),
-    ),
-  );
-
-  if (!useGlass) {
-    return decorated;
-  }
-  return ClipRRect(
+  return OxFrostedSheetSurface(
+    tintColor: c.glassTint,
+    fallbackColor: c.surfaceElevated,
+    borderColor: useGlass ? c.glassBorder : c.borderStrong,
+    highlightColor: c.glassHighlight,
+    shadowColor: c.shadowColor,
+    blurSigma: t.glass.blurSigma > 0 ? 12.0 : 0.0,
     borderRadius: borderRadius,
-    child: BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-      child: decorated,
-    ),
+    borderWidth: t.components.borderThin,
+    topOnlyBorder: topOnlyBorder,
+    child: child,
   );
 }
 

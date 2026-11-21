@@ -1,5 +1,6 @@
 library;
 
 export 'src/ox_floating_dock.dart';
+export 'src/ox_frosted_sheet_surface.dart';
 export 'src/ox_glass_surface.dart';
 export 'src/ox_material_craft.dart';

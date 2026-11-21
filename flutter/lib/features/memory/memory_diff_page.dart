@@ -4,6 +4,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 /// 记忆版本对比。
 ///
@@ -106,33 +107,40 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
               ],
             ),
           ),
-        ] else
+        ] else ...[
           OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const OxBadge(
-                  label: 'v1 · 3 个月前 · 置信 42%',
-                  tone: OxBadgeTone.warning,
+                Wrap(
+                  spacing: sp.xs,
+                  runSpacing: sp.xs,
+                  children: const [
+                    OxBadge(
+                      label: 'v1 · 3 个月前 · 置信 42%',
+                      tone: OxBadgeTone.warning,
+                    ),
+                    OxBadge(
+                      label: 'v2 · 当前 · 置信 98%',
+                      tone: OxBadgeTone.success,
+                    ),
+                  ],
                 ),
                 SizedBox(height: sp.sm),
-                Text(
-                  '- OxGlassSurface(tier: 2)',
-                  style: t.typography.mono.copyWith(color: t.colors.danger),
-                ),
-                SizedBox(height: sp.md),
-                const OxBadge(
-                  label: 'v2 · 当前 · 置信 98%',
-                  tone: OxBadgeTone.success,
-                ),
-                SizedBox(height: sp.sm),
-                Text(
-                  '+ OxGlassSurface(tier: OxGlassBlurTier.live)',
-                  style: t.typography.mono.copyWith(color: t.colors.success),
+                OxCodeDiffView.fromUnified(
+                  '@@ -1,2 +1,2 @@\n'
+                  '-OxGlassSurface(tier: 2)\n'
+                  '+OxGlassSurface(tier: OxGlassBlurTier.live)',
+                  fileLabel: 'memory.md · m2',
+                  palette: OxCodeDiffPalette.resolve(
+                    themeId: t.id,
+                    brightness: t.brightness,
+                  ),
                 ),
               ],
             ),
           ),
+        ],
       ],
     );
   }

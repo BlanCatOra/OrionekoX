@@ -215,5 +215,49 @@ void main() {
       expect(copied, isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxSpringProgressBar 分段刻度与 OxWaveformScrubBar 分簇波纹零异常渲染', (
+      tester,
+    ) async {
+      double scrubValue = 0.25;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: <Widget>[
+                    const OxSpringProgressBar(
+                      value: 0.42,
+                      trackColor: Color(0xFFE8E0D1),
+                      fillColor: Color(0xFF9E3B24),
+                      segments: 6,
+                      minVisibleFraction: 0.06,
+                    ),
+                    const SizedBox(height: 16),
+                    OxWaveformScrubBar(
+                      amplitudes: const <double>[
+                        0.4, 0.8, 0.5, 0.7, 0.6, 0.9, 0.3, 0.7, 0.5,
+                      ],
+                      progress: scrubValue,
+                      activeColor: const Color(0xFF181816),
+                      inactiveColor: const Color(0x5542413D),
+                      groupCount: 3,
+                      onChanged: (v) => scrubValue = v,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(OxSpringProgressBar), findsOneWidget);
+      expect(find.byType(OxWaveformScrubBar), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

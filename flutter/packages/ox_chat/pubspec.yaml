@@ -1,6 +1,6 @@
 name: ox_chat
-description: Ox 对话阅读、语法高亮与工具状态组件库。
-version: 0.2.0
+description: Ox 对话阅读、语法高亮、代码差异与思考轨迹组件库。
+version: 0.3.0
 publish_to: none
 
 environment:
