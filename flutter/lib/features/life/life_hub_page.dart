@@ -305,6 +305,7 @@ class _LifeHubPageState extends State<LifeHubPage> {
         SizedBox(height: sp.sm),
         OxTextField(
           controller: _searchCtrl,
+          prefixIcon: Icons.search_rounded,
           hint: '搜索${_moduleLabel(_module)}标题、正文或标签…',
           onChanged: (v) => setState(() => _searchQuery = v),
         ),
@@ -377,7 +378,8 @@ class _LifeHubPageState extends State<LifeHubPage> {
             children: [
               OxButton(
                 label: _coActive ? (_coPlaying ? '暂停' : '继续') : '开始共读',
-                tone: OxButtonTone.tintedCapsule,
+                tone: OxButtonTone.primary,
+                size: OxButtonSize.compact,
                 onPressed: () => setState(() {
                   if (!_coActive) {
                     _coActive = true;
@@ -390,6 +392,7 @@ class _LifeHubPageState extends State<LifeHubPage> {
               OxButton(
                 label: _coMode == '共读' ? '切一起听' : '切共读',
                 tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
                 onPressed: () => setState(() {
                   _coMode = _coMode == '共读' ? '一起听' : '共读';
                   _coMaterial = _coMode == '共读'
@@ -399,7 +402,8 @@ class _LifeHubPageState extends State<LifeHubPage> {
               ),
               OxButton(
                 label: '换 Agent',
-                tone: OxButtonTone.ghost,
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
                 onPressed: () => setState(() {
                   _coAgent = _coAgent == 'researcher' ? 'architect' : 'researcher';
                 }),
@@ -412,10 +416,10 @@ class _LifeHubPageState extends State<LifeHubPage> {
                     _entries.insert(
                       0,
                       _LifeEntry(
-                        id: 'co_\${DateTime.now().millisecondsSinceEpoch}',
+                        id: 'co_${DateTime.now().millisecondsSinceEpoch}',
                         module: _LifeModule.records,
-                        title: '\$_coMode记录：\$_coMaterial',
-                        detail: '协作者：\$_coAgent · 时区 UTC+8',
+                        title: '$_coMode记录：$_coMaterial',
+                        detail: '协作者：$_coAgent · 时区 UTC+8',
                         metaTag: _coMode,
                         timestampLabel: '刚刚',
                       ),
@@ -432,27 +436,29 @@ class _LifeHubPageState extends State<LifeHubPage> {
   }
 
   Widget _buildModuleSelector(OxThemeTokens t) {
-    final sp = t.spacing;
-    return Wrap(
-      spacing: sp.xs + 2,
-      runSpacing: sp.xs + 2,
-      children: _LifeModule.values.map((m) {
-        return OxButton(
-          label: _moduleLabel(m),
-          tone: _module == m ? OxButtonTone.primary : OxButtonTone.secondary,
-          onPressed: () => setState(() {
-            _module = m;
-            _statusFilter = '全部';
-            _multiSelect = false;
-            _selectedIds.clear();
-          }),
-        );
-      }).toList(),
+    return OxChoiceChipGroup<_LifeModule>(
+      scrollable: true,
+      compact: true,
+      fadeRightEdge: true,
+      items: _LifeModule.values
+          .map(
+            (m) => OxSegmentItem<_LifeModule>(
+              value: m,
+              label: _moduleLabel(m),
+            ),
+          )
+          .toList(),
+      selectedValue: _module,
+      onChanged: (m) => setState(() {
+        _module = m;
+        _statusFilter = '全部';
+        _multiSelect = false;
+        _selectedIds.clear();
+      }),
     );
   }
 
   Widget _buildFilterAndSortRow(OxThemeTokens t) {
-    final sp = t.spacing;
     final filters = _module == _LifeModule.todos
         ? <String>['全部', '未完成', '已完成']
         : <String>['全部', '有提议'];
@@ -460,23 +466,22 @@ class _LifeHubPageState extends State<LifeHubPage> {
     return Row(
       children: [
         Expanded(
-          child: Wrap(
-            spacing: sp.xs,
-            runSpacing: sp.xs,
-            children: filters.map((f) {
-              return OxButton(
-                label: f,
-                tone: _statusFilter == f
-                    ? OxButtonTone.primary
-                    : OxButtonTone.ghost,
-                onPressed: () => setState(() => _statusFilter = f),
-              );
-            }).toList(),
+          child: OxChoiceChipGroup<String>(
+            scrollable: true,
+            compact: true,
+            fadeRightEdge: false,
+            items: filters
+                .map((f) => OxSegmentItem<String>(value: f, label: f))
+                .toList(),
+            selectedValue: _statusFilter,
+            onChanged: (f) => setState(() => _statusFilter = f),
           ),
         ),
+        const SizedBox(width: 8),
         OxButton(
           label: _sortMode == _LifeSortMode.newest ? '按最新' : '按标题',
           tone: OxButtonTone.secondary,
+          size: OxButtonSize.compact,
           onPressed: () => setState(() {
             _sortMode = _sortMode == _LifeSortMode.newest
                 ? _LifeSortMode.titleAsc

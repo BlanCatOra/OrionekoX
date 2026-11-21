@@ -250,65 +250,38 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     return OxPageScaffold(
       title: '上下文治理',
       subtitle: subtitle,
-      trailing: Flexible(
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerRight,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.runtime != null) ...[
-                OxButton(
-                  label: _refreshing ? '刷新中…' : '刷新',
-                  tone: OxButtonTone.ghost,
-                  size: OxButtonSize.compact,
-                  busy: _refreshing,
-                  onPressed: _refreshing ? null : _refreshContext,
-                ),
-                SizedBox(width: sp.xs),
-                OxButton(
-                  label: _compacting ? '压缩中…' : '压缩',
-                  tone: OxButtonTone.ghost,
-                  size: OxButtonSize.compact,
-                  busy: _compacting,
-                  onPressed: _compacting ? null : _compactContext,
-                ),
-                SizedBox(width: sp.xs),
-              ],
-              OxButton(
-                label: _compareMode ? '退出对比' : '对比模式',
-                tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed: () => setState(() => _compareMode = !_compareMode),
-              ),
-            ],
-          ),
-        ),
+      trailing: OxButton(
+        label: _compareMode ? '退出对比' : '对比模式',
+        tone: _compareMode ? OxButtonTone.secondary : OxButtonTone.ghost,
+        size: OxButtonSize.compact,
+        onPressed: () => setState(() => _compareMode = !_compareMode),
       ),
       children: [
         if (_lastActionMessage != null) ...[
-          OxCard(
-            child: Text(_lastActionMessage!, style: t.typography.bodyMuted),
+          OxStatusBanner(
+            tone: _lastActionMessage!.startsWith('刷新失败')
+                ? OxStatusTone.error
+                : OxStatusTone.info,
+            title: _lastActionMessage!,
           ),
           SizedBox(height: sp.md),
         ],
         if (bound && !hasLive)
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('尚未查询上下文', style: t.typography.cardTitle),
-                SizedBox(height: sp.xs),
-                Text(
-                  '点击右上角「刷新」读取当前会话的上下文用量。',
-                  style: t.typography.bodyMuted,
-                ),
-              ],
-            ),
-          )
+          _buildEmptyLiveCard(t)
         else
-          _buildBudgetCard(t, totalTokens, budgetLimit, overBudget, slices),
+          _buildBudgetCard(
+            t,
+            totalTokens,
+            budgetLimit,
+            overBudget,
+            slices,
+            bound: bound,
+            liveTokens: liveTokens,
+            liveBudget: liveBudget,
+          ),
         SizedBox(height: sp.md),
+        Text('上下文策略', style: t.typography.sectionTitle),
+        SizedBox(height: sp.sm),
         _buildEditImpactCard(t),
         SizedBox(height: sp.md),
         if (_compareMode)
@@ -317,25 +290,66 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
           Row(
             children: [
               Expanded(child: Text('请求快照', style: t.typography.sectionTitle)),
-              OxButton(
-                label: _expandedSlices.length == slices.length ? '全部收起' : '全部展开',
-                tone: OxButtonTone.ghost,
-                onPressed: () => setState(() {
-                  if (_expandedSlices.length == slices.length) {
-                    _expandedSlices.clear();
-                  } else {
-                    _expandedSlices.addAll(slices.map((s) => s.id));
-                  }
-                }),
-              ),
+              if (slices.isNotEmpty)
+                OxButton(
+                  label: _expandedSlices.length == slices.length ? '全部收起' : '全部展开',
+                  tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
+                  onPressed: () => setState(() {
+                    if (_expandedSlices.length == slices.length) {
+                      _expandedSlices.clear();
+                    } else {
+                      _expandedSlices.addAll(slices.map((s) => s.id));
+                    }
+                  }),
+                ),
             ],
           ),
           SizedBox(height: sp.sm),
-          ...slices.map((s) => _buildSliceCard(t, s)),
+          if (slices.isEmpty)
+            OxCard(
+              padding: EdgeInsets.all(sp.lg),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: t.colors.surfaceSubtle,
+                      borderRadius: t.radius.controlBorderRadius,
+                      border: Border.all(color: t.colors.borderSubtle),
+                    ),
+                    child: Icon(
+                      Icons.layers_outlined,
+                      size: 20,
+                      color: t.colors.inkSecondary,
+                    ),
+                  ),
+                  SizedBox(width: sp.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('尚无本轮请求切片', style: t.typography.cardTitle),
+                        SizedBox(height: sp.xxs),
+                        Text(
+                          '发送消息或点击上方「刷新」后，系统会按规则、记忆、原话与工具结果分层列出 Token 占用。',
+                          style: t.typography.bodyMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            ...slices.map((s) => _buildSliceCard(t, s)),
         ],
         SizedBox(height: sp.md),
         OxButton(
           label: '导出完整请求 JSON（已脱敏）',
+          icon: Icons.download_outlined,
           tone: OxButtonTone.secondary,
           expanded: true,
           onPressed: () => _openRedactedJsonSheet(t, totalTokens, slices),
@@ -344,15 +358,115 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     );
   }
 
+  Widget _buildRuntimeActionRow(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Wrap(
+      spacing: sp.sm,
+      runSpacing: sp.xs,
+      children: [
+        OxButton(
+          label: _refreshing ? '刷新中…' : '刷新',
+          icon: Icons.refresh_rounded,
+          tone: OxButtonTone.primary,
+          size: OxButtonSize.compact,
+          busy: _refreshing,
+          onPressed: _refreshing ? null : _refreshContext,
+        ),
+        OxButton(
+          label: _compacting ? '压缩中…' : '压缩',
+          icon: Icons.compress_rounded,
+          tone: OxButtonTone.secondary,
+          size: OxButtonSize.compact,
+          busy: _compacting,
+          onPressed: _compacting ? null : _compactContext,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyLiveCard(OxThemeTokens t) {
+    final sp = t.spacing;
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: t.colors.accentSoft,
+                  borderRadius: t.radius.controlBorderRadius,
+                  border: Border.all(
+                    color: t.colors.accent.withValues(alpha: 0.22),
+                  ),
+                ),
+                child: Icon(
+                  Icons.analytics_outlined,
+                  size: 20,
+                  color: t.colors.accent,
+                ),
+              ),
+              SizedBox(width: sp.sm + 2),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '尚未查询上下文',
+                            style: t.typography.cardTitle,
+                          ),
+                        ),
+                        const OxBadge(label: '待查询', tone: OxBadgeTone.neutral),
+                      ],
+                    ),
+                    SizedBox(height: sp.xxs),
+                    Text(
+                      '点击「刷新」从当前会话读取实时 Token 用量与预算上限，或直接触发原生上下文压缩。',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (widget.runtime != null) ...[
+            SizedBox(height: sp.md),
+            _buildRuntimeActionRow(t),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildBudgetCard(
     OxThemeTokens t,
     int totalTokens,
     int budgetLimit,
     bool overBudget,
-    List<_ContextSlice> slices,
-  ) {
+    List<_ContextSlice> slices, {
+    required bool bound,
+    int? liveTokens,
+    int? liveBudget,
+  }) {
     final sp = t.spacing;
-    final ratio = (totalTokens / budgetLimit).clamp(0.0, 1.0);
+    final ratio = budgetLimit <= 0
+        ? 0.0
+        : (totalTokens / budgetLimit).clamp(0.0, 1.0);
+    final budgetHeadline = bound
+        ? (overBudget
+            ? '超出预算 +${totalTokens - budgetLimit} tok'
+            : (liveTokens != null && liveBudget != null
+                ? 'Token 预算健康 ($liveTokens / $liveBudget)'
+                : '本轮快照 ${liveTokens == null ? "用量未知" : "$liveTokens tok"} / ${liveBudget == null ? "预算未知" : "$liveBudget tok"}'))
+        : (overBudget
+            ? '超出预算 +${totalTokens - budgetLimit} tok（已触发压缩）'
+            : 'Token 预算健康 ($totalTokens / $budgetLimit)');
 
     return OxCard(
       highlighted: overBudget,
@@ -363,9 +477,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             children: [
               Expanded(
                 child: Text(
-                  overBudget
-                      ? '超出预算 +${totalTokens - budgetLimit} tok（已触发压缩）'
-                      : 'Token 预算健康 ($totalTokens / $budgetLimit)',
+                  budgetHeadline,
                   style: t.typography.cardTitle.copyWith(
                     color: overBudget ? t.colors.danger : t.colors.inkPrimary,
                   ),
@@ -389,25 +501,30 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
               ),
             ),
           ),
+          if (slices.isNotEmpty) ...[
+            SizedBox(height: sp.sm),
+            Wrap(
+              spacing: sp.xs + 2,
+              runSpacing: sp.xs,
+              children: slices.map((s) {
+                return OxBadge(
+                  label: '${_kindLabel(s.kind)} ${s.tokens}',
+                  tone: _kindTone(s.kind),
+                );
+              }).toList(),
+            ),
+          ],
           SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.xs + 2,
-            runSpacing: sp.xs,
-            children: slices.map((s) {
-              return OxBadge(
-                label: '${_kindLabel(s.kind)} ${s.tokens}',
-                tone: _kindTone(s.kind),
-              );
-            }).toList(),
-          ),
-          SizedBox(height: sp.sm),
-          OxButton(
-            label: _simulateTightBudget ? '切回 128k 窗口' : '模拟 2k 窄窗口超预算',
-            tone: OxButtonTone.ghost,
-            size: OxButtonSize.compact,
-            onPressed: () =>
-                setState(() => _simulateTightBudget = !_simulateTightBudget),
-          ),
+          if (bound)
+            _buildRuntimeActionRow(t)
+          else
+            OxButton(
+              label: _simulateTightBudget ? '切回 128k 窗口' : '模拟 2k 窄窗口超预算',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () =>
+                  setState(() => _simulateTightBudget = !_simulateTightBudget),
+            ),
         ],
       ),
     );
@@ -419,8 +536,13 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
       child: Column(
         children: [
           OxListTile(
-            title: '编辑影响：注入已过时记忆',
-            subtitle: _includeStaleMemory ? '下一轮将增加 +340 tok' : '当前已自动排除',
+            leading: Icon(
+              Icons.history_toggle_off_rounded,
+              size: 19,
+              color: t.colors.inkSecondary,
+            ),
+            title: '注入已过时记忆',
+            subtitle: _includeStaleMemory ? '下一轮将增加 +340 tok' : '当前已自动排除过时记忆',
             trailing: OxSwitch(
               value: _includeStaleMemory,
               semanticLabel: '注入已过时记忆',
@@ -428,7 +550,12 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             ),
           ),
           OxListTile(
-            title: '编辑影响：压缩工具输出',
+            leading: Icon(
+              Icons.compress_rounded,
+              size: 19,
+              color: t.colors.inkSecondary,
+            ),
+            title: '压缩工具输出',
             subtitle: _compressToolOutput ? '已节省 250 tok' : '保留完整工具输出 (410 tok)',
             showDivider: false,
             trailing: OxSwitch(
@@ -521,7 +648,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
               style: t.typography.label),
           SizedBox(height: sp.xs),
           Text(
-            '- 历史原话：1,420 tok -> 1,140 tok (-280 tok，触发滚动摘要)\n+ 工具结果：0 tok -> 410 tok (新增 workspace_reader)\n= 系统规则：620 tok（无变更）',
+            '- 历史原话：1,420 tok → 1,140 tok (-280 tok，触发滚动摘要)\n+ 工具结果：0 tok → 410 tok (新增 workspace_reader)\n= 系统规则：620 tok（无变更）',
             style: t.typography.mono,
           ),
         ],

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -73,17 +74,43 @@ class _PermissionsPageState extends State<PermissionsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
     return OxPageScaffold(
       title: 'Agent 权限管理',
-      subtitle: '按能力粒度授权',
+      subtitle: '按能力粒度授权 · 最小权限隔离',
       children: [
+        const OxStatusBanner(
+          title: '能力隔离与审批边界',
+          message:
+              '默认只读：未显式开启的能力一律拦截，改动即时持久化至本机。\n'
+              '高危防护：即使开启终端命令，涉及写盘与删除的高危调用仍会要求二次确认。',
+          tone: OxStatusTone.info,
+        ),
+        SizedBox(height: sp.md),
+        Text(
+          '全局能力开关',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: c.contentSecondary,
+            letterSpacing: 0.35,
+          ),
+        ),
+        const SizedBox(height: 8),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
             children: [
               OxListTile(
+                leading: Icon(
+                  Icons.edit_note_outlined,
+                  size: 20,
+                  color: c.contentSecondary,
+                ),
                 title: '写入工作区文件',
-                subtitle: '允许 Agent 修改指定目录代码',
+                subtitle: '允许 Agent 修改指定目录代码与文档',
                 trailing: OxSwitch(
                   value: _fsWriteValue,
                   semanticLabel: '写入工作区文件',
@@ -91,8 +118,13 @@ class _PermissionsPageState extends State<PermissionsPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.public_outlined,
+                  size: 20,
+                  color: c.contentSecondary,
+                ),
                 title: '访问外部网络',
-                subtitle: '允许执行网页检索与接口调用',
+                subtitle: '允许执行公开网页检索与模型接口调用',
                 trailing: OxSwitch(
                   value: _netAccessValue,
                   semanticLabel: '访问外部网络',
@@ -100,8 +132,13 @@ class _PermissionsPageState extends State<PermissionsPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.terminal_rounded,
+                  size: 20,
+                  color: _execCmdValue ? c.statusWarning : c.contentSecondary,
+                ),
                 title: '执行终端命令',
-                subtitle: '高风险：允许运行容器内 Shell',
+                subtitle: '高风险：允许运行本机沙箱或容器内 Shell',
                 showDivider: false,
                 trailing: OxSwitch(
                   value: _execCmdValue,
@@ -111,6 +148,31 @@ class _PermissionsPageState extends State<PermissionsPage> {
               ),
             ],
           ),
+        ),
+        SizedBox(height: sp.md),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(
+                Icons.shield_outlined,
+                size: 15,
+                color: c.contentSecondary,
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                '系统级 Shizuku 授权需在 Android 开发者选项内单独完成；权限变更立即对全部活跃会话生效。',
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: 12.5,
+                  height: 1.55,
+                  color: c.contentSecondary,
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );

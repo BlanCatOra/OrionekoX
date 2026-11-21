@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -105,6 +106,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
     final cursor = _cursorValue;
     final scrollback = _scrollbackValue;
 
+    final c = t.colors;
     return OxPageScaffold(
       title: '终端设置',
       subtitle: 'JetBrains Mono · ${fontSize.round()}sp',
@@ -113,6 +115,97 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // 实时等宽终端与光标预览窗
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                decoration: BoxDecoration(
+                  color: OxPalette.ptyBarSurface,
+                  borderRadius: t.radius.controlBorderRadius,
+                  border: Border.all(color: OxPalette.ptyBorder, width: 0.9),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF4ADE80),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'LOCAL PTY · PREVIEW',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.mono.copyWith(
+                              fontSize: 10.0,
+                              letterSpacing: 1.0,
+                              color: OxPalette.ptyInkMuted,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${fontSize.round()}sp · ${cursor == 'bar' ? 'BAR' : 'BLOCK'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.mono.copyWith(
+                            fontSize: 10.0,
+                            color: OxPalette.ptyInkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            r'$ ox status --local',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.mono.copyWith(
+                              fontSize: fontSize.clamp(11.0, 18.0),
+                              height: 1.35,
+                              color: OxPalette.ptyInkPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Container(
+                          width: cursor == 'bar' ? 2.2 : 8.5,
+                          height: (fontSize * 1.15).clamp(12.0, 20.0),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF59E0B),
+                            borderRadius: BorderRadius.circular(
+                              cursor == 'bar' ? 1.0 : 2.0,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'workspace: ~/orionekox · ready (0 warnings)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.mono.copyWith(
+                        fontSize: (fontSize - 1.5).clamp(10.0, 16.0),
+                        height: 1.35,
+                        color: OxPalette.ptyInkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
               OxParameterSlider(
                 label: '终端字号',
                 description: '调整等宽终端文本尺寸，调小可显示更多列数',
@@ -124,6 +217,9 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 valueLabel: '${fontSize.round()}sp',
                 onChanged: _setFontSize,
               ),
+              const SizedBox(height: 6),
+              Divider(height: 1, color: c.borderSubtle),
+              const SizedBox(height: 12),
               Text('光标样式', style: t.typography.label),
               const SizedBox(height: 8),
               OxSegmentedControl<String>(
@@ -141,12 +237,17 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
         OxCard(
           padding: EdgeInsets.zero,
           child: OxListTile(
+            leading: Icon(
+              Icons.format_list_numbered_rounded,
+              size: 20,
+              color: c.contentSecondary,
+            ),
             title: '滚动缓冲区',
-            subtitle: '$scrollback 行',
+            subtitle: '$scrollback 行历史输出保留',
             showDivider: false,
             trailing: OxButton(
               label: scrollback == 5000 ? '扩至 10000' : '恢复 5000',
-              tone: OxButtonTone.tintedCapsule,
+              tone: OxButtonTone.secondary,
               size: OxButtonSize.compact,
               onPressed: () =>
                   _setScrollback(scrollback == 5000 ? 10000 : 5000),
@@ -154,12 +255,28 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
           ),
         ),
         SizedBox(height: t.spacing.md),
+        Text(
+          '会话与运行环境',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: c.contentSecondary,
+            letterSpacing: 0.35,
+          ),
+        ),
+        const SizedBox(height: 8),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
             children: [
               OxListTile(
+                leading: Icon(
+                  Icons.history_rounded,
+                  size: 20,
+                  color: c.contentSecondary,
+                ),
                 title: '终端会话历史',
+                subtitle: '查看最近命令记录与退出码',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -169,7 +286,13 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.swap_horiz_rounded,
+                  size: 20,
+                  color: c.contentSecondary,
+                ),
                 title: '文件传输',
+                subtitle: '在工作区与终端沙箱间拷贝文件',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -179,7 +302,13 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.inventory_2_outlined,
+                  size: 20,
+                  color: c.contentSecondary,
+                ),
                 title: '本地容器管理',
+                subtitle: '管理隔离 Shell 运行时与环境变量',
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(

@@ -303,12 +303,28 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           },
         ),
         SizedBox(height: sp.md),
+        Text(
+          '扩展与服务管理',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: t.colors.contentSecondary,
+            letterSpacing: 0.35,
+          ),
+        ),
+        const SizedBox(height: 8),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
             children: [
               OxListTile(
+                leading: Icon(
+                  Icons.hub_outlined,
+                  size: 20,
+                  color: t.colors.contentSecondary,
+                ),
                 title: 'MCP 服务管理',
+                subtitle: '配置 stdio / SSE 模型上下文服务连接',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -317,7 +333,13 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.extension_outlined,
+                  size: 20,
+                  color: t.colors.contentSecondary,
+                ),
                 title: 'Skills 技能包',
+                subtitle: '管理已安装的工作流技能与触发说明',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -327,7 +349,13 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.checklist_rounded,
+                  size: 20,
+                  color: t.colors.contentSecondary,
+                ),
                 title: '已注册工具总览',
+                subtitle: '查看全部工具权限声明与审批状态',
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(
@@ -370,6 +398,48 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           onChanged: (next) => setState(() => _sourceTab = next),
         ),
         SizedBox(height: sp.md),
+        if (items.isEmpty)
+          OxCard(
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: t.colors.surfaceMuted,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.build_outlined,
+                    size: 19,
+                    color: t.colors.contentSecondary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '${_sourceLabel(_sourceTab)}分类暂无已注册工具',
+                        style: t.typography.cardTitle.copyWith(fontSize: 15.0),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '可在下方连接 MCP 服务或安装 Skills 技能包以扩展执行能力。',
+                        style: t.typography.bodyMuted.copyWith(
+                          fontSize: 12.5,
+                          color: t.colors.contentSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ...items.map((tool) {
           return Padding(
             padding: EdgeInsets.only(bottom: sp.sm),

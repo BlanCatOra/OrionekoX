@@ -255,6 +255,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final c = t.colors;
     final sp = t.spacing;
 
+    final isEmpty = _source.isEmpty;
     return Scaffold(
       backgroundColor: c.canvas,
       body: SafeArea(
@@ -264,46 +265,103 @@ class _WorkspacePageState extends State<WorkspacePage> {
             Expanded(
               child: ListView(
                 padding: EdgeInsets.all(sp.pageHorizontal),
-                children: [
-                  Text('文件与附件状态', style: t.typography.sectionTitle),
-                  SizedBox(height: sp.sm),
-                  OxCard(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: List<Widget>.generate(_source.length, (i) {
-                        final f = _source[i];
-                        return OxListTile(
-                          title: f.path,
-                          subtitle: _statusLabel(f.status),
-                          selected: i == _selectedIndex,
-                          showDivider: i < _source.length - 1,
-                          trailing: OxBadge(
-                            label: _statusLabel(f.status),
-                            tone: _statusTone(f.status),
+                children: isEmpty
+                    ? <Widget>[
+                        OxCard(
+                          padding: const EdgeInsets.all(22),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Container(
+                                width: 42,
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  color: c.surfaceMuted,
+                                  borderRadius: BorderRadius.circular(11),
+                                  border: Border.all(
+                                    color: c.borderDefault,
+                                    width: 0.85,
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  Icons.folder_open_outlined,
+                                  size: 21,
+                                  color: c.contentPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Text(
+                                '当前工作区暂无附加资料',
+                                style: t.typography.cardTitle.copyWith(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.contentPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '在对话中附加代码、Markdown 或 PDF 后，可在此统一检视摘录片段、原件状态与变更差异。',
+                                style: t.typography.bodyMuted.copyWith(
+                                  fontSize: 13.5,
+                                  height: 1.55,
+                                  color: c.contentSecondary,
+                                ),
+                              ),
+                            ],
                           ),
-                          onTap: () {
-                            _current.scrollOffset =
-                                _previewScrollCtrl.hasClients
-                                    ? _previewScrollCtrl.offset
-                                    : 0.0;
-                            setState(() {
-                              _selectedIndex = i;
-                              _editing = false;
-                              _showDiff = false;
-                              _imageZoomed = false;
-                              _editorController.text = f.content;
-                            });
-                          },
-                        );
-                      }),
-                    ),
-                  ),
-                  SizedBox(height: sp.md),
-                  _buildModelPayloadSummary(t),
-                  SizedBox(height: sp.md),
-                  _buildPreviewPanel(t),
-                  SizedBox(height: sp.xl),
-                ],
+                        ),
+                        SizedBox(height: sp.md),
+                        const OxStatusBanner(
+                          title: '本机工作区与引用边界',
+                          message:
+                              '原件隔离：附加文件仅保留在本机沙箱或显式授权目录中。\n'
+                              '按需摘录：发送对话时仅携带你勾选的文本摘要或选区片段，不整库扫描上传。',
+                          tone: OxStatusTone.info,
+                        ),
+                        SizedBox(height: sp.xl),
+                      ]
+                    : <Widget>[
+                        Text('文件与附件状态', style: t.typography.sectionTitle),
+                        SizedBox(height: sp.sm),
+                        OxCard(
+                          padding: EdgeInsets.zero,
+                          child: Column(
+                            children:
+                                List<Widget>.generate(_source.length, (i) {
+                              final f = _source[i];
+                              return OxListTile(
+                                title: f.path,
+                                subtitle: _statusLabel(f.status),
+                                selected: i == _selectedIndex,
+                                showDivider: i < _source.length - 1,
+                                trailing: OxBadge(
+                                  label: _statusLabel(f.status),
+                                  tone: _statusTone(f.status),
+                                ),
+                                onTap: () {
+                                  _current.scrollOffset =
+                                      _previewScrollCtrl.hasClients
+                                          ? _previewScrollCtrl.offset
+                                          : 0.0;
+                                  setState(() {
+                                    _selectedIndex = i;
+                                    _editing = false;
+                                    _showDiff = false;
+                                    _imageZoomed = false;
+                                    _editorController.text = f.content;
+                                  });
+                                },
+                              );
+                            }),
+                          ),
+                        ),
+                        SizedBox(height: sp.md),
+                        _buildModelPayloadSummary(t),
+                        SizedBox(height: sp.md),
+                        _buildPreviewPanel(t),
+                        SizedBox(height: sp.xl),
+                      ],
               ),
             ),
           ],
@@ -315,6 +373,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   Widget _buildTopBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
+    final isEmpty = _source.isEmpty;
     final inner = SizedBox(
       height: sp.topBarHeight,
       child: Row(
@@ -332,7 +391,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  _current.path,
+                  isEmpty ? '本机资料目录 · 0 个文件' : _current.path,
                   style: t.typography.topBarSubtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -341,8 +400,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
             ),
           ),
           OxBadge(
-            label: _statusLabel(_current.status),
-            tone: _statusTone(_current.status),
+            label: isEmpty ? '空工作区' : _statusLabel(_current.status),
+            tone: isEmpty ? OxBadgeTone.neutral : _statusTone(_current.status),
           ),
         ],
       ),
@@ -353,7 +412,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
         decoration: BoxDecoration(
-          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          color: c.actionSurface,
           border: Border(bottom: BorderSide(color: borderColor)),
         ),
         child: inner,

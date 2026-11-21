@@ -301,6 +301,9 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
 
   Widget _buildTabBar(OxThemeTokens t) {
     return OxChoiceChipGroup<_CrossTab>(
+      scrollable: true,
+      compact: true,
+      fadeRightEdge: true,
       items: const <OxSegmentItem<_CrossTab>>[
         OxSegmentItem(value: _CrossTab.lanDiscovery, label: '局域网发现'),
         OxSegmentItem(value: _CrossTab.pairedDevices, label: '已配对设备'),
@@ -360,23 +363,50 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
             ),
           ),
         ..._discovered.map((host) {
+          final isMac = host.platform.toLowerCase().contains('mac');
           return Padding(
             padding: EdgeInsets.only(bottom: sp.sm),
             child: OxCard(
               child: Row(
                 children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: t.colors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      isMac
+                          ? Icons.laptop_mac_rounded
+                          : Icons.computer_rounded,
+                      size: 19,
+                      color: t.colors.contentPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(host.name, style: t.typography.cardTitle),
-                        Text('${host.address} · ${host.platform}',
-                            style: t.typography.topBarSubtitle),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${host.address} · ${host.platform}',
+                          style: t.typography.mono.copyWith(
+                            fontSize: 12.0,
+                            color: t.colors.contentSecondary,
+                          ),
+                        ),
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
                   OxButton(
                     label: '配对',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
                     onPressed: () => _pairHost(host),
                   ),
                 ],
@@ -384,6 +414,31 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
             ),
           );
         }),
+        const SizedBox(height: 6),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(
+                Icons.shield_outlined,
+                size: 15,
+                color: t.colors.contentSecondary,
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                '局域网节点仅在同网段通过 mDNS 广播发现，配对验证码与会话密钥均不经过公网中继。',
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: 12.5,
+                  height: 1.55,
+                  color: t.colors.contentSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }

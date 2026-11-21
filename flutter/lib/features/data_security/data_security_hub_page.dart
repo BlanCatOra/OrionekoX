@@ -404,7 +404,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
         const OxStatusBanner(
           title: '数据存储与传输边界',
           message:
-              '仅存本地：会话记录、Markdown 记忆源、SQLite 索引、外观方案与加密存储的 API 密钥。\n'
+              '仅存本地：会话、记忆源、SQLite 索引、外观方案与加密 API 密钥。\n'
               '发送至服务端：仅在你主动发送消息时，将当前对话请求与所选附件发往你配置的模型端点。\n'
               '清理范围：清理缓存仅移除临时缩略图与渲染缓存，不会删除会话、记忆或密钥。',
           tone: OxStatusTone.info,
@@ -718,10 +718,16 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('导入与恢复预检', style: t.typography.sectionTitle),
+              SizedBox(height: sp.xxs),
+              Text(
+                '恢复前自动核对版本兼容性、冲突项与附件原件完整性，绝不静默覆盖。',
+                style: t.typography.bodyMuted,
+              ),
               SizedBox(height: sp.sm),
               if (!_preflightReady)
                 OxButton(
-                  label: '选择备份文件并预检 (orionekox_20261114.oxbak)',
+                  label: '选择备份文件并预检 (.oxbak)',
+                  icon: Icons.folder_open_outlined,
                   tone: OxButtonTone.secondary,
                   expanded: true,
                   onPressed: () => setState(() => _preflightReady = true),
@@ -813,9 +819,16 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 selectedValue: _logLevel,
                 onChanged: (lvl) => setState(() => _logLevel = lvl),
               ),
+              SizedBox(height: sp.xs),
               OxListTile(
+                leading: Icon(
+                  Icons.shield_outlined,
+                  size: 19,
+                  color: t.colors.inkSecondary,
+                ),
                 title: '匿名遥测',
                 subtitle: _telemetryEnabled ? '已开启' : '已关闭（零数据上传）',
+                showDivider: false,
                 trailing: OxSwitch(
                   value: _telemetryEnabled,
                   onChanged: (v) => setState(() => _telemetryEnabled = v),
@@ -832,50 +845,107 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
           ),
           SizedBox(height: sp.md),
         ],
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: _credentials.map((cred) {
-              return OxListTile(
-                title: cred.provider,
-                subtitle: '${cred.maskedKey} · 最后使用 ${cred.lastUsed}',
-                trailing: OxButton(
-                  label: '删除',
-                  tone: OxButtonTone.ghost,
-                  size: OxButtonSize.compact,
-                  onPressed: () async {
-                    final confirmed = await OxDialog.confirm(
-                      context,
-                      title: '删除服务商凭据',
-                      message:
-                          '将永久移除「${cred.provider}」的本地加密密钥，之后需重新填写方可调用该服务商。',
-                      confirmLabel: '确认删除',
-                      destructive: true,
-                    );
-                    if (!confirmed || !mounted) return;
-                    final liveProviders = widget.providers;
-                    if (liveProviders != null) {
-                      await liveProviders.deleteProviderCredential(cred.id);
-                      if (mounted) setState(() {});
-                    } else {
-                      setState(
-                        () => _demoCredentialsData
-                            .removeWhere((c) => c.id == cred.id),
-                      );
-                    }
-                    if (mounted) {
-                      OxToast.show(
-                        context,
-                        '已移除「${cred.provider}」凭据',
-                        tone: OxToastTone.success,
-                      );
-                    }
-                  },
-                ),
-              );
-            }).toList(),
+        Text(
+          '本机加密凭据',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: t.colors.contentSecondary,
+            letterSpacing: 0.35,
           ),
         ),
+        SizedBox(height: sp.xs + 2),
+        if (_credentials.isEmpty)
+          OxCard(
+            padding: EdgeInsets.all(sp.md),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: t.colors.surfaceSubtle,
+                    borderRadius: t.radius.controlBorderRadius,
+                    border: Border.all(color: t.colors.borderSubtle),
+                  ),
+                  child: Icon(
+                    Icons.vpn_key_outlined,
+                    size: 19,
+                    color: t.colors.inkSecondary,
+                  ),
+                ),
+                SizedBox(width: sp.sm + 2),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('暂无已保存的服务商密钥', style: t.typography.cardTitle),
+                      SizedBox(height: sp.xxs),
+                      Text(
+                        '在「模型与 API 密钥」填写后，密钥仅以加密形态保存在本机密钥库，不会随备份明文导出。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < _credentials.length; i++)
+                  OxListTile(
+                    leading: Icon(
+                      Icons.vpn_key_outlined,
+                      size: 19,
+                      color: t.colors.inkSecondary,
+                    ),
+                    title: _credentials[i].provider,
+                    subtitle:
+                        '${_credentials[i].maskedKey} · 最后使用 ${_credentials[i].lastUsed}',
+                    showDivider: i < _credentials.length - 1,
+                    trailing: OxButton(
+                      label: '删除',
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: () async {
+                        final cred = _credentials[i];
+                        final confirmed = await OxDialog.confirm(
+                          context,
+                          title: '删除服务商凭据',
+                          message:
+                              '将永久移除「${cred.provider}」的本地加密密钥，之后需重新填写方可调用该服务商。',
+                          confirmLabel: '确认删除',
+                          destructive: true,
+                        );
+                        if (!confirmed || !mounted) return;
+                        final liveProviders = widget.providers;
+                        if (liveProviders != null) {
+                          await liveProviders.deleteProviderCredential(cred.id);
+                          if (mounted) setState(() {});
+                        } else {
+                          setState(
+                            () => _demoCredentialsData
+                                .removeWhere((c) => c.id == cred.id),
+                          );
+                        }
+                        if (mounted) {
+                          OxToast.show(
+                            context,
+                            '已移除「${cred.provider}」凭据',
+                            tone: OxToastTone.success,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -893,10 +963,27 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
               children: [
                 Text('Agent: ${p.agentId}', style: t.typography.cardTitle),
                 SizedBox(height: sp.xs),
-                OxListTile(title: '文件范围', subtitle: p.fileScope),
-                OxListTile(title: '命令执行', subtitle: p.commandScope),
-                OxListTile(title: '网络访问', subtitle: p.networkScope),
-                OxListTile(title: '设备权限', subtitle: p.deviceScope),
+                OxListTile(
+                  leading: Icon(Icons.folder_outlined, size: 18, color: t.colors.inkSecondary),
+                  title: '文件范围',
+                  subtitle: p.fileScope,
+                ),
+                OxListTile(
+                  leading: Icon(Icons.terminal_rounded, size: 18, color: t.colors.inkSecondary),
+                  title: '命令执行',
+                  subtitle: p.commandScope,
+                ),
+                OxListTile(
+                  leading: Icon(Icons.public_rounded, size: 18, color: t.colors.inkSecondary),
+                  title: '网络访问',
+                  subtitle: p.networkScope,
+                ),
+                OxListTile(
+                  leading: Icon(Icons.devices_outlined, size: 18, color: t.colors.inkSecondary),
+                  title: '设备权限',
+                  subtitle: p.deviceScope,
+                  showDivider: false,
+                ),
               ],
             ),
           ),
