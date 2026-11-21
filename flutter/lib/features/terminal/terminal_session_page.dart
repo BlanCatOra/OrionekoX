@@ -8,7 +8,7 @@ import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
-import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart' show OxFloatingDock, oxGlassEnabled;
 
 class TerminalSessionPage extends StatefulWidget {
   const TerminalSessionPage({
@@ -154,13 +154,13 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
               if (widget.onReturnToOriginCard != null)
                 Positioned(
                   left: 13,
-                  bottom: (_v4ExtraKeysExpanded ? 112.0 : 67.0) + effectiveBottom,
+                  bottom: (_v4ExtraKeysExpanded ? 120.0 : 75.0) + effectiveBottom,
                   child: _buildV4ReturnOriginPill(t),
                 ),
               Positioned(
                 left: 10,
                 right: 10,
-                bottom: 9 + effectiveBottom,
+                bottom: 16 + effectiveBottom,
                 child: _buildV4FloatingGlassKeys(t, current),
               ),
             ],
@@ -428,13 +428,13 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     final ctrlActive = _controller.ctrlState != OxModifierState.off;
     final ctrlLocked = _controller.ctrlState == OxModifierState.locked;
 
-    final barContent = Container(
+    return OxFloatingDock(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0xB81C1D1C),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0x22FFFFFF)),
-      ),
+      borderRadius: BorderRadius.circular(14),
+      backgroundColor: const Color(0xBC1C1D1C),
+      borderColor: const Color(0x24FFFFFF),
+      topHighlightColor: const Color(0x28FFFFFF),
+      blurSigma: 10,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -442,7 +442,6 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
             Row(
               children: [
                 Expanded(
-                  flex: 2,
                   child: _V4DarkKeyButton(
                     label: '←',
                     tooltip: '左移光标',
@@ -451,7 +450,6 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                 ),
                 const SizedBox(width: 4),
                 Expanded(
-                  flex: 2,
                   child: _V4DarkKeyButton(
                     label: '→',
                     tooltip: '右移光标',
@@ -460,7 +458,6 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                 ),
                 const SizedBox(width: 4),
                 Expanded(
-                  flex: 3,
                   child: _V4DarkKeyButton(
                     label: 'Ctrl+C',
                     tooltip: '发送中断信号',
@@ -469,16 +466,15 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                 ),
                 const SizedBox(width: 4),
                 Expanded(
-                  flex: 2,
                   child: _V4DarkKeyButton(
-                    label: '粘贴',
+                    label: 'Paste',
+                    semanticLabel: '粘贴',
                     tooltip: '粘贴剪贴板文本',
                     onTap: () => _dispatchShortcut('粘贴'),
                   ),
                 ),
                 const SizedBox(width: 4),
                 Expanded(
-                  flex: 2,
                   child: _V4DarkKeyButton(
                     label: 'A-',
                     tooltip: '缩小字号',
@@ -487,25 +483,12 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                 ),
                 const SizedBox(width: 4),
                 Expanded(
-                  flex: 2,
                   child: _V4DarkKeyButton(
                     label: 'A+',
                     tooltip: '放大字号',
                     onTap: () => _controller.adjustFontSize(1),
                   ),
                 ),
-                if (current != null && current.alive) ...[
-                  const SizedBox(width: 4),
-                  Expanded(
-                    flex: 2,
-                    child: _V4DarkKeyButton(
-                      label: '停止',
-                      tooltip: '结束当前终端进程',
-                      latched: true,
-                      onTap: _controller.stopActiveSession,
-                    ),
-                  ),
-                ],
               ],
             ),
             const SizedBox(height: 4),
@@ -575,28 +558,6 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           ),
         ],
       ),
-    );
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x78000000),
-            blurRadius: 26,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
-      child: oxGlassEnabled
-          ? ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                child: barContent,
-              ),
-            )
-          : barContent,
     );
   }
 

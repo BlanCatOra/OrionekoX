@@ -468,13 +468,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                         vertical: 3.5,
                       ),
                       decoration: BoxDecoration(
-                        color: t.colors.brandPrimary.withValues(alpha: 0.14),
+                        color: t.colors.brandPrimary,
                         borderRadius: BorderRadius.circular(
                           (_draftConfig.customRadius * 0.45).clamp(4.0, 999.0),
-                        ),
-                        border: Border.all(
-                          color: t.colors.brandPrimary.withValues(alpha: 0.55),
-                          width: 0.9,
                         ),
                       ),
                       child: Text(
@@ -482,7 +478,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                         style: t.typography.label.copyWith(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
-                          color: t.colors.accentInk,
+                          color: t.colors.accentOn,
                           height: 1.15,
                         ),
                       ),

@@ -174,7 +174,7 @@ class OxParameterSlider extends StatelessWidget {
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
                       color: c.contentPrimary.withValues(
-                        alpha: t.brightness == Brightness.dark ? 0.72 : 0.68,
+                        alpha: t.brightness == Brightness.dark ? 0.80 : 0.78,
                       ),
                     ),
                   ),
@@ -186,7 +186,7 @@ class OxParameterSlider extends StatelessWidget {
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
                       color: c.contentPrimary.withValues(
-                        alpha: t.brightness == Brightness.dark ? 0.72 : 0.68,
+                        alpha: t.brightness == Brightness.dark ? 0.80 : 0.78,
                       ),
                     ),
                   ),

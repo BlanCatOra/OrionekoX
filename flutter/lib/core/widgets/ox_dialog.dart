@@ -399,7 +399,7 @@ abstract final class OxSheet {
     final sp = t.spacing;
     const sheetRadius = BorderRadius.vertical(top: Radius.circular(24));
     final scrim = c.surfaceOverlay.withValues(
-      alpha: (t.glass.overlayScrimOpacity * 0.50).clamp(0.18, 0.68),
+      alpha: (t.glass.overlayScrimOpacity * 0.72).clamp(0.32, 0.74),
     );
 
     return showModalBottomSheet<T>(

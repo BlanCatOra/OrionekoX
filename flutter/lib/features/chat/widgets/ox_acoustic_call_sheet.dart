@@ -441,7 +441,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                           fontWeight: FontWeight.w600,
                                           letterSpacing: 0.9,
                                           color: c.contentPrimary.withValues(
-                                            alpha: isDark ? 0.64 : 0.60,
+                                            alpha: isDark ? 0.76 : 0.72,
                                           ),
                                         ),
                                       ),
@@ -466,7 +466,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                           height: 1.44,
                                           fontWeight: FontWeight.w400,
                                           color: c.contentPrimary.withValues(
-                                            alpha: isDark ? 0.78 : 0.74,
+                                            alpha: isDark ? 0.86 : 0.82,
                                           ),
                                         ),
                                       ),

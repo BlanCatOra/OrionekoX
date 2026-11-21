@@ -542,7 +542,7 @@ class _OrreryProjectorPainter extends CustomPainter {
     final baseCenter = Offset(size.width * 0.5, size.height - 16);
     final nozzle = Offset(size.width * 0.5, size.height - 32);
 
-    // 1. 柔和衰减上投光锥
+    // 1. 柔和衰减上投光锥（清晰体积渐层）
     final conePath = Path()
       ..moveTo(nozzle.dx - 5, nozzle.dy)
       ..lineTo(size.width * 0.14, 14)
@@ -556,11 +556,11 @@ class _OrreryProjectorPainter extends CustomPainter {
           begin: Alignment.bottomCenter,
           end: Alignment.topCenter,
           colors: <Color>[
-            inkColor.withValues(alpha: 0.11),
-            inkColor.withValues(alpha: 0.04),
+            inkColor.withValues(alpha: 0.17),
+            inkColor.withValues(alpha: 0.07),
             inkColor.withValues(alpha: 0.0),
           ],
-          stops: const <double>[0.0, 0.52, 1.0],
+          stops: const <double>[0.0, 0.55, 1.0],
         ).createShader(Offset.zero & size),
     );
 
@@ -572,16 +572,16 @@ class _OrreryProjectorPainter extends CustomPainter {
       canvas.drawOval(
         Rect.fromCenter(center: orbitCenter, width: rx * 2, height: ry * 2),
         Paint()
-          ..color = inkColor.withValues(alpha: factor == 1.0 ? 0.24 : 0.17)
+          ..color = inkColor.withValues(alpha: factor == 1.0 ? 0.34 : 0.24)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = factor == 1.0 ? 1.0 : 0.85,
+          ..strokeWidth = factor == 1.0 ? 1.15 : 0.95,
       );
     }
 
     // 3. 投影仪至每颗星球的精密细射线（统一线宽，当前聚焦射线适度提亮）
     final rayPaint = Paint()
-      ..color = mutedColor.withValues(alpha: 0.34)
-      ..strokeWidth = 0.90;
+      ..color = mutedColor.withValues(alpha: 0.42)
+      ..strokeWidth = 0.95;
     for (var i = 0; i < positions.length; i++) {
       final p = positions[i];
       canvas.drawLine(
@@ -589,8 +589,8 @@ class _OrreryProjectorPainter extends CustomPainter {
         p,
         i == selectedIdx
             ? (Paint()
-              ..color = inkColor.withValues(alpha: 0.48)
-              ..strokeWidth = 1.0)
+              ..color = inkColor.withValues(alpha: 0.62)
+              ..strokeWidth = 1.15)
             : rayPaint,
       );
     }
@@ -996,9 +996,9 @@ class _LunarPhasesPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     const count = 13;
-    // 13 阶宽距完整月相周期（新月 -> 弦月 -> 盈凸 -> 今晚满月），绝不拥挤粘连
-    final r = math.min(5.6, (size.width / count) * 0.28);
-    final edgeInset = r + 3.0;
+    // 13 阶等径宽距完整月相周期（左右两端严格对齐 30 DAYS AGO 与 TONIGHT 边缘）
+    final r = math.min(5.2, (size.width / count) * 0.26);
+    final edgeInset = r + 2.2;
     final usableW = math.max(1.0, size.width - edgeInset * 2);
     final step = usableW / (count - 1);
     final cy = size.height / 2;
@@ -1049,23 +1049,23 @@ class _LunarPhasesPainter extends CustomPainter {
           ..style = PaintingStyle.fill,
       );
 
-      // 3. 统一细轮廓环 + 今晚聚焦外星环
+      // 3. 统一细轮廓环 + 今晚细聚焦环（保持圆盘本身等径）
       canvas.drawCircle(
         center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: isTonight ? 0.92 : 0.48)
+          ..color = inkColor.withValues(alpha: isTonight ? 0.92 : 0.50)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = isTonight ? 1.15 : 0.85,
+          ..strokeWidth = isTonight ? 1.0 : 0.85,
       );
       if (isTonight) {
         canvas.drawCircle(
           center,
-          r + 2.5,
+          r + 2.0,
           Paint()
-            ..color = inkColor.withValues(alpha: 0.34)
+            ..color = inkColor.withValues(alpha: 0.36)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.85,
+            ..strokeWidth = 0.75,
         );
       }
     }
@@ -1130,7 +1130,7 @@ class _OxConstellationTimelineViewState
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: t.radius.cardBorderRadius,
@@ -1156,11 +1156,11 @@ class _OxConstellationTimelineViewState
                         fontWeight: FontWeight.w600,
                         letterSpacing: 1.3,
                         color: c.contentPrimary.withValues(
-                          alpha: t.brightness == Brightness.dark ? 0.70 : 0.65,
+                          alpha: t.brightness == Brightness.dark ? 0.72 : 0.68,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(
                       '星图时间线',
                       style: t.typography.cardTitle.copyWith(
@@ -1195,11 +1195,11 @@ class _OxConstellationTimelineViewState
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           for (var i = 0; i < widget.entries.length; i++) ...<Widget>[
             if (i > 0)
               Divider(
-                height: 22,
+                height: 16,
                 thickness: 0.8,
                 color: c.borderDefault,
               ),
@@ -1259,22 +1259,61 @@ class _OxConstellationTimelineViewState
             ],
           ),
           const SizedBox(height: 4),
-          Text(
-            entry.title,
-            style: t.typography.cardTitle.copyWith(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w600,
-              color: c.contentPrimary,
-            ),
+          Row(
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  entry.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.cardTitle.copyWith(
+                    fontSize: 15.5,
+                    fontWeight: isExpired ? FontWeight.w500 : FontWeight.w600,
+                    color: isExpired
+                        ? c.contentPrimary.withValues(alpha: 0.66)
+                        : c.contentPrimary,
+                    decoration: isExpired ? TextDecoration.lineThrough : null,
+                    decorationColor: c.statusWarning.withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
+              if (isExpired) ...<Widget>[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5.5,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.statusWarning.withValues(alpha: isDark ? 0.22 : 0.14),
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(
+                      color: c.statusWarning.withValues(alpha: 0.42),
+                      width: 0.75,
+                    ),
+                  ),
+                  child: Text(
+                    '已过期',
+                    style: t.typography.label.copyWith(
+                      fontSize: 10.0,
+                      fontWeight: FontWeight.w600,
+                      color: isDark
+                          ? Color.lerp(c.statusWarning, const Color(0xFFFFFFFF), 0.18)!
+                          : Color.lerp(c.statusWarning, const Color(0xFF000000), 0.30)!,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 3),
           Text(
             cleanDesc,
             style: t.typography.bodyMuted.copyWith(
               fontSize: 13.0,
-              height: 1.5,
+              height: 1.46,
               color: c.contentPrimary.withValues(
-                alpha: isDark ? 0.76 : 0.72,
+                alpha: isExpired ? 0.56 : (isDark ? 0.78 : 0.74),
               ),
             ),
           ),
@@ -1287,7 +1326,7 @@ class _OxConstellationTimelineViewState
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: SizedBox(
-          height: 88,
+          height: 80,
           child: AnimatedBuilder(
             animation: _shimmerCtrl,
             builder: (context, _) {
@@ -1374,14 +1413,14 @@ class _ConstellationDiagramPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
 
-    // 统一克制线宽的雕版星座连线（主脊 1.15px / 辅弦 0.90px，与星芒完全同构）
+    // 统一克制线宽的雕版星座连线（高对比雕版墨线，在 420dpi 实机上清晰锐利）
     final mainLinePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.62)
-      ..strokeWidth = 1.15
+      ..color = inkColor.withValues(alpha: 0.76)
+      ..strokeWidth = 1.25
       ..strokeCap = StrokeCap.round;
     final subLinePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.42)
-      ..strokeWidth = 0.90
+      ..color = inkColor.withValues(alpha: 0.54)
+      ..strokeWidth = 1.0
       ..strokeCap = StrokeCap.round;
     for (var i = 0; i < pts.length - 1; i++) {
       canvas.drawLine(
@@ -1403,8 +1442,8 @@ class _ConstellationDiagramPainter extends CustomPainter {
       Paint()
         ..shader = RadialGradient(
           colors: <Color>[
-            inkColor.withValues(alpha: 0.16 + shimmer * 0.04),
-            inkColor.withValues(alpha: 0.06),
+            inkColor.withValues(alpha: 0.20 + shimmer * 0.05),
+            inkColor.withValues(alpha: 0.08),
             inkColor.withValues(alpha: 0.0),
           ],
           stops: const <double>[0.0, 0.55, 1.0],
@@ -1414,17 +1453,17 @@ class _ConstellationDiagramPainter extends CustomPainter {
       primary,
       12.5,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.20 + shimmer * 0.05)
+        ..color = inkColor.withValues(alpha: 0.34 + shimmer * 0.06)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.75,
+        ..strokeWidth = 0.85,
     );
     canvas.drawCircle(
       primary,
       17.5,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.28 + shimmer * 0.06)
+        ..color = inkColor.withValues(alpha: 0.42 + shimmer * 0.06)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.85,
+        ..strokeWidth = 0.95,
     );
 
     // 精致 6 向铜版星芒（与连线统一 1.15px 线宽、圆头收口，杜绝毛糙）

@@ -337,25 +337,17 @@ class _SidePill extends StatelessWidget {
         duration: OxMotionScope.of(context).microDuration,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: active
-              ? (isDark ? c.surfaceElevated : c.surface)
-              : const Color(0x00000000),
+          color: active ? c.contentPrimary : const Color(0x00000000),
           borderRadius: BorderRadius.circular(999),
-          border: active
-              ? Border.all(
-                  color: isDark
-                      ? c.accentInk.withValues(alpha: 0.68)
-                      : c.borderStrong.withValues(alpha: 0.36),
-                  width: isDark ? 1.1 : 0.8,
-                )
-              : null,
         ),
         child: Text(
           label,
           style: t.typography.label.copyWith(
             fontSize: 11.0,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            color: active ? c.contentPrimary : c.contentSecondary,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            color: active
+                ? (isDark ? c.canvas : c.surface)
+                : c.contentSecondary,
           ),
         ),
       ),

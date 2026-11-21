@@ -383,7 +383,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               ? (isLight ? t.colors.surfaceTinted : t.colors.surfaceElevated)
               : t.colors.surface;
           final shellBorder = active
-              ? t.colors.brandPrimary.withValues(alpha: isLight ? 0.50 : 0.62)
+              ? t.colors.brandPrimary.withValues(alpha: isLight ? 0.26 : 0.42)
               : t.colors.borderDefault;
           return Padding(
             padding: EdgeInsets.only(bottom: sp.md),
@@ -393,6 +393,8 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               boxShadow: t.resolvedCardShadows,
               expanded: trayExpanded,
               trayLabel: trayExpanded ? '收起工具与用量托盘' : '展开工具与用量明细',
+              trayLabelAlignment: MainAxisAlignment.start,
+              dividerColor: t.colors.borderSubtle,
               trayLabelStyle: t.typography.label.copyWith(
                 fontSize: 12.0,
                 fontWeight: FontWeight.w500,

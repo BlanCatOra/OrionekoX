@@ -750,28 +750,30 @@ class _MarchingSquaresContourPainter extends CustomPainter {
         );
       }
 
-      // 统一制图注记底板：全部 5 座峰标采用一致的柔光纸面圆角底板 + 细描边，杜绝等高线穿透文字
-      final haloBase = Color.lerp(mapBg, surface, isDark ? 0.45 : 0.78)!;
+      // 制图注记底板：采用与测绘底纸无缝融合的纸面光晕，自然隔断等高线且不产生生硬白贴纸感
+      final haloBase = Color.lerp(mapBg, surface, isDark ? 0.24 : 0.34)!;
       canvas.drawRRect(
-        RRect.fromRectAndRadius(chosen.inflate(1.5), const Radius.circular(7)),
+        RRect.fromRectAndRadius(chosen.inflate(2.0), const Radius.circular(7)),
         Paint()
-          ..color = haloBase.withValues(alpha: isDark ? 0.88 : 0.92)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2),
+          ..color = mapBg.withValues(alpha: isDark ? 0.84 : 0.88)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.8),
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
         Paint()
-          ..color = (selected ? surface : haloBase)
+          ..color = (selected
+                  ? Color.lerp(mapBg, surface, isDark ? 0.45 : 0.68)!
+                  : haloBase)
               .withValues(alpha: isDark ? 0.92 : 0.94),
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
         Paint()
           ..color = selected
-              ? accent.withValues(alpha: 0.52)
-              : gridColor.withValues(alpha: isDark ? 0.55 : 0.72)
+              ? accent.withValues(alpha: 0.56)
+              : gridColor.withValues(alpha: isDark ? 0.42 : 0.52)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = selected ? 1.0 : 0.75,
+          ..strokeWidth = selected ? 1.0 : 0.65,
       );
 
       labelPainter.paint(canvas, Offset(chosen.left + padH, chosen.top + padV));

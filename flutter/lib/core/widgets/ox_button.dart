@@ -150,8 +150,8 @@ class _OxButtonState extends State<OxButton>
         fg = enabled ? c.contentPrimary : c.contentDisabled;
         borderColor = enabled
             ? (isLight
-                ? c.borderStrong.withValues(alpha: 0.62)
-                : c.borderStrong.withValues(alpha: 0.50))
+                ? c.borderStrong.withValues(alpha: 0.78)
+                : c.borderStrong.withValues(alpha: 0.56))
             : c.borderDefault;
         radius = t.radius.controlBorderRadius;
       case OxButtonTone.ghost:

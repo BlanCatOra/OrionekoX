@@ -1402,6 +1402,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             );
           }),
         ),
+        const SizedBox(height: 6),
       ],
     );
   }

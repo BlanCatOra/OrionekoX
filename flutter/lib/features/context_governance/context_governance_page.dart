@@ -366,11 +366,15 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         ],
         SizedBox(height: sp.md),
         OxButton(
-          label: '导出完整请求 JSON（已脱敏）',
+          label: slices.isEmpty && !hasLive
+              ? '尚无快照可导出'
+              : '导出完整请求 JSON（已脱敏）',
           icon: Icons.download_outlined,
           tone: OxButtonTone.secondary,
           expanded: true,
-          onPressed: () => _openRedactedJsonSheet(t, totalTokens, slices),
+          onPressed: (slices.isEmpty && !hasLive)
+              ? null
+              : () => _openRedactedJsonSheet(t, totalTokens, slices),
         ),
       ],
     );

@@ -38,35 +38,35 @@ class OxBadge extends StatelessWidget {
     switch (tone) {
       case OxBadgeTone.neutral:
         bg = isDark ? c.surfaceElevated : c.surfaceMuted;
-        fg = c.contentSecondary;
-        border = c.borderDefault;
+        fg = c.contentPrimary.withValues(alpha: isDark ? 0.88 : 0.82);
+        border = c.borderStrong;
       case OxBadgeTone.accent:
         if (solid) {
           bg = c.brandPrimary;
           fg = c.accentOn;
           border = c.brandPrimary;
         } else {
-          bg = c.brandPrimary.withValues(alpha: isDark ? 0.22 : 0.11);
+          bg = c.brandPrimary.withValues(alpha: isDark ? 0.22 : 0.13);
           fg = c.accentInk;
           border = c.accentInk;
         }
       case OxBadgeTone.success:
-        bg = c.statusSuccess.withValues(alpha: isDark ? 0.20 : 0.11);
+        bg = c.statusSuccess.withValues(alpha: isDark ? 0.22 : 0.14);
         fg = isDark
-            ? Color.lerp(c.statusSuccess, const Color(0xFFFFFFFF), 0.16)!
-            : Color.lerp(c.statusSuccess, const Color(0xFF000000), 0.22)!;
+            ? Color.lerp(c.statusSuccess, const Color(0xFFFFFFFF), 0.20)!
+            : Color.lerp(c.statusSuccess, const Color(0xFF000000), 0.32)!;
         border = fg;
       case OxBadgeTone.warning:
-        bg = c.statusWarning.withValues(alpha: isDark ? 0.20 : 0.12);
+        bg = c.statusWarning.withValues(alpha: isDark ? 0.22 : 0.15);
         fg = isDark
-            ? Color.lerp(c.statusWarning, const Color(0xFFFFFFFF), 0.16)!
-            : Color.lerp(c.statusWarning, const Color(0xFF000000), 0.22)!;
+            ? Color.lerp(c.statusWarning, const Color(0xFFFFFFFF), 0.18)!
+            : Color.lerp(c.statusWarning, const Color(0xFF000000), 0.34)!;
         border = fg;
       case OxBadgeTone.danger:
-        bg = c.statusError.withValues(alpha: isDark ? 0.20 : 0.11);
+        bg = c.statusError.withValues(alpha: isDark ? 0.22 : 0.14);
         fg = isDark
-            ? Color.lerp(c.statusError, const Color(0xFFFFFFFF), 0.14)!
-            : Color.lerp(c.statusError, const Color(0xFF000000), 0.16)!;
+            ? Color.lerp(c.statusError, const Color(0xFFFFFFFF), 0.16)!
+            : Color.lerp(c.statusError, const Color(0xFF000000), 0.24)!;
         border = fg;
     }
 
@@ -112,9 +112,9 @@ class OxBadge extends StatelessWidget {
             borderRadius: BorderRadius.circular(7),
             border: Border.all(
               color: tone == OxBadgeTone.neutral
-                  ? border.withValues(alpha: isDark ? 0.55 : 0.72)
-                  : border.withValues(alpha: isDark ? 0.34 : 0.24),
-              width: 0.85,
+                  ? border.withValues(alpha: isDark ? 0.44 : 0.36)
+                  : border.withValues(alpha: isDark ? 0.40 : 0.36),
+              width: 0.9,
             ),
           ),
           child: Text(

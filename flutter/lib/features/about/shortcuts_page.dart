@@ -28,12 +28,12 @@ class ShortcutsPage extends StatelessWidget {
     'Tab',
     'Ctrl',
     'Alt',
+    'Ctrl+C',
+    '粘贴',
     '←',
     '↓',
     '↑',
     '→',
-    'Ctrl+C',
-    '粘贴',
     'Home',
     'End',
     'PgUp',
@@ -46,9 +46,12 @@ class ShortcutsPage extends StatelessWidget {
     final c = t.colors;
     final sp = t.spacing;
     final sectionStyle = t.typography.label.copyWith(
-      fontSize: 12.5,
+      fontSize: 13.0,
       fontWeight: FontWeight.w600,
-      color: c.contentSecondary,
+      letterSpacing: 0.2,
+      color: c.contentPrimary.withValues(
+        alpha: t.brightness == Brightness.dark ? 0.86 : 0.82,
+      ),
     );
 
     return OxPageScaffold(
@@ -83,13 +86,13 @@ class ShortcutsPage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '终端页底部可切换这些按键，可在终端设置调整顺序。',
+                '以下为终端页底部浮空按键示意，可在终端设置调整顺序。',
                 style: t.typography.bodyMuted,
               ),
               SizedBox(height: sp.sm),
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 6,
+                runSpacing: 6,
                 children:
                     _shortcutPad.map((k) => _KeycapBadge(label: k)).toList(),
               ),
@@ -109,7 +112,7 @@ class ShortcutsPage extends StatelessWidget {
                   color: c.contentSecondary,
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -142,27 +145,23 @@ class _KeycapBadge extends StatelessWidget {
     final c = t.colors;
     final isDark = t.brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3.5),
       decoration: BoxDecoration(
         color: isDark
             ? c.surfaceMuted.withValues(alpha: 0.92)
-            : Color.lerp(c.surfaceElevated, c.canvas, 0.35),
-        borderRadius: BorderRadius.circular(7),
+            : Color.lerp(c.surfaceElevated, c.canvas, 0.42),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: c.borderStrong.withValues(alpha: isDark ? 0.50 : 0.42),
+          color: c.borderStrong.withValues(alpha: isDark ? 0.46 : 0.36),
+          width: 0.9,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: c.borderStrong.withValues(alpha: isDark ? 0.35 : 0.22),
-            offset: const Offset(0, 1.5),
-            blurRadius: 0,
-          ),
-        ],
       ),
       child: Text(
         label,
+        maxLines: 1,
         style: t.typography.mono.copyWith(
           fontSize: 11.5,
+          height: 1.2,
           fontWeight: FontWeight.w600,
           color: c.contentPrimary,
         ),

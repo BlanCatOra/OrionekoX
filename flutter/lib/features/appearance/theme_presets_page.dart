@@ -73,10 +73,10 @@ class ThemePresetsPage extends StatelessWidget {
           child: OxScrollFocusStrip(
             itemCount: variants.length,
             initialIndex: initialIdx,
-            viewportFraction: 0.86,
+            viewportFraction: 0.90,
             padEnds: false,
-            minScale: 0.93,
-            minOpacity: 0.84,
+            minScale: 0.94,
+            minOpacity: 0.80,
             height: 186 +
                 (MediaQuery.textScalerOf(context).scale(1.0) - 1.0)
                         .clamp(0.0, 0.5) *
@@ -363,7 +363,11 @@ class ThemePresetsPage extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: t.typography.mono.copyWith(
                                     fontSize: 11.0,
-                                    color: c.contentSecondary,
+                                    color: c.contentPrimary.withValues(
+                                      alpha: t.brightness == Brightness.dark
+                                          ? 0.78
+                                          : 0.72,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -413,62 +417,63 @@ class ThemePresetsPage extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 60),
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: active
-                            ? Container(
-                                height: 28,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 10),
-                                decoration: BoxDecoration(
-                                  color: c.brandPrimary,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                alignment: Alignment.center,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Icon(
-                                      Icons.check_rounded,
-                                      size: 13,
-                                      color: c.accentOn,
-                                    ),
-                                    const SizedBox(width: 3),
-                                    Text(
-                                      '当前',
-                                      style: t.typography.label.copyWith(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: c.accentOn,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              )
-                            : Container(
-                                height: 28,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 12),
-                                decoration: BoxDecoration(
-                                  color: c.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: c.borderStrong.withValues(alpha: 0.58),
-                                    width: 1.0,
-                                  ),
-                                ),
-                                alignment: Alignment.center,
-                                child: Text(
-                                  '应用',
-                                  style: t.typography.label.copyWith(
-                                    fontSize: 12.0,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.contentPrimary,
-                                  ),
+                      constraints: const BoxConstraints(minWidth: 68),
+                      child: active
+                          ? Container(
+                              height: 28,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                color: c.surfaceTinted,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: c.brandPrimary.withValues(alpha: 0.34),
+                                  width: 0.9,
                                 ),
                               ),
-                      ),
+                              alignment: Alignment.center,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.check_rounded,
+                                    size: 13,
+                                    color: c.accentInk,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '当前',
+                                    style: t.typography.label.copyWith(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.accentInk,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Container(
+                              height: 28,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              decoration: BoxDecoration(
+                                color: c.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: c.borderStrong.withValues(alpha: 0.76),
+                                  width: 1.0,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                '应用',
+                                style: t.typography.label.copyWith(
+                                  fontSize: 12.0,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.contentPrimary,
+                                ),
+                              ),
+                            ),
                     ),
                   ],
                 ),

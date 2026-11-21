@@ -1,0 +1,104 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ox_glass/ox_glass.dart';
+
+void main() {
+  group('ox_glass 材质组件库', () {
+    test('OxConcentricRadius 正确计算嵌套内圆角', () {
+      expect(OxConcentricRadius.compute(16, 4), equals(12.0));
+      expect(OxConcentricRadius.compute(8, 12, minRadius: 2.0), equals(2.0));
+    });
+
+    testWidgets('OxGlassSurface 支持三级模糊与关闭回退渲染', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: <Widget>[
+                OxGlassSurface(
+                  tier: OxGlassBlurTier.none,
+                  padding: EdgeInsets.all(12),
+                  child: Text('none'),
+                ),
+                OxGlassSurface(
+                  tier: OxGlassBlurTier.staticBlur,
+                  padding: EdgeInsets.all(12),
+                  child: Text('staticBlur'),
+                ),
+                OxGlassSurface(
+                  tier: OxGlassBlurTier.live,
+                  padding: EdgeInsets.all(12),
+                  child: Text('live'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('none'), findsOneWidget);
+      expect(find.text('staticBlur'), findsOneWidget);
+      expect(find.text('live'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'OxFloatingDock、OxPaperNoiseOverlay、OxLuminousDivider 与 OxDashedBorderBox 零异常渲染',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: <Widget>[
+                  Positioned.fill(
+                    child: OxPaperNoiseOverlay(opacity: 0.04),
+                  ),
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        OxDashedBorderBox(
+                          borderColor: Color(0xFF7B7060),
+                          padding: EdgeInsets.all(12),
+                          child: Text('dashed'),
+                        ),
+                        OxLuminousDivider(color: Color(0xFFD7CDBA)),
+                        OxTiltSpecularCard(
+                          child: Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Text('specular'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 12,
+                    child: OxFloatingDock(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: <Widget>[
+                          Text('Esc'),
+                          Text('Ctrl'),
+                          Text('Tab'),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('dashed'), findsOneWidget);
+        expect(find.text('specular'), findsOneWidget);
+        expect(find.text('Esc'), findsOneWidget);
+        expect(find.text('Tab'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+}

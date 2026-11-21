@@ -475,12 +475,14 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
 
     final isDark = t.brightness == Brightness.dark;
     final bg = widget.selected
-        ? c.brandPrimary
+        ? (isDark ? c.brandPrimary : c.contentPrimary)
         : (isDark ? c.surfaceSubtle : c.surfaceElevated);
     final borderColor = widget.selected
-        ? c.brandPrimary
-        : c.borderStrong.withValues(alpha: isDark ? 0.34 : 0.30);
-    final fg = widget.selected ? c.accentOn : c.contentPrimary;
+        ? (isDark ? c.brandPrimary : c.contentPrimary)
+        : c.borderStrong.withValues(alpha: isDark ? 0.34 : 0.42);
+    final fg = widget.selected
+        ? (isDark ? c.accentOn : c.surface)
+        : c.contentPrimary;
 
     return Semantics(
       button: true,

@@ -151,6 +151,8 @@ class OxExpandableTrayCard extends StatelessWidget {
     this.unifiedShell = false,
     this.headerColor,
     this.boxShadow,
+    this.trayLabelAlignment = MainAxisAlignment.center,
+    this.dividerColor,
   });
 
   final Widget headerCard;
@@ -166,6 +168,8 @@ class OxExpandableTrayCard extends StatelessWidget {
   final bool unifiedShell;
   final Color? headerColor;
   final List<BoxShadow>? boxShadow;
+  final MainAxisAlignment trayLabelAlignment;
+  final Color? dividerColor;
 
   @override
   Widget build(BuildContext context) {
@@ -177,7 +181,12 @@ class OxExpandableTrayCard extends StatelessWidget {
             ? BorderRadius.zero
             : BorderRadius.vertical(bottom: borderRadius.bottomLeft),
         border: unifiedShell
-            ? Border(top: BorderSide(color: borderColor, width: 0.85))
+            ? Border(
+                top: BorderSide(
+                  color: dividerColor ?? borderColor,
+                  width: 0.75,
+                ),
+              )
             : Border(
                 left: BorderSide(color: borderColor, width: 1.0),
                 right: BorderSide(color: borderColor, width: 1.0),
@@ -210,11 +219,11 @@ class OxExpandableTrayCard extends StatelessWidget {
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 9,
+                horizontal: 16,
+                vertical: 9.5,
               ),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisAlignment: trayLabelAlignment,
                 children: <Widget>[
                   Text(trayLabel, style: trayLabelStyle),
                   if (trailingIcon != null) ...<Widget>[

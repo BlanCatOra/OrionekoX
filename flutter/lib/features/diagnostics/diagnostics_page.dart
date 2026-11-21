@@ -117,46 +117,102 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             _buildTopBar(t),
             Expanded(
               child: ListView(
-                padding: EdgeInsets.all(sp.pageHorizontal),
+                padding: EdgeInsets.fromLTRB(
+                  sp.pageHorizontal,
+                  sp.md,
+                  sp.pageHorizontal,
+                  sp.xxl + 28,
+                ),
                 children: [
-                  Text('运行健康与实时指标', style: sectionStyle),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('运行健康与实时指标', style: sectionStyle),
+                      ),
+                      OxButton(
+                        label: '重置采样',
+                        tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
+                        onPressed: () {
+                          OxFrameTelemetry.instance.reset();
+                          setState(() {});
+                        },
+                      ),
+                    ],
+                  ),
                   SizedBox(height: sp.xs),
                   OxCard(
                     padding: EdgeInsets.zero,
                     child: Column(
                       children: [
-                        OxListTile(
-                          leading: Icon(
-                            Icons.speed_rounded,
-                            size: 20,
-                            color: c.accent,
-                          ),
-                          title: '实时帧率与渲染耗时',
-                          subtitle: frameSnap.summaryLine,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              OxBadge(
-                                label: frameSnap.totalFrames == 0
-                                    ? '待采样'
-                                    : (frameSnap.jankRatio <= 0.05
-                                        ? '流畅'
-                                        : '需关注'),
-                                tone: frameTone,
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Icon(
+                                  Icons.speed_rounded,
+                                  size: 20,
+                                  color: c.contentSecondary,
+                                ),
                               ),
-                              SizedBox(width: sp.xs),
-                              OxButton(
-                                label: '重置',
-                                tone: OxButtonTone.ghost,
-                                size: OxButtonSize.compact,
-                                onPressed: () {
-                                  OxFrameTelemetry.instance.reset();
-                                  setState(() {});
-                                },
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '实时帧率与渲染耗时',
+                                            style: t.typography.cardTitle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        OxBadge(
+                                          label: frameSnap.totalFrames == 0
+                                              ? '待采样'
+                                              : (frameSnap.jankRatio <= 0.05
+                                                  ? '流畅'
+                                                  : '需关注'),
+                                          tone: frameTone,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 7,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: c.surfaceMuted,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        frameSnap.summaryLine,
+                                        style: t.typography.mono.copyWith(
+                                          fontSize: 11.5,
+                                          height: 1.48,
+                                          color: c.contentPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
-                          onTap: () => setState(() {}),
+                        ),
+                        Divider(
+                          height: 1,
+                          thickness: 0.7,
+                          indent: 48,
+                          color: c.borderSubtle,
                         ),
                         if (widget.providers == null) ...[
                           OxListTile(
@@ -194,21 +250,91 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                             ),
                           ),
                         ] else ...[
-                          for (var i = 0; i < _items.length; i++)
-                            OxListTile(
-                              leading: Icon(
-                                _statusIcon(_items[i].status),
-                                size: 20,
-                                color: c.contentSecondary,
-                              ),
-                              title: _items[i].title,
-                              subtitle: _items[i].detail,
-                              showDivider: i < _items.length - 1,
-                              trailing: OxBadge(
-                                label: _items[i].status.label,
-                                tone: _toneOf(_items[i].status),
+                          for (var i = 0; i < _items.length; i++) ...[
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Icon(
+                                      _statusIcon(_items[i].status),
+                                      size: 20,
+                                      color: c.contentSecondary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                _items[i].title,
+                                                style: t.typography.cardTitle,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            OxBadge(
+                                              label: _items[i].status.label,
+                                              tone: _toneOf(_items[i].status),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        if (_items[i].detail.contains('; '))
+                                          Container(
+                                            width: double.infinity,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: c.surfaceMuted,
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                            child: Text(
+                                              _items[i]
+                                                  .detail
+                                                  .split('; ')
+                                                  .join('\n'),
+                                              style: t.typography.mono.copyWith(
+                                                fontSize: 11.2,
+                                                height: 1.48,
+                                                color: c.contentPrimary,
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          Text(
+                                            _items[i].detail,
+                                            style: t.typography.bodyMuted
+                                                .copyWith(
+                                              fontSize: 12.5,
+                                              height: 1.45,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                            if (i < _items.length - 1)
+                              Divider(
+                                height: 1,
+                                thickness: 0.7,
+                                indent: 48,
+                                color: c.borderSubtle,
+                              ),
+                          ],
                           if (_items.isEmpty)
                             OxListTile(
                               leading: Icon(

@@ -164,7 +164,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
             _buildTopBar(t),
             Expanded(
               child: ListView(
-                padding: EdgeInsets.all(sp.pageHorizontal),
+                padding: EdgeInsets.fromLTRB(
+                  sp.pageHorizontal,
+                  sp.md,
+                  sp.pageHorizontal,
+                  sp.xxl + 24,
+                ),
                 children: [
                   Text('进行中任务与通知', style: sectionStyle),
                   SizedBox(height: sp.xs),
@@ -187,8 +192,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                '审批待办：写入 workspace_config.json',
+                                '审批待办 · 写入工作区配置',
                                 style: t.typography.cardTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -200,24 +207,30 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         ),
                         SizedBox(height: sp.xs),
                         Text(
-                          '来源：Agent architect · 目标：本地工作区',
+                          '目标文件：workspace_config.json · 来源：Agent architect',
                           style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
                         ),
                         SizedBox(height: sp.sm),
-                        Wrap(
-                          spacing: sp.sm,
+                        Row(
                           children: [
-                            OxButton(
-                              label: '批准执行',
-                              tone: OxButtonTone.tintedCapsule,
-                              size: OxButtonSize.compact,
-                              onPressed: () {},
+                            Expanded(
+                              child: OxButton(
+                                label: '批准执行',
+                                tone: OxButtonTone.primary,
+                                size: OxButtonSize.compact,
+                                expanded: true,
+                                onPressed: () {},
+                              ),
                             ),
-                            OxButton(
-                              label: '拒绝',
-                              tone: OxButtonTone.secondary,
-                              size: OxButtonSize.compact,
-                              onPressed: () {},
+                            SizedBox(width: sp.sm),
+                            Expanded(
+                              child: OxButton(
+                                label: '拒绝',
+                                tone: OxButtonTone.secondary,
+                                size: OxButtonSize.compact,
+                                expanded: true,
+                                onPressed: () {},
+                              ),
                             ),
                           ],
                         ),
@@ -245,12 +258,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                 style: t.typography.cardTitle,
                               ),
                             ),
-                            OxBadge(
-                              label: _voiceStageLabel(_displayStage),
-                              tone: _displayStage == _VoiceStage.idle
-                                  ? OxBadgeTone.neutral
-                                  : OxBadgeTone.accent,
-                            ),
                           ],
                         ),
                         SizedBox(height: sp.sm),
@@ -264,6 +271,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                               tone: active
                                   ? OxBadgeTone.accent
                                   : OxBadgeTone.neutral,
+                              solid: active,
                             );
                           }).toList(),
                         ),

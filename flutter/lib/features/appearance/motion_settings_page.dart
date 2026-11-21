@@ -93,7 +93,11 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
         title: '动效设置',
         subtitle: _reduceMotion ? '已启用减弱动态' : '标准微动效',
         children: [
-          _buildSectionHeader(t, '全局控制'),
+          _buildSectionHeader(
+            t,
+            '全局控制',
+            trailingText: _enabled ? '标准模式' : '已暂停',
+          ),
           SizedBox(height: sp.xs),
           OxCard(
             padding: EdgeInsets.zero,
@@ -101,9 +105,9 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               children: [
                 OxListTile(
                   leading: Icon(
-                    Icons.auto_awesome_motion_rounded,
+                    Icons.animation_rounded,
                     size: 20,
-                    color: _enabled ? c.accent : c.contentSecondary,
+                    color: c.contentSecondary,
                   ),
                   title: '界面过渡动画',
                   subtitle: '页面切换、抽屉展开与列表入场',
@@ -117,7 +121,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                   leading: Icon(
                     Icons.accessibility_new_rounded,
                     size: 20,
-                    color: _reduceMotion ? c.accent : c.contentSecondary,
+                    color: c.contentSecondary,
                   ),
                   title: '减弱动态效果',
                   subtitle: '关闭弹簧过冲与位移，转场降为零延迟',
@@ -149,6 +153,8 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               divisions: 6,
               defaultValue: 1.0,
               valueLabel: '${_durationScale.toStringAsFixed(1)}x',
+              lowHint: '0.5x 干脆',
+              highHint: '2.0x 舒缓',
               onChanged: (v) => _apply(_config.copyWith(durationScale: v)),
             ),
           ),
@@ -224,9 +230,12 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           child: Text(
             title,
             style: t.typography.label.copyWith(
-              fontSize: 12.5,
+              fontSize: 13.0,
               fontWeight: FontWeight.w600,
-              color: c.contentSecondary,
+              letterSpacing: 0.2,
+              color: c.contentPrimary.withValues(
+                alpha: t.brightness == Brightness.dark ? 0.86 : 0.82,
+              ),
             ),
           ),
         ),
@@ -234,8 +243,8 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           Text(
             trailingText,
             style: t.typography.mono.copyWith(
-              fontSize: 11.5,
-              color: c.inkMuted,
+              fontSize: 11.0,
+              color: c.contentSecondary.withValues(alpha: 0.82),
             ),
           ),
       ],
@@ -576,33 +585,38 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
         OxCollisionNode(
           id: 'light1',
           label: '工具',
-          radius: 21,
+          radius: 25,
           position: const Offset(234, 102),
           color: c.statusSuccess,
         ),
         OxCollisionNode(
           id: 'light2',
           label: '日程',
-          radius: 19,
+          radius: 23,
           position: const Offset(152, 124),
           color: c.statusWarning,
         ),
       ],
       nodeBuilder: (context, node, dragging) {
         final tone = node.color ?? c.accent;
+        final isDark = t.brightness == Brightness.dark;
+        final textTone = dragging
+            ? c.accentOn
+            : (isDark
+                ? Color.lerp(tone, const Color(0xFFFFFFFF), 0.30)!
+                : Color.lerp(tone, const Color(0xFF000000), 0.34)!);
         return Container(
           width: node.radius * 2,
           height: node.radius * 2,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: dragging
                 ? tone
-                : tone.withValues(
-                    alpha: t.brightness == Brightness.dark ? 0.24 : 0.14,
-                  ),
+                : tone.withValues(alpha: isDark ? 0.24 : 0.14),
             border: Border.all(
               color: dragging ? tone : tone.withValues(alpha: 0.65),
-              width: dragging ? 1.8 : 1.1,
+              width: dragging ? 1.8 : 1.15,
             ),
           ),
           alignment: Alignment.center,
@@ -611,9 +625,9 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: t.typography.label.copyWith(
-              fontSize: node.radius >= 28 ? 11.5 : 10.5,
-              fontWeight: FontWeight.w600,
-              color: dragging ? c.accentOn : c.contentPrimary,
+              fontSize: node.radius >= 28 ? 11.5 : 10.8,
+              fontWeight: FontWeight.w700,
+              color: textTone,
             ),
           ),
         );

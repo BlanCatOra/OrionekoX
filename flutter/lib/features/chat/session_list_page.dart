@@ -134,6 +134,7 @@ class _SessionListPageState extends State<SessionListPage> {
           ],
           OxButton(
             label: _batchMode ? '完成' : '批量',
+            icon: _batchMode ? Icons.check_rounded : Icons.checklist_rounded,
             tone: _batchMode ? OxButtonTone.primary : OxButtonTone.secondary,
             size: OxButtonSize.compact,
             onPressed: () => setState(() {
@@ -220,31 +221,25 @@ class _SessionListPageState extends State<SessionListPage> {
                 const SizedBox(height: 10),
                 // 精确比例 C-60 磁带时长进度条 + 6 段 10 MIN 刻度分界
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(3),
                   child: SizedBox(
-                    height: 7,
+                    height: 6,
                     child: Stack(
                       children: <Widget>[
                         Container(
                           decoration: BoxDecoration(
                             color: t.colors.surfaceMuted,
-                            border: Border.all(
-                              color: t.colors.borderDefault.withValues(
-                                alpha: 0.65,
-                              ),
-                              width: 0.6,
-                            ),
-                            borderRadius: BorderRadius.circular(4),
+                            borderRadius: BorderRadius.circular(3),
                           ),
                         ),
                         FractionallySizedBox(
                           widthFactor: filtered.isEmpty
                               ? 0.0
-                              : (filtered.length / 60.0).clamp(0.035, 1.0),
+                              : (filtered.length / 60.0).clamp(0.06, 1.0),
                           child: Container(
                             decoration: BoxDecoration(
                               color: t.colors.brandPrimary,
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(3),
                             ),
                           ),
                         ),

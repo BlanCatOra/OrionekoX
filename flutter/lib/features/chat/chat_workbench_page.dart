@@ -1947,16 +1947,16 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       : Color.lerp(
                           c.surfaceMuted,
                           c.contentPrimary,
-                          isLight ? 0.05 : 0.08,
+                          isLight ? 0.08 : 0.10,
                         )!);
               final iconFg = (streaming || canSend)
                   ? c.accentOn
-                  : c.contentPrimary.withValues(alpha: isLight ? 0.48 : 0.56);
+                  : c.contentPrimary.withValues(alpha: isLight ? 0.68 : 0.72);
               final Border? btnBorder = (streaming || canSend)
                   ? null
                   : Border.all(
                       color: c.borderStrong.withValues(
-                        alpha: isLight ? 0.44 : 0.48,
+                        alpha: isLight ? 0.56 : 0.58,
                       ),
                       width: 1.0,
                     );
