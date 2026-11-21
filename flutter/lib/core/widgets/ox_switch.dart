@@ -70,9 +70,13 @@ class _OxSwitchState extends State<OxSwitch>
     final motion = OxMotionScope.of(context);
     final enabled = widget.onChanged != null;
 
+    final isDark = t.brightness == Brightness.dark;
+    final offTrack = isDark
+        ? c.controlTrack
+        : Color.lerp(c.controlTrack, c.contentPrimary, 0.14)!;
     final trackColor = !enabled
         ? c.disabledBg
-        : (widget.value ? c.brandPrimary : c.controlTrack);
+        : (widget.value ? c.brandPrimary : offTrack);
     final thumbColor = enabled ? c.controlThumb : c.contentDisabled;
     final double thumbWidth =
         (_pressed && enabled && motion.physicsEnabled) ? 24.0 : 20.0;
@@ -112,8 +116,10 @@ class _OxSwitchState extends State<OxSwitch>
                 border: widget.value
                     ? null
                     : Border.all(
-                        color: c.contentPrimary.withValues(alpha: 0.08),
-                        width: 0.8,
+                        color: c.contentPrimary.withValues(
+                          alpha: isDark ? 0.18 : 0.18,
+                        ),
+                        width: 1.0,
                       ),
               ),
               child: AnimatedBuilder(

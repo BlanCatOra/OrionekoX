@@ -293,11 +293,14 @@ class _LifeHubPageState extends State<LifeHubPage> {
     return OxPageScaffold(
       title: '生活中心',
       subtitle: '${_moduleLabel(_module)} · ${items.length} 条记录',
-      trailing: OxButton(
-        label: '+ 新增',
-        tone: OxButtonTone.ghost,
-        onPressed: () => _openCreateOrEditSheet(),
-      ),
+      trailing: items.isEmpty
+          ? null
+          : OxButton(
+              label: '+ 新增',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () => _openCreateOrEditSheet(),
+            ),
       children: [
         _buildCoExperienceCard(t),
         SizedBox(height: sp.sm),
@@ -331,54 +334,78 @@ class _LifeHubPageState extends State<LifeHubPage> {
 
   Widget _buildCoExperienceCard(OxThemeTokens t) {
     final sp = t.spacing;
-    final isTerminal = t.id == 'terminal_mono';
+    final c = t.colors;
+    final statusDotColor = _coActive
+        ? (_coPlaying ? c.statusSuccess : c.statusWarning)
+        : c.contentSecondary;
+    final statusLabel = _coActive ? (_coPlaying ? '进行中' : '已暂停') : '空闲';
     return OxCard(
       highlighted: _coActive,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 终端主题字宽更大，标题与徽章改为上下排列，避免窄屏溢出。
-          if (isTerminal) ...[
-            Text(
-              _coActive
-                  ? '$_coMode中 · $_coMaterial（$_coAgent）'
-                  : '共读 / 一起听（未开启 · UTC+8）',
-              style: t.typography.cardTitle,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            SizedBox(height: sp.xxs),
-            OxBadge(
-              label: _coActive ? (_coPlaying ? '进行中' : '已暂停') : '空闲',
-              tone: _coActive ? OxBadgeTone.accent : OxBadgeTone.neutral,
-            ),
-          ] else
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _coActive
-                        ? '$_coMode中 · $_coMaterial（$_coAgent）'
-                        : '共读 / 一起听（未开启 · UTC+8）',
-                    style: t.typography.cardTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _coActive ? '$_coMode中 · $_coMaterial' : '共读 / 一起听',
+                      style: t.typography.cardTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _coActive
+                          ? '协作者 $_coAgent · 时区 UTC+8'
+                          : '未开启 · 本地协作伴随 · UTC+8',
+                      style: t.typography.bodyMuted.copyWith(
+                        fontSize: 12.0,
+                        color: c.contentSecondary,
+                      ),
+                    ),
+                  ],
                 ),
-                OxBadge(
-                  label: _coActive ? (_coPlaying ? '进行中' : '已暂停') : '空闲',
-                  tone: _coActive ? OxBadgeTone.accent : OxBadgeTone.neutral,
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: statusDotColor,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      statusLabel,
+                      style: t.typography.label.copyWith(
+                        fontSize: 12.0,
+                        fontWeight: FontWeight.w600,
+                        color: _coActive ? c.contentPrimary : c.contentSecondary,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          SizedBox(height: sp.xs),
+              ),
+            ],
+          ),
+          SizedBox(height: sp.sm),
           Wrap(
             spacing: sp.xs + 2,
             runSpacing: sp.xs,
             children: [
               OxButton(
                 label: _coActive ? (_coPlaying ? '暂停' : '继续') : '开始共读',
-                tone: OxButtonTone.primary,
+                tone: _coActive ? OxButtonTone.primary : OxButtonTone.secondary,
                 size: OxButtonSize.compact,
                 onPressed: () => setState(() {
                   if (!_coActive) {
@@ -480,6 +507,7 @@ class _LifeHubPageState extends State<LifeHubPage> {
         const SizedBox(width: 8),
         OxButton(
           label: _sortMode == _LifeSortMode.newest ? '按最新' : '按标题',
+          icon: Icons.swap_vert_rounded,
           tone: OxButtonTone.secondary,
           size: OxButtonSize.compact,
           onPressed: () => setState(() {

@@ -131,7 +131,7 @@ class OxSegmentedControl<T> extends StatelessWidget {
               color: c.surfaceMuted,
               borderRadius: BorderRadius.circular(outerRadius),
               border: Border.all(
-                color: c.borderDefault,
+                color: c.borderStrong.withValues(alpha: isDark ? 0.34 : 0.28),
                 width: borderW,
               ),
             ),
@@ -380,7 +380,7 @@ class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
             top: 0,
             bottom: 0,
             right: 0,
-            width: 36,
+            width: 44,
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -389,10 +389,10 @@ class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
                     end: Alignment.centerRight,
                     colors: <Color>[
                       c.canvas.withValues(alpha: 0.0),
-                      c.canvas.withValues(alpha: 0.88),
+                      c.canvas.withValues(alpha: 0.85),
                       c.canvas,
                     ],
-                    stops: const <double>[0.0, 0.55, 1.0],
+                    stops: const <double>[0.0, 0.58, 1.0],
                   ),
                 ),
               ),
@@ -477,7 +477,7 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
         : (isDark ? c.surfaceSubtle : c.surface);
     final borderColor = widget.selected
         ? (isDark ? c.accentInk : c.brandPrimary)
-        : c.borderDefault;
+        : c.borderStrong.withValues(alpha: isDark ? 0.34 : 0.32);
     final fg = widget.selected ? c.accentInk : c.contentPrimary;
 
     return Semantics(

@@ -50,7 +50,7 @@ class _AutomationRulesPageState extends State<AutomationRulesPage> {
                   color: c.contentSecondary,
                 ),
                 title: '每日 08:30 晨间摘要',
-                subtitle: '定时触发 → 读取待办与日程 → 本地推送通知',
+                subtitle: '定时触发 → 读取待办与日程 → 本地通知',
                 trailing: OxSwitch(
                   value: _morningDigest,
                   semanticLabel: '每日 08:30 晨间摘要',
@@ -78,7 +78,7 @@ class _AutomationRulesPageState extends State<AutomationRulesPage> {
                   color: c.contentSecondary,
                 ),
                 title: '每周记忆归档校准',
-                subtitle: '每周日 22:00 → 标记过期切片并重建 FTS5 索引',
+                subtitle: '每周日 22:00 → 归档过期切片并重建索引',
                 showDivider: false,
                 trailing: OxSwitch(
                   value: _memoryArchive,

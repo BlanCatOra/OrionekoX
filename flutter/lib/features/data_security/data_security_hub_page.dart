@@ -666,8 +666,34 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('导出备份（预计 $estSize）', style: t.typography.sectionTitle),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('导出备份', style: t.typography.sectionTitle),
+                  ),
+                  Text(
+                    '预计 $estSize',
+                    style: t.typography.mono.copyWith(
+                      fontSize: 12.0,
+                      fontWeight: FontWeight.w600,
+                      color: t.colors.contentSecondary,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
               SizedBox(height: sp.sm),
+              Text(
+                '导出范围',
+                style: t.typography.label.copyWith(
+                  fontSize: 12.0,
+                  fontWeight: FontWeight.w600,
+                  color: t.colors.contentSecondary,
+                ),
+              ),
+              SizedBox(height: sp.xs),
               OxSegmentedControl<_ExportScope>(
                 items: _ExportScope.values
                     .map(
@@ -681,6 +707,15 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 onChanged: (s) => setState(() => _exportScope = s),
               ),
               SizedBox(height: sp.sm),
+              Text(
+                '归档格式',
+                style: t.typography.label.copyWith(
+                  fontSize: 12.0,
+                  fontWeight: FontWeight.w600,
+                  color: t.colors.contentSecondary,
+                ),
+              ),
+              SizedBox(height: sp.xs),
               OxSegmentedControl<_ExportFormat>(
                 items: _ExportFormat.values
                     .map(
@@ -720,7 +755,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
               Text('导入与恢复预检', style: t.typography.sectionTitle),
               SizedBox(height: sp.xxs),
               Text(
-                '恢复前自动核对版本兼容性、冲突项与附件原件完整性，绝不静默覆盖。',
+                '恢复前自动核对版本、冲突与附件，绝不静默覆盖。',
                 style: t.typography.bodyMuted,
               ),
               SizedBox(height: sp.sm),
@@ -800,21 +835,39 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
             children: [
               Text('隐私与留存策略', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
-              OxChoiceChipGroup<String>(
+              Text(
+                '本地留存周期',
+                style: t.typography.label.copyWith(
+                  fontSize: 12.0,
+                  fontWeight: FontWeight.w600,
+                  color: t.colors.contentSecondary,
+                ),
+              ),
+              SizedBox(height: sp.xs),
+              OxSegmentedControl<String>(
                 items: const <OxSegmentItem<String>>[
                   OxSegmentItem(value: '永久保留', label: '永久保留'),
-                  OxSegmentItem(value: '90 天自动清理', label: '90 天自动清理'),
-                  OxSegmentItem(value: '30 天自动清理', label: '30 天自动清理'),
+                  OxSegmentItem(value: '90 天自动清理', label: '90 天清理'),
+                  OxSegmentItem(value: '30 天自动清理', label: '30 天清理'),
                 ],
                 selectedValue: _retentionPolicy,
                 onChanged: (p) => setState(() => _retentionPolicy = p),
               ),
               SizedBox(height: sp.sm),
+              Text(
+                '诊断日志级别',
+                style: t.typography.label.copyWith(
+                  fontSize: 12.0,
+                  fontWeight: FontWeight.w600,
+                  color: t.colors.contentSecondary,
+                ),
+              ),
+              SizedBox(height: sp.xs),
               OxSegmentedControl<String>(
                 items: const <OxSegmentItem<String>>[
-                  OxSegmentItem(value: 'WARN', label: '日志: WARN'),
-                  OxSegmentItem(value: 'INFO', label: '日志: INFO'),
-                  OxSegmentItem(value: 'DEBUG', label: '日志: DEBUG'),
+                  OxSegmentItem(value: 'WARN', label: 'WARN'),
+                  OxSegmentItem(value: 'INFO', label: 'INFO'),
+                  OxSegmentItem(value: 'DEBUG', label: 'DEBUG'),
                 ],
                 selectedValue: _logLevel,
                 onChanged: (lvl) => setState(() => _logLevel = lvl),

@@ -405,7 +405,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
                   const SizedBox(width: 8),
                   OxButton(
                     label: '配对',
-                    tone: OxButtonTone.secondary,
+                    tone: OxButtonTone.tintedCapsule,
                     size: OxButtonSize.compact,
                     onPressed: () => _pairHost(host),
                   ),
@@ -414,7 +414,30 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
             ),
           );
         }),
-        const SizedBox(height: 6),
+        SizedBox(height: sp.xs),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: OxListTile(
+            leading: Icon(
+              Icons.add_link_rounded,
+              size: 20,
+              color: t.colors.contentSecondary,
+            ),
+            title: '手动输入主机地址配对',
+            subtitle: '跨子网或无 mDNS 广播时填写 IP 与端口',
+            showChevron: true,
+            showDivider: false,
+            onTap: () => _pairHost(
+              const _DiscoveredHost(
+                id: 'manual-lan-host',
+                name: '自定义主机',
+                address: 'my-host.local:8080',
+                platform: 'LAN',
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -109,17 +109,13 @@ class OxParameterSlider extends StatelessWidget {
               ),
               SizedBox(width: sp.xs),
             ],
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF0E1320) : c.surfaceMuted,
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: c.borderSubtle),
-              ),
+            // 只读数值改用无容器等宽数字呈现，避免与页面真实可点按钮产生交互暗示混淆
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
               child: Text(
                 valueLabel,
                 style: t.typography.mono.copyWith(
-                  fontSize: 12.5,
+                  fontSize: 13.0,
                   fontWeight: FontWeight.w600,
                   color: c.contentPrimary,
                   height: 1.2,

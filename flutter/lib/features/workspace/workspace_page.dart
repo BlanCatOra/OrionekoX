@@ -301,7 +301,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                '在对话中附加代码、Markdown 或 PDF 后，可在此统一检视摘录片段、原件状态与变更差异。',
+                                '在对话中附加代码、Markdown 或 PDF 后，可统一检视摘录、原件状态与变更差异。',
                                 style: t.typography.bodyMuted.copyWith(
                                   fontSize: 13.5,
                                   height: 1.55,
@@ -316,7 +316,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                           title: '本机工作区与引用边界',
                           message:
                               '原件隔离：附加文件仅保留在本机沙箱或显式授权目录中。\n'
-                              '按需摘录：发送对话时仅携带你勾选的文本摘要或选区片段，不整库扫描上传。',
+                              '按需摘录：发送对话时仅携带已勾选摘要或选区内容，不整库扫描上传。',
                           tone: OxStatusTone.info,
                         ),
                         SizedBox(height: sp.xl),
@@ -399,10 +399,20 @@ class _WorkspacePageState extends State<WorkspacePage> {
               ],
             ),
           ),
-          OxBadge(
-            label: isEmpty ? '空工作区' : _statusLabel(_current.status),
-            tone: isEmpty ? OxBadgeTone.neutral : _statusTone(_current.status),
-          ),
+          if (isEmpty)
+            Text(
+              '0 文件',
+              style: t.typography.mono.copyWith(
+                fontSize: 12.0,
+                fontWeight: FontWeight.w500,
+                color: c.contentSecondary,
+              ),
+            )
+          else
+            OxBadge(
+              label: _statusLabel(_current.status),
+              tone: _statusTone(_current.status),
+            ),
         ],
       ),
     );

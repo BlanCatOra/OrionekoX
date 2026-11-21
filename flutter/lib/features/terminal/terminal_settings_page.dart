@@ -112,6 +112,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
       subtitle: 'JetBrains Mono · ${fontSize.round()}sp',
       children: [
         OxCard(
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -234,6 +235,16 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
           ),
         ),
         SizedBox(height: t.spacing.md),
+        Text(
+          '缓冲区设置',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: c.contentSecondary,
+            letterSpacing: 0.35,
+          ),
+        ),
+        const SizedBox(height: 8),
         OxCard(
           padding: EdgeInsets.zero,
           child: OxListTile(

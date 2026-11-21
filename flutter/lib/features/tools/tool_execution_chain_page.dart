@@ -390,31 +390,33 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        OxSegmentedControl<_ToolSource>(
+        // 二级分类降级为紧凑筛选胶囊，与顶部一级分段栏形成清晰主次层级
+        OxChoiceChipGroup<_ToolSource>(
+          scrollable: true,
+          compact: true,
+          fadeRightEdge: false,
           items: _ToolSource.values
               .map((s) => OxSegmentItem<_ToolSource>(value: s, label: _sourceLabel(s)))
               .toList(),
           selectedValue: _sourceTab,
           onChanged: (next) => setState(() => _sourceTab = next),
         ),
-        SizedBox(height: sp.md),
+        SizedBox(height: sp.sm + 2),
         if (items.isEmpty)
           OxCard(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: t.colors.surfaceMuted,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.build_outlined,
-                    size: 19,
-                    color: t.colors.contentSecondary,
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Center(
+                    child: Icon(
+                      Icons.build_outlined,
+                      size: 19,
+                      color: t.colors.contentSecondary,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -430,7 +432,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                       Text(
                         '可在下方连接 MCP 服务或安装 Skills 技能包以扩展执行能力。',
                         style: t.typography.bodyMuted.copyWith(
-                          fontSize: 12.5,
+                          fontSize: 13.0,
+                          height: 1.45,
                           color: t.colors.contentSecondary,
                         ),
                       ),

@@ -92,9 +92,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
         Text(
           '全局能力开关',
           style: t.typography.label.copyWith(
-            fontSize: 12.5,
+            fontSize: 13.0,
             fontWeight: FontWeight.w600,
-            color: c.contentSecondary,
+            color: c.contentPrimary.withValues(alpha: 0.86),
             letterSpacing: 0.35,
           ),
         ),
@@ -138,7 +138,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
                   color: _execCmdValue ? c.statusWarning : c.contentSecondary,
                 ),
                 title: '执行终端命令',
-                subtitle: '高风险：允许运行本机沙箱或容器内 Shell',
+                subtitle: '高风险：允许运行本机沙箱 Shell',
                 showDivider: false,
                 trailing: OxSwitch(
                   value: _execCmdValue,

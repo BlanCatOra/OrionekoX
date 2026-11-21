@@ -71,7 +71,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   /// 真实数据下的副标题：未知项分别显示未知，不猜测数值。
   String _liveSubtitle(int? tokens, int? budget) {
     if (tokens == null && budget == null) {
-      return '尚未查询上下文';
+      return '上下文窗口与切片检视';
     }
     final tokenText = tokens == null ? '用量未知' : '$tokens tok';
     final budgetText = budget == null ? '预算未知' : '$budget tok';
@@ -280,8 +280,16 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             liveBudget: liveBudget,
           ),
         SizedBox(height: sp.md),
-        Text('上下文策略', style: t.typography.sectionTitle),
-        SizedBox(height: sp.sm),
+        Text(
+          '上下文策略',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.35,
+            color: t.colors.contentSecondary,
+          ),
+        ),
+        SizedBox(height: sp.xs + 2),
         _buildEditImpactCard(t),
         SizedBox(height: sp.md),
         if (_compareMode)
@@ -289,7 +297,17 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         else ...[
           Row(
             children: [
-              Expanded(child: Text('请求快照', style: t.typography.sectionTitle)),
+              Expanded(
+                child: Text(
+                  '请求快照',
+                  style: t.typography.label.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.35,
+                    color: t.colors.contentSecondary,
+                  ),
+                ),
+              ),
               if (slices.isNotEmpty)
                 OxButton(
                   label: _expandedSlices.length == slices.length ? '全部收起' : '全部展开',
@@ -305,28 +323,25 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                 ),
             ],
           ),
-          SizedBox(height: sp.sm),
+          SizedBox(height: sp.xs + 2),
           if (slices.isEmpty)
             OxCard(
-              padding: EdgeInsets.all(sp.lg),
+              padding: const EdgeInsets.all(16),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: t.colors.surfaceSubtle,
-                      borderRadius: t.radius.controlBorderRadius,
-                      border: Border.all(color: t.colors.borderSubtle),
-                    ),
-                    child: Icon(
-                      Icons.layers_outlined,
-                      size: 20,
-                      color: t.colors.inkSecondary,
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: Center(
+                      child: Icon(
+                        Icons.layers_outlined,
+                        size: 20,
+                        color: t.colors.contentSecondary,
+                      ),
                     ),
                   ),
-                  SizedBox(width: sp.md),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -334,7 +349,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                         Text('尚无本轮请求切片', style: t.typography.cardTitle),
                         SizedBox(height: sp.xxs),
                         Text(
-                          '发送消息或点击上方「刷新」后，系统会按规则、记忆、原话与工具结果分层列出 Token 占用。',
+                          '发送消息或点击「刷新」后，将按规则、记忆、原话与工具结果分层展示 Token 占用。',
                           style: t.typography.bodyMuted,
                         ),
                       ],
@@ -387,47 +402,36 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   Widget _buildEmptyLiveCard(OxThemeTokens t) {
     final sp = t.spacing;
     return OxCard(
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: t.colors.accentSoft,
-                  borderRadius: t.radius.controlBorderRadius,
-                  border: Border.all(
-                    color: t.colors.accent.withValues(alpha: 0.22),
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: Center(
+                  child: Icon(
+                    Icons.analytics_outlined,
+                    size: 20,
+                    color: t.colors.contentSecondary,
                   ),
                 ),
-                child: Icon(
-                  Icons.analytics_outlined,
-                  size: 20,
-                  color: t.colors.accent,
-                ),
               ),
-              SizedBox(width: sp.sm + 2),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '尚未查询上下文',
-                            style: t.typography.cardTitle,
-                          ),
-                        ),
-                        const OxBadge(label: '待查询', tone: OxBadgeTone.neutral),
-                      ],
+                    Text(
+                      '尚未查询上下文',
+                      style: t.typography.cardTitle,
                     ),
                     SizedBox(height: sp.xxs),
                     Text(
-                      '点击「刷新」从当前会话读取实时 Token 用量与预算上限，或直接触发原生上下文压缩。',
+                      '点击「刷新」读取当前会话 Token 用量与预算上限，或直接触发原生上下文压缩。',
                       style: t.typography.bodyMuted,
                     ),
                   ],
@@ -437,7 +441,10 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
           ),
           if (widget.runtime != null) ...[
             SizedBox(height: sp.md),
-            _buildRuntimeActionRow(t),
+            Padding(
+              padding: const EdgeInsets.only(left: 36),
+              child: _buildRuntimeActionRow(t),
+            ),
           ],
         ],
       ),
