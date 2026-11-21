@@ -202,64 +202,169 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   Widget _buildV4DarkEmptyState(OxThemeTokens t) {
     final supported = _controller.isPlatformSupported;
+    const quickHints = <String>['Esc', 'Ctrl', 'Tab', '↑', '↓'];
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(28, 20, 28, 96),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 84),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                supported ? '暂无活动终端会话' : '当前环境无原生 PTY 桥接',
-                style: t.typography.mono.copyWith(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFFE8E5DC),
+          constraints: const BoxConstraints(maxWidth: 380),
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF121412),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0x24FFFFFF)),
+              boxShadow: const <BoxShadow>[
+                BoxShadow(
+                  color: Color(0x52000000),
+                  blurRadius: 24,
+                  offset: Offset(0, 10),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                supported
-                    ? '点击下方创建真实本地 Shell 会话；进入后轻点终端屏幕即可直接唤起系统输入法。'
-                    : _controller.unsupportedReason,
-                style: t.typography.mono.copyWith(
-                  fontSize: 12.5,
-                  height: 1.55,
-                  color: const Color(0xFF9A968E),
-                ),
-              ),
-              if (supported) ...[
-                const SizedBox(height: 16),
-                Semantics(
-                  button: true,
-                  label: '创建本地终端会话',
-                  child: OxPressScale(
-                    onTap: () => _controller.createNewSession(),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: t.colors.accent,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '+ 创建本地 Shell 会话',
-                        style: t.typography.body.copyWith(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          color: t.colors.accentOn,
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF171A17),
+                    border: Border(
+                      bottom: BorderSide(color: Color(0x18FFFFFF)),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: supported
+                              ? const Color(0xFF4ADE80)
+                              : const Color(0xFFF59E0B),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          supported
+                              ? 'LOCAL PTY · STANDBY'
+                              : 'LOCAL PTY · UNAVAILABLE',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.mono.copyWith(
+                            fontSize: 10.5,
+                            letterSpacing: 0.9,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFA6A39B),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'UTF-8',
+                        style: t.typography.mono.copyWith(
+                          fontSize: 10.5,
+                          color: const Color(0xFF7D7B74),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        supported ? '暂无活动终端会话' : '当前环境无原生 PTY 桥接',
+                        style: t.typography.mono.copyWith(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFFEEECE4),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        supported
+                            ? '点击下方创建真实本地 Shell 会话；进入后轻点终端画布即可唤起系统输入法。'
+                            : _controller.unsupportedReason,
+                        style: t.typography.mono.copyWith(
+                          fontSize: 12.5,
+                          height: 1.58,
+                          color: const Color(0xFFA8A49B),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final keyLabel in quickHints)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1C201C),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: const Color(0x26FFFFFF),
+                                ),
+                              ),
+                              child: Text(
+                                keyLabel,
+                                style: t.typography.mono.copyWith(
+                                  fontSize: 11,
+                                  color: const Color(0xFFC8C5BC),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (supported) ...[
+                        const SizedBox(height: 18),
+                        Semantics(
+                          button: true,
+                          label: '创建本地终端会话',
+                          child: OxPressScale(
+                            onTap: () => _controller.createNewSession(),
+                            child: Container(
+                              width: double.infinity,
+                              constraints: const BoxConstraints(minHeight: 44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: t.colors.accent,
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                '+ 创建本地 Shell 会话',
+                                style: t.typography.body.copyWith(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: t.colors.accentOn,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -334,56 +439,74 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (_v4ExtraKeysExpanded) ...[
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _V4DarkKeyButton(
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: _V4DarkKeyButton(
                     label: '←',
                     tooltip: '左移光标',
                     onTap: () => _dispatchShortcut('←'),
                   ),
-                  const SizedBox(width: 4),
-                  _V4DarkKeyButton(
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  flex: 2,
+                  child: _V4DarkKeyButton(
                     label: '→',
                     tooltip: '右移光标',
                     onTap: () => _dispatchShortcut('→'),
                   ),
-                  const SizedBox(width: 4),
-                  _V4DarkKeyButton(
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  flex: 3,
+                  child: _V4DarkKeyButton(
                     label: 'Ctrl+C',
                     tooltip: '发送中断信号',
                     onTap: () => _dispatchShortcut('Ctrl+C'),
                   ),
-                  const SizedBox(width: 4),
-                  _V4DarkKeyButton(
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  flex: 2,
+                  child: _V4DarkKeyButton(
                     label: '粘贴',
                     tooltip: '粘贴剪贴板文本',
                     onTap: () => _dispatchShortcut('粘贴'),
                   ),
-                  const SizedBox(width: 4),
-                  _V4DarkKeyButton(
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  flex: 2,
+                  child: _V4DarkKeyButton(
                     label: 'A-',
                     tooltip: '缩小字号',
                     onTap: () => _controller.adjustFontSize(-1),
                   ),
-                  const SizedBox(width: 4),
-                  _V4DarkKeyButton(
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  flex: 2,
+                  child: _V4DarkKeyButton(
                     label: 'A+',
                     tooltip: '放大字号',
                     onTap: () => _controller.adjustFontSize(1),
                   ),
-                  if (current != null && current.alive) ...[
-                    const SizedBox(width: 4),
-                    _V4DarkKeyButton(
+                ),
+                if (current != null && current.alive) ...[
+                  const SizedBox(width: 4),
+                  Expanded(
+                    flex: 2,
+                    child: _V4DarkKeyButton(
                       label: '停止',
                       tooltip: '结束当前终端进程',
                       latched: true,
                       onTap: _controller.stopActiveSession,
                     ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
             const SizedBox(height: 4),
           ],
@@ -433,6 +556,18 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                     semanticLabel: '下一条命令',
                     tooltip: '历史下一条命令（长按展开扩展键）',
                     onTap: () => _dispatchShortcut('↓'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: _V4DarkKeyButton(
+                  label: _v4ExtraKeysExpanded ? '收起' : '···',
+                  semanticLabel: _v4ExtraKeysExpanded ? '收起扩展快捷键' : '展开扩展快捷键',
+                  tooltip: '展开或收起扩展快捷键栏',
+                  subtleActive: _v4ExtraKeysExpanded,
+                  onTap: () => setState(
+                    () => _v4ExtraKeysExpanded = !_v4ExtraKeysExpanded,
                   ),
                 ),
               ),
@@ -818,6 +953,7 @@ class _V4DarkKeyButton extends StatelessWidget {
     required this.onTap,
     this.semanticLabel,
     this.latched = false,
+    this.subtleActive = false,
   });
 
   final String label;
@@ -825,12 +961,17 @@ class _V4DarkKeyButton extends StatelessWidget {
   final VoidCallback onTap;
   final String? semanticLabel;
   final bool latched;
+  final bool subtleActive;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final bg = latched ? const Color(0xFF9E4F33) : const Color(0x12FFFFFF);
-    final fg = latched ? const Color(0xFFFFFFFF) : const Color(0xFFECE8DF);
+    final bg = latched
+        ? const Color(0xFF9E4F33)
+        : (subtleActive ? const Color(0x28FFFFFF) : const Color(0x12FFFFFF));
+    final fg = (latched || subtleActive)
+        ? const Color(0xFFFFFFFF)
+        : const Color(0xFFECE8DF);
 
     return OxFluidTooltip(
       message: tooltip,
@@ -841,8 +982,8 @@ class _V4DarkKeyButton extends StatelessWidget {
           pressedScale: 0.94,
           onTap: onTap,
           child: Container(
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(8),

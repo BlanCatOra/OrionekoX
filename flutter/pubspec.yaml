@@ -29,6 +29,8 @@ dependencies:
     path: packages/ox_glass
   ox_motion:
     path: packages/ox_motion
+  ox_chat:
+    path: packages/ox_chat
 
 dev_dependencies:
   flutter_test:

@@ -97,15 +97,30 @@ class ThemeEditorPanel extends StatelessWidget {
                           width: active ? 2 : 1,
                         ),
                       ),
-                      child: Text(
-                        c['name']! as String,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(hex).computeLuminance() > 0.5
-                              ? const Color(0xFF1C1B18)
-                              : const Color(0xFFF2F4F8),
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (active) ...[
+                            Icon(
+                              Icons.check_rounded,
+                              size: 13,
+                              color: Color(hex).computeLuminance() > 0.36
+                                  ? const Color(0xFF181714)
+                                  : const Color(0xFFF7F9FC),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          Text(
+                            c['name']! as String,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(hex).computeLuminance() > 0.36
+                                  ? const Color(0xFF181714)
+                                  : const Color(0xFFF7F9FC),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   );
@@ -113,6 +128,7 @@ class ThemeEditorPanel extends StatelessWidget {
               ),
               SizedBox(height: sheetTokens.spacing.md),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
                     child: OxTextField(
@@ -125,7 +141,7 @@ class ThemeEditorPanel extends StatelessWidget {
                   SizedBox(width: sheetTokens.spacing.sm),
                   OxButton(
                     label: '应用',
-                    tone: OxButtonTone.tintedCapsule,
+                    tone: OxButtonTone.primary,
                     onPressed: () {
                       final parsed = OxColorParser.tryParse(hexCtrl.text);
                       if (parsed == null) {

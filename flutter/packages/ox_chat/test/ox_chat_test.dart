@@ -1,0 +1,274 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ox_chat/ox_chat.dart';
+import 'package:ox_motion/ox_motion.dart';
+
+OxEditorialMarkdownTheme _testTheme() {
+  return const OxEditorialMarkdownTheme(
+    bodyStyle: TextStyle(fontSize: 15, height: 1.6, color: Color(0xFF1E1914)),
+    monoStyle: TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12.5,
+      height: 1.5,
+      color: Color(0xFF1E1914),
+    ),
+    codeBg: Color(0xFFE8E0D1),
+    codeFg: Color(0xFF1E1914),
+    borderColor: Color(0xFFD7CDBA),
+    mutedColor: Color(0xFF4F463D),
+    accentColor: Color(0xFF9E3B24),
+    copyBadgeBg: Color(0xFF1E1914),
+    copyBadgeFg: Color(0xFFFFFFFF),
+    successColor: Color(0xFF245B32),
+    syntaxPalette: OxSyntaxPalette.paperInk,
+  );
+}
+
+void main() {
+  group('OxSyntaxHighlighter', () {
+    test('识别 Dart 关键字、类型、注解、字符串、注释与数字', () {
+      const source = '''
+@immutable
+class SampleCard {
+  // 注释
+  final int count = 42;
+  final String label = 'hello';
+}''';
+      final tokens = OxSyntaxHighlighter.tokenize(source, language: 'dart');
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.annotation && t.text == '@immutable'),
+        isTrue,
+      );
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.keyword && t.text == 'class'),
+        isTrue,
+      );
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.typeName && t.text == 'SampleCard'),
+        isTrue,
+      );
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.comment && t.text.contains('注释')),
+        isTrue,
+      );
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.number && t.text == '42'),
+        isTrue,
+      );
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.string && t.text == "'hello'"),
+        isTrue,
+      );
+    });
+
+    test('识别 JSON 键名、数值、字符串与布尔字面量', () {
+      const json = '{"model": "gpt-4.1", "tokens": 1280, "ok": true}';
+      final tokens = OxSyntaxHighlighter.tokenize(json, language: 'json');
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.property && t.text == '"model"'),
+        isTrue,
+      );
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.string && t.text == '"gpt-4.1"'),
+        isTrue,
+      );
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.number && t.text == '1280'),
+        isTrue,
+      );
+      expect(
+        tokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.keyword && t.text == 'true'),
+        isTrue,
+      );
+    });
+
+    test('识别 Shell 变量、注释与 SQL 大小写无关关键字', () {
+      final shTokens = OxSyntaxHighlighter.tokenize(
+        '# run\nexport HOME="\$PWD"',
+        language: 'sh',
+      );
+      expect(
+        shTokens.any((t) => t.kind == OxSyntaxTokenKind.comment),
+        isTrue,
+      );
+      expect(
+        shTokens.any((t) =>
+            t.kind == OxSyntaxTokenKind.keyword && t.text == 'export'),
+        isTrue,
+      );
+
+      final sqlTokens = OxSyntaxHighlighter.tokenize(
+        'select id from memories where score > 0.8',
+        language: 'sqlite',
+      );
+      expect(
+        sqlTokens.where((t) => t.kind == OxSyntaxTokenKind.keyword).length,
+        greaterThanOrEqualTo(3),
+      );
+    });
+
+    test('resolve 按主题与亮度返回匹配配色板', () {
+      expect(
+        OxSyntaxHighlighter.displayLanguage('ts'),
+        equals('TypeScript'),
+      );
+      expect(
+        OxSyntaxPalette.resolve(
+          brightness: Brightness.dark,
+          themeId: 'terminal_mono',
+        ),
+        equals(OxSyntaxPalette.terminalMono),
+      );
+      expect(
+        OxSyntaxPalette.resolve(
+          brightness: Brightness.light,
+          themeId: 'orrery_astral',
+        ),
+        equals(OxSyntaxPalette.orreryAstral),
+      );
+    });
+  });
+
+  group('OxEditorialMarkdown & 组件', () {
+    testWidgets('完整渲染标题、引用、列表、多列表格与带行号代码块', (tester) async {
+      const sample = '''
+## 架构审校结论
+
+> 所有本地数据默认留存本机，不静默上传。
+
+- [x] 完成 `ox_motion` 物理原语
+- [ ] 验证 **端到端** 与 *斜体* 及 ~~旧方案~~
+1. 检查 [规范文档](https://example.com)
+
+---
+
+| 模块 | 状态 | 覆盖 |
+| --- | --- | --- |
+| ox_chat | 完成 | 100% |
+| ox_glass | 完成 | 100% |
+
+```dart
+final greeting = 'OrionekoX';
+final score = 98;
+print(greeting);
+```
+''';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: OxEditorialMarkdown(
+                  text: sample,
+                  theme: _testTheme(),
+                  streaming: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.textContaining('架构审校结论'), findsOneWidget);
+      expect(find.textContaining('所有本地数据默认留存本机'), findsOneWidget);
+      expect(find.text('Dart'), findsOneWidget);
+      expect(find.text('3 行'), findsOneWidget);
+      expect(find.text('复制'), findsOneWidget);
+      expect(find.text('ox_chat'), findsOneWidget);
+      expect(find.byType(OxStreamingCaret), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('支持未闭合流式代码围栏与双栏中文摘要表', (tester) async {
+      const sample = '''
+状态｜已就绪
+模式｜本地优先
+
+```python
+def run():
+    return 42''';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: OxEditorialMarkdown(
+                text: sample,
+                theme: _testTheme(),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('状态'), findsOneWidget);
+      expect(find.text('已就绪'), findsOneWidget);
+      expect(find.text('Python'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('OxToolCallBadge 支持运行态与完成态渲染与点击', (tester) async {
+      var tapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Column(
+                children: <Widget>[
+                  OxToolCallBadge(
+                    name: 'workspace_reader',
+                    state: OxToolCallState.running,
+                    backgroundColor: const Color(0xFFFFFDF9),
+                    borderColor: const Color(0xFFD7CDBA),
+                    foregroundColor: const Color(0xFF1E1914),
+                    accentColor: const Color(0xFF9E3B24),
+                    successColor: const Color(0xFF245B32),
+                    errorColor: const Color(0xFFB3261E),
+                    mutedColor: const Color(0xFF4F463D),
+                    labelStyle: const TextStyle(fontSize: 12),
+                    monoStyle: const TextStyle(fontSize: 11),
+                    onTap: () => tapped = true,
+                  ),
+                  const OxToolCallBadge(
+                    name: 'sqlite_fts_query',
+                    state: OxToolCallState.success,
+                    durationMs: 142,
+                    backgroundColor: Color(0xFFFFFDF9),
+                    borderColor: Color(0xFFD7CDBA),
+                    foregroundColor: Color(0xFF1E1914),
+                    accentColor: Color(0xFF9E3B24),
+                    successColor: Color(0xFF245B32),
+                    errorColor: Color(0xFFB3261E),
+                    mutedColor: Color(0xFF4F463D),
+                    labelStyle: TextStyle(fontSize: 12),
+                    monoStyle: TextStyle(fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('workspace_reader'), findsOneWidget);
+      expect(find.text('142ms'), findsOneWidget);
+      await tester.tap(find.text('workspace_reader'));
+      expect(tapped, isTrue);
+    });
+  });
+}

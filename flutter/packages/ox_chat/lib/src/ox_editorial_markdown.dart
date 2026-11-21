@@ -1,0 +1,966 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:ox_motion/ox_motion.dart';
+
+import 'ox_streaming_caret.dart';
+import 'ox_syntax_highlighter.dart';
+
+/// 纸墨编排式 Markdown 渲染主题配置。
+@immutable
+class OxEditorialMarkdownTheme {
+  const OxEditorialMarkdownTheme({
+    required this.bodyStyle,
+    required this.monoStyle,
+    required this.codeBg,
+    required this.codeFg,
+    required this.borderColor,
+    required this.mutedColor,
+    required this.accentColor,
+    required this.copyBadgeBg,
+    required this.copyBadgeFg,
+    required this.successColor,
+    required this.syntaxPalette,
+    this.codeHeaderBg,
+    this.quoteBg,
+    this.showLineNumbersThreshold = 3,
+  });
+
+  final TextStyle bodyStyle;
+  final TextStyle monoStyle;
+  final Color codeBg;
+  final Color? codeHeaderBg;
+  final Color codeFg;
+  final Color borderColor;
+  final Color mutedColor;
+  final Color accentColor;
+  final Color? quoteBg;
+  final Color copyBadgeBg;
+  final Color copyBadgeFg;
+  final Color successColor;
+  final OxSyntaxPalette syntaxPalette;
+  final int showLineNumbersThreshold;
+}
+
+/// 编排式 AI 对话 Markdown 渲染器。
+///
+/// 支持：
+/// - 标题（H1–H4）、段落、水平分割线（`---`）
+/// - 围栏代码块（含流式未闭合围栏容错）、多语言语法高亮、行号槽与一键复制动效
+/// - 引用块（`> ...`）、无序/有序列表、任务复选框（`- [x]` / `- [ ]`）
+/// - 多列管道表（`| A | B | C |`）与双栏中文摘要表（`指标｜数值`）
+/// - 行内代码、粗体、斜体、删除线与链接文案
+/// - 流式输出态末尾呼吸光标（[OxStreamingCaret]）
+class OxEditorialMarkdown extends StatelessWidget {
+  const OxEditorialMarkdown({
+    super.key,
+    required this.text,
+    required this.theme,
+    this.streaming = false,
+  });
+
+  final String text;
+  final OxEditorialMarkdownTheme theme;
+  final bool streaming;
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = _parseBlocks(text);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        for (var i = 0; i < blocks.length; i++) ...<Widget>[
+          if (i > 0) SizedBox(height: blocks[i].topSpacing),
+          _buildBlockWidget(
+            context,
+            blocks[i],
+            attachCaret: streaming && i == blocks.length - 1,
+          ),
+        ],
+      ],
+    );
+  }
+
+  List<_MdBlock> _parseBlocks(String source) {
+    final blocks = <_MdBlock>[];
+    final lines = source.replaceAll('\r\n', '\n').split('\n');
+    var i = 0;
+
+    while (i < lines.length) {
+      final line = lines[i];
+      final trimmed = line.trim();
+
+      if (trimmed.isEmpty) {
+        i++;
+        continue;
+      }
+
+      // 围栏代码块（支持未闭合流式输出）
+      if (trimmed.startsWith('```')) {
+        final lang = trimmed.substring(3).trim();
+        final buf = <String>[];
+        i++;
+        while (i < lines.length) {
+          if (lines[i].trim().startsWith('```')) {
+            i++;
+            break;
+          }
+          buf.add(lines[i]);
+          i++;
+        }
+        blocks.add(
+          _MdCodeBlock(
+            language: lang,
+            code: buf.join('\n').trimRight(),
+          ),
+        );
+        continue;
+      }
+
+      // 水平分割线
+      if (RegExp(r'^(-{3,}|\*{3,}|_{3,})$').hasMatch(trimmed)) {
+        blocks.add(const _MdDividerBlock());
+        i++;
+        continue;
+      }
+
+      // 标题 H1–H4
+      final headingMatch = RegExp(r'^(#{1,4})\s+(.+)$').firstMatch(trimmed);
+      if (headingMatch != null) {
+        blocks.add(
+          _MdHeadingBlock(
+            level: headingMatch.group(1)!.length,
+            text: headingMatch.group(2)!.trim(),
+          ),
+        );
+        i++;
+        continue;
+      }
+
+      // 引用块
+      if (trimmed.startsWith('>')) {
+        final quoteLines = <String>[];
+        while (i < lines.length && lines[i].trim().startsWith('>')) {
+          final stripped = lines[i].trim().substring(1).trimLeft();
+          if (stripped.isNotEmpty) {
+            quoteLines.add(stripped);
+          }
+          i++;
+        }
+        if (quoteLines.isNotEmpty) {
+          blocks.add(_MdQuoteBlock(quoteLines));
+        }
+        continue;
+      }
+
+      // 管道表
+      if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+        final tableLines = <String>[];
+        while (i < lines.length) {
+          final t = lines[i].trim();
+          if (t.startsWith('|') && t.endsWith('|')) {
+            tableLines.add(t);
+            i++;
+          } else {
+            break;
+          }
+        }
+        final table = _tryParsePipeTable(tableLines);
+        if (table != null) {
+          blocks.add(table);
+          continue;
+        }
+        blocks.add(_MdParagraphBlock(tableLines));
+        continue;
+      }
+
+      // 中文双栏摘要表（键｜值）
+      if (RegExp(r'^[^｜|\n]{2,10}\s*｜\s*.+$').hasMatch(trimmed)) {
+        final kvLines = <String>[];
+        while (i < lines.length &&
+            RegExp(r'^[^｜|\n]{2,10}\s*｜\s*.+$').hasMatch(lines[i].trim())) {
+          kvLines.add(lines[i].trim());
+          i++;
+        }
+        if (kvLines.length >= 2) {
+          final rows = kvLines.map((l) {
+            final idx = l.indexOf('｜');
+            return <String>[
+              l.substring(0, idx).trim(),
+              l.substring(idx + 1).trim(),
+            ];
+          }).toList(growable: false);
+          blocks.add(_MdTableBlock(headers: const <String>[], rows: rows));
+          continue;
+        }
+        blocks.add(_MdParagraphBlock(kvLines));
+        continue;
+      }
+
+      // 无序 / 有序 / 任务列表
+      final firstList = _tryParseListItem(line);
+      if (firstList != null) {
+        final items = <_MdListItem>[firstList];
+        i++;
+        while (i < lines.length) {
+          final nextItem = _tryParseListItem(lines[i]);
+          if (nextItem == null) break;
+          items.add(nextItem);
+          i++;
+        }
+        blocks.add(_MdListBlock(items));
+        continue;
+      }
+
+      // 普通段落（直到空行或下一个块级语法）
+      final paraLines = <String>[];
+      while (i < lines.length) {
+        final cur = lines[i];
+        final t = cur.trim();
+        if (t.isEmpty ||
+            t.startsWith('```') ||
+            t.startsWith('>') ||
+            RegExp(r'^(#{1,4})\s+').hasMatch(t) ||
+            RegExp(r'^(-{3,}|\*{3,}|_{3,})$').hasMatch(t) ||
+            (t.startsWith('|') && t.endsWith('|')) ||
+            _tryParseListItem(cur) != null) {
+          break;
+        }
+        paraLines.add(cur);
+        i++;
+      }
+      if (paraLines.isNotEmpty) {
+        blocks.add(_MdParagraphBlock(paraLines));
+      }
+    }
+
+    if (blocks.isEmpty) {
+      blocks.add(_MdParagraphBlock(<String>[source]));
+    }
+    return blocks;
+  }
+
+  _MdListItem? _tryParseListItem(String rawLine) {
+    final trimmed = rawLine.trimLeft();
+    final checkMatch =
+        RegExp(r'^[-*•]\s+\[([ xX])\]\s+(.+)$').firstMatch(trimmed);
+    if (checkMatch != null) {
+      return _MdListItem(
+        text: checkMatch.group(2)!,
+        orderedNumber: null,
+        checked: checkMatch.group(1)!.toLowerCase() == 'x',
+      );
+    }
+    final bulletMatch = RegExp(r'^[-*•]\s+(.+)$').firstMatch(trimmed);
+    if (bulletMatch != null) {
+      return _MdListItem(
+        text: bulletMatch.group(1)!,
+        orderedNumber: null,
+        checked: null,
+      );
+    }
+    final orderedMatch = RegExp(r'^(\d{1,3})\.\s+(.+)$').firstMatch(trimmed);
+    if (orderedMatch != null) {
+      return _MdListItem(
+        text: orderedMatch.group(2)!,
+        orderedNumber: orderedMatch.group(1),
+        checked: null,
+      );
+    }
+    return null;
+  }
+
+  _MdTableBlock? _tryParsePipeTable(List<String> lines) {
+    if (lines.isEmpty) return null;
+    final parsed = <List<String>>[];
+    var hasSeparator = false;
+    var separatorIdx = -1;
+
+    for (var idx = 0; idx < lines.length; idx++) {
+      final raw = lines[idx];
+      final cells = raw
+          .substring(1, raw.length - 1)
+          .split('|')
+          .map((e) => e.trim())
+          .toList(growable: false);
+      if (cells.length < 2) return null;
+      if (cells.every((c) => RegExp(r'^:?-{2,}:?$').hasMatch(c))) {
+        hasSeparator = true;
+        separatorIdx = idx;
+        continue;
+      }
+      parsed.add(cells);
+    }
+    if (parsed.isEmpty) return null;
+    if (hasSeparator && separatorIdx == 1 && parsed.length >= 2) {
+      return _MdTableBlock(
+        headers: parsed.first,
+        rows: parsed.sublist(1),
+      );
+    }
+    return _MdTableBlock(headers: const <String>[], rows: parsed);
+  }
+
+  Widget _buildBlockWidget(
+    BuildContext context,
+    _MdBlock block, {
+    required bool attachCaret,
+  }) {
+    if (block is _MdCodeBlock) {
+      return _buildCodeFence(
+        block.language,
+        block.code,
+        attachCaret: attachCaret,
+      );
+    }
+    if (block is _MdDividerBlock) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Container(
+              height: 1.0,
+              color: theme.borderColor.withValues(alpha: 0.8),
+            ),
+          ),
+          if (attachCaret)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: OxStreamingCaret(color: theme.accentColor),
+            ),
+        ],
+      );
+    }
+    if (block is _MdHeadingBlock) {
+      final baseSize = theme.bodyStyle.fontSize ?? 15.5;
+      final delta = switch (block.level) {
+        1 => 3.5,
+        2 => 2.2,
+        3 => 1.2,
+        _ => 0.4,
+      };
+      final style = theme.bodyStyle.copyWith(
+        fontSize: baseSize + delta,
+        fontWeight: FontWeight.w700,
+        height: 1.35,
+        letterSpacing: block.level <= 2 ? -0.2 : 0.0,
+      );
+      return _richText(block.text, style, attachCaret: attachCaret);
+    }
+    if (block is _MdQuoteBlock) {
+      final quoteStyle = theme.bodyStyle.copyWith(
+        fontSize: (theme.bodyStyle.fontSize ?? 15.5) - 0.5,
+        height: 1.6,
+        color: theme.mutedColor,
+      );
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        decoration: BoxDecoration(
+          color: theme.quoteBg ?? theme.codeBg.withValues(alpha: 0.48),
+          borderRadius: const BorderRadius.only(
+            topRight: Radius.circular(9),
+            bottomRight: Radius.circular(9),
+          ),
+          border: Border(
+            left: BorderSide(color: theme.accentColor, width: 2.5),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            for (var i = 0; i < block.lines.length; i++) ...<Widget>[
+              if (i > 0) const SizedBox(height: 4),
+              _richText(
+                block.lines[i],
+                quoteStyle,
+                attachCaret: attachCaret && i == block.lines.length - 1,
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+    if (block is _MdListBlock) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (var i = 0; i < block.items.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: 5),
+            _buildListItemRow(
+              block.items[i],
+              attachCaret: attachCaret && i == block.items.length - 1,
+            ),
+          ],
+        ],
+      );
+    }
+    if (block is _MdTableBlock) {
+      if (!attachCaret) return _buildTable(block);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          _buildTable(block),
+          const SizedBox(height: 6),
+          OxStreamingCaret(color: theme.accentColor),
+        ],
+      );
+    }
+    final para = block as _MdParagraphBlock;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        for (var i = 0; i < para.lines.length; i++) ...<Widget>[
+          if (i > 0) const SizedBox(height: 4),
+          _richText(
+            para.lines[i],
+            theme.bodyStyle,
+            attachCaret: attachCaret && i == para.lines.length - 1,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildListItemRow(_MdListItem item, {required bool attachCaret}) {
+    final Widget marker;
+    if (item.checked != null) {
+      marker = Container(
+        width: 15,
+        height: 15,
+        margin: const EdgeInsets.only(top: 5),
+        decoration: BoxDecoration(
+          color: item.checked! ? theme.accentColor : const Color(0x00000000),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: item.checked! ? theme.accentColor : theme.mutedColor,
+            width: 1.2,
+          ),
+        ),
+        child: item.checked!
+            ? Icon(Icons.check_rounded, size: 11, color: theme.copyBadgeFg)
+            : null,
+      );
+    } else if (item.orderedNumber != null) {
+      marker = Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 20),
+          child: Text(
+            '${item.orderedNumber}.',
+            style: theme.monoStyle.copyWith(
+              fontSize: 13.0,
+              fontWeight: FontWeight.w600,
+              color: theme.accentColor,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      );
+    } else {
+      marker = Padding(
+        padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
+        child: Container(
+          width: 5,
+          height: 5,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: theme.accentColor.withValues(alpha: 0.85),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        marker,
+        const SizedBox(width: 8),
+        Expanded(
+          child: _richText(
+            item.text,
+            item.checked == true
+                ? theme.bodyStyle.copyWith(
+                    color: theme.mutedColor,
+                    decoration: TextDecoration.lineThrough,
+                  )
+                : theme.bodyStyle,
+            attachCaret: attachCaret,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTable(_MdTableBlock table) {
+    final cellStyle = theme.bodyStyle.copyWith(fontSize: 13.5, height: 1.45);
+    final isTwoColumnKv =
+        table.headers.isEmpty && table.rows.every((r) => r.length == 2);
+
+    if (isTwoColumnKv) {
+      return Container(
+        margin: const EdgeInsets.only(top: 2),
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        decoration: BoxDecoration(
+          border: Border.symmetric(
+            horizontal: BorderSide(color: theme.borderColor),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (var i = 0; i < table.rows.length; i++) ...<Widget>[
+              if (i > 0)
+                Container(
+                  height: 0.6,
+                  color: theme.borderColor.withValues(alpha: 0.55),
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6.5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: <Widget>[
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 74,
+                        maxWidth: 112,
+                      ),
+                      child: Text(
+                        table.rows[i][0],
+                        style: cellStyle.copyWith(color: theme.mutedColor),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _richText(table.rows[i][1], cellStyle),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final colCount = table.headers.isNotEmpty
+        ? table.headers.length
+        : (table.rows.isNotEmpty ? table.rows.first.length : 0);
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: theme.borderColor),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 260),
+          child: Table(
+            defaultColumnWidth: const IntrinsicColumnWidth(),
+            border: TableBorder.symmetric(
+              inside: BorderSide(
+                color: theme.borderColor.withValues(alpha: 0.6),
+                width: 0.7,
+              ),
+            ),
+            children: <TableRow>[
+              if (table.headers.isNotEmpty)
+                TableRow(
+                  decoration: BoxDecoration(
+                    color: theme.codeHeaderBg ?? theme.codeBg,
+                  ),
+                  children: <Widget>[
+                    for (var cIdx = 0; cIdx < colCount; cIdx++)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: Text(
+                          cIdx < table.headers.length
+                              ? table.headers[cIdx]
+                              : '',
+                          style: cellStyle.copyWith(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              for (final row in table.rows)
+                TableRow(
+                  children: <Widget>[
+                    for (var cIdx = 0; cIdx < colCount; cIdx++)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: _richText(
+                          cIdx < row.length ? row[cIdx] : '',
+                          cellStyle,
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCodeFence(
+    String lang,
+    String code, {
+    bool attachCaret = false,
+  }) {
+    final lines = code.isEmpty ? const <String>[''] : code.split('\n');
+    final showLineNumbers = lines.length >= theme.showLineNumbersThreshold;
+    final codeStyle = theme.monoStyle.copyWith(
+      fontSize: 12.2,
+      height: 1.52,
+      color: theme.codeFg,
+    );
+    final displayLang = OxSyntaxHighlighter.displayLanguage(lang);
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: theme.codeBg,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: theme.borderColor),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
+            decoration: BoxDecoration(
+              color: theme.codeHeaderBg ?? theme.codeBg,
+              border: Border(bottom: BorderSide(color: theme.borderColor)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.borderColor.withValues(alpha: 0.32),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    displayLang,
+                    style: theme.monoStyle.copyWith(
+                      fontSize: 10.8,
+                      fontWeight: FontWeight.w600,
+                      color: theme.mutedColor,
+                    ),
+                  ),
+                ),
+                if (showLineNumbers) ...<Widget>[
+                  const SizedBox(width: 8),
+                  Text(
+                    '${lines.length} 行',
+                    style: theme.monoStyle.copyWith(
+                      fontSize: 10.5,
+                      color: theme.mutedColor.withValues(alpha: 0.8),
+                    ),
+                  ),
+                ],
+                const Spacer(),
+                OxCopyFeedbackButton.clipboard(
+                  textToCopy: code,
+                  semanticLabel: '复制代码片段',
+                  copiedLabel: '已复制',
+                  badgeBackgroundColor: theme.copyBadgeBg,
+                  badgeTextColor: theme.copyBadgeFg,
+                  idleIcon: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.content_copy_rounded,
+                        size: 13,
+                        color: theme.mutedColor,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '复制',
+                        style: theme.bodyStyle.copyWith(
+                          fontSize: 11.5,
+                          height: 1.2,
+                          color: theme.mutedColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  copiedIcon: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.check_rounded,
+                        size: 14,
+                        color: theme.successColor,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        '已复制',
+                        style: theme.bodyStyle.copyWith(
+                          fontSize: 11.5,
+                          height: 1.2,
+                          color: theme.successColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                if (showLineNumbers) ...<Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(right: 11),
+                    child: Text(
+                      List<String>.generate(
+                        lines.length,
+                        (idx) => '${idx + 1}'.padLeft(
+                          lines.length >= 10 ? 2 : 1,
+                          ' ',
+                        ),
+                      ).join('\n'),
+                      textAlign: TextAlign.right,
+                      style: codeStyle.copyWith(
+                        color: theme.mutedColor.withValues(alpha: 0.62),
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: 0.8,
+                    height: lines.length * 18.6,
+                    margin: const EdgeInsets.only(right: 11),
+                    color: theme.borderColor.withValues(alpha: 0.55),
+                  ),
+                ],
+                Text.rich(
+                  () {
+                    final highlighted = OxSyntaxHighlighter.highlight(
+                      code,
+                      language: lang,
+                      baseStyle: codeStyle,
+                      palette: theme.syntaxPalette,
+                    );
+                    if (!attachCaret) return highlighted;
+                    return TextSpan(
+                      style: highlighted.style,
+                      children: <InlineSpan>[
+                        ...?highlighted.children,
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: OxStreamingCaret(
+                            color: theme.accentColor,
+                            height: 13.0,
+                          ),
+                        ),
+                      ],
+                    );
+                  }(),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _richText(
+    String line,
+    TextStyle style, {
+    bool attachCaret = false,
+  }) {
+    final children = _parseInline(line, style);
+    if (attachCaret) {
+      children.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: OxStreamingCaret(
+            color: theme.accentColor,
+            height: (style.fontSize ?? 15.5) * 0.95,
+          ),
+        ),
+      );
+    }
+    return Text.rich(TextSpan(style: style, children: children));
+  }
+
+  List<InlineSpan> _parseInline(String line, TextStyle style) {
+    final spans = <InlineSpan>[];
+    final pattern = RegExp(
+      r'(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\[[^\]]+\]\([^)]+\)|(?<!\*)\*[^*\n]+\*(?!\*))',
+    );
+    var cursor = 0;
+
+    for (final match in pattern.allMatches(line)) {
+      if (match.start > cursor) {
+        spans.add(TextSpan(text: line.substring(cursor, match.start)));
+      }
+      final token = match.group(0)!;
+      if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
+        final code = token.substring(1, token.length - 1);
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+              decoration: BoxDecoration(
+                color: theme.codeBg,
+                borderRadius: BorderRadius.circular(4.5),
+                border: Border.all(
+                  color: theme.borderColor.withValues(alpha: 0.55),
+                  width: 0.6,
+                ),
+              ),
+              child: Text(
+                code,
+                style: theme.monoStyle.copyWith(
+                  fontSize: (style.fontSize ?? 15.5) * 0.8,
+                  color: theme.codeFg,
+                ),
+              ),
+            ),
+          ),
+        );
+      } else if (token.startsWith('**') &&
+          token.endsWith('**') &&
+          token.length >= 4) {
+        spans.add(
+          TextSpan(
+            text: token.substring(2, token.length - 2),
+            style: style.copyWith(fontWeight: FontWeight.w700),
+          ),
+        );
+      } else if (token.startsWith('~~') &&
+          token.endsWith('~~') &&
+          token.length >= 4) {
+        spans.add(
+          TextSpan(
+            text: token.substring(2, token.length - 2),
+            style: style.copyWith(
+              color: theme.mutedColor,
+              decoration: TextDecoration.lineThrough,
+            ),
+          ),
+        );
+      } else if (token.startsWith('[') && token.contains('](')) {
+        final closeBracket = token.indexOf('](');
+        final label = token.substring(1, closeBracket);
+        spans.add(
+          TextSpan(
+            text: label,
+            style: style.copyWith(
+              color: theme.accentColor,
+              fontWeight: FontWeight.w500,
+              decoration: TextDecoration.underline,
+              decorationColor: theme.accentColor.withValues(alpha: 0.45),
+            ),
+          ),
+        );
+      } else if (token.startsWith('*') &&
+          token.endsWith('*') &&
+          token.length >= 3) {
+        spans.add(
+          TextSpan(
+            text: token.substring(1, token.length - 1),
+            style: style.copyWith(fontStyle: FontStyle.italic),
+          ),
+        );
+      } else {
+        spans.add(TextSpan(text: token));
+      }
+      cursor = match.end;
+    }
+
+    if (cursor < line.length) {
+      spans.add(TextSpan(text: line.substring(cursor)));
+    }
+    if (spans.isEmpty) {
+      spans.add(const TextSpan(text: ''));
+    }
+    return spans;
+  }
+}
+
+sealed class _MdBlock {
+  const _MdBlock();
+  double get topSpacing => 10.0;
+}
+
+class _MdHeadingBlock extends _MdBlock {
+  const _MdHeadingBlock({required this.level, required this.text});
+  final int level;
+  final String text;
+  @override
+  double get topSpacing => level <= 2 ? 14.0 : 11.0;
+}
+
+class _MdParagraphBlock extends _MdBlock {
+  const _MdParagraphBlock(this.lines);
+  final List<String> lines;
+}
+
+class _MdCodeBlock extends _MdBlock {
+  const _MdCodeBlock({required this.language, required this.code});
+  final String language;
+  final String code;
+  @override
+  double get topSpacing => 11.0;
+}
+
+class _MdQuoteBlock extends _MdBlock {
+  const _MdQuoteBlock(this.lines);
+  final List<String> lines;
+}
+
+class _MdDividerBlock extends _MdBlock {
+  const _MdDividerBlock();
+}
+
+class _MdListItem {
+  const _MdListItem({
+    required this.text,
+    required this.orderedNumber,
+    required this.checked,
+  });
+  final String text;
+  final String? orderedNumber;
+  final bool? checked;
+}
+
+class _MdListBlock extends _MdBlock {
+  const _MdListBlock(this.items);
+  final List<_MdListItem> items;
+}
+
+class _MdTableBlock extends _MdBlock {
+  const _MdTableBlock({required this.headers, required this.rows});
+  final List<String> headers;
+  final List<List<String>> rows;
+}

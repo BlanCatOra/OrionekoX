@@ -11,6 +11,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_acoustic_call_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
+import 'package:ox_chat/ox_chat.dart';
 import 'package:ox_glass/ox_glass.dart' show OxPaperNoiseOverlay, oxGlassEnabled;
 
 class ChatWorkbenchPage extends StatefulWidget {
@@ -1308,17 +1309,30 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               if (m.text.isNotEmpty) const SizedBox(height: 12),
             ],
             if (m.text.isNotEmpty || m.toolChain.isEmpty)
-              _EditorialMarkdownText(
+              OxEditorialMarkdown(
                 text: m.text.isEmpty ? '…' : m.text,
-                baseStyle: t.typography.resolvedBodyReading.copyWith(
-                  fontSize: 15.5,
-                  height: 1.72,
+                streaming: m.deliveryState == 'streaming',
+                theme: OxEditorialMarkdownTheme(
+                  bodyStyle: t.typography.resolvedBodyReading.copyWith(
+                    fontSize: 15.5,
+                    height: 1.72,
+                  ),
+                  monoStyle: t.typography.mono,
+                  codeBg: c.surfaceMuted,
+                  codeHeaderBg: c.surfaceSubtle,
+                  codeFg: c.contentPrimary,
+                  borderColor: c.border,
+                  mutedColor: c.inkMuted,
+                  accentColor: c.brandPrimary,
+                  quoteBg: c.surfaceSubtle.withValues(alpha: 0.72),
+                  copyBadgeBg: c.contentPrimary,
+                  copyBadgeFg: c.surface,
+                  successColor: c.statusSuccess,
+                  syntaxPalette: OxSyntaxPalette.resolve(
+                    brightness: t.brightness,
+                    themeId: t.id,
+                  ),
                 ),
-                codeBg: c.surfaceMuted,
-                codeFg: c.contentPrimary,
-                borderColor: c.border,
-                mutedColor: c.inkMuted,
-                monoStyle: t.typography.mono,
               ),
             if (m.attachments.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -2892,360 +2906,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       return '${(bytes / 1024).toStringAsFixed(1)} KB';
     }
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-}
-
-/// 轻量纸墨阅读 Markdown 渲染：支持段落、加粗、行内代码、围栏代码块（一键复制）与双栏细线摘要表。
-class _EditorialMarkdownText extends StatelessWidget {
-  const _EditorialMarkdownText({
-    required this.text,
-    required this.baseStyle,
-    required this.codeBg,
-    required this.codeFg,
-    required this.borderColor,
-    required this.mutedColor,
-    required this.monoStyle,
-  });
-
-  final String text;
-  final TextStyle baseStyle;
-  final Color codeBg;
-  final Color codeFg;
-  final Color borderColor;
-  final Color mutedColor;
-  final TextStyle monoStyle;
-
-  @override
-  Widget build(BuildContext context) {
-    final segments = _splitSegments(text);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < segments.length; i++) ...[
-          if (i > 0) const SizedBox(height: 10),
-          segments[i],
-        ],
-      ],
-    );
-  }
-
-  List<Widget> _splitSegments(String source) {
-    final out = <Widget>[];
-    final fencePattern = RegExp(r'```([^\n`]*)\n([\s\S]*?)```', multiLine: true);
-    var cursor = 0;
-    for (final match in fencePattern.allMatches(source)) {
-      if (match.start > cursor) {
-        final prose = source.substring(cursor, match.start).trim();
-        if (prose.isNotEmpty) {
-          out.addAll(_buildProseBlocks(prose));
-        }
-      }
-      final lang = (match.group(1) ?? '').trim();
-      final body = (match.group(2) ?? '').trimRight();
-      out.add(_buildCodeFence(lang, body));
-      cursor = match.end;
-    }
-    if (cursor < source.length) {
-      final tail = source.substring(cursor).trim();
-      if (tail.isNotEmpty) {
-        out.addAll(_buildProseBlocks(tail));
-      }
-    }
-    if (out.isEmpty) {
-      out.add(_buildLine(source));
-    }
-    return out;
-  }
-
-  List<Widget> _buildProseBlocks(String prose) {
-    final blocks = prose.split(RegExp(r'\n{2,}'));
-    return <Widget>[
-      for (final block in blocks)
-        if (block.trim().isNotEmpty) _buildBlock(block),
-    ];
-  }
-
-  Widget _buildCodeFence(String lang, String code) {
-    return Builder(
-      builder: (context) {
-        final c = OxThemeScope.of(context).colors;
-        return Container(
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: codeBg,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: borderColor),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: borderColor)),
-                ),
-                child: Row(
-                  children: [
-                    Text(
-                      lang.isEmpty ? 'code' : lang,
-                      style: monoStyle.copyWith(
-                        fontSize: 11,
-                        color: mutedColor,
-                      ),
-                    ),
-                    const Spacer(),
-                    OxCopyFeedbackButton.clipboard(
-                      textToCopy: code,
-                      semanticLabel: '复制代码片段',
-                      copiedLabel: '已复制',
-                      badgeBackgroundColor: c.contentPrimary,
-                      badgeTextColor: c.surface,
-                      idleIcon: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.content_copy_rounded,
-                            size: 13,
-                            color: mutedColor,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '复制',
-                            style: baseStyle.copyWith(
-                              fontSize: 11.5,
-                              height: 1.2,
-                              color: mutedColor,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      copiedIcon: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.check_rounded,
-                            size: 14,
-                            color: c.statusSuccess,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            '已复制',
-                            style: baseStyle.copyWith(
-                              fontSize: 11.5,
-                              height: 1.2,
-                              color: c.statusSuccess,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-                child: Text(
-                  code,
-                  style: monoStyle.copyWith(
-                    fontSize: 12.2,
-                    height: 1.5,
-                    color: codeFg,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildBlock(String block) {
-    final lines = block
-        .split('\n')
-        .where((l) => l.trim().isNotEmpty)
-        .toList(growable: false);
-    final kvPairs = _tryParseFindingTable(lines);
-    if (kvPairs != null && kvPairs.isNotEmpty) {
-      return Container(
-        margin: const EdgeInsets.only(top: 2),
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        decoration: BoxDecoration(
-          border: Border.symmetric(
-            horizontal: BorderSide(color: borderColor),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final pair in kvPairs)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minWidth: 74,
-                        maxWidth: 112,
-                      ),
-                      child: Text(
-                        pair.$1,
-                        style: baseStyle.copyWith(
-                          fontSize: 13.5,
-                          height: 1.45,
-                          color: mutedColor,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          style: baseStyle.copyWith(
-                            fontSize: 13.5,
-                            height: 1.45,
-                          ),
-                          children: _parseInline(
-                            pair.$2,
-                            baseStyle.copyWith(fontSize: 13.5, height: 1.45),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < lines.length; i++) ...[
-          if (i > 0) const SizedBox(height: 4),
-          _buildLine(lines[i]),
-        ],
-      ],
-    );
-  }
-
-  List<(String, String)>? _tryParseFindingTable(List<String> lines) {
-    if (lines.isEmpty) return null;
-    if (lines.every((l) => l.trim().startsWith('|') && l.trim().endsWith('|'))) {
-      final rows = <(String, String)>[];
-      for (final raw in lines) {
-        final cells = raw
-            .trim()
-            .substring(1, raw.trim().length - 1)
-            .split('|')
-            .map((e) => e.trim())
-            .toList();
-        if (cells.length < 2) return null;
-        if (cells.every((c) => RegExp(r'^[-:]+$').hasMatch(c))) {
-          continue;
-        }
-        rows.add((cells[0], cells.sublist(1).join(' · ')));
-      }
-      return rows.isEmpty ? null : rows;
-    }
-    if (lines.length >= 2 &&
-        lines.every((l) => RegExp(r'^[^｜|\n]{2,8}\s*｜\s*.+$').hasMatch(l.trim()))) {
-      return lines.map((l) {
-        final idx = l.indexOf('｜');
-        return (l.substring(0, idx).trim(), l.substring(idx + 1).trim());
-      }).toList();
-    }
-    return null;
-  }
-
-  Widget _buildLine(String raw) {
-    final trimmed = raw.trimLeft();
-    var style = baseStyle;
-    var content = raw;
-    if (trimmed.startsWith('### ')) {
-      content = trimmed.substring(4);
-      style = baseStyle.copyWith(
-        fontSize: (baseStyle.fontSize ?? 16) + 1,
-        fontWeight: FontWeight.w700,
-      );
-    } else if (trimmed.startsWith('## ')) {
-      content = trimmed.substring(3);
-      style = baseStyle.copyWith(
-        fontSize: (baseStyle.fontSize ?? 16) + 2,
-        fontWeight: FontWeight.w700,
-      );
-    } else if (trimmed.startsWith('# ')) {
-      content = trimmed.substring(2);
-      style = baseStyle.copyWith(
-        fontSize: (baseStyle.fontSize ?? 16) + 3,
-        fontWeight: FontWeight.w700,
-      );
-    }
-    return Text.rich(
-      TextSpan(style: style, children: _parseInline(content, style)),
-    );
-  }
-
-  List<InlineSpan> _parseInline(String line, TextStyle style) {
-    final spans = <InlineSpan>[];
-    final pattern = RegExp(r'(`[^`]+`|\*\*[^*]+\*\*)');
-    var cursor = 0;
-    for (final match in pattern.allMatches(line)) {
-      if (match.start > cursor) {
-        spans.add(TextSpan(text: line.substring(cursor, match.start)));
-      }
-      final token = match.group(0)!;
-      if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
-        final code = token.substring(1, token.length - 1);
-        spans.add(
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-              decoration: BoxDecoration(
-                color: codeBg,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                code,
-                style: monoStyle.copyWith(
-                  fontSize: (style.fontSize ?? 16) * 0.8,
-                  color: codeFg,
-                ),
-              ),
-            ),
-          ),
-        );
-      } else if (token.startsWith('**') &&
-          token.endsWith('**') &&
-          token.length >= 4) {
-        spans.add(
-          TextSpan(
-            text: token.substring(2, token.length - 2),
-            style: style.copyWith(fontWeight: FontWeight.w700),
-          ),
-        );
-      } else {
-        spans.add(TextSpan(text: token));
-      }
-      cursor = match.end;
-    }
-    if (cursor < line.length) {
-      spans.add(TextSpan(text: line.substring(cursor)));
-    }
-    if (spans.isEmpty) {
-      spans.add(const TextSpan(text: ''));
-    }
-    return spans;
   }
 }
 

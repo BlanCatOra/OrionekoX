@@ -416,8 +416,11 @@ abstract final class OxSheet {
       ),
       builder: (sheetContext) {
         final kbHeight = OxKeyboardGeometry.of(sheetContext).keyboardHeight;
+        final sheetSafeBottom = MediaQuery.viewPaddingOf(sheetContext).bottom;
+        final baseSafeBottom =
+            sheetSafeBottom > hostSafeBottom ? sheetSafeBottom : hostSafeBottom;
         final effectiveBottom =
-            kbHeight > hostSafeBottom ? kbHeight : hostSafeBottom;
+            kbHeight > baseSafeBottom ? kbHeight : (baseSafeBottom < 20.0 ? 20.0 : baseSafeBottom);
         return _wrapModalScope(
           t: t,
           motion: motion,
@@ -435,7 +438,7 @@ abstract final class OxSheet {
                   sp.lg,
                   10,
                   sp.lg,
-                  sp.lg + effectiveBottom,
+                  sp.lg + 8 + effectiveBottom,
                 ),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(

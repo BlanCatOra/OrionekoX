@@ -1,6 +1,6 @@
 name: ox_chat
-description: Ox 聊天组件库。
-version: 0.1.0
+description: Ox 对话阅读、语法高亮与工具状态组件库。
+version: 0.2.0
 publish_to: none
 
 environment:
@@ -15,3 +15,9 @@ dependencies:
   material_ui: ^1.11.0
   ox_glass:
     path: ../ox_glass
+  ox_motion:
+    path: ../ox_motion
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
