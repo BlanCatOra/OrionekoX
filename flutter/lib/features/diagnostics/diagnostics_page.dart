@@ -81,11 +81,25 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     }
   }
 
+  IconData _statusIcon(OxDiagnosticStatus status) {
+    return switch (status) {
+      OxDiagnosticStatus.ok => Icons.check_circle_outline_rounded,
+      OxDiagnosticStatus.warn => Icons.warning_amber_rounded,
+      OxDiagnosticStatus.fail => Icons.error_outline_rounded,
+      OxDiagnosticStatus.unknown => Icons.help_outline_rounded,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
+    final sectionStyle = t.typography.label.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: c.contentSecondary,
+    );
 
     final frameSnap = OxFrameTelemetry.instance.snapshot();
     final frameTone = frameSnap.totalFrames == 0
@@ -105,11 +119,18 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               child: ListView(
                 padding: EdgeInsets.all(sp.pageHorizontal),
                 children: [
+                  Text('运行健康与实时指标', style: sectionStyle),
+                  SizedBox(height: sp.xs),
                   OxCard(
                     padding: EdgeInsets.zero,
                     child: Column(
                       children: [
                         OxListTile(
+                          leading: Icon(
+                            Icons.speed_rounded,
+                            size: 20,
+                            color: c.accent,
+                          ),
                           title: '实时帧率与渲染耗时',
                           subtitle: frameSnap.summaryLine,
                           trailing: Row(
@@ -138,17 +159,28 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                           onTap: () => setState(() {}),
                         ),
                         if (widget.providers == null) ...[
-                          const OxListTile(
+                          OxListTile(
+                            leading: Icon(
+                              Icons.monitor_heart_outlined,
+                              size: 20,
+                              color: c.contentSecondary,
+                            ),
                             title: '运行指标',
                             subtitle: '59.8 FPS · 内存 118 MB · 本地库 18.4 MB',
-                            trailing: OxBadge(
+                            trailing: const OxBadge(
                               label: '正常',
                               tone: OxBadgeTone.success,
                             ),
                           ),
                           OxListTile(
+                            leading: Icon(
+                              Icons.system_update_alt_rounded,
+                              size: 20,
+                              color: c.contentSecondary,
+                            ),
                             title: '版本与更新',
-                            subtitle: 'OrionekoX $oxAppVersionLabel (Flutter 3.50)',
+                            subtitle:
+                                'OrionekoX $oxAppVersionLabel (Flutter 3.50)',
                             showDivider: false,
                             trailing: OxButton(
                               label: '检查更新',
@@ -164,6 +196,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                         ] else ...[
                           for (var i = 0; i < _items.length; i++)
                             OxListTile(
+                              leading: Icon(
+                                _statusIcon(_items[i].status),
+                                size: 20,
+                                color: c.contentSecondary,
+                              ),
                               title: _items[i].title,
                               subtitle: _items[i].detail,
                               showDivider: i < _items.length - 1,
@@ -174,8 +211,14 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                             ),
                           if (_items.isEmpty)
                             OxListTile(
+                              leading: Icon(
+                                Icons.pending_outlined,
+                                size: 20,
+                                color: c.contentSecondary,
+                              ),
                               title: '尚未运行诊断',
-                              subtitle: _refreshing ? '正在检查…' : '点击刷新重新检查',
+                              subtitle:
+                                  _refreshing ? '正在检查…' : '点击刷新重新检查',
                               showDivider: false,
                               trailing: OxButton(
                                 label: '刷新',
@@ -189,12 +232,19 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                     ),
                   ),
                   SizedBox(height: sp.md),
+                  Text('请求与日志检视', style: sectionStyle),
+                  SizedBox(height: sp.xs),
                   OxCard(
                     padding: EdgeInsets.zero,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         OxListTile(
+                          leading: Icon(
+                            Icons.data_object_rounded,
+                            size: 20,
+                            color: c.contentSecondary,
+                          ),
                           title: '请求检查器',
                           subtitle: '默认折叠，按需查看模型请求负载',
                           showDivider: _showPayload,
@@ -209,22 +259,38 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                           expanded: _showPayload,
                           child: Padding(
                             padding: EdgeInsets.all(sp.cardPadding),
-                            child: Text(
-                              '{"model":"gemini-2.5-pro","temperature":0.3,"tools":["web_search"]}',
-                              style: t.typography.mono,
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: c.surfaceMuted.withValues(alpha: 0.72),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: c.borderDefault.withValues(alpha: 0.65),
+                                ),
+                              ),
+                              child: Text(
+                                '{"model":"gemini-2.5-pro","temperature":0.3,"tools":["web_search"]}',
+                                style: t.typography.mono.copyWith(fontSize: 12.0),
+                              ),
                             ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  SizedBox(height: sp.md),
+                  SizedBox(height: sp.sm),
                   OxCard(
                     padding: EdgeInsets.zero,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         OxListTile(
+                          leading: Icon(
+                            Icons.receipt_long_outlined,
+                            size: 20,
+                            color: c.contentSecondary,
+                          ),
                           title: '脱敏日志查看与导出',
                           subtitle: 'API Key 与本机路径自动打码',
                           showDivider: _showLogs,
@@ -241,13 +307,28 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  '[19:12:04] POST /v1beta/models/gemini-2.5-pro -> 200 (184ms)\n[19:12:09] auth_header=Bearer sk-***REDACTED***',
-                                  style: t.typography.mono,
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        c.surfaceMuted.withValues(alpha: 0.72),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: c.borderDefault
+                                          .withValues(alpha: 0.65),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '[19:12:04] POST /v1beta/models/gemini-2.5-pro -> 200 (184ms)\n[19:12:09] auth_header=Bearer sk-***REDACTED***',
+                                    style: t.typography.mono
+                                        .copyWith(fontSize: 11.5, height: 1.5),
+                                  ),
                                 ),
                                 SizedBox(height: sp.sm),
                                 OxButton(
                                   label: '导出脱敏日志',
+                                  icon: Icons.download_outlined,
                                   tone: OxButtonTone.secondary,
                                   size: OxButtonSize.compact,
                                   onPressed: () => OxToast.show(
@@ -263,14 +344,22 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                     ),
                   ),
                   SizedBox(height: sp.md),
+                  Text('高级调试', style: sectionStyle),
+                  SizedBox(height: sp.xs),
                   OxCard(
                     padding: EdgeInsets.zero,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         OxListTile(
+                          leading: Icon(
+                            Icons.developer_mode_rounded,
+                            size: 20,
+                            color: c.contentSecondary,
+                          ),
                           title: '开发者调试与视觉画廊',
-                          subtitle: _showDevTools ? '点击收起' : '深链跳转、首用引导与状态画廊',
+                          subtitle:
+                              _showDevTools ? '点击收起' : '深链跳转、首用引导与状态画廊',
                           showDivider: _showDevTools,
                           trailing: OxBadge(
                             label: _showDevTools ? '收起' : '展开',
@@ -300,7 +389,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                                       OxButton(
                                         label: '跳转',
                                         size: OxButtonSize.compact,
-                                        onPressed: () => widget.onOpenDeepLink!(
+                                        onPressed: () =>
+                                            widget.onOpenDeepLink!(
                                           _deepLinkCtrl.text,
                                         ),
                                       ),
@@ -308,6 +398,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                                   ),
                                 ),
                               OxListTile(
+                                leading: Icon(
+                                  Icons.flag_outlined,
+                                  size: 19,
+                                  color: c.contentSecondary,
+                                ),
                                 title: '首用引导方案预览',
                                 showChevron: true,
                                 onTap: () => Navigator.of(context).push(
@@ -319,6 +414,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                                 ),
                               ),
                               OxListTile(
+                                leading: Icon(
+                                  Icons.widgets_outlined,
+                                  size: 19,
+                                  color: c.contentSecondary,
+                                ),
                                 title: '组件画廊',
                                 showChevron: true,
                                 onTap: () => Navigator.of(context).push(
@@ -329,6 +429,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                                 ),
                               ),
                               OxListTile(
+                                leading: Icon(
+                                  Icons.layers_outlined,
+                                  size: 19,
+                                  color: c.contentSecondary,
+                                ),
                                 title: '状态画廊',
                                 showChevron: true,
                                 showDivider: false,

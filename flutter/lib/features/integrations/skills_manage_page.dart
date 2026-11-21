@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -53,7 +54,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
         name: 'google-sheets',
         source: OxSkillSource.official,
         version: 'v2.0',
-        description: '表格读写与公式计算',
+        description: '表格读写与公式',
       ),
     );
   }
@@ -77,13 +78,28 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     });
   }
 
+  IconData _iconForSkill(String name) {
+    final lower = name.toLowerCase();
+    if (lower.contains('report') || lower.contains('doc')) {
+      return Icons.description_outlined;
+    }
+    if (lower.contains('sheet') || lower.contains('table')) {
+      return Icons.table_chart_outlined;
+    }
+    return Icons.extension_outlined;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
     final providers = widget.providers;
     final skills = _liveSkills;
     final enabledCount = providers == null
         ? (_demoReportSkill ? 1 : 0) + (_demoSheetsSkill ? 1 : 0)
         : providers.skillStore.enabledSkills.length;
+    final totalCount = providers == null ? 2 : skills.length;
 
     return OxPageScaffold(
       title: 'Skills 管理',
@@ -91,6 +107,28 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
           ? '已安装 2 个技能包'
           : '已安装 ${skills.length} 个 · 启用 $enabledCount 个',
       children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '已安装技能包',
+                style: t.typography.label.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.contentSecondary,
+                ),
+              ),
+            ),
+            Text(
+              '$enabledCount / $totalCount 启用',
+              style: t.typography.mono.copyWith(
+                fontSize: 11.5,
+                color: c.inkMuted,
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: sp.xs),
         if (providers == null)
           // 演示数据：仅在没有 providers 时使用。
           OxCard(
@@ -98,8 +136,13 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
             child: Column(
               children: [
                 OxListTile(
+                  leading: Icon(
+                    Icons.description_outlined,
+                    size: 20,
+                    color: _demoReportSkill ? c.accent : c.contentSecondary,
+                  ),
                   title: 'report-writing',
-                  subtitle: '来源：本地技能目录 · v1.2',
+                  subtitle: '来源：本地技能目录 · v1.2 · 结构化报告与文档写作',
                   trailing: OxSwitch(
                     value: _demoReportSkill,
                     semanticLabel: 'report-writing',
@@ -107,8 +150,13 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
                   ),
                 ),
                 OxListTile(
+                  leading: Icon(
+                    Icons.table_chart_outlined,
+                    size: 20,
+                    color: _demoSheetsSkill ? c.accent : c.contentSecondary,
+                  ),
                   title: 'google-sheets',
-                  subtitle: '来源：官方扩展 · v2.0',
+                  subtitle: '来源：官方扩展 · v2.0 · 表格读写与公式计算',
                   showDivider: false,
                   trailing: OxSwitch(
                     value: _demoSheetsSkill,
@@ -133,10 +181,18 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
               children: [
                 for (var i = 0; i < skills.length; i++)
                   OxListTile(
+                    leading: Icon(
+                      _iconForSkill(skills[i].name),
+                      size: 20,
+                      color: skills[i].enabled ? c.accent : c.contentSecondary,
+                    ),
                     title: skills[i].name,
-                    subtitle: skills[i].version.isEmpty
-                        ? '来源：${skills[i].source.label}'
-                        : '来源：${skills[i].source.label} · ${skills[i].version}',
+                    subtitle: [
+                      '来源：${skills[i].source.label}',
+                      if (skills[i].version.isNotEmpty) skills[i].version,
+                      if (skills[i].description.isNotEmpty)
+                        skills[i].description,
+                    ].join(' · '),
                     showDivider: i < skills.length - 1,
                     trailing: OxSwitch(
                       value: skills[i].enabled,
@@ -147,6 +203,27 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
               ],
             ),
           ),
+        SizedBox(height: sp.sm),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(
+                Icons.folder_special_outlined,
+                size: 15,
+                color: c.contentSecondary,
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                '本地技能包保存在工作区 skills 目录，启用后仅在会话上下文内按需加载说明与脚本。',
+                style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }

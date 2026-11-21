@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -16,6 +17,7 @@ class AccessibilityPage extends StatefulWidget {
 class _AccessibilityPageState extends State<AccessibilityPage> {
   /// 语义标签增强的本地演示值；有 providers 时以全局状态为准。
   bool _screenReaderHints = true;
+  bool _localHighContrast = false;
 
   @override
   void initState() {
@@ -34,7 +36,8 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
   }
 
   /// 高对比度：有 providers 时读真实状态。
-  bool get _highContrast => widget.providers?.highContrast ?? false;
+  bool get _highContrast =>
+      widget.providers?.highContrast ?? _localHighContrast;
 
   /// 语义标签增强：有 providers 时读真实状态。
   bool get _semanticLabels =>
@@ -57,20 +60,36 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
       providers.updateHighContrast(value);
       return;
     }
-    setState(() {});
+    setState(() => _localHighContrast = value);
   }
 
   @override
   Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
+    final sectionStyle = t.typography.label.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: c.contentSecondary,
+    );
+
     return OxPageScaffold(
       title: '无障碍设置',
       subtitle: '对比度与读屏优化',
       children: [
+        Text('视觉与读屏增强', style: sectionStyle),
+        SizedBox(height: sp.xs),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
             children: [
               OxListTile(
+                leading: Icon(
+                  Icons.contrast_rounded,
+                  size: 20,
+                  color: _highContrast ? c.accent : c.contentSecondary,
+                ),
                 title: '增强边框对比度',
                 subtitle: '提高卡片与按钮边界辨识度',
                 trailing: OxSwitch(
@@ -80,6 +99,11 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.record_voice_over_outlined,
+                  size: 20,
+                  color: _semanticLabels ? c.accent : c.contentSecondary,
+                ),
                 title: '语义标签增强',
                 subtitle: '为图标按钮补充屏幕阅读器描述',
                 showDivider: false,
@@ -88,6 +112,37 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
                   semanticLabel: '语义标签增强',
                   onChanged: _setSemanticLabels,
                 ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        Text('边界清晰度预览', style: sectionStyle),
+        SizedBox(height: sp.xs),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _highContrast ? '已启用高对比描边' : '标准柔和描边',
+                      style: t.typography.cardTitle,
+                    ),
+                  ),
+                  OxBadge(
+                    label: _highContrast ? '高对比' : '默认',
+                    tone: _highContrast
+                        ? OxBadgeTone.accent
+                        : OxBadgeTone.neutral,
+                  ),
+                ],
+              ),
+              SizedBox(height: sp.xs),
+              Text(
+                '全站文字均遵循 WCAG AA 对比度基线，且在开启系统「减弱动态」或高对比度时自动适配。',
+                style: t.typography.bodyMuted,
               ),
             ],
           ),

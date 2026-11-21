@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -12,12 +13,13 @@ class ShortcutsPage extends StatelessWidget {
   const ShortcutsPage({super.key});
 
   /// 终端画布直接处理的物理按键。
-  static const List<(String, String)> _terminalKeys = <(String, String)>[
-    ('Enter / 小键盘 Enter', '提交当前行'),
-    ('Backspace', '删除前一个字符'),
-    ('Tab', '补全或插入制表符'),
-    ('Esc', '发送转义序列'),
-    ('↑ / ↓ / ← / →', '方向键与历史浏览'),
+  static const List<(String, String, IconData)> _terminalKeys =
+      <(String, String, IconData)>[
+    ('Enter / 小键盘 Enter', '提交当前行', Icons.keyboard_return_rounded),
+    ('Backspace', '删除前一个字符', Icons.backspace_outlined),
+    ('Tab', '补全或插入制表符', Icons.keyboard_tab_rounded),
+    ('Esc', '发送转义序列', Icons.exit_to_app_rounded),
+    ('↑ / ↓ / ← / →', '方向键与历史浏览', Icons.open_with_rounded),
   ];
 
   /// 终端快捷键盘上的按键。
@@ -41,62 +43,130 @@ class ShortcutsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
+    final sectionStyle = t.typography.label.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: c.contentSecondary,
+    );
 
     return OxPageScaffold(
       title: '键盘快捷键',
       subtitle: '终端按键与外接键盘支持',
       children: [
+        Text('终端画布物理按键', style: sectionStyle),
+        SizedBox(height: sp.xs),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
-            children: _terminalKeys
-                .map(
-                  (e) => OxListTile(
-                    title: e.$2,
-                    trailing: OxBadge(label: e.$1),
+            children: [
+              for (var i = 0; i < _terminalKeys.length; i++)
+                OxListTile(
+                  leading: Icon(
+                    _terminalKeys[i].$3,
+                    size: 19,
+                    color: c.contentSecondary,
                   ),
-                )
-                .toList(),
+                  title: _terminalKeys[i].$2,
+                  showDivider: i < _terminalKeys.length - 1,
+                  trailing: _KeycapBadge(label: _terminalKeys[i].$1),
+                ),
+            ],
           ),
         ),
         SizedBox(height: sp.md),
+        Text('终端快捷键盘', style: sectionStyle),
+        SizedBox(height: sp.xs),
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('终端快捷键盘', style: t.typography.cardTitle),
-              SizedBox(height: sp.xs),
               Text(
-                '终端页底部可切换这些按键，顺序可在终端设置里调整。',
+                '终端页底部可切换这些按键，可在终端设置调整顺序。',
                 style: t.typography.bodyMuted,
               ),
               SizedBox(height: sp.sm),
               Wrap(
-                spacing: sp.xs,
-                runSpacing: sp.xs,
-                children: _shortcutPad
-                    .map((k) => OxBadge(label: k))
-                    .toList(),
+                spacing: 8,
+                runSpacing: 8,
+                children:
+                    _shortcutPad.map((k) => _KeycapBadge(label: k)).toList(),
               ),
             ],
           ),
         ),
         SizedBox(height: sp.md),
         OxCard(
-          child: Column(
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('全局快捷键', style: t.typography.cardTitle),
-              SizedBox(height: sp.xs),
-              Text(
-                '当前版本没有绑定全局快捷键。搜索、新建会话等操作请用界面按钮。',
-                style: t.typography.bodyMuted,
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.info_outline_rounded,
+                  size: 19,
+                  color: c.contentSecondary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('全局快捷键', style: t.typography.cardTitle),
+                    SizedBox(height: sp.xxs),
+                    Text(
+                      '当前版本没有绑定全局快捷键。搜索、新建会话等操作请用界面按钮。',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _KeycapBadge extends StatelessWidget {
+  const _KeycapBadge({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final OxThemeTokens t = OxThemeScope.of(context);
+    final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: isDark
+            ? c.surfaceMuted.withValues(alpha: 0.92)
+            : Color.lerp(c.surfaceElevated, c.canvas, 0.35),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(
+          color: c.borderStrong.withValues(alpha: isDark ? 0.50 : 0.42),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: c.borderStrong.withValues(alpha: isDark ? 0.35 : 0.22),
+            offset: const Offset(0, 1.5),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Text(
+        label,
+        style: t.typography.mono.copyWith(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: c.contentPrimary,
+        ),
+      ),
     );
   }
 }

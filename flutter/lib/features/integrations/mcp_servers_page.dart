@@ -131,13 +131,19 @@ class _McpServersPageState extends State<McpServersPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final configs = _configs;
     final hasLive = widget.providers != null;
-    final runningCount = configs.where((c) {
-      final svc = _processes[c.id];
+    final runningCount = configs.where((cfg) {
+      final svc = _processes[cfg.id];
       return svc?.status == OxMcpProcessStatus.running;
     }).length;
+    final sectionStyle = t.typography.label.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: c.contentSecondary,
+    );
 
     return OxPageScaffold(
       title: 'MCP 服务器管理',
@@ -150,16 +156,39 @@ class _McpServersPageState extends State<McpServersPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('服务器配置', style: t.typography.cardTitle),
-                SizedBox(height: sp.xs),
-                Text(
-                  '配置保存在本地，重启后保留。停用的服务器不会被启动。',
-                  style: t.typography.bodyMuted,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        Icons.hub_outlined,
+                        size: 20,
+                        color: c.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('服务器配置', style: t.typography.cardTitle),
+                          SizedBox(height: sp.xxs),
+                          Text(
+                            '配置保存在本地，重启后保留。停用的服务器不会被启动。',
+                            style: t.typography.bodyMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
                 SizedBox(height: sp.sm),
                 OxButton(
                   label: '添加服务器',
+                  icon: Icons.add_rounded,
                   tone: OxButtonTone.tintedCapsule,
+                  size: OxButtonSize.compact,
                   onPressed: _addServer,
                 ),
               ],
@@ -169,11 +198,42 @@ class _McpServersPageState extends State<McpServersPage> {
         ],
         if (configs.isEmpty)
           OxCard(
-            child: Text('还没有 MCP 服务器，点击上方添加。', style: t.typography.bodyMuted),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.dns_outlined,
+                    size: 20,
+                    color: c.contentSecondary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('还没有 MCP 服务器，点击上方添加。', style: t.typography.cardTitle),
+                      SizedBox(height: sp.xxs),
+                      Text(
+                        '支持本地 stdio 进程与 SSE 模型上下文协议端点。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           )
-        else
+        else ...[
+          Text('已配置节点', style: sectionStyle),
+          SizedBox(height: sp.xs),
           ...configs.map((config) {
             final svc = _processFor(config);
+            final cmdLine = config.arguments.isEmpty
+                ? config.command
+                : '${config.command} ${config.arguments.join(' ')}';
             return Padding(
               padding: EdgeInsets.only(bottom: sp.sm),
               child: OxCard(
@@ -182,12 +242,23 @@ class _McpServersPageState extends State<McpServersPage> {
                   children: [
                     Row(
                       children: [
+                        Icon(
+                          Icons.terminal_rounded,
+                          size: 18,
+                          color: config.enabled
+                              ? c.contentPrimary
+                              : c.contentSecondary,
+                        ),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             config.name,
                             style: t.typography.cardTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        const SizedBox(width: 8),
                         OxBadge(
                           label: config.enabled
                               ? _statusLabel(svc.status)
@@ -198,42 +269,56 @@ class _McpServersPageState extends State<McpServersPage> {
                         ),
                       ],
                     ),
+                    if (config.description.isNotEmpty) ...[
+                      SizedBox(height: sp.xs),
+                      Text(
+                        config.description,
+                        style: t.typography.bodyMuted,
+                      ),
+                    ],
                     SizedBox(height: sp.xs),
-                    Text(
-                      '${config.description} · ${config.command} '
-                      '${config.arguments.join(' ')}',
-                      style: t.typography.bodyMuted,
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.surfaceMuted.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: c.borderDefault.withValues(alpha: 0.65),
+                        ),
+                      ),
+                      child: Text(
+                        '\$ $cmdLine',
+                        style: t.typography.mono.copyWith(
+                          fontSize: 11.5,
+                          color: c.contentSecondary,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     if (svc.lastError != null) ...[
                       SizedBox(height: sp.xs),
                       Text(
                         svc.lastError!,
                         style: t.typography.topBarSubtitle
-                            .copyWith(color: t.colors.danger),
+                            .copyWith(color: c.danger),
                       ),
                     ],
                     SizedBox(height: sp.sm),
                     Wrap(
-                      spacing: sp.sm,
-                      runSpacing: sp.sm,
+                      spacing: sp.xs + 2,
+                      runSpacing: sp.xs + 2,
                       children: [
-                        OxButton(
-                          label: config.enabled ? '停用' : '启用',
-                          tone: OxButtonTone.secondary,
-                          onPressed: hasLive
-                              ? () {
-                                  widget.providers!.setMcpServerEnabled(
-                                    config.id,
-                                    !config.enabled,
-                                  );
-                                }
-                              : null,
-                        ),
                         OxButton(
                           label: svc.status == OxMcpProcessStatus.running
                               ? '停止'
                               : '启动',
                           tone: OxButtonTone.tintedCapsule,
+                          size: OxButtonSize.compact,
                           onPressed: config.enabled
                               ? () async {
                                   if (svc.status ==
@@ -249,6 +334,7 @@ class _McpServersPageState extends State<McpServersPage> {
                         OxButton(
                           label: '重启',
                           tone: OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
                           onPressed: config.enabled
                               ? () async {
                                   await svc.restart();
@@ -256,10 +342,24 @@ class _McpServersPageState extends State<McpServersPage> {
                                 }
                               : null,
                         ),
+                        OxButton(
+                          label: config.enabled ? '停用' : '启用',
+                          tone: OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
+                          onPressed: hasLive
+                              ? () {
+                                  widget.providers!.setMcpServerEnabled(
+                                    config.id,
+                                    !config.enabled,
+                                  );
+                                }
+                              : null,
+                        ),
                         if (hasLive)
                           OxButton(
                             label: '删除',
-                            tone: OxButtonTone.secondary,
+                            tone: OxButtonTone.ghost,
+                            size: OxButtonSize.compact,
                             onPressed: () => _removeServer(config),
                           ),
                       ],
@@ -269,6 +369,7 @@ class _McpServersPageState extends State<McpServersPage> {
               ),
             );
           }),
+        ],
       ],
     );
   }

@@ -60,6 +60,7 @@ class _FileTransferPageState extends State<FileTransferPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final providers = widget.providers;
     final records = _records;
@@ -76,12 +77,27 @@ class _FileTransferPageState extends State<FileTransferPage> {
             title: '上传 ox_tokens.dart 到容器',
             progress: 0.78,
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: sp.md),
+          Text(
+            '近期完成',
+            style: t.typography.label.copyWith(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: c.contentSecondary,
+            ),
+          ),
+          SizedBox(height: sp.xs),
           OxCard(
             padding: EdgeInsets.zero,
             child: OxListTile(
+              leading: Icon(
+                Icons.download_rounded,
+                size: 20,
+                color: c.contentSecondary,
+              ),
               title: '下载 render_report.json',
               subtitle: '已完成 · 184 KB',
+              showDivider: false,
               trailing: const OxBadge(
                 label: '完成',
                 tone: OxBadgeTone.success,
@@ -96,33 +112,53 @@ class _FileTransferPageState extends State<FileTransferPage> {
             actionLabel: '返回',
             onAction: () => Navigator.of(context).maybePop(),
           )
-        else
+        else ...[
+          Text(
+            '传输队列与历史',
+            style: t.typography.label.copyWith(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: c.contentSecondary,
+            ),
+          ),
+          SizedBox(height: sp.xs),
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (final r in records)
+                for (var i = 0; i < records.length; i++)
                   OxListTile(
-                    title: '${r.direction.label} ${r.name}',
-                    subtitle: r.failed
-                        ? '失败 · ${r.error}'
-                        : r.done
-                            ? '已完成 · ${r.sizeLabel}'
-                            : '${(r.progress * 100).round()}% · ${r.sizeLabel}',
+                    leading: Icon(
+                      records[i].direction == OxTransferDirection.upload
+                          ? Icons.upload_rounded
+                          : Icons.download_rounded,
+                      size: 20,
+                      color: records[i].failed ? c.danger : c.contentSecondary,
+                    ),
+                    title: '${records[i].direction.label} ${records[i].name}',
+                    subtitle: records[i].failed
+                        ? '失败 · ${records[i].error}'
+                        : records[i].done
+                            ? '已完成 · ${records[i].sizeLabel}'
+                            : '${(records[i].progress * 100).round()}% · ${records[i].sizeLabel}',
+                    showDivider: i < records.length - 1,
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        OxBadge(label: _statusLabel(r), tone: _tone(r)),
+                        OxBadge(
+                          label: _statusLabel(records[i]),
+                          tone: _tone(records[i]),
+                        ),
                         SizedBox(width: sp.xs),
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () => _remove(r.id),
+                          onTap: () => _remove(records[i].id),
                           child: Padding(
                             padding: EdgeInsets.all(sp.xs),
                             child: Icon(
                               Icons.close,
                               size: 14,
-                              color: t.colors.inkMuted,
+                              color: c.inkMuted,
                             ),
                           ),
                         ),
@@ -132,6 +168,7 @@ class _FileTransferPageState extends State<FileTransferPage> {
               ],
             ),
           ),
+        ],
       ],
     );
   }

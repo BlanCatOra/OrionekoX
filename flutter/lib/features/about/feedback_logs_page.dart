@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -94,6 +95,7 @@ class _FeedbackLogsPageState extends State<FeedbackLogsPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final hasLive = widget.providers != null;
     final report = _report;
@@ -102,39 +104,124 @@ class _FeedbackLogsPageState extends State<FeedbackLogsPage> {
       title: '反馈与日志',
       subtitle: '导出前自动脱敏',
       children: [
-        OxTextField(
-          label: '问题描述',
-          hint: '描述复现步骤与页面名称…',
-          maxLines: 4,
-          controller: _description,
-        ),
-        SizedBox(height: sp.sm),
-        OxButton(
-          label: _running ? '正在收集…' : '打包脱敏日志并反馈',
-          expanded: true,
-          onPressed: hasLive && !_running ? _collect : null,
-        ),
-        if (!hasLive) ...[
-          SizedBox(height: sp.xs),
-          Text(
-            '未接入诊断服务，无法生成报告。',
-            style: t.typography.bodyMuted,
+        OxCard(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.shield_outlined,
+                  size: 19,
+                  color: c.statusSuccess,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('自动脱敏保障', style: t.typography.cardTitle),
+                    SizedBox(height: sp.xxs),
+                    Text(
+                      '报告仅收集本机诊断摘要，所有密钥与令牌字段均自动打码，不会附带对话正文。',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              OxTextField(
+                label: '问题描述',
+                hint: '描述复现步骤与页面名称…',
+                maxLines: 4,
+                controller: _description,
+              ),
+              SizedBox(height: sp.sm),
+              OxButton(
+                label: _running ? '正在收集…' : '打包脱敏日志并反馈',
+                icon: Icons.summarize_outlined,
+                busy: _running,
+                expanded: true,
+                onPressed: hasLive && !_running ? _collect : null,
+              ),
+              if (!hasLive) ...[
+                SizedBox(height: sp.xs),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 14,
+                      color: c.contentSecondary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '未接入诊断服务，无法生成报告。',
+                        style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
         if (report != null) ...[
           SizedBox(height: sp.md),
           OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('脱敏报告', style: t.typography.cardTitle),
-                SizedBox(height: sp.xs),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('脱敏报告', style: t.typography.cardTitle),
+                    ),
+                    OxButton(
+                      label: '复制全文',
+                      icon: Icons.copy_rounded,
+                      tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: report));
+                        if (!context.mounted) return;
+                        OxToast.show(context, '已复制脱敏报告');
+                      },
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.xxs),
                 Text(
                   '没有远端反馈通道，报告在此展示，请自行复制。',
                   style: t.typography.bodyMuted,
                 ),
                 SizedBox(height: sp.sm),
-                SelectableText(report, style: t.typography.mono),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: c.surfaceMuted.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: c.borderDefault.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  child: SelectableText(
+                    report,
+                    style: t.typography.mono.copyWith(
+                      fontSize: 12.0,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

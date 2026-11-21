@@ -105,6 +105,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final providers = widget.providers;
     final service = providers?.containerService;
@@ -113,7 +114,8 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     final state = service?.state ?? OxContainerState.ready;
     final running = service?.isRunning ?? _demoRunning;
     final error = service?.error ?? '';
-    final diagnostics = service?.diagnostics ?? '磁盘占用 1.8 GB · Python 3.12 / Node 22 已就绪';
+    final diagnostics =
+        service?.diagnostics ?? '磁盘占用 1.8 GB · Python 3.12 / Node 22 已就绪';
 
     return OxPageScaffold(
       title: '容器管理',
@@ -128,27 +130,66 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
             children: [
               Row(
                 children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: state.usable && running
+                          ? c.accentSoft
+                          : c.surfaceMuted,
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(
+                      Icons.inventory_2_outlined,
+                      size: 20,
+                      color: state.usable && running
+                          ? c.accent
+                          : c.contentSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Text('沙箱容器状态', style: t.typography.cardTitle),
                   ),
+                  const SizedBox(width: 8),
                   OxBadge(
                     label: state.label,
                     tone: _stateTone(state),
                   ),
                 ],
               ),
-              SizedBox(height: sp.xs),
-              Text(diagnostics, style: t.typography.bodyMuted),
+              SizedBox(height: sp.sm),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: c.surfaceMuted.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: c.borderDefault.withValues(alpha: 0.65),
+                  ),
+                ),
+                child: Text(
+                  diagnostics,
+                  style: t.typography.mono.copyWith(
+                    fontSize: 12.0,
+                    color: c.contentSecondary,
+                  ),
+                ),
+              ),
               if (error.isNotEmpty) ...[
                 SizedBox(height: sp.xs),
                 Text(
                   error,
-                  style: t.typography.bodyMuted.copyWith(color: t.colors.danger),
+                  style: t.typography.bodyMuted.copyWith(color: c.danger),
                 ),
               ],
               // 系统限制按实际状态显示。
               if (providers != null) ...[
-                SizedBox(height: sp.xs),
+                SizedBox(height: sp.sm),
                 Text(
                   _limitationText(state, running),
                   style: t.typography.bodyMuted,
@@ -162,6 +203,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                   if (state == OxContainerState.none)
                     OxButton(
                       label: _busy ? '安装中…' : '安装容器',
+                      icon: Icons.download_rounded,
                       busy: _busy,
                       onPressed: _busy ? null : _install,
                     ),
@@ -180,6 +222,9 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                   if (state.usable)
                     OxButton(
                       label: running ? '停止容器' : '启动容器',
+                      icon: running
+                          ? Icons.stop_rounded
+                          : Icons.play_arrow_rounded,
                       busy: _busy,
                       onPressed: _busy ? null : _toggleRunning,
                     ),
@@ -201,6 +246,36 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                       ),
                     ),
                 ],
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.shield_outlined,
+                  size: 18,
+                  color: c.contentSecondary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('隔离与挂载策略', style: t.typography.cardTitle),
+                    SizedBox(height: sp.xxs),
+                    Text(
+                      '容器仅挂载当前工作区目录，隔离运行时状态与历史归档相互独立。',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

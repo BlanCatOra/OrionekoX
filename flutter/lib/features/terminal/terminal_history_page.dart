@@ -50,6 +50,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final providers = widget.providers;
 
@@ -59,13 +60,27 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           ? '已关闭会话的输出归档'
           : '共 ${_entries.length} 条记录',
       children: [
-        if (providers == null)
+        if (providers == null) ...[
+          Text(
+            '历史执行归档',
+            style: t.typography.label.copyWith(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: c.contentSecondary,
+            ),
+          ),
+          SizedBox(height: sp.xs),
           // 演示数据：仅在没有 providers 时使用。
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
                 OxListTile(
+                  leading: Icon(
+                    Icons.terminal_rounded,
+                    size: 19,
+                    color: c.contentSecondary,
+                  ),
                   title: 'flutter analyze && flutter test',
                   subtitle: '今天 19:01 · 退出码 0',
                   trailing: const OxBadge(
@@ -75,15 +90,29 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
                   onTap: () => OxSheet.show<void>(
                     context,
                     title: '输出回放',
-                    child: Text(
-                      'No issues found! All 33 nodes verified.',
-                      style: t.typography.mono,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: c.surfaceMuted.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'No issues found! All 33 nodes verified.',
+                        style: t.typography.mono,
+                      ),
                     ),
                   ),
                 ),
                 OxListTile(
+                  leading: Icon(
+                    Icons.terminal_rounded,
+                    size: 19,
+                    color: c.contentSecondary,
+                  ),
                   title: 'docker ps -a',
                   subtitle: '昨天 22:14 · 退出码 0',
+                  showDivider: false,
                   trailing: const OxBadge(
                     label: '成功',
                     tone: OxBadgeTone.success,
@@ -92,42 +121,58 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
                 ),
               ],
             ),
-          )
-        else if (_entries.isEmpty)
+          ),
+        ] else if (_entries.isEmpty)
           OxEmptyState(
             title: '暂无终端历史',
             actionHint: '关闭终端会话后，命令与输出会归档到这里。',
             actionLabel: '返回',
             onAction: () => Navigator.of(context).maybePop(),
           )
-        else
+        else ...[
+          Text(
+            '历史执行归档',
+            style: t.typography.label.copyWith(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: c.contentSecondary,
+            ),
+          ),
+          SizedBox(height: sp.xs),
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (final entry in _entries)
+                for (var i = 0; i < _entries.length; i++)
                   OxListTile(
-                    title: entry.command,
-                    subtitle: '${entry.at} · 退出码 ${entry.exitCode}',
+                    leading: Icon(
+                      Icons.terminal_rounded,
+                      size: 19,
+                      color: _entries[i].ok ? c.contentSecondary : c.danger,
+                    ),
+                    title: _entries[i].command,
+                    subtitle:
+                        '${_entries[i].at} · 退出码 ${_entries[i].exitCode}',
+                    showDivider: i < _entries.length - 1,
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         OxBadge(
-                          label: entry.ok ? '成功' : '失败',
-                          tone: entry.ok
+                          label: _entries[i].ok ? '成功' : '失败',
+                          tone: _entries[i].ok
                               ? OxBadgeTone.success
                               : OxBadgeTone.danger,
                         ),
                         SizedBox(width: sp.xs),
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () => _remove(entry.id),
+                          onTap: () => _remove(_entries[i].id),
                           child: Padding(
                             padding: EdgeInsets.all(sp.xs),
                             child: Icon(
                               Icons.close,
                               size: 14,
-                              color: t.colors.inkMuted,
+                              color: c.inkMuted,
                             ),
                           ),
                         ),
@@ -139,27 +184,47 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            entry.command,
-                            style: t.typography.mono.copyWith(
-                              color: t.colors.accent,
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: c.surfaceMuted.withValues(alpha: 0.72),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: c.borderDefault.withValues(alpha: 0.65),
+                              ),
                             ),
-                          ),
-                          SizedBox(height: sp.sm),
-                          Text(
-                            entry.output.isEmpty ? '（无输出）' : entry.output,
-                            style: t.typography.mono,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '\$ ${_entries[i].command}',
+                                  style: t.typography.mono.copyWith(
+                                    color: c.accent,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                SizedBox(height: sp.xs),
+                                Text(
+                                  _entries[i].output.isEmpty
+                                      ? '（无输出）'
+                                      : _entries[i].output,
+                                  style: t.typography.mono,
+                                ),
+                              ],
+                            ),
                           ),
                           SizedBox(height: sp.md),
                           // 只复制到剪贴板，不在终端里执行：
                           // 历史显示与命令执行必须分开操作。
                           OxButton(
                             label: '复制命令',
+                            icon: Icons.copy_rounded,
                             tone: OxButtonTone.secondary,
                             expanded: true,
                             onPressed: () async {
                               await Clipboard.setData(
-                                ClipboardData(text: entry.command),
+                                ClipboardData(text: _entries[i].command),
                               );
                               if (!context.mounted) return;
                               Navigator.of(context).maybePop();
@@ -177,6 +242,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               ],
             ),
           ),
+        ],
       ],
     );
   }

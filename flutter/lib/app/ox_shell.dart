@@ -1782,6 +1782,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       OxListTile(
                         leading: _settingsIcon(t, Icons.animation_rounded),
                         title: '减弱动效',
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.appearanceMotion),
                         trailing: OxSwitch(
                           value: reduceMotion,
                           semanticLabel: '减弱动效',

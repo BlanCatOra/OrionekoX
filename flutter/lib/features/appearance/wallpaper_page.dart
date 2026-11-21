@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -42,11 +43,28 @@ class _WallpaperPageState extends State<WallpaperPage> {
     (key: 'settings', label: '设置页强度'),
   ];
 
-  static const List<String> _presets = <String>[
-    '纸张纹理',
-    '深色渐变',
-    '蓝色棱纹',
-    '纯色无背景',
+  static const List<({String name, String hint, List<Color> gradient})>
+      _presetCards = <({String name, String hint, List<Color> gradient})>[
+    (
+      name: '纸张纹理',
+      hint: '温润米白纤维底纹',
+      gradient: <Color>[Color(0xFFF6F1E6), Color(0xFFE7DEC9)],
+    ),
+    (
+      name: '深色渐变',
+      hint: '深空曜石柔光过渡',
+      gradient: <Color>[Color(0xFF1A202C), Color(0xFF0E1117)],
+    ),
+    (
+      name: '蓝色棱纹',
+      hint: '冷调靛蓝光学折纹',
+      gradient: <Color>[Color(0xFF1E3A5F), Color(0xFF0F2038)],
+    ),
+    (
+      name: '纯色无背景',
+      hint: '纯净画布零干扰',
+      gradient: <Color>[Color(0xFFEDE8DC), Color(0xFFEDE8DC)],
+    ),
   ];
 
   @override
@@ -150,8 +168,14 @@ class _WallpaperPageState extends State<WallpaperPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final hasCustom = _customPath.isNotEmpty;
+    final sectionStyle = t.typography.label.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: c.contentSecondary,
+    );
 
     return OxPageScaffold(
       title: '壁纸与背景',
@@ -161,13 +185,34 @@ class _WallpaperPageState extends State<WallpaperPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('全局壁纸来源', style: t.typography.cardTitle),
-              SizedBox(height: sp.xs),
-              Text(
-                hasCustom ? _customPath : '当前使用内置预设：$_presetName',
-                style: t.typography.bodyMuted,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(
+                      Icons.wallpaper_outlined,
+                      size: 20,
+                      color: c.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('全局壁纸来源', style: t.typography.cardTitle),
+                        SizedBox(height: sp.xxs),
+                        Text(
+                          hasCustom ? _customPath : '当前使用内置预设：$_presetName',
+                          style: t.typography.bodyMuted,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
               SizedBox(height: sp.sm),
               Wrap(
@@ -176,12 +221,15 @@ class _WallpaperPageState extends State<WallpaperPage> {
                 children: [
                   OxButton(
                     label: '上传自定义壁纸',
+                    icon: Icons.upload_file_outlined,
+                    size: OxButtonSize.compact,
                     onPressed: _pickWallpaperImage,
                   ),
                   if (hasCustom)
                     OxButton(
                       label: '清除自定义图',
                       tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
                       onPressed: () => _setCustomPath(''),
                     ),
                 ],
@@ -190,22 +238,12 @@ class _WallpaperPageState extends State<WallpaperPage> {
           ),
         ),
         SizedBox(height: sp.md),
-        Wrap(
-          spacing: sp.sm,
-          runSpacing: sp.sm,
-          children: _presets.map((p) {
-            final selected = !hasCustom && _presetName == p;
-            return OxButton(
-              label: p,
-              tone: selected ? OxButtonTone.primary : OxButtonTone.secondary,
-              onPressed: () {
-                if (hasCustom) _setCustomPath('');
-                _setPreset(p);
-              },
-            );
-          }).toList(),
-        ),
+        Text('内置材质预设', style: sectionStyle),
+        SizedBox(height: sp.xs),
+        _buildPresetGrid(t, hasCustom),
         SizedBox(height: sp.md),
+        Text('混色与景深模糊', style: sectionStyle),
+        SizedBox(height: sp.xs),
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -242,11 +280,15 @@ class _WallpaperPageState extends State<WallpaperPage> {
               Row(
                 children: [
                   Expanded(
-                    child: Text('各页面独立强度（默认 100%）', style: t.typography.cardTitle),
+                    child: Text(
+                      '各页面独立强度（默认 100%）',
+                      style: t.typography.cardTitle,
+                    ),
                   ),
                   OxButton(
                     label: '重置',
                     tone: OxButtonTone.ghost,
+                    size: OxButtonSize.compact,
                     onPressed: () {
                       final providers = widget.providers;
                       if (providers != null) {
@@ -279,6 +321,99 @@ class _WallpaperPageState extends State<WallpaperPage> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPresetGrid(OxThemeTokens t, bool hasCustom) {
+    final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 10.0;
+        final itemWidth = (constraints.maxWidth - gap) / 2;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: _presetCards.map((preset) {
+            final selected = !hasCustom && _presetName == preset.name;
+            return SizedBox(
+              width: itemWidth,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (hasCustom) _setCustomPath('');
+                  _setPreset(preset.name);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? c.accentSoft.withValues(alpha: isDark ? 0.38 : 0.65)
+                        : c.surfaceElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: selected ? c.accent : c.borderDefault,
+                      width: selected ? 1.5 : 1.0,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        height: 44,
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(9),
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: preset.gradient,
+                          ),
+                          border: Border.all(
+                            color: c.borderStrong.withValues(alpha: 0.25),
+                          ),
+                        ),
+                        alignment: Alignment.topRight,
+                        padding: const EdgeInsets.all(6),
+                        child: selected
+                            ? Container(
+                                width: 18,
+                                height: 18,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: c.accent,
+                                ),
+                                child: Icon(
+                                  Icons.check_rounded,
+                                  size: 12,
+                                  color: c.accentOn,
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        preset.name,
+                        style: t.typography.cardTitle.copyWith(fontSize: 13.5),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        preset.hint,
+                        style: t.typography.bodyMuted.copyWith(fontSize: 11.5),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        );
+      },
     );
   }
 }

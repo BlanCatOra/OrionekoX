@@ -54,6 +54,7 @@ class _ExternalConnectionsPageState extends State<ExternalConnectionsPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final providers = widget.providers;
     final hasLive = providers != null;
@@ -64,12 +65,27 @@ class _ExternalConnectionsPageState extends State<ExternalConnectionsPage> {
       title: '外部连接',
       subtitle: hasLive ? '本应用记录的配对状态' : '局域网主机与设备配对',
       children: [
+        Text(
+          '无线调试与局域网连接',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: c.contentSecondary,
+          ),
+        ),
+        SizedBox(height: sp.xs),
         if (!hasLive)
           OxCard(
             padding: EdgeInsets.zero,
             child: OxListTile(
+              leading: Icon(
+                Icons.wifi_tethering_rounded,
+                size: 20,
+                color: c.statusSuccess,
+              ),
               title: 'home-server.local:8080',
               subtitle: '已配对 · mTLS 校验通过（演示数据）',
+              showDivider: false,
               trailing: const OxBadge(
                 label: '已连接',
                 tone: OxBadgeTone.success,
@@ -80,8 +96,14 @@ class _ExternalConnectionsPageState extends State<ExternalConnectionsPage> {
           OxCard(
             padding: EdgeInsets.zero,
             child: OxListTile(
+              leading: Icon(
+                Icons.wifi_tethering_rounded,
+                size: 20,
+                color: record.hasTarget ? c.accent : c.contentSecondary,
+              ),
               title: record.hasTarget ? record.target : '尚未配对',
               subtitle: record.note,
+              showDivider: false,
               trailing: OxBadge(
                 label: record.state.label,
                 tone: _tone(record.state),
@@ -90,24 +112,41 @@ class _ExternalConnectionsPageState extends State<ExternalConnectionsPage> {
           ),
           SizedBox(height: sp.md),
           OxCard(
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('状态来源', style: t.typography.cardTitle),
-                SizedBox(height: sp.xs),
-                Text(
-                  '这里显示的是本应用自己的记录，不是系统权威状态。'
-                  '在系统设置里取消配对时，本应用不会自动知道。',
-                  style: t.typography.bodyMuted,
-                ),
-                if (record.hasTarget) ...[
-                  SizedBox(height: sp.sm),
-                  OxButton(
-                    label: '清除配对记录',
-                    tone: OxButtonTone.secondary,
-                    onPressed: () => providers.clearWirelessPairing(),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.info_outline_rounded,
+                    size: 19,
+                    color: c.contentSecondary,
                   ),
-                ],
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('状态来源', style: t.typography.cardTitle),
+                      SizedBox(height: sp.xxs),
+                      Text(
+                        '这里显示的是本应用自己的记录，不是系统权威状态。'
+                        '在系统设置里取消配对时，本应用不会自动知道。',
+                        style: t.typography.bodyMuted,
+                      ),
+                      if (record.hasTarget) ...[
+                        SizedBox(height: sp.sm),
+                        OxButton(
+                          label: '清除配对记录',
+                          tone: OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
+                          onPressed: () => providers.clearWirelessPairing(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

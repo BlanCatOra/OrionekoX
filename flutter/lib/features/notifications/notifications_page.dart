@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 enum _VoiceStage {
@@ -150,6 +150,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
+    final sectionStyle = t.typography.label.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: c.contentSecondary,
+    );
 
     return Scaffold(
       backgroundColor: c.canvas,
@@ -161,8 +166,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
               child: ListView(
                 padding: EdgeInsets.all(sp.pageHorizontal),
                 children: [
-                  Text('进行中任务与通知', style: t.typography.sectionTitle),
-                  SizedBox(height: sp.sm),
+                  Text('进行中任务与通知', style: sectionStyle),
+                  SizedBox(height: sp.xs),
                   const OxLoadingState(
                     title: '代码库索引同步',
                     progress: 0.72,
@@ -172,15 +177,32 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Row(
+                        Row(
                           children: [
-                            Expanded(child: Text('审批待办：写入 workspace_config.json')),
-                            OxBadge(label: '等待确认', tone: OxBadgeTone.warning),
+                            Icon(
+                              Icons.approval_outlined,
+                              size: 19,
+                              color: c.statusWarning,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '审批待办：写入 workspace_config.json',
+                                style: t.typography.cardTitle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const OxBadge(
+                              label: '等待确认',
+                              tone: OxBadgeTone.warning,
+                            ),
                           ],
                         ),
                         SizedBox(height: sp.xs),
-                        Text('来源：Agent architect · 目标：本地工作区',
-                            style: t.typography.topBarSubtitle),
+                        Text(
+                          '来源：Agent architect · 目标：本地工作区',
+                          style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+                        ),
                         SizedBox(height: sp.sm),
                         Wrap(
                           spacing: sp.sm,
@@ -202,18 +224,26 @@ class _NotificationsPageState extends State<NotificationsPage> {
                       ],
                     ),
                   ),
-                  SizedBox(height: sp.sectionGap),
-                  Text('语音链路与系统媒体协调', style: t.typography.sectionTitle),
-                  SizedBox(height: sp.sm),
+                  SizedBox(height: sp.md),
+                  Text('语音链路与系统媒体协调', style: sectionStyle),
+                  SizedBox(height: sp.xs),
                   OxCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
+                            Icon(
+                              Icons.graphic_eq_rounded,
+                              size: 19,
+                              color: c.accent,
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
-                              child: Text('语音交互链状态',
-                                  style: t.typography.cardTitle),
+                              child: Text(
+                                '语音交互链状态',
+                                style: t.typography.cardTitle,
+                              ),
                             ),
                             OxBadge(
                               label: _voiceStageLabel(_displayStage),
@@ -266,6 +296,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     child: Column(
                       children: [
                         OxListTile(
+                          leading: Icon(
+                            Icons.mic_none_rounded,
+                            size: 20,
+                            color: _micGranted ? c.accent : c.contentSecondary,
+                          ),
                           title: '麦克风录音权限',
                           subtitle: _micGranted ? '已授权' : '未授权（点击开启）',
                           trailing: OxSwitch(
@@ -275,6 +310,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           ),
                         ),
                         OxListTile(
+                          leading: Icon(
+                            Icons.phone_in_talk_outlined,
+                            size: 20,
+                            color: c.contentSecondary,
+                          ),
                           title: '音频焦点与来电暂停',
                           subtitle:
                               '焦点 ${_audioFocusActive ? '占用' : '释放'} · 来电自动暂停 ${_pauseOnCall ? '开启' : '关闭'}',
@@ -285,6 +325,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           ),
                         ),
                         OxListTile(
+                          leading: Icon(
+                            Icons.bluetooth_audio_rounded,
+                            size: 20,
+                            color: c.contentSecondary,
+                          ),
                           title: '蓝牙耳机路由与锁屏控制',
                           subtitle:
                               '${_bluetoothRoute ? '蓝牙设备优先' : '扬声器/有线耳机'} · 锁屏控件 ${_lockScreenControls ? '显示' : '隐藏'}',
@@ -292,20 +337,26 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           trailing: OxSwitch(
                             value: _bluetoothRoute,
                             semanticLabel: '蓝牙耳机路由与锁屏控制',
-                            onChanged: (v) => setState(() => _bluetoothRoute = v),
+                            onChanged: (v) =>
+                                setState(() => _bluetoothRoute = v),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  SizedBox(height: sp.sectionGap),
-                  Text('后台策略与安静时段', style: t.typography.sectionTitle),
-                  SizedBox(height: sp.sm),
+                  SizedBox(height: sp.md),
+                  Text('后台策略与安静时段', style: sectionStyle),
+                  SizedBox(height: sp.xs),
                   OxCard(
                     padding: EdgeInsets.zero,
                     child: Column(
                       children: [
                         OxListTile(
+                          leading: Icon(
+                            Icons.schedule_rounded,
+                            size: 20,
+                            color: c.contentSecondary,
+                          ),
                           title: '允许后台运行定时任务',
                           subtitle: '频率：每 6 小时 · 预算上限 50k tok/日',
                           trailing: OxSwitch(
@@ -316,6 +367,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           ),
                         ),
                         OxListTile(
+                          leading: Icon(
+                            Icons.bedtime_outlined,
+                            size: 20,
+                            color: c.contentSecondary,
+                          ),
                           title: '安静时段 23:00–07:00',
                           subtitle: _quietHoursEnabled ? '仅静默记录，不弹窗' : '正常提醒',
                           showDivider: false,
@@ -359,7 +415,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '语音状态：${_voiceStageLabel(_voiceStage)} · 后台${_backgroundAllowed ? '运行' : '受限'}',
+                  '语音状态：${_voiceStageLabel(_displayStage)} · 后台${_backgroundAllowed ? '运行' : '受限'}',
                   style: t.typography.topBarSubtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -375,9 +431,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
         decoration: BoxDecoration(
-          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          color: c.actionSurface,
           border: Border(
-            bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+            bottom: BorderSide(color: c.borderDefault.withValues(alpha: 0.78)),
           ),
         ),
         child: inner,

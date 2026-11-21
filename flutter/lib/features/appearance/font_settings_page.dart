@@ -16,6 +16,14 @@ class FontSettingsPage extends StatefulWidget {
 
 class _FontSettingsPageState extends State<FontSettingsPage> {
   double _lineHeight = 1.45;
+  double _localScale = 1.0;
+
+  static const List<(double, String)> _scalePresets = <(double, String)>[
+    (0.85, '紧凑'),
+    (1.00, '标准'),
+    (1.15, '舒适'),
+    (1.30, '大字'),
+  ];
 
   @override
   void initState() {
@@ -34,7 +42,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
   }
 
   /// 当前字号缩放：有 providers 时读真实状态。
-  double get _scale => widget.providers?.fontScale ?? 1.0;
+  double get _scale => widget.providers?.fontScale ?? _localScale;
 
   /// 修改字号缩放：有 providers 时写回。
   void _setScale(double value) {
@@ -43,39 +51,114 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
       providers.updateFontScale(value);
       return;
     }
-    setState(() {});
+    setState(() => _localScale = value);
+  }
+
+  double get _nearestPreset {
+    var best = _scalePresets[1].$1;
+    var bestDiff = double.infinity;
+    for (final p in _scalePresets) {
+      final diff = (_scale - p.$1).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = p.$1;
+      }
+    }
+    return best;
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
+    final sectionStyle = t.typography.label.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: c.contentSecondary,
+    );
 
     return OxPageScaffold(
       title: '字体设置',
       subtitle:
           '缩放 ${_scale.toStringAsFixed(2)}x · 行高 ${_lineHeight.toStringAsFixed(2)}',
       children: [
+        Row(
+          children: [
+            Expanded(child: Text('实时排版样本', style: sectionStyle)),
+            Text(
+              '${(14 * _scale).toStringAsFixed(1)}sp / LH ${_lineHeight.toStringAsFixed(2)}',
+              style: t.typography.mono.copyWith(
+                fontSize: 11.5,
+                color: c.inkMuted,
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: sp.xs),
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '正文预览：保持简洁与可读性。',
+                '本地智能体工作台',
+                style: t.typography.cardTitle.copyWith(
+                  fontSize: (16 * _scale).clamp(13.0, 22.0),
+                  height: 1.3,
+                ),
+              ),
+              SizedBox(height: sp.xs),
+              Text(
+                '正文预览：保持简洁与可读性。在长文阅读与多轮对话中，舒适的字号与行高让视线从容流动。',
                 style: t.typography.body.copyWith(
                   fontSize: 14 * _scale,
                   height: _lineHeight,
                 ),
               ),
               SizedBox(height: sp.sm),
-              Text(
-                'code_preview: OxThemeScope.of(context);',
-                style: t.typography.mono.copyWith(fontSize: 12.5 * _scale),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: c.surfaceMuted.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: c.borderDefault.withValues(alpha: 0.65),
+                  ),
+                ),
+                child: Text(
+                  'code_preview: OxThemeScope.of(context);',
+                  style: t.typography.mono.copyWith(
+                    fontSize: 12.5 * _scale,
+                    color: c.contentPrimary,
+                  ),
+                ),
               ),
             ],
           ),
         ),
         SizedBox(height: sp.md),
+        Text('快捷预设', style: sectionStyle),
+        SizedBox(height: sp.xs),
+        OxChoiceChipGroup<double>(
+          items: _scalePresets
+              .map(
+                (p) => OxSegmentItem<double>(
+                  value: p.$1,
+                  label: '${p.$2} ${p.$1.toStringAsFixed(2)}x',
+                ),
+              )
+              .toList(),
+          selectedValue: _nearestPreset,
+          onChanged: _setScale,
+          compact: true,
+        ),
+        SizedBox(height: sp.md),
+        Text('精细调节', style: sectionStyle),
+        SizedBox(height: sp.xs),
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

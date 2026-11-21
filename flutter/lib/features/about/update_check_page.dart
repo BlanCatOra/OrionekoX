@@ -22,6 +22,7 @@ class _UpdateCheckPageState extends State<UpdateCheckPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
 
     return OxPageScaffold(
@@ -34,18 +35,45 @@ class _UpdateCheckPageState extends State<UpdateCheckPage> {
             children: [
               Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      '当前版本 $oxAppVersionLabel',
-                      style: t.typography.cardTitle,
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: c.accentSoft,
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(
+                      Icons.system_update_alt_rounded,
+                      size: 20,
+                      color: c.accent,
                     ),
                   ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '当前版本 $oxAppVersionLabel',
+                          style: t.typography.cardTitle,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '本地离线构建 · 无后台静默拉取',
+                          style: t.typography.bodyMuted.copyWith(fontSize: 12.0),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   const OxBadge(
                     label: '本地构建',
                     tone: OxBadgeTone.neutral,
                   ),
                 ],
               ),
+              SizedBox(height: sp.sm),
+              Divider(height: 1, color: c.borderDefault.withValues(alpha: 0.6)),
               SizedBox(height: sp.sm),
               Text(
                 '尚未接入远端更新源，无法在线比对是否有新版本。'
@@ -54,14 +82,48 @@ class _UpdateCheckPageState extends State<UpdateCheckPage> {
               ),
               if (_checked) ...[
                 SizedBox(height: sp.sm),
-                Text(
-                  '已检查：没有可用的更新源，未做任何网络请求。',
-                  style: t.typography.bodyMuted,
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.surfaceMuted.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: c.borderDefault.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(
+                          Icons.info_outline_rounded,
+                          size: 16,
+                          color: c.contentSecondary,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '已检查：没有可用的更新源，未做任何网络请求。',
+                          style: t.typography.bodyMuted.copyWith(
+                            color: c.contentPrimary,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
               SizedBox(height: sp.md),
               OxButton(
                 label: '立即检查',
+                icon: Icons.refresh_rounded,
                 expanded: true,
                 onPressed: () => setState(() => _checked = true),
               ),

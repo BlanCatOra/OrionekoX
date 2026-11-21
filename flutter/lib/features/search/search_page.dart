@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
-import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 enum SearchScope { all, agent, session, memory, file, setting }
 
@@ -27,7 +27,12 @@ class SearchResultHit {
 }
 
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key, this.onNavigateHit, this.providers, this.runtime});
+  const SearchPage({
+    super.key,
+    this.onNavigateHit,
+    this.providers,
+    this.runtime,
+  });
 
   final void Function(SearchResultHit hit)? onNavigateHit;
 
@@ -112,6 +117,17 @@ class _SearchPageState extends State<SearchPage> {
       case SearchScope.setting:
         return '设置';
     }
+  }
+
+  IconData _scopeIcon(SearchScope s) {
+    return switch (s) {
+      SearchScope.all => Icons.search_rounded,
+      SearchScope.agent => Icons.smart_toy_outlined,
+      SearchScope.session => Icons.chat_bubble_outline_rounded,
+      SearchScope.memory => Icons.auto_awesome_outlined,
+      SearchScope.file => Icons.description_outlined,
+      SearchScope.setting => Icons.tune_rounded,
+    };
   }
 
   @override
@@ -220,28 +236,35 @@ class _SearchPageState extends State<SearchPage> {
                   OxTextField(
                     controller: _queryController,
                     hint: '搜索消息、记忆、文件或设置项…',
+                    prefixIcon: Icons.search_rounded,
                     onChanged: (v) => setState(() => _query = v),
                   ),
                   SizedBox(height: sp.sm),
-                  Wrap(
-                    spacing: sp.xs + 2,
-                    runSpacing: sp.xs + 2,
-                    children: SearchScope.values.map((s) {
-                      return OxButton(
-                        label: _scopeLabel(s),
-                        tone: _scope == s
-                            ? OxButtonTone.primary
-                            : OxButtonTone.secondary,
-                        onPressed: () => setState(() => _scope = s),
-                      );
-                    }).toList(),
+                  OxChoiceChipGroup<SearchScope>(
+                    items: SearchScope.values
+                        .map(
+                          (s) => OxSegmentItem<SearchScope>(
+                            value: s,
+                            label: _scopeLabel(s),
+                          ),
+                        )
+                        .toList(),
+                    selectedValue: _scope,
+                    onChanged: (s) => setState(() => _scope = s),
+                    compact: true,
+                    fadeRightEdge: true,
                   ),
                   SizedBox(height: sp.md),
                   if (hits.isEmpty)
                     OxEmptyState(
-                      title: '未找到“$_query”的匹配位置',
-                      actionHint: '可切换范围到“全部”，或搜索“material_ui”、“超时”、“OxGlassSurface”。',
-                      actionLabel: '重置筛选并查看全部',
+                      title: _query.trim().isEmpty
+                          ? '输入关键词开始本地检索'
+                          : '未找到“$_query”的匹配位置',
+                      actionHint: _query.trim().isEmpty
+                          ? '支持按会话、记忆、Agent、工作区文件与设置项快速定位。'
+                          : '可切换范围到“全部”，或搜索“material_ui”、“超时”、“OxGlassSurface”。',
+                      actionLabel:
+                          _query.trim().isEmpty ? '查看全部范围' : '重置筛选并查看全部',
                       onAction: () {
                         _queryController.clear();
                         setState(() {
@@ -250,7 +273,29 @@ class _SearchPageState extends State<SearchPage> {
                         });
                       },
                     )
-                  else
+                  else ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '匹配结果',
+                            style: t.typography.label.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.contentSecondary,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${hits.length} 条',
+                          style: t.typography.mono.copyWith(
+                            fontSize: 11.5,
+                            color: c.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: sp.xs),
                     ...hits.map(
                       (hit) => Padding(
                         padding: EdgeInsets.only(bottom: sp.sm),
@@ -261,6 +306,12 @@ class _SearchPageState extends State<SearchPage> {
                             children: [
                               Row(
                                 children: [
+                                  Icon(
+                                    _scopeIcon(hit.scope),
+                                    size: 17,
+                                    color: c.contentSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
                                       hit.title,
@@ -269,6 +320,7 @@ class _SearchPageState extends State<SearchPage> {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
                                   OxBadge(
                                     label: _scopeLabel(hit.scope),
                                     tone: OxBadgeTone.accent,
@@ -278,7 +330,8 @@ class _SearchPageState extends State<SearchPage> {
                               SizedBox(height: sp.xs),
                               Text(
                                 hit.locationPath,
-                                style: t.typography.topBarSubtitle.copyWith(
+                                style: t.typography.mono.copyWith(
+                                  fontSize: 11.5,
                                   color: c.accent,
                                 ),
                                 maxLines: 1,
@@ -296,6 +349,7 @@ class _SearchPageState extends State<SearchPage> {
                         ),
                       ),
                     ),
+                  ],
                   SizedBox(height: sp.xl),
                 ],
               ),
@@ -342,9 +396,9 @@ class _SearchPageState extends State<SearchPage> {
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
         decoration: BoxDecoration(
-          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          color: c.actionSurface,
           border: Border(
-            bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+            bottom: BorderSide(color: c.borderDefault.withValues(alpha: 0.78)),
           ),
         ),
         child: inner,
