@@ -82,13 +82,24 @@ class PresetManagerPanel extends StatelessWidget {
                     horizontal: 4,
                     vertical: 2,
                   ),
-                  child: Text(
-                    '标本画廊 ›',
-                    style: t.typography.label.copyWith(
-                      fontSize: 12.0,
-                      fontWeight: FontWeight.w500,
-                      color: t.colors.accentInk,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '标本画廊',
+                        style: t.typography.label.copyWith(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: t.colors.accentInk,
+                        ),
+                      ),
+                      const SizedBox(width: 1),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: t.colors.accentInk,
+                      ),
+                    ],
                   ),
                 ),
               ),

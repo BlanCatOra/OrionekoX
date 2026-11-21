@@ -19,6 +19,7 @@ class OxTextField extends StatefulWidget {
     this.obscureText = false,
     this.mono = false,
     this.showClearButton = false,
+    this.prefixIcon,
   });
 
   final String? label;
@@ -34,6 +35,7 @@ class OxTextField extends StatefulWidget {
   final bool obscureText;
   final bool mono;
   final bool showClearButton;
+  final IconData? prefixIcon;
 
   @override
   State<OxTextField> createState() => _OxTextFieldState();
@@ -158,9 +160,19 @@ class _OxTextFieldState extends State<OxTextField> {
             decoration: InputDecoration(
               hintText: widget.hint,
               hintStyle: t.typography.bodyMuted.copyWith(
-                color: c.inkMuted,
+                color: c.contentSecondary,
                 fontSize: 14.0,
               ),
+              prefixIcon: widget.prefixIcon == null
+                  ? null
+                  : Icon(
+                      widget.prefixIcon,
+                      size: 18,
+                      color: c.contentSecondary,
+                    ),
+              prefixIconConstraints: widget.prefixIcon == null
+                  ? null
+                  : const BoxConstraints(minWidth: 40, minHeight: 40),
               errorText: formattedError,
               errorMaxLines: 3,
               errorStyle: t.typography.topBarSubtitle.copyWith(color: c.danger),

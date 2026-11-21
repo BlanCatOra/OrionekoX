@@ -58,15 +58,27 @@ class ThemePresetsPage extends StatelessWidget {
       title: '主题预设库',
       subtitle: '当前：${_metaOf(controller.value).title} · 左右滑动预览全部主题标本',
       children: [
-        OxScrollFocusStrip(
-          itemCount: variants.length,
-          initialIndex: initialIdx,
-          viewportFraction: 0.86,
-          padEnds: false,
-          minScale: 0.93,
-          minOpacity: 0.84,
-          height: 214,
-          itemBuilder: (ctx, index, focus) {
+        ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) => const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: <Color>[
+              Color(0xFFFFFFFF),
+              Color(0xFFFFFFFF),
+              Color(0x00FFFFFF),
+            ],
+            stops: <double>[0.0, 0.90, 1.0],
+          ).createShader(bounds),
+          child: OxScrollFocusStrip(
+            itemCount: variants.length,
+            initialIndex: initialIdx,
+            viewportFraction: 0.86,
+            padEnds: false,
+            minScale: 0.93,
+            minOpacity: 0.84,
+            height: 214,
+            itemBuilder: (ctx, index, focus) {
             final v = variants[index];
             final preview = OxThemes.of(v);
             final pc = preview.colors;
@@ -258,13 +270,15 @@ class ThemePresetsPage extends StatelessWidget {
               ),
             );
           },
+          ),
         ),
-        SizedBox(height: sp.md),
+        SizedBox(height: sp.lg),
         Text(
           '全部内置预设',
           style: t.typography.label.copyWith(
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
+            letterSpacing: 0.35,
             color: c.contentSecondary,
           ),
         ),
@@ -274,7 +288,7 @@ class ThemePresetsPage extends StatelessWidget {
           final meta = _metaOf(v);
           final preview = OxThemes.of(v);
           return Padding(
-            padding: EdgeInsets.only(bottom: sp.sm),
+            padding: const EdgeInsets.only(bottom: 12),
             child: OxCard(
               highlighted: active,
               onTap: () => controller.select(v),
@@ -388,6 +402,30 @@ class ThemePresetsPage extends StatelessWidget {
             ),
           );
         }),
+        const SizedBox(height: 6),
+        OxCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                Icons.tune_rounded,
+                size: 18,
+                color: c.contentSecondary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '共 ${variants.length} 套内置主题预设 · 返回外观中心可进一步自定义圆角、间距密度与 JSON 方案导入导出。',
+                  style: t.typography.bodyMuted.copyWith(
+                    fontSize: 12.5,
+                    height: 1.5,
+                    color: c.contentSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

@@ -657,10 +657,28 @@ abstract final class OxSkinProjection {
     final resolvedBorderSubtle = isDark
         ? resolvedInkPrimary.withValues(alpha: 0.09)
         : resolvedInkPrimary.withValues(alpha: 0.10);
-    final resolvedAccentInk = isDark
-        ? resolvedAccent
-        : (Color.lerp(resolvedAccent, resolvedInkPrimary, 0.25) ??
-            resolvedAccent);
+    Color resolvedAccentInk;
+    if (isDark) {
+      if (resolvedAccent.toARGB32() == base.colors.accent.toARGB32() &&
+          base.brightness == Brightness.dark) {
+        resolvedAccentInk = base.colors.accentInk;
+      } else {
+        var lifted = resolvedAccent;
+        for (final blend in const <double>[0.0, 0.22, 0.38, 0.54, 0.68]) {
+          final cand = Color.lerp(resolvedAccent, const Color(0xFFFFFFFF), blend)!;
+          if (OxContrastAudit.contrastRatio(cand, compositeSurface) >= 5.2) {
+            lifted = cand;
+            break;
+          }
+          lifted = cand;
+        }
+        resolvedAccentInk = lifted;
+      }
+    } else {
+      resolvedAccentInk =
+          Color.lerp(resolvedAccent, resolvedInkPrimary, 0.25) ??
+              resolvedAccent;
+    }
     final resolvedOverlay = (isDark
             ? const Color(0xFF05070B)
             : const Color(0xFF18130E))

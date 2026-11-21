@@ -702,7 +702,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
             alignment: Alignment.center,
             child: Icon(
-              Icons.forum_outlined,
+              Icons.chat_bubble_outline_rounded,
               size: 22,
               color: c.contentPrimary,
             ),

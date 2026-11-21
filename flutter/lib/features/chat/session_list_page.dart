@@ -132,7 +132,8 @@ class _SessionListPageState extends State<SessionListPage> {
           ],
           OxButton(
             label: _batchMode ? '完成' : '批量',
-            tone: OxButtonTone.ghost,
+            tone: _batchMode ? OxButtonTone.primary : OxButtonTone.secondary,
+            size: OxButtonSize.compact,
             onPressed: () => setState(() {
               _batchMode = !_batchMode;
               if (_batchMode) _cassetteView = false;
@@ -144,6 +145,7 @@ class _SessionListPageState extends State<SessionListPage> {
       children: [
         OxTextField(
           hint: '搜索会话标题…',
+          prefixIcon: Icons.search_rounded,
           onChanged: (v) => setState(() => _query = v),
         ),
         SizedBox(height: sp.sm),

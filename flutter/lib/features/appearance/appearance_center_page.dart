@@ -242,7 +242,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     );
   }
 
-  void _commitSave() {
+  void _commitSave(BuildContext toastContext) {
     final res = _service.saveCommitted(
       variant: _draftVariant,
       config: _draftConfig,
@@ -255,7 +255,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
         _importNotice = err;
         _importNoticeIsWarning = true;
       });
-      OxToast.show(context, err);
+      OxToast.show(toastContext, err);
       return;
     }
     final committed = res.snapshot!;
@@ -275,7 +275,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       ),
     );
     OxToast.show(
-      context,
+      toastContext,
       '已保存外观方案与字号设置（${(committed.config.fontScale * 15).round()}sp 基准）',
     );
   }
@@ -291,27 +291,27 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     });
   }
 
-  Future<void> _confirmAndResetInherited() async {
+  Future<void> _confirmAndResetInherited(BuildContext dialogContext) async {
     final confirmed = await OxDialog.confirm(
-      context,
+      dialogContext,
       title: '恢复主题默认外观',
       message: '将清除当前自定义配色、字号、壁纸与动效微调，恢复为基础主题默认样式。',
       confirmLabel: '恢复默认',
       destructive: true,
     );
-    if (!confirmed || !mounted) return;
-    _resetInherited();
-    OxToast.show(context, '已恢复默认外观方案', tone: OxToastTone.success);
+    if (!confirmed || !mounted || !dialogContext.mounted) return;
+    _resetInherited(dialogContext);
+    OxToast.show(dialogContext, '已恢复默认外观方案', tone: OxToastTone.success);
   }
 
-  void _resetInherited() {
+  void _resetInherited(BuildContext toastContext) {
     final targetVariant = _savedSnapshot.baseVariant;
     final ok = _service.resetToInherited(
       variant: targetVariant,
       controller: widget.themeController,
     );
     if (!ok) {
-      OxToast.show(context, '重置失败');
+      OxToast.show(toastContext, '重置失败');
       return;
     }
     final fresh = _service.effectiveSaved(fallbackVariant: targetVariant);
@@ -465,33 +465,27 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFFD6E4FF)
-                                : t.colors.brandPrimary,
-                            shape: BoxShape.circle,
-                          ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: t.colors.brandPrimary,
+                        borderRadius: BorderRadius.circular(
+                          (_draftConfig.customRadius * 0.45).clamp(4.0, 999.0),
                         ),
-                        const SizedBox(width: 5),
-                        Text(
-                          '强调示例',
-                          style: t.typography.label.copyWith(
-                            fontSize: 11.5,
-                            color: isDark
-                                ? const Color(0xFFD6E4FF)
-                                : t.colors.accentInk,
-                            fontWeight: FontWeight.w600,
-                            height: 1.15,
-                          ),
+                      ),
+                      child: Text(
+                        '强调按钮',
+                        style: t.typography.label.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: t.colors.accentOn,
+                          height: 1.15,
                         ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
@@ -897,7 +891,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                 label: '重置为默认外观',
                                 child: InkWell(
                                   borderRadius: t.radius.controlBorderRadius,
-                                  onTap: _confirmAndResetInherited,
+                                  onTap: () =>
+                                      _confirmAndResetInherited(previewContext),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 6,
@@ -909,7 +904,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                         Icon(
                                           Icons.restart_alt_rounded,
                                           size: 16,
-                                          color: t.colors.contentSecondary,
+                                          color: t.colors.contentPrimary,
                                         ),
                                         const SizedBox(width: 5),
                                         Text(
@@ -917,7 +912,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                           style: t.typography.body.copyWith(
                                             fontSize: 13.0,
                                             fontWeight: FontWeight.w500,
-                                            color: t.colors.contentSecondary,
+                                            color: t.colors.contentPrimary,
                                           ),
                                         ),
                                       ],
@@ -938,7 +933,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                   label: '保存方案',
                                   tone: OxButtonTone.primary,
                                   size: OxButtonSize.compact,
-                                  onPressed: _commitSave,
+                                  onPressed: () => _commitSave(previewContext),
                                 ),
                               ] else
                                 Row(

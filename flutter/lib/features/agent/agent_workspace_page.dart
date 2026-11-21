@@ -258,7 +258,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         children: [
           OxButton(
             label: '编辑',
-            tone: OxButtonTone.secondary,
+            tone: OxButtonTone.ghost,
             size: OxButtonSize.compact,
             onPressed: _current.id.isEmpty ? null : _openEditPage,
           ),
@@ -266,7 +266,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
           OxButton(
             label: '新建',
             icon: Icons.add_rounded,
-            tone: OxButtonTone.primary,
+            tone: OxButtonTone.tintedCapsule,
             size: OxButtonSize.compact,
             onPressed: _openCreateWizard,
           ),
@@ -369,9 +369,19 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
           }
 
           final trayExpanded = _expandedTrayIds.contains(a.id);
+          final isLight = t.brightness == Brightness.light;
+          final shellBg = active
+              ? (isLight ? t.colors.surfaceTinted : t.colors.surfaceElevated)
+              : t.colors.surface;
+          final shellBorder = active
+              ? t.colors.brandPrimary.withValues(alpha: isLight ? 0.50 : 0.62)
+              : t.colors.borderDefault;
           return Padding(
             padding: EdgeInsets.only(bottom: sp.md),
             child: OxExpandableTrayCard(
+              unifiedShell: true,
+              headerColor: shellBg,
+              boxShadow: t.resolvedCardShadows,
               expanded: trayExpanded,
               trayLabel: trayExpanded ? '收起工具与用量托盘' : '展开工具与用量明细',
               trayLabelStyle: t.typography.label.copyWith(
@@ -385,50 +395,53 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 color: t.colors.contentSecondary,
               ),
               trayColor: t.colors.surfaceSubtle,
-              borderColor: t.colors.borderDefault,
+              borderColor: shellBorder,
               borderRadius: t.radius.cardBorderRadius,
               onToggle: () => setState(() {
                 trayExpanded
                     ? _expandedTrayIds.remove(a.id)
                     : _expandedTrayIds.add(a.id);
               }),
-              headerCard: OxCard(
-                highlighted: active,
+              headerCard: GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onTap: () => _selectAgentAt(i),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        _buildAvatar(t, a.avatarCode),
-                        SizedBox(width: sp.sm),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(a.name, style: t.typography.cardTitle),
-                              Text(
-                                a.model,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.typography.mono.copyWith(
-                                  fontSize: 12.0,
-                                  color: t.colors.contentSecondary,
+                child: Padding(
+                  padding: EdgeInsets.all(sp.cardPadding),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          _buildAvatar(t, a.avatarCode),
+                          SizedBox(width: sp.sm),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(a.name, style: t.typography.cardTitle),
+                                Text(
+                                  a.model,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.mono.copyWith(
+                                    fontSize: 12.0,
+                                    color: t.colors.contentSecondary,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        OxBadge(
-                          label: active ? '使用中' : a.status,
-                          tone: active ? OxBadgeTone.accent : OxBadgeTone.success,
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: sp.sm),
-                    Text(a.roleDesc, style: t.typography.bodyMuted),
-                  ],
+                          const SizedBox(width: 6),
+                          OxBadge(
+                            label: active ? '使用中' : a.status,
+                            tone: active ? OxBadgeTone.accent : OxBadgeTone.success,
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: sp.sm),
+                      Text(a.roleDesc, style: t.typography.bodyMuted),
+                    ],
+                  ),
                 ),
               ),
               trayBody: Column(
@@ -458,6 +471,28 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
             ),
           );
         }),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                Icons.shield_outlined,
+                size: 14,
+                color: t.colors.contentSecondary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '共 ${_agents.length} 个 Agent · 对话历史、设定文件与记忆存储完全隔离',
+                  style: t.typography.bodyMuted.copyWith(
+                    fontSize: 12.0,
+                    color: t.colors.contentSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

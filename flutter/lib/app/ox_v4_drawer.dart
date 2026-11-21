@@ -701,7 +701,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              '本地工作区 · $chatCount 个对话 · $ttyCount 个终端',
+              '本地工作区 · $chatCount 对话 · $ttyCount 终端',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: t.typography.label.copyWith(

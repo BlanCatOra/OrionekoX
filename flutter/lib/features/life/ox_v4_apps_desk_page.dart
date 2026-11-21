@@ -1113,9 +1113,15 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                     child: Stack(
                       children: [
                         if (isLinedNote)
-                          const Positioned.fill(
+                          Positioned.fill(
                             child: IgnorePointer(
-                              child: CustomPaint(painter: _LinedNotePainter()),
+                              child: CustomPaint(
+                                painter: _LinedNotePainter(
+                                  lineColor: t.brightness == Brightness.dark
+                                      ? c.borderSubtle.withValues(alpha: 0.72)
+                                      : const Color(0xB8E6DBC6),
+                                ),
+                              ),
                             ),
                           ),
                         Padding(
@@ -2138,15 +2144,24 @@ class _PresetChipButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 38),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: t.typography.body.copyWith(
-              fontSize: 12.5,
-              color: c.inkPrimary,
-            ),
+          constraints: const BoxConstraints(minHeight: 34),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: c.borderDefault, width: 0.8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: t.typography.body.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: c.inkPrimary,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -2155,12 +2170,16 @@ class _PresetChipButton extends StatelessWidget {
 }
 
 class _LinedNotePainter extends CustomPainter {
-  const _LinedNotePainter();
+  const _LinedNotePainter({
+    this.lineColor = const Color(0xB8E6DBC6),
+  });
+
+  final Color lineColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final linePaint = Paint()
-      ..color = const Color(0xB8E6DBC6)
+      ..color = lineColor
       ..strokeWidth = 0.75;
     final xEnd = (size.width - 14.0).clamp(14.0, size.width);
     for (double y = 40.0; y < size.height - 6.0; y += 26.0) {
@@ -2169,7 +2188,8 @@ class _LinedNotePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_LinedNotePainter oldDelegate) => false;
+  bool shouldRepaint(_LinedNotePainter oldDelegate) =>
+      oldDelegate.lineColor != lineColor;
 }
 
 /// 极简奶牛猫矢量绘制：仅用于用户主动添加的可选桌宠小组件。

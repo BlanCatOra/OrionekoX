@@ -647,7 +647,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '自动发现同网段主机与配对端口',
+                      '发现同网段主机与配对端口',
                       style: t.typography.bodyMuted.copyWith(
                         fontSize: 12.5,
                         height: 1.45,

@@ -109,8 +109,8 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
             const OxCallTranscriptLine(
               timestamp: '00:38',
               speaker: 'OX',
-              primaryText: 'Listening on local channel.',
-              secondaryText: '本地语音通道已连接，随时可以直接开口。',
+              primaryText: '本地语音通道已连接，随时可以直接开口。',
+              secondaryText: 'Listening on local channel.',
             ),
             const OxCallTranscriptLine(
               timestamp: '00:43',
@@ -224,15 +224,14 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                     ],
                   ),
                   const SizedBox(height: 22),
-                  // 计量顶区：巨号等宽衬线计时 + 右侧声压表
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  // 计量顶区：三行严格共享水平基线网格（眉标行 / 主数值基线 / 频道与方向基线）
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
                               'ON THE LINE · N° ${widget.callSequence.toString().padLeft(2, '0')}',
                               style: t.typography.mono.copyWith(
                                 fontSize: 11.0,
@@ -241,12 +240,29 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                 color: c.contentSecondary,
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
+                          ),
+                          Text(
+                            'LEVEL',
+                            style: t.typography.mono.copyWith(
+                              fontSize: 11.0,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 1.2,
+                              color: c.contentSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
                               _formatTimer(_elapsedSec),
                               style: t.typography.display.copyWith(
                                 fontSize: 44.0,
-                                height: 1.05,
+                                height: 1.04,
                                 fontWeight: FontWeight.w700,
                                 color: c.contentPrimary,
                                 fontFeatures: const <FontFeature>[
@@ -254,32 +270,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                 ],
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'LOCAL VOICE CHANNEL · REAL-TIME',
-                              style: t.typography.mono.copyWith(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w500,
-                                letterSpacing: 1.1,
-                                color: c.contentSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: <Widget>[
-                          Text(
-                            'LEVEL',
-                            style: t.typography.mono.copyWith(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 1.2,
-                              color: c.contentSecondary,
-                            ),
                           ),
-                          const SizedBox(height: 6),
                           AnimatedBuilder(
                             animation: _waveCtrl,
                             builder: (context, _) {
@@ -289,7 +280,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                               return Text(
                                 db,
                                 style: t.typography.mono.copyWith(
-                                  fontSize: 15.5,
+                                  fontSize: 18.0,
                                   fontWeight: FontWeight.w600,
                                   color: c.contentPrimary,
                                   fontFeatures: const <FontFeature>[
@@ -299,13 +290,33 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                               );
                             },
                           ),
-                          const SizedBox(height: 6),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              'LOCAL VOICE CHANNEL · REAL-TIME',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.mono.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 1.0,
+                                color: c.contentSecondary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           Text(
-                            '${widget.agentName.toUpperCase()} → YOU',
+                            'OX → YOU',
                             style: t.typography.mono.copyWith(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w600,
-                              letterSpacing: 0.9,
+                              letterSpacing: 1.0,
                               color: c.contentSecondary,
                             ),
                           ),
@@ -458,8 +469,8 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                     amplitudes: _turnAmplitudes,
                     progress: _scrubProgress,
                     activeColor: c.contentPrimary,
-                    inactiveColor: c.contentSecondary.withValues(alpha: 0.28),
-                    height: 28,
+                    inactiveColor: c.contentSecondary.withValues(alpha: 0.44),
+                    height: 30,
                     onChanged: (v) => setState(() => _scrubProgress = v),
                   ),
                   const SizedBox(height: 18),
@@ -613,7 +624,7 @@ class _FloatingOrbIconButton extends StatelessWidget {
             ],
           ),
           alignment: Alignment.center,
-          child: Icon(icon, size: 20, color: c.contentPrimary),
+          child: Icon(icon, size: 22, color: c.contentPrimary),
         ),
       ),
     );

@@ -115,6 +115,9 @@ class OxSegmentedControl<T> extends StatelessWidget {
     final double targetStart = _activeIndex * slotW;
 
     final isDark = t.brightness == Brightness.dark;
+    final isTerminal = t.id == 'terminal_mono';
+    final outerRadius = t.radius.controlBorderRadius.topLeft.x;
+    final innerRadius = math.max(4.0, outerRadius - trackPad);
     return Semantics(
       container: true,
       child: ConstrainedBox(
@@ -126,7 +129,7 @@ class OxSegmentedControl<T> extends StatelessWidget {
             padding: const EdgeInsets.all(trackPad),
             decoration: BoxDecoration(
               color: c.surfaceMuted,
-              borderRadius: t.radius.controlBorderRadius,
+              borderRadius: BorderRadius.circular(outerRadius),
               border: Border.all(
                 color: c.borderDefault,
                 width: borderW,
@@ -148,9 +151,11 @@ class OxSegmentedControl<T> extends StatelessWidget {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: isDark
-                              ? const Color(0xFF232D44)
+                              ? (isTerminal
+                                  ? c.surfaceElevated
+                                  : const Color(0xFF232D44))
                               : c.surfaceElevated,
-                          borderRadius: t.radius.chipBorderRadius,
+                          borderRadius: BorderRadius.circular(innerRadius),
                           border: Border.all(
                             color: isDark
                                 ? c.accentInk.withValues(alpha: 0.72)

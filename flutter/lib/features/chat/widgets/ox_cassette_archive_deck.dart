@@ -402,29 +402,47 @@ class _CassetteDeckPainter extends CustomPainter {
     final leftTapeR = hubR + 3.5 + (1.0 - spoolRatio) * 16.0;
     final rightTapeR = hubR + 3.5 + spoolRatio * 16.0;
     final tapeFillPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.16)
+      ..color = inkColor.withValues(alpha: 0.19)
       ..style = PaintingStyle.fill;
     final tapeEdgePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.34)
+      ..color = inkColor.withValues(alpha: 0.56)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.85;
+      ..strokeWidth = 1.25;
     canvas.drawCircle(leftCenter, leftTapeR, tapeFillPaint);
     canvas.drawCircle(leftCenter, leftTapeR, tapeEdgePaint);
     canvas.drawCircle(rightCenter, rightTapeR, tapeFillPaint);
     canvas.drawCircle(rightCenter, rightTapeR, tapeEdgePaint);
 
-    // 上下双轮切线真实磁带路径（消除悬空顶线）
+    // 精确外公切线磁带路径（严格止于左右卷盘外圆真实切点，绝不穿入圆内）
+    final dist = math.max(1.0, rightCenter.dx - leftCenter.dx);
+    final sinPhi = ((leftTapeR - rightTapeR) / dist).clamp(-0.92, 0.92);
+    final cosPhi = math.sqrt(math.max(0.0, 1.0 - sinPhi * sinPhi));
     final tapePathPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.40)
-      ..strokeWidth = 1.0;
+      ..color = inkColor.withValues(alpha: 0.62)
+      ..strokeWidth = 1.35
+      ..strokeCap = StrokeCap.round;
+    // 上外公切线
     canvas.drawLine(
-      Offset(leftCenter.dx, leftCenter.dy - leftTapeR),
-      Offset(rightCenter.dx, rightCenter.dy - rightTapeR),
+      Offset(
+        leftCenter.dx + leftTapeR * sinPhi,
+        leftCenter.dy - leftTapeR * cosPhi,
+      ),
+      Offset(
+        rightCenter.dx + rightTapeR * sinPhi,
+        rightCenter.dy - rightTapeR * cosPhi,
+      ),
       tapePathPaint,
     );
+    // 下外公切线
     canvas.drawLine(
-      Offset(leftCenter.dx, leftCenter.dy + leftTapeR),
-      Offset(rightCenter.dx, rightCenter.dy + rightTapeR),
+      Offset(
+        leftCenter.dx + leftTapeR * sinPhi,
+        leftCenter.dy + leftTapeR * cosPhi,
+      ),
+      Offset(
+        rightCenter.dx + rightTapeR * sinPhi,
+        rightCenter.dy + rightTapeR * cosPhi,
+      ),
       tapePathPaint,
     );
 

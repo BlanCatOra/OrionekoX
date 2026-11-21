@@ -127,7 +127,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: <Widget>[
                       Expanded(
                         child: Column(
@@ -407,19 +407,19 @@ class _MarchingSquaresContourPainter extends CustomPainter {
           final distSq = dx * dx + dy * dy;
           v += peakWeights[k] * math.exp(-distSq / (2.0 * s * s));
         }
-        // 微弱边缘衰减，使最外层等高环自然闭合在画框之内
+        // 较柔和边缘衰减，确保最外层闭合环与画框四边保留清晰内边距
         final edgeX = math.min(nx, 1.0 - nx);
         final edgeY = math.min(ny, 1.0 - ny);
         final margin = math.min(edgeX, edgeY);
-        final edgeFade = (margin / 0.075).clamp(0.0, 1.0);
+        final edgeFade = ((margin - 0.03) / 0.09).clamp(0.0, 1.0);
         v *= edgeFade;
         field[r * (_cols + 1) + col] = v;
         if (v > maxVal) maxVal = v;
       }
     }
 
-    // 3. 按 sqrt 梯度抽取 8 层等值线（越靠近峰顶等高线越密集）
-    const levels = <double>[0.12, 0.22, 0.34, 0.47, 0.60, 0.72, 0.83, 0.92];
+    // 3. 按 sqrt 梯度抽取 8 层等值线（加深主/次线对比，呈现清晰地形测绘质感）
+    const levels = <double>[0.14, 0.24, 0.36, 0.48, 0.60, 0.72, 0.83, 0.92];
     final cellW = size.width / _cols;
     final cellH = size.height / _rows;
 
@@ -427,12 +427,12 @@ class _MarchingSquaresContourPainter extends CustomPainter {
       final threshold = maxVal * levels[li];
       final isIndexContour = li == 2 || li == 5 || li == 7;
       final lineAlpha = isIndexContour
-          ? (isDark ? 0.36 : 0.32)
-          : (isDark ? 0.19 : 0.17);
+          ? (isDark ? 0.48 : 0.44)
+          : (isDark ? 0.27 : 0.24);
       final paint = Paint()
         ..color = inkPrimary.withValues(alpha: lineAlpha)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = isIndexContour ? 1.05 : 0.7
+        ..strokeWidth = isIndexContour ? 1.2 : 0.78
         ..strokeCap = StrokeCap.round;
 
       final path = Path();
@@ -629,8 +629,8 @@ class _MarchingSquaresContourPainter extends CustomPainter {
           Offset(center.dx + 12, center.dy - pillH - 10),
           Offset(center.dx - 10, center.dy + 12),
         ] else if (peakCenters[i].dx > 0.62 && peakCenters[i].dy < 0.45) ...<Offset>[
-          Offset(center.dx - pillW + 12, center.dy - pillH - 12),
-          Offset(center.dx - pillW - 10, center.dy + 10),
+          Offset(center.dx - pillW - 10, center.dy - pillH / 2),
+          Offset(center.dx - pillW + 10, center.dy - pillH - 12),
         ] else if (peakCenters[i].dy > 0.62 && peakCenters[i].dx < 0.45) ...<Offset>[
           Offset(center.dx - 10, center.dy + 12),
           Offset(center.dx + 12, center.dy - pillH - 10),

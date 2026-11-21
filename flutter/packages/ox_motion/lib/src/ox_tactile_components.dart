@@ -148,6 +148,9 @@ class OxExpandableTrayCard extends StatelessWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(14)),
     this.trayLabelStyle,
     this.trailingIcon,
+    this.unifiedShell = false,
+    this.headerColor,
+    this.boxShadow,
   });
 
   final Widget headerCard;
@@ -160,10 +163,99 @@ class OxExpandableTrayCard extends StatelessWidget {
   final BorderRadius borderRadius;
   final TextStyle? trayLabelStyle;
   final Widget? trailingIcon;
+  final bool unifiedShell;
+  final Color? headerColor;
+  final List<BoxShadow>? boxShadow;
 
   @override
   Widget build(BuildContext context) {
     final motion = OxMotionScope.of(context);
+    final traySection = DecoratedBox(
+      decoration: BoxDecoration(
+        color: trayColor,
+        borderRadius: unifiedShell
+            ? BorderRadius.zero
+            : BorderRadius.vertical(bottom: borderRadius.bottomLeft),
+        border: unifiedShell
+            ? Border(top: BorderSide(color: borderColor, width: 0.85))
+            : Border(
+                left: BorderSide(color: borderColor, width: 1.0),
+                right: BorderSide(color: borderColor, width: 1.0),
+                bottom: BorderSide(color: borderColor, width: 1.0),
+              ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          AnimatedSize(
+            duration: motion.expandDuration,
+            curve: OxMotionSpec.expandCollapseCurve,
+            alignment: Alignment.topCenter,
+            child: expanded
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                    child: trayBody,
+                  )
+                : const SizedBox.shrink(),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              OxHaptics.trigger(
+                OxHapticKind.select,
+                enabled: motion.hapticsEnabled,
+              );
+              onToggle();
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 9,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Text(trayLabel, style: trayLabelStyle),
+                  if (trailingIcon != null) ...<Widget>[
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: expanded ? 0.5 : 0.0,
+                      duration: motion.microDuration,
+                      curve: OxMotionSpec.microCurve,
+                      child: trailingIcon!,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (unifiedShell) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: headerColor ?? trayColor,
+          borderRadius: borderRadius,
+          border: Border.all(color: borderColor, width: 1.0),
+          boxShadow: boxShadow,
+        ),
+        child: ClipRRect(
+          borderRadius: borderRadius,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              headerCard,
+              traySection,
+            ],
+          ),
+        ),
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -171,67 +263,7 @@ class OxExpandableTrayCard extends StatelessWidget {
         headerCard,
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: trayColor,
-              borderRadius: BorderRadius.vertical(
-                bottom: borderRadius.bottomLeft,
-              ),
-              border: Border(
-                left: BorderSide(color: borderColor, width: 1.0),
-                right: BorderSide(color: borderColor, width: 1.0),
-                bottom: BorderSide(color: borderColor, width: 1.0),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                AnimatedSize(
-                  duration: motion.expandDuration,
-                  curve: OxMotionSpec.expandCollapseCurve,
-                  alignment: Alignment.topCenter,
-                  child: expanded
-                      ? Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                          child: trayBody,
-                        )
-                      : const SizedBox.shrink(),
-                ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    OxHaptics.trigger(
-                      OxHapticKind.select,
-                      enabled: motion.hapticsEnabled,
-                    );
-                    onToggle();
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: <Widget>[
-                        Text(trayLabel, style: trayLabelStyle),
-                        if (trailingIcon != null) ...<Widget>[
-                          const SizedBox(width: 4),
-                          AnimatedRotation(
-                            turns: expanded ? 0.5 : 0.0,
-                            duration: motion.microDuration,
-                            curve: OxMotionSpec.microCurve,
-                            child: trailingIcon!,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          child: traySection,
         ),
       ],
     );
@@ -529,14 +561,23 @@ class _WaveformBarsPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeWidth = barW;
 
+    // 轨道中轴细线（让右半段未播区域结构完整可读）
+    canvas.drawLine(
+      Offset(0, midY),
+      Offset(size.width, midY),
+      Paint()
+        ..color = inactiveColor.withValues(alpha: 0.45)
+        ..strokeWidth = 1.0,
+    );
+
     // 对齐离散柱体边界，避免游标与单根柱体重叠造成视觉断层
     final activeCount = (progress * count).round().clamp(0, count);
     final cursorX = (activeCount * step).clamp(3.0, size.width - 3.0);
 
     for (var i = 0; i < count; i++) {
       final x = (i + 0.5) * step;
-      final amp = amplitudes[i].clamp(0.14, 1.0);
-      final halfH = (size.height * 0.42) * amp;
+      final amp = amplitudes[i].clamp(0.16, 1.0);
+      final halfH = (size.height * 0.36) * amp;
       canvas.drawLine(
         Offset(x, midY - halfH),
         Offset(x, midY + halfH),
@@ -544,18 +585,18 @@ class _WaveformBarsPainter extends CustomPainter {
       );
     }
 
-    // 清晰独立的游标细线与拖拽圆柄（落于柱间隙，不遮挡柱形）
+    // 独立贯通式播放头指针 + 顶部圆形拖拽柄，与柱体形成明确形态区分
     canvas.drawLine(
-      Offset(cursorX, 2),
-      Offset(cursorX, size.height - 2),
+      Offset(cursorX, 3),
+      Offset(cursorX, size.height - 1),
       Paint()
-        ..color = activeColor.withValues(alpha: 0.72)
-        ..strokeWidth = 1.4
+        ..color = activeColor
+        ..strokeWidth = 1.6
         ..strokeCap = StrokeCap.round,
     );
     canvas.drawCircle(
-      Offset(cursorX, midY),
-      3.8,
+      Offset(cursorX, 3.0),
+      3.0,
       Paint()..color = activeColor,
     );
   }
