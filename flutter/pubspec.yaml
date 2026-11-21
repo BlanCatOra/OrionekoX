@@ -9,6 +9,7 @@ environment:
 
 workspace:
   - packages/ox_glass
+  - packages/ox_motion
   - packages/ox_chat
 
 dependencies:
@@ -26,6 +27,8 @@ dependencies:
   xterm3: ^6.4.0
   ox_glass:
     path: packages/ox_glass
+  ox_motion:
+    path: packages/ox_motion
 
 dev_dependencies:
   flutter_test:
