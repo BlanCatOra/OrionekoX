@@ -106,8 +106,8 @@ class OxSegmentedControl<T> extends StatelessWidget {
     final c = t.colors;
     final motion = OxMotionScope.of(context);
     final int count = items.length;
-    const double trackPad = 3.5;
-    const double visualTrackH = 38.0;
+    const double trackPad = 4.0;
+    const double visualTrackH = 37.0;
     final double borderW = t.components.borderThin;
     final double innerW =
         math.max(0.0, totalWidth - trackPad * 2 - borderW * 2);
@@ -163,8 +163,8 @@ class OxSegmentedControl<T> extends StatelessWidget {
                                 ? (isTerminal
                                     ? c.brandPrimary.withValues(alpha: 0.82)
                                     : c.accentInk.withValues(alpha: 0.72))
-                                : c.borderDefault.withValues(alpha: 0.42),
-                            width: isDark ? 1.25 : 0.65,
+                                : c.borderStrong.withValues(alpha: 0.24),
+                            width: isDark ? 1.25 : 0.75,
                           ),
                           boxShadow: isDark
                               ? <BoxShadow>[
@@ -176,8 +176,8 @@ class OxSegmentedControl<T> extends StatelessWidget {
                                 ]
                               : <BoxShadow>[
                                   BoxShadow(
-                                    color: const Color(0x18000000),
-                                    blurRadius: 5,
+                                    color: const Color(0x1C000000),
+                                    blurRadius: 6,
                                     offset: const Offset(0, 1.5),
                                   ),
                                 ],

@@ -176,6 +176,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   const OxLoadingState(
                     title: '代码库索引同步',
                     progress: 0.72,
+                    leadingIcon: Icons.sync_rounded,
                   ),
                   SizedBox(height: sp.sm),
                   OxCard(
@@ -261,37 +262,89 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           ],
                         ),
                         SizedBox(height: sp.sm),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: _VoiceStage.values.map((st) {
-                            final active = st == _displayStage;
-                            return OxBadge(
-                              label: _voiceStageLabel(st),
-                              tone: active
-                                  ? OxBadgeTone.accent
-                                  : OxBadgeTone.neutral,
-                              solid: active,
-                            );
-                          }).toList(),
-                        ),
-                        SizedBox(height: sp.sm),
-                        Wrap(
-                          spacing: sp.sm,
-                          runSpacing: sp.sm,
+                        // 对称 4×2 线性阶段矩阵（顺序由左至右、上至下清晰可读，消除锯齿右边缘）
+                        for (var row = 0; row < 2; row++) ...[
+                          if (row > 0) const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              for (var col = 0; col < 4; col++) ...[
+                                if (col > 0) const SizedBox(width: 6),
+                                Expanded(
+                                  child: Builder(
+                                    builder: (_) {
+                                      final idx = row * 4 + col;
+                                      final st = _VoiceStage.values[idx];
+                                      final active = st == _displayStage;
+                                      final passed = idx < _displayStage.index;
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                          vertical: 6,
+                                        ),
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: active
+                                              ? c.brandPrimary
+                                              : (passed
+                                                  ? c.surfaceTinted
+                                                  : c.surfaceMuted),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: active
+                                                ? c.brandPrimary
+                                                : (passed
+                                                    ? c.brandPrimary
+                                                        .withValues(alpha: 0.35)
+                                                    : c.borderDefault),
+                                            width: 0.85,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          _voiceStageLabel(st),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: t.typography.label.copyWith(
+                                            fontSize: 11.5,
+                                            fontWeight: active
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                            color: active
+                                                ? c.accentOn
+                                                : c.contentPrimary,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                        SizedBox(height: sp.md),
+                        Row(
                           children: [
-                            OxButton(
-                              label: '推进语音阶段',
-                              tone: OxButtonTone.tintedCapsule,
-                              size: OxButtonSize.compact,
-                              onPressed: _advanceVoiceStage,
+                            Expanded(
+                              child: OxButton(
+                                label: '推进语音阶段',
+                                tone: OxButtonTone.primary,
+                                size: OxButtonSize.compact,
+                                expanded: true,
+                                onPressed: _advanceVoiceStage,
+                              ),
                             ),
-                            OxButton(
-                              label: '打断并归零',
-                              tone: OxButtonTone.danger,
-                              size: OxButtonSize.compact,
-                              onPressed: () =>
-                                  setState(() => _voiceStage = _VoiceStage.idle),
+                            SizedBox(width: sp.sm),
+                            Expanded(
+                              child: OxButton(
+                                label: '打断并归零',
+                                tone: OxButtonTone.secondary,
+                                size: OxButtonSize.compact,
+                                expanded: true,
+                                onPressed: () => setState(
+                                  () => _voiceStage = _VoiceStage.idle,
+                                ),
+                              ),
                             ),
                           ],
                         ),

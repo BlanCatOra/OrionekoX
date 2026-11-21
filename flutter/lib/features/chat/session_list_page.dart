@@ -219,31 +219,33 @@ class _SessionListPageState extends State<SessionListPage> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                // 精确比例 C-60 磁带时长进度条 + 6 段 10 MIN 刻度分界
+                // 精确比例 C-60 磁带时长进度条 + 6 段 10 MIN 刻度分界（严格同高内嵌，零溢出）
                 ClipRRect(
                   borderRadius: BorderRadius.circular(3),
                   child: SizedBox(
                     height: 6,
+                    width: double.infinity,
                     child: Stack(
+                      fit: StackFit.expand,
                       children: <Widget>[
-                        Container(
-                          decoration: BoxDecoration(
-                            color: t.colors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                        ),
-                        FractionallySizedBox(
-                          widthFactor: filtered.isEmpty
-                              ? 0.0
-                              : (filtered.length / 60.0).clamp(0.06, 1.0),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: t.colors.brandPrimary,
-                              borderRadius: BorderRadius.circular(3),
+                        ColoredBox(color: t.colors.surfaceMuted),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: FractionallySizedBox(
+                            widthFactor: filtered.isEmpty
+                                ? 0.0
+                                : (filtered.length / 60.0).clamp(0.06, 1.0),
+                            heightFactor: 1.0,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: t.colors.brandPrimary,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
                             ),
                           ),
                         ),
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
                             for (var tick = 0; tick < 6; tick++)
                               Expanded(
@@ -254,7 +256,7 @@ class _SessionListPageState extends State<SessionListPage> {
                                         : Border(
                                             right: BorderSide(
                                               color: t.colors.surface
-                                                  .withValues(alpha: 0.65),
+                                                  .withValues(alpha: 0.72),
                                               width: 1.0,
                                             ),
                                           ),
@@ -269,13 +271,11 @@ class _SessionListPageState extends State<SessionListPage> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  '全部会话存于本机工作区；点击音轨即可恢复上下文，切至列表可批量整理。',
+                  '全部会话存于本机工作区；点选音轨即可恢复上下文，切换列表可批量整理。',
                   style: t.typography.bodyMuted.copyWith(
-                    fontSize: 12.5,
+                    fontSize: 13.0,
                     height: 1.55,
-                    color: t.colors.contentPrimary.withValues(
-                      alpha: t.brightness == Brightness.dark ? 0.76 : 0.72,
-                    ),
+                    color: t.colors.contentSecondary,
                   ),
                 ),
               ],

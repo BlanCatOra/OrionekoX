@@ -144,11 +144,13 @@ class OxLoadingState extends StatelessWidget {
     required this.title,
     this.progress,
     this.stage,
+    this.leadingIcon,
   });
 
   final String title;
   final double? progress;
   final String? stage;
+  final IconData? leadingIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -165,6 +167,10 @@ class OxLoadingState extends StatelessWidget {
         children: [
           Row(
             children: [
+              if (leadingIcon != null) ...[
+                Icon(leadingIcon, size: 19, color: c.accent),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: Text(
                   title,

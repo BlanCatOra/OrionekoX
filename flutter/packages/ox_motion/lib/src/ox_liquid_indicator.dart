@@ -36,7 +36,12 @@ class OxLiquidSpan {
     final p = progress.clamp(0.0, 1.0);
     final delta = toStart - fromStart;
     if (delta.abs() < 0.01 || p >= 0.9999) {
-      return OxLiquidSpan(start: toStart, extent: baseExtent);
+      final double settled = maxBound != null
+          ? toStart
+              .clamp(minBound, math.max(minBound, maxBound - baseExtent))
+              .toDouble()
+          : toStart;
+      return OxLiquidSpan(start: settled, extent: baseExtent);
     }
     if (p <= 0.0001) {
       return OxLiquidSpan(start: fromStart, extent: baseExtent);

@@ -243,9 +243,9 @@ class ThemePresetsPage extends StatelessWidget {
                                                 shape: BoxShape.circle,
                                                 border: Border.all(
                                                   color: isDarkPreview
-                                                      ? const Color(0x66FFFFFF)
-                                                      : const Color(0x52000000),
-                                                  width: 1.1,
+                                                      ? const Color(0x73FFFFFF)
+                                                      : const Color(0x42000000),
+                                                  width: 1.0,
                                                 ),
                                               ),
                                             ),
@@ -378,17 +378,22 @@ class ThemePresetsPage extends StatelessWidget {
                             children: <Widget>[
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 5.5,
+                                  horizontal: 5.0,
                                   vertical: 1.5,
                                 ),
                                 decoration: BoxDecoration(
                                   color: c.surfaceMuted,
                                   borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(
+                                    color: c.borderStrong.withValues(alpha: 0.34),
+                                    width: 0.75,
+                                  ),
                                 ),
                                 child: Text(
                                   meta.contrastTag,
+                                  maxLines: 1,
                                   style: t.typography.mono.copyWith(
-                                    fontSize: 10.5,
+                                    fontSize: 10.2,
                                     fontWeight: FontWeight.w600,
                                     color: c.contentPrimary,
                                   ),

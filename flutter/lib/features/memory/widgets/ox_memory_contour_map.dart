@@ -171,7 +171,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                         child: Text(
                           widget.totalCount > 0
                               ? '${widget.totalCount} 条记忆'
-                              : '拓扑示意 · ${peaks.length} 峰',
+                              : '结构拓扑预演 · ${peaks.length} 锚点',
                           style: t.typography.mono.copyWith(
                             fontSize: 11.0,
                             fontWeight: FontWeight.w600,
@@ -274,7 +274,9 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          'ELEV +${activePeak.elevationMeters}m',
+                          widget.totalCount > 0
+                              ? 'ELEV +${activePeak.elevationMeters}m'
+                              : 'PRE-INDEX · W ${(activePeak.elevationMeters / 128.0).toStringAsFixed(2)}',
                           style: t.typography.mono.copyWith(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -721,59 +723,59 @@ class _MarchingSquaresContourPainter extends CustomPainter {
       }
       placedLabelRects.add(chosen);
 
-      // 细引导短线（峰点 -> 注记锚点）
-      final anchorX = center.dx.clamp(chosen.left + 4, chosen.right - 4);
+      // 细引导短线（统一峰点 -> 注记边缘锚点，所有峰点采用同一制图注记规范）
+      final anchorX = center.dx.clamp(chosen.left + 6, chosen.right - 6);
       final anchorY = center.dy < chosen.top
           ? chosen.top
           : (center.dy > chosen.bottom ? chosen.bottom : center.dy);
       final leaderDir = Offset(anchorX - center.dx, anchorY - center.dy);
       final leaderLen = leaderDir.distance;
-      if (leaderLen > 8.0) {
+      if (leaderLen > 4.5) {
         final ux = leaderDir.dx / leaderLen;
         final uy = leaderDir.dy / leaderLen;
-        final start = Offset(center.dx + ux * 7.2, center.dy + uy * 7.2);
+        final start = Offset(center.dx + ux * 6.5, center.dy + uy * 6.5);
         final end = Offset(anchorX, anchorY);
         canvas.drawLine(
           start,
           end,
           Paint()
             ..color = (selected ? accent : inkSecondary)
-                .withValues(alpha: selected ? 0.72 : 0.42)
-            ..strokeWidth = selected ? 1.0 : 0.8,
+                .withValues(alpha: selected ? 0.80 : 0.56)
+            ..strokeWidth = selected ? 1.05 : 0.85,
         );
         canvas.drawCircle(
           end,
           1.7,
           Paint()
             ..color = (selected ? accent : inkSecondary)
-                .withValues(alpha: selected ? 0.80 : 0.48),
+                .withValues(alpha: selected ? 0.85 : 0.62),
         );
       }
 
-      // 制图注记底板：采用与测绘底纸无缝融合的纸面光晕，自然隔断等高线且不产生生硬白贴纸感
-      final haloBase = Color.lerp(mapBg, surface, isDark ? 0.24 : 0.34)!;
+      // 统一制图注记胶囊：纸面光晕隔断等高线 + 一致细描边，五个峰点视觉语言完全统一
+      final haloBase = Color.lerp(mapBg, surface, isDark ? 0.30 : 0.52)!;
       canvas.drawRRect(
         RRect.fromRectAndRadius(chosen.inflate(2.0), const Radius.circular(7)),
         Paint()
-          ..color = mapBg.withValues(alpha: isDark ? 0.84 : 0.88)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.8),
+          ..color = mapBg.withValues(alpha: isDark ? 0.86 : 0.90)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4),
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
         Paint()
           ..color = (selected
-                  ? Color.lerp(mapBg, surface, isDark ? 0.45 : 0.68)!
+                  ? Color.lerp(mapBg, surface, isDark ? 0.52 : 0.82)!
                   : haloBase)
-              .withValues(alpha: isDark ? 0.92 : 0.94),
+              .withValues(alpha: isDark ? 0.94 : 0.96),
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
         Paint()
           ..color = selected
-              ? accent.withValues(alpha: 0.56)
-              : gridColor.withValues(alpha: isDark ? 0.42 : 0.52)
+              ? accent.withValues(alpha: 0.72)
+              : inkSecondary.withValues(alpha: isDark ? 0.38 : 0.32)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = selected ? 1.0 : 0.65,
+          ..strokeWidth = selected ? 1.05 : 0.75,
       );
 
       labelPainter.paint(canvas, Offset(chosen.left + padH, chosen.top + padV));

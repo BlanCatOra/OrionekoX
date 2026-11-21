@@ -395,8 +395,8 @@ class ThemeEditorPanel extends StatelessWidget {
                 : (config.customSpacingScale <= 1.12
                     ? '标准留白，平衡密度与舒适度'
                     : '宽松留白，减少长文阅读压迫感'),
-            lowHint: '紧凑 0.7x',
-            highHint: '宽松 1.5x',
+            lowHint: '紧凑 0.7×',
+            highHint: '宽松 1.5×',
             activeColor: sliderColor,
             onChanged: (v) => onChanged(config.copyWith(customSpacingScale: v)),
           ),

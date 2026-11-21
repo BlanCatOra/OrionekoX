@@ -333,7 +333,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                   children: <Widget>[
                     Icon(
                       _gridCards
-                          ? Icons.view_headline_rounded
+                          ? Icons.table_rows_outlined
                           : Icons.view_agenda_outlined,
                       size: 16,
                       color: t.colors.contentSecondary,
@@ -364,7 +364,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 padding: EdgeInsets.zero,
                 highlighted: active,
                 child: OxListTile(
-                  leading: _buildAvatar(t, a.avatarCode),
+                  leading: _buildAvatar(t, a.avatarCode, index: i),
                   title: a.name,
                   subtitle: '${a.model} · ${a.status}',
                   trailing: OxBadge(
@@ -423,7 +423,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     children: [
                       Row(
                         children: [
-                          _buildAvatar(t, a.avatarCode),
+                          _buildAvatar(t, a.avatarCode, index: i),
                           SizedBox(width: sp.sm),
                           Expanded(
                             child: Column(
@@ -442,16 +442,23 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                               ],
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           OxBadge(
                             label: active ? '使用中' : a.status,
                             tone: active ? OxBadgeTone.accent : OxBadgeTone.success,
-                            solid: active,
                           ),
                         ],
                       ),
                       SizedBox(height: sp.sm),
-                      Text(a.roleDesc, style: t.typography.bodyMuted),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 48),
+                        child: Text(
+                          a.roleDesc.replaceAll('诚实、直接', '诚实直接'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.bodyMuted,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -509,17 +516,27 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     );
   }
 
-  Widget _buildAvatar(OxThemeTokens t, String code) {
+  Widget _buildAvatar(OxThemeTokens t, String code, {int index = 0}) {
     final isDark = t.brightness == Brightness.dark;
+    final palette = <Color>[
+      t.colors.brandPrimary,
+      t.colors.statusInfo,
+      t.colors.statusSuccess,
+      t.colors.statusWarning,
+    ];
+    final tint = palette[index % palette.length];
+    final fg = isDark
+        ? Color.lerp(tint, const Color(0xFFFFFFFF), 0.30)!
+        : Color.lerp(tint, const Color(0xFF000000), 0.22)!;
     return Container(
       width: 36,
       height: 36,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: t.colors.accentSoft,
+        color: tint.withValues(alpha: isDark ? 0.20 : 0.12),
         borderRadius: t.radius.controlBorderRadius,
         border: Border.all(
-          color: t.colors.brandPrimary.withValues(alpha: isDark ? 0.52 : 0.36),
+          color: tint.withValues(alpha: isDark ? 0.50 : 0.36),
           width: 0.9,
         ),
       ),
@@ -529,7 +546,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
           fontSize: code.length > 1 ? 13.0 : 14.5,
           fontWeight: FontWeight.w700,
           height: 1.0,
-          color: t.colors.accentInk,
+          color: fg,
         ),
       ),
     );

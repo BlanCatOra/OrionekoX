@@ -190,7 +190,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                                 color: c.contentPrimary.withValues(alpha: 0.80),
                               ),
                             ),
-                            const SizedBox(height: 2),
+                            const SizedBox(height: 6),
                             OxRollingCounter(
                               value: widget.totalCount,
                               style: t.typography.display.copyWith(
@@ -202,16 +202,14 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                                 color: c.contentPrimary,
                               ),
                             ),
-                            const SizedBox(height: 5),
+                            const SizedBox(height: 6),
                             Text(
                               widget.sinceLabel,
                               style: t.typography.mono.copyWith(
                                 fontSize: 11.0,
                                 letterSpacing: 0.9,
                                 fontWeight: FontWeight.w500,
-                                color: c.contentPrimary.withValues(
-                                  alpha: isDark ? 0.72 : 0.66,
-                                ),
+                                color: c.contentSecondary,
                               ),
                             ),
                           ],
@@ -240,8 +238,8 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                               Icon(
                                 _inspectingMoon
                                     ? Icons.track_changes_outlined
-                                    : Icons.brightness_3_outlined,
-                                size: 15,
+                                    : Icons.dark_mode_rounded,
+                                size: 14,
                                 color: c.contentPrimary,
                               ),
                               const SizedBox(width: 5),
@@ -376,6 +374,9 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
           builder: (context, _) {
             final phase = _orbitCtrl.value * 2.0 * math.pi;
             final positions = _computeSpherePositions(size, clusters, phase);
+            final depths = _computeSphereDepths(clusters, phase);
+            final drawOrder = List<int>.generate(clusters.length, (i) => i)
+              ..sort((a, b) => positions[a].dy.compareTo(positions[b].dy));
 
             return Stack(
               children: <Widget>[
@@ -391,13 +392,13 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                     ),
                   ),
                 ),
-                for (var i = 0; i < clusters.length; i++)
+                for (final i in drawOrder)
                   _buildSphereHitNode(
                     t: t,
                     cluster: clusters[i],
                     center: positions[i],
-                    radius:
-                        15.0 + (clusters[i].count / maxCount) * 14.0,
+                    radius: (15.0 + (clusters[i].count / maxCount) * 12.0) *
+                        depths[i],
                     selected: i == selectedIdx,
                     onTap: () => _handleSelectCluster(i),
                   ),
@@ -409,19 +410,46 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
     );
   }
 
+  static const List<double> _orbitRings = <double>[0.45, 0.75, 1.0];
+
+  double _snappedOrbitFactor(double raw) {
+    double best = _orbitRings.first;
+    double bestDiff = (raw - best).abs();
+    for (final ring in _orbitRings.skip(1)) {
+      final d = (raw - ring).abs();
+      if (d < bestDiff) {
+        best = ring;
+        bestDiff = d;
+      }
+    }
+    return best;
+  }
+
+  List<double> _computeSphereDepths(
+    List<OxOrreryCluster> clusters,
+    double phase,
+  ) {
+    return List<double>.generate(clusters.length, (i) {
+      final cl = clusters[i];
+      final angle = cl.orbitAngle + phase * (0.28 + i * 0.05);
+      final normalizedDepth = (math.sin(angle) + 1.0) * 0.5;
+      return 0.84 + 0.30 * normalizedDepth;
+    });
+  }
+
   List<Offset> _computeSpherePositions(
     Size size,
     List<OxOrreryCluster> clusters,
     double phase,
   ) {
     final cx = size.width * 0.5;
-    final cy = size.height * 0.43;
+    final cy = size.height * 0.42;
     final rx = math.min(size.width * 0.43, 152.0);
-    final ry = math.min(size.height * 0.35, 76.0);
+    final ry = math.min(size.height * 0.34, 70.0);
     return List<Offset>.generate(clusters.length, (i) {
       final cl = clusters[i];
       final angle = cl.orbitAngle + phase * (0.28 + i * 0.05);
-      final r = cl.orbitRadiusFraction;
+      final r = _snappedOrbitFactor(cl.orbitRadiusFraction);
       return Offset(
         cx + math.cos(angle) * rx * r,
         cy + math.sin(angle) * ry * r,
@@ -542,12 +570,13 @@ class _OrreryProjectorPainter extends CustomPainter {
     final baseCenter = Offset(size.width * 0.5, size.height - 16);
     final nozzle = Offset(size.width * 0.5, size.height - 32);
 
-    // 1. 柔和衰减上投光锥（清晰体积渐层）
+    // 1. 无硬边体积上投光锥（自投影镜头圆心精确射出，在轨道顶沿前自然归零，杜绝顶边接缝）
+    final lensCenter = Offset(nozzle.dx, nozzle.dy + 1.2);
     final conePath = Path()
-      ..moveTo(nozzle.dx - 5, nozzle.dy)
-      ..lineTo(size.width * 0.14, 14)
-      ..lineTo(size.width * 0.86, 14)
-      ..lineTo(nozzle.dx + 5, nozzle.dy)
+      ..moveTo(lensCenter.dx - 4.0, lensCenter.dy)
+      ..lineTo(size.width * 0.08, 0.0)
+      ..lineTo(size.width * 0.92, 0.0)
+      ..lineTo(lensCenter.dx + 4.0, lensCenter.dy)
       ..close();
     canvas.drawPath(
       conePath,
@@ -556,12 +585,15 @@ class _OrreryProjectorPainter extends CustomPainter {
           begin: Alignment.bottomCenter,
           end: Alignment.topCenter,
           colors: <Color>[
-            inkColor.withValues(alpha: 0.17),
-            inkColor.withValues(alpha: 0.07),
+            inkColor.withValues(alpha: 0.14),
+            inkColor.withValues(alpha: 0.055),
+            inkColor.withValues(alpha: 0.0),
             inkColor.withValues(alpha: 0.0),
           ],
-          stops: const <double>[0.0, 0.55, 1.0],
-        ).createShader(Offset.zero & size),
+          stops: const <double>[0.0, 0.38, 0.74, 1.0],
+        ).createShader(
+          Rect.fromLTWH(0, 0, size.width, lensCenter.dy),
+        ),
     );
 
     // 2. 清晰同心椭圆轨道细线（展宽至卡片 86% 宽，增强天文仪纵深）
@@ -1015,7 +1047,7 @@ class _LunarPhasesPainter extends CustomPainter {
         center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: 0.14)
+          ..color = inkColor.withValues(alpha: 0.16)
           ..style = PaintingStyle.fill,
       );
 
@@ -1054,9 +1086,9 @@ class _LunarPhasesPainter extends CustomPainter {
         center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: isTonight ? 0.92 : 0.50)
+          ..color = inkColor.withValues(alpha: isTonight ? 0.94 : 0.62)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = isTonight ? 1.0 : 0.85,
+          ..strokeWidth = isTonight ? 1.1 : 0.95,
       );
       if (isTonight) {
         canvas.drawCircle(
@@ -1245,35 +1277,10 @@ class _OxConstellationTimelineViewState
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.mono.copyWith(
-                    fontSize: 11.0,
+                    fontSize: 11.2,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: 0.75,
-                    color: isExpired
-                        ? c.statusWarning
-                        : c.contentPrimary.withValues(
-                            alpha: isDark ? 0.74 : 0.68,
-                          ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: <Widget>[
-              Flexible(
-                child: Text(
-                  entry.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.cardTitle.copyWith(
-                    fontSize: 15.5,
-                    fontWeight: isExpired ? FontWeight.w500 : FontWeight.w600,
-                    color: isExpired
-                        ? c.contentPrimary.withValues(alpha: 0.66)
-                        : c.contentPrimary,
-                    decoration: isExpired ? TextDecoration.lineThrough : null,
-                    decorationColor: c.statusWarning.withValues(alpha: 0.55),
+                    letterSpacing: 0.6,
+                    color: isExpired ? c.statusWarning : c.contentSecondary,
                   ),
                 ),
               ),
@@ -1282,39 +1289,61 @@ class _OxConstellationTimelineViewState
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 5.5,
-                    vertical: 1.5,
+                    vertical: 1.0,
                   ),
                   decoration: BoxDecoration(
-                    color: c.statusWarning.withValues(alpha: isDark ? 0.22 : 0.14),
+                    color:
+                        c.statusWarning.withValues(alpha: isDark ? 0.22 : 0.14),
                     borderRadius: BorderRadius.circular(5),
                     border: Border.all(
-                      color: c.statusWarning.withValues(alpha: 0.42),
+                      color: c.statusWarning.withValues(alpha: 0.45),
                       width: 0.75,
                     ),
                   ),
                   child: Text(
                     '已过期',
                     style: t.typography.label.copyWith(
-                      fontSize: 10.0,
+                      fontSize: 9.8,
                       fontWeight: FontWeight.w600,
                       color: isDark
-                          ? Color.lerp(c.statusWarning, const Color(0xFFFFFFFF), 0.18)!
-                          : Color.lerp(c.statusWarning, const Color(0xFF000000), 0.30)!,
+                          ? Color.lerp(
+                              c.statusWarning,
+                              const Color(0xFFFFFFFF),
+                              0.18,
+                            )!
+                          : Color.lerp(
+                              c.statusWarning,
+                              const Color(0xFF000000),
+                              0.30,
+                            )!,
                     ),
                   ),
                 ),
               ],
             ],
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 5),
+          Text(
+            entry.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.typography.cardTitle.copyWith(
+              fontSize: 15.5,
+              fontWeight: isExpired ? FontWeight.w500 : FontWeight.w600,
+              color: isExpired
+                  ? c.contentSecondary
+                  : c.contentPrimary,
+              decoration: isExpired ? TextDecoration.lineThrough : null,
+              decorationColor: c.statusWarning.withValues(alpha: 0.60),
+            ),
+          ),
+          const SizedBox(height: 4),
           Text(
             cleanDesc,
             style: t.typography.bodyMuted.copyWith(
               fontSize: 13.0,
-              height: 1.46,
-              color: c.contentPrimary.withValues(
-                alpha: isExpired ? 0.56 : (isDark ? 0.78 : 0.74),
-              ),
+              height: 1.48,
+              color: c.contentSecondary,
             ),
           ),
         ],
@@ -1322,11 +1351,11 @@ class _OxConstellationTimelineViewState
     );
 
     final starChart = Expanded(
-      flex: 8,
+      flex: 9,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         child: SizedBox(
-          height: 80,
+          height: 92,
           child: AnimatedBuilder(
             animation: _shimmerCtrl,
             builder: (context, _) {
@@ -1433,37 +1462,27 @@ class _ConstellationDiagramPainter extends CustomPainter {
       canvas.drawLine(pts[1], pts[3], subLinePaint);
     }
 
-    // 径向渐变星冕光晕 + 统一基准半径双同心雕版环（四组星图视觉重量严格一致）
+    // 多层柔和径向星冕光晕 + 实心主星核（避免生硬装饰同心圆环）
     final primary = pts[2];
-    const coronaRadius = 22.0;
+    const coronaRadius = 24.0;
     canvas.drawCircle(
       primary,
       coronaRadius,
       Paint()
         ..shader = RadialGradient(
           colors: <Color>[
-            inkColor.withValues(alpha: 0.20 + shimmer * 0.05),
-            inkColor.withValues(alpha: 0.08),
+            inkColor.withValues(alpha: 0.24 + shimmer * 0.06),
+            inkColor.withValues(alpha: 0.10 + shimmer * 0.03),
+            inkColor.withValues(alpha: 0.03),
             inkColor.withValues(alpha: 0.0),
           ],
-          stops: const <double>[0.0, 0.55, 1.0],
+          stops: const <double>[0.0, 0.36, 0.70, 1.0],
         ).createShader(Rect.fromCircle(center: primary, radius: coronaRadius)),
     );
     canvas.drawCircle(
       primary,
-      12.5,
-      Paint()
-        ..color = inkColor.withValues(alpha: 0.34 + shimmer * 0.06)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.85,
-    );
-    canvas.drawCircle(
-      primary,
-      17.5,
-      Paint()
-        ..color = inkColor.withValues(alpha: 0.42 + shimmer * 0.06)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.95,
+      2.6,
+      Paint()..color = inkColor.withValues(alpha: 0.92),
     );
 
     // 精致 6 向铜版星芒（与连线统一 1.15px 线宽、圆头收口，杜绝毛糙）

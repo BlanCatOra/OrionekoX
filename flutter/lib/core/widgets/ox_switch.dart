@@ -72,8 +72,8 @@ class _OxSwitchState extends State<OxSwitch>
 
     final isDark = t.brightness == Brightness.dark;
     final offTrack = isDark
-        ? Color.lerp(c.controlTrack, c.contentPrimary, 0.22)!
-        : Color.lerp(c.controlTrack, c.contentPrimary, 0.14)!;
+        ? Color.lerp(c.controlTrack, c.contentPrimary, 0.24)!
+        : Color.lerp(c.controlTrack, c.contentPrimary, 0.08)!;
     final trackColor = !enabled
         ? c.disabledBg
         : (widget.value ? c.brandPrimary : offTrack);
@@ -113,14 +113,14 @@ class _OxSwitchState extends State<OxSwitch>
               decoration: BoxDecoration(
                 color: trackColor,
                 borderRadius: BorderRadius.circular(999),
-                border: widget.value
-                    ? null
-                    : Border.all(
-                        color: c.contentPrimary.withValues(
-                          alpha: isDark ? 0.18 : 0.18,
+                border: Border.all(
+                  color: widget.value
+                      ? c.contentPrimary.withValues(alpha: isDark ? 0.16 : 0.14)
+                      : c.contentPrimary.withValues(
+                          alpha: isDark ? 0.24 : 0.28,
                         ),
-                        width: 1.0,
-                      ),
+                  width: 1.0,
+                ),
               ),
               child: AnimatedBuilder(
                 animation: _posCtrl,

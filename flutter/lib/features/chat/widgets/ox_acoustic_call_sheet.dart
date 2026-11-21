@@ -97,7 +97,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
   static const List<double> _turnAmplitudes = <double>[
     0.45, 0.72, 0.35, 0.88, 0.60, 0.42, 0.94, 0.78, 0.50, 0.65,
     0.84, 0.38, 0.90, 0.56, 0.44, 0.76, 0.62, 0.82, 0.48, 0.34,
-    0.68, 0.54, 0.40, 0.70, 0.58, 0.46, 0.32, 0.52,
+    0.68, 0.54, 0.40, 0.70, 0.58, 0.46, 0.32, 0.52, 0.66, 0.44,
   ];
 
   @override
@@ -353,7 +353,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1.1,
-                          color: c.contentPrimary.withValues(alpha: 0.82),
+                          color: c.contentPrimary.withValues(alpha: 0.86),
                         ),
                       ),
                       const Spacer(),
@@ -423,54 +423,93 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             for (var index = 0; index < _lines.length; index++) ...<Widget>[
-                              if (index > 0) const SizedBox(height: 18),
+                              if (index > 0) const SizedBox(height: 24),
                               Builder(
                                 builder: (_) {
                                   final line = _lines[index];
                                   final isLatest = index == _lines.length - 1;
                                   final bodyAlpha = isLatest
                                       ? 1.0
-                                      : (index == _lines.length - 2 ? 0.92 : 0.84);
-                                  return Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Text(
-                                        '${line.timestamp} · ${line.speaker}',
-                                        style: t.typography.mono.copyWith(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w600,
-                                          letterSpacing: 0.9,
-                                          color: c.contentPrimary.withValues(
-                                            alpha: isDark ? 0.76 : 0.72,
+                                      : (index == _lines.length - 2 ? 0.94 : 0.88);
+                                  return Container(
+                                    padding: isLatest
+                                        ? const EdgeInsets.only(left: 11)
+                                        : EdgeInsets.zero,
+                                    decoration: isLatest
+                                        ? BoxDecoration(
+                                            border: Border(
+                                              left: BorderSide(
+                                                color: c.contentPrimary,
+                                                width: 2.2,
+                                              ),
+                                            ),
+                                          )
+                                        : null,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Row(
+                                          children: <Widget>[
+                                            Text(
+                                              '${line.timestamp} · ${line.speaker}',
+                                              style: t.typography.mono.copyWith(
+                                                fontSize: 10.8,
+                                                fontWeight: FontWeight.w600,
+                                                letterSpacing: 0.85,
+                                                color: c.contentSecondary,
+                                              ),
+                                            ),
+                                            if (isLatest) ...<Widget>[
+                                              const SizedBox(width: 7),
+                                              Container(
+                                                width: 5,
+                                                height: 5,
+                                                decoration: BoxDecoration(
+                                                  color: c.statusSuccess,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                'LIVE',
+                                                style: t.typography.mono
+                                                    .copyWith(
+                                                  fontSize: 9.8,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: 0.9,
+                                                  color: c.contentPrimary,
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          line.primaryText,
+                                          style: t.typography.resolvedBodyReading
+                                              .copyWith(
+                                            fontSize: 16.0,
+                                            height: 1.42,
+                                            fontWeight: isLatest
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                            color: c.contentPrimary
+                                                .withValues(alpha: bodyAlpha),
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        line.primaryText,
-                                        style: t.typography.resolvedBodyReading.copyWith(
-                                          fontSize: 16.0,
-                                          height: 1.44,
-                                          fontWeight: isLatest
-                                              ? FontWeight.w600
-                                              : FontWeight.w500,
-                                          color: c.contentPrimary
-                                              .withValues(alpha: bodyAlpha),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        line.secondaryText,
-                                        style: t.typography.bodyMuted.copyWith(
-                                          fontSize: 13.0,
-                                          height: 1.44,
-                                          fontWeight: FontWeight.w400,
-                                          color: c.contentPrimary.withValues(
-                                            alpha: isDark ? 0.86 : 0.82,
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          line.secondaryText,
+                                          style: t.typography.bodyMuted.copyWith(
+                                            fontSize: 13.0,
+                                            height: 1.4,
+                                            fontWeight: FontWeight.w400,
+                                            color: c.contentSecondary,
                                           ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   );
                                 },
                               ),
@@ -515,8 +554,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                     amplitudes: _turnAmplitudes,
                     progress: _scrubProgress,
                     activeColor: c.contentPrimary,
-                    inactiveColor: c.contentSecondary.withValues(alpha: 0.34),
+                    inactiveColor: c.contentSecondary.withValues(alpha: 0.36),
                     height: 36,
+                    groupCount: _lines.length,
                     onChanged: (v) => setState(() => _scrubProgress = v),
                   ),
                   const SizedBox(height: 14),
@@ -559,12 +599,36 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                               ],
                             ),
                             alignment: Alignment.center,
-                            child: Icon(
-                              _muted
-                                  ? Icons.mic_off_outlined
-                                  : Icons.mic_none_rounded,
-                              size: 22,
-                              color: _muted ? c.surface : c.contentPrimary,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: <Widget>[
+                                Icon(
+                                  _muted
+                                      ? Icons.mic_off_rounded
+                                      : Icons.mic_rounded,
+                                  size: 22,
+                                  color: _muted ? c.surface : c.contentPrimary,
+                                ),
+                                if (!_muted)
+                                  Positioned(
+                                    right: -3,
+                                    top: -2,
+                                    child: Container(
+                                      width: 6.5,
+                                      height: 6.5,
+                                      decoration: BoxDecoration(
+                                        color: c.statusSuccess,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: isDark
+                                              ? c.surfaceElevated
+                                              : const Color(0xFFFFFFFF),
+                                          width: 1.2,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),

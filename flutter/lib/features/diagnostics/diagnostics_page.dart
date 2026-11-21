@@ -190,14 +190,18 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                                         vertical: 7,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: c.surfaceMuted,
+                                        color: c.surfaceSubtle,
                                         borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: c.borderDefault,
+                                          width: 0.75,
+                                        ),
                                       ),
                                       child: Text(
                                         frameSnap.summaryLine,
                                         style: t.typography.mono.copyWith(
-                                          fontSize: 11.5,
-                                          height: 1.48,
+                                          fontSize: 11.2,
+                                          height: 1.5,
                                           color: c.contentPrimary,
                                         ),
                                       ),
@@ -293,23 +297,37 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                                             width: double.infinity,
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 10,
-                                              vertical: 6,
+                                              vertical: 7,
                                             ),
                                             decoration: BoxDecoration(
-                                              color: c.surfaceMuted,
+                                              color: c.surfaceSubtle,
                                               borderRadius:
                                                   BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              _items[i]
-                                                  .detail
-                                                  .split('; ')
-                                                  .join('\n'),
-                                              style: t.typography.mono.copyWith(
-                                                fontSize: 11.2,
-                                                height: 1.48,
-                                                color: c.contentPrimary,
+                                              border: Border.all(
+                                                color: c.borderDefault,
+                                                width: 0.75,
                                               ),
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: <Widget>[
+                                                for (final seg in _items[i]
+                                                    .detail
+                                                    .split('; '))
+                                                  Text(
+                                                    seg.trim(),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: t.typography.mono
+                                                        .copyWith(
+                                                      fontSize: 11.2,
+                                                      height: 1.5,
+                                                      color: c.contentPrimary,
+                                                    ),
+                                                  ),
+                                              ],
                                             ),
                                           )
                                         else

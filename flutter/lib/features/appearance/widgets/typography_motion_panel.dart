@@ -160,7 +160,7 @@ class TypographyMotionPanel extends StatelessWidget {
                 valueLabel: '${config.fontScale.toStringAsFixed(2)}x',
                 description: '全局调整正文、标题与代码块文字大小（实时预览）',
                 lowHint: '偏小 0.8x',
-                highHint: '大字 1.5x',
+                highHint: '大字 1.5×',
                 onChanged: (v) => onChanged(config.copyWith(fontScale: v)),
               ),
               SizedBox(height: sp.xs),

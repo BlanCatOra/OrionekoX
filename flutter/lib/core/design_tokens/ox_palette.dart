@@ -45,7 +45,7 @@ abstract final class OxPalette {
   static const Color paperGlassBorder = Color(0xFFD8CEBC);
   static const Color paperGlassHighlight = Color(0xE6FFFFFF);
   static const Color paperRimHighlight = Color(0xD9FFFFFF);
-  static const Color paperControlTrack = Color(0xFFC2B8A8);
+  static const Color paperControlTrack = Color(0xFF9A9080);
   static const Color paperControlThumb = Color(0xFFFFFFFF);
   static const Color paperDisabledInk = Color(0xFF70675C);
   static const Color paperDisabledBg = Color(0xFFE4DCCD);
@@ -107,7 +107,7 @@ abstract final class OxPalette {
   static const Color terminalActionSurface = Color(0xFF151B15);
   static const Color terminalInkPrimary = Color(0xFFE2ECE2);
   static const Color terminalInkSecondary = Color(0xFF9BB09B);
-  static const Color terminalInkMuted = Color(0xFF6F846F);
+  static const Color terminalInkMuted = Color(0xFF859D85);
   static const Color terminalAccent = Color(0xFFF59E0B);
   static const Color terminalAccentOn = Color(0xFF0A0802);
   static const Color terminalAccentSoft = Color(0x24F59E0B);
@@ -162,7 +162,7 @@ abstract final class OxPalette {
   static const Color orreryGlassBorder = Color(0xFFE2E1DC);
   static const Color orreryGlassHighlight = Color(0xF0FFFFFF);
   static const Color orreryRimHighlight = Color(0xE6FFFFFF);
-  static const Color orreryControlTrack = Color(0xFFC9C8C1);
+  static const Color orreryControlTrack = Color(0xFF9A9991);
   static const Color orreryControlThumb = Color(0xFFFFFFFF);
   static const Color orreryDisabledInk = Color(0xFF83827C);
   static const Color orreryDisabledBg = Color(0xFFEAE9E3);

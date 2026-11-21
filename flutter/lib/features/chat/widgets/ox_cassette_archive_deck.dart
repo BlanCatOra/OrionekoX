@@ -126,6 +126,7 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: <Widget>[
                       Expanded(
                         child: Column(
@@ -493,20 +494,8 @@ class _CassetteDeckPainter extends CustomPainter {
     );
     tp.dispose();
 
-    // 底部梯形磁头窗桥与四角实心定位销
-    final bridgePath = Path()
-      ..moveTo(size.width * 0.30, size.height - 1)
-      ..lineTo(size.width * 0.34, size.height - 9)
-      ..lineTo(size.width * 0.66, size.height - 9)
-      ..lineTo(size.width * 0.70, size.height - 1);
-    canvas.drawPath(
-      bridgePath,
-      Paint()
-        ..color = inkColor.withValues(alpha: 0.22)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.85,
-    );
-    final pinPaint = Paint()..color = mutedColor.withValues(alpha: 0.34);
+    // 四角实心定位销（取消底部语义不明的散落梯形线，保持卡带视窗干净克制）
+    final pinPaint = Paint()..color = mutedColor.withValues(alpha: 0.36);
     for (final pt in <Offset>[
       const Offset(8, 8),
       Offset(size.width - 8, 8),

@@ -105,7 +105,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               children: [
                 OxListTile(
                   leading: Icon(
-                    Icons.animation_rounded,
+                    Icons.layers_outlined,
                     size: 20,
                     color: c.contentSecondary,
                   ),
@@ -243,8 +243,9 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           Text(
             trailingText,
             style: t.typography.mono.copyWith(
-              fontSize: 11.0,
-              color: c.contentSecondary.withValues(alpha: 0.82),
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: c.contentSecondary,
             ),
           ),
       ],
@@ -348,30 +349,50 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
               for (var i = 0; i < anchors.length; i++)
                 Transform.translate(
                   offset: anchors[i],
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: _snappedAnchor == i
-                            ? c.accent.withValues(alpha: 0.55)
-                            : c.borderStrong.withValues(alpha: 0.45),
-                        width: _snappedAnchor == i ? 1.5 : 1.0,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      SizedBox(
+                        width: 96,
+                        height: 96,
+                        child: CustomPaint(
+                          painter: _DashedSnapRadiusPainter(
+                            color: _snappedAnchor == i
+                                ? c.accent.withValues(alpha: 0.42)
+                                : c.borderStrong.withValues(alpha: 0.24),
+                            strokeWidth: _snappedAnchor == i ? 1.2 : 0.9,
+                          ),
+                        ),
                       ),
-                    ),
-                    child: Center(
-                      child: Container(
-                        width: 6,
-                        height: 6,
+                      Container(
+                        width: 48,
+                        height: 48,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: _snappedAnchor == i
-                              ? c.accent
-                              : c.inkMuted.withValues(alpha: 0.55),
+                              ? c.accent.withValues(alpha: 0.10)
+                              : null,
+                          border: Border.all(
+                            color: _snappedAnchor == i
+                                ? c.accent.withValues(alpha: 0.72)
+                                : c.borderStrong.withValues(alpha: 0.56),
+                            width: _snappedAnchor == i ? 1.7 : 1.0,
+                          ),
+                        ),
+                        child: Center(
+                          child: Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _snappedAnchor == i
+                                  ? c.accent
+                                  : c.contentSecondary,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               OxMagneticSnap(
@@ -389,6 +410,10 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: c.accent,
+                    border: Border.all(
+                      color: c.accentOn.withValues(alpha: 0.42),
+                      width: 1.5,
+                    ),
                     boxShadow: [
                       BoxShadow(
                         color: c.accent.withValues(alpha: 0.28),
@@ -398,7 +423,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                     ],
                   ),
                   child: Icon(
-                    Icons.drag_indicator_rounded,
+                    Icons.drag_handle_rounded,
                     size: 20,
                     color: c.accentOn,
                   ),
@@ -634,4 +659,35 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
       },
     );
   }
+}
+
+class _DashedSnapRadiusPainter extends CustomPainter {
+  const _DashedSnapRadiusPainter({
+    required this.color,
+    this.strokeWidth = 1.0,
+  });
+
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.shortestSide / 2 - strokeWidth;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+    const segments = 24;
+    const step = (math.pi * 2) / segments;
+    for (var i = 0; i < segments; i++) {
+      canvas.drawArc(rect, i * step, step * 0.48, false, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedSnapRadiusPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
 }

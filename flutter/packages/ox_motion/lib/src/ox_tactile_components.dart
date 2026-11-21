@@ -515,6 +515,7 @@ class OxWaveformScrubBar extends StatefulWidget {
     required this.inactiveColor,
     this.onChanged,
     this.height = 36.0,
+    this.groupCount = 1,
   });
 
   final List<double> amplitudes;
@@ -523,6 +524,9 @@ class OxWaveformScrubBar extends StatefulWidget {
   final Color inactiveColor;
   final ValueChanged<double>? onChanged;
   final double height;
+
+  /// 可选波簇分段数（如 3 表示按 3 轮对话切分波簇，簇间留出呼吸间距与细分隔刻度）。
+  final int groupCount;
 
   @override
   State<OxWaveformScrubBar> createState() => _OxWaveformScrubBarState();
@@ -566,6 +570,7 @@ class _OxWaveformScrubBarState extends State<OxWaveformScrubBar> {
                     progress: widget.progress.clamp(0.0, 1.0),
                     activeColor: widget.activeColor,
                     inactiveColor: widget.inactiveColor,
+                    groupCount: widget.groupCount,
                   ),
                 ),
               ),
@@ -583,20 +588,26 @@ class _WaveformBarsPainter extends CustomPainter {
     required this.progress,
     required this.activeColor,
     required this.inactiveColor,
+    this.groupCount = 1,
   });
 
   final List<double> amplitudes;
   final double progress;
   final Color activeColor;
   final Color inactiveColor;
+  final int groupCount;
 
   @override
   void paint(Canvas canvas, Size size) {
     final count = amplitudes.length;
     if (count == 0) return;
-    final step = size.width / count;
-    final barW = math.max(1.8, step * 0.48);
-    final midY = size.height / 2;
+    final groups = groupCount.clamp(1, math.max(1, count ~/ 3));
+    final double gapW = groups > 1 ? 10.0 : 0.0;
+    final double totalGapW = gapW * (groups - 1);
+    final double usableW = math.max(1.0, size.width - totalGapW);
+    final double step = usableW / count;
+    final double barW = math.max(1.8, step * 0.50);
+    final double midY = size.height / 2;
     final activePaint = Paint()
       ..color = activeColor
       ..strokeCap = StrokeCap.round
@@ -615,12 +626,41 @@ class _WaveformBarsPainter extends CustomPainter {
         ..strokeWidth = 1.0,
     );
 
-    // 对齐离散柱体边界，避免游标与单根柱体重叠造成视觉断层
+    double xForIndex(int idx) {
+      final groupIdx = groups <= 1
+          ? 0
+          : ((idx * groups) ~/ count).clamp(0, groups - 1);
+      return groupIdx * gapW + (idx + 0.5) * step;
+    }
+
+    // 分簇间隔刻度线
+    if (groups > 1) {
+      final dividerPaint = Paint()
+        ..color = inactiveColor.withValues(alpha: 0.55)
+        ..strokeWidth = 0.85;
+      for (var g = 1; g < groups; g++) {
+        final firstInGroup = (g * count + groups - 1) ~/ groups;
+        final prevX = xForIndex(math.max(0, firstInGroup - 1));
+        final nextX = xForIndex(math.min(count - 1, firstInGroup));
+        final divX = (prevX + nextX) * 0.5;
+        canvas.drawLine(
+          Offset(divX, midY - size.height * 0.28),
+          Offset(divX, midY + size.height * 0.28),
+          dividerPaint,
+        );
+      }
+    }
+
     final activeCount = (progress * count).round().clamp(0, count);
-    final cursorX = (activeCount * step).clamp(3.0, size.width - 3.0);
+    final double cursorX = activeCount <= 0
+        ? 3.0
+        : (activeCount >= count
+            ? size.width - 3.0
+            : ((xForIndex(activeCount - 1) + xForIndex(activeCount)) * 0.5)
+                .clamp(3.0, size.width - 3.0));
 
     for (var i = 0; i < count; i++) {
-      final x = (i + 0.5) * step;
+      final x = xForIndex(i);
       final amp = amplitudes[i].clamp(0.16, 1.0);
       final halfH = (size.height * 0.36) * amp;
       canvas.drawLine(
