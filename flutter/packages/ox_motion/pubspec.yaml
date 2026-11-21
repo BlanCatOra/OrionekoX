@@ -1,6 +1,6 @@
 name: ox_motion
-description: Ox 物理动效、安全尺寸过渡、骨架扫光、触感卡片与手势交互组件库。
-version: 0.4.0
+description: Ox 物理动效、弹层跟手关闭、视差头图、骨架扫光与手势交互组件库。
+version: 0.5.0
 publish_to: none
 
 environment:

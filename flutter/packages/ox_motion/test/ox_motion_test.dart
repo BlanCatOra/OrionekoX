@@ -336,5 +336,53 @@ void main() {
       expect(tapped, isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxDragDismissSheet 达到阈值触发关闭，未达阈值回弹，OxParallaxHeader 零异常', (
+      tester,
+    ) async {
+      var dismissed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Column(
+                children: <Widget>[
+                  const OxParallaxHeader(
+                    height: 84,
+                    scrollOffset: 36,
+                    background: ColoredBox(color: Color(0xFFEEE8DB)),
+                    foreground: Center(child: Text('parallax-title')),
+                  ),
+                  Expanded(
+                    child: OxDragDismissSheet(
+                      dismissThreshold: 80,
+                      onDismiss: () => dismissed = true,
+                      child: const SizedBox(
+                        width: double.infinity,
+                        height: 220,
+                        child: Center(child: Text('drag-sheet')),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('parallax-title'), findsOneWidget);
+      // 轻拉未达阈值不应触发关闭
+      await tester.drag(find.text('drag-sheet'), const Offset(0, 24));
+      await tester.pumpAndSettle();
+      expect(dismissed, isFalse);
+
+      // 下拉超过阈值应触发关闭
+      await tester.drag(find.text('drag-sheet'), const Offset(0, 140));
+      await tester.pumpAndSettle();
+      expect(dismissed, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

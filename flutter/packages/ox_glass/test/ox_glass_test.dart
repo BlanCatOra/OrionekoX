@@ -167,5 +167,44 @@ void main() {
       expect(pillTapped, isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxSpotlightSurface 与 OxGlassHeaderBar 在交互与回退渲染下零异常', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: <Widget>[
+                OxGlassHeaderBar(
+                  title: '记忆工作台',
+                  subtitle: 'SQLite FTS5 本地索引',
+                  tintColor: Color(0xF5F4EFE5),
+                  fallbackColor: Color(0xFFFFFDF9),
+                  borderColor: Color(0xFFD7CDBA),
+                  trailing: Text('操作'),
+                ),
+                SizedBox(height: 12),
+                OxSpotlightSurface(
+                  glowColor: Color(0x28FFFFFF),
+                  child: SizedBox(
+                    width: 240,
+                    height: 96,
+                    child: Center(child: Text('spotlight-body')),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('记忆工作台'), findsOneWidget);
+      expect(find.text('SQLite FTS5 本地索引'), findsOneWidget);
+      expect(find.text('spotlight-body'), findsOneWidget);
+      await tester.drag(find.text('spotlight-body'), const Offset(40, 10));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 }

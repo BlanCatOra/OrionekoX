@@ -564,13 +564,15 @@ class _OxWaveformScrubBarState extends State<OxWaveformScrubBar> {
               child: SizedBox(
                 width: w,
                 height: widget.height,
-                child: CustomPaint(
-                  painter: _WaveformBarsPainter(
-                    amplitudes: widget.amplitudes,
-                    progress: widget.progress.clamp(0.0, 1.0),
-                    activeColor: widget.activeColor,
-                    inactiveColor: widget.inactiveColor,
-                    groupCount: widget.groupCount,
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _WaveformBarsPainter(
+                      amplitudes: widget.amplitudes,
+                      progress: widget.progress.clamp(0.0, 1.0),
+                      activeColor: widget.activeColor,
+                      inactiveColor: widget.inactiveColor,
+                      groupCount: widget.groupCount,
+                    ),
                   ),
                 ),
               ),

@@ -1,6 +1,6 @@
 name: ox_chat
-description: Ox 对话阅读、引用溯源、消息操作栏、代码差异与思考轨迹组件库。
-version: 0.4.0
+description: Ox 对话阅读、悬浮输入胶囊、快捷建议栏、引用溯源、代码差异与思考轨迹组件库。
+version: 0.5.0
 publish_to: none
 
 environment:

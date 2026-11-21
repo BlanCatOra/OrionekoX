@@ -442,5 +442,64 @@ def run():
       expect(quoted, isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxPromptSuggestionBar 与 OxComposerCapsule 渲染与点击正常', (
+      tester,
+    ) async {
+      String? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: <Widget>[
+                    OxPromptSuggestionBar(
+                      suggestions: <OxPromptSuggestion>[
+                        OxPromptSuggestion(
+                          label: '命令协助',
+                          icon: Icons.code_rounded,
+                          onTap: () => picked = 'cmd',
+                        ),
+                        OxPromptSuggestion(
+                          label: '添加附件',
+                          icon: Icons.attach_file_rounded,
+                          onTap: () => picked = 'file',
+                        ),
+                      ],
+                      surfaceColor: const Color(0xFFFFFDF9),
+                      borderColor: const Color(0xFFD7CDBA),
+                      foregroundColor: const Color(0xFF1E1914),
+                      labelStyle: const TextStyle(fontSize: 13),
+                    ),
+                    const SizedBox(height: 12),
+                    const OxComposerCapsule(
+                      leading: Icon(Icons.add_rounded, size: 18),
+                      modeChip: Text('对话'),
+                      input: Text('输入消息或本机指令…'),
+                      trailing: Icon(Icons.arrow_upward_rounded, size: 18),
+                      tintColor: Color(0xF2FCF9F2),
+                      fallbackColor: Color(0xFFFFFDF9),
+                      borderColor: Color(0xFFD8CEBC),
+                      dividerColor: Color(0xFFD7CDBA),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('命令协助'), findsOneWidget);
+      expect(find.text('添加附件'), findsOneWidget);
+      expect(find.text('输入消息或本机指令…'), findsOneWidget);
+      await tester.tap(find.text('命令协助'));
+      await tester.pumpAndSettle();
+      expect(picked, equals('cmd'));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

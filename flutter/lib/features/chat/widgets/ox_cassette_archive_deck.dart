@@ -201,24 +201,26 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: c.borderDefault, width: 0.9),
                     ),
-                    child: AnimatedBuilder(
-                      animation: _reelCtrl,
-                      builder: (context, _) {
-                        final spin = Curves.easeOutCubic.transform(_reelCtrl.value) *
-                            math.pi *
-                            1.5;
-                        return CustomPaint(
-                          painter: _CassetteDeckPainter(
-                            spinRadians: spin,
-                            spoolRatio: spoolRatio,
-                            sideLabel: _sideB ? 'B' : 'A',
-                            inkColor: c.contentPrimary,
-                            mutedColor: c.contentSecondary,
-                            surfaceColor: c.surface,
-                            accentColor: c.brandPrimary,
-                          ),
-                        );
-                      },
+                    child: RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: _reelCtrl,
+                        builder: (context, _) {
+                          final spin = Curves.easeOutCubic.transform(_reelCtrl.value) *
+                              math.pi *
+                              1.5;
+                          return CustomPaint(
+                            painter: _CassetteDeckPainter(
+                              spinRadians: spin,
+                              spoolRatio: spoolRatio,
+                              sideLabel: _sideB ? 'B' : 'A',
+                              inkColor: c.contentPrimary,
+                              mutedColor: c.contentSecondary,
+                              surfaceColor: c.surface,
+                              accentColor: c.brandPrimary,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                   OxLuminousDivider(

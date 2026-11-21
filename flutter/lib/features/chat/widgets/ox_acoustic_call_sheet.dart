@@ -331,18 +331,20 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                   // 核心视觉：双抛物面线描收发器 + 多股声波丝带
                   SizedBox(
                     height: 144,
-                    child: AnimatedBuilder(
-                      animation: _waveCtrl,
-                      builder: (context, _) {
-                        return CustomPaint(
-                          painter: _AcousticFlightPainter(
-                            phase: _waveCtrl.value * 2.0 * math.pi,
-                            amplitude: _muted ? 0.08 : 1.0,
-                            inkColor: c.contentPrimary,
-                            mutedColor: c.contentSecondary,
-                          ),
-                        );
-                      },
+                    child: RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: _waveCtrl,
+                        builder: (context, _) {
+                          return CustomPaint(
+                            painter: _AcousticFlightPainter(
+                              phase: _waveCtrl.value * 2.0 * math.pi,
+                              amplitude: _muted ? 0.08 : 1.0,
+                              inkColor: c.contentPrimary,
+                              mutedColor: c.contentSecondary,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                   Row(

@@ -2,8 +2,10 @@ library;
 
 export 'src/ox_citation_strip.dart';
 export 'src/ox_code_diff_view.dart';
+export 'src/ox_composer_capsule.dart';
 export 'src/ox_editorial_markdown.dart';
 export 'src/ox_message_action_bar.dart';
+export 'src/ox_prompt_suggestion_bar.dart';
 export 'src/ox_streaming_caret.dart';
 export 'src/ox_syntax_highlighter.dart';
 export 'src/ox_thinking_accordion.dart';

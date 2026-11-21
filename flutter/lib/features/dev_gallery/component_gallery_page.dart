@@ -265,7 +265,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                         SizedBox(height: sp.sm),
                         _buildPhysicsShowcase(themedContext, t),
                         SizedBox(height: sp.sectionGap),
-                        Text('ox_glass / ox_motion / ox_chat v0.4 扩展库',
+                        Text('ox_glass / ox_motion / ox_chat v0.5 扩展库',
                             style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
                         _buildLibraryV04Showcase(themedContext, t),
@@ -677,53 +677,76 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // ox_glass: OxGlassPill & OxAdaptiveCardShell
-        OxAdaptiveCardShell(
-          backgroundColor: c.surface,
-          borderColor: c.borderDefault,
-          rimHighlightColor: c.rimHighlight,
-          shadowColor: c.shadowColor,
-          outerRadius: t.radius.cardBorderRadius.topLeft.x,
-          paperNoiseOpacity: t.brightness == Brightness.light ? 0.035 : 0.0,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text('ox_glass · 悬浮胶囊与自适应材质外壳', style: t.typography.cardTitle),
-              SizedBox(height: sp.xs),
-              Text(
-                '顶部 1px 光学高光檐线、同心内圆角推导与分级毛玻璃回退。',
-                style: t.typography.bodyMuted,
-              ),
-              SizedBox(height: sp.sm),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: <Widget>[
-                  OxGlassPill(
-                    label: 'Ox 助手 · gpt-4.1',
-                    dotColor: c.statusSuccess,
-                    trailingIcon: Icons.keyboard_arrow_down_rounded,
-                    tintColor: c.glassTint,
-                    fallbackColor: c.glassFallback,
-                    borderColor: c.glassBorder,
-                    highlightColor: c.glassHighlight,
-                    foregroundColor: c.contentPrimary,
-                    labelStyle: t.typography.label,
-                    onTap: () => OxToast.show(context, '已点击毛玻璃状态胶囊'),
-                  ),
-                  OxGlassPill(
-                    label: '本地 PTY 就绪',
-                    leadingIcon: Icons.terminal_rounded,
-                    tintColor: c.surfaceSubtle,
+        // ox_glass: OxSpotlightSurface + OxGlassPill + OxAdaptiveCardShell + OxGlassHeaderBar
+        OxSpotlightSurface(
+          glowColor: t.brightness == Brightness.dark
+              ? c.accentInk.withValues(alpha: 0.16)
+              : c.brandPrimary.withValues(alpha: 0.08),
+          borderRadius: t.radius.cardBorderRadius,
+          enabled: OxMotionScope.of(context).physicsEnabled,
+          child: OxAdaptiveCardShell(
+            backgroundColor: c.surface,
+            borderColor: c.borderDefault,
+            rimHighlightColor: c.rimHighlight,
+            shadowColor: c.shadowColor,
+            outerRadius: t.radius.cardBorderRadius.topLeft.x,
+            paperNoiseOpacity: t.brightness == Brightness.light ? 0.035 : 0.0,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('ox_glass · 聚光表面、悬浮胶囊与毛玻璃顶栏', style: t.typography.cardTitle),
+                SizedBox(height: sp.xs),
+                Text(
+                  '手指滑过卡片投射低饱和径向光晕；内置同心圆角推导与安全模糊回退。',
+                  style: t.typography.bodyMuted,
+                ),
+                SizedBox(height: sp.sm),
+                ClipRRect(
+                  borderRadius: t.radius.controlBorderRadius,
+                  child: OxGlassHeaderBar(
+                    title: '毛玻璃顶栏预览',
+                    subtitle: 'OxGlassHeaderBar · staticBlur',
+                    height: 48,
+                    horizontalPadding: 12,
+                    tintColor: c.actionSurface,
                     fallbackColor: c.surfaceSubtle,
                     borderColor: c.borderDefault,
-                    highlightColor: c.rimHighlight,
-                    foregroundColor: c.contentPrimary,
-                    labelStyle: t.typography.label,
+                    titleStyle: t.typography.cardTitle.copyWith(fontSize: 14),
+                    subtitleStyle: t.typography.topBarSubtitle,
+                    trailing: const OxBadge(label: 'v0.5', tone: OxBadgeTone.accent),
                   ),
-                ],
-              ),
-            ],
+                ),
+                SizedBox(height: sp.sm),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    OxGlassPill(
+                      label: 'Ox 助手 · gpt-4.1',
+                      dotColor: c.statusSuccess,
+                      trailingIcon: Icons.keyboard_arrow_down_rounded,
+                      tintColor: c.glassTint,
+                      fallbackColor: c.glassFallback,
+                      borderColor: c.glassBorder,
+                      highlightColor: c.glassHighlight,
+                      foregroundColor: c.contentPrimary,
+                      labelStyle: t.typography.label,
+                      onTap: () => OxToast.show(context, '已点击毛玻璃状态胶囊'),
+                    ),
+                    OxGlassPill(
+                      label: '本地 PTY 就绪',
+                      leadingIcon: Icons.terminal_rounded,
+                      tintColor: c.surfaceSubtle,
+                      fallbackColor: c.surfaceSubtle,
+                      borderColor: c.borderDefault,
+                      highlightColor: c.rimHighlight,
+                      foregroundColor: c.contentPrimary,
+                      labelStyle: t.typography.label,
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
         SizedBox(height: sp.md),
@@ -877,8 +900,8 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
               ),
               SizedBox(height: sp.sm),
               OxMessageActionBar(
-                textToCopy: 'ox_chat v0.4.0 组件验证通过。',
-                timestampLabel: '07:20',
+                textToCopy: 'ox_chat v0.5.0 组件验证通过。',
+                timestampLabel: '07:45',
                 metaLabel: 'gpt-4.1',
                 foregroundColor: c.contentSecondary,
                 successColor: c.statusSuccess,
@@ -893,6 +916,47 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                     onTap: () => OxToast.show(context, '已插入引用片段'),
                   ),
                 ],
+              ),
+              SizedBox(height: sp.md),
+              OxComposerCapsule(
+                tier: OxGlassBlurTier.staticBlur,
+                tintColor: c.glassTint,
+                fallbackColor: c.surfaceSubtle,
+                borderColor: c.glassBorder,
+                dividerColor: c.borderDefault,
+                innerHighlightColor: c.glassHighlight,
+                leading: Icon(
+                  Icons.add_rounded,
+                  size: 18,
+                  color: c.contentPrimary,
+                ),
+                modeChip: Text(
+                  '对话 ▾',
+                  style: t.typography.label.copyWith(
+                    color: c.contentPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                input: Text(
+                  '悬浮毛玻璃输入胶囊 OxComposerCapsule…',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.bodyMuted.copyWith(fontSize: 13),
+                ),
+                trailing: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: c.brandPrimary,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.arrow_upward_rounded,
+                    size: 16,
+                    color: c.accentOn,
+                  ),
+                ),
               ),
             ],
           ),

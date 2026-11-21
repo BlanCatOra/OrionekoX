@@ -3,6 +3,8 @@ library;
 export 'src/ox_adaptive_card_shell.dart';
 export 'src/ox_floating_dock.dart';
 export 'src/ox_frosted_sheet_surface.dart';
+export 'src/ox_glass_header_bar.dart';
 export 'src/ox_glass_pill.dart';
 export 'src/ox_glass_surface.dart';
 export 'src/ox_material_craft.dart';
+export 'src/ox_spotlight_surface.dart';

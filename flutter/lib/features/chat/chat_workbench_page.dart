@@ -808,76 +808,34 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildEmptyQuickActions(OxThemeTokens t) {
     final c = t.colors;
-    final quickActions =
-        <({String label, IconData icon, VoidCallback onTap})>[
-      (
-        label: '命令协助',
-        icon: Icons.code_rounded,
-        onTap: () {
-          setState(() => _modeIndex = 1);
-          _inputFocusNode.requestFocus();
-        },
-      ),
-      (
-        label: '添加附件',
-        icon: Icons.attach_file_rounded,
-        onTap: _pickAttachment,
-      ),
-      if (widget.onOpenDevices != null)
-        (
-          label: '设备配对',
-          icon: Icons.devices_outlined,
-          onTap: widget.onOpenDevices!,
+    return OxPromptSuggestionBar(
+      suggestions: <OxPromptSuggestion>[
+        OxPromptSuggestion(
+          label: '命令协助',
+          icon: Icons.code_rounded,
+          onTap: () {
+            setState(() => _modeIndex = 1);
+            _inputFocusNode.requestFocus();
+          },
         ),
-    ];
-
-    return Row(
-      children: [
-        for (var i = 0; i < quickActions.length; i++) ...[
-          if (i > 0) const SizedBox(width: 10),
-          Expanded(
-            child: OxPressScale(
-              onTap: quickActions[i].onTap,
-              child: Container(
-                height: 46,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: c.surface,
-                  borderRadius: t.radius.controlBorderRadius,
-                  border: Border.all(
-                    color: c.borderDefault,
-                    width: 1.0,
-                  ),
-                  boxShadow: t.resolvedCardShadows,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      quickActions[i].icon,
-                      size: 16.5,
-                      color: c.contentPrimary,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        quickActions[i].label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.body.copyWith(
-                          fontSize: 13.0,
-                          fontWeight: FontWeight.w500,
-                          color: c.contentPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+        OxPromptSuggestion(
+          label: '添加附件',
+          icon: Icons.attach_file_rounded,
+          onTap: _pickAttachment,
+        ),
+        if (widget.onOpenDevices != null)
+          OxPromptSuggestion(
+            label: '设备配对',
+            icon: Icons.devices_outlined,
+            onTap: widget.onOpenDevices!,
           ),
-        ],
       ],
+      surfaceColor: c.surface,
+      borderColor: c.borderDefault,
+      foregroundColor: c.contentPrimary,
+      labelStyle: t.typography.body,
+      borderRadius: t.radius.controlBorderRadius,
+      shadows: t.resolvedCardShadows,
     );
   }
 

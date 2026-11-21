@@ -370,6 +370,7 @@ abstract final class OxSheet {
       barrierColor: scrim,
       elevation: 0,
       isScrollControlled: true,
+      enableDrag: false,
       sheetAnimationStyle: AnimationStyle(
         duration: motion.expandDuration,
         reverseDuration: motion.expandDuration,
@@ -391,74 +392,77 @@ abstract final class OxSheet {
             explicitChildNodes: true,
             namesRoute: true,
             label: title,
-            child: _wrapModalGlass(
-              t: t,
-              borderRadius: sheetRadius,
-              topOnlyBorder: true,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  sp.lg,
-                  10,
-                  sp.lg,
-                  sp.lg + 8 + effectiveBottom,
-                ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight:
-                        MediaQuery.of(sheetContext).size.height * 0.84,
+            child: OxDragDismissSheet(
+              onDismiss: () => Navigator.of(sheetContext).maybePop(),
+              child: _wrapModalGlass(
+                t: t,
+                borderRadius: sheetRadius,
+                topOnlyBorder: true,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    sp.lg,
+                    10,
+                    sp.lg,
+                    sp.lg + 8 + effectiveBottom,
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Center(
-                        child: Container(
-                          width: 36,
-                          height: 4,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          decoration: BoxDecoration(
-                            color: c.borderStrong.withValues(alpha: 0.45),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                      ),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: t.typography.sectionTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight:
+                          MediaQuery.of(sheetContext).size.height * 0.84,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Center(
+                          child: Container(
+                            width: 36,
+                            height: 4,
+                            margin: const EdgeInsets.only(bottom: 12),
+                            decoration: BoxDecoration(
+                              color: c.borderStrong.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(999),
                             ),
                           ),
-                          Semantics(
-                            button: true,
-                            label: '关闭面板',
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => Navigator.of(sheetContext).pop(),
-                              child: Container(
-                                constraints: const BoxConstraints(
-                                  minWidth: 40,
-                                  minHeight: 40,
-                                ),
-                                alignment: Alignment.center,
-                                child: Icon(
-                                  Icons.close,
-                                  size: t.components.iconMd,
-                                  color: c.inkMuted,
+                        ),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                title,
+                                style: t.typography.sectionTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Semantics(
+                              button: true,
+                              label: '关闭面板',
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => Navigator.of(sheetContext).pop(),
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 40,
+                                    minHeight: 40,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    Icons.close,
+                                    size: t.components.iconMd,
+                                    color: c.inkMuted,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                      SizedBox(height: sp.md),
-                      Flexible(
-                        child: SingleChildScrollView(child: child),
-                      ),
-                    ],
+                          ],
+                        ),
+                        SizedBox(height: sp.md),
+                        Flexible(
+                          child: SingleChildScrollView(child: child),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

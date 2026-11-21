@@ -1,0 +1,20 @@
+# ox_glass (`v0.5.0`)
+
+OrionekoX 光学玻璃材质、棉纸纹理、浮空停靠坞与弹层表面 Flutter 组件库。
+
+## 导出组件
+
+- `OxGlassSurface` & `OxGlassBlurTier`（`none` / `staticBlur` / `live`）：分级毛玻璃表面，支持饱和度补偿、内顶 1px 光学高光与桌面/低性能回退色（受全局开关 `oxGlassEnabled` 控制）。
+- `OxGlassPill`：统一状态胶囊与交互药丸，支持状态圆点、前后置图标、分级模糊与无障碍语义标签。
+- `OxGlassHeaderBar`：半透明毛玻璃顶栏容器，内置顶部安全区留白与底部细描边分隔线。
+- `OxFrostedSheetSurface`：底部弹层与悬浮对话框专用毛玻璃外壳，带可选拖拽指示条与底部安全区适配。
+- `OxAdaptiveCardShell`：统一纸墨、深色玻璃、深色终端与星仪素纸四套主题的卡片边界外壳，提供顶部高光檐线、可选棉纸噪点层与 `innerRadiusFor(inset)` 同心内圆角推导。
+- `OxSpotlightSurface`：指针跟随径向柔光表面，在按压或划过时投射克制光学高光并在松手后平稳淡出。
+- `OxFloatingDock`：悬浮扩展键停靠坞容器。
+- `OxConcentricRadius`、`OxPaperNoiseOverlay`、`OxLuminousDivider`、`OxDashedBorderBox`、`OxTiltSpecularCard`。
+
+## 测试
+
+```bash
+cd packages/ox_glass && flutter test
+```

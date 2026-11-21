@@ -381,14 +381,16 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
             return Stack(
               children: <Widget>[
                 Positioned.fill(
-                  child: CustomPaint(
-                    painter: _OrreryProjectorPainter(
-                      inkColor: c.contentPrimary,
-                      mutedColor: c.inkMuted,
-                      borderColor: c.borderDefault,
-                      positions: positions,
-                      selectedIdx: selectedIdx,
-                      phase: phase,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _OrreryProjectorPainter(
+                        inkColor: c.contentPrimary,
+                        mutedColor: c.inkMuted,
+                        borderColor: c.borderDefault,
+                        positions: positions,
+                        selectedIdx: selectedIdx,
+                        phase: phase,
+                      ),
                     ),
                   ),
                 ),
@@ -518,21 +520,23 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
             ),
           ),
           const SizedBox(height: 6),
-          AnimatedBuilder(
-            animation: _spinCtrl,
-            builder: (context, _) {
-              return CustomPaint(
-                size: const Size.square(138),
-                painter: _LunarOrbPainter(
-                  inkColor: c.contentPrimary,
-                  surfaceColor: c.surface,
-                  selected: true,
-                  spinAngle: _spinCtrl.value,
-                  seed: cluster.id.hashCode,
-                  detailed: true,
-                ),
-              );
-            },
+          RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _spinCtrl,
+              builder: (context, _) {
+                return CustomPaint(
+                  size: const Size.square(138),
+                  painter: _LunarOrbPainter(
+                    inkColor: c.contentPrimary,
+                    surfaceColor: c.surface,
+                    selected: true,
+                    spinAngle: _spinCtrl.value,
+                    seed: cluster.id.hashCode,
+                    detailed: true,
+                  ),
+                );
+              },
+            ),
           ),
           const SizedBox(height: 6),
           Text(
@@ -1359,19 +1363,21 @@ class _OxConstellationTimelineViewState
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: SizedBox(
           height: 92,
-          child: AnimatedBuilder(
-            animation: _shimmerCtrl,
-            builder: (context, _) {
-              return CustomPaint(
-                painter: _ConstellationDiagramPainter(
-                  seed: entry.seed,
-                  roman: entry.romanNumeral,
-                  inkColor: c.contentPrimary,
-                  mutedColor: c.contentSecondary,
-                  shimmer: _shimmerCtrl.value,
-                ),
-              );
-            },
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _shimmerCtrl,
+              builder: (context, _) {
+                return CustomPaint(
+                  painter: _ConstellationDiagramPainter(
+                    seed: entry.seed,
+                    roman: entry.romanNumeral,
+                    inkColor: c.contentPrimary,
+                    mutedColor: c.contentSecondary,
+                    shimmer: _shimmerCtrl.value,
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
