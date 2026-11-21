@@ -80,11 +80,8 @@ class _OxErrorShakeState extends State<OxErrorShake>
           },
           child: widget.child,
         ),
-        AnimatedSize(
-          duration: motion.expandDuration,
-          curve: OxMotionSpec.expandCollapseCurve,
-          alignment: Alignment.topLeft,
-          child: hasError
+        if (motion.expandDuration == Duration.zero)
+          hasError
               ? Padding(
                   padding: const EdgeInsets.only(top: 6, left: 2),
                   child: Semantics(
@@ -100,8 +97,30 @@ class _OxErrorShakeState extends State<OxErrorShake>
                     ),
                   ),
                 )
-              : const SizedBox.shrink(),
-        ),
+              : const SizedBox.shrink()
+        else
+          AnimatedSize(
+            duration: motion.expandDuration,
+            curve: OxMotionSpec.expandCollapseCurve,
+            alignment: Alignment.topLeft,
+            child: hasError
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 6, left: 2),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        widget.errorText!,
+                        style: TextStyle(
+                          fontSize: 12.0,
+                          fontWeight: FontWeight.w500,
+                          height: 1.35,
+                          color: widget.errorColor,
+                        ),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
       ],
     );
   }

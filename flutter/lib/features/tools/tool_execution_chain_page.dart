@@ -404,40 +404,62 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         SizedBox(height: sp.sm + 2),
         if (items.isEmpty)
           OxCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-            child: Row(
+            padding: const EdgeInsets.all(16),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: Center(
-                    child: Icon(
-                      Icons.build_outlined,
-                      size: 19,
-                      color: t.colors.contentSecondary,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: t.colors.surfaceMuted,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.handyman_outlined,
+                        size: 20,
+                        color: t.colors.contentPrimary,
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '${_sourceLabel(_sourceTab)}分类暂无已注册工具',
+                            style:
+                                t.typography.cardTitle.copyWith(fontSize: 15.0),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '连接 MCP 服务或安装 Skills 技能包后即可扩展执行能力。',
+                            style: t.typography.bodyMuted.copyWith(
+                              fontSize: 13.0,
+                              height: 1.48,
+                              color: t.colors.contentSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        '${_sourceLabel(_sourceTab)}分类暂无已注册工具',
-                        style: t.typography.cardTitle.copyWith(fontSize: 15.0),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '可在下方连接 MCP 服务或安装 Skills 技能包以扩展执行能力。',
-                        style: t.typography.bodyMuted.copyWith(
-                          fontSize: 13.0,
-                          height: 1.45,
-                          color: t.colors.contentSecondary,
-                        ),
-                      ),
-                    ],
+                const SizedBox(height: 12),
+                OxButton(
+                  label: '连接 MCP 服务',
+                  icon: Icons.hub_outlined,
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          McpServersPage(providers: widget.providers),
+                    ),
                   ),
                 ),
               ],

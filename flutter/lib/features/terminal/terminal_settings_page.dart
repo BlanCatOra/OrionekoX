@@ -145,9 +145,9 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(
-                              fontSize: 10.0,
+                              fontSize: 11.0,
                               letterSpacing: 1.0,
-                              color: OxPalette.ptyInkMuted,
+                              color: const Color(0xFFB5B0A6),
                             ),
                           ),
                         ),
@@ -157,8 +157,8 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.mono.copyWith(
-                            fontSize: 10.0,
-                            color: OxPalette.ptyInkMuted,
+                            fontSize: 11.0,
+                            color: const Color(0xFFB5B0A6),
                           ),
                         ),
                       ],
@@ -216,12 +216,26 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 divisions: 24,
                 defaultValue: 13.0,
                 valueLabel: '${fontSize.round()}sp',
+                lowHint: '10sp 紧凑',
+                highHint: '22sp 宽松',
                 onChanged: _setFontSize,
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Divider(height: 1, color: c.borderSubtle),
               const SizedBox(height: 12),
-              Text('光标样式', style: t.typography.label),
+              Text(
+                '光标样式',
+                style: t.typography.label.copyWith(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.contentPrimary,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '切换终端画布的插入符外观形态',
+                style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+              ),
               const SizedBox(height: 8),
               OxSegmentedControl<String>(
                 items: const <OxSegmentItem<String>>[

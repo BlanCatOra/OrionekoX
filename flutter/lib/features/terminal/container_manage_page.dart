@@ -121,7 +121,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
       title: '容器管理',
       subtitle: providers == null
           ? 'ghcr.io/orionekox/runtime:v0.9'
-          : '状态：${state.label}',
+          : '本机隔离沙箱 · proot 运行时',
       children: [
         OxCard(
           highlighted: state.usable && running,
@@ -173,10 +173,13 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                   ),
                 ),
                 child: Text(
-                  diagnostics,
+                  diagnostics.contains('; ')
+                      ? diagnostics.split('; ').join('\n')
+                      : diagnostics,
                   style: t.typography.mono.copyWith(
-                    fontSize: 12.0,
-                    color: c.contentSecondary,
+                    fontSize: 11.8,
+                    height: 1.52,
+                    color: c.contentPrimary,
                   ),
                 ),
               ),

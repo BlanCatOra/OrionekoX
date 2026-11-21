@@ -144,6 +144,52 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
                 '全站文字均遵循 WCAG AA 对比度基线，且在开启系统「减弱动态」或高对比度时自动适配。',
                 style: t.typography.bodyMuted,
               ),
+              SizedBox(height: sp.md),
+              Divider(height: 1, color: c.borderSubtle),
+              SizedBox(height: sp.sm),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('正文阅读对比度', style: t.typography.cardTitle),
+                        const SizedBox(height: 2),
+                        Text(
+                          '浅色纸墨 14.2:1 · 深色玻璃 16.4:1',
+                          style: t.typography.mono.copyWith(
+                            fontSize: 11.5,
+                            color: c.contentSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const OxBadge(label: 'AAA', tone: OxBadgeTone.success),
+                ],
+              ),
+              SizedBox(height: sp.sm),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('最小交互触控热区', style: t.typography.cardTitle),
+                        const SizedBox(height: 2),
+                        Text(
+                          '按钮 48dp · 列表行 48dp · 胶囊 ≥42dp',
+                          style: t.typography.mono.copyWith(
+                            fontSize: 11.5,
+                            color: c.contentSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const OxBadge(label: '48dp', tone: OxBadgeTone.neutral),
+                ],
+              ),
             ],
           ),
         ),

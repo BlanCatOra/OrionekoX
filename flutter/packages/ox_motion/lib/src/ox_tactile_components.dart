@@ -197,17 +197,25 @@ class OxExpandableTrayCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          AnimatedSize(
-            duration: motion.expandDuration,
-            curve: OxMotionSpec.expandCollapseCurve,
-            alignment: Alignment.topCenter,
-            child: expanded
+          if (motion.expandDuration == Duration.zero)
+            expanded
                 ? Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
                     child: trayBody,
                   )
-                : const SizedBox.shrink(),
-          ),
+                : const SizedBox.shrink()
+          else
+            AnimatedSize(
+              duration: motion.expandDuration,
+              curve: OxMotionSpec.expandCollapseCurve,
+              alignment: Alignment.topCenter,
+              child: expanded
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                      child: trayBody,
+                    )
+                  : const SizedBox.shrink(),
+            ),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
@@ -453,25 +461,41 @@ class OxScrollCollapseFab extends StatelessWidget {
             children: <Widget>[
               icon,
               ClipRect(
-                child: AnimatedSize(
-                  duration: motion.expandDuration,
-                  curve: OxMotionSpec.expandCollapseCurve,
-                  child: expanded
-                      ? Padding(
-                          padding: const EdgeInsets.only(left: 7),
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 14.0,
-                              fontWeight: FontWeight.w600,
-                              color: foregroundColor,
-                              height: 1.2,
+                child: motion.expandDuration == Duration.zero
+                    ? (expanded
+                        ? Padding(
+                            padding: const EdgeInsets.only(left: 7),
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 14.0,
+                                fontWeight: FontWeight.w600,
+                                color: foregroundColor,
+                                height: 1.2,
+                              ),
                             ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
+                          )
+                        : const SizedBox.shrink())
+                    : AnimatedSize(
+                        duration: motion.expandDuration,
+                        curve: OxMotionSpec.expandCollapseCurve,
+                        child: expanded
+                            ? Padding(
+                                padding: const EdgeInsets.only(left: 7),
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 14.0,
+                                    fontWeight: FontWeight.w600,
+                                    color: foregroundColor,
+                                    height: 1.2,
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
               ),
             ],
           ),

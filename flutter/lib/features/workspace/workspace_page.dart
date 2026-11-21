@@ -301,12 +301,20 @@ class _WorkspacePageState extends State<WorkspacePage> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                '在对话中附加代码、Markdown 或 PDF 后，可统一检视摘录、原件状态与变更差异。',
+                                '在对话中附加代码、Markdown 或 PDF 后，即可统一查阅摘录、原件状态与变更差异。',
                                 style: t.typography.bodyMuted.copyWith(
                                   fontSize: 13.5,
                                   height: 1.55,
                                   color: c.contentSecondary,
                                 ),
+                              ),
+                              const SizedBox(height: 14),
+                              OxButton(
+                                label: '返回对话附加文件',
+                                icon: Icons.attach_file_rounded,
+                                tone: OxButtonTone.primary,
+                                size: OxButtonSize.compact,
+                                onPressed: () => Navigator.of(context).maybePop(),
                               ),
                             ],
                           ),
@@ -391,7 +399,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  isEmpty ? '本机资料目录 · 0 个文件' : _current.path,
+                  isEmpty ? '本机资料目录 · 仅留存本机' : _current.path,
                   style: t.typography.topBarSubtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

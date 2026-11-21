@@ -1,6 +1,6 @@
 name: ox_motion
-description: Ox 物理动效与手势交互组件库。
-version: 0.1.0
+description: Ox 物理动效、弹簧计数器与手势交互组件库。
+version: 0.2.0
 publish_to: none
 
 environment:
@@ -13,3 +13,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.11.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

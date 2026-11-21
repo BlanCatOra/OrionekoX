@@ -416,28 +416,57 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
         }),
         SizedBox(height: sp.xs),
         OxCard(
-          padding: EdgeInsets.zero,
-          child: OxListTile(
-            leading: Icon(
-              Icons.add_link_rounded,
-              size: 20,
-              color: t.colors.contentSecondary,
-            ),
-            title: '手动输入主机地址配对',
-            subtitle: '跨子网或无 mDNS 广播时填写 IP 与端口',
-            showChevron: true,
-            showDivider: false,
-            onTap: () => _pairHost(
-              const _DiscoveredHost(
-                id: 'manual-lan-host',
-                name: '自定义主机',
-                address: 'my-host.local:8080',
-                platform: 'LAN',
-              ),
+          onTap: () => _pairHost(
+            const _DiscoveredHost(
+              id: 'manual-lan-host',
+              name: '自定义主机',
+              address: 'my-host.local:8080',
+              platform: 'LAN',
             ),
           ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: t.colors.surfaceMuted,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.add_link_rounded,
+                  size: 19,
+                  color: t.colors.contentPrimary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('手动输入主机地址配对', style: t.typography.cardTitle),
+                    const SizedBox(height: 2),
+                    Text(
+                      '跨子网或无 mDNS 广播时填写 IP 与端口',
+                      style: t.typography.bodyMuted.copyWith(
+                        fontSize: 12.5,
+                        color: t.colors.contentSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: t.colors.contentSecondary,
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -452,7 +481,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
             const SizedBox(width: 7),
             Expanded(
               child: Text(
-                '局域网节点仅在同网段通过 mDNS 广播发现，配对验证码与会话密钥均不经过公网中继。',
+                '同网段通过 mDNS 局域网发现；配对码与密钥直连协商，不经公网中继。',
                 style: t.typography.bodyMuted.copyWith(
                   fontSize: 12.5,
                   height: 1.55,

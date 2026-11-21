@@ -68,9 +68,9 @@ class AboutPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '本地优先智能体 · $oxAppVersionLabel',
-                          style: t.typography.mono.copyWith(
-                            fontSize: 11.5,
+                          '本地优先智能体工作台',
+                          style: t.typography.bodyMuted.copyWith(
+                            fontSize: 12.0,
                             color: c.contentSecondary,
                           ),
                         ),
@@ -153,6 +153,7 @@ class AboutPage extends StatelessWidget {
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               OxListTile(
                 leading: Icon(
@@ -172,33 +173,60 @@ class AboutPage extends StatelessWidget {
                   ),
                 ),
               ),
-              OxListTile(
-                leading: Icon(
-                  Icons.extension_outlined,
-                  size: 20,
-                  color: c.contentSecondary,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '实际使用的第三方组件',
+                      style: t.typography.label.copyWith(
+                        fontSize: 12.0,
+                        fontWeight: FontWeight.w600,
+                        color: c.contentSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'material_ui · sqlite3',
+                      style: t.typography.mono.copyWith(
+                        fontSize: 12.0,
+                        color: c.contentPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '内部模块',
+                      style: t.typography.label.copyWith(
+                        fontSize: 12.0,
+                        fontWeight: FontWeight.w600,
+                        color: c.contentSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'core/design_tokens · core/services · features',
+                      style: t.typography.mono.copyWith(
+                        fontSize: 11.5,
+                        color: c.contentPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '致谢',
+                      style: t.typography.label.copyWith(
+                        fontSize: 12.0,
+                        fontWeight: FontWeight.w600,
+                        color: c.contentSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '感谢开源社区与全部参与测试、审阅的贡献者。',
+                      style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+                    ),
+                  ],
                 ),
-                title: '实际使用的第三方组件',
-                subtitle: 'material_ui · sqlite3',
-              ),
-              OxListTile(
-                leading: Icon(
-                  Icons.layers_outlined,
-                  size: 20,
-                  color: c.contentSecondary,
-                ),
-                title: '内部模块',
-                subtitle: 'core/design_tokens · core/services · features',
-              ),
-              OxListTile(
-                leading: Icon(
-                  Icons.favorite_border_rounded,
-                  size: 20,
-                  color: c.contentSecondary,
-                ),
-                title: '致谢',
-                subtitle: '开源社区与全部参与测试、审阅的贡献者',
-                showDivider: false,
               ),
             ],
           ),

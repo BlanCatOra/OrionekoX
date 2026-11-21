@@ -1,0 +1,219 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ox_motion/ox_motion.dart';
+
+void main() {
+  group('ox_motion 八大物理动效原语与微交互组件', () {
+    testWidgets('磁吸、速度形变与分层视差零异常渲染与交互', (tester) async {
+      int? snappedIndex;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Column(
+                children: <Widget>[
+                  SizedBox(
+                    height: 120,
+                    child: Center(
+                      child: OxMagneticSnap(
+                        anchors: const <Offset>[
+                          Offset(-100, 0),
+                          Offset.zero,
+                          Offset(100, 0),
+                        ],
+                        onSnapped: (i) => snappedIndex = i,
+                        child: const SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: Text('M'),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const OxVelocityDeform(
+                    child: Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text('deform'),
+                    ),
+                  ),
+                  const SizedBox(
+                    height: 100,
+                    child: OxLayeredParallax(
+                      backLayer: ColoredBox(color: Color(0xFFEEE8DB)),
+                      midLayer: Center(child: Text('mid')),
+                      frontLayer: Center(child: Text('front')),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('M'), findsOneWidget);
+      expect(find.text('deform'), findsOneWidget);
+      expect(find.text('front'), findsOneWidget);
+
+      await tester.drag(find.text('M'), const Offset(95, 0));
+      await tester.pumpAndSettle();
+      expect(snappedIndex, equals(2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('液态指示器、滚动聚焦、弹性碰撞画布与手势转场零异常渲染', (tester) async {
+      final swipeController = AnimationController(
+        vsync: const TestVSync(),
+        value: 1.0,
+      );
+      addTearDown(swipeController.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: <Widget>[
+                    SizedBox(
+                      height: 44,
+                      width: 240,
+                      child: Stack(
+                        children: <Widget>[
+                          OxLiquidIndicator(
+                            targetStart: 0,
+                            baseExtent: 80,
+                            minBound: 0,
+                            maxBound: 240,
+                            builder: (context, span) => Positioned(
+                              left: span.start,
+                              top: 0,
+                              bottom: 0,
+                              width: span.extent,
+                              child: const ColoredBox(color: Color(0xFF9E3B24)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    OxScrollFocusStrip(
+                      itemCount: 3,
+                      height: 100,
+                      itemBuilder: (context, i, focus) => Center(
+                        child: Text('card-$i'),
+                      ),
+                    ),
+                    OxCollisionCanvas(
+                      height: 120,
+                      initialNodes: <OxCollisionNode>[
+                        OxCollisionNode(
+                          id: 'a',
+                          label: '大球',
+                          radius: 26,
+                          position: const Offset(80, 60),
+                        ),
+                        OxCollisionNode(
+                          id: 'b',
+                          label: '小球',
+                          radius: 18,
+                          position: const Offset(160, 60),
+                        ),
+                      ],
+                      nodeBuilder: (context, node, dragging) => SizedBox(
+                        width: node.radius * 2,
+                        height: node.radius * 2,
+                        child: Center(child: Text(node.label)),
+                      ),
+                    ),
+                    OxSwipeBackGestureDetector(
+                      controller: swipeController,
+                      onCommitPop: () {},
+                      child: const SizedBox(
+                        height: 48,
+                        child: Center(child: Text('swipe-content')),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('card-0'), findsOneWidget);
+      expect(find.text('大球'), findsOneWidget);
+      expect(find.text('小球'), findsOneWidget);
+      expect(find.text('swipe-content'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('OxSpringCounter、OxFillProgressCard、OxExpandableTrayCard 与 OxCopyFeedbackButton 交互正常', (
+      tester,
+    ) async {
+      var copied = false;
+      var expanded = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  return Column(
+                    children: <Widget>[
+                      OxSpringCounter(
+                        value: 128,
+                        formatter: (v) => '${v.round()} tok',
+                      ),
+                      const OxFillProgressCard(
+                        progress: 0.5,
+                        backgroundColor: Color(0xFF1E1914),
+                        fillColor: Color(0xFF9E3B24),
+                        borderColor: Color(0xFF3F372F),
+                        child: Text('todo-progress'),
+                      ),
+                      OxExpandableTrayCard(
+                        unifiedShell: true,
+                        trayLabelAlignment: MainAxisAlignment.start,
+                        headerCard: const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text('header'),
+                        ),
+                        trayLabel: expanded ? '收起明细' : '展开明细',
+                        trayBody: const Text('tray-body'),
+                        expanded: expanded,
+                        onToggle: () => setState(() => expanded = !expanded),
+                        trayColor: const Color(0xFFFFFDF9),
+                        borderColor: const Color(0xFFD7CDBA),
+                      ),
+                      OxCopyFeedbackButton(
+                        idleIcon: const Text('复制'),
+                        copiedIcon: const Text('已复制'),
+                        onCopy: () => copied = true,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('128 tok'), findsOneWidget);
+      expect(find.text('todo-progress'), findsOneWidget);
+      expect(find.text('tray-body'), findsNothing);
+
+      await tester.tap(find.text('展开明细'));
+      await tester.pumpAndSettle();
+      expect(find.text('tray-body'), findsOneWidget);
+
+      await tester.tap(find.text('复制'));
+      await tester.pump();
+      expect(copied, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
