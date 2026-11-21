@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
-/// 物理弹簧胶囊开关（44x26dp 视觉轨道 + 按压拉伸微交互，外包 48x44dp 触控区）。
+/// 物理弹簧胶囊开关（44x26dp 视觉轨道 + 按压拉伸微交互，外包 48x48dp 触控区）。
 ///
 /// 全部颜色由语义令牌 [OxColorTokens] 驱动，滑块位移采用物理弹簧模拟，
 /// 减弱动态模式下取消过冲直接到位。
@@ -96,18 +96,25 @@ class _OxSwitchState extends State<OxSwitch>
                 widget.onChanged!(!widget.value);
               },
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 48.0, minHeight: 44.0),
-          child: Center(
+          constraints: const BoxConstraints(minWidth: 48.0, minHeight: 48.0),
+          child: Align(
+            alignment: Alignment.centerRight,
             widthFactor: 1.0,
             child: AnimatedContainer(
               duration: motion.microDuration,
               curve: OxMotionSpec.microCurve,
               width: 44.0,
               height: 26.0,
-              padding: const EdgeInsets.all(3.0),
+              padding: const EdgeInsets.all(2.5),
               decoration: BoxDecoration(
                 color: trackColor,
                 borderRadius: BorderRadius.circular(999),
+                border: widget.value
+                    ? null
+                    : Border.all(
+                        color: c.contentPrimary.withValues(alpha: 0.08),
+                        width: 0.8,
+                      ),
               ),
               child: AnimatedBuilder(
                 animation: _posCtrl,
@@ -124,11 +131,15 @@ class _OxSwitchState extends State<OxSwitch>
                       decoration: BoxDecoration(
                         color: thumbColor,
                         borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: const Color(0x1C000000),
+                          width: 0.8,
+                        ),
                         boxShadow: <BoxShadow>[
                           BoxShadow(
-                            color: c.shadowColor,
-                            blurRadius: 4,
-                            offset: const Offset(0, 1.5),
+                            color: const Color(0x28000000),
+                            blurRadius: 3.0,
+                            offset: const Offset(0, 1),
                           ),
                         ],
                       ),

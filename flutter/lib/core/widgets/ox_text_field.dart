@@ -71,6 +71,10 @@ class _OxTextFieldState extends State<OxTextField> {
         ? '[${_errorKindPrefix(widget.errorKind!)}] ${widget.errorText!}'
         : widget.errorText;
 
+    final hasText = widget.controller != null
+        ? widget.controller!.text.isNotEmpty
+        : (widget.initialValue?.isNotEmpty ?? false);
+
     Widget? suffix;
     if (widget.obscureText) {
       suffix = Semantics(
@@ -79,16 +83,22 @@ class _OxTextFieldState extends State<OxTextField> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => setState(() => _obscured = !_obscured),
-          child: Icon(
-            _obscured
-                ? Icons.visibility_outlined
-                : Icons.visibility_off_outlined,
-            size: 18,
-            color: c.inkMuted,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: Icon(
+                _obscured
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                size: 19,
+                color: c.contentSecondary,
+              ),
+            ),
           ),
         ),
       );
-    } else if (widget.showClearButton && widget.controller != null) {
+    } else if (widget.showClearButton && widget.controller != null && hasText) {
       suffix = Semantics(
         button: true,
         label: '清除输入',
@@ -97,8 +107,19 @@ class _OxTextFieldState extends State<OxTextField> {
           onTap: () {
             widget.controller!.clear();
             widget.onChanged?.call('');
+            setState(() {});
           },
-          child: Icon(Icons.close, size: 16, color: c.inkMuted),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: Icon(
+                Icons.close_rounded,
+                size: 19,
+                color: c.contentSecondary,
+              ),
+            ),
+          ),
         ),
       );
     }
@@ -113,16 +134,22 @@ class _OxTextFieldState extends State<OxTextField> {
           if (widget.label != null) ...[
             Text(
               widget.label!,
-              style: t.typography.label,
+              style: t.typography.label.copyWith(
+                color: c.contentSecondary,
+                fontWeight: FontWeight.w500,
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            SizedBox(height: sp.xs),
+            SizedBox(height: sp.xs + 1),
           ],
           TextFormField(
             controller: widget.controller,
             initialValue: controllerOrInitial(),
-            onChanged: widget.onChanged,
+            onChanged: (v) {
+              widget.onChanged?.call(v);
+              if (widget.showClearButton) setState(() {});
+            },
             obscureText: _obscured,
             maxLines: widget.obscureText ? 1 : widget.maxLines,
             style: widget.mono || widget.maxLines > 1
@@ -130,19 +157,29 @@ class _OxTextFieldState extends State<OxTextField> {
                 : t.typography.body,
             decoration: InputDecoration(
               hintText: widget.hint,
-              hintStyle: t.typography.bodyMuted,
+              hintStyle: t.typography.bodyMuted.copyWith(
+                color: c.inkMuted,
+                fontSize: 14.0,
+              ),
               errorText: formattedError,
               errorMaxLines: 3,
               errorStyle: t.typography.topBarSubtitle.copyWith(color: c.danger),
               isDense: true,
               filled: true,
-              fillColor: c.surfaceSubtle,
-              contentPadding: EdgeInsets.all(sp.md),
+              fillColor: t.brightness == Brightness.light
+                  ? c.surfaceSubtle
+                  : c.surfaceMuted,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: sp.md,
+                vertical: 12.5,
+              ),
               suffixIcon: suffix,
               enabledBorder: OutlineInputBorder(
                 borderRadius: t.radius.controlBorderRadius,
                 borderSide: BorderSide(
-                  color: hasError ? c.statusError : c.borderDefault,
+                  color: hasError
+                      ? c.statusError
+                      : c.borderStrong.withValues(alpha: 0.45),
                   width: t.components.borderThin,
                 ),
               ),

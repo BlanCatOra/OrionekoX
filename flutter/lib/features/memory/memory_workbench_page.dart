@@ -8,8 +8,9 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/memory/widgets/memory_layer_viewer.dart';
+import 'package:orionekox/features/memory/widgets/ox_orrery_memory_canvas.dart';
 
-enum _MemoryViewTab { library, timeline, recall, markdownSource }
+enum _MemoryViewTab { library, orrery, timeline, recall, markdownSource }
 
 class _MemoryRevision {
   const _MemoryRevision({
@@ -178,7 +179,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       time: '19:00',
       kind: '引用',
       memoryId: 'm3',
-      description: '生活模块 360dp 布局验证召回 m3',
+      description: '360dp 布局验证召回 m3',
       tone: OxBadgeTone.accent,
     ),
     const _TimelineEvent(
@@ -322,6 +323,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           tabKey: _tab,
           child: switch (_tab) {
             _MemoryViewTab.library => _buildLibraryTab(t),
+            _MemoryViewTab.orrery => _buildOrreryTab(t),
             _MemoryViewTab.timeline => _buildTimelineTab(t),
             _MemoryViewTab.recall => _buildRecallTab(t),
             _MemoryViewTab.markdownSource => _buildMarkdownTab(t),
@@ -367,7 +369,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           ] else
             OxButton(
               label: '重建 SQLite 索引',
-              tone: OxButtonTone.tintedCapsule,
+              icon: Icons.refresh_rounded,
+              tone: OxButtonTone.secondary,
               size: OxButtonSize.compact,
               onPressed: _triggerIndexRebuild,
             ),
@@ -379,16 +382,224 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   Widget _buildTabBar(OxThemeTokens t) {
     return OxSegmentedControl<_MemoryViewTab>(
       items: const <OxSegmentItem<_MemoryViewTab>>[
-        OxSegmentItem(value: _MemoryViewTab.library, label: '分层记忆'),
-        OxSegmentItem(value: _MemoryViewTab.timeline, label: '时间线'),
-        OxSegmentItem(value: _MemoryViewTab.recall, label: '召回测试'),
-        OxSegmentItem(
-          value: _MemoryViewTab.markdownSource,
-          label: 'Markdown 源',
-        ),
+        OxSegmentItem(value: _MemoryViewTab.library, label: '记忆库'),
+        OxSegmentItem(value: _MemoryViewTab.orrery, label: '星仪'),
+        OxSegmentItem(value: _MemoryViewTab.timeline, label: '星图'),
+        OxSegmentItem(value: _MemoryViewTab.recall, label: '召回'),
+        OxSegmentItem(value: _MemoryViewTab.markdownSource, label: '原文'),
       ],
       selectedValue: _tab,
       onChanged: (next) => setState(() => _tab = next),
+    );
+  }
+
+  List<OxOrreryCluster> _buildOrreryClusters() {
+    final items = _source;
+    final pinned = items.where((e) => e.pinned && !e.markedWrong).toList();
+    final active = items.where((e) => !e.stale && !e.markedWrong).toList();
+    final stale = items.where((e) => e.stale || e.markedWrong).toList();
+    final structured = items.where((e) => e.l2Structured.isNotEmpty).toList();
+    final longTerm = items.where((e) => e.l3LongTerm.isNotEmpty).toList();
+
+    List<String> excerptsOf(List<_MemoryItem> list, String fallback) {
+      if (list.isEmpty) return <String>[fallback];
+      return list
+          .take(2)
+          .map((e) => e.l1Summary.isNotEmpty ? e.l1Summary : e.sourceQuote)
+          .toList();
+    }
+
+    return <OxOrreryCluster>[
+      OxOrreryCluster(
+        id: 'pinned',
+        romanIndex: 'I',
+        code: 'PERMANENT ANCHOR',
+        label: '常驻核心约束',
+        count: pinned.length,
+        excerpts: excerptsOf(pinned, '高频引用的长期事实约束将稳定驻留在主轨道。'),
+        orbitAngle: -0.75,
+        orbitRadiusFraction: 0.42,
+      ),
+      OxOrreryCluster(
+        id: 'active',
+        romanIndex: 'II',
+        code: 'RECENT SUMMARY',
+        label: '近期活跃记忆',
+        count: active.length,
+        excerpts: excerptsOf(active, '对话中沉淀的 L1 摘要与关键判断。'),
+        orbitAngle: 0.42,
+        orbitRadiusFraction: 0.62,
+      ),
+      OxOrreryCluster(
+        id: 'structured',
+        romanIndex: 'III',
+        code: 'L2 STRUCTURED',
+        label: '结构化规则索引',
+        count: structured.length,
+        excerpts: excerptsOf(structured, '供 SQLite FTS 精确召回的结构化键值。'),
+        orbitAngle: 1.55,
+        orbitRadiusFraction: 0.78,
+      ),
+      OxOrreryCluster(
+        id: 'longterm',
+        romanIndex: 'IV',
+        code: 'L3 LONG-TERM',
+        label: '长期协作画像',
+        count: longTerm.length,
+        excerpts: excerptsOf(longTerm, '跨会话持续演进的工作偏好与工程约定。'),
+        orbitAngle: 2.75,
+        orbitRadiusFraction: 0.56,
+      ),
+      OxOrreryCluster(
+        id: 'archive',
+        romanIndex: 'V',
+        code: 'STALE ARCHIVE',
+        label: '降权与待校准',
+        count: stale.length,
+        excerpts: excerptsOf(stale, '已被标记过时或待复核的历史切片。'),
+        orbitAngle: 3.95,
+        orbitRadiusFraction: 0.88,
+      ),
+    ];
+  }
+
+  Widget _buildOrreryTab(OxThemeTokens t) {
+    final sp = t.spacing;
+    final c = t.colors;
+    final items = _source;
+    final clusters = _buildOrreryClusters();
+    final sinceLabel = items.isEmpty
+        ? 'LOCAL ARCHIVE · STANDBY'
+        : 'LOCAL ARCHIVE · ${items.length} SLICES INDEXED';
+
+    final collisionNodes = <OxCollisionNode>[
+      OxCollisionNode(
+        id: 'n1',
+        label: '核心规范',
+        radius: 38,
+        position: const Offset(76, 84),
+        color: c.brandPrimary,
+      ),
+      OxCollisionNode(
+        id: 'n2',
+        label: '布局底线',
+        radius: 34,
+        position: const Offset(164, 72),
+        color: c.statusSuccess,
+      ),
+      OxCollisionNode(
+        id: 'n3',
+        label: '组件契约',
+        radius: 30,
+        position: const Offset(244, 108),
+        color: c.accentInk,
+      ),
+      OxCollisionNode(
+        id: 'n4',
+        label: '时效校准',
+        radius: 26,
+        position: const Offset(128, 138),
+        color: c.statusWarning,
+      ),
+      OxCollisionNode(
+        id: 'n5',
+        label: 'FTS 索引',
+        radius: 24,
+        position: const Offset(214, 52),
+        color: c.contentSecondary,
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        OxOrreryProjectorCanvas(
+          totalCount: items.length,
+          sinceLabel: sinceLabel,
+          clusters: clusters,
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '记忆引力标签',
+                      style: t.typography.cardTitle,
+                    ),
+                  ),
+                  Text(
+                    '拖拽推挤重排',
+                    style: t.typography.topBarSubtitle,
+                  ),
+                ],
+              ),
+              SizedBox(height: sp.xs),
+              Text(
+                '气泡按引用频次赋予质量：大球更沉稳，被撞击的小标签会被推得更远。',
+                style: t.typography.bodyMuted,
+              ),
+              SizedBox(height: sp.sm),
+              Container(
+                decoration: BoxDecoration(
+                  color: c.surfaceSubtle,
+                  borderRadius: t.radius.controlBorderRadius,
+                  border: Border.all(color: c.borderDefault, width: 0.8),
+                ),
+                child: OxCollisionCanvas(
+                  height: 176,
+                  initialNodes: collisionNodes,
+                  nodeBuilder: (ctx, node, dragging) {
+                    final tint = node.color ?? c.brandPrimary;
+                    return AnimatedContainer(
+                      duration: OxMotionScope.of(ctx).microDuration,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dragging
+                            ? tint.withValues(alpha: 0.22)
+                            : c.surface,
+                        border: Border.all(
+                          color: dragging
+                              ? tint
+                              : tint.withValues(alpha: 0.45),
+                          width: dragging ? 1.5 : 1.0,
+                        ),
+                        boxShadow: dragging
+                            ? <BoxShadow>[
+                                BoxShadow(
+                                  color: tint.withValues(alpha: 0.18),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          node.label,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.label.copyWith(
+                            fontSize: node.radius >= 34 ? 11.5 : 10.5,
+                            color: c.contentPrimary,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -459,36 +670,53 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   Widget _buildTimelineTab(OxThemeTokens t) {
     final sp = t.spacing;
+    const romans = <String>['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+    final entries = <OxConstellationEntry>[
+      for (var i = 0; i < _timeline.length; i++)
+        OxConstellationEntry(
+          romanNumeral: i < romans.length ? romans[i] : '${i + 1}',
+          dateTag: '${_timeline[i].time} · ${_timeline[i].kind}',
+          title: '${_timeline[i].memoryId.toUpperCase()} ${_timeline[i].kind}节点',
+          description: _timeline[i].description,
+          seed: 109 + i * 37,
+          metaNote: 'ID ${_timeline[i].memoryId}',
+        ),
+    ];
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: _timeline.map((ev) {
-        return Padding(
-          padding: EdgeInsets.only(bottom: sp.sm),
-          child: OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    OxBadge(label: ev.kind, tone: ev.tone),
-                    SizedBox(width: sp.sm),
-                    Expanded(
-                      child: Text(
-                        '${ev.memoryId} · ${ev.time}',
-                        style: t.typography.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        OxConstellationTimelineView(entries: entries),
+        SizedBox(height: sp.md),
+        ..._timeline.map((ev) {
+          return Padding(
+            padding: EdgeInsets.only(bottom: sp.sm),
+            child: OxCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      OxBadge(label: ev.kind, tone: ev.tone),
+                      SizedBox(width: sp.sm),
+                      Expanded(
+                        child: Text(
+                          '${ev.memoryId} · ${ev.time}',
+                          style: t.typography.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: sp.xs),
-                Text(ev.description, style: t.typography.bodyMuted),
-              ],
+                    ],
+                  ),
+                  SizedBox(height: sp.xs),
+                  Text(ev.description, style: t.typography.bodyMuted),
+                ],
+              ),
             ),
-          ),
-        );
-      }).toList(),
+          );
+        }),
+      ],
     );
   }
 

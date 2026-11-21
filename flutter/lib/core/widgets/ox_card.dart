@@ -84,8 +84,8 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
         ? (isLight ? c.surfaceTinted : c.surfaceElevated)
         : c.surface;
     final Color borderColor = widget.highlighted
-        ? c.brandPrimary.withValues(alpha: isLight ? 0.44 : 0.56)
-        : c.borderSubtle;
+        ? c.brandPrimary.withValues(alpha: isLight ? 0.48 : 0.62)
+        : c.borderDefault;
     final resolvedLeftAccent =
         widget.leftAccentColor ?? (widget.highlighted ? c.brandPrimary : null);
 
@@ -117,18 +117,42 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
               borderRadius: t.radius.cardBorderRadius,
               boxShadow: t.resolvedCardShadows,
             ),
-            child: OxGlassSurface(
-              blurSigma: t.glass.blurSigma,
-              saturation: t.glass.saturation,
+            child: ClipRRect(
               borderRadius: t.radius.cardBorderRadius,
-              tintColor: c.glassTint,
-              fallbackColor: cardBg,
-              borderColor: borderColor,
-              borderWidth: t.components.borderThin,
-              innerHighlightColor: c.glassHighlight,
-              tier: OxGlassBlurTier.none,
-              padding: effectivePadding,
-              child: widget.child,
+              child: CustomPaint(
+                foregroundPainter: _OxArchivalInnerRimPainter(
+                  radius: t.radius.cardBorderRadius.topLeft.x,
+                  topRimColor: c.glassHighlight,
+                  leftAccentColor: resolvedLeftAccent,
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[
+                        const Color(0x12FFFFFF),
+                        const Color(0x03FFFFFF),
+                        const Color(0x00000000),
+                      ],
+                      stops: const <double>[0.0, 0.35, 1.0],
+                    ),
+                  ),
+                  child: OxGlassSurface(
+                    blurSigma: t.glass.blurSigma,
+                    saturation: t.glass.saturation,
+                    borderRadius: t.radius.cardBorderRadius,
+                    tintColor: c.glassTint,
+                    fallbackColor: cardBg,
+                    borderColor: borderColor,
+                    borderWidth: t.components.borderThin,
+                    innerHighlightColor: c.glassHighlight,
+                    tier: OxGlassBlurTier.none,
+                    padding: effectivePadding,
+                    child: widget.child,
+                  ),
+                ),
+              ),
             ),
           );
           if (!constraints.hasBoundedWidth) return glassBox;
@@ -152,7 +176,7 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
             borderRadius: t.radius.cardBorderRadius,
             border: Border.all(
               color: borderColor,
-              width: t.components.borderThin * 0.85,
+              width: t.components.borderThin,
             ),
             boxShadow: t.resolvedCardShadows,
           ),
@@ -239,16 +263,17 @@ class _OxArchivalInnerRimPainter extends CustomPainter {
       );
     }
 
-    if (leftAccentColor != null && size.height > radius) {
+    if (leftAccentColor != null && size.height > radius * 1.4) {
       final accentPaint = Paint()
-        ..color = leftAccentColor!.withValues(alpha: 0.78)
+        ..color = leftAccentColor!.withValues(alpha: 0.72)
         ..style = PaintingStyle.fill;
+      final insetY = radius * 0.72;
       final barRect = RRect.fromRectAndRadius(
         Rect.fromLTWH(
           1.2,
-          radius * 0.48,
-          2.4,
-          size.height - radius * 0.96,
+          insetY,
+          2.2,
+          size.height - insetY * 2,
         ),
         const Radius.circular(1.5),
       );

@@ -26,31 +26,32 @@ class OxBadge extends StatelessWidget {
     final c = t.colors;
     final sp = t.spacing;
 
+    final isDark = t.brightness == Brightness.dark;
     final Color bg;
     final Color fg;
     final Color border;
 
     switch (tone) {
       case OxBadgeTone.neutral:
-        bg = c.surfaceSubtle;
-        fg = c.inkSecondary;
-        border = c.border;
+        bg = isDark ? c.surfaceElevated : c.surfaceMuted;
+        fg = c.contentSecondary;
+        border = c.borderDefault;
       case OxBadgeTone.accent:
-        bg = c.accentSoft;
-        fg = c.accent;
-        border = c.accent;
+        bg = c.brandPrimary.withValues(alpha: isDark ? 0.20 : 0.11);
+        fg = c.accentInk;
+        border = c.accentInk;
       case OxBadgeTone.success:
-        bg = c.surfaceSubtle;
-        fg = c.success;
-        border = c.success;
+        bg = c.statusSuccess.withValues(alpha: isDark ? 0.18 : 0.11);
+        fg = c.statusSuccess;
+        border = c.statusSuccess;
       case OxBadgeTone.warning:
-        bg = c.surfaceSubtle;
-        fg = c.warning;
-        border = c.warning;
+        bg = c.statusWarning.withValues(alpha: isDark ? 0.18 : 0.12);
+        fg = c.statusWarning;
+        border = c.statusWarning;
       case OxBadgeTone.danger:
-        bg = c.surfaceSubtle;
-        fg = c.danger;
-        border = c.danger;
+        bg = c.statusError.withValues(alpha: isDark ? 0.18 : 0.11);
+        fg = c.statusError;
+        border = c.statusError;
     }
 
     if (t.id == 'terminal_mono') {
@@ -89,17 +90,18 @@ class OxBadge extends StatelessWidget {
       label: label,
       child: ExcludeSemantics(
         child: Container(
-          padding: EdgeInsets.symmetric(horizontal: sp.sm + 2, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: border.withValues(alpha: 0.45)),
+            borderRadius: BorderRadius.circular(7),
           ),
           child: Text(
             label,
-            style: t.typography.topBarSubtitle.copyWith(
+            style: t.typography.label.copyWith(
+              fontSize: 12.0,
               color: fg,
               fontWeight: FontWeight.w600,
+              height: 1.2,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

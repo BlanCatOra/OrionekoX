@@ -82,6 +82,25 @@ class OxPaperBackdrop extends StatelessWidget {
                 ),
               ),
             )
+          else if (!isSolidNone && t.id == 'obsidian_glass')
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.45, -0.78),
+                      radius: 1.25,
+                      colors: <Color>[
+                        t.colors.accentInk.withValues(alpha: 0.14 * effective),
+                        t.colors.brandPrimary
+                            .withValues(alpha: 0.08 * effective),
+                        const Color(0x00000000),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
           else if (!isSolidNone && normalizedPreset == '蓝色棱纹')
             Positioned.fill(
               child: IgnorePointer(
@@ -99,48 +118,12 @@ class OxPaperBackdrop extends StatelessWidget {
                     isComplex: true,
                     willChange: false,
                     painter: _PaperGrainPainter(
-                      opacity: (0.032 * effective).clamp(0.0, 0.052),
+                      opacity: (0.026 * effective).clamp(0.0, 0.042),
                     ),
                   ),
                 ),
               ),
             ),
-            if (showBotanical) ...[
-              Positioned(
-                top: 24,
-                left: -12,
-                width: 152,
-                height: 142,
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      isComplex: true,
-                      willChange: false,
-                      painter: _TopBotanicalPainter(
-                        opacity: (0.088 * effective).clamp(0.0, 0.12),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                right: -14,
-                bottom: 52,
-                width: 176,
-                height: 176,
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      isComplex: true,
-                      willChange: false,
-                      painter: _BotanicalSprigPainter(
-                        opacity: (0.125 * effective).clamp(0.0, 0.17),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ],
           child,
         ],
@@ -240,117 +223,6 @@ class _PaperGrainPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PaperGrainPainter oldDelegate) =>
-      oldDelegate.opacity != opacity;
-}
-
-class _TopBotanicalPainter extends CustomPainter {
-  const _TopBotanicalPainter({this.opacity = 0.08});
-
-  final double opacity;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (opacity <= 0) return;
-    final sx = size.width / 150.0;
-    final sy = size.height / 140.0;
-    final stemPaint = Paint()
-      ..color = Color.fromRGBO(125, 104, 82, opacity)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
-      ..strokeCap = StrokeCap.round;
-
-    final twig = Path()
-      ..moveTo(14 * sx, 0)
-      ..cubicTo(22 * sx, 38 * sy, 48 * sx, 68 * sy, 86 * sx, 94 * sy)
-      ..moveTo(42 * sx, 58 * sy)
-      ..cubicTo(30 * sx, 76 * sy, 22 * sx, 96 * sy, 24 * sx, 114 * sy);
-
-    final leafA = Path()
-      ..moveTo(64 * sx, 78 * sy)
-      ..cubicTo(78 * sx, 72 * sy, 92 * sx, 78 * sy, 96 * sx, 87 * sy)
-      ..cubicTo(82 * sx, 88 * sy, 70 * sx, 84 * sy, 64 * sx, 78 * sy)
-      ..close();
-
-    final leafB = Path()
-      ..moveTo(31 * sx, 74 * sy)
-      ..cubicTo(16 * sx, 80 * sy, 14 * sx, 92 * sy, 22 * sx, 97 * sy)
-      ..cubicTo(28 * sx, 90 * sy, 31 * sx, 82 * sy, 31 * sx, 74 * sy)
-      ..close();
-
-    canvas.drawPath(twig, stemPaint);
-    canvas.drawPath(leafA, stemPaint);
-    canvas.drawPath(leafB, stemPaint);
-  }
-
-  @override
-  bool shouldRepaint(_TopBotanicalPainter oldDelegate) =>
-      oldDelegate.opacity != opacity;
-}
-
-class _BotanicalSprigPainter extends CustomPainter {
-  const _BotanicalSprigPainter({this.opacity = 0.125});
-
-  final double opacity;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (opacity <= 0) return;
-    final sx = size.width / 170.0;
-    final sy = size.height / 170.0;
-    final paint = Paint()
-      ..color = Color.fromRGBO(125, 104, 82, opacity)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final veinPaint = Paint()
-      ..color = Color.fromRGBO(125, 104, 82, opacity * 0.65)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.75
-      ..strokeCap = StrokeCap.round;
-
-    final stem = Path()
-      ..moveTo(176 * sx, 138 * sy)
-      ..cubicTo(132 * sx, 126 * sy, 94 * sx, 102 * sy, 42 * sx, 146 * sy)
-      ..moveTo(118 * sx, 118 * sy)
-      ..cubicTo(100 * sx, 94 * sy, 84 * sx, 74 * sy, 56 * sx, 64 * sy);
-
-    final leaf1 = Path()
-      ..moveTo(92 * sx, 118 * sy)
-      ..cubicTo(86 * sx, 132 * sy, 73 * sx, 135 * sy, 69 * sx, 125 * sy)
-      ..cubicTo(78 * sx, 118 * sy, 88 * sx, 116 * sy, 92 * sx, 118 * sy)
-      ..close();
-
-    final leaf2 = Path()
-      ..moveTo(86 * sx, 84 * sy)
-      ..cubicTo(77 * sx, 72 * sy, 82 * sx, 59 * sy, 92 * sx, 61 * sy)
-      ..cubicTo(94 * sx, 71 * sy, 90 * sx, 79 * sy, 86 * sx, 84 * sy)
-      ..close();
-
-    final leaf3 = Path()
-      ..moveTo(64 * sx, 132 * sy)
-      ..cubicTo(53 * sx, 142 * sy, 42 * sx, 137 * sy, 43 * sx, 128 * sy)
-      ..cubicTo(52 * sx, 125 * sy, 60 * sx, 128 * sy, 64 * sx, 132 * sy)
-      ..close();
-
-    final veins = Path()
-      ..moveTo(90 * sx, 119 * sy)
-      ..lineTo(74 * sx, 126 * sy)
-      ..moveTo(86 * sx, 82 * sy)
-      ..lineTo(89 * sx, 67 * sy)
-      ..moveTo(62 * sx, 131 * sy)
-      ..lineTo(48 * sx, 131 * sy);
-
-    canvas.drawPath(stem, paint);
-    canvas.drawPath(leaf1, paint);
-    canvas.drawPath(leaf2, paint);
-    canvas.drawPath(leaf3, paint);
-    canvas.drawPath(veins, veinPaint);
-    canvas.drawCircle(Offset(54 * sx, 63 * sy), 1.6 * sx, paint);
-  }
-
-  @override
-  bool shouldRepaint(_BotanicalSprigPainter oldDelegate) =>
       oldDelegate.opacity != opacity;
 }
 

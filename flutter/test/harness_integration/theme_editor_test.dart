@@ -39,14 +39,15 @@ void main() {
   }
 
   group('主题变体切换', () {
-    test('三个变体都存在', () {
-      expect(OxThemeVariant.values, hasLength(3));
+    test('全部内置主题变体都存在', () {
+      expect(OxThemeVariant.values, hasLength(4));
       expect(
         OxThemeVariant.values,
         containsAll(<OxThemeVariant>[
           OxThemeVariant.paperInk,
           OxThemeVariant.obsidianGlass,
           OxThemeVariant.terminalMono,
+          OxThemeVariant.orreryAstral,
         ]),
       );
     });

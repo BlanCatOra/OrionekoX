@@ -105,14 +105,11 @@ class OxTopBarBackAction extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           onTap: onBack ?? () => unawaited(popContext(context)),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 38, minHeight: 44),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 44),
             child: Align(
               alignment: Alignment.centerLeft,
               widthFactor: 1.0,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: OxIcon(OxIconGlyph.back, size: 20, color: c),
-              ),
+              child: OxIcon(OxIconGlyph.back, size: 20, color: c),
             ),
           ),
         ),
@@ -198,7 +195,31 @@ class OxPageScaffold extends StatelessWidget {
                   children: <Widget>[
                     _buildTopBar(context, t),
                     Expanded(
-                      child: RepaintBoundary(child: scrollBody),
+                      child: Stack(
+                        children: <Widget>[
+                          RepaintBoundary(child: scrollBody),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: MediaQuery.paddingOf(context).bottom + 6,
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: <Color>[
+                                      t.colors.canvas.withValues(alpha: 0.0),
+                                      t.colors.canvas,
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -243,7 +264,7 @@ class OxPageScaffold extends StatelessWidget {
             OxTopBarBackAction(
               onBack: onBack,
               color: c.contentPrimary,
-              rightSpacing: sp.xs,
+              rightSpacing: 4.0,
             ),
           Expanded(
             child: Column(
@@ -255,15 +276,20 @@ class OxPageScaffold extends StatelessWidget {
                   style: t.typography.topBarTitle.copyWith(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
+                    height: 1.25,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 1),
+                  const SizedBox(height: 4),
                   Text(
                     subtitle!,
-                    style: t.typography.topBarSubtitle,
+                    style: t.typography.topBarSubtitle.copyWith(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: c.contentSecondary,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

@@ -355,14 +355,13 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final sp = t.spacing;
 
     return OxPageScaffold(
       title: '数据、安全与诊断',
-      subtitle: '总占用 ${_totalMb.toStringAsFixed(1)} MB · 本地优先',
+      subtitle: '本地优先 · 数据默认不上云',
       children: [
         _buildTabs(t),
-        SizedBox(height: sp.md),
+        const SizedBox(height: 12),
         OxAnimatedTabBody(
           tabKey: _tab,
           child: switch (_tab) {
@@ -379,6 +378,9 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
 
   Widget _buildTabs(OxThemeTokens t) {
     return OxChoiceChipGroup<_SecurityTab>(
+      scrollable: true,
+      compact: true,
+      fadeRightEdge: false,
       items: const <OxSegmentItem<_SecurityTab>>[
         OxSegmentItem(value: _SecurityTab.overview, label: '数据概览'),
         OxSegmentItem(value: _SecurityTab.backupRestore, label: '备份恢复'),
@@ -392,8 +394,9 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
   }
 
   Widget _buildOverviewTab(OxThemeTokens t) {
-    final sp = t.spacing;
+    final c = t.colors;
     final total = _totalMb <= 0 ? 1.0 : _totalMb;
+    final hasCleanable = _totalMb > 0.01;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -406,59 +409,237 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
               '清理范围：清理缓存仅移除临时缩略图与渲染缓存，不会删除会话、记忆或密钥。',
           tone: OxStatusTone.info,
         ),
-        SizedBox(height: sp.md),
+        const SizedBox(height: 14),
         OxCard(
-          highlighted: true,
+          padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
-                    child: Text(
-                      '本地空间占用：${_totalMb.toStringAsFixed(1)} MB',
-                      style: t.typography.sectionTitle,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '本地空间占用',
+                          style: t.typography.label.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.contentSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              _totalMb.toStringAsFixed(1),
+                              style: t.typography.display.copyWith(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w600,
+                                height: 1.1,
+                                color: hasCleanable
+                                    ? c.contentPrimary
+                                    : c.contentSecondary,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'MB',
+                              style: t.typography.label.copyWith(
+                                fontSize: 13.0,
+                                fontWeight: FontWeight.w500,
+                                color: c.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  const OxBadge(label: '本地存储', tone: OxBadgeTone.success),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.verified_user_outlined,
+                          size: 14,
+                          color: c.statusSuccess,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '本机加密存储',
+                          style: t.typography.label.copyWith(
+                            fontSize: 12.0,
+                            fontWeight: FontWeight.w600,
+                            color: c.statusSuccess,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
-              SizedBox(height: sp.sm),
-              ..._storage.map((s) {
-                final ratio = (s.sizeMb / total).clamp(0.0, 1.0);
-                return Padding(
-                  padding: EdgeInsets.only(bottom: sp.sm),
+              const SizedBox(height: 10),
+              Divider(height: 1, color: c.borderSubtle),
+              const SizedBox(height: 8),
+              for (var i = 0; i < _storage.length; i++) ...[
+                Padding(
+                  padding: EdgeInsets.only(
+                    bottom: i == _storage.length - 1 ? 0 : 8,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          Expanded(child: Text(s.name, style: t.typography.label)),
-                          Text('${s.sizeMb.toStringAsFixed(1)} MB',
-                              style: t.typography.mono),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _storage[i].name,
+                                  style: t.typography.body.copyWith(
+                                    fontSize: 14.0,
+                                    fontWeight: FontWeight.w500,
+                                    color: c.contentPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  _storage[i].detail,
+                                  style: t.typography.bodyMuted.copyWith(
+                                    fontSize: 12.0,
+                                    color: c.contentSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            '${_storage[i].sizeMb.toStringAsFixed(1)} MB',
+                            style: t.typography.mono.copyWith(
+                              fontSize: 13.0,
+                              fontWeight: FontWeight.w600,
+                              color: c.contentPrimary,
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 4),
-                      ClipRRect(
-                        borderRadius: t.radius.chipBorderRadius,
-                        child: LinearProgressIndicator(
-                          value: ratio,
-                          minHeight: 6,
-                          backgroundColor: t.colors.surfaceSubtle,
-                          valueColor:
-                              AlwaysStoppedAnimation<Color>(t.colors.accent),
+                      if (hasCleanable) ...[
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: (_storage[i].sizeMb / total).clamp(0.0, 1.0),
+                            minHeight: 4,
+                            backgroundColor: c.surfaceMuted,
+                            valueColor:
+                                AlwaysStoppedAnimation<Color>(c.brandPrimary),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(s.detail, style: t.typography.topBarSubtitle),
+                      ] else if (i < _storage.length - 1) ...[
+                        const SizedBox(height: 8),
+                        Divider(height: 1, color: c.borderSubtle),
+                      ],
                     ],
                   ),
-                );
-              }),
-              OxButton(
-                label: '执行一键清理建议',
-                expanded: true,
-                onPressed: _cleanCaches,
+                ),
+              ],
+              const SizedBox(height: 10),
+              if (hasCleanable)
+                OxButton(
+                  label: '清理缓存',
+                  icon: Icons.cleaning_services_outlined,
+                  tone: OxButtonTone.primary,
+                  expanded: true,
+                  onPressed: _cleanCaches,
+                )
+              else ...[
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 15,
+                      color: c.contentSecondary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '暂无冗余缓存需要清理',
+                      style: t.typography.bodyMuted.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: c.contentSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          '管理与诊断',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: c.contentSecondary,
+            letterSpacing: 0.35,
+          ),
+        ),
+        const SizedBox(height: 8),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
+                leading: Icon(
+                  Icons.backup_outlined,
+                  size: 20,
+                  color: c.inkMuted,
+                ),
+                title: '备份与快照恢复',
+                subtitle: '导出脱敏本地配置与对话快照',
+                showChevron: true,
+                onTap: () => setState(() => _tab = _SecurityTab.backupRestore),
+              ),
+              OxListTile(
+                leading: Icon(
+                  Icons.vpn_key_outlined,
+                  size: 20,
+                  color: c.inkMuted,
+                ),
+                title: '凭据与隐私开关',
+                subtitle: '管理已加密存储的服务商 API Key 与遥测选项',
+                showChevron: true,
+                onTap: () => setState(() => _tab = _SecurityTab.privacyCreds),
+              ),
+              OxListTile(
+                leading: Icon(
+                  Icons.show_chart_rounded,
+                  size: 20,
+                  color: c.inkMuted,
+                ),
+                title: '诊断与崩溃日志',
+                subtitle: '查看性能指标与导出脱敏日志',
+                showChevron: true,
+                showDivider: false,
+                onTap: () => setState(() => _tab = _SecurityTab.diagnostics),
               ),
             ],
           ),

@@ -9,6 +9,7 @@ enum OxThemeVariant {
   paperInk,
   obsidianGlass,
   terminalMono,
+  orreryAstral,
 }
 
 /// 界面字体族。与 pubspec.yaml 中声明的 family 一致。
@@ -108,8 +109,8 @@ abstract final class OxThemes {
     cardShadows: <BoxShadow>[
       BoxShadow(
         color: OxPalette.paperShadow,
-        blurRadius: 14,
-        offset: Offset(0, 3),
+        blurRadius: 8,
+        offset: Offset(0, 2),
       ),
     ],
     typography: OxTypographyTokens(
@@ -174,20 +175,20 @@ abstract final class OxThemes {
         color: OxPalette.paperInkPrimary,
       ),
       bodyMuted: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: serifCjkFallback,
+        fontFamily: uiFontFamily,
+        fontFamilyFallback: cjkFontFallback,
         fontSize: 13.5,
-        height: 1.5,
+        height: 1.52,
         fontWeight: FontWeight.w400,
         color: OxPalette.paperInkSecondary,
       ),
       label: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: serifCjkFallback,
-        fontSize: 12,
-        height: 1.25,
+        fontFamily: uiFontFamily,
+        fontFamilyFallback: cjkFontFallback,
+        fontSize: 12.5,
+        height: 1.3,
         fontWeight: FontWeight.w500,
-        letterSpacing: 0.3,
+        letterSpacing: 0.15,
         color: OxPalette.paperInkMuted,
       ),
       mono: TextStyle(
@@ -254,7 +255,7 @@ abstract final class OxThemes {
       surfaceTinted: OxPalette.obsidianSurfaceTinted,
       surfaceMuted: OxPalette.obsidianSurfaceMuted,
       borderSubtle: OxPalette.obsidianBorderSubtle,
-      accentInk: OxPalette.obsidianAccent,
+      accentInk: OxPalette.obsidianAccentInk,
       controlTrack: OxPalette.obsidianControlTrack,
       controlThumb: OxPalette.paperControlThumb,
       rimHighlight: OxPalette.obsidianRimHighlight,
@@ -563,6 +564,174 @@ abstract final class OxThemes {
     glass: OxGlassTokens(blurSigma: 0.0, saturation: 1.0, borderWidth: 1.0),
   );
 
+  static const OxThemeTokens orreryAstral = OxThemeTokens(
+    id: 'orrery_astral',
+    brightness: Brightness.light,
+    colors: OxColorTokens(
+      canvas: OxPalette.orreryCanvas,
+      surface: OxPalette.orrerySurface,
+      surfaceElevated: OxPalette.orrerySurfaceElevated,
+      surfaceSubtle: OxPalette.orrerySurfaceSubtle,
+      inkPrimary: OxPalette.orreryInkPrimary,
+      inkSecondary: OxPalette.orreryInkSecondary,
+      inkMuted: OxPalette.orreryInkMuted,
+      accent: OxPalette.orreryAccent,
+      accentOn: OxPalette.orreryAccentOn,
+      accentSoft: OxPalette.orreryAccentSoft,
+      border: OxPalette.orreryBorder,
+      borderStrong: OxPalette.orreryBorderStrong,
+      danger: OxPalette.orreryDanger,
+      success: OxPalette.orrerySuccess,
+      warning: OxPalette.orreryWarning,
+      glassTint: OxPalette.orreryGlassTint,
+      glassFallback: OxPalette.orreryGlassFallback,
+      glassBorder: OxPalette.orreryGlassBorder,
+      glassHighlight: OxPalette.orreryGlassHighlight,
+      readingSurface: OxPalette.orreryReadingSurface,
+      actionSurface: OxPalette.orreryActionSurface,
+      focusRing: OxPalette.orreryAccent,
+      selectionBg: OxPalette.orrerySelectionBg,
+      disabledInk: OxPalette.orreryDisabledInk,
+      disabledBg: OxPalette.orreryDisabledBg,
+      info: OxPalette.orreryInfo,
+      surfaceOverlay: OxPalette.orrerySurfaceOverlay,
+      surfaceTinted: OxPalette.orrerySurfaceTinted,
+      surfaceMuted: OxPalette.orrerySurfaceMuted,
+      borderSubtle: OxPalette.orreryBorderSubtle,
+      accentInk: OxPalette.orreryAccentInk,
+      controlTrack: OxPalette.orreryControlTrack,
+      controlThumb: OxPalette.orreryControlThumb,
+      rimHighlight: OxPalette.orreryRimHighlight,
+      shadowColor: OxPalette.orreryShadow,
+      railSurface: OxPalette.orreryRailSurface,
+      railDivider: OxPalette.orreryRailDivider,
+    ),
+    canvasGradient: LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: <Color>[
+        OxPalette.orreryCanvasTop,
+        OxPalette.orreryCanvas,
+        OxPalette.orreryCanvasEnd,
+      ],
+      stops: <double>[0.0, 0.55, 1.0],
+    ),
+    cardShadows: <BoxShadow>[
+      BoxShadow(
+        color: OxPalette.orreryShadow,
+        blurRadius: 16,
+        offset: Offset(0, 4),
+      ),
+    ],
+    typography: OxTypographyTokens(
+      display: TextStyle(
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 36,
+        height: 1.12,
+        fontWeight: FontWeight.w500,
+        letterSpacing: -0.75,
+        color: OxPalette.orreryInkPrimary,
+      ),
+      pageTitle: TextStyle(
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 23,
+        height: 1.30,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.45,
+        color: OxPalette.orreryInkPrimary,
+      ),
+      sectionTitle: TextStyle(
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 16,
+        height: 1.35,
+        fontWeight: FontWeight.w600,
+        color: OxPalette.orreryInkPrimary,
+      ),
+      topBarTitle: TextStyle(
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 18.0,
+        height: 1.18,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.25,
+        color: OxPalette.orreryInkPrimary,
+      ),
+      topBarSubtitle: TextStyle(
+        fontFamily: monoFontFamily,
+        fontFamilyFallback: monoFallback,
+        fontSize: 11.0,
+        height: 1.25,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0.4,
+        color: OxPalette.orreryInkMuted,
+      ),
+      cardTitle: TextStyle(
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 16,
+        height: 1.38,
+        fontWeight: FontWeight.w600,
+        color: OxPalette.orreryInkPrimary,
+      ),
+      body: TextStyle(
+        fontFamily: uiFontFamily,
+        fontFamilyFallback: cjkFontFallback,
+        fontSize: 15,
+        height: 1.65,
+        fontWeight: FontWeight.w400,
+        color: OxPalette.orreryInkPrimary,
+      ),
+      bodyMuted: TextStyle(
+        fontFamily: uiFontFamily,
+        fontFamilyFallback: cjkFontFallback,
+        fontSize: 13.5,
+        height: 1.55,
+        fontWeight: FontWeight.w400,
+        color: OxPalette.orreryInkSecondary,
+      ),
+      bodyReading: TextStyle(
+        fontFamily: displayFontFamily,
+        fontFamilyFallback: serifCjkFallback,
+        fontSize: 15.5,
+        height: 1.72,
+        fontWeight: FontWeight.w400,
+        color: OxPalette.orreryInkPrimary,
+      ),
+      label: TextStyle(
+        fontFamily: uiFontFamily,
+        fontFamilyFallback: cjkFontFallback,
+        fontSize: 12,
+        height: 1.35,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.35,
+        color: OxPalette.orreryInkSecondary,
+      ),
+      mono: TextStyle(
+        fontFamily: monoFontFamily,
+        fontFamilyFallback: monoFallback,
+        fontSize: 12.5,
+        height: 1.45,
+        fontWeight: FontWeight.w400,
+        color: OxPalette.orreryInkPrimary,
+      ),
+      timestamp: TextStyle(
+        fontFamily: monoFontFamily,
+        fontFamilyFallback: monoFallback,
+        fontSize: 11,
+        height: 1.25,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0.4,
+        color: OxPalette.orreryInkMuted,
+      ),
+    ),
+    spacing: OxSpacingTokens(),
+    radius: OxRadiusTokens(),
+    glass: OxGlassTokens(blurSigma: 14.0, saturation: 1.06, borderWidth: 0.8),
+  );
+
   static OxThemeTokens of(OxThemeVariant variant) {
     switch (variant) {
       case OxThemeVariant.paperInk:
@@ -571,6 +740,8 @@ abstract final class OxThemes {
         return obsidianGlass;
       case OxThemeVariant.terminalMono:
         return terminalMono;
+      case OxThemeVariant.orreryAstral:
+        return orreryAstral;
     }
   }
 

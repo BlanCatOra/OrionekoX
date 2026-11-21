@@ -1,0 +1,705 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_glass/ox_glass.dart';
+
+/// 实时声波传输通话全屏浮层（编辑级排版 × 多股谐波声轨 × 渐隐双语实时转写）。
+class OxAcousticCallSheet extends StatefulWidget {
+  const OxAcousticCallSheet({
+    super.key,
+    required this.agentName,
+    this.callSequence = 1,
+    this.initialTranscripts = const <OxCallTranscriptLine>[],
+    this.onBookmark,
+  });
+
+  final String agentName;
+  final int callSequence;
+  final List<OxCallTranscriptLine> initialTranscripts;
+  final VoidCallback? onBookmark;
+
+  static Future<void> show(
+    BuildContext context, {
+    required String agentName,
+    int callSequence = 1,
+    List<OxCallTranscriptLine> initialTranscripts = const <OxCallTranscriptLine>[],
+    VoidCallback? onBookmark,
+  }) {
+    return Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: true,
+        transitionDuration: OxMotionSpec.pageTransitionDuration,
+        reverseTransitionDuration: OxMotionSpec.pageTransitionDuration,
+        pageBuilder: (_, _, _) => OxAcousticCallSheet(
+          agentName: agentName,
+          callSequence: callSequence,
+          initialTranscripts: initialTranscripts,
+          onBookmark: onBookmark,
+        ),
+        transitionsBuilder: (context, anim, _, child) {
+          final motion = OxMotionScope.of(context);
+          if (!motion.physicsEnabled) {
+            return FadeTransition(opacity: anim, child: child);
+          }
+          final curved = CurvedAnimation(
+            parent: anim,
+            curve: Curves.easeOutCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.05),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  State<OxAcousticCallSheet> createState() => _OxAcousticCallSheetState();
+}
+
+@immutable
+class OxCallTranscriptLine {
+  const OxCallTranscriptLine({
+    required this.timestamp,
+    required this.speaker,
+    required this.primaryText,
+    required this.secondaryText,
+  });
+
+  final String timestamp;
+  final String speaker;
+  final String primaryText;
+  final String secondaryText;
+}
+
+class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _waveCtrl;
+  Timer? _clockTimer;
+  int _elapsedSec = 49;
+  bool _muted = false;
+  bool _bookmarked = false;
+  double _scrubProgress = 0.28;
+
+  late final List<OxCallTranscriptLine> _lines;
+
+  static const List<double> _turnAmplitudes = <double>[
+    0.45, 0.72, 0.35, 0.88, 0.60, 0.42, 0.94, 0.78, 0.50, 0.65,
+    0.84, 0.38, 0.90, 0.56, 0.44, 0.76, 0.62, 0.82, 0.48, 0.34,
+    0.68, 0.54, 0.40, 0.70, 0.58, 0.46, 0.32, 0.52,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _lines = widget.initialTranscripts.isNotEmpty
+        ? widget.initialTranscripts
+        : <OxCallTranscriptLine>[
+            const OxCallTranscriptLine(
+              timestamp: '00:38',
+              speaker: 'OX',
+              primaryText: 'Listening on local channel.',
+              secondaryText: '本地语音通道已连接，随时可以直接开口。',
+            ),
+            const OxCallTranscriptLine(
+              timestamp: '00:43',
+              speaker: 'YOU',
+              primaryText: '帮我整理今晚要跟进的三件事。',
+              secondaryText: 'Summarize the three items for tonight.',
+            ),
+            const OxCallTranscriptLine(
+              timestamp: '00:46',
+              speaker: 'OX',
+              primaryText: '已记录到本机记忆工作台，需要现在逐条核对吗？',
+              secondaryText: 'Logged locally. Ready to walk through them.',
+            ),
+          ];
+
+    _waveCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3600),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (OxMotionScope.of(context).physicsEnabled) {
+        _waveCtrl.repeat();
+      }
+    });
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _elapsedSec += 1;
+        _scrubProgress = ((_elapsedSec % 180) / 180.0).clamp(0.05, 0.95);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    _waveCtrl.dispose();
+    super.dispose();
+  }
+
+  String _formatTimer(int totalSec) {
+    final m = (totalSec ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
+    final media = MediaQuery.of(context);
+
+    return Scaffold(
+      backgroundColor: c.canvas,
+      body: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+            ),
+          ),
+          Positioned.fill(
+            child: OxPaperNoiseOverlay(
+              opacity: isDark ? 0.025 : 0.038,
+              grainColor: c.contentPrimary,
+              density: 180,
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                22,
+                12,
+                22,
+                math.max(18.0, media.padding.bottom + 8.0),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  // 顶栏：悬浮柔影圆钮 + 居中衬线标题
+                  Row(
+                    children: <Widget>[
+                      _FloatingOrbIconButton(
+                        icon: Icons.chevron_left_rounded,
+                        semanticLabel: '返回对话',
+                        onTap: () => Navigator.of(context).pop(),
+                      ),
+                      Expanded(
+                        child: Text(
+                          widget.agentName,
+                          textAlign: TextAlign.center,
+                          style: t.typography.topBarTitle.copyWith(
+                            fontSize: 19.0,
+                            fontWeight: FontWeight.w600,
+                            color: c.contentPrimary,
+                          ),
+                        ),
+                      ),
+                      _FloatingOrbIconButton(
+                        icon: _bookmarked
+                            ? Icons.bookmark_rounded
+                            : Icons.bookmark_border_rounded,
+                        semanticLabel: '收藏本次通话记录',
+                        onTap: () {
+                          setState(() => _bookmarked = !_bookmarked);
+                          widget.onBookmark?.call();
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 22),
+                  // 计量顶区：巨号等宽衬线计时 + 右侧声压表
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'ON THE LINE · N° ${widget.callSequence.toString().padLeft(2, '0')}',
+                              style: t.typography.mono.copyWith(
+                                fontSize: 10.0,
+                                letterSpacing: 1.8,
+                                color: c.inkMuted,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _formatTimer(_elapsedSec),
+                              style: t.typography.display.copyWith(
+                                fontSize: 44.0,
+                                height: 1.05,
+                                fontWeight: FontWeight.w700,
+                                color: c.contentPrimary,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'LOCAL VOICE CHANNEL · REAL-TIME',
+                              style: t.typography.mono.copyWith(
+                                fontSize: 9.5,
+                                letterSpacing: 1.4,
+                                color: c.contentSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          Text(
+                            'LEVEL',
+                            style: t.typography.mono.copyWith(
+                              fontSize: 9.5,
+                              letterSpacing: 1.6,
+                              color: c.inkMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          AnimatedBuilder(
+                            animation: _waveCtrl,
+                            builder: (context, _) {
+                              final db = _muted
+                                  ? '-- dB'
+                                  : '-${(22 + (math.sin(_waveCtrl.value * 4 * math.pi) * 6).round()).abs()} dB';
+                              return Text(
+                                db,
+                                style: t.typography.mono.copyWith(
+                                  fontSize: 15.0,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.contentPrimary,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '${widget.agentName.toUpperCase()} → YOU',
+                            style: t.typography.mono.copyWith(
+                              fontSize: 10.0,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 1.0,
+                              color: c.contentPrimary.withValues(alpha: 0.78),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  OxLuminousDivider(
+                    color: c.borderDefault,
+                    margin: const EdgeInsets.only(top: 14, bottom: 6),
+                  ),
+                  // 核心视觉：双抛物面线描收发器 + 多股声波丝带
+                  SizedBox(
+                    height: 144,
+                    child: AnimatedBuilder(
+                      animation: _waveCtrl,
+                      builder: (context, _) {
+                        return CustomPaint(
+                          painter: _AcousticFlightPainter(
+                            phase: _waveCtrl.value * 2.0 * math.pi,
+                            amplitude: _muted ? 0.08 : 1.0,
+                            inkColor: c.contentPrimary,
+                            mutedColor: c.contentSecondary,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        widget.agentName.toUpperCase(),
+                        style: t.typography.mono.copyWith(
+                          fontSize: 10.0,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 1.1,
+                          color: c.contentSecondary,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '3s OF VOICE IN FLIGHT',
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.mono.copyWith(
+                            fontSize: 9.5,
+                            letterSpacing: 1.2,
+                            color: c.contentSecondary,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        'YOU',
+                        style: t.typography.mono.copyWith(
+                          fontSize: 10.0,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 1.1,
+                          color: c.contentSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  // 渐隐双语实时转写区（仅元信息时间戳分层渐隐，正文保持 ≥4.5:1 高可读对比度）
+                  Expanded(
+                    child: ListView.separated(
+                      padding: EdgeInsets.zero,
+                      itemCount: _lines.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 14),
+                      itemBuilder: (context, index) {
+                        final line = _lines[index];
+                        final isLatest = index == _lines.length - 1;
+                        final metaAlpha = isLatest
+                            ? 0.92
+                            : (index == _lines.length - 2 ? 0.78 : 0.68);
+                        final bodyAlpha = isLatest
+                            ? 1.0
+                            : (index == _lines.length - 2 ? 0.86 : 0.76);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '${line.timestamp} · ${line.speaker}',
+                              style: t.typography.mono.copyWith(
+                                fontSize: 10.0,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 1.0,
+                                color: c.contentSecondary
+                                    .withValues(alpha: metaAlpha),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              line.primaryText,
+                              style: t.typography.resolvedBodyReading.copyWith(
+                                fontSize: 16.0,
+                                height: 1.45,
+                                fontWeight: isLatest
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: c.contentPrimary
+                                    .withValues(alpha: bodyAlpha),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              line.secondaryText,
+                              style: t.typography.bodyMuted.copyWith(
+                                fontSize: 13.0,
+                                height: 1.45,
+                                color: c.contentSecondary
+                                    .withValues(alpha: bodyAlpha),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // 底部轮次刻度波形条（支持拖波形调进度）
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          'THIS CALL · TURN BY TURN',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.mono.copyWith(
+                            fontSize: 9.5,
+                            letterSpacing: 1.3,
+                            color: c.inkMuted,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${_lines.length} TURNS',
+                        maxLines: 1,
+                        style: t.typography.mono.copyWith(
+                          fontSize: 9.5,
+                          letterSpacing: 1.1,
+                          color: c.contentSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  OxWaveformScrubBar(
+                    amplitudes: _turnAmplitudes,
+                    progress: _scrubProgress,
+                    activeColor: c.contentPrimary,
+                    inactiveColor: c.inkMuted.withValues(alpha: 0.28),
+                    height: 28,
+                    onChanged: (v) => setState(() => _scrubProgress = v),
+                  ),
+                  const SizedBox(height: 18),
+                  // 极简底部静音与挂断操作
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: <Widget>[
+                      Semantics(
+                        button: true,
+                        toggled: _muted,
+                        label: _muted ? '取消静音' : '静音麦克风',
+                        child: OxPressScale(
+                          onTap: () => setState(() => _muted = !_muted),
+                          child: Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _muted
+                                  ? c.contentPrimary
+                                  : c.surfaceElevated,
+                              border: Border.all(color: c.borderDefault),
+                              boxShadow: t.resolvedCardShadows,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              _muted
+                                  ? Icons.mic_off_outlined
+                                  : Icons.mic_none_rounded,
+                              size: 22,
+                              color: _muted ? c.surface : c.contentPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Semantics(
+                        button: true,
+                        label: '结束通话',
+                        child: OxPressScale(
+                          onTap: () => Navigator.of(context).pop(),
+                          child: Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: c.surfaceElevated,
+                              border: Border.all(color: c.borderDefault),
+                              boxShadow: t.resolvedCardShadows,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.call_end_outlined,
+                              size: 22,
+                              color: c.statusError,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Still turning, even when you sleep.',
+                    textAlign: TextAlign.center,
+                    style: t.typography.resolvedBodyReading.copyWith(
+                      fontSize: 11.5,
+                      fontStyle: FontStyle.italic,
+                      color: c.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FloatingOrbIconButton extends StatelessWidget {
+  const _FloatingOrbIconButton({
+    required this.icon,
+    required this.semanticLabel,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String semanticLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: OxPressScale(
+        onTap: onTap,
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: c.surfaceElevated,
+            border: Border.all(color: c.borderSubtle, width: 0.8),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: c.shadowColor.withValues(alpha: 0.14),
+                blurRadius: 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: Icon(icon, size: 20, color: c.contentPrimary),
+        ),
+      ),
+    );
+  }
+}
+
+class _AcousticFlightPainter extends CustomPainter {
+  const _AcousticFlightPainter({
+    required this.phase,
+    required this.amplitude,
+    required this.inkColor,
+    required this.mutedColor,
+  });
+
+  final double phase;
+  final double amplitude;
+  final Color inkColor;
+  final Color mutedColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final midY = size.height * 0.46;
+    final leftX = 52.0;
+    final rightX = size.width - 52.0;
+    final span = math.max(40.0, rightX - leftX);
+
+    final linePaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.62)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1;
+
+    // 左侧听筒发声喇叭线描
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(leftX - 38, midY), width: 7, height: 28),
+      linePaint,
+    );
+    canvas.drawLine(
+      Offset(leftX - 35, midY - 12),
+      Offset(leftX - 10, midY - 6),
+      linePaint,
+    );
+    canvas.drawLine(
+      Offset(leftX - 35, midY + 12),
+      Offset(leftX - 10, midY + 6),
+      linePaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(leftX - 6, midY), width: 10, height: 42),
+      linePaint,
+    );
+    canvas.drawLine(
+      Offset(leftX - 6, midY + 21),
+      Offset(leftX - 6, midY + 42),
+      linePaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(leftX - 6, midY + 43), width: 32, height: 7),
+      linePaint,
+    );
+
+    // 右侧抛物面收声碟线描
+    final dishRect = Rect.fromCenter(
+      center: Offset(rightX + 8, midY),
+      width: 44,
+      height: 62,
+    );
+    canvas.drawArc(dishRect, -math.pi * 0.46, math.pi * 0.92, false, linePaint);
+    canvas.drawLine(
+      Offset(rightX + 22, midY + 28),
+      Offset(rightX + 22, midY + 42),
+      linePaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(rightX + 22, midY + 43), width: 26, height: 6),
+      linePaint,
+    );
+
+    // 底部 3 秒刻度基准线
+    final rulerY = midY + 44;
+    final rulerPaint = Paint()
+      ..color = mutedColor.withValues(alpha: 0.35)
+      ..strokeWidth = 0.75;
+    canvas.drawLine(Offset(leftX + 12, rulerY), Offset(rightX - 12, rulerY), rulerPaint);
+    for (var i = 0; i <= 8; i++) {
+      final tx = leftX + 12 + (span - 24) * (i / 8);
+      canvas.drawLine(Offset(tx, rulerY - 3), Offset(tx, rulerY + 3), rulerPaint);
+    }
+
+    // 9 股多谐波声波丝带
+    const strands = 9;
+    for (var s = 0; s < strands; s++) {
+      final normS = (s / (strands - 1)) * 2.0 - 1.0; // -1 .. +1
+      final isEdge = s == 0 || s == strands - 1;
+      final path = Path();
+      const steps = 64;
+      for (var i = 0; i <= steps; i++) {
+        final u = i / steps;
+        final x = leftX + u * span;
+        final window = math.sin(u * math.pi);
+        final env =
+            (0.28 +
+                0.36 * math.sin(u * 5.2 - phase * 1.0 + 0.5).abs() +
+                0.36 * math.sin(u * 11.4 - phase * 1.7).abs()) *
+            window *
+            amplitude;
+        final y = midY + normS * env * 36.0;
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = inkColor.withValues(alpha: isEdge ? 0.50 : 0.16)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = isEdge ? 1.0 : 0.65,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AcousticFlightPainter oldDelegate) =>
+      oldDelegate.phase != phase ||
+      oldDelegate.amplitude != amplitude ||
+      oldDelegate.inkColor != inkColor;
+}

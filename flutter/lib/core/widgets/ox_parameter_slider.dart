@@ -58,6 +58,10 @@ class OxParameterSlider extends StatelessWidget {
     final canReset =
         defaultValue != null && (clamped - defaultValue!).abs() > 0.005;
 
+    final isDark = t.brightness == Brightness.dark;
+    final sliderAccent =
+        activeColor ?? (isDark ? const Color(0xFF4F88F0) : c.brandPrimary);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -67,7 +71,11 @@ class OxParameterSlider extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: t.typography.label.copyWith(color: c.contentPrimary),
+                style: t.typography.label.copyWith(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.contentPrimary,
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -102,51 +110,74 @@ class OxParameterSlider extends StatelessWidget {
               SizedBox(width: sp.xs),
             ],
             Container(
-              padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: c.surfaceMuted,
-                borderRadius: t.radius.chipBorderRadius,
+                color: isDark ? const Color(0xFF0E1320) : c.surfaceMuted,
+                borderRadius: BorderRadius.circular(7),
                 border: Border.all(color: c.borderSubtle),
               ),
               child: Text(
                 valueLabel,
                 style: t.typography.mono.copyWith(
-                  fontSize: 11.5,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
                   color: c.contentPrimary,
+                  height: 1.2,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
                 ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: 4),
         Text(
           description,
-          style: t.typography.topBarSubtitle.copyWith(
+          style: t.typography.bodyMuted.copyWith(
+            fontSize: 12.5,
             color: c.contentSecondary,
-            height: 1.35,
+            height: 1.42,
           ),
         ),
-        Slider(
-          key: sliderKey,
-          value: clamped,
-          min: min,
-          max: max,
-          divisions: divisions,
-          activeColor: activeColor ?? c.brandPrimary,
-          inactiveColor: c.controlTrack,
-          onChanged: onChanged,
+        const SizedBox(height: 2),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            padding: EdgeInsets.zero,
+            trackHeight: 4.5,
+            thumbShape: _OxRingSliderThumbShape(
+              radius: 8.5,
+              ringColor: Color.alphaBlend(c.surface, c.canvas),
+              ringWidth: 2.5,
+              shadowColor: sliderAccent.withValues(alpha: 0.26),
+            ),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 16.0),
+            activeTrackColor: sliderAccent,
+            inactiveTrackColor: c.controlTrack,
+            thumbColor: sliderAccent,
+            overlayColor: sliderAccent.withValues(alpha: 0.14),
+          ),
+          child: Slider(
+            key: sliderKey,
+            value: clamped,
+            min: min,
+            max: max,
+            divisions: divisions,
+            onChanged: onChanged,
+          ),
         ),
         if (lowHint != null || highHint != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: 4),
+            padding: const EdgeInsets.only(top: 2, bottom: 2),
             child: Row(
               children: <Widget>[
                 if (lowHint != null)
                   Text(
                     lowHint!,
                     style: t.typography.topBarSubtitle.copyWith(
-                      fontSize: 10.5,
-                      color: c.inkMuted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: c.contentSecondary,
                     ),
                   ),
                 const Spacer(),
@@ -154,14 +185,61 @@ class OxParameterSlider extends StatelessWidget {
                   Text(
                     highHint!,
                     style: t.typography.topBarSubtitle.copyWith(
-                      fontSize: 10.5,
-                      color: c.inkMuted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: c.contentSecondary,
                     ),
                   ),
               ],
             ),
           ),
       ],
+    );
+  }
+}
+
+class _OxRingSliderThumbShape extends SliderComponentShape {
+  const _OxRingSliderThumbShape({
+    required this.radius,
+    required this.ringColor,
+    required this.ringWidth,
+    required this.shadowColor,
+  });
+
+  final double radius;
+  final Color ringColor;
+  final double ringWidth;
+  final Color shadowColor;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      Size.fromRadius(radius + ringWidth);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final canvas = context.canvas;
+    final outerR = radius + ringWidth;
+    final shadowPath = Path()
+      ..addOval(Rect.fromCircle(center: center + const Offset(0, 1.0), radius: outerR));
+    canvas.drawShadow(shadowPath, const Color(0x1F000000), 1.5, true);
+    canvas.drawCircle(center, outerR, Paint()..color = ringColor);
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()..color = sliderTheme.thumbColor ?? const Color(0xFF9E3B24),
     );
   }
 }

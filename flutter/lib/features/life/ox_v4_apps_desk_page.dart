@@ -236,26 +236,29 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(
-              dayNumber,
-              style: t.typography.display.copyWith(
-                fontFamily: displayFontFamily,
-                fontFamilyFallback: serifCjkFallback,
-                fontSize: 54,
-                height: 0.94,
-                fontWeight: FontWeight.w500,
-                letterSpacing: -1.6,
-                fontFeatures: const <ui.FontFeature>[
-                  ui.FontFeature.tabularFigures(),
-                ],
-                color: c.accent,
+            Transform.translate(
+              offset: const Offset(-2.0, 0),
+              child: Text(
+                dayNumber,
+                style: t.typography.display.copyWith(
+                  fontFamily: displayFontFamily,
+                  fontFamilyFallback: serifCjkFallback,
+                  fontSize: 50,
+                  height: 0.94,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: -1.4,
+                  fontFeatures: const <ui.FontFeature>[
+                    ui.FontFeature.tabularFigures(),
+                  ],
+                  color: c.brandPrimary,
+                ),
               ),
             ),
             Container(
-              width: 0.85,
-              height: 24,
-              margin: const EdgeInsets.symmetric(horizontal: 11),
-              color: c.accent.withValues(alpha: 0.28),
+              width: 1.0,
+              height: 32,
+              margin: const EdgeInsets.symmetric(horizontal: 10),
+              color: c.borderDefault,
             ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -263,18 +266,19 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               children: [
                 Text(
                   monthText,
-                  style: t.typography.resolvedBodyReading.copyWith(
+                  style: t.typography.body.copyWith(
                     fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
                     height: 1.3,
-                    color: c.inkSecondary,
+                    color: c.contentPrimary,
                   ),
                 ),
                 Text(
                   dowText,
-                  style: t.typography.resolvedBodyReading.copyWith(
-                    fontSize: 13.5,
+                  style: t.typography.bodyMuted.copyWith(
+                    fontSize: 13.0,
                     height: 1.3,
-                    color: c.inkSecondary,
+                    color: c.contentSecondary,
                   ),
                 ),
               ],
@@ -316,13 +320,14 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       label: '编辑',
                       semanticLabel: '编辑桌面应用',
                       active: false,
+                      ghost: true,
                       onTap: _enterEditMode,
                     ),
                     _DeskActionPill(
                       label: '+',
                       semanticLabel: '添加桌面应用',
                       circular: true,
-                      active: _addTrayOpen,
+                      active: _store.apps.isNotEmpty,
                       onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
                     ),
                   ],
@@ -393,6 +398,83 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             ],
           ),
           const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: c.surfaceSubtle,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.borderDefault, width: 0.8),
+            ),
+            child: OxMagnifyDock(
+              itemCount: 4,
+              itemExtent: 58,
+              maxScale: 1.28,
+              maxLift: 6.0,
+              onSelect: (idx) {
+                const dockTypes = <OxHomeAppType>[
+                  OxHomeAppType.calendar,
+                  OxHomeAppType.countdown,
+                  OxHomeAppType.todo,
+                  OxHomeAppType.note,
+                ];
+                _addPresetApp(dockTypes[idx]);
+              },
+              itemBuilder: (ctx, idx, prominence) {
+                const items = <({IconData icon, String label})>[
+                  (icon: Icons.calendar_today_outlined, label: '日历'),
+                  (icon: Icons.timer_outlined, label: '倒数日'),
+                  (icon: Icons.check_circle_outline_rounded, label: '待办'),
+                  (icon: Icons.sticky_note_2_outlined, label: '便笺'),
+                ];
+                final item = items[idx];
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: Color.lerp(
+                          c.surface,
+                          c.brandPrimary.withValues(alpha: 0.14),
+                          prominence,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Color.lerp(
+                                c.borderDefault,
+                                c.brandPrimary,
+                                prominence,
+                              ) ??
+                              c.borderDefault,
+                          width: 0.9,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        item.icon,
+                        size: 16,
+                        color: Color.lerp(
+                          c.contentSecondary,
+                          c.accentInk,
+                          prominence,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      item.label,
+                      style: t.typography.label.copyWith(
+                        fontSize: 10.5,
+                        color: c.contentPrimary,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -433,52 +515,251 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
 
   Widget _buildEmptyDesk(OxThemeTokens t) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
-      decoration: BoxDecoration(
-        color: isPaper ? const Color(0xD9FCF7EC) : c.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: isPaper ? const Color(0xFFDDD2C4) : c.border,
-        ),
+    const previewModules = <({
+      OxHomeAppType type,
+      IconData icon,
+      String title,
+      String hint,
+    })>[
+      (
+        type: OxHomeAppType.calendar,
+        icon: Icons.calendar_today_outlined,
+        title: '月历视图',
+        hint: '按月查看日程与标记',
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '尚未添加桌面应用',
-            style: t.typography.cardTitle.copyWith(fontSize: 16),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '可按需添加日历、倒数日、待办、便笺或可选奶牛猫桌宠；进入编辑态后支持长按与拖拽碰撞换位。',
-            style: t.typography.bodyMuted.copyWith(fontSize: 13.5),
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+      (
+        type: OxHomeAppType.countdown,
+        icon: Icons.timer_outlined,
+        title: '倒数日',
+        hint: '追踪重要节点与天数',
+      ),
+      (
+        type: OxHomeAppType.todo,
+        icon: Icons.check_circle_outline_rounded,
+        title: '待办清单',
+        hint: '随时勾选当日任务进度',
+      ),
+      (
+        type: OxHomeAppType.note,
+        icon: Icons.sticky_note_2_outlined,
+        title: '随手便笺',
+        hint: '随写随存轻量灵感笔记',
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OxCard(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              OxButton(
-                label: '添加精选四件套',
-                onPressed: _addCuratedDeskSet,
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: c.brandPrimary.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.dashboard_customize_outlined,
+                  size: 19,
+                  color: c.accentInk,
+                ),
               ),
-              OxButton(
-                label: '+ 自定义添加',
-                tone: OxButtonTone.secondary,
-                onPressed: () => setState(() => _addTrayOpen = true),
+              const SizedBox(height: 12),
+              Text(
+                '尚未添加桌面应用',
+                style: t.typography.cardTitle.copyWith(
+                  fontSize: 16.5,
+                  color: c.contentPrimary,
+                ),
               ),
-              OxButton(
-                label: 'OXMD 协议',
-                tone: OxButtonTone.ghost,
-                onPressed: () => _openOxmdProtocolSheet(context),
+              const SizedBox(height: 6),
+              Text(
+                '添加日历、倒数日、待办与便笺，长按拖拽排序。',
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: 13.5,
+                  height: 1.55,
+                  color: c.contentSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OxButton(
+                      label: '添加精选四件套',
+                      icon: Icons.layers_outlined,
+                      expanded: true,
+                      onPressed: _addCuratedDeskSet,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OxButton(
+                      label: '自定义添加',
+                      icon: Icons.add_rounded,
+                      tone: OxButtonTone.secondary,
+                      expanded: true,
+                      onPressed: () => setState(() => _addTrayOpen = true),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          '可添加组件预览',
+          style: t.typography.label.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: c.contentSecondary,
+            letterSpacing: 0.35,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Column(
+          children: [
+            for (var row = 0; row < previewModules.length; row += 2) ...[
+              if (row > 0) const SizedBox(height: 14),
+              Row(
+                children: [
+                  for (var col = 0; col < 2; col++) ...[
+                    if (col > 0) const SizedBox(width: 14),
+                    Expanded(
+                      child: OxCard(
+                        onTap: () => _addPresetApp(previewModules[row + col].type),
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: c.brandPrimary.withValues(alpha: 0.09),
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    previewModules[row + col].icon,
+                                    size: 18,
+                                    color: c.accentInk,
+                                  ),
+                                ),
+                                const Spacer(),
+                                Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: c.brandPrimary.withValues(alpha: 0.11),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    Icons.add_rounded,
+                                    size: 17,
+                                    color: c.accentInk,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              previewModules[row + col].title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.body.copyWith(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: c.contentPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              previewModules[row + col].hint,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.bodyMuted.copyWith(
+                                fontSize: 13.0,
+                                height: 1.4,
+                                color: c.contentSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 20),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(
+              button: true,
+              label: '查看 OXMD 协议说明',
+              child: InkWell(
+                borderRadius: t.radius.controlBorderRadius,
+                onTap: () => _openOxmdProtocolSheet(context),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 40),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.description_outlined,
+                          size: 16,
+                          color: c.accentInk,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '查看 OXMD 协议说明',
+                          style: t.typography.body.copyWith(
+                            fontSize: 13.0,
+                            fontWeight: FontWeight.w500,
+                            color: c.accentInk,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: c.accentInk,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              '全部组件布局与笔记均仅存储于本机',
+              style: t.typography.label.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: c.contentSecondary,
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -764,43 +1045,63 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   strokeWidth: hovered ? 1.8 : 1.2,
                 )
               : null,
-          child: Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(18),
-              border: editing
-                  ? null
-                  : Border.all(
-                      color: effectiveBorder,
-                      width: hovered ? 1.8 : 1.0,
-                    ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x0A2A2118),
-                  blurRadius: 16,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(17),
-              child: Stack(
-                children: [
-                  if (isLinedNote)
-                    const Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomPaint(painter: _LinedNotePainter()),
+          child: app.type == OxHomeAppType.todo
+              ? Builder(
+                  builder: (_) {
+                    final todos = _lifeStore.ofModule(OxLifeModule.todos);
+                    final doneCount = todos.where((e) => e.done).length;
+                    final progress =
+                        todos.isEmpty ? 0.0 : doneCount / todos.length;
+                    return OxFillProgressCard(
+                      progress: progress,
+                      backgroundColor: bg,
+                      fillColor: isDarkCard
+                          ? const Color(0xFF474233).withValues(alpha: 0.72)
+                          : c.brandPrimary.withValues(alpha: 0.14),
+                      borderColor: effectiveBorder,
+                      borderRadius: BorderRadius.circular(18),
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
+                      child: innerContent,
+                    );
+                  },
+                )
+              : Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(18),
+                    border: editing
+                        ? null
+                        : Border.all(
+                            color: effectiveBorder,
+                            width: hovered ? 1.8 : 1.0,
+                          ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x0A2A2118),
+                        blurRadius: 16,
+                        offset: Offset(0, 4),
                       ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
-                    child: innerContent,
+                    ],
                   ),
-                ],
-              ),
-            ),
-          ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(17),
+                    child: Stack(
+                      children: [
+                        if (isLinedNote)
+                          const Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(painter: _LinedNotePainter()),
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
+                          child: innerContent,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
         ),
         if (editing) ...[
           Positioned(
@@ -1682,24 +1983,28 @@ class _DeskActionPill extends StatelessWidget {
     required this.active,
     required this.onTap,
     this.circular = false,
+    this.ghost = false,
   });
 
   final String label;
   final String semanticLabel;
   final bool active;
   final bool circular;
+  final bool ghost;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
 
-    final bg = active
-        ? c.accent
-        : (isPaper ? const Color(0x0F211E1B) : c.surfaceSubtle);
-    final fg = active ? c.accentOn : c.inkPrimary;
+    final bg = ghost
+        ? const Color(0x00000000)
+        : (active ? c.brandPrimary : c.surfaceElevated);
+    final fg = ghost
+        ? c.contentPrimary
+        : (active ? c.accentOn : c.contentPrimary);
+    final isPlus = circular && label.trim() == '+';
 
     return Semantics(
       button: true,
@@ -1707,31 +2012,39 @@ class _DeskActionPill extends StatelessWidget {
       child: OxPressScale(
         onTap: onTap,
         child: Container(
+          width: circular ? 38 : null,
+          height: 38,
           constraints: BoxConstraints(
-            minWidth: circular ? 40 : 44,
-            minHeight: 40,
+            minWidth: circular ? 38 : 48,
           ),
           padding: EdgeInsets.symmetric(
-            horizontal: circular ? 11 : 13,
-            vertical: 8,
+            horizontal: circular ? 0 : (ghost ? 10 : 14),
           ),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: circular
+                ? BorderRadius.circular(999)
+                : t.radius.controlBorderRadius,
+            border: (active || ghost)
+                ? null
+                : Border.all(color: c.borderDefault, width: 1.0),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                label,
-                style: t.typography.resolvedBodyReading.copyWith(
-                  fontSize: circular ? 17 : 13,
-                  height: 1.15,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                  color: fg,
+              if (isPlus)
+                Icon(Icons.add_rounded, size: 20, color: fg)
+              else
+                Text(
+                  label,
+                  style: t.typography.body.copyWith(
+                    fontSize: 13.5,
+                    height: 1.15,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
                 ),
-              ),
             ],
           ),
         ),

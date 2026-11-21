@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
-import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
@@ -75,30 +74,22 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
       height: double.infinity,
       decoration: BoxDecoration(
         color: drawerBg,
-        borderRadius: const BorderRadius.horizontal(right: Radius.circular(23)),
         border: Border(
-          top: BorderSide(color: drawerBorder),
-          right: BorderSide(color: drawerBorder),
-          bottom: BorderSide(color: drawerBorder),
+          right: BorderSide(color: drawerBorder, width: 1.0),
         ),
       ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.horizontal(right: Radius.circular(23)),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildNarrowRail(context, t),
-            Expanded(child: _buildSessionColumn(context, t)),
-          ],
-        ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildNarrowRail(context, t),
+          Expanded(child: _buildSessionColumn(context, t)),
+        ],
       ),
     );
 
     final Widget blurredOrPlain = !useLiveBlur
         ? panel
-        : ClipRRect(
-            borderRadius:
-                const BorderRadius.horizontal(right: Radius.circular(23)),
+        : ClipRect(
             child: BackdropFilter(
               filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
               child: panel,
@@ -107,12 +98,11 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: const BorderRadius.horizontal(right: Radius.circular(23)),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: c.shadowColor,
-            blurRadius: 44,
-            offset: const Offset(16, 0),
+            color: const Color(0x2818120C),
+            blurRadius: 32,
+            offset: const Offset(10, 0),
           ),
         ],
       ),
@@ -124,28 +114,28 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final c = t.colors;
     final media = MediaQuery.of(context);
     final topPad = media.padding.top + 14.0;
-    final bottomPad = media.padding.bottom + 14.0;
+    final bottomPad =
+        math.max(media.padding.bottom, media.viewInsets.bottom) + 20.0;
 
     final railBg = c.railSurface;
     final dividerColor = c.railDivider;
     final activePillDest = _hoveredDestination ?? widget.activeDestination;
 
     return Container(
-      width: 65,
+      width: 72,
       decoration: BoxDecoration(
         color: railBg,
-        border: Border(right: BorderSide(color: c.border)),
+        border: Border(right: BorderSide(color: c.borderDefault, width: 1.0)),
       ),
-      padding: EdgeInsets.fromLTRB(6, topPad, 6, bottomPad),
+      padding: EdgeInsets.fromLTRB(10, topPad, 10, bottomPad),
       child: LayoutBuilder(
         builder: (context, constraints) {
           return SingleChildScrollView(
-            reverse: true,
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: Align(
-                alignment: Alignment.bottomCenter,
+              child: Center(
                 child: _RailItemsStack(
+                  availableHeight: constraints.maxHeight,
                   activeDestination: widget.activeDestination,
                   pillDestination: activePillDest,
                   dividerColor: dividerColor,
@@ -165,7 +155,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final media = MediaQuery.of(context);
     final topPad = media.padding.top + 18.0;
     final bottomPad =
-        math.max(media.padding.bottom, media.viewInsets.bottom) + 12.0;
+        math.max(media.padding.bottom, media.viewInsets.bottom) + 20.0;
 
     final q = _query.trim().toLowerCase();
     final filteredChats = widget.chatRuntime.sessions.where((s) {
@@ -195,51 +185,73 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final ttyGroup = _buildTerminalGroup(t, filteredTtys);
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(13, topPad, 13, bottomPad),
+      padding: EdgeInsets.fromLTRB(16, topPad, 16, bottomPad),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: AnimatedBuilder(
-              animation: Listenable.merge(<Listenable>[
-                widget.chatRuntime,
-                widget.terminalController,
-              ]),
-              builder: (context, _) {
-                return ListView(
-                  padding: EdgeInsets.zero,
-                  children: terminalFirst
-                      ? [ttyGroup, const SizedBox(height: 16), chatGroup]
-                      : [chatGroup, const SizedBox(height: 16), ttyGroup],
-                );
-              },
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '工作台',
+                    style: t.typography.cardTitle.copyWith(
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.contentPrimary,
+                    ),
+                  ),
+                ),
+                Semantics(
+                  button: true,
+                  label: '关闭导航',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: widget.onClose,
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: c.surfaceMuted,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 17,
+                        color: c.contentPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 10),
           Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
-              color: c.surfaceMuted,
+              color: c.surfaceElevated,
               borderRadius: t.radius.controlBorderRadius,
               border: Border.all(color: c.borderDefault),
             ),
             child: Row(
               children: [
-                OxIcon(OxIconGlyph.search, size: 15, color: c.inkMuted),
-                const SizedBox(width: 7),
+                Icon(Icons.search_rounded, size: 18, color: c.inkMuted),
+                const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
                     controller: _searchCtrl,
                     onChanged: (v) => setState(() => _query = v),
-                    style: t.typography.resolvedBodyReading.copyWith(
+                    style: t.typography.body.copyWith(
                       fontSize: 14,
                     ),
                     decoration: InputDecoration(
                       isDense: true,
                       border: InputBorder.none,
                       hintText: '搜索会话…',
-                      hintStyle: t.typography.resolvedBodyReading.copyWith(
+                      hintStyle: t.typography.bodyMuted.copyWith(
                         fontSize: 13.5,
                         color: c.inkMuted,
                       ),
@@ -255,75 +267,86 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                     },
                     child: Padding(
                       padding: const EdgeInsets.all(6),
-                      child: OxIcon(
-                        OxIconGlyph.close,
-                        size: 13,
-                        color: c.inkMuted,
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 16,
+                        color: c.contentSecondary,
                       ),
                     ),
                   ),
               ],
             ),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OxPressScale(
-                  onTap: widget.onCreateNewChat,
-                  child: Semantics(
-                    button: true,
-                    label: '新建对话',
-                    child: Container(
-                      height: 46,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: c.accent,
-                        borderRadius: BorderRadius.circular(13),
-                        boxShadow: [
-                          BoxShadow(
-                            color: c.accent.withValues(alpha: 0.20),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
-                          ),
+          const SizedBox(height: 18),
+          Expanded(
+            child: AnimatedBuilder(
+              animation: Listenable.merge(<Listenable>[
+                widget.chatRuntime,
+                widget.terminalController,
+              ]),
+              builder: (context, _) {
+                final quickLinks = _buildQuickLinksGroup(t);
+                return ListView(
+                  padding: EdgeInsets.zero,
+                  children: terminalFirst
+                      ? [
+                          ttyGroup,
+                          const SizedBox(height: 18),
+                          chatGroup,
+                          const SizedBox(height: 18),
+                          quickLinks,
+                        ]
+                      : [
+                          chatGroup,
+                          const SizedBox(height: 18),
+                          ttyGroup,
+                          const SizedBox(height: 18),
+                          quickLinks,
                         ],
-                      ),
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '+ 新建对话',
-                        style: t.typography.resolvedBodyReading.copyWith(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: c.accentOn,
-                        ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          Divider(height: 1, color: c.borderSubtle),
+          const SizedBox(height: 8),
+          AnimatedBuilder(
+            animation: Listenable.merge(<Listenable>[
+              widget.chatRuntime,
+              widget.terminalController,
+            ]),
+            builder: (context, _) => _buildWorkspaceStatusFooter(t),
+          ),
+          const SizedBox(height: 10),
+          OxPressScale(
+            onTap: widget.onCreateNewChat,
+            child: Semantics(
+              button: true,
+              label: '新建对话',
+              child: Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: c.brandPrimary,
+                  borderRadius: t.radius.controlBorderRadius,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.add_rounded, size: 19, color: c.accentOn),
+                    const SizedBox(width: 6),
+                    Text(
+                      '新建对话',
+                      style: t.typography.body.copyWith(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.accentOn,
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              OxPressScale(
-                onTap: widget.onClose,
-                child: Semantics(
-                  button: true,
-                  label: '关闭导航',
-                  child: Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(color: c.border),
-                    ),
-                    alignment: Alignment.center,
-                    child: OxIcon(
-                      OxIconGlyph.close,
-                      size: 16,
-                      color: c.inkPrimary,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ],
       ),
@@ -439,29 +462,86 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onCreateNewTerminal,
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  child: OxIcon(OxIconGlyph.add, size: 14, color: c.inkMuted),
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: c.surfaceMuted,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: c.borderDefault, width: 0.8),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.add_rounded,
+                    size: 18,
+                    color: c.contentPrimary,
+                  ),
                 ),
               ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
         if (ttys.isEmpty)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          OxPressScale(
+            pressedScale: 0.985,
             onTap: canCreate ? widget.onCreateNewTerminal : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Text(
-                _query.isEmpty
-                    ? (canCreate ? '暂无终端会话 · 点击新建' : '暂无活动终端会话')
-                    : '无匹配终端',
-                style: t.typography.bodyMuted.copyWith(
-                  fontSize: 12.5,
-                  color: c.inkMuted,
-                ),
+            child: Container(
+              margin: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: t.radius.controlBorderRadius,
+                border: Border.all(color: c.borderDefault),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: c.surfaceMuted,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.terminal_rounded,
+                      size: 18,
+                      color: c.contentSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _query.isEmpty ? '暂无终端会话' : '无匹配终端',
+                          style: t.typography.body.copyWith(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            color: c.contentPrimary,
+                          ),
+                        ),
+                        if (_query.isEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            canCreate ? '点击开启本地 PTY 终端' : '当前平台不支持本地 PTY',
+                            style: t.typography.bodyMuted.copyWith(
+                              fontSize: 12.0,
+                              color: c.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (canCreate)
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: c.inkMuted,
+                    ),
+                ],
               ),
             ),
           )
@@ -493,30 +573,165 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     return shellShort.isEmpty ? shortened : '$shortened · $shellShort';
   }
 
+  Widget _buildQuickLinksGroup(OxThemeTokens t) {
+    final c = t.colors;
+    const links =
+        <({String label, String hint, IconData icon, OxV4NavDestination dest})>[
+      (
+        label: '应用桌面',
+        hint: '日历、待办与轻组件',
+        icon: Icons.grid_view_outlined,
+        dest: OxV4NavDestination.apps,
+      ),
+      (
+        label: '设备与跨端',
+        hint: '无线调试与局域网节点',
+        icon: Icons.devices_rounded,
+        dest: OxV4NavDestination.devices,
+      ),
+      (
+        label: '偏好与设置',
+        hint: '外观、模型与数据隐私',
+        icon: Icons.settings_outlined,
+        dest: OxV4NavDestination.settings,
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _groupHeader(t, '快捷入口', ''),
+        const SizedBox(height: 6),
+        Container(
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: t.radius.controlBorderRadius,
+            border: Border.all(color: c.borderDefault),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < links.length; i++) ...[
+                InkWell(
+                  borderRadius: t.radius.controlBorderRadius,
+                  onTap: () => widget.onSelectDestination(links[i].dest),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          links[i].icon,
+                          size: 18,
+                          color: c.inkMuted,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                links[i].label,
+                                style: t.typography.body.copyWith(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: c.contentPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                                Text(
+                                  links[i].hint,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.bodyMuted.copyWith(
+                                    fontSize: 12.0,
+                                    color: c.contentSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: c.contentSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (i < links.length - 1)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: SizedBox(
+                        height: 1.0,
+                        child: ColoredBox(color: c.borderSubtle),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+  Widget _buildWorkspaceStatusFooter(OxThemeTokens t) {
+    final c = t.colors;
+    final chatCount = widget.chatRuntime.sessions.length;
+    final ttyCount = widget.terminalController.sessions.length;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.shield_outlined, size: 14, color: c.contentSecondary),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              '本地工作区 · $chatCount 个对话 · $ttyCount 个终端',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.label.copyWith(
+                fontSize: 12.0,
+                fontWeight: FontWeight.w500,
+                color: c.contentSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _groupHeader(OxThemeTokens t, String label, String count) {
     final c = t.colors;
     final tsBase = t.typography.timestamp ?? t.typography.mono;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
       child: Row(
         children: [
           Expanded(
             child: Text(
               label,
-              style: t.typography.resolvedBodyReading.copyWith(
-                fontSize: 12,
+              style: t.typography.label.copyWith(
+                fontSize: 12.0,
+                fontWeight: FontWeight.w600,
                 color: c.inkMuted,
-                letterSpacing: 0.2,
+                letterSpacing: 0.4,
               ),
             ),
           ),
-          Text(
-            count,
-            style: tsBase.copyWith(
-              fontSize: 11,
-              color: c.inkMuted,
+          if (count.isNotEmpty)
+            Text(
+              count,
+              style: tsBase.copyWith(
+                fontSize: 12.0,
+                fontWeight: FontWeight.w600,
+                color: c.contentSecondary,
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -549,9 +764,10 @@ class _DrawerSessionItem extends StatelessWidget {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final tsBase = t.typography.timestamp ?? t.typography.mono;
+    final isDark = t.brightness == Brightness.dark;
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.only(bottom: 4),
       child: OxPressScale(
         pressedScale: 0.985,
         onTap: onTap,
@@ -561,42 +777,61 @@ class _DrawerSessionItem extends StatelessWidget {
           child: AnimatedContainer(
             duration: OxMotionScope.of(context)
                 .scale(const Duration(milliseconds: 160)),
-            constraints: const BoxConstraints(minHeight: 48),
+            constraints: const BoxConstraints(minHeight: 50),
             decoration: BoxDecoration(
-              color: selected ? selectedBg : const Color(0x00000000),
-              borderRadius: BorderRadius.circular(11),
+              color: selected
+                  ? c.brandPrimary.withValues(alpha: isDark ? 0.24 : 0.14)
+                  : const Color(0x00000000),
+              borderRadius: t.radius.controlBorderRadius,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 10,
+                  ),
+                  child: Row(
                     children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.resolvedBodyReading.copyWith(
-                          fontSize: 13.5,
-                          height: 1.35,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w400,
-                          color: selected ? selectedFg : c.inkPrimary,
-                        ),
+                      Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 18,
+                        color: selected ? selectedFg : c.contentSecondary,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        meta,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: tsBase.copyWith(
-                          fontSize: 11,
-                          color: c.inkMuted,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.body.copyWith(
+                                fontSize: 14.0,
+                                height: 1.32,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: selected ? selectedFg : c.contentPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              meta,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tsBase.copyWith(
+                                fontSize: 12.5,
+                                color: selected
+                                    ? c.contentPrimary.withValues(alpha: 0.78)
+                                    : c.contentSecondary,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -604,12 +839,10 @@ class _DrawerSessionItem extends StatelessWidget {
                 ),
                 if (showDivider && !selected)
                   Padding(
-                    padding: const EdgeInsets.only(left: 10, right: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: SizedBox(
-                      height: 0.6,
-                      child: ColoredBox(
-                        color: c.border.withValues(alpha: 0.52),
-                      ),
+                      height: 1.0,
+                      child: ColoredBox(color: c.borderSubtle),
                     ),
                   ),
               ],
@@ -623,6 +856,7 @@ class _DrawerSessionItem extends StatelessWidget {
 
 class _RailItemsStack extends StatelessWidget {
   const _RailItemsStack({
+    required this.availableHeight,
     required this.activeDestination,
     required this.pillDestination,
     required this.dividerColor,
@@ -630,6 +864,7 @@ class _RailItemsStack extends StatelessWidget {
     required this.onTap,
   });
 
+  final double availableHeight;
   final OxV4NavDestination activeDestination;
   final OxV4NavDestination pillDestination;
   final Color dividerColor;
@@ -637,10 +872,16 @@ class _RailItemsStack extends StatelessWidget {
   final ValueChanged<OxV4NavDestination> onTap;
 
   static const double _itemH = 54.0;
-  static const double _gap = 4.0;
-  static const double _dividerH = 15.0;
+  static const double _gap = 8.0;
+  static const double _minDividerH = 24.0;
 
-  static double _topFor(OxV4NavDestination dest) {
+  double get _topGroupH => (_itemH + _gap) * 2 + _itemH;
+  double get _bottomGroupH => _itemH + _gap + _itemH;
+  double get _minTotalH => _topGroupH + _minDividerH + _bottomGroupH;
+  double get _stackH => math.max(_minTotalH, availableHeight);
+
+  double _topFor(OxV4NavDestination dest) {
+    final bottomStart = _stackH - _bottomGroupH;
     switch (dest) {
       case OxV4NavDestination.chat:
         return 0.0;
@@ -649,9 +890,9 @@ class _RailItemsStack extends StatelessWidget {
       case OxV4NavDestination.apps:
         return (_itemH + _gap) * 2;
       case OxV4NavDestination.devices:
-        return (_itemH + _gap) * 2 + _itemH + _dividerH;
+        return bottomStart;
       case OxV4NavDestination.settings:
-        return (_itemH + _gap) * 2 + _itemH + _dividerH + _itemH + _gap;
+        return bottomStart + _itemH + _gap;
     }
   }
 
@@ -659,42 +900,42 @@ class _RailItemsStack extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final totalHeight =
-        (_itemH + _gap) * 2 + _itemH + _dividerH + _itemH + _gap + _itemH;
+    final isDark = t.brightness == Brightness.dark;
+    final totalHeight = _stackH;
+    final bottomStart = totalHeight - _bottomGroupH;
 
-    final pillBg = c.surfaceElevated;
-    final pillBorder = c.brandPrimary.withValues(alpha: 0.28);
+    final pillBg = c.brandPrimary.withValues(alpha: isDark ? 0.22 : 0.12);
 
-    const items = <({OxV4NavDestination dest, String label, OxIconGlyph icon})>[
+    const items = <({OxV4NavDestination dest, String label, IconData icon})>[
       (
         dest: OxV4NavDestination.chat,
         label: '对话',
-        icon: OxIconGlyph.navChat,
+        icon: Icons.chat_bubble_outline_rounded,
       ),
       (
         dest: OxV4NavDestination.terminal,
         label: '终端',
-        icon: OxIconGlyph.navTerminal,
+        icon: Icons.terminal_rounded,
       ),
       (
         dest: OxV4NavDestination.apps,
         label: '应用',
-        icon: OxIconGlyph.navWorkspace,
+        icon: Icons.grid_view_outlined,
       ),
       (
         dest: OxV4NavDestination.devices,
         label: '设备',
-        icon: OxIconGlyph.navDevices,
+        icon: Icons.devices_rounded,
       ),
       (
         dest: OxV4NavDestination.settings,
         label: '设置',
-        icon: OxIconGlyph.navSettings,
+        icon: Icons.settings_outlined,
       ),
     ];
 
     return SizedBox(
-      width: 53,
+      width: 52,
       height: totalHeight,
       child: Stack(
         clipBehavior: Clip.none,
@@ -714,25 +955,21 @@ class _RailItemsStack extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: pillBg,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: pillBorder),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: c.shadowColor,
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
+                    borderRadius: t.radius.controlBorderRadius,
+                    border: Border.all(
+                      color: c.brandPrimary.withValues(alpha: isDark ? 0.34 : 0.22),
+                      width: 1.0,
+                    ),
                   ),
                 ),
               );
             },
           ),
           Positioned(
-            left: 10,
-            right: 10,
-            top: (_itemH + _gap) * 2 + _itemH + (_dividerH / 2),
-            height: 1,
+            left: 6,
+            right: 6,
+            top: bottomStart - 13,
+            height: 1.0,
             child: ColoredBox(color: dividerColor),
           ),
           for (final item in items)
@@ -766,7 +1003,7 @@ class _RailItemButton extends StatelessWidget {
   });
 
   final String label;
-  final OxIconGlyph icon;
+  final IconData icon;
   final bool selected;
   final ValueChanged<bool> onHover;
   final VoidCallback onTap;
@@ -787,22 +1024,22 @@ class _RailItemButton extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: t.radius.controlBorderRadius,
             onTap: onTap,
             child: ExcludeSemantics(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  OxIcon(icon, size: 18, color: fg, filled: false),
+                  Icon(icon, size: 20, color: fg),
                   const SizedBox(height: 3),
                   Text(
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: t.typography.resolvedBodyReading.copyWith(
-                      fontSize: 11.5,
+                    style: t.typography.label.copyWith(
+                      fontSize: 12.0,
                       height: 1.2,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                       color: fg,
                       letterSpacing: 0.1,
                     ),

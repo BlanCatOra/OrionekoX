@@ -41,6 +41,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
         '浅色纸墨': OxThemeVariant.paperInk,
         '深色玻璃': OxThemeVariant.obsidianGlass,
         '深色终端': OxThemeVariant.terminalMono,
+        '星仪素纸': OxThemeVariant.orreryAstral,
       };
 
   /// 当前预设主题：有 providers 时由真实主题反推。

@@ -50,13 +50,13 @@ class OxSegmentedControl<T> extends StatelessWidget {
   ) {
     if (!allowSlidingBar ||
         items.isEmpty ||
-        items.length > 4 ||
+        items.length > 5 ||
         !maxWidth.isFinite) {
       return false;
     }
     const double innerPad = 6.0;
     final double slotWidth = (maxWidth - innerPad) / items.length;
-    if (slotWidth < 68.0) return false;
+    if (slotWidth < 56.0) return false;
 
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     final TextDirection dir = Directionality.of(context);
@@ -112,6 +112,7 @@ class OxSegmentedControl<T> extends StatelessWidget {
     final double slotW = innerW / count;
     final double targetStart = _activeIndex * slotW;
 
+    final isDark = t.brightness == Brightness.dark;
     return Semantics(
       container: true,
       child: ConstrainedBox(
@@ -144,19 +145,25 @@ class OxSegmentedControl<T> extends StatelessWidget {
                       width: span.extent,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: c.surfaceElevated,
+                          color: isDark
+                              ? const Color(0xFF232D44)
+                              : c.surfaceElevated,
                           borderRadius: t.radius.chipBorderRadius,
                           border: Border.all(
-                            color: c.brandPrimary.withValues(alpha: 0.24),
-                            width: 0.85,
+                            color: isDark
+                                ? c.accentInk.withValues(alpha: 0.72)
+                                : c.borderDefault,
+                            width: isDark ? 1.2 : 1.0,
                           ),
-                          boxShadow: <BoxShadow>[
-                            BoxShadow(
-                              color: c.shadowColor,
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
+                          boxShadow: isDark
+                              ? <BoxShadow>[
+                                  BoxShadow(
+                                    color: c.brandPrimary.withValues(alpha: 0.18),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ]
+                              : null,
                         ),
                       ),
                     );
@@ -239,7 +246,7 @@ class _SegmentSlotButton extends StatelessWidget {
                       style: t.typography.body.copyWith(
                         fontSize: 13,
                         height: 1.2,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                         color: selected ? c.contentPrimary : c.contentSecondary,
                       ),
                     ),
@@ -262,32 +269,87 @@ class OxChoiceChipGroup<T> extends StatelessWidget {
     required this.selectedValue,
     required this.onChanged,
     this.trailing,
+    this.scrollable = false,
+    this.compact = false,
+    this.fadeRightEdge = true,
   });
 
   final List<OxSegmentItem<T>> items;
   final T selectedValue;
   final ValueChanged<T> onChanged;
   final Widget? trailing;
+  final bool scrollable;
+  final bool compact;
+  final bool fadeRightEdge;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
+
+    final chips = <Widget>[
+      for (final item in items)
+        _ChoiceChipItem(
+          label: item.label,
+          icon: item.icon,
+          selected: item.value == selectedValue,
+          compact: compact,
+          onTap: () => onChanged(item.value),
+        ),
+      ?trailing,
+    ];
+
+    if (scrollable) {
+      final scrollView = SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.only(right: fadeRightEdge ? 44 : 2),
+        child: Row(
+          children: <Widget>[
+            for (var i = 0; i < chips.length; i++) ...<Widget>[
+              if (i > 0) SizedBox(width: compact ? 5 : 6),
+              chips[i],
+            ],
+          ],
+        ),
+      );
+      if (!fadeRightEdge) {
+        return scrollView;
+      }
+      return Stack(
+        children: <Widget>[
+          scrollView,
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            width: 72,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: <Color>[
+                      c.canvas.withValues(alpha: 0.0),
+                      c.canvas.withValues(alpha: 0.86),
+                      c.canvas,
+                    ],
+                    stops: const <double>[0.0, 0.52, 1.0],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
 
     return Wrap(
       spacing: sp.sm,
       runSpacing: sp.sm,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        for (final item in items)
-          _ChoiceChipItem(
-            label: item.label,
-            icon: item.icon,
-            selected: item.value == selectedValue,
-            onTap: () => onChanged(item.value),
-          ),
-        ?trailing,
-      ],
+      children: chips,
     );
   }
 }
@@ -298,11 +360,13 @@ class _ChoiceChipItem extends StatefulWidget {
     required this.selected,
     required this.onTap,
     this.icon,
+    this.compact = false,
   });
 
   final String label;
   final IconData? icon;
   final bool selected;
+  final bool compact;
   final VoidCallback onTap;
 
   @override
@@ -350,10 +414,13 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
     final c = t.colors;
     final motion = OxMotionScope.of(context);
 
-    final bg = widget.selected ? c.surfaceTinted : c.surfaceMuted;
+    final isDark = t.brightness == Brightness.dark;
+    final bg = widget.selected
+        ? c.brandPrimary.withValues(alpha: isDark ? 0.30 : 0.18)
+        : (isDark ? c.surfaceSubtle : c.surface);
     final borderColor = widget.selected
-        ? c.brandPrimary.withValues(alpha: 0.68)
-        : c.borderDefault;
+        ? (isDark ? c.accentInk : c.brandPrimary)
+        : c.borderSubtle;
     final fg = widget.selected ? c.accentInk : c.contentPrimary;
 
     return Semantics(
@@ -389,25 +456,20 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
                 child: AnimatedContainer(
                   duration: motion.microDuration,
                   curve: OxMotionSpec.microCurve,
-                  constraints: const BoxConstraints(minHeight: 34.0),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                  constraints: BoxConstraints(
+                    minHeight: widget.compact ? 32.0 : 34.0,
+                  ),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: widget.compact ? 7.5 : 10.5,
+                    vertical: widget.compact ? 6.0 : 7.0,
+                  ),
                   decoration: BoxDecoration(
                     color: bg,
                     borderRadius: t.radius.controlBorderRadius,
                     border: Border.all(
                       color: borderColor,
-                      width: t.components.borderThin,
+                      width: widget.selected ? 1.45 : t.components.borderThin,
                     ),
-                    boxShadow: widget.selected
-                        ? <BoxShadow>[
-                            BoxShadow(
-                              color: c.brandPrimary.withValues(alpha: 0.10),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : null,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -422,11 +484,11 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.body.copyWith(
-                            fontSize: 13.0,
+                            fontSize: widget.compact ? 12.2 : 13.0,
                             height: 1.25,
                             fontWeight: widget.selected
                                 ? FontWeight.w600
-                                : FontWeight.w400,
+                                : FontWeight.w500,
                             color: fg,
                           ),
                         ),

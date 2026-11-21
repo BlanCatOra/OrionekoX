@@ -34,24 +34,43 @@ class OxStatusBanner extends StatelessWidget {
     final c = t.colors;
     final sp = t.spacing;
 
+    final isDark = t.brightness == Brightness.dark;
     final (Color accent, IconData icon) = switch (tone) {
-      OxStatusTone.info => (c.statusInfo, Icons.info_outline),
+      OxStatusTone.info => (
+          isDark ? c.statusInfo : c.contentSecondary,
+          Icons.info_outline,
+        ),
       OxStatusTone.success => (c.statusSuccess, Icons.check_circle_outline),
       OxStatusTone.warning => (c.statusWarning, Icons.warning_amber_rounded),
       OxStatusTone.error => (c.statusError, Icons.error_outline),
     };
+
+    final Color bgColor = (tone == OxStatusTone.info && !isDark)
+        ? c.surface
+        : accent.withValues(alpha: isDark ? 0.14 : 0.09);
+    final Color borderColor = (tone == OxStatusTone.info && !isDark)
+        ? c.borderDefault
+        : accent.withValues(alpha: 0.34);
+
+    final lines = message == null
+        ? const <String>[]
+        : message!
+            .split('\n')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
 
     return Semantics(
       container: true,
       liveRegion: tone == OxStatusTone.error || tone == OxStatusTone.warning,
       child: Container(
         width: double.infinity,
-        padding: EdgeInsets.all(sp.md),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: accent.withValues(alpha: t.brightness == Brightness.dark ? 0.14 : 0.09),
-          borderRadius: t.radius.controlBorderRadius,
+          color: bgColor,
+          borderRadius: t.radius.cardBorderRadius,
           border: Border.all(
-            color: accent.withValues(alpha: 0.36),
+            color: borderColor,
             width: t.components.borderThin,
           ),
         ),
@@ -64,7 +83,7 @@ class OxStatusBanner extends StatelessWidget {
               children: <Widget>[
                 Padding(
                   padding: const EdgeInsets.only(top: 1.5),
-                  child: Icon(icon, size: t.components.iconSm, color: accent),
+                  child: Icon(icon, size: 17, color: accent),
                 ),
                 SizedBox(width: sp.sm),
                 Expanded(
@@ -74,21 +93,49 @@ class OxStatusBanner extends StatelessWidget {
                       Text(
                         title,
                         style: t.typography.body.copyWith(
-                          fontSize: 13.5,
+                          fontSize: 14.0,
                           fontWeight: FontWeight.w600,
+                          height: 1.35,
                           color: c.contentPrimary,
                         ),
                       ),
-                      if (message != null && message!.isNotEmpty) ...[
-                        const SizedBox(height: 3),
+                      if (lines.length == 1) ...[
+                        const SizedBox(height: 5),
                         Text(
-                          message!,
+                          lines.first,
                           style: t.typography.bodyMuted.copyWith(
-                            fontSize: 12.5,
-                            height: 1.45,
+                            fontSize: 13.0,
+                            height: 1.6,
                             color: c.contentSecondary,
                           ),
                         ),
+                      ] else if (lines.length > 1) ...[
+                        const SizedBox(height: 6),
+                        for (var i = 0; i < lines.length; i++) ...[
+                          if (i > 0 && lines[i].startsWith('清理范围：'))
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2, bottom: 7),
+                              child: SizedBox(
+                                height: 1.0,
+                                width: double.infinity,
+                                child: ColoredBox(color: c.borderDefault),
+                              ),
+                            ),
+                          Padding(
+                            padding: EdgeInsets.only(
+                              bottom: i == lines.length - 1 ? 0 : 6,
+                            ),
+                            child: _buildStructuredLine(
+                              lines[i],
+                              t.typography.bodyMuted.copyWith(
+                                fontSize: 12.5,
+                                height: 1.55,
+                                color: c.contentSecondary,
+                              ),
+                              c.contentPrimary,
+                            ),
+                          ),
+                        ],
                       ],
                     ],
                   ),
@@ -123,5 +170,41 @@ class OxStatusBanner extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Widget _buildStructuredLine(
+    String line,
+    TextStyle bodyStyle,
+    Color labelColor,
+  ) {
+    final colonIndex = line.indexOf('：');
+    if (colonIndex > 0 && colonIndex <= 8) {
+      final prefix = line.substring(0, colonIndex);
+      final rest = line.substring(colonIndex + 1).trim();
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: 74,
+            child: Text(
+              prefix,
+              style: bodyStyle.copyWith(
+                fontSize: 12.0,
+                color: labelColor,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              rest,
+              style: bodyStyle.copyWith(fontSize: 12.0, height: 1.5),
+            ),
+          ),
+        ],
+      );
+    }
+    return Text(line, style: bodyStyle);
   }
 }

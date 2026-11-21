@@ -141,6 +141,7 @@ class OxAppearanceConfig {
       OxThemeVariant.paperInk => '纸张纹理',
       OxThemeVariant.obsidianGlass => '深色渐变',
       OxThemeVariant.terminalMono => '纯色无图',
+      OxThemeVariant.orreryAstral => '星仪素纸',
     };
     return OxAppearanceConfig(
       customRadius: base.radius.lg,
@@ -161,7 +162,10 @@ class OxAppearanceConfig {
       fontWeightValue: 400,
       wallpaperPreset: wallpaper,
       wallpaperBlur: base.glass.blurSigma,
-      wallpaperDim: variant == OxThemeVariant.paperInk ? 0.12 : 0.24,
+      wallpaperDim: (variant == OxThemeVariant.paperInk ||
+              variant == OxThemeVariant.orreryAstral)
+          ? 0.12
+          : 0.24,
       backgroundIntensity: 1.0,
       glassTier: variant == OxThemeVariant.terminalMono
           ? OxGlassPerformanceTier.offFallback

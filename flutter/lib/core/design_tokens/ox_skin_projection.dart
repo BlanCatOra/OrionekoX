@@ -29,6 +29,7 @@ abstract final class OxSkinProjection {
     final idLower = doc.id.toLowerCase();
     if (idLower.contains('terminal')) return OxThemeVariant.terminalMono;
     if (idLower.contains('obsidian')) return OxThemeVariant.obsidianGlass;
+    if (idLower.contains('orrery')) return OxThemeVariant.orreryAstral;
     return fallback;
   }
 

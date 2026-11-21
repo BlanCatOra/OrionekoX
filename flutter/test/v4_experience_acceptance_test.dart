@@ -49,7 +49,7 @@ void main() {
       expect(find.text('近期对话'), findsOneWidget);
 
       // 点击新建对话自动关闭抽屉并将焦点交给胶囊输入框
-      await tester.tap(find.text('+ 新建对话'));
+      await tester.tap(find.text('新建对话'));
       await tester.pumpAndSettle();
       expect(find.byType(OxV4DrawerPanel), findsNothing);
 

@@ -68,8 +68,7 @@ class OxWirelessPairingRecord {
       case OxWirelessState.off:
         return '系统未开启无线调试。到系统设置 › 开发者选项 › 无线调试里开启。';
       case OxWirelessState.notPaired:
-        return '还没有配对记录。到系统设置 › 开发者选项 › 无线调试里开启配对，'
-            '把配对码填到下面。';
+        return '还没有配对记录。在「开发者选项 › 无线调试」开启配对并填入配对码。';
     }
   }
 

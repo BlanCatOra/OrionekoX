@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
 /// 统一列表行控件：语义令牌着色、150ms 微交互反馈、标准长按菜单回调与危险操作高亮。
@@ -65,14 +64,18 @@ class _OxListTileState extends State<OxListTile> {
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.symmetric(
-                horizontal: 15.0,
-                vertical: 11.5,
+                horizontal: 16.0,
+                vertical: 10.0,
               ),
               child: Row(
                 children: <Widget>[
                   if (widget.leading != null) ...<Widget>[
-                    widget.leading!,
-                    SizedBox(width: sp.sm + 2),
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: Center(child: widget.leading!),
+                    ),
+                    const SizedBox(width: 12.0),
                   ],
                   Expanded(
                     child: Column(
@@ -82,8 +85,9 @@ class _OxListTileState extends State<OxListTile> {
                         Text(
                           widget.title,
                           style: t.typography.body.copyWith(
-                            fontSize: 14.5,
-                            height: 1.38,
+                            fontSize: 15.0,
+                            fontWeight: FontWeight.w500,
+                            height: 1.34,
                             color: titleColor,
                           ),
                           maxLines: 1,
@@ -91,12 +95,13 @@ class _OxListTileState extends State<OxListTile> {
                         ),
                         if (widget.subtitle != null &&
                             widget.subtitle!.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 2.5),
+                          const SizedBox(height: 2.0),
                           Text(
                             widget.subtitle!,
                             style: t.typography.bodyMuted.copyWith(
-                              fontSize: 12.5,
+                              fontSize: 13.0,
                               height: 1.38,
+                              color: c.contentSecondary,
                             ),
                             maxLines: 4,
                             overflow: TextOverflow.ellipsis,
@@ -110,10 +115,10 @@ class _OxListTileState extends State<OxListTile> {
                     widget.trailing!,
                   ],
                   if (widget.showChevron) ...<Widget>[
-                    SizedBox(width: widget.trailing != null ? 6.0 : sp.sm),
-                    OxIcon(
-                      OxIconGlyph.chevronRight,
-                      size: 14,
+                    SizedBox(width: widget.trailing != null ? 4.0 : sp.sm),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
                       color: c.inkMuted,
                     ),
                   ],
@@ -122,11 +127,14 @@ class _OxListTileState extends State<OxListTile> {
             ),
             if (widget.showDivider)
               Padding(
-                padding: const EdgeInsets.only(left: 15.0),
+                padding: EdgeInsets.only(
+                  left: widget.leading != null ? 52.0 : 16.0,
+                  right: 16.0,
+                ),
                 child: SizedBox(
-                  height: 0.8,
+                  height: 1.0,
                   child: ColoredBox(
-                    color: c.borderDefault.withValues(alpha: 0.72),
+                    color: c.borderSubtle,
                   ),
                 ),
               ),

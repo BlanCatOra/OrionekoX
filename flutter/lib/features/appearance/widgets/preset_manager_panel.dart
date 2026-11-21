@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
 
@@ -45,6 +46,7 @@ class PresetManagerPanel extends StatelessWidget {
       OxThemeVariant.paperInk => '浅色纸墨',
       OxThemeVariant.obsidianGlass => '深色玻璃',
       OxThemeVariant.terminalMono => '深色终端',
+      OxThemeVariant.orreryAstral => '星仪素纸',
     };
   }
 
@@ -55,6 +57,7 @@ class PresetManagerPanel extends StatelessWidget {
     final selectedVariant = activeVariant ?? themeController.value;
 
     return OxCard(
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -149,28 +152,39 @@ class PresetManagerPanel extends StatelessWidget {
               ),
             ),
           ],
-          SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.sm,
-            runSpacing: sp.sm,
+          const SizedBox(height: 12),
+          Divider(height: 1, color: t.colors.borderSubtle),
+          const SizedBox(height: 12),
+          Row(
             children: [
-              OxButton(
-                label: '存为新预设',
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: () => _openSavePresetSheet(context),
+              Expanded(
+                child: OxButton(
+                  label: '存为新预设',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  expanded: true,
+                  onPressed: () => _openSavePresetSheet(context),
+                ),
               ),
-              OxButton(
-                label: '导入 JSON',
-                tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed: () => _openImportSheet(context),
+              SizedBox(width: sp.sm),
+              Expanded(
+                child: OxButton(
+                  label: '导入 JSON',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  expanded: true,
+                  onPressed: () => _openImportSheet(context),
+                ),
               ),
-              OxButton(
-                label: '导出 JSON',
-                tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed: () => _openExportSheet(context),
+              SizedBox(width: sp.sm),
+              Expanded(
+                child: OxButton(
+                  label: '导出 JSON',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  expanded: true,
+                  onPressed: () => _openExportSheet(context),
+                ),
               ),
             ],
           ),
@@ -284,15 +298,38 @@ class PresetManagerPanel extends StatelessWidget {
                 style: t.typography.mono,
               ),
               SizedBox(height: t.spacing.md),
-              OxButton(
-                label: '复制 JSON',
-                tone: OxButtonTone.tintedCapsule,
-                expanded: true,
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: jsonOut));
-                  Navigator.of(sheetCtx).pop();
-                  OxToast.show(context, '已复制外观 JSON');
-                },
+              Row(
+                children: [
+                  Expanded(
+                    child: OxButton(
+                      label: '复制 JSON',
+                      tone: OxButtonTone.tintedCapsule,
+                      expanded: true,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: jsonOut));
+                        Navigator.of(sheetCtx).pop();
+                        OxToast.show(context, '已复制外观 JSON');
+                      },
+                    ),
+                  ),
+                  SizedBox(width: t.spacing.xs),
+                  OxCopyFeedbackButton.clipboard(
+                    textToCopy: jsonOut,
+                    semanticLabel: '快速复制 JSON',
+                    badgeBackgroundColor: t.colors.contentPrimary,
+                    badgeTextColor: t.colors.surface,
+                    idleIcon: Icon(
+                      Icons.content_copy_rounded,
+                      size: 18,
+                      color: t.colors.contentSecondary,
+                    ),
+                    copiedIcon: Icon(
+                      Icons.check_rounded,
+                      size: 18,
+                      color: t.colors.statusSuccess,
+                    ),
+                  ),
+                ],
               ),
             ],
           );

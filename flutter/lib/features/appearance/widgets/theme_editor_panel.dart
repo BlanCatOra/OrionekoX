@@ -167,36 +167,82 @@ class ThemeEditorPanel extends StatelessWidget {
     Key? tileKey,
   }) {
     final sp = tokens.spacing;
+    final isDark = tokens.brightness == Brightness.dark;
+    final hexLabel =
+        '#${(color.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
     return Expanded(
       child: GestureDetector(
         key: tileKey,
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          padding: EdgeInsets.all(sp.sm),
+          padding: EdgeInsets.symmetric(horizontal: sp.sm + 2, vertical: 7.5),
           decoration: BoxDecoration(
-            color: tokens.colors.surfaceSubtle,
+            color: isDark ? const Color(0xFF0E1320) : tokens.colors.surfaceSubtle,
             borderRadius: tokens.radius.controlBorderRadius,
-            border: Border.all(color: tokens.colors.border),
+            border: Border.all(color: tokens.colors.borderDefault),
           ),
           child: Row(
             children: [
               Container(
-                width: 20,
-                height: 20,
+                width: 26,
+                height: 26,
+                padding: const EdgeInsets.all(2.0),
                 decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: tokens.colors.borderStrong),
+                  color: isDark
+                      ? const Color(0xFF080C15)
+                      : const Color(0x22000000),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isDark
+                        ? const Color(0x3DFFFFFF)
+                        : const Color(0x28000000),
+                    width: 0.8,
+                  ),
+                ),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(5.5),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0x88FFFFFF)
+                          : const Color(0x52000000),
+                      width: 1.0,
+                    ),
+                  ),
                 ),
               ),
               SizedBox(width: sp.sm),
               Expanded(
-                child: Text(
-                  label,
-                  style: tokens.typography.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: tokens.typography.label.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.colors.contentPrimary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      hexLabel,
+                      style: tokens.typography.mono.copyWith(
+                        fontSize: 12.0,
+                        letterSpacing: 0.2,
+                        color: tokens.colors.contentSecondary,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -209,17 +255,19 @@ class ThemeEditorPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final sp = t.spacing;
+    final isDark = t.brightness == Brightness.dark;
     final accentColor = Color(config.accentHex);
+    final sliderColor = isDark ? t.colors.accentInk : accentColor;
     final canvasHex = config.canvasHex ?? t.colors.canvas.toARGB32();
     final inkHex = config.inkHex ?? t.colors.inkPrimary.toARGB32();
 
     return OxCard(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('颜色与圆角', style: t.typography.sectionTitle),
-          SizedBox(height: sp.sm),
+          Text('色彩与版式', style: t.typography.sectionTitle),
+          const SizedBox(height: 10),
           Row(
             children: [
               _buildSwatchTile(
@@ -236,7 +284,7 @@ class ThemeEditorPanel extends StatelessWidget {
                   onPick: (hex) => onChanged(config.copyWith(accentHex: hex)),
                 ),
               ),
-              SizedBox(width: sp.sm),
+              const SizedBox(width: 10),
               _buildSwatchTile(
                 context,
                 tileKey: const ValueKey<String>('ox_swatch_surface'),
@@ -253,7 +301,7 @@ class ThemeEditorPanel extends StatelessWidget {
               ),
             ],
           ),
-          SizedBox(height: sp.xs),
+          const SizedBox(height: 10),
           Row(
             children: [
               _buildSwatchTile(
@@ -270,7 +318,7 @@ class ThemeEditorPanel extends StatelessWidget {
                   onPick: (hex) => onChanged(config.copyWith(canvasHex: hex)),
                 ),
               ),
-              SizedBox(width: sp.sm),
+              const SizedBox(width: 10),
               _buildSwatchTile(
                 context,
                 tileKey: const ValueKey<String>('ox_swatch_ink'),
@@ -287,10 +335,12 @@ class ThemeEditorPanel extends StatelessWidget {
               ),
             ],
           ),
-          SizedBox(height: sp.md),
+          const SizedBox(height: 10),
+          Divider(height: 1, color: t.colors.borderSubtle),
+          const SizedBox(height: 8),
           OxParameterSlider(
             sliderKey: const ValueKey<String>('ox_slider_radius'),
-            label: '圆角',
+            label: '卡片圆角',
             value: config.customRadius.clamp(0.0, 32.0),
             min: 0,
             max: 32,
@@ -303,10 +353,12 @@ class ThemeEditorPanel extends StatelessWidget {
                     : '柔和圆润，强化浮层与胶囊质感'),
             lowHint: '直角 0dp',
             highHint: '圆润 32dp',
-            activeColor: accentColor,
+            activeColor: sliderColor,
             onChanged: (v) => onChanged(config.copyWith(customRadius: v)),
           ),
-          SizedBox(height: sp.xs),
+          const SizedBox(height: 8),
+          Divider(height: 1, color: t.colors.borderSubtle),
+          const SizedBox(height: 8),
           OxParameterSlider(
             sliderKey: const ValueKey<String>('ox_slider_spacing_scale'),
             label: '间距密度',
@@ -322,7 +374,7 @@ class ThemeEditorPanel extends StatelessWidget {
                     : '宽松留白，减少长文阅读压迫感'),
             lowHint: '紧凑 0.7x',
             highHint: '宽松 1.5x',
-            activeColor: accentColor,
+            activeColor: sliderColor,
             onChanged: (v) => onChanged(config.copyWith(customSpacingScale: v)),
           ),
         ],

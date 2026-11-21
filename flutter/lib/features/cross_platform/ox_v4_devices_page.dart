@@ -12,6 +12,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/data_security/permissions_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 /// 设备配对实时校验结果。
 class OxPairVerifyResult {
@@ -332,170 +333,263 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
 
     return [
       Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
             child: Text(
               '设备',
               style: t.typography.resolvedPageTitle.copyWith(
-                fontSize: 22,
+                fontSize: 28,
                 fontWeight: FontWeight.w700,
+                height: 1.2,
               ),
             ),
           ),
-          Semantics(
-            button: true,
+          OxButton(
             label: '配对设备',
-            child: OxPressScale(
-              onTap: () => enterPairView(),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 42),
-                padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
-                decoration: BoxDecoration(
-                  color: c.accent,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  '配对设备',
-                  style: t.typography.body.copyWith(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
-                    color: c.accentOn,
-                  ),
-                ),
-              ),
-            ),
+            icon: Icons.add_link_rounded,
+            size: OxButtonSize.compact,
+            onPressed: () => enterPairView(),
           ),
         ],
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: 18),
       // 1. 本机真实工作空间卡片
       _DeviceSurfaceCard(
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: c.surfaceMuted,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.smartphone_rounded,
+                size: 19,
+                color: c.contentPrimary,
+              ),
+            ),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '本机工作空间',
-                    style: t.typography.mono.copyWith(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '本机工作空间',
+                          style: t.typography.body.copyWith(
+                            fontSize: 15.0,
+                            fontWeight: FontWeight.w600,
+                            color: c.contentPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.statusSuccess.withValues(alpha: 0.11),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: c.statusSuccess,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '本机',
+                              style: t.typography.label.copyWith(
+                                fontSize: 12.0,
+                                color: c.statusSuccess,
+                                fontWeight: FontWeight.w600,
+                                height: 1.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 4),
                   Text(
                     ttySupported
                         ? '本地 PTY 可用 · 活动终端会话 $ttyCount 个'
                         : '本地持久化与离线索引就绪',
-                    style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+                    style: t.typography.bodyMuted.copyWith(
+                      fontSize: 13.0,
+                      color: c.contentSecondary,
+                    ),
                   ),
                 ],
               ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: c.statusSuccess.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                '本机',
-                style: t.typography.label.copyWith(
-                  fontSize: 11.5,
-                  color: c.statusSuccess,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
           ],
         ),
       ),
-      const SizedBox(height: 11),
-      // 2. 应用内无线调试与 Shizuku 并列卡片
-      _DeviceSurfaceCard(
-        child: Column(
+      const SizedBox(height: 12),
+      // 2. 应用内无线调试卡片（统一 38x38 图标轨 + 底部语义状态与跳转栏）
+      OxCard(
+        onTap: () => enterPairView(
+          presetEndpoint: pairing.hasTarget ? pairing.target : null,
+        ),
+        padding: const EdgeInsets.all(16),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: c.surfaceMuted,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.wifi_tethering_rounded,
+                size: 19,
+                color: c.contentPrimary,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Text(
-                        pairing.hasTarget ? pairing.target : '无线调试配对',
-                        style: t.typography.mono.copyWith(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                      Expanded(
+                        child: Text(
+                          pairing.hasTarget ? pairing.target : '无线调试配对',
+                          style: t.typography.body.copyWith(
+                            fontSize: 15.0,
+                            fontWeight: FontWeight.w600,
+                            color: c.contentPrimary,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        pairing.note,
-                        style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pairing.state == OxWirelessState.connected
+                              ? c.statusSuccess.withValues(alpha: 0.12)
+                              : c.surfaceMuted,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color:
+                                    pairing.state == OxWirelessState.connected
+                                        ? c.statusSuccess
+                                        : c.statusWarning,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              pairing.state.label,
+                              style: t.typography.label.copyWith(
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w600,
+                                height: 1.2,
+                                color:
+                                    pairing.state == OxWirelessState.connected
+                                        ? c.statusSuccess
+                                        : c.contentPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                OxButton(
-                  label: pairing.hasTarget ? '重新配对' : '配对',
-                  tone: OxButtonTone.tintedCapsule,
-                  size: OxButtonSize.compact,
-                  onPressed: () => enterPairView(
-                    presetEndpoint: pairing.hasTarget ? pairing.target : null,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OxBadge(
-                  label: '状态：${pairing.state.label}',
-                  tone: pairing.state == OxWirelessState.connected
-                      ? OxBadgeTone.success
-                      : (pairing.state == OxWirelessState.paired
-                          ? OxBadgeTone.accent
-                          : OxBadgeTone.neutral),
-                ),
-                if (pairing.hasTarget)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.providers.clearWirelessPairing,
-                    child: OxBadge(
-                      label: '清除记录',
-                      tone: OxBadgeTone.warning,
+                  const SizedBox(height: 5),
+                  Text(
+                    pairing.note,
+                    style: t.typography.bodyMuted.copyWith(
+                      fontSize: 13.0,
+                      height: 1.5,
+                      color: c.contentSecondary,
                     ),
                   ),
-              ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      if (pairing.hasTarget) ...[
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.providers.clearWirelessPairing,
+                          child: Text(
+                            '清除记录',
+                            style: t.typography.label.copyWith(
+                              fontSize: 12.5,
+                              color: c.statusWarning,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                      ],
+                      Text(
+                        pairing.hasTarget ? '重新配置无线调试' : '前往无线调试配对',
+                        style: t.typography.label.copyWith(
+                          fontSize: 13.0,
+                          fontWeight: FontWeight.w500,
+                          color: c.accentInk,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 17,
+                        color: c.accentInk,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
       ),
-      const SizedBox(height: 18),
+      const SizedBox(height: 24),
       // 3. 局域网主机发现
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              '局域网节点发现',
-              style: t.typography.sectionTitle.copyWith(fontSize: 16),
-            ),
-          ),
-          OxButton(
-            label: _scanning ? '扫描中…' : '扫描局域网',
-            tone: OxButtonTone.tintedCapsule,
-            size: OxButtonSize.compact,
-            onPressed: _scanning ? null : _scanLanHosts,
-          ),
-        ],
+      Text(
+        '局域网节点发现',
+        style: t.typography.label.copyWith(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: c.contentSecondary,
+          letterSpacing: 0.35,
+        ),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 8),
       if (_scanning) ...[
         const OxBlueFlutedGlassBanner(label: '正在扫描局域网 mDNS 服务…'),
         const SizedBox(height: 10),
@@ -505,15 +599,72 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(
             _scanMessage,
-            style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+            style: t.typography.bodyMuted.copyWith(
+              fontSize: 13.0,
+              color: c.contentSecondary,
+            ),
           ),
         ),
       ],
       if (_discovered == null && !_scanning)
-        _DeviceSurfaceCard(
-          child: Text(
-            '扫描同网段节点，或点击「配对设备」直接输入地址与 6 位码。',
-            style: t.typography.bodyMuted.copyWith(fontSize: 13),
+        OxDashedBorderBox(
+          padding: const EdgeInsets.all(16),
+          backgroundColor: c.surfaceSubtle,
+          borderColor: c.borderStrong.withValues(alpha: 0.48),
+          borderRadius: t.radius.cardBorderRadius,
+          dashLength: 5.5,
+          dashGap: 4.5,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: c.borderSubtle),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.radar_rounded,
+                  size: 19,
+                  color: c.contentSecondary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '尚未发现局域网节点',
+                      style: t.typography.body.copyWith(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.contentPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '自动发现同网段主机与配对端口',
+                      style: t.typography.bodyMuted.copyWith(
+                        fontSize: 12.5,
+                        height: 1.45,
+                        color: c.contentSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              OxButton(
+                label: '扫描局域网',
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: _scanLanHosts,
+              ),
+            ],
           ),
         )
       else if (_discovered != null && _discovered!.isNotEmpty)
@@ -552,17 +703,27 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
           ),
           const SizedBox(height: 10),
         ],
-      const SizedBox(height: 18),
+      const SizedBox(height: 24),
       Text(
         '跨端与系统通道',
-        style: t.typography.sectionTitle.copyWith(fontSize: 16),
+        style: t.typography.label.copyWith(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: c.contentSecondary,
+          letterSpacing: 0.35,
+        ),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 8),
       OxCard(
         padding: EdgeInsets.zero,
         child: Column(
           children: [
             OxListTile(
+              leading: Icon(
+                Icons.admin_panel_settings_outlined,
+                size: 20,
+                color: c.inkMuted,
+              ),
               title: 'Shizuku 与系统权限通道',
               showChevron: true,
               onTap: () => Navigator.of(context).push(
@@ -572,6 +733,11 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
               ),
             ),
             OxListTile(
+              leading: Icon(
+                Icons.keyboard_command_key_rounded,
+                size: 20,
+                color: c.inkMuted,
+              ),
               title: '高级跨端与桌面快捷键设置',
               showChevron: true,
               showDivider: false,
@@ -586,6 +752,32 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
             ),
           ],
         ),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(
+              Icons.shield_outlined,
+              size: 15,
+              color: c.contentSecondary,
+            ),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              '配对凭据仅保存在本机安全存储中；Shizuku 授权需在系统开发者选项内完成。',
+              style: t.typography.bodyMuted.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                height: 1.55,
+                color: c.contentSecondary,
+              ),
+            ),
+          ),
+        ],
       ),
     ];
   }
@@ -752,16 +944,8 @@ class _DeviceSurfaceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      decoration: BoxDecoration(
-        color: c.surfaceElevated,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: c.borderDefault),
-      ),
+    return OxCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: child,
     );
   }

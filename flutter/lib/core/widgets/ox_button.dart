@@ -137,41 +137,39 @@ class _OxButtonState extends State<OxButton>
     final Color borderColor;
     final BorderRadius radius;
 
+    final isLight = t.brightness == Brightness.light;
+
     switch (widget.tone) {
       case OxButtonTone.primary:
         bg = enabled ? c.brandPrimary : c.disabledBg;
         fg = enabled ? c.accentOn : c.contentDisabled;
         borderColor = const Color(0x00000000);
-        radius = isCompact
-            ? t.radius.capsuleBorderRadius
-            : t.radius.controlBorderRadius;
+        radius = t.radius.controlBorderRadius;
       case OxButtonTone.secondary:
-        bg = enabled ? c.surfaceMuted : c.disabledBg;
+        bg = enabled ? c.surfaceElevated : c.disabledBg;
         fg = enabled ? c.contentPrimary : c.contentDisabled;
-        borderColor = c.borderDefault;
-        radius = isCompact
-            ? t.radius.capsuleBorderRadius
-            : t.radius.controlBorderRadius;
+        borderColor = enabled
+            ? (isLight
+                ? c.borderStrong.withValues(alpha: 0.62)
+                : c.borderStrong.withValues(alpha: 0.50))
+            : c.borderDefault;
+        radius = t.radius.controlBorderRadius;
       case OxButtonTone.ghost:
         bg = _pressed && enabled
             ? c.contentPrimary.withValues(alpha: 0.06)
             : const Color(0x00000000);
-        fg = enabled ? c.brandPrimary : c.contentDisabled;
+        fg = enabled ? c.accentInk : c.contentDisabled;
         borderColor = const Color(0x00000000);
-        radius = isCompact
-            ? t.radius.capsuleBorderRadius
-            : t.radius.chipBorderRadius;
+        radius = t.radius.controlBorderRadius;
       case OxButtonTone.danger:
         bg = enabled
-            ? c.statusError.withValues(alpha: 0.09)
+            ? c.statusError.withValues(alpha: 0.10)
             : c.disabledBg;
         fg = enabled ? c.statusError : c.contentDisabled;
         borderColor = enabled
-            ? c.statusError.withValues(alpha: 0.42)
+            ? c.statusError.withValues(alpha: 0.44)
             : c.borderDefault;
-        radius = isCompact
-            ? t.radius.capsuleBorderRadius
-            : t.radius.controlBorderRadius;
+        radius = t.radius.controlBorderRadius;
       case OxButtonTone.tintedCapsule:
         bg = enabled ? c.surfaceTinted : c.disabledBg;
         fg = enabled ? c.accentInk : c.contentDisabled;
@@ -183,17 +181,17 @@ class _OxButtonState extends State<OxButton>
 
     // 外层触控热区始终消费设计令牌 buttonMinHeight (48dp)，内部视觉胶囊保持克制留白。
     final double minTouchHeight = t.components.buttonMinHeight;
-    final double visualMinHeight = isCompact ? 32.0 : 40.0;
+    final double visualMinHeight = isCompact ? 36.0 : 44.0;
     final EdgeInsetsGeometry visualPadding = isCompact
-        ? EdgeInsets.symmetric(horizontal: sp.md, vertical: 5.0)
-        : EdgeInsets.symmetric(horizontal: sp.lg, vertical: 8.0);
+        ? EdgeInsets.symmetric(horizontal: sp.md, vertical: 7.0)
+        : EdgeInsets.symmetric(horizontal: sp.lg, vertical: 10.0);
     final bool useChamfer =
         widget.tone == OxButtonTone.primary && t.id == 'terminal_mono';
 
     final TextStyle labelStyle = t.typography.body.copyWith(
-      fontSize: isCompact ? 12.5 : 13.5,
+      fontSize: isCompact ? 13.0 : 14.0,
       height: 1.25,
-      fontWeight: FontWeight.w500,
+      fontWeight: FontWeight.w600,
       letterSpacing: 0.1,
       color: fg,
     );
