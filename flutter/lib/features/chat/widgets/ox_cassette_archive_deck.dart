@@ -390,7 +390,7 @@ class _CassetteDeckPainter extends CustomPainter {
     final rightCenter = Offset(size.width * 0.72, size.height * 0.50);
     final hubR = math.min(18.0, size.height * 0.21);
 
-    // 磁带中心透明窗框
+    // 磁带中心透明窗框（双级轮廓线宽 + 微染玻璃内腔，呈现精工实体层次）
     final winRect = RRect.fromRectAndRadius(
       Rect.fromCenter(
         center: Offset(size.width * 0.5, size.height * 0.50),
@@ -402,10 +402,14 @@ class _CassetteDeckPainter extends CustomPainter {
     canvas.drawRRect(winRect, Paint()..color = surfaceColor);
     canvas.drawRRect(
       winRect,
+      Paint()..color = inkColor.withValues(alpha: 0.035),
+    );
+    canvas.drawRRect(
+      winRect,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.30)
+        ..color = inkColor.withValues(alpha: 0.48)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0,
+        ..strokeWidth = 1.45,
     );
 
     // 等径磁带外框 + 内部带体缠绕厚度差（左放带盘较厚、右收带盘较薄，外观平衡且符合机械构造）
@@ -517,21 +521,29 @@ class _CassetteDeckPainter extends CustomPainter {
       center,
       r,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.65)
+        ..color = inkColor.withValues(alpha: 0.76)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.1,
+        ..strokeWidth = 1.45,
+    );
+    canvas.drawCircle(
+      center,
+      r * 0.78,
+      Paint()
+        ..color = inkColor.withValues(alpha: 0.22)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.75,
     );
     canvas.drawCircle(
       center,
       r * 0.42,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.35)
+        ..color = inkColor.withValues(alpha: 0.50)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9,
+        ..strokeWidth = 1.0,
     );
     final spokePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.60)
-      ..strokeWidth = 1.3
+      ..color = inkColor.withValues(alpha: 0.72)
+      ..strokeWidth = 1.35
       ..strokeCap = StrokeCap.round;
     for (var i = 0; i < 6; i++) {
       final a = angle + i * (math.pi / 3.0);

@@ -465,20 +465,24 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
-                        vertical: 3,
+                        vertical: 3.5,
                       ),
                       decoration: BoxDecoration(
-                        color: t.colors.brandPrimary,
+                        color: t.colors.brandPrimary.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(
                           (_draftConfig.customRadius * 0.45).clamp(4.0, 999.0),
                         ),
+                        border: Border.all(
+                          color: t.colors.brandPrimary.withValues(alpha: 0.55),
+                          width: 0.9,
+                        ),
                       ),
                       child: Text(
-                        '强调按钮',
+                        '示例 · 强调',
                         style: t.typography.label.copyWith(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
-                          color: t.colors.accentOn,
+                          color: t.colors.accentInk,
                           height: 1.15,
                         ),
                       ),

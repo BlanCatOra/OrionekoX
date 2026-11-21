@@ -621,9 +621,8 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: c.surface,
+                  color: c.surfaceMuted,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: c.borderSubtle),
                 ),
                 alignment: Alignment.center,
                 child: Icon(

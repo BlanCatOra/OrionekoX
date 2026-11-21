@@ -826,16 +826,14 @@ class _DrawerSessionItem extends StatelessWidget {
                         width: 32,
                         height: 32,
                         decoration: BoxDecoration(
-                          color: selected
-                              ? (isDark ? c.surfaceElevated : c.surface)
-                              : c.surfaceMuted,
+                          color: c.surfaceMuted,
                           borderRadius: BorderRadius.circular(9),
                           border: selected
                               ? Border.all(
                                   color: c.brandPrimary.withValues(
-                                    alpha: isDark ? 0.34 : 0.20,
+                                    alpha: isDark ? 0.42 : 0.28,
                                   ),
-                                  width: 0.85,
+                                  width: 0.9,
                                 )
                               : null,
                         ),

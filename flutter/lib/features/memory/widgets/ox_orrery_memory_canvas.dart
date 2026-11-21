@@ -184,10 +184,10 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                             Text(
                               'KEPT IN MIND',
                               style: t.typography.mono.copyWith(
-                                fontSize: 11.0,
-                                letterSpacing: 1.5,
-                                fontWeight: FontWeight.w600,
-                                color: c.contentSecondary,
+                                fontSize: 11.5,
+                                letterSpacing: 1.6,
+                                fontWeight: FontWeight.w700,
+                                color: c.contentPrimary.withValues(alpha: 0.78),
                               ),
                             ),
                             const SizedBox(height: 2),
@@ -202,11 +202,11 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                                 color: c.contentPrimary,
                               ),
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 6),
                             Text(
                               widget.sinceLabel,
                               style: t.typography.mono.copyWith(
-                                fontSize: 11.0,
+                                fontSize: 10.5,
                                 letterSpacing: 1.0,
                                 fontWeight: FontWeight.w500,
                                 color: c.contentSecondary,
@@ -284,7 +284,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                             style: t.typography.mono.copyWith(
                               fontSize: 11.0,
                               letterSpacing: 1.0,
-                              fontWeight: FontWeight.w500,
+                              fontWeight: FontWeight.w600,
                               color: c.contentSecondary,
                             ),
                           ),
@@ -292,14 +292,13 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                         const SizedBox(width: 8),
                         Text(
                           activeCluster.count == 1
-                              ? '1 MEMORY'
-                              : '${activeCluster.count} MEMORIES',
+                              ? '1 条记忆'
+                              : '${activeCluster.count} 条记忆',
                           maxLines: 1,
                           style: t.typography.mono.copyWith(
-                            fontSize: 11.0,
+                            fontSize: 12.0,
                             fontWeight: FontWeight.w600,
-                            letterSpacing: 0.9,
-                            color: c.contentSecondary,
+                            color: c.contentPrimary.withValues(alpha: 0.80),
                           ),
                         ),
                       ],
@@ -332,18 +331,18 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                   const SizedBox(height: 10),
                   _LunarPhaseStrip(
                     inkColor: c.contentPrimary,
-                    mutedColor: c.inkMuted,
+                    mutedColor: c.contentSecondary,
                     monoStyle: t.typography.mono,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Text(
                     'Every moment, a world.',
                     textAlign: TextAlign.center,
                     style: t.typography.resolvedBodyReading.copyWith(
-                      fontSize: 11.5,
+                      fontSize: 12.0,
                       fontStyle: FontStyle.italic,
-                      color: c.inkMuted,
-                      height: 1.3,
+                      color: c.contentSecondary,
+                      height: 1.35,
                     ),
                   ),
                 ],
@@ -480,9 +479,10 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
           Text(
             'DRAG TO TURN · ${cluster.code}',
             style: t.typography.mono.copyWith(
-              fontSize: 9.5,
-              letterSpacing: 1.6,
-              color: c.inkMuted,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.2,
+              color: c.contentSecondary,
             ),
           ),
           const SizedBox(height: 10),
@@ -591,12 +591,12 @@ class _OrreryProjectorPainter extends CustomPainter {
       );
     }
 
-    // 4. 接地阴影 + 底座精密微型天文投影仪雕版（双层阶梯底座 + 光学腔 + 聚焦镜环 + 顶面棱光）
+    // 4. 接地阴影 + 底座精密微型天文投影仪雕版（1.3x 体量双层阶梯底座 + 光学腔 + 聚焦镜环 + 顶面棱光）
     canvas.drawOval(
       Rect.fromCenter(
-        center: Offset(baseCenter.dx, baseCenter.dy + 7.0),
-        width: 54,
-        height: 8,
+        center: Offset(baseCenter.dx, baseCenter.dy + 8.5),
+        width: 72,
+        height: 10,
       ),
       Paint()
         ..shader = RadialGradient(
@@ -606,74 +606,88 @@ class _OrreryProjectorPainter extends CustomPainter {
           ],
         ).createShader(
           Rect.fromCenter(
-            center: Offset(baseCenter.dx, baseCenter.dy + 7.0),
-            width: 54,
-            height: 8,
+            center: Offset(baseCenter.dx, baseCenter.dy + 8.5),
+            width: 72,
+            height: 10,
           ),
         ),
     );
     final mechFill = Paint()..color = inkColor.withValues(alpha: 0.09);
     final mechPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.78)
+      ..color = inkColor.withValues(alpha: 0.80)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15;
+      ..strokeWidth = 1.25;
+    // 光锥双边精密外沿线（精确收束于镜片上沿）
+    final beamEdgePaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.14)
+      ..strokeWidth = 0.9;
+    canvas.drawLine(
+      Offset(nozzle.dx - 6.0, nozzle.dy + 1.0),
+      Offset(size.width * 0.14, 14),
+      beamEdgePaint,
+    );
+    canvas.drawLine(
+      Offset(nozzle.dx + 6.0, nozzle.dy + 1.0),
+      Offset(size.width * 0.86, 14),
+      beamEdgePaint,
+    );
     // 下层宽脚座
     final plinthRect = RRect.fromRectAndRadius(
       Rect.fromCenter(
-        center: Offset(baseCenter.dx, baseCenter.dy + 3.0),
-        width: 44,
-        height: 5.5,
+        center: Offset(baseCenter.dx, baseCenter.dy + 3.5),
+        width: 58,
+        height: 6.5,
       ),
-      const Radius.circular(2.5),
+      const Radius.circular(3.0),
     );
     canvas.drawRRect(plinthRect, mechFill);
     canvas.drawRRect(plinthRect, mechPaint);
     // 上层机身壳体
     final baseRect = RRect.fromRectAndRadius(
       Rect.fromCenter(
-        center: Offset(baseCenter.dx, baseCenter.dy - 2.0),
-        width: 34,
-        height: 7.5,
+        center: Offset(baseCenter.dx, baseCenter.dy - 2.5),
+        width: 44,
+        height: 9.0,
       ),
-      const Radius.circular(2.5),
+      const Radius.circular(3.0),
     );
     canvas.drawRRect(baseRect, Paint()..color = inkColor.withValues(alpha: 0.06));
     canvas.drawRRect(baseRect, mechPaint);
     // 机身分件线与顶面棱光
     canvas.drawLine(
-      Offset(baseCenter.dx - 13, baseCenter.dy - 4.2),
-      Offset(baseCenter.dx + 13, baseCenter.dy - 4.2),
+      Offset(baseCenter.dx - 17, baseCenter.dy - 5.2),
+      Offset(baseCenter.dx + 17, baseCenter.dy - 5.2),
       Paint()
-        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.62)
-        ..strokeWidth = 0.85,
+        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.65)
+        ..strokeWidth = 0.9,
     );
     // 光学聚光锥筒 + 双层镜筒刻线
     final turretPath = Path()
-      ..moveTo(baseCenter.dx - 9.5, baseCenter.dy - 5.8)
-      ..lineTo(nozzle.dx - 5.2, nozzle.dy)
-      ..lineTo(nozzle.dx + 5.2, nozzle.dy)
-      ..lineTo(baseCenter.dx + 9.5, baseCenter.dy - 5.8)
+      ..moveTo(baseCenter.dx - 12.0, baseCenter.dy - 7.0)
+      ..lineTo(nozzle.dx - 6.4, nozzle.dy)
+      ..lineTo(nozzle.dx + 6.4, nozzle.dy)
+      ..lineTo(baseCenter.dx + 12.0, baseCenter.dy - 7.0)
       ..close();
-    canvas.drawPath(turretPath, Paint()..color = inkColor.withValues(alpha: 0.07));
+    canvas.drawPath(turretPath, Paint()..color = inkColor.withValues(alpha: 0.08));
     canvas.drawPath(turretPath, mechPaint);
     canvas.drawLine(
-      Offset(nozzle.dx - 6.8, nozzle.dy + 5.0),
-      Offset(nozzle.dx + 6.8, nozzle.dy + 5.0),
+      Offset(nozzle.dx - 8.4, nozzle.dy + 5.5),
+      Offset(nozzle.dx + 8.4, nozzle.dy + 5.5),
       Paint()
-        ..color = inkColor.withValues(alpha: 0.42)
-        ..strokeWidth = 0.85,
+        ..color = inkColor.withValues(alpha: 0.44)
+        ..strokeWidth = 0.9,
     );
     // 聚焦镜片组
     canvas.drawCircle(
       Offset(nozzle.dx, nozzle.dy + 1.2),
-      4.8,
+      5.8,
       Paint()..color = inkColor.withValues(alpha: 0.14),
     );
-    canvas.drawCircle(Offset(nozzle.dx, nozzle.dy + 1.2), 4.8, mechPaint);
+    canvas.drawCircle(Offset(nozzle.dx, nozzle.dy + 1.2), 5.8, mechPaint);
     canvas.drawCircle(
       Offset(nozzle.dx, nozzle.dy + 1.2),
-      2.0,
-      Paint()..color = inkColor.withValues(alpha: 0.80),
+      2.3,
+      Paint()..color = inkColor.withValues(alpha: 0.84),
     );
   }
 
@@ -833,16 +847,22 @@ class _LunarOrbPainter extends CustomPainter {
     }
 
     if (detailed) {
-      // 真实月相明暗交界线（盈凸月弧形暗影，随自转轻微呼吸）
+      // 真实球面明暗交界线（柔和羽化曲面经线阴影，呈现真实立体受光球体而非硬边贴纸）
       final shadowPath = Path()
-        ..arcTo(orbRect, -math.pi / 2, math.pi, false)
-        ..arcTo(
-          Rect.fromCenter(center: center, width: r * 0.78, height: r * 2),
-          math.pi / 2,
-          -math.pi,
-          false,
+        ..arcTo(orbRect.inflate(4.0), -math.pi / 2, math.pi, false)
+        ..quadraticBezierTo(
+          center.dx + r * 0.28,
+          center.dy,
+          center.dx,
+          center.dy - r - 4.0,
         )
         ..close();
+      canvas.drawPath(
+        shadowPath,
+        Paint()
+          ..color = inkColor.withValues(alpha: 0.24)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7.5),
+      );
       canvas.drawPath(
         shadowPath,
         Paint()
@@ -850,11 +870,11 @@ class _LunarOrbPainter extends CustomPainter {
             begin: Alignment.centerLeft,
             end: Alignment.centerRight,
             colors: <Color>[
-              inkColor.withValues(alpha: 0.02),
-              inkColor.withValues(alpha: 0.24),
-              inkColor.withValues(alpha: 0.44),
+              inkColor.withValues(alpha: 0.0),
+              inkColor.withValues(alpha: 0.14),
+              inkColor.withValues(alpha: 0.34),
             ],
-            stops: const <double>[0.0, 0.45, 1.0],
+            stops: const <double>[0.18, 0.56, 1.0],
           ).createShader(orbRect),
       );
     }
@@ -972,13 +992,16 @@ class _LunarPhasesPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     const count = 18;
-    final step = size.width / count;
-    final r = math.min(5.4, step * 0.36);
+    // 首末月相严格对齐正文左右边缘（留出今晚外星环 2.5px 余量，杜绝贴边）
+    final r = math.min(5.0, (size.width / count) * 0.34);
+    final edgeInset = r + 3.0;
+    final usableW = math.max(1.0, size.width - edgeInset * 2);
+    final step = usableW / (count - 1);
     final cy = size.height / 2;
 
     // 真实天文盈亏月相几何：新月细弦 -> 上弦半月 -> 盈凸月 -> 今晚满月
     for (var i = 0; i < count; i++) {
-      final cx = (i + 0.5) * step;
+      final cx = edgeInset + i * step;
       final t = i / (count - 1); // 0.0 -> 1.0
       final phase = 0.08 + t * 0.92; // 亮面占比 0.08..1.0
       final center = Offset(cx, cy);
@@ -989,7 +1012,7 @@ class _LunarPhasesPainter extends CustomPainter {
         center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: 0.20)
+          ..color = inkColor.withValues(alpha: 0.28)
           ..style = PaintingStyle.fill,
       );
 
@@ -1108,7 +1131,7 @@ class _OxConstellationTimelineViewState
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: t.radius.cardBorderRadius,
@@ -1187,21 +1210,41 @@ class _OxConstellationTimelineViewState
     required bool leftText,
   }) {
     final c = t.colors;
+    final compactMeta = entry.metaNote?.replaceFirst('ID ', '');
     final textCol = Expanded(
-      flex: 11,
+      flex: 12,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            '${entry.romanNumeral} · ${entry.dateTag}',
-            style: t.typography.mono.copyWith(
-              fontSize: 11.0,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.9,
-              color: c.contentSecondary,
-            ),
+          Row(
+            children: <Widget>[
+              Container(
+                width: 5.5,
+                height: 5.5,
+                decoration: BoxDecoration(
+                  color: c.brandPrimary,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  compactMeta == null
+                      ? '${entry.romanNumeral} · ${entry.dateTag}'
+                      : '${entry.romanNumeral} · ${entry.dateTag} · $compactMeta',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.mono.copyWith(
+                    fontSize: 11.0,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.85,
+                    color: c.contentSecondary,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 4),
           Text(
             entry.title,
             style: t.typography.cardTitle.copyWith(
@@ -1219,27 +1262,16 @@ class _OxConstellationTimelineViewState
               color: c.contentSecondary,
             ),
           ),
-          if (entry.metaNote != null) ...<Widget>[
-            const SizedBox(height: 5),
-            Text(
-              entry.metaNote!,
-              style: t.typography.mono.copyWith(
-                fontSize: 11.0,
-                fontWeight: FontWeight.w500,
-                color: c.contentSecondary,
-              ),
-            ),
-          ],
         ],
       ),
     );
 
     final starChart = Expanded(
-      flex: 9,
+      flex: 8,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: SizedBox(
-          height: 92,
+          height: 88,
           child: AnimatedBuilder(
             animation: _shimmerCtrl,
             builder: (context, _) {
@@ -1287,10 +1319,17 @@ class _ConstellationDiagramPainter extends CustomPainter {
     final rng = math.Random(seed * 97 + 13);
     const starCount = 6;
     final pts = List<Offset>.generate(starCount, (i) {
+      if (i == 2) {
+        // 主星固定在黄金分割构图锚点（左上 1/3 偏中），四组星图语义一致
+        return Offset(
+          size.width * (0.42 + (rng.nextDouble() - 0.5) * 0.08),
+          size.height * (0.44 + (rng.nextDouble() - 0.5) * 0.08),
+        );
+      }
       final frac = i / (starCount - 1);
-      final x = size.width * (0.16 + frac * 0.68 + (rng.nextDouble() - 0.5) * 0.08);
-      final y = size.height * (0.24 + rng.nextDouble() * 0.52);
-      return Offset(x.clamp(14, size.width - 14), y.clamp(16, size.height - 16));
+      final x = size.width * (0.14 + frac * 0.72 + (rng.nextDouble() - 0.5) * 0.07);
+      final y = size.height * (0.22 + rng.nextDouble() * 0.56);
+      return Offset(x.clamp(12, size.width - 12), y.clamp(14, size.height - 14));
     });
 
     // 渐隐收尾星轨弧线（两端自然消融，永不硬裁切）
@@ -1308,25 +1347,25 @@ class _ConstellationDiagramPainter extends CustomPainter {
           endAngle: math.pi * 0.35,
           colors: <Color>[
             mutedColor.withValues(alpha: 0.0),
-            mutedColor.withValues(alpha: 0.28),
-            mutedColor.withValues(alpha: 0.28),
+            mutedColor.withValues(alpha: 0.24),
+            mutedColor.withValues(alpha: 0.24),
             mutedColor.withValues(alpha: 0.0),
           ],
           stops: const <double>[0.0, 0.22, 0.78, 1.0],
         ).createShader(arcRect)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.85
+        ..strokeWidth = 0.8
         ..strokeCap = StrokeCap.round,
     );
 
-    // 主次分级的雕版星座连线（主脊 1.55px / 辅弦 1.05px，确保 420dpi 清晰雕版质感）
+    // 统一克制线宽的雕版星座连线（主脊 1.15px / 辅弦 0.90px，与星芒完全同构）
     final mainLinePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.68)
-      ..strokeWidth = 1.55
+      ..color = inkColor.withValues(alpha: 0.62)
+      ..strokeWidth = 1.15
       ..strokeCap = StrokeCap.round;
     final subLinePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.44)
-      ..strokeWidth = 1.05
+      ..color = inkColor.withValues(alpha: 0.42)
+      ..strokeWidth = 0.90
       ..strokeCap = StrokeCap.round;
     for (var i = 0; i < pts.length - 1; i++) {
       canvas.drawLine(
@@ -1339,51 +1378,38 @@ class _ConstellationDiagramPainter extends CustomPainter {
       canvas.drawLine(pts[1], pts[3], subLinePaint);
     }
 
-    // 统一双层星光光晕（内层 16% 柔光盘 + 外层 1px 精密同心环，四组星图完全同构）
+    // 柔和呼吸光晕 + 精密同心环（靠通透光晕而非杂乱射线确立主星地位）
     final primary = pts[2];
     canvas.drawCircle(
       primary,
       14.0 + shimmer * 1.8,
-      Paint()..color = inkColor.withValues(alpha: 0.15 + shimmer * 0.04),
+      Paint()..color = inkColor.withValues(alpha: 0.10 + shimmer * 0.04),
     );
     canvas.drawCircle(
       primary,
-      19.0 + shimmer * 2.0,
+      18.5 + shimmer * 1.8,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.34 + shimmer * 0.08)
+        ..color = inkColor.withValues(alpha: 0.28 + shimmer * 0.06)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.95,
+        ..strokeWidth = 0.9,
     );
 
-    // 16 向雕版罗盘星芒（4 长主芒 + 4 中斜芒 + 8 细副芒）
-    final angleRad = (shimmer * 2.0 - 1.0) * (10.0 * math.pi / 180.0);
+    // 精致 6 向铜版星芒（与连线统一 1.15px 线宽、圆头收口，杜绝毛糙）
+    final angleRad = (shimmer * 2.0 - 1.0) * (8.0 * math.pi / 180.0);
     canvas.save();
     canvas.translate(primary.dx, primary.dy);
     canvas.rotate(angleRad);
-    final majorRayPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.84 + shimmer * 0.12)
+    final rayPaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.78 + shimmer * 0.10)
       ..strokeWidth = 1.15
       ..strokeCap = StrokeCap.round;
-    final minorRayPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.56 + shimmer * 0.12)
-      ..strokeWidth = 0.85
-      ..strokeCap = StrokeCap.round;
-    for (var k = 0; k < 8; k++) {
-      final a = k * math.pi / 4.0;
-      final isCardinal = k.isEven;
-      final len = isCardinal ? 11.5 : 7.5;
+    for (var k = 0; k < 3; k++) {
+      final a = k * math.pi / 3.0;
+      final len = k == 0 ? 9.5 : 7.5;
       canvas.drawLine(
         Offset(-math.cos(a) * len, -math.sin(a) * len),
         Offset(math.cos(a) * len, math.sin(a) * len),
-        isCardinal ? majorRayPaint : minorRayPaint,
-      );
-    }
-    for (var k = 0; k < 4; k++) {
-      final a = (k * math.pi / 2.0) + math.pi / 8.0;
-      canvas.drawLine(
-        Offset(-math.cos(a) * 5.2, -math.sin(a) * 5.2),
-        Offset(math.cos(a) * 5.2, math.sin(a) * 5.2),
-        minorRayPaint,
+        rayPaint,
       );
     }
     canvas.restore();

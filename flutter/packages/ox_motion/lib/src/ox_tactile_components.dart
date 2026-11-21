@@ -515,19 +515,26 @@ class _OxWaveformScrubBarState extends State<OxWaveformScrubBar> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth.isFinite ? constraints.maxWidth : 240.0;
+        final touchH = math.max(44.0, widget.height);
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => _scrub(d.localPosition.dx, w),
           onHorizontalDragUpdate: (d) => _scrub(d.localPosition.dx, w),
           child: SizedBox(
             width: w,
-            height: widget.height,
-            child: CustomPaint(
-              painter: _WaveformBarsPainter(
-                amplitudes: widget.amplitudes,
-                progress: widget.progress.clamp(0.0, 1.0),
-                activeColor: widget.activeColor,
-                inactiveColor: widget.inactiveColor,
+            height: touchH,
+            child: Center(
+              child: SizedBox(
+                width: w,
+                height: widget.height,
+                child: CustomPaint(
+                  painter: _WaveformBarsPainter(
+                    amplitudes: widget.amplitudes,
+                    progress: widget.progress.clamp(0.0, 1.0),
+                    activeColor: widget.activeColor,
+                    inactiveColor: widget.inactiveColor,
+                  ),
+                ),
               ),
             ),
           ),
@@ -590,19 +597,34 @@ class _WaveformBarsPainter extends CustomPainter {
       );
     }
 
-    // 独立贯通式播放头指针 + 顶部圆形拖拽柄，与柱体形成明确形态区分
+    // 独立贯通式播放头指针 + 醒目圆形拖拽滑块（明确可横向拖拽暗示）
+    final isLightInk = activeColor.computeLuminance() > 0.5;
+    final haloColor = isLightInk
+        ? const Color(0xFF0E131D)
+        : const Color(0xFFFFFFFF);
     canvas.drawLine(
-      Offset(cursorX, 3),
-      Offset(cursorX, size.height - 1),
+      Offset(cursorX, 5.5),
+      Offset(cursorX, size.height - 1.0),
       Paint()
         ..color = activeColor
-        ..strokeWidth = 1.6
+        ..strokeWidth = 2.0
         ..strokeCap = StrokeCap.round,
     );
+    // 滑块柔和投影 + 描边光环 + 实心握柄圆点
     canvas.drawCircle(
-      Offset(cursorX, 3.0),
-      3.0,
+      Offset(cursorX, 5.5),
+      6.6,
+      Paint()..color = haloColor.withValues(alpha: 0.92),
+    );
+    canvas.drawCircle(
+      Offset(cursorX, 5.5),
+      4.8,
       Paint()..color = activeColor,
+    );
+    canvas.drawCircle(
+      Offset(cursorX, 5.5),
+      1.6,
+      Paint()..color = haloColor,
     );
   }
 

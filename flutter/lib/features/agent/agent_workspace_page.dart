@@ -262,7 +262,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         children: [
           OxButton(
             label: '编辑',
-            tone: OxButtonTone.ghost,
+            tone: OxButtonTone.secondary,
             size: OxButtonSize.compact,
             onPressed: _current.id.isEmpty ? null : _openEditPage,
           ),
@@ -313,27 +313,34 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         Row(
           children: [
             Expanded(
-              child: Text('全部 Agent (${_agents.length})',
-                  style: t.typography.sectionTitle),
+              child: Text(
+                '全部 Agent (${_agents.length})',
+                style: t.typography.label.copyWith(
+                  fontSize: 13.0,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.35,
+                  color: t.colors.contentSecondary,
+                ),
+              ),
             ),
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => setState(() => _gridCards = !_gridCards),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Icon(
                       _gridCards
-                          ? Icons.view_list_outlined
+                          ? Icons.view_headline_rounded
                           : Icons.view_agenda_outlined,
                       size: 16,
                       color: t.colors.contentSecondary,
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      _gridCards ? '切为列表视图' : '切为卡片视图',
+                      _gridCards ? '紧凑视图' : '展开卡片',
                       style: t.typography.label.copyWith(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w500,
@@ -437,6 +444,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                           OxBadge(
                             label: active ? '使用中' : a.status,
                             tone: active ? OxBadgeTone.accent : OxBadgeTone.success,
+                            solid: active,
                           ),
                         ],
                       ),

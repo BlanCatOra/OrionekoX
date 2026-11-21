@@ -127,7 +127,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: <Widget>[
                       Expanded(
                         child: Column(
@@ -139,8 +139,8 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
                                 fontSize: 10.5,
-                                letterSpacing: 1.5,
-                                fontWeight: FontWeight.w500,
+                                letterSpacing: 1.4,
+                                fontWeight: FontWeight.w600,
                                 color: c.contentSecondary,
                               ),
                             ),
@@ -166,7 +166,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                         decoration: BoxDecoration(
                           color: c.surfaceSubtle,
                           borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: c.borderDefault, width: 0.8),
+                          border: Border.all(color: c.borderDefault, width: 0.85),
                         ),
                         child: Text(
                           widget.totalCount > 0
@@ -175,7 +175,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                           style: t.typography.mono.copyWith(
                             fontSize: 11.0,
                             fontWeight: FontWeight.w600,
-                            color: c.contentSecondary,
+                            color: c.contentPrimary,
                           ),
                         ),
                       ),
@@ -294,14 +294,51 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      activePeak.label,
-                      style: t.typography.cardTitle.copyWith(
-                        fontSize: 17.5,
-                        fontWeight: FontWeight.w600,
-                        color: c.contentPrimary,
-                      ),
+                    const SizedBox(height: 7),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Container(
+                          width: 3.5,
+                          height: 17,
+                          decoration: BoxDecoration(
+                            color: c.brandPrimary,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            activePeak.label,
+                            style: t.typography.cardTitle.copyWith(
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.contentPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.brandPrimary.withValues(
+                              alpha: isDark ? 0.22 : 0.10,
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '当前峰点',
+                            style: t.typography.label.copyWith(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.brandPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 5),
                     Text(
@@ -418,21 +455,21 @@ class _MarchingSquaresContourPainter extends CustomPainter {
       }
     }
 
-    // 3. 按 sqrt 梯度抽取 8 层等值线（加深主/次线对比，呈现清晰地形测绘质感）
+    // 3. 制图级两级等值线（计曲线 1.38px 深墨 + 首曲线 0.62px 淡墨，呈现真实地形立体纵深）
     const levels = <double>[0.14, 0.24, 0.36, 0.48, 0.60, 0.72, 0.83, 0.92];
     final cellW = size.width / _cols;
     final cellH = size.height / _rows;
 
     for (var li = 0; li < levels.length; li++) {
       final threshold = maxVal * levels[li];
-      final isIndexContour = li == 2 || li == 5 || li == 7;
+      final isIndexContour = li == 1 || li == 4 || li == 7;
       final lineAlpha = isIndexContour
-          ? (isDark ? 0.48 : 0.44)
-          : (isDark ? 0.27 : 0.24);
+          ? (isDark ? 0.60 : 0.56)
+          : (isDark ? 0.25 : 0.23);
       final paint = Paint()
         ..color = inkPrimary.withValues(alpha: lineAlpha)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = isIndexContour ? 1.2 : 0.78
+        ..strokeWidth = isIndexContour ? 1.38 : 0.62
         ..strokeCap = StrokeCap.round;
 
       final path = Path();
@@ -565,55 +602,63 @@ class _MarchingSquaresContourPainter extends CustomPainter {
       final selected = i == selectedIndex;
 
       if (selected) {
-        final haloR = 11.0 + pulse * 3.5;
+        final haloR = 13.5 + pulse * 4.0;
         canvas.drawCircle(
           center,
           haloR,
-          Paint()..color = accent.withValues(alpha: 0.12 - pulse * 0.04),
+          Paint()..color = accent.withValues(alpha: 0.16 - pulse * 0.05),
         );
         canvas.drawCircle(
           center,
-          9.2,
+          10.2,
           Paint()
-            ..color = accent.withValues(alpha: 0.50)
+            ..color = accent.withValues(alpha: 0.68)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.0,
+            ..strokeWidth = 1.2,
         );
       } else {
         canvas.drawCircle(
           center,
-          7.2,
+          6.8,
           Paint()
-            ..color = inkPrimary.withValues(alpha: 0.16)
+            ..color = inkPrimary.withValues(alpha: 0.14)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.75,
+            ..strokeWidth = 0.7,
         );
       }
 
       canvas.drawCircle(
         center,
-        selected ? 4.8 : 3.6,
+        selected ? 5.2 : 3.3,
         Paint()..color = selected ? accent : surface,
       );
-      if (!selected) {
+      if (selected) {
         canvas.drawCircle(
           center,
-          3.6,
+          1.6,
+          Paint()..color = surface,
+        );
+      } else {
+        canvas.drawCircle(
+          center,
+          3.3,
           Paint()
-            ..color = inkPrimary.withValues(alpha: 0.85)
+            ..color = inkPrimary.withValues(alpha: 0.66)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.4,
+            ..strokeWidth = 1.25,
         );
       }
 
-      // 文本标签 + 浅色底板（彻底隔绝等高线穿透文字）+ 细引线
+      // 制图注记：柔和羽化纸光晕替代硬边白块，让等高线自然隐退而不被锐利切断
       final labelPainter = TextPainter(
         text: TextSpan(
           text: '${peak.label} +${peak.elevationMeters}m',
           style: TextStyle(
-            fontSize: selected ? 10.5 : 9.8,
+            fontSize: selected ? 10.8 : 9.8,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-            color: selected ? inkPrimary : inkSecondary,
+            color: selected
+                ? inkPrimary
+                : inkPrimary.withValues(alpha: isDark ? 0.76 : 0.72),
             letterSpacing: 0.15,
             height: 1.1,
           ),
@@ -622,7 +667,7 @@ class _MarchingSquaresContourPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
 
-      const padH = 5.5;
+      const padH = 5.0;
       const padV = 2.5;
       final pillW = labelPainter.width + padH * 2;
       final pillH = labelPainter.height + padV * 2;
@@ -685,43 +730,58 @@ class _MarchingSquaresContourPainter extends CustomPainter {
       }
       placedLabelRects.add(chosen);
 
-      // 细引导短线（峰点 -> 底板最近边缘）
+      // 细引导短线（峰点 -> 注记锚点）
       final anchorX = center.dx.clamp(chosen.left + 4, chosen.right - 4);
       final anchorY = center.dy < chosen.top
           ? chosen.top
           : (center.dy > chosen.bottom ? chosen.bottom : center.dy);
       final leaderDir = Offset(anchorX - center.dx, anchorY - center.dy);
       final leaderLen = leaderDir.distance;
-      if (leaderLen > 7.5) {
+      if (leaderLen > 8.0) {
         final ux = leaderDir.dx / leaderLen;
         final uy = leaderDir.dy / leaderLen;
-        final start = Offset(center.dx + ux * 6.5, center.dy + uy * 6.5);
+        final start = Offset(center.dx + ux * 7.2, center.dy + uy * 7.2);
+        final end = Offset(anchorX, anchorY);
         canvas.drawLine(
           start,
-          Offset(anchorX, anchorY),
+          end,
           Paint()
             ..color = (selected ? accent : inkSecondary)
-                .withValues(alpha: selected ? 0.65 : 0.45)
-            ..strokeWidth = 0.85,
+                .withValues(alpha: selected ? 0.72 : 0.42)
+            ..strokeWidth = selected ? 1.0 : 0.8,
+        );
+        canvas.drawCircle(
+          end,
+          1.7,
+          Paint()
+            ..color = (selected ? accent : inkSecondary)
+                .withValues(alpha: selected ? 0.80 : 0.48),
         );
       }
 
-      // 防穿透纸感底板
-      final pillRRect = RRect.fromRectAndRadius(chosen, const Radius.circular(5));
+      // 羽化纸面光晕遮罩（等高线在文字周围平滑渐隐，彻底告别硬边注释白框）
+      final haloBase = Color.lerp(mapBg, surface, isDark ? 0.35 : 0.65)!;
+      final haloRect = chosen.inflate(2.5);
       canvas.drawRRect(
-        pillRRect,
+        RRect.fromRectAndRadius(haloRect, const Radius.circular(8)),
         Paint()
-          ..color = (isDark ? surface : surface)
-              .withValues(alpha: isDark ? 0.84 : 0.88),
+          ..color = haloBase.withValues(alpha: isDark ? 0.90 : 0.92)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5),
       );
-      canvas.drawRRect(
-        pillRRect,
-        Paint()
-          ..color = (selected ? accent : gridColor)
-              .withValues(alpha: selected ? 0.38 : 0.65)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.7,
-      );
+      if (selected) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
+          Paint()
+            ..color = surface.withValues(alpha: isDark ? 0.78 : 0.86),
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
+          Paint()
+            ..color = accent.withValues(alpha: 0.42)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.85,
+        );
+      }
 
       labelPainter.paint(canvas, Offset(chosen.left + padH, chosen.top + padV));
     }
@@ -732,8 +792,8 @@ class _MarchingSquaresContourPainter extends CustomPainter {
         text: 'SCALE 1:2400 · ISO-DENSITY',
         style: TextStyle(
           fontSize: 9.8,
-          letterSpacing: 1.1,
-          fontWeight: FontWeight.w500,
+          letterSpacing: 1.2,
+          fontWeight: FontWeight.w600,
           color: inkSecondary,
         ),
       ),

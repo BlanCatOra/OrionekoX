@@ -533,6 +533,12 @@ abstract final class OxToast {
     messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(
+          t.spacing.pageHorizontal,
+          0,
+          t.spacing.pageHorizontal,
+          14,
+        ),
         duration: duration,
         backgroundColor: c.surfaceElevated,
         shape: RoundedRectangleBorder(

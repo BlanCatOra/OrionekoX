@@ -211,8 +211,11 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             const SizedBox(height: 14),
             if (apps.isEmpty)
               _buildEmptyDesk(t)
-            else
+            else ...[
               _buildBentoGrid(context, t, apps),
+              const SizedBox(height: 16),
+              _buildPopulatedDeskFooter(context, t),
+            ],
           ],
         ),
       ),
@@ -504,6 +507,12 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   if (col > 0) const SizedBox(width: 8),
                   Expanded(
                     child: _PresetChipButton(
+                      icon: switch (primaryCatalog[4 + r * 2 + col].type) {
+                        OxHomeAppType.desktopPet => Icons.pets_outlined,
+                        OxHomeAppType.weather => Icons.wb_sunny_outlined,
+                        OxHomeAppType.terminalPortal => Icons.code_rounded,
+                        _ => Icons.hub_outlined,
+                      },
                       label: '+ ${primaryCatalog[4 + r * 2 + col].label}',
                       expanded: true,
                       onTap: () =>
@@ -583,25 +592,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: c.brandPrimary.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  Icons.dashboard_customize_outlined,
-                  size: 19,
-                  color: c.accentInk,
-                ),
-              ),
-              const SizedBox(height: 12),
               Text(
                 '尚未添加桌面应用',
                 style: t.typography.cardTitle.copyWith(
-                  fontSize: 16.5,
+                  fontSize: 17.0,
                   color: c.contentPrimary,
                 ),
               ),
@@ -684,23 +678,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                                   ),
                                 ),
                                 const Spacer(),
-                                Container(
-                                  width: 30,
-                                  height: 30,
-                                  decoration: BoxDecoration(
-                                    color: c.brandPrimary.withValues(alpha: 0.09),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: c.brandPrimary.withValues(alpha: 0.24),
-                                      width: 0.9,
-                                    ),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Icon(
-                                    Icons.add_rounded,
-                                    size: 16,
-                                    color: c.accentInk,
-                                  ),
+                                Icon(
+                                  Icons.add_rounded,
+                                  size: 18,
+                                  color: c.contentSecondary,
                                 ),
                               ],
                             ),
@@ -912,6 +893,69 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildPopulatedDeskFooter(BuildContext context, OxThemeTokens t) {
+    final c = t.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
+                leading: Icon(
+                  Icons.auto_stories_outlined,
+                  size: 19,
+                  color: c.contentSecondary,
+                ),
+                title: '全部生活模块',
+                subtitle: '日记、信件、拍立得与纪念日合集',
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => LifeHubPage(providers: widget.providers),
+                  ),
+                ),
+              ),
+              OxListTile(
+                leading: Icon(
+                  Icons.dashboard_customize_outlined,
+                  size: 19,
+                  color: c.contentSecondary,
+                ),
+                title: '添加更多桌面组件',
+                subtitle: '奶牛猫桌宠、天气、终端与记忆入口',
+                showChevron: true,
+                showDivider: false,
+                onTap: () => setState(() => _addTrayOpen = true),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Icon(
+              Icons.lock_outline_rounded,
+              size: 14.5,
+              color: c.contentSecondary,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '长按卡片可拖拽排序 · 全部布局与笔记仅存于本机',
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: 12.0,
+                  color: c.contentSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -1301,8 +1345,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   d,
                   textAlign: TextAlign.center,
                   style: t.typography.resolvedBodyReading.copyWith(
-                    fontSize: 11.5,
-                    color: c.inkMuted,
+                    fontSize: 12.0,
+                    fontWeight: FontWeight.w500,
+                    color: c.contentSecondary,
                   ),
                 ),
               ),
@@ -1368,66 +1413,69 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       onTap: _store.isEditing ? null : () => _editCountdownSheet(context, app),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      app.title.isEmpty ? '倒数日' : app.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.resolvedBodyReading.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      hasTarget ? '轻点调整目标天数' : '轻点设置目标天数',
-                      style: t.typography.resolvedBodyReading.copyWith(
-                        fontSize: 11.5,
-                        color: c.inkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    hasTarget ? '${app.targetDays}' : '—',
-                    style: t.typography.display.copyWith(
-                      fontFamily: displayFontFamily,
-                      fontFamilyFallback: serifCjkFallback,
-                      fontSize: 32,
-                      height: 1.0,
-                      color: c.accent,
+          // 与右侧「待办」卡共享 26dp 固定标题行高，确保双卡副文案基线像素级对齐
+          SizedBox(
+            height: 26,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Text(
+                    app.title.isEmpty ? '倒数日' : app.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.label.copyWith(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.contentSecondary,
                     ),
                   ),
-                  if (hasTarget) ...[
-                    const SizedBox(width: 2),
+                ),
+                const SizedBox(width: 6),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Text(
-                      '天',
-                      style: t.typography.label.copyWith(
-                        fontSize: 12,
-                        color: c.inkSecondary,
+                      hasTarget ? '${app.targetDays}' : '—',
+                      style: t.typography.display.copyWith(
+                        fontFamily: displayFontFamily,
+                        fontFamilyFallback: serifCjkFallback,
+                        fontSize: 24,
+                        height: 1.0,
+                        fontWeight: FontWeight.w600,
+                        color: c.brandPrimary,
                       ),
                     ),
+                    if (hasTarget) ...[
+                      const SizedBox(width: 2),
+                      Text(
+                        '天',
+                        style: t.typography.label.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.contentSecondary,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
+          Text(
+            hasTarget ? '轻点调整目标天数' : '轻点设置目标天数',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.typography.bodyMuted.copyWith(
+              fontSize: 13.0,
+              color: c.contentSecondary,
+            ),
+          ),
         ],
       ),
     );
@@ -1440,8 +1488,11 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     required bool dark,
   }) {
     final c = t.colors;
-    final fg = dark ? const Color(0xFFF8F1E1) : c.inkPrimary;
+    final fg = dark ? const Color(0xFFF8F1E1) : c.contentPrimary;
     final muted = dark ? const Color(0xFFD9CFC0) : c.contentSecondary;
+    final hintFg = dark
+        ? const Color(0xFFC8C0B4)
+        : c.contentSecondary;
     final dotBg = dark ? const Color(0xFF514C3E) : c.surfaceSubtle;
     final todos = _lifeStore.ofModule(OxLifeModule.todos);
     final doneCount = todos.where((e) => e.done).length;
@@ -1452,75 +1503,72 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       children: [
         Padding(
           padding: EdgeInsets.only(right: _store.isEditing ? 18 : 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '待办',
-                  style: t.typography.label.copyWith(
-                    fontSize: 12,
+          child: SizedBox(
+            height: 26,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Text(
+                    '待办',
+                    style: t.typography.label.copyWith(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: muted,
+                    ),
+                  ),
+                ),
+                Text(
+                  todos.isEmpty ? '0' : '$doneCount/${todos.length}',
+                  style: t.typography.resolvedTimestamp.copyWith(
+                    fontSize: 12.0,
                     fontWeight: FontWeight.w600,
                     color: muted,
                   ),
                 ),
-              ),
-              Text(
-                todos.isEmpty ? '0' : '$doneCount/${todos.length}',
-                style: t.typography.resolvedTimestamp.copyWith(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: muted,
-                ),
-              ),
-              if (!_store.isEditing) ...[
-                const SizedBox(width: 8),
-                Semantics(
-                  button: true,
-                  label: '新增待办',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _addTodoPrompt(context),
-                    child: Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        color: dark
-                            ? const Color(0x28FFFFFF)
-                            : c.surfaceMuted,
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(
+                if (!_store.isEditing) ...[
+                  const SizedBox(width: 8),
+                  Semantics(
+                    button: true,
+                    label: '新增待办',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _addTodoPrompt(context),
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
                           color: dark
-                              ? const Color(0x45FFFFFF)
-                              : c.borderDefault,
-                          width: 0.85,
+                              ? const Color(0x1CFFFFFF)
+                              : c.contentPrimary.withValues(alpha: 0.07),
+                          borderRadius: BorderRadius.circular(7),
                         ),
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        Icons.add_rounded,
-                        size: 15,
-                        color: fg,
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: 16,
+                          color: fg,
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         if (todos.isEmpty)
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: _store.isEditing ? null : () => _addTodoPrompt(context),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                '轻点添加待办事项…',
-                style: t.typography.bodyMuted.copyWith(
-                  fontSize: 13,
-                  color: muted,
-                ),
+            child: Text(
+              '轻点添加待办事项…',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.bodyMuted.copyWith(
+                fontSize: 13.0,
+                color: hintFg,
               ),
             ),
           )
@@ -1603,8 +1651,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       behavior: HitTestBehavior.opaque,
       onTap: _store.isEditing ? null : () => _editNoteSheet(context, app),
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: hasText ? 74 : 52),
+        constraints: BoxConstraints(minHeight: hasText ? 74 : 0),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
@@ -2095,7 +2144,10 @@ class _DeskActionPill extends StatelessWidget {
                 : t.radius.controlBorderRadius,
             border: (active || ghost)
                 ? null
-                : Border.all(color: c.borderDefault, width: 1.0),
+                : Border.all(
+                    color: c.borderStrong.withValues(alpha: 0.56),
+                    width: 1.0,
+                  ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2164,11 +2216,13 @@ class _PresetChipButton extends StatelessWidget {
   const _PresetChipButton({
     required this.label,
     required this.onTap,
+    this.icon,
     this.expanded = false,
   });
 
   final String label;
   final VoidCallback onTap;
+  final IconData? icon;
   final bool expanded;
 
   @override
@@ -2183,12 +2237,12 @@ class _PresetChipButton extends StatelessWidget {
         borderRadius: t.radius.controlBorderRadius,
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 36),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          constraints: const BoxConstraints(minHeight: 38),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             borderRadius: t.radius.controlBorderRadius,
             border: Border.all(
-              color: c.borderStrong.withValues(alpha: 0.42),
+              color: c.borderStrong.withValues(alpha: 0.45),
               width: 0.9,
             ),
           ),
@@ -2197,6 +2251,14 @@ class _PresetChipButton extends StatelessWidget {
             mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 15,
+                  color: c.contentSecondary,
+                ),
+                const SizedBox(width: 5),
+              ],
               Flexible(
                 child: Text(
                   label,

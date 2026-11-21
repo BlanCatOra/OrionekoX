@@ -15,10 +15,14 @@ class OxBadge extends StatelessWidget {
     super.key,
     required this.label,
     this.tone = OxBadgeTone.neutral,
+    this.solid = false,
   });
 
   final String label;
   final OxBadgeTone tone;
+
+  /// 为 true 时使用高对比实心填充 + 反色文字，用于高亮底卡片上的焦点状态徽标。
+  final bool solid;
 
   @override
   Widget build(BuildContext context) {
@@ -37,21 +41,33 @@ class OxBadge extends StatelessWidget {
         fg = c.contentSecondary;
         border = c.borderDefault;
       case OxBadgeTone.accent:
-        bg = c.brandPrimary.withValues(alpha: isDark ? 0.20 : 0.11);
-        fg = c.accentInk;
-        border = c.accentInk;
+        if (solid) {
+          bg = c.brandPrimary;
+          fg = c.accentOn;
+          border = c.brandPrimary;
+        } else {
+          bg = c.brandPrimary.withValues(alpha: isDark ? 0.22 : 0.11);
+          fg = c.accentInk;
+          border = c.accentInk;
+        }
       case OxBadgeTone.success:
-        bg = c.statusSuccess.withValues(alpha: isDark ? 0.18 : 0.11);
-        fg = c.statusSuccess;
-        border = c.statusSuccess;
+        bg = c.statusSuccess.withValues(alpha: isDark ? 0.20 : 0.11);
+        fg = isDark
+            ? Color.lerp(c.statusSuccess, const Color(0xFFFFFFFF), 0.16)!
+            : Color.lerp(c.statusSuccess, const Color(0xFF000000), 0.22)!;
+        border = fg;
       case OxBadgeTone.warning:
-        bg = c.statusWarning.withValues(alpha: isDark ? 0.18 : 0.12);
-        fg = c.statusWarning;
-        border = c.statusWarning;
+        bg = c.statusWarning.withValues(alpha: isDark ? 0.20 : 0.12);
+        fg = isDark
+            ? Color.lerp(c.statusWarning, const Color(0xFFFFFFFF), 0.16)!
+            : Color.lerp(c.statusWarning, const Color(0xFF000000), 0.22)!;
+        border = fg;
       case OxBadgeTone.danger:
-        bg = c.statusError.withValues(alpha: isDark ? 0.18 : 0.11);
-        fg = c.statusError;
-        border = c.statusError;
+        bg = c.statusError.withValues(alpha: isDark ? 0.20 : 0.11);
+        fg = isDark
+            ? Color.lerp(c.statusError, const Color(0xFFFFFFFF), 0.14)!
+            : Color.lerp(c.statusError, const Color(0xFF000000), 0.16)!;
+        border = fg;
     }
 
     if (t.id == 'terminal_mono') {

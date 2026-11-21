@@ -351,90 +351,132 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                         widget.agentName.toUpperCase(),
                         style: t.typography.mono.copyWith(
                           fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1.0,
-                          color: c.contentSecondary,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.1,
+                          color: c.contentPrimary.withValues(alpha: 0.82),
                         ),
                       ),
-                      Expanded(
-                        child: Text(
-                          '3s OF VOICE IN FLIGHT',
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.mono.copyWith(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: 1.1,
-                            color: c.contentSecondary,
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: c.borderDefault,
+                            width: 0.8,
                           ),
                         ),
-                      ),
-                      Text(
-                        'YOU',
-                        style: t.typography.mono.copyWith(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1.0,
-                          color: c.contentSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  // 渐隐双语实时转写区（固定次级行高与对比度，保持垂直节奏一致）
-                  Expanded(
-                    child: ListView.separated(
-                      padding: EdgeInsets.zero,
-                      itemCount: _lines.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 14),
-                      itemBuilder: (context, index) {
-                        final line = _lines[index];
-                        final isLatest = index == _lines.length - 1;
-                        final bodyAlpha = isLatest
-                            ? 1.0
-                            : (index == _lines.length - 2 ? 0.88 : 0.78);
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
+                            Container(
+                              width: 5,
+                              height: 5,
+                              decoration: BoxDecoration(
+                                color: _muted
+                                    ? c.contentSecondary
+                                    : c.statusSuccess,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
                             Text(
-                              '${line.timestamp} · ${line.speaker}',
+                              '3S IN FLIGHT',
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.5,
+                                fontSize: 9.5,
                                 fontWeight: FontWeight.w600,
-                                letterSpacing: 0.9,
-                                color: c.contentSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              line.primaryText,
-                              style: t.typography.resolvedBodyReading.copyWith(
-                                fontSize: 16.0,
-                                height: 1.45,
-                                fontWeight: isLatest
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: c.contentPrimary
-                                    .withValues(alpha: bodyAlpha),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              line.secondaryText,
-                              style: t.typography.bodyMuted.copyWith(
-                                fontSize: 13.0,
-                                height: 1.45,
-                                fontWeight: FontWeight.w400,
+                                letterSpacing: 1.0,
                                 color: c.contentSecondary,
                               ),
                             ),
                           ],
-                        );
-                      },
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'YOU',
+                        style: t.typography.mono.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.1,
+                          color: c.contentPrimary.withValues(alpha: 0.82),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  // 底部锚定双语实时转写区（最新一句自然贴近波形刻度条上方，消除底部空洞）
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: SingleChildScrollView(
+                        reverse: true,
+                        padding: const EdgeInsets.only(top: 8, bottom: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (var index = 0; index < _lines.length; index++) ...<Widget>[
+                              if (index > 0) const SizedBox(height: 15),
+                              Builder(
+                                builder: (_) {
+                                  final line = _lines[index];
+                                  final isLatest = index == _lines.length - 1;
+                                  final bodyAlpha = isLatest
+                                      ? 1.0
+                                      : (index == _lines.length - 2 ? 0.90 : 0.80);
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        '${line.timestamp} · ${line.speaker}',
+                                        style: t.typography.mono.copyWith(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.9,
+                                          color: c.contentSecondary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        line.primaryText,
+                                        style: t.typography.resolvedBodyReading.copyWith(
+                                          fontSize: 16.0,
+                                          height: 1.44,
+                                          fontWeight: isLatest
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                          color: c.contentPrimary
+                                              .withValues(alpha: bodyAlpha),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        line.secondaryText,
+                                        style: t.typography.bodyMuted.copyWith(
+                                          fontSize: 12.5,
+                                          height: 1.44,
+                                          fontWeight: FontWeight.w400,
+                                          color: c.contentPrimary.withValues(
+                                            alpha: isDark ? 0.72 : 0.68,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   // 底部轮次刻度波形条（支持拖波形调进度）
                   Row(
                     children: <Widget>[
@@ -459,21 +501,21 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
                           letterSpacing: 1.0,
-                          color: c.contentSecondary,
+                          color: c.contentPrimary.withValues(alpha: 0.80),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   OxWaveformScrubBar(
                     amplitudes: _turnAmplitudes,
                     progress: _scrubProgress,
                     activeColor: c.contentPrimary,
-                    inactiveColor: c.contentSecondary.withValues(alpha: 0.44),
-                    height: 30,
+                    inactiveColor: c.contentSecondary.withValues(alpha: 0.34),
+                    height: 36,
                     onChanged: (v) => setState(() => _scrubProgress = v),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 14),
                   // 极简底部静音与挂断操作（挂断使用高识别实心红底白图标）
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -493,29 +535,22 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                   ? c.contentPrimary
                                   : (isDark
                                       ? c.surfaceElevated
-                                      : const Color(0xFFFBFAF6)),
+                                      : const Color(0xFFFFFFFF)),
                               border: Border.all(
                                 color: _muted
                                     ? c.contentPrimary
-                                    : c.contentPrimary.withValues(
-                                        alpha: isDark ? 0.24 : 0.14,
-                                      ),
-                                width: 1.0,
+                                    : (isDark
+                                        ? c.contentPrimary.withValues(alpha: 0.28)
+                                        : c.borderStrong.withValues(alpha: 0.42)),
+                                width: 1.1,
                               ),
                               boxShadow: <BoxShadow>[
                                 BoxShadow(
                                   color: Colors.black.withValues(
-                                    alpha: isDark ? 0.28 : 0.06,
+                                    alpha: isDark ? 0.28 : 0.07,
                                   ),
-                                  blurRadius: 3,
-                                  offset: const Offset(0, 1),
-                                ),
-                                BoxShadow(
-                                  color: Colors.black.withValues(
-                                    alpha: isDark ? 0.36 : 0.09,
-                                  ),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 6),
+                                  blurRadius: 6,
+                                  offset: const Offset(0, 2),
                                 ),
                               ],
                             ),
@@ -651,7 +686,6 @@ class _AcousticFlightPainter extends CustomPainter {
     final midY = size.height * 0.45;
     final leftX = 50.0;
     final rightX = size.width - 50.0;
-    final span = math.max(40.0, rightX - leftX);
     final leftBaseX = leftX - 10.0;
     final rightBaseX = rightX + 10.0;
 
@@ -747,7 +781,10 @@ class _AcousticFlightPainter extends CustomPainter {
       );
     }
 
-    // 9 股多谐波声波丝带
+    // 9 股镜像收束谐波声波丝带（左右两端对称从喇叭焦口与抛物面馈源收束起笔）
+    final ribbonStart = leftBaseX + 5.0;
+    final ribbonEnd = rightBaseX - 6.5;
+    final ribbonSpan = math.max(40.0, ribbonEnd - ribbonStart);
     const strands = 9;
     for (var s = 0; s < strands; s++) {
       final normS = (s / (strands - 1)) * 2.0 - 1.0; // -1 .. +1
@@ -756,12 +793,12 @@ class _AcousticFlightPainter extends CustomPainter {
       const steps = 64;
       for (var i = 0; i <= steps; i++) {
         final u = i / steps;
-        final x = leftX + u * span;
-        final window = math.sin(u * math.pi);
+        final x = ribbonStart + u * ribbonSpan;
+        final window = math.pow(math.sin(u * math.pi), 1.45).toDouble();
         final env =
-            (0.28 +
-                0.36 * math.sin(u * 5.2 - phase * 1.0 + 0.5).abs() +
-                0.36 * math.sin(u * 11.4 - phase * 1.7).abs()) *
+            (0.32 +
+                0.34 * math.sin(u * 5.0 - phase * 1.0 + 0.5).abs() +
+                0.34 * math.sin(u * 11.0 - phase * 1.7).abs()) *
             window *
             amplitude;
         final y = midY + normS * env * 36.0;

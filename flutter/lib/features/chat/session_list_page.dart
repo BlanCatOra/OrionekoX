@@ -216,16 +216,32 @@ class _SessionListPageState extends State<SessionListPage> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: (filtered.length / 60.0).clamp(0.04, 1.0),
-                    minHeight: 5,
-                    backgroundColor: t.colors.surfaceMuted,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      t.colors.brandPrimary,
-                    ),
-                  ),
+                // 12 格精密磁带时长刻度条（每格 5 MIN，避免极小占比退化为单像素杂点）
+                Row(
+                  children: <Widget>[
+                    for (var seg = 0; seg < 12; seg++) ...<Widget>[
+                      if (seg > 0) const SizedBox(width: 4),
+                      Expanded(
+                        child: Container(
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: seg <
+                                    ((filtered.length / 5.0).ceil().clamp(
+                                        filtered.isEmpty ? 0 : 1, 12))
+                                ? t.colors.brandPrimary
+                                : t.colors.surfaceMuted,
+                            borderRadius: BorderRadius.circular(2.5),
+                            border: Border.all(
+                              color: t.colors.borderDefault.withValues(
+                                alpha: 0.55,
+                              ),
+                              width: 0.6,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 10),
                 Text(

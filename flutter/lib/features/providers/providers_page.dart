@@ -453,6 +453,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   const SizedBox(height: 8),
                   OxChoiceChipGroup<int>(
                     scrollable: true,
+                    fadeRightEdge: true,
                     items: List<OxSegmentItem<int>>.generate(
                       providers.length,
                       (i) => OxSegmentItem<int>(

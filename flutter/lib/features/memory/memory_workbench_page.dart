@@ -174,7 +174,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       time: '19:18',
       kind: '引用',
       memoryId: 'm1',
-      description: '聊天工作台编译检查召回 m1（相关度 0.98）',
+      description: '聊天工作台召回 m1 · 相关度 0.98',
       tone: OxBadgeTone.success,
     ),
     const _TimelineEvent(

@@ -325,7 +325,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       Positioned.fill(
                         child: OxLunarHorizonWatermark(
                           inkColor: c.contentPrimary,
-                          opacity: 0.09,
+                          opacity: 0.065,
                         ),
                       ),
                   ],
@@ -382,11 +382,16 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                         ),
                                         Padding(
                                           padding: const EdgeInsets.symmetric(
-                                            vertical: 20,
+                                            vertical: 16,
                                           ),
                                           child: _buildEmptyHeroBlock(t),
                                         ),
-                                        const SizedBox(height: 6),
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 12,
+                                          ),
+                                          child: _buildEmptyQuickActions(t),
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -625,6 +630,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildProviderSetupCard(OxThemeTokens t) {
     final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
     final activeAgent =
         widget.providers.resolveAgent(_runtime.activeSession.agentId);
     final boundProvider = widget.providers.resolveProviderForAgent(activeAgent);
@@ -634,143 +640,127 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         : (providerReady
             ? '${boundProvider.name} · ${_runtime.activeEffectiveModel}'
             : '${boundProvider.name} · 未配置密钥');
-    final statusColor = providerReady ? c.statusSuccess : c.statusWarning;
+    final rawStatus = providerReady ? c.statusSuccess : c.statusWarning;
+    final statusColor = isDark
+        ? Color.lerp(rawStatus, const Color(0xFFFFFFFF), 0.16)!
+        : Color.lerp(rawStatus, const Color(0xFF000000), 0.24)!;
 
-    return OxCard(
+    // 降权为轻量化状态条，避免在空态首屏抢夺主标题与引导区的第一眼权重
+    return OxPressScale(
+      pressedScale: 0.99,
       onTap: widget.onOpenProviders,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.11),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            alignment: Alignment.center,
-            child: Icon(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: c.surfaceSubtle.withValues(alpha: isDark ? 0.72 : 0.82),
+          borderRadius: t.radius.controlBorderRadius,
+          border: Border.all(
+            color: c.borderDefault,
+            width: 0.9,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Icon(
               providerReady
                   ? Icons.check_circle_outline_rounded
                   : Icons.vpn_key_outlined,
-              size: 19,
-              color: statusColor,
+              size: 18,
+              color: c.contentSecondary,
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '模型服务商与 API 密钥',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.body.copyWith(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w500,
-                    height: 1.32,
-                    color: c.contentPrimary,
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '模型服务商与 API 密钥',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.body.copyWith(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      height: 1.3,
+                      color: c.contentPrimary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  providerSummary,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.bodyMuted.copyWith(
-                    fontSize: 13.0,
-                    height: 1.38,
-                    color: c.contentSecondary,
+                  const SizedBox(height: 1.5),
+                  Text(
+                    providerSummary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.bodyMuted.copyWith(
+                      fontSize: 12.0,
+                      height: 1.35,
+                      color: c.contentSecondary,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 6.5,
-                height: 6.5,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: statusColor,
-                ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+              decoration: BoxDecoration(
+                color: rawStatus.withValues(alpha: isDark ? 0.18 : 0.10),
+                borderRadius: BorderRadius.circular(999),
               ),
-              const SizedBox(width: 5),
-              Text(
-                providerReady ? '已就绪' : '待配置',
-                style: t.typography.label.copyWith(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: statusColor,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 5.5,
+                    height: 5.5,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: statusColor,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    providerReady ? '已就绪' : '待配置',
+                    style: t.typography.label.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: statusColor,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 18,
-                color: c.contentSecondary,
-              ),
-            ],
-          ),
-        ],
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 17,
+              color: c.contentSecondary,
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildEmptyHeroBlock(OxThemeTokens t) {
     final c = t.colors;
-    final quickActions =
-        <({String label, IconData icon, VoidCallback onTap})>[
-      (
-        label: '命令协助',
-        icon: Icons.terminal_rounded,
-        onTap: () {
-          setState(() => _modeIndex = 1);
-          _inputFocusNode.requestFocus();
-        },
-      ),
-      (
-        label: '添加附件',
-        icon: Icons.attach_file_rounded,
-        onTap: _pickAttachment,
-      ),
-      if (widget.onOpenDevices != null)
-        (
-          label: '设备配对',
-          icon: Icons.devices_outlined,
-          onTap: widget.onOpenDevices!,
-        ),
-    ];
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Center(
           child: Container(
-            width: 52,
-            height: 52,
+            width: 54,
+            height: 54,
             decoration: BoxDecoration(
               color: c.surface,
-              shape: BoxShape.circle,
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: c.borderStrong.withValues(alpha: 0.24),
+                color: c.borderDefault,
                 width: 1.0,
               ),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: c.shadowColor.withValues(alpha: 0.14),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+              boxShadow: t.resolvedCardShadows,
             ),
             alignment: Alignment.center,
             child: Icon(
@@ -786,7 +776,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           lines: const <String>['当前会话暂无消息'],
           textAlign: TextAlign.center,
           style: t.typography.cardTitle.copyWith(
-            fontSize: 18.0,
+            fontSize: 18.5,
             fontWeight: FontWeight.w600,
             color: c.contentPrimary,
           ),
@@ -806,54 +796,81 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
           ),
         ),
-        const SizedBox(height: 22),
-        Row(
-          children: [
-            for (var i = 0; i < quickActions.length; i++) ...[
-              if (i > 0) const SizedBox(width: 10),
-              Expanded(
-                child: OxPressScale(
-                  onTap: quickActions[i].onTap,
-                  child: Container(
-                    height: 46,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      color: c.surface,
-                      borderRadius: t.radius.controlBorderRadius,
-                      border: Border.all(
-                        color: c.borderDefault,
-                        width: 1.0,
-                      ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyQuickActions(OxThemeTokens t) {
+    final c = t.colors;
+    final quickActions =
+        <({String label, IconData icon, VoidCallback onTap})>[
+      (
+        label: '命令协助',
+        icon: Icons.code_rounded,
+        onTap: () {
+          setState(() => _modeIndex = 1);
+          _inputFocusNode.requestFocus();
+        },
+      ),
+      (
+        label: '添加附件',
+        icon: Icons.attach_file_rounded,
+        onTap: _pickAttachment,
+      ),
+      if (widget.onOpenDevices != null)
+        (
+          label: '设备配对',
+          icon: Icons.devices_outlined,
+          onTap: widget.onOpenDevices!,
+        ),
+    ];
+
+    return Row(
+      children: [
+        for (var i = 0; i < quickActions.length; i++) ...[
+          if (i > 0) const SizedBox(width: 10),
+          Expanded(
+            child: OxPressScale(
+              onTap: quickActions[i].onTap,
+              child: Container(
+                height: 46,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  borderRadius: t.radius.controlBorderRadius,
+                  border: Border.all(
+                    color: c.borderDefault,
+                    width: 1.0,
+                  ),
+                  boxShadow: t.resolvedCardShadows,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      quickActions[i].icon,
+                      size: 16.5,
+                      color: c.contentPrimary,
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          quickActions[i].icon,
-                          size: 16.5,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        quickActions[i].label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.body.copyWith(
+                          fontSize: 13.0,
+                          fontWeight: FontWeight.w500,
                           color: c.contentPrimary,
                         ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            quickActions[i].label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.typography.body.copyWith(
-                              fontSize: 13.0,
-                              fontWeight: FontWeight.w500,
-                              color: c.contentPrimary,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
-            ],
-          ],
-        ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1796,16 +1813,16 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   child: AnimatedContainer(
                     duration: OxMotionScope.of(context)
                         .scale(const Duration(milliseconds: 180)),
-                    width: 34,
-                    height: 34,
+                    width: 36,
+                    height: 36,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: _contextTrayOpen ? c.accentSoft : c.surfaceSubtle,
                       border: Border.all(
                         color: _contextTrayOpen
-                            ? c.brandPrimary.withValues(alpha: 0.32)
+                            ? c.brandPrimary.withValues(alpha: 0.34)
                             : c.borderDefault,
-                        width: 0.85,
+                        width: 0.9,
                       ),
                     ),
                     alignment: Alignment.center,
@@ -1896,7 +1913,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 hintText: hint,
                 hintStyle: t.typography.bodyMuted.copyWith(
                   fontSize: 14.5,
-                  color: c.contentSecondary,
+                  color: isLight
+                      ? c.contentSecondary
+                      : c.contentPrimary.withValues(alpha: 0.58),
                 ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 10),
               ),
@@ -1909,10 +1928,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   _runtime.pendingAttachments.isNotEmpty;
               final btnBg = streaming
                   ? c.statusError
-                  : (canSend ? c.brandPrimary : c.surfaceMuted);
+                  : (canSend ? c.brandPrimary : c.surfaceSubtle);
               final iconFg = (streaming || canSend)
                   ? c.accentOn
-                  : c.contentSecondary;
+                  : c.contentSecondary.withValues(alpha: 0.42);
               final Border? btnBorder = (streaming || canSend)
                   ? null
                   : Border.all(

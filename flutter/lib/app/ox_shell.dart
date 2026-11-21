@@ -1110,8 +1110,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                               onTap: _closeDrawer,
                                               child: ColoredBox(
                                                 color: Colors.black.withValues(
-                                                  alpha: (0.36 * progress)
-                                                      .clamp(0.0, 0.40),
+                                                  alpha: (0.48 * progress)
+                                                      .clamp(0.0, 0.52),
                                                 ),
                                               ),
                                             ),
@@ -1254,7 +1254,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 fontFamilyFallback: cjkFontFallback,
                 fontSize: 15.5,
                 fontWeight: FontWeight.w600,
-                letterSpacing: 0.4,
+                letterSpacing: -0.25,
                 color: isDarkTerminal ? fgColor : c.contentSecondary,
               ),
             ),
@@ -1352,7 +1352,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         child: Icon(
                           Icons.more_horiz_rounded,
                           size: 22,
-                          color: isDarkTerminal ? fgColor : c.contentSecondary,
+                          color: isDarkTerminal
+                              ? fgColor
+                              : c.contentPrimary.withValues(alpha: 0.78),
                         ),
                       ),
                     ),
@@ -1778,7 +1780,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         onTap: () => _openStartupRootSheet(context),
                       ),
                       OxListTile(
-                        leading: _settingsIcon(t, Icons.waves_rounded),
+                        leading: _settingsIcon(t, Icons.animation_rounded),
                         title: '减弱动效',
                         trailing: OxSwitch(
                           value: reduceMotion,

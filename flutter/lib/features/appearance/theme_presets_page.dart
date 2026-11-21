@@ -243,9 +243,9 @@ class ThemePresetsPage extends StatelessWidget {
                                                 shape: BoxShape.circle,
                                                 border: Border.all(
                                                   color: isDarkPreview
-                                                      ? const Color(0x55FFFFFF)
-                                                      : const Color(0x4A000000),
-                                                  width: 1.0,
+                                                      ? const Color(0x66FFFFFF)
+                                                      : const Color(0x52000000),
+                                                  width: 1.1,
                                                 ),
                                               ),
                                             ),
@@ -321,23 +321,29 @@ class ThemePresetsPage extends StatelessWidget {
                 child: Row(
                   children: [
                     Container(
-                      width: 30,
-                      height: 30,
+                      width: 34,
+                      height: 34,
                       decoration: BoxDecoration(
                         color: preview.colors.canvas,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: c.borderStrong.withValues(alpha: 0.52),
-                          width: 1.0,
+                          color: c.borderStrong.withValues(alpha: 0.48),
+                          width: 1.1,
                         ),
                       ),
                       alignment: Alignment.center,
                       child: Container(
-                        width: 10,
-                        height: 10,
+                        width: 14,
+                        height: 14,
                         decoration: BoxDecoration(
                           color: preview.colors.brandPrimary,
                           shape: BoxShape.circle,
+                          border: Border.all(
+                            color: preview.brightness == Brightness.dark
+                                ? const Color(0x66FFFFFF)
+                                : const Color(0x44000000),
+                            width: 1.0,
+                          ),
                         ),
                       ),
                     ),
@@ -410,44 +416,49 @@ class ThemePresetsPage extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    if (active)
-                      Container(
-                        width: 24,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: c.brandPrimary,
-                          shape: BoxShape.circle,
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          Icons.check_rounded,
-                          size: 15,
-                          color: c.accentOn,
-                        ),
-                      )
-                    else
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.surfaceSubtle,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: c.borderStrong.withValues(alpha: 0.45),
-                            width: 0.9,
-                          ),
-                        ),
-                        child: Text(
-                          '应用',
-                          style: t.typography.label.copyWith(
-                            fontSize: 12.0,
-                            fontWeight: FontWeight.w600,
-                            color: c.contentPrimary,
-                          ),
-                        ),
+                    SizedBox(
+                      width: 56,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: active
+                            ? Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: c.brandPrimary,
+                                  shape: BoxShape.circle,
+                                ),
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  Icons.check_rounded,
+                                  size: 16,
+                                  color: c.accentOn,
+                                ),
+                              )
+                            : Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.surfaceSubtle,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: c.borderStrong.withValues(alpha: 0.58),
+                                    width: 1.0,
+                                  ),
+                                ),
+                                child: Text(
+                                  '应用',
+                                  style: t.typography.label.copyWith(
+                                    fontSize: 12.0,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.contentPrimary,
+                                  ),
+                                ),
+                              ),
                       ),
+                    ),
                   ],
                 ),
               ),
