@@ -63,6 +63,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   bool _audioPlaying = false;
   bool _composerFocused = false;
   bool _scrolledAwayFromBottom = false;
+  bool _jumpFabExpanded = true;
+  double _lastScrollPixels = 0.0;
   bool _scrollFollowScheduled = false;
   int _modeIndex = 0;
   String _boundSessionId = '';
@@ -151,10 +153,39 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   void _handleScroll() {
     if (!_scrollCtrl.hasClients) return;
     final pos = _scrollCtrl.position;
-    final away = (pos.maxScrollExtent - pos.pixels) > 18;
-    if (away != _scrolledAwayFromBottom && mounted) {
-      setState(() => _scrolledAwayFromBottom = away);
+    final away = (pos.maxScrollExtent - pos.pixels) > 140;
+    final delta = pos.pixels - _lastScrollPixels;
+    _lastScrollPixels = pos.pixels;
+    var nextExpanded = _jumpFabExpanded;
+    if (!away) {
+      nextExpanded = true;
+    } else if (delta < -6) {
+      nextExpanded = false;
+    } else if (delta > 6) {
+      nextExpanded = true;
     }
+    if ((away != _scrolledAwayFromBottom || nextExpanded != _jumpFabExpanded) &&
+        mounted) {
+      setState(() {
+        _scrolledAwayFromBottom = away;
+        _jumpFabExpanded = nextExpanded;
+      });
+    }
+  }
+
+  void _scrollToLatest() {
+    if (!_scrollCtrl.hasClients) return;
+    final motion = OxMotionScope.of(context);
+    final target = _scrollCtrl.position.maxScrollExtent;
+    if (!motion.physicsEnabled) {
+      _scrollCtrl.jumpTo(target);
+      return;
+    }
+    _scrollCtrl.animateTo(
+      target,
+      duration: motion.scale(const Duration(milliseconds: 260)),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override
@@ -400,6 +431,45 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             ),
                     ),
                   ),
+                  if (msgs.isNotEmpty)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: composerReserve + 8,
+                      child: Center(
+                        child: IgnorePointer(
+                          ignoring: !_scrolledAwayFromBottom,
+                          child: AnimatedOpacity(
+                            duration: OxMotionScope.of(context).microDuration,
+                            opacity: _scrolledAwayFromBottom ? 1.0 : 0.0,
+                            child: AnimatedScale(
+                              duration: OxMotionScope.of(context).microDuration,
+                              curve: OxMotionSpec.microCurve,
+                              scale: _scrolledAwayFromBottom ? 1.0 : 0.88,
+                              child: OxScrollCollapseFab(
+                                key: const ValueKey<String>(
+                                  'chat_scroll_to_latest_fab',
+                                ),
+                                expanded: _jumpFabExpanded,
+                                height: 38,
+                                icon: Icon(
+                                  Icons.arrow_downward_rounded,
+                                  size: 16,
+                                  color: c.contentPrimary,
+                                ),
+                                label: '回到最新',
+                                backgroundColor: c.surfaceElevated,
+                                foregroundColor: c.contentPrimary,
+                                borderColor: c.borderDefault,
+                                shadowColor:
+                                    c.shadowColor.withValues(alpha: 0.22),
+                                onTap: _scrollToLatest,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   Positioned(
                     left: 0,
                     right: 0,
@@ -484,10 +554,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   button: true,
                   label: '当前模型与智能体：${_runtime.activeAgentLabel}，$modelLabel，点击切换',
                   child: Container(
-                    constraints: const BoxConstraints(maxWidth: 184),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 7,
+                    constraints: BoxConstraints(
+                      maxWidth: t.id == 'terminal_mono' ? 218 : 196,
+                    ),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: t.id == 'terminal_mono' ? 10 : 12,
+                      vertical: 6,
                     ),
                     decoration: BoxDecoration(
                       color: c.surfaceElevated,
@@ -506,7 +578,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.label.copyWith(
-                              fontSize: 12.5,
+                              fontSize: t.id == 'terminal_mono' ? 11.5 : 12.5,
                               fontWeight: FontWeight.w500,
                               color: c.contentPrimary,
                             ),
@@ -658,7 +730,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         <({String label, IconData icon, VoidCallback onTap})>[
       (
         label: '命令协助',
-        icon: Icons.code_rounded,
+        icon: Icons.terminal_rounded,
         onTap: () {
           setState(() => _modeIndex = 1);
           _inputFocusNode.requestFocus();
@@ -1761,12 +1833,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 _modeIndex = (_modeIndex + 1) % _composerModes.length;
               }),
               child: Container(
-                constraints: const BoxConstraints(minHeight: 34, minWidth: 58),
-                padding: const EdgeInsets.fromLTRB(10, 5, 8, 5),
+                constraints: const BoxConstraints(minHeight: 34, minWidth: 56),
+                padding: const EdgeInsets.fromLTRB(10, 5, 7, 5),
                 decoration: BoxDecoration(
-                  color: c.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: c.borderDefault, width: 0.85),
+                  color: c.surfaceMuted.withValues(alpha: isLight ? 0.85 : 0.72),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 alignment: Alignment.center,
                 child: Row(
@@ -1838,17 +1909,15 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   _runtime.pendingAttachments.isNotEmpty;
               final btnBg = streaming
                   ? c.statusError
-                  : (canSend
-                      ? c.brandPrimary
-                      : c.brandPrimary.withValues(alpha: isLight ? 0.18 : 0.24));
+                  : (canSend ? c.brandPrimary : c.surfaceMuted);
               final iconFg = (streaming || canSend)
                   ? c.accentOn
-                  : c.contentPrimary.withValues(alpha: 0.72);
+                  : c.contentSecondary;
               final Border? btnBorder = (streaming || canSend)
                   ? null
                   : Border.all(
-                      color: c.brandPrimary.withValues(alpha: 0.32),
-                      width: 1.0,
+                      color: c.borderDefault,
+                      width: 0.9,
                     );
               return OxPressScale(
                 child: Semantics(

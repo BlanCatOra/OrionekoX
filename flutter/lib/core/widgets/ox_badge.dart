@@ -94,6 +94,12 @@ class OxBadge extends StatelessWidget {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: tone == OxBadgeTone.neutral
+                  ? border.withValues(alpha: isDark ? 0.55 : 0.72)
+                  : border.withValues(alpha: isDark ? 0.34 : 0.24),
+              width: 0.85,
+            ),
           ),
           child: Text(
             label,

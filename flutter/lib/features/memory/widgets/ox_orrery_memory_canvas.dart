@@ -574,10 +574,10 @@ class _OrreryProjectorPainter extends CustomPainter {
       );
     }
 
-    // 3. 投影仪至每颗星球的精密细射线
+    // 3. 投影仪至每颗星球的精密细射线（统一线宽，当前聚焦射线适度提亮）
     final rayPaint = Paint()
-      ..color = mutedColor.withValues(alpha: 0.36)
-      ..strokeWidth = 0.9;
+      ..color = mutedColor.withValues(alpha: 0.34)
+      ..strokeWidth = 0.90;
     for (var i = 0; i < positions.length; i++) {
       final p = positions[i];
       canvas.drawLine(
@@ -585,71 +585,95 @@ class _OrreryProjectorPainter extends CustomPainter {
         p,
         i == selectedIdx
             ? (Paint()
-              ..color = inkColor.withValues(alpha: 0.62)
-              ..strokeWidth = 1.25)
+              ..color = inkColor.withValues(alpha: 0.48)
+              ..strokeWidth = 1.0)
             : rayPaint,
       );
     }
 
-    // 4. 接地阴影 + 底座精密微型天文投影仪雕版（底盘 + 光学腔 + 聚焦镜片 + 高光棱线）
+    // 4. 接地阴影 + 底座精密微型天文投影仪雕版（双层阶梯底座 + 光学腔 + 聚焦镜环 + 顶面棱光）
     canvas.drawOval(
       Rect.fromCenter(
-        center: Offset(baseCenter.dx, baseCenter.dy + 6.5),
-        width: 48,
+        center: Offset(baseCenter.dx, baseCenter.dy + 7.0),
+        width: 54,
         height: 8,
       ),
       Paint()
         ..shader = RadialGradient(
           colors: <Color>[
-            inkColor.withValues(alpha: 0.18),
+            inkColor.withValues(alpha: 0.16),
             inkColor.withValues(alpha: 0.0),
           ],
         ).createShader(
           Rect.fromCenter(
-            center: Offset(baseCenter.dx, baseCenter.dy + 6.5),
-            width: 48,
+            center: Offset(baseCenter.dx, baseCenter.dy + 7.0),
+            width: 54,
             height: 8,
           ),
         ),
     );
-    final mechFill = Paint()..color = inkColor.withValues(alpha: 0.10);
+    final mechFill = Paint()..color = inkColor.withValues(alpha: 0.09);
     final mechPaint = Paint()
       ..color = inkColor.withValues(alpha: 0.78)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
+      ..strokeWidth = 1.15;
+    // 下层宽脚座
+    final plinthRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(baseCenter.dx, baseCenter.dy + 3.0),
+        width: 44,
+        height: 5.5,
+      ),
+      const Radius.circular(2.5),
+    );
+    canvas.drawRRect(plinthRect, mechFill);
+    canvas.drawRRect(plinthRect, mechPaint);
+    // 上层机身壳体
     final baseRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: baseCenter, width: 38, height: 10),
-      const Radius.circular(3.5),
+      Rect.fromCenter(
+        center: Offset(baseCenter.dx, baseCenter.dy - 2.0),
+        width: 34,
+        height: 7.5,
+      ),
+      const Radius.circular(2.5),
     );
-    canvas.drawRRect(baseRect, mechFill);
+    canvas.drawRRect(baseRect, Paint()..color = inkColor.withValues(alpha: 0.06));
     canvas.drawRRect(baseRect, mechPaint);
-    // 底座顶面高光线
+    // 机身分件线与顶面棱光
     canvas.drawLine(
-      Offset(baseCenter.dx - 14, baseCenter.dy - 3.2),
-      Offset(baseCenter.dx + 14, baseCenter.dy - 3.2),
+      Offset(baseCenter.dx - 13, baseCenter.dy - 4.2),
+      Offset(baseCenter.dx + 13, baseCenter.dy - 4.2),
       Paint()
-        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.55)
-        ..strokeWidth = 0.9,
+        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.62)
+        ..strokeWidth = 0.85,
     );
-    // 光学聚光锥筒
+    // 光学聚光锥筒 + 双层镜筒刻线
     final turretPath = Path()
-      ..moveTo(baseCenter.dx - 10, baseCenter.dy - 5)
-      ..lineTo(nozzle.dx - 5, nozzle.dy)
-      ..lineTo(nozzle.dx + 5, nozzle.dy)
-      ..lineTo(baseCenter.dx + 10, baseCenter.dy - 5)
+      ..moveTo(baseCenter.dx - 9.5, baseCenter.dy - 5.8)
+      ..lineTo(nozzle.dx - 5.2, nozzle.dy)
+      ..lineTo(nozzle.dx + 5.2, nozzle.dy)
+      ..lineTo(baseCenter.dx + 9.5, baseCenter.dy - 5.8)
       ..close();
     canvas.drawPath(turretPath, Paint()..color = inkColor.withValues(alpha: 0.07));
     canvas.drawPath(turretPath, mechPaint);
-    canvas.drawCircle(
-      Offset(nozzle.dx, nozzle.dy + 2.0),
-      4.5,
-      Paint()..color = inkColor.withValues(alpha: 0.18),
+    canvas.drawLine(
+      Offset(nozzle.dx - 6.8, nozzle.dy + 5.0),
+      Offset(nozzle.dx + 6.8, nozzle.dy + 5.0),
+      Paint()
+        ..color = inkColor.withValues(alpha: 0.42)
+        ..strokeWidth = 0.85,
     );
-    canvas.drawCircle(Offset(nozzle.dx, nozzle.dy + 2.0), 4.5, mechPaint);
+    // 聚焦镜片组
     canvas.drawCircle(
-      Offset(nozzle.dx, nozzle.dy + 2.0),
-      1.8,
-      Paint()..color = inkColor.withValues(alpha: 0.78),
+      Offset(nozzle.dx, nozzle.dy + 1.2),
+      4.8,
+      Paint()..color = inkColor.withValues(alpha: 0.14),
+    );
+    canvas.drawCircle(Offset(nozzle.dx, nozzle.dy + 1.2), 4.8, mechPaint);
+    canvas.drawCircle(
+      Offset(nozzle.dx, nozzle.dy + 1.2),
+      2.0,
+      Paint()..color = inkColor.withValues(alpha: 0.80),
     );
   }
 
@@ -685,29 +709,78 @@ class _LunarOrbPainter extends CustomPainter {
     if (selected) {
       canvas.drawCircle(
         center,
-        r + 4.5,
+        r + (detailed ? 9.0 : 4.5),
         Paint()
-          ..color = inkColor.withValues(alpha: 0.34)
+          ..color = inkColor.withValues(alpha: detailed ? 0.26 : 0.34)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 0.85,
       );
+      if (detailed) {
+        // 外圈天文分度刻度（每 15° 精细刻度）
+        final tickPaint = Paint()
+          ..color = inkColor.withValues(alpha: 0.32)
+          ..strokeWidth = 0.8
+          ..strokeCap = StrokeCap.round;
+        for (var d = 0; d < 24; d++) {
+          final a = d * math.pi / 12.0 + spinAngle * 0.15;
+          final isMajor = d % 6 == 0;
+          final r0 = r + 6.5;
+          final r1 = r + (isMajor ? 12.0 : 9.2);
+          canvas.drawLine(
+            Offset(center.dx + math.cos(a) * r0, center.dy + math.sin(a) * r0),
+            Offset(center.dx + math.cos(a) * r1, center.dy + math.sin(a) * r1),
+            tickPaint,
+          );
+        }
+      }
     }
 
-    // 球体光影渐变
+    // 球体光影渐变（左上主光源，右下柔和阴面过渡）
+    final orbRect = Rect.fromCircle(center: center, radius: r);
     final orbPaint = Paint()
       ..shader = RadialGradient(
-        center: const Alignment(-0.32, -0.34),
-        radius: 1.05,
+        center: const Alignment(-0.36, -0.36),
+        radius: 1.08,
         colors: <Color>[
           surfaceColor,
-          Color.lerp(surfaceColor, inkColor, detailed ? 0.14 : 0.18)!,
-          Color.lerp(surfaceColor, inkColor, detailed ? 0.34 : 0.40)!,
+          Color.lerp(surfaceColor, inkColor, detailed ? 0.10 : 0.16)!,
+          Color.lerp(surfaceColor, inkColor, detailed ? 0.28 : 0.38)!,
         ],
-        stops: const <double>[0.0, 0.58, 1.0],
-      ).createShader(Rect.fromCircle(center: center, radius: r));
+        stops: const <double>[0.0, 0.56, 1.0],
+      ).createShader(orbRect);
     canvas.drawCircle(center, r, orbPaint);
 
-    // 球面旋转月海与微陨石坑纹理（全部星球共享统一材质语言，按半径比例自适应细节密度）
+    // 裁剪球体内部：绘制旋转经纬雕版线、真实陨石坑双边光影与天文月相明暗交界线
+    canvas.save();
+    canvas.clipPath(Path()..addOval(orbRect));
+
+    if (detailed) {
+      // 精细纬线（赤道与南北回归线）
+      final gridPaint = Paint()
+        ..color = inkColor.withValues(alpha: 0.12)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.7;
+      for (final latFrac in const <double>[-0.48, 0.0, 0.48]) {
+        final y = center.dy + r * latFrac;
+        final halfW = math.sqrt(math.max(0.0, 1.0 - latFrac * latFrac)) * r;
+        canvas.drawLine(
+          Offset(center.dx - halfW, y),
+          Offset(center.dx + halfW, y),
+          gridPaint,
+        );
+      }
+      // 随手指旋转的经线弧
+      for (var m = 0; m < 4; m++) {
+        final lon = spinAngle + m * (math.pi / 4.0);
+        final rx = math.cos(lon) * r;
+        canvas.drawOval(
+          Rect.fromCenter(center: center, width: rx.abs() * 2, height: r * 2),
+          gridPaint,
+        );
+      }
+    }
+
+    // 球面旋转月海与双边光影陨石坑（凹面阴影 + 亮侧细高光沿）
     final rng = math.Random(seed);
     final craterCount = detailed ? 14 : 7;
     for (var i = 0; i < craterCount; i++) {
@@ -715,35 +788,97 @@ class _LunarOrbPainter extends CustomPainter {
       final lat = (rng.nextDouble() - 0.5) * 1.25;
       final vis = math.cos(lon);
       if (vis < 0.08) continue;
-      final rawDx = math.sin(lon) * math.cos(lat) * r * 0.70;
-      final rawDy = math.sin(lat) * r * 0.66;
+      final rawDx = math.sin(lon) * math.cos(lat) * r * 0.72;
+      final rawDy = math.sin(lat) * r * 0.68;
       final dist = math.sqrt(rawDx * rawDx + rawDy * rawDy);
       final maxCr = math.max(0.0, r * 0.88 - dist);
       final desiredCr = r *
           (detailed
-              ? 0.06 + rng.nextDouble() * 0.11
-              : 0.10 + rng.nextDouble() * 0.11);
+              ? 0.055 + rng.nextDouble() * 0.105
+              : 0.095 + rng.nextDouble() * 0.105);
       final cr = math.min(desiredCr, maxCr);
       if (cr < 1.1) continue;
-      final alpha = (vis.clamp(0.0, 1.0) * (detailed ? 0.19 : 0.17));
+      final visClamped = vis.clamp(0.0, 1.0);
+      final crRect = Rect.fromCenter(
+        center: Offset(center.dx + rawDx, center.dy + rawDy),
+        width: cr * 2 * (0.45 + 0.55 * visClamped),
+        height: cr * 2,
+      );
       canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(center.dx + rawDx, center.dy + rawDy),
-          width: cr * 2 * (0.45 + 0.55 * vis.clamp(0.0, 1.0)),
-          height: cr * 2,
-        ),
-        Paint()..color = inkColor.withValues(alpha: alpha),
+        crRect,
+        Paint()..color = inkColor.withValues(alpha: visClamped * (detailed ? 0.16 : 0.15)),
+      );
+      if (detailed) {
+        canvas.drawArc(
+          crRect,
+          math.pi * 0.75,
+          math.pi * 0.85,
+          false,
+          Paint()
+            ..color = inkColor.withValues(alpha: visClamped * 0.28)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.85,
+        );
+        canvas.drawArc(
+          crRect,
+          -math.pi * 0.20,
+          math.pi * 0.80,
+          false,
+          Paint()
+            ..color = surfaceColor.withValues(alpha: visClamped * 0.55)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.8,
+        );
+      }
+    }
+
+    if (detailed) {
+      // 真实月相明暗交界线（盈凸月弧形暗影，随自转轻微呼吸）
+      final shadowPath = Path()
+        ..arcTo(orbRect, -math.pi / 2, math.pi, false)
+        ..arcTo(
+          Rect.fromCenter(center: center, width: r * 0.78, height: r * 2),
+          math.pi / 2,
+          -math.pi,
+          false,
+        )
+        ..close();
+      canvas.drawPath(
+        shadowPath,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: <Color>[
+              inkColor.withValues(alpha: 0.02),
+              inkColor.withValues(alpha: 0.24),
+              inkColor.withValues(alpha: 0.44),
+            ],
+            stops: const <double>[0.0, 0.45, 1.0],
+          ).createShader(orbRect),
       );
     }
 
-    // 精细外轮廓
+    canvas.restore();
+
+    // 精细外轮廓 + 亮侧边缘高光
+    canvas.drawArc(
+      orbRect.deflate(0.8),
+      -math.pi * 0.92,
+      math.pi * 0.65,
+      false,
+      Paint()
+        ..color = surfaceColor.withValues(alpha: 0.58)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
     canvas.drawCircle(
       center,
       r,
       Paint()
-        ..color = inkColor.withValues(alpha: selected ? 0.42 : 0.22)
+        ..color = inkColor.withValues(alpha: selected ? 0.52 : 0.26)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8,
+        ..strokeWidth = detailed ? 1.05 : 0.85,
     );
   }
 
@@ -849,12 +984,12 @@ class _LunarPhasesPainter extends CustomPainter {
       final center = Offset(cx, cy);
       final isTonight = i == count - 1;
 
-      // 1. 暗面底盘（保证最浅期也清晰可见）
+      // 1. 暗面底盘（保证 30 天最浅弦月也有清晰实体轮廓）
       canvas.drawCircle(
         center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: 0.14)
+          ..color = inkColor.withValues(alpha: 0.20)
           ..style = PaintingStyle.fill,
       );
 
@@ -888,7 +1023,7 @@ class _LunarPhasesPainter extends CustomPainter {
       canvas.drawPath(
         litPath,
         Paint()
-          ..color = inkColor.withValues(alpha: isTonight ? 0.92 : (0.58 + t * 0.28))
+          ..color = inkColor.withValues(alpha: isTonight ? 0.96 : (0.74 + t * 0.20))
           ..style = PaintingStyle.fill,
       );
 
@@ -897,9 +1032,9 @@ class _LunarPhasesPainter extends CustomPainter {
         center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: isTonight ? 0.92 : 0.48)
+          ..color = inkColor.withValues(alpha: isTonight ? 0.96 : 0.62)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = isTonight ? 1.1 : 0.85,
+          ..strokeWidth = isTonight ? 1.15 : 0.90,
       );
       if (isTonight) {
         canvas.drawCircle(
@@ -999,13 +1134,20 @@ class _OxConstellationTimelineViewState
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                '${widget.entries.length} 组星图',
-                maxLines: 1,
-                style: t.typography.mono.copyWith(
-                  fontSize: 11.0,
-                  fontWeight: FontWeight.w600,
-                  color: c.contentSecondary,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: c.surfaceMuted,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${widget.entries.length} 组星图',
+                  maxLines: 1,
+                  style: t.typography.mono.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.contentSecondary,
+                  ),
                 ),
               ),
             ],
@@ -1020,12 +1162,16 @@ class _OxConstellationTimelineViewState
               ),
             _buildRow(t, widget.entries[i], leftText: i.isEven),
           ],
-          const SizedBox(height: 12),
+          Divider(
+            height: 24,
+            thickness: 0.8,
+            color: c.borderSubtle,
+          ),
           Text(
             'Day by day, we became a river.',
             textAlign: TextAlign.center,
             style: t.typography.resolvedBodyReading.copyWith(
-              fontSize: 11.5,
+              fontSize: 12.0,
               fontStyle: FontStyle.italic,
               color: c.contentSecondary,
             ),
@@ -1173,14 +1319,14 @@ class _ConstellationDiagramPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
 
-    // 主次分级的雕版星座连线（主脊 1.45px / 辅弦 0.85px）
+    // 主次分级的雕版星座连线（主脊 1.55px / 辅弦 1.05px，确保 420dpi 清晰雕版质感）
     final mainLinePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.48)
-      ..strokeWidth = 1.45
+      ..color = inkColor.withValues(alpha: 0.68)
+      ..strokeWidth = 1.55
       ..strokeCap = StrokeCap.round;
     final subLinePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.28)
-      ..strokeWidth = 0.85
+      ..color = inkColor.withValues(alpha: 0.44)
+      ..strokeWidth = 1.05
       ..strokeCap = StrokeCap.round;
     for (var i = 0; i < pts.length - 1; i++) {
       canvas.drawLine(
@@ -1193,20 +1339,20 @@ class _ConstellationDiagramPainter extends CustomPainter {
       canvas.drawLine(pts[1], pts[3], subLinePaint);
     }
 
-    // 统一双层星光光晕（内层 12% 柔光盘 + 外层 1px 精密同心环，四组星图完全同构）
+    // 统一双层星光光晕（内层 16% 柔光盘 + 外层 1px 精密同心环，四组星图完全同构）
     final primary = pts[2];
     canvas.drawCircle(
       primary,
-      13.5 + shimmer * 1.8,
-      Paint()..color = inkColor.withValues(alpha: 0.11 + shimmer * 0.03),
+      14.0 + shimmer * 1.8,
+      Paint()..color = inkColor.withValues(alpha: 0.15 + shimmer * 0.04),
     );
     canvas.drawCircle(
       primary,
-      18.5 + shimmer * 2.0,
+      19.0 + shimmer * 2.0,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.22 + shimmer * 0.06)
+        ..color = inkColor.withValues(alpha: 0.34 + shimmer * 0.08)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.85,
+        ..strokeWidth = 0.95,
     );
 
     // 16 向雕版罗盘星芒（4 长主芒 + 4 中斜芒 + 8 细副芒）
@@ -1215,17 +1361,17 @@ class _ConstellationDiagramPainter extends CustomPainter {
     canvas.translate(primary.dx, primary.dy);
     canvas.rotate(angleRad);
     final majorRayPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.72 + shimmer * 0.16)
-      ..strokeWidth = 1.05
+      ..color = inkColor.withValues(alpha: 0.84 + shimmer * 0.12)
+      ..strokeWidth = 1.15
       ..strokeCap = StrokeCap.round;
     final minorRayPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.42 + shimmer * 0.12)
-      ..strokeWidth = 0.75
+      ..color = inkColor.withValues(alpha: 0.56 + shimmer * 0.12)
+      ..strokeWidth = 0.85
       ..strokeCap = StrokeCap.round;
     for (var k = 0; k < 8; k++) {
       final a = k * math.pi / 4.0;
       final isCardinal = k.isEven;
-      final len = isCardinal ? 11.0 : 7.0;
+      final len = isCardinal ? 11.5 : 7.5;
       canvas.drawLine(
         Offset(-math.cos(a) * len, -math.sin(a) * len),
         Offset(math.cos(a) * len, math.sin(a) * len),
@@ -1235,28 +1381,28 @@ class _ConstellationDiagramPainter extends CustomPainter {
     for (var k = 0; k < 4; k++) {
       final a = (k * math.pi / 2.0) + math.pi / 8.0;
       canvas.drawLine(
-        Offset(-math.cos(a) * 4.8, -math.sin(a) * 4.8),
-        Offset(math.cos(a) * 4.8, math.sin(a) * 4.8),
+        Offset(-math.cos(a) * 5.2, -math.sin(a) * 5.2),
+        Offset(math.cos(a) * 5.2, math.sin(a) * 5.2),
         minorRayPaint,
       );
     }
     canvas.restore();
 
-    // 三级星等节点（主星 3.5dp + 辅主星 2.5dp + 微星 1.8dp，带内高光核）
+    // 三级星等节点（主星 4.0dp + 辅主星 3.0dp + 微星 2.2dp，带内高光核）
     for (var i = 0; i < pts.length; i++) {
       final isMain = i == 2;
       final isSecondary = i == 1 || i == 3;
-      final r = isMain ? 3.5 : (isSecondary ? 2.5 : 1.8);
+      final r = isMain ? 4.0 : (isSecondary ? 3.0 : 2.2);
       canvas.drawCircle(
         pts[i],
         r,
-        Paint()..color = inkColor.withValues(alpha: isMain ? 0.94 : (isSecondary ? 0.78 : 0.58)),
+        Paint()..color = inkColor.withValues(alpha: isMain ? 0.96 : (isSecondary ? 0.84 : 0.68)),
       );
       if (isMain || isSecondary) {
         canvas.drawCircle(
           pts[i],
-          isMain ? 1.1 : 0.7,
-          Paint()..color = const Color(0xFFFFFFFF).withValues(alpha: 0.75),
+          isMain ? 1.2 : 0.8,
+          Paint()..color = const Color(0xFFFFFFFF).withValues(alpha: 0.80),
         );
       }
     }

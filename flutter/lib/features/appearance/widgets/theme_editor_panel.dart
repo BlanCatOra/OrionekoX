@@ -178,7 +178,7 @@ class ThemeEditorPanel extends StatelessWidget {
         child: Container(
           padding: EdgeInsets.symmetric(horizontal: sp.sm + 2, vertical: 6.5),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0E1320) : tokens.colors.surfaceSubtle,
+            color: tokens.colors.surfaceSubtle,
             borderRadius: tokens.radius.controlBorderRadius,
             border: Border.all(color: tokens.colors.borderDefault),
           ),
@@ -190,14 +190,14 @@ class ThemeEditorPanel extends StatelessWidget {
                 padding: const EdgeInsets.all(2.0),
                 decoration: BoxDecoration(
                   color: isDark
-                      ? const Color(0xFF080C15)
-                      : const Color(0x22000000),
+                      ? tokens.colors.canvas
+                      : tokens.colors.surfaceMuted,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: isDark
-                        ? const Color(0x3DFFFFFF)
-                        : const Color(0x28000000),
-                    width: 0.8,
+                        ? const Color(0x45FFFFFF)
+                        : const Color(0x36000000),
+                    width: 0.9,
                   ),
                 ),
                 child: Container(
@@ -244,6 +244,11 @@ class ThemeEditorPanel extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 14,
+                color: tokens.colors.inkMuted,
               ),
             ],
           ),

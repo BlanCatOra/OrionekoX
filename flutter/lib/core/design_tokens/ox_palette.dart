@@ -129,14 +129,14 @@ abstract final class OxPalette {
   static const Color terminalShadow = Color(0x28000000);
 
   // ── 星仪素纸（Orrery Astral）色板：美术馆素白纸 × 碳墨衬线 × 极细银灰分割 ──
-  static const Color orreryCanvasTop = Color(0xFFFAF9F7);
-  static const Color orreryCanvas = Color(0xFFF7F6F3);
-  static const Color orreryCanvasEnd = Color(0xFFF2F1ED);
+  static const Color orreryCanvasTop = Color(0xFFF4F3EE);
+  static const Color orreryCanvas = Color(0xFFF0EFE9);
+  static const Color orreryCanvasEnd = Color(0xFFEBEAE3);
   static const Color orrerySurface = Color(0xFFFFFFFF);
   static const Color orrerySurfaceElevated = Color(0xFFFFFFFF);
-  static const Color orrerySurfaceSubtle = Color(0xFFF4F3EF);
-  static const Color orrerySurfaceMuted = Color(0xFFEBEAE4);
-  static const Color orrerySurfaceTinted = Color(0xFFF0EFEA);
+  static const Color orrerySurfaceSubtle = Color(0xFFF2F1EC);
+  static const Color orrerySurfaceMuted = Color(0xFFE5E4DD);
+  static const Color orrerySurfaceTinted = Color(0xFFECEBE5);
   static const Color orrerySurfaceOverlay = Color(0x52141412);
   static const Color orreryRailSurface = Color(0xFFF2F1EC);
   static const Color orreryRailDivider = Color(0xFFE0DFD8);

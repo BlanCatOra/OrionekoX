@@ -432,7 +432,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                                 Icon(
                                   Icons.add_rounded,
                                   size: 16,
-                                  color: c.accentInk,
+                                  color: c.contentPrimary,
                                 ),
                                 const SizedBox(width: 3),
                                 Text(
@@ -440,7 +440,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                                   style: t.typography.label.copyWith(
                                     fontSize: 13.0,
                                     fontWeight: FontWeight.w600,
-                                    color: c.accentInk,
+                                    color: c.contentPrimary,
                                   ),
                                 ),
                               ],
@@ -530,7 +530,14 @@ class _ProvidersPageState extends State<ProvidersPage> {
       ),
       decoration: BoxDecoration(
         color: c.surface,
-        border: Border(top: BorderSide(color: c.borderDefault)),
+        border: Border(top: BorderSide(color: c.borderDefault, width: 1.0)),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: c.shadowColor.withValues(alpha: 0.16),
+            blurRadius: 12,
+            offset: const Offset(0, -3),
+          ),
+        ],
       ),
       child: Row(
         children: [
@@ -693,15 +700,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
           children: [
             for (final item in items)
               Container(
-                height: 26,
+                height: 25,
                 padding: const EdgeInsets.symmetric(horizontal: 7.5),
                 decoration: BoxDecoration(
-                  color: c.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: c.borderDefault.withValues(alpha: 0.72),
-                    width: 0.8,
-                  ),
+                  color: c.surfaceMuted,
+                  borderRadius: BorderRadius.circular(7),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -808,6 +811,76 @@ class _ProvidersPageState extends State<ProvidersPage> {
     );
   }
 
+  Widget _buildProtocolGrid(OxThemeTokens t) {
+    final c = t.colors;
+    final ids = OxProviderRegistry.selectableProtocolIds;
+    final rows = <Widget>[];
+    for (var i = 0; i < ids.length; i += 2) {
+      if (i > 0) rows.add(const SizedBox(height: 8));
+      final leftId = ids[i];
+      final rightId = i + 1 < ids.length ? ids[i + 1] : null;
+      rows.add(
+        Row(
+          children: <Widget>[
+            Expanded(child: _buildProtocolTile(t, c, leftId)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: rightId != null
+                  ? _buildProtocolTile(t, c, rightId)
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
+    );
+  }
+
+  Widget _buildProtocolTile(
+    OxThemeTokens t,
+    OxColorTokens c,
+    String protoId,
+  ) {
+    final selected = _draftProtocol == protoId;
+    final isDark = t.brightness == Brightness.dark;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _draftProtocol = protoId),
+      child: AnimatedContainer(
+        duration: OxMotionScope.of(context).microDuration,
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          color: selected
+              ? c.brandPrimary.withValues(alpha: isDark ? 0.18 : 0.10)
+              : c.surface,
+          borderRadius: t.radius.controlBorderRadius,
+          border: Border.all(
+            color: selected
+                ? c.brandPrimary.withValues(alpha: isDark ? 0.72 : 0.65)
+                : c.borderDefault,
+            width: selected ? 1.2 : 0.9,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          OxProviderRegistry.displayNameOf(protoId),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: t.typography.label.copyWith(
+            fontSize: 10.8,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? c.accentInk : c.contentPrimary,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildProtocolAndAdvancedCard(OxThemeTokens t) {
     final sp = t.spacing;
     final protoLabel = OxProviderRegistry.displayNameOf(_draftProtocol);
@@ -852,19 +925,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 children: [
                   Text('协议', style: t.typography.label),
                   SizedBox(height: sp.xs + 2),
-                  OxChoiceChipGroup<String>(
-                    items: OxProviderRegistry.selectableProtocolIds
-                        .map(
-                          (protoId) => OxSegmentItem<String>(
-                            value: protoId,
-                            label: OxProviderRegistry.displayNameOf(protoId),
-                          ),
-                        )
-                        .toList(),
-                    selectedValue: _draftProtocol,
-                    onChanged: (protoId) =>
-                        setState(() => _draftProtocol = protoId),
-                  ),
+                  _buildProtocolGrid(t),
                   SizedBox(height: sp.md),
                   Row(
                     children: [

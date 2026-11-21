@@ -143,14 +143,14 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 120));
 
-      expect(find.text('SIDE A · RECENT SESSIONS'), findsOneWidget);
+      expect(find.text('AUDIO ARCHIVE · RECENT'), findsOneWidget);
       await tester.tap(find.text('架构与令牌规范'));
       await tester.pump(const Duration(milliseconds: 120));
       expect(openedId, 's1');
 
       await tester.tap(find.text('B 面'));
       await tester.pump(const Duration(milliseconds: 180));
-      expect(find.text('SIDE B · ARCHIVED SESSIONS'), findsOneWidget);
+      expect(find.text('AUDIO ARCHIVE · EARLIER'), findsOneWidget);
       expect(find.text('早期归档讨论'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

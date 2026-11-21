@@ -155,7 +155,7 @@ class _SessionListPageState extends State<SessionListPage> {
           fadeRightEdge: false,
           items: const <OxSegmentItem<String>>[
             OxSegmentItem(value: '时间', label: '按时间'),
-            OxSegmentItem(value: 'Agent', label: '按Agent'),
+            OxSegmentItem(value: 'Agent', label: '按 Agent'),
             OxSegmentItem(value: '活跃度', label: '按活跃度'),
           ],
           selectedValue: _groupBy,
@@ -180,23 +180,60 @@ class _SessionListPageState extends State<SessionListPage> {
           ),
           SizedBox(height: sp.md),
           OxCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Icon(
-                  Icons.inventory_2_outlined,
-                  size: 18,
-                  color: t.colors.contentSecondary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '磁带规格 C-60 · 当前收录 ${filtered.length} 条本地会话，点击任意音轨即可恢复对话上下文。',
-                    style: t.typography.bodyMuted.copyWith(
-                      fontSize: 12.5,
-                      height: 1.5,
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.inventory_2_outlined,
+                      size: 16,
                       color: t.colors.contentSecondary,
                     ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        'C-60 磁带容量与本地索引',
+                        style: t.typography.label.copyWith(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: t.colors.contentPrimary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${filtered.length} / 60 MIN',
+                      style: t.typography.mono.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: t.colors.contentSecondary,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: (filtered.length / 60.0).clamp(0.04, 1.0),
+                    minHeight: 5,
+                    backgroundColor: t.colors.surfaceMuted,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      t.colors.brandPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '全部会话仅存于本机工作区；点击任意音轨即可恢复上下文，长按或切至列表可执行批量整理。',
+                  style: t.typography.bodyMuted.copyWith(
+                    fontSize: 12.5,
+                    height: 1.55,
+                    color: t.colors.contentSecondary,
                   ),
                 ),
               ],

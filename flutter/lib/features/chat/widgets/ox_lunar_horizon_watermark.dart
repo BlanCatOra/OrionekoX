@@ -20,19 +20,33 @@ class OxLunarHorizonWatermark extends StatelessWidget {
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (bounds) => const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
             colors: <Color>[
+              Color(0x00FFFFFF),
               Color(0xFFFFFFFF),
               Color(0xFFFFFFFF),
               Color(0x00FFFFFF),
             ],
-            stops: <double>[0.0, 0.72, 0.96],
+            stops: <double>[0.0, 0.12, 0.88, 1.0],
           ).createShader(bounds),
-          child: CustomPaint(
-            painter: _LunarHorizonPainter(
-              inkColor: inkColor,
-              opacity: opacity,
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: <Color>[
+                Color(0xFFFFFFFF),
+                Color(0xFFFFFFFF),
+                Color(0x00FFFFFF),
+              ],
+              stops: <double>[0.0, 0.72, 0.96],
+            ).createShader(bounds),
+            child: CustomPaint(
+              painter: _LunarHorizonPainter(
+                inkColor: inkColor,
+                opacity: opacity,
+              ),
             ),
           ),
         ),

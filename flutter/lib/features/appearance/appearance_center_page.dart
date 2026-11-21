@@ -401,12 +401,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: t.colors.surfaceSubtle,
+                  color: t.colors.surfaceMuted,
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: t.colors.borderDefault,
-                    width: 0.8,
-                  ),
                 ),
                 child: Text(
                   '背景 ${(_draftConfig.backgroundIntensity * 100).round()}%',
@@ -679,22 +675,14 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                                     vertical: 4,
                                                   ),
                                                   decoration: BoxDecoration(
-                                                    color: t.colors.statusWarning
-                                                        .withValues(
-                                                      alpha:
-                                                          isDark ? 0.14 : 0.08,
-                                                    ),
+                                                    color:
+                                                        t.colors.surfaceMuted,
                                                     borderRadius:
                                                         BorderRadius.circular(
                                                             999),
                                                     border: Border.all(
                                                       color: t
-                                                          .colors.statusWarning
-                                                          .withValues(
-                                                        alpha: isDark
-                                                            ? 0.28
-                                                            : 0.22,
-                                                      ),
+                                                          .colors.borderDefault,
                                                       width: 0.8,
                                                     ),
                                                   ),
@@ -723,7 +711,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                                           fontWeight:
                                                               FontWeight.w600,
                                                           color: t.colors
-                                                              .statusWarning,
+                                                              .contentPrimary,
                                                           height: 1.2,
                                                         ),
                                                       ),

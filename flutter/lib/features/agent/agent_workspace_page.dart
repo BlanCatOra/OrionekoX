@@ -168,7 +168,11 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
             _AgentProfile(
               id: saved.id,
               name: saved.name,
-              avatarCode: saved.name.isNotEmpty ? saved.name.substring(0, 1).toUpperCase() : 'AG',
+              avatarCode: saved.id == 'ox' || saved.name.startsWith('Ox')
+                  ? 'Ox'
+                  : (saved.name.isNotEmpty
+                      ? saved.name.substring(0, 1).toUpperCase()
+                      : 'AG'),
               model: saved.model.isEmpty ? 'gpt-4.1' : saved.model,
               status: '在线',
               roleDesc: saved.systemPrompt.isEmpty ? '自定义 Agent' : saved.systemPrompt,
@@ -289,13 +293,11 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   }
 
   Widget _buildTopTabs(OxThemeTokens t) {
-    return OxChoiceChipGroup<_AgentTab>(
-      scrollable: true,
-      fadeRightEdge: true,
+    return OxSegmentedControl<_AgentTab>(
       items: const <OxSegmentItem<_AgentTab>>[
-        OxSegmentItem(value: _AgentTab.list, label: 'Agent 列表'),
-        OxSegmentItem(value: _AgentTab.personaAndDocs, label: '人设与设定文件'),
-        OxSegmentItem(value: _AgentTab.quiz, label: '性格问卷 (12题)'),
+        OxSegmentItem(value: _AgentTab.list, label: '列表'),
+        OxSegmentItem(value: _AgentTab.personaAndDocs, label: '人设设定'),
+        OxSegmentItem(value: _AgentTab.quiz, label: '性格问卷'),
         OxSegmentItem(value: _AgentTab.stats, label: '使用统计'),
       ],
       selectedValue: _tab,
@@ -394,7 +396,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 size: 16,
                 color: t.colors.contentSecondary,
               ),
-              trayColor: t.colors.surfaceSubtle,
+              trayColor: active ? shellBg : t.colors.surfaceSubtle,
               borderColor: shellBorder,
               borderRadius: t.radius.cardBorderRadius,
               onToggle: () => setState(() {
@@ -498,6 +500,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   }
 
   Widget _buildAvatar(OxThemeTokens t, String code) {
+    final isDark = t.brightness == Brightness.dark;
     return Container(
       width: 36,
       height: 36,
@@ -505,11 +508,19 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       decoration: BoxDecoration(
         color: t.colors.accentSoft,
         borderRadius: t.radius.controlBorderRadius,
-        border: Border.all(color: t.colors.accent),
+        border: Border.all(
+          color: t.colors.brandPrimary.withValues(alpha: isDark ? 0.52 : 0.36),
+          width: 0.9,
+        ),
       ),
       child: Text(
         code,
-        style: t.typography.label.copyWith(color: t.colors.accent),
+        style: t.typography.body.copyWith(
+          fontSize: code.length > 1 ? 13.0 : 14.5,
+          fontWeight: FontWeight.w700,
+          height: 1.0,
+          color: t.colors.accentInk,
+        ),
       ),
     );
   }

@@ -133,14 +133,14 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                           children: <Widget>[
                             Text(
                               _sideB
-                                  ? 'SIDE B · ARCHIVED SESSIONS'
-                                  : 'SIDE A · RECENT SESSIONS',
+                                  ? 'AUDIO ARCHIVE · EARLIER'
+                                  : 'AUDIO ARCHIVE · RECENT',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
-                                letterSpacing: 1.2,
+                                letterSpacing: 1.1,
                                 color: c.contentSecondary,
                               ),
                             ),
@@ -150,7 +150,7 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.cardTitle.copyWith(
-                                fontSize: 16.0,
+                                fontSize: 15.0,
                                 fontWeight: FontWeight.w600,
                                 color: c.contentPrimary,
                               ),
@@ -329,6 +329,7 @@ class _SidePill extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -336,9 +337,18 @@ class _SidePill extends StatelessWidget {
         duration: OxMotionScope.of(context).microDuration,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: active ? c.surface : const Color(0x00000000),
+          color: active
+              ? (isDark ? c.surfaceElevated : c.surface)
+              : const Color(0x00000000),
           borderRadius: BorderRadius.circular(999),
-          border: active ? Border.all(color: c.borderDefault, width: 0.7) : null,
+          border: active
+              ? Border.all(
+                  color: isDark
+                      ? c.accentInk.withValues(alpha: 0.68)
+                      : c.borderStrong.withValues(alpha: 0.36),
+                  width: isDark ? 1.1 : 0.8,
+                )
+              : null,
         ),
         child: Text(
           label,
@@ -393,33 +403,41 @@ class _CassetteDeckPainter extends CustomPainter {
     canvas.drawRRect(
       winRect,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.18)
+        ..color = inkColor.withValues(alpha: 0.30)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9,
+        ..strokeWidth = 1.0,
     );
 
-    // 磁带卷绕厚度外圈（左放带盘更厚、右收带盘更薄，真实表现走带进度）
-    final leftTapeR = hubR + 3.5 + (1.0 - spoolRatio) * 16.0;
-    final rightTapeR = hubR + 3.5 + spoolRatio * 16.0;
+    // 等径磁带外框 + 内部带体缠绕厚度差（左放带盘较厚、右收带盘较薄，外观平衡且符合机械构造）
+    final outerGuideR = hubR + 14.5;
+    final leftTapeR = hubR + 4.5 + (1.0 - spoolRatio) * 9.5;
+    final rightTapeR = hubR + 4.5 + spoolRatio * 9.5;
+    final guideRingPaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.24)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9;
+    canvas.drawCircle(leftCenter, outerGuideR, guideRingPaint);
+    canvas.drawCircle(rightCenter, outerGuideR, guideRingPaint);
+
     final tapeFillPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.19)
+      ..color = inkColor.withValues(alpha: 0.24)
       ..style = PaintingStyle.fill;
     final tapeEdgePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.56)
+      ..color = inkColor.withValues(alpha: 0.76)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.25;
+      ..strokeWidth = 1.3;
     canvas.drawCircle(leftCenter, leftTapeR, tapeFillPaint);
     canvas.drawCircle(leftCenter, leftTapeR, tapeEdgePaint);
     canvas.drawCircle(rightCenter, rightTapeR, tapeFillPaint);
     canvas.drawCircle(rightCenter, rightTapeR, tapeEdgePaint);
 
-    // 精确外公切线磁带路径（严格止于左右卷盘外圆真实切点，绝不穿入圆内）
+    // 精确外公切线磁带路径（严格止于左右带盘外圆切点，绝不穿入圆内）
     final dist = math.max(1.0, rightCenter.dx - leftCenter.dx);
     final sinPhi = ((leftTapeR - rightTapeR) / dist).clamp(-0.92, 0.92);
     final cosPhi = math.sqrt(math.max(0.0, 1.0 - sinPhi * sinPhi));
     final tapePathPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.62)
-      ..strokeWidth = 1.35
+      ..color = inkColor.withValues(alpha: 0.78)
+      ..strokeWidth = 1.4
       ..strokeCap = StrokeCap.round;
     // 上外公切线
     canvas.drawLine(
@@ -450,14 +468,14 @@ class _CassetteDeckPainter extends CustomPainter {
     _drawReel(canvas, leftCenter, hubR, spinRadians);
     _drawReel(canvas, rightCenter, hubR, spinRadians * 1.15);
 
-    // 中央 A/B 标识与走带比例刻度
+    // 中央磁带规格刻印（避免与右上 A/B 面切换开关重复）
     final tp = TextPainter(
       text: TextSpan(
-        text: 'SIDE $sideLabel',
+        text: 'C-60',
         style: TextStyle(
-          fontSize: 10.0,
+          fontSize: 10.5,
           fontWeight: FontWeight.w700,
-          letterSpacing: 1.3,
+          letterSpacing: 1.5,
           color: mutedColor,
         ),
       ),

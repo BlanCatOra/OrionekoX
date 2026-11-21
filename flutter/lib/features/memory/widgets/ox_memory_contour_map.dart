@@ -390,7 +390,7 @@ class _MarchingSquaresContourPainter extends CustomPainter {
     ];
     final peakSigmas = <double>[
       for (var i = 0; i < peaks.length; i++)
-        0.135 + (peaks[i].elevationMeters / 1200.0).clamp(0.01, 0.055),
+        0.098 + (peaks[i].elevationMeters / 1800.0).clamp(0.01, 0.036),
     ];
 
     final field = List<double>.filled((_cols + 1) * (_rows + 1), 0.0);
@@ -407,11 +407,11 @@ class _MarchingSquaresContourPainter extends CustomPainter {
           final distSq = dx * dx + dy * dy;
           v += peakWeights[k] * math.exp(-distSq / (2.0 * s * s));
         }
-        // 较柔和边缘衰减，确保最外层闭合环与画框四边保留清晰内边距
+        // 充裕边缘衰减，确保最外层闭合环与画框四边留出清晰呼吸区
         final edgeX = math.min(nx, 1.0 - nx);
         final edgeY = math.min(ny, 1.0 - ny);
         final margin = math.min(edgeX, edgeY);
-        final edgeFade = ((margin - 0.03) / 0.09).clamp(0.0, 1.0);
+        final edgeFade = ((margin - 0.055) / 0.11).clamp(0.0, 1.0);
         v *= edgeFade;
         field[r * (_cols + 1) + col] = v;
         if (v > maxVal) maxVal = v;
@@ -549,14 +549,19 @@ class _MarchingSquaresContourPainter extends CustomPainter {
       }
     }
 
-    // 5. 峰点标记、呼吸定位环 + 引导短线与防遮挡注记底板
+    // 5. 峰点标记、呼吸定位环 + 严格零碰撞注记避让算法（避让全部标签与全部峰点圆环）
+    final peakPixelCenters = <Offset>[
+      for (final pc in peakCenters)
+        Offset(size.width * pc.dx, size.height * pc.dy),
+    ];
+    final peakZones = <Rect>[
+      for (final p in peakPixelCenters)
+        Rect.fromCircle(center: p, radius: 13.5),
+    ];
     final placedLabelRects = <Rect>[];
     for (var i = 0; i < peaks.length; i++) {
       final peak = peaks[i];
-      final center = Offset(
-        size.width * peakCenters[i].dx,
-        size.height * peakCenters[i].dy,
-      );
+      final center = peakPixelCenters[i];
       final selected = i == selectedIndex;
 
       if (selected) {
@@ -622,46 +627,58 @@ class _MarchingSquaresContourPainter extends CustomPainter {
       final pillW = labelPainter.width + padH * 2;
       final pillH = labelPainter.height + padV * 2;
 
-      // 候选偏移方位（优先错开顶部两峰与底部两峰，绝不重叠）
+      // 8 方位候选偏移（严格避让所有峰点圆与已落位标签，杜绝任何相交或贴边）
       final candidates = <Offset>[
-        if (peakCenters[i].dx < 0.35 && peakCenters[i].dy < 0.45) ...<Offset>[
-          Offset(center.dx - 12, center.dy - pillH - 12),
-          Offset(center.dx + 12, center.dy - pillH - 10),
-          Offset(center.dx - 10, center.dy + 12),
-        ] else if (peakCenters[i].dx > 0.62 && peakCenters[i].dy < 0.45) ...<Offset>[
-          Offset(center.dx - pillW - 10, center.dy - pillH / 2),
-          Offset(center.dx - pillW + 10, center.dy - pillH - 12),
+        if (peakCenters[i].dx < 0.38 && peakCenters[i].dy < 0.45) ...<Offset>[
+          Offset(center.dx - 16, center.dy - pillH - 16),
+          Offset(center.dx + 16, center.dy - pillH - 14),
+          Offset(center.dx - 14, center.dy + 16),
+          Offset(center.dx + 16, center.dy + 12),
+        ] else if (peakCenters[i].dx > 0.60 && peakCenters[i].dy < 0.45) ...<Offset>[
+          Offset(center.dx - pillW + 14, center.dy - pillH - 16),
+          Offset(center.dx - pillW + 12, center.dy + 16),
+          Offset(center.dx - pillW - 16, center.dy - pillH / 2),
+          Offset(center.dx - pillW - 14, center.dy + 14),
         ] else if (peakCenters[i].dy > 0.62 && peakCenters[i].dx < 0.45) ...<Offset>[
-          Offset(center.dx - 10, center.dy + 12),
-          Offset(center.dx + 12, center.dy - pillH - 10),
+          Offset(center.dx - 14, center.dy + 16),
+          Offset(center.dx + 16, center.dy + 12),
+          Offset(center.dx + 16, center.dy - pillH - 14),
         ] else if (peakCenters[i].dy > 0.62 && peakCenters[i].dx >= 0.45) ...<Offset>[
-          Offset(center.dx - pillW + 14, center.dy + 12),
-          Offset(center.dx - pillW - 10, center.dy - pillH - 10),
+          Offset(center.dx - pillW + 14, center.dy + 16),
+          Offset(center.dx - pillW - 16, center.dy - pillH / 2),
+          Offset(center.dx - pillW - 14, center.dy - pillH - 14),
         ] else ...<Offset>[
-          Offset(center.dx + 13, center.dy - pillH / 2),
-          Offset(center.dx - pillW - 13, center.dy - pillH / 2),
-          Offset(center.dx - pillW / 2, center.dy - pillH - 12),
+          Offset(center.dx + 16, center.dy - pillH / 2),
+          Offset(center.dx - pillW - 16, center.dy - pillH / 2),
+          Offset(center.dx - pillW / 2, center.dy - pillH - 16),
+          Offset(center.dx - pillW / 2, center.dy + 16),
         ],
+        // 兜底四向候选
+        Offset(center.dx - pillW / 2, center.dy - pillH - 18),
+        Offset(center.dx - pillW / 2, center.dy + 18),
+        Offset(center.dx + 18, center.dy - pillH / 2),
+        Offset(center.dx - pillW - 18, center.dy - pillH / 2),
       ];
 
       Rect chosen = Rect.fromLTWH(
-        candidates.first.dx.clamp(6.0, math.max(6.0, size.width - pillW - 6.0)),
+        candidates.first.dx.clamp(8.0, math.max(8.0, size.width - pillW - 8.0)),
         candidates.first.dy
-            .clamp(6.0, math.max(6.0, size.height - pillH - 22.0)),
+            .clamp(8.0, math.max(8.0, size.height - pillH - 24.0)),
         pillW,
         pillH,
       );
       for (final cand in candidates) {
         final r = Rect.fromLTWH(
-          cand.dx.clamp(6.0, math.max(6.0, size.width - pillW - 6.0)),
-          cand.dy.clamp(6.0, math.max(6.0, size.height - pillH - 22.0)),
+          cand.dx.clamp(8.0, math.max(8.0, size.width - pillW - 8.0)),
+          cand.dy.clamp(8.0, math.max(8.0, size.height - pillH - 24.0)),
           pillW,
           pillH,
         );
-        final overlaps = placedLabelRects.any(
-          (other) => other.inflate(3.0).overlaps(r),
+        final hitsLabel = placedLabelRects.any(
+          (other) => other.inflate(6.0).overlaps(r),
         );
-        if (!overlaps) {
+        final hitsPeak = peakZones.any((zone) => zone.overlaps(r));
+        if (!hitsLabel && !hitsPeak) {
           chosen = r;
           break;
         }

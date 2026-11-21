@@ -342,8 +342,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         ? '重建中'
         : (hasSlices ? '已同步' : '待索引');
     final badgeTone = _rebuildingIndex
-        ? OxBadgeTone.warning
-        : (hasSlices ? OxBadgeTone.success : OxBadgeTone.neutral);
+        ? OxBadgeTone.accent
+        : (hasSlices ? OxBadgeTone.success : OxBadgeTone.warning);
     final statusDetail = _rebuildingIndex || hasSlices
         ? _rebuildStatus
         : '写入或重建后将自动更新 SQLite FTS5 索引';
@@ -587,11 +587,14 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             ),
             const SizedBox(width: 8),
             Container(
-              padding: const EdgeInsets.all(2),
+              padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
-                color: c.surfaceSubtle,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: c.borderDefault, width: 0.8),
+                color: c.surfaceMuted,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: c.borderDefault.withValues(alpha: 0.72),
+                  width: 0.85,
+                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -602,15 +605,27 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 4,
+                        vertical: 4.5,
                       ),
                       decoration: BoxDecoration(
                         color: !_contourMapMode
-                            ? c.surface
+                            ? c.surfaceElevated
                             : const Color(0x00000000),
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(7),
                         border: !_contourMapMode
-                            ? Border.all(color: c.borderDefault, width: 0.7)
+                            ? Border.all(
+                                color: c.borderStrong.withValues(alpha: 0.34),
+                                width: 0.85,
+                              )
+                            : null,
+                        boxShadow: !_contourMapMode
+                            ? const <BoxShadow>[
+                                BoxShadow(
+                                  color: Color(0x14000000),
+                                  blurRadius: 3,
+                                  offset: Offset(0, 1),
+                                ),
+                              ]
                             : null,
                       ),
                       child: Text(
@@ -633,15 +648,27 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 4,
+                        vertical: 4.5,
                       ),
                       decoration: BoxDecoration(
                         color: _contourMapMode
-                            ? c.surface
+                            ? c.surfaceElevated
                             : const Color(0x00000000),
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(7),
                         border: _contourMapMode
-                            ? Border.all(color: c.borderDefault, width: 0.7)
+                            ? Border.all(
+                                color: c.borderStrong.withValues(alpha: 0.34),
+                                width: 0.85,
+                              )
+                            : null,
+                        boxShadow: _contourMapMode
+                            ? const <BoxShadow>[
+                                BoxShadow(
+                                  color: Color(0x14000000),
+                                  blurRadius: 3,
+                                  offset: Offset(0, 1),
+                                ),
+                              ]
                             : null,
                       ),
                       child: Text(

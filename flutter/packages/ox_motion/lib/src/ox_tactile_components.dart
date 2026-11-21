@@ -393,6 +393,7 @@ class OxScrollCollapseFab extends StatelessWidget {
     required this.onTap,
     required this.backgroundColor,
     required this.foregroundColor,
+    this.borderColor,
     this.shadowColor = const Color(0x24000000),
     this.height = 48.0,
   });
@@ -403,6 +404,7 @@ class OxScrollCollapseFab extends StatelessWidget {
   final VoidCallback onTap;
   final Color backgroundColor;
   final Color foregroundColor;
+  final Color? borderColor;
   final Color shadowColor;
   final double height;
 
@@ -426,6 +428,9 @@ class OxScrollCollapseFab extends StatelessWidget {
           decoration: BoxDecoration(
             color: backgroundColor,
             borderRadius: BorderRadius.circular(999),
+            border: borderColor == null
+                ? null
+                : Border.all(color: borderColor!, width: 0.9),
             boxShadow: <BoxShadow>[
               BoxShadow(
                 color: shadowColor,

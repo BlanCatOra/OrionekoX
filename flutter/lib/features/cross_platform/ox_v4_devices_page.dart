@@ -583,9 +583,9 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
       Text(
         '局域网节点发现',
         style: t.typography.label.copyWith(
-          fontSize: 12.5,
+          fontSize: 13.0,
           fontWeight: FontWeight.w600,
-          color: c.contentSecondary,
+          color: c.contentPrimary.withValues(alpha: 0.86),
           letterSpacing: 0.35,
         ),
       ),
@@ -708,9 +708,9 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
       Text(
         '跨端与系统通道',
         style: t.typography.label.copyWith(
-          fontSize: 12.5,
+          fontSize: 13.0,
           fontWeight: FontWeight.w600,
-          color: c.contentSecondary,
+          color: c.contentPrimary.withValues(alpha: 0.86),
           letterSpacing: 0.35,
         ),
       ),
@@ -723,7 +723,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
               leading: Icon(
                 Icons.admin_panel_settings_outlined,
                 size: 20,
-                color: c.inkMuted,
+                color: c.contentSecondary,
               ),
               title: 'Shizuku 与系统权限通道',
               showChevron: true,
@@ -735,9 +735,9 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
             ),
             OxListTile(
               leading: Icon(
-                Icons.keyboard_command_key_rounded,
+                Icons.hub_outlined,
                 size: 20,
-                color: c.inkMuted,
+                color: c.contentSecondary,
               ),
               title: '高级跨端与桌面快捷键设置',
               showChevron: true,

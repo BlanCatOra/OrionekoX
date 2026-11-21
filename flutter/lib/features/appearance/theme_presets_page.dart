@@ -77,7 +77,10 @@ class ThemePresetsPage extends StatelessWidget {
             padEnds: false,
             minScale: 0.93,
             minOpacity: 0.84,
-            height: 214,
+            height: 186 +
+                (MediaQuery.textScalerOf(context).scale(1.0) - 1.0)
+                        .clamp(0.0, 0.5) *
+                    72.0,
             itemBuilder: (ctx, index, focus) {
             final v = variants[index];
             final preview = OxThemes.of(v);
@@ -85,12 +88,16 @@ class ThemePresetsPage extends StatelessWidget {
             final meta = _metaOf(v);
             final active = controller.value == v;
             final isDarkPreview = preview.brightness == Brightness.dark;
+            final parallaxShift = Offset(
+              (1.0 - focus) * (index.isEven ? 0.55 : -0.55),
+              0.0,
+            );
 
             return Padding(
               padding: EdgeInsets.only(
                 right: index == variants.length - 1 ? 0 : 12,
                 top: 2,
-                bottom: 6,
+                bottom: 4,
               ),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -107,22 +114,24 @@ class ThemePresetsPage extends StatelessWidget {
                     ),
                     boxShadow: preview.resolvedCardShadows,
                   ),
-                  child: ClipRRect(
+                  child: OxLayeredParallax(
+                    interactive: false,
+                    externalOffset: parallaxShift,
+                    maxShift: 8.0,
                     borderRadius: preview.radius.cardBorderRadius,
-                    child: Stack(
-                      children: <Widget>[
-                        Positioned.fill(
-                          child: OxPaperNoiseOverlay(
-                            opacity: isDarkPreview ? 0.024 : 0.034,
-                            grainColor: pc.contentPrimary,
-                            density: 110,
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.all(15),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
+                    backLayer: SizedBox.expand(
+                      child: OxPaperNoiseOverlay(
+                        opacity: isDarkPreview ? 0.024 : 0.034,
+                        grainColor: pc.contentPrimary,
+                        density: 110,
+                      ),
+                    ),
+                    midLayer: const SizedBox.expand(),
+                    frontLayer: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
                               Row(
                                 children: <Widget>[
                                   Expanded(
@@ -234,8 +243,8 @@ class ThemePresetsPage extends StatelessWidget {
                                                 shape: BoxShape.circle,
                                                 border: Border.all(
                                                   color: isDarkPreview
-                                                      ? const Color(0x40FFFFFF)
-                                                      : const Color(0x2E000000),
+                                                      ? const Color(0x55FFFFFF)
+                                                      : const Color(0x4A000000),
                                                   width: 1.0,
                                                 ),
                                               ),
@@ -263,8 +272,6 @@ class ThemePresetsPage extends StatelessWidget {
                             ],
                           ),
                         ),
-                      ],
-                    ),
                   ),
                 ),
               ),
@@ -289,115 +296,160 @@ class ThemePresetsPage extends StatelessWidget {
           final preview = OxThemes.of(v);
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: OxCard(
-              highlighted: active,
+            child: OxPressScale(
+              pressedScale: 0.99,
               onTap: () => controller.select(v),
-              child: Row(
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: preview.colors.canvas,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: c.borderStrong.withValues(alpha: 0.35),
-                        width: 0.9,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: preview.colors.brandPrimary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
+              child: Container(
+                padding: EdgeInsets.all(sp.cardPadding),
+                decoration: BoxDecoration(
+                  color: active
+                      ? (t.brightness == Brightness.dark
+                          ? c.surfaceElevated
+                          : c.surfaceTinted)
+                      : c.surface,
+                  borderRadius: t.radius.cardBorderRadius,
+                  border: Border.all(
+                    color: active
+                        ? c.brandPrimary.withValues(
+                            alpha: t.brightness == Brightness.dark ? 0.65 : 0.48,
+                          )
+                        : c.borderDefault,
+                    width: active ? 1.25 : 0.9,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: <Widget>[
-                            Flexible(
-                              child: Text(
-                                meta.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.typography.cardTitle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                v.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.typography.mono.copyWith(
-                                  fontSize: 11.0,
-                                  color: c.contentSecondary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${meta.contrastTag} · ${meta.tagline.split(' × ').take(2).join(' × ')}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.bodyMuted.copyWith(
-                            fontSize: 12.0,
-                            color: c.contentSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (active)
+                  boxShadow: t.resolvedCardShadows,
+                ),
+                child: Row(
+                  children: [
                     Container(
-                      width: 24,
-                      height: 24,
+                      width: 30,
+                      height: 30,
                       decoration: BoxDecoration(
-                        color: c.brandPrimary,
-                        shape: BoxShape.circle,
+                        color: preview.colors.canvas,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: c.borderStrong.withValues(alpha: 0.52),
+                          width: 1.0,
+                        ),
                       ),
                       alignment: Alignment.center,
-                      child: Icon(
-                        Icons.check_rounded,
-                        size: 15,
-                        color: c.accentOn,
-                      ),
-                    )
-                  else
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: c.borderStrong.withValues(alpha: 0.45),
-                          width: 0.9,
-                        ),
-                      ),
-                      child: Text(
-                        '应用',
-                        style: t.typography.label.copyWith(
-                          fontSize: 12.0,
-                          fontWeight: FontWeight.w600,
-                          color: c.contentPrimary,
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: preview.colors.brandPrimary,
+                          shape: BoxShape.circle,
                         ),
                       ),
                     ),
-                ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: <Widget>[
+                              Flexible(
+                                child: Text(
+                                  meta.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.cardTitle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  v.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.mono.copyWith(
+                                    fontSize: 11.0,
+                                    color: c.contentSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: <Widget>[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5.5,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.surfaceMuted,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  meta.contrastTag,
+                                  style: t.typography.mono.copyWith(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.contentPrimary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  meta.tagline.split(' × ').take(2).join(' × '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.bodyMuted.copyWith(
+                                    fontSize: 12.0,
+                                    color: c.contentSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (active)
+                      Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: c.brandPrimary,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.check_rounded,
+                          size: 15,
+                          color: c.accentOn,
+                        ),
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: c.borderStrong.withValues(alpha: 0.45),
+                            width: 0.9,
+                          ),
+                        ),
+                        child: Text(
+                          '应用',
+                          style: t.typography.label.copyWith(
+                            fontSize: 12.0,
+                            fontWeight: FontWeight.w600,
+                            color: c.contentPrimary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           );
@@ -415,7 +467,7 @@ class ThemePresetsPage extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  '共 ${variants.length} 套内置主题预设 · 返回外观中心可进一步自定义圆角、间距密度与 JSON 方案导入导出。',
+                  '共 ${variants.length} 套内置主题预设 · 返回外观中心可调整圆角、间距密度与 JSON 导入导出。',
                   style: t.typography.bodyMuted.copyWith(
                     fontSize: 12.5,
                     height: 1.5,

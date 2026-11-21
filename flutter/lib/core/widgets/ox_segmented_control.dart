@@ -152,15 +152,17 @@ class OxSegmentedControl<T> extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: isDark
                               ? (isTerminal
-                                  ? c.surfaceElevated
+                                  ? c.brandPrimary.withValues(alpha: 0.18)
                                   : const Color(0xFF232D44))
                               : c.surfaceElevated,
                           borderRadius: BorderRadius.circular(innerRadius),
                           border: Border.all(
                             color: isDark
-                                ? c.accentInk.withValues(alpha: 0.72)
+                                ? (isTerminal
+                                    ? c.brandPrimary.withValues(alpha: 0.82)
+                                    : c.accentInk.withValues(alpha: 0.72))
                                 : c.borderStrong.withValues(alpha: 0.34),
-                            width: isDark ? 1.2 : 0.9,
+                            width: isDark ? 1.25 : 0.9,
                           ),
                           boxShadow: isDark
                               ? <BoxShadow>[
@@ -275,7 +277,7 @@ class _SegmentSlotButton extends StatelessWidget {
 }
 
 /// 多项单选胶囊组（用于协议列表、模型标签、Agent 选择等超过 4 项或需自适应换行的场景）。
-class OxChoiceChipGroup<T> extends StatelessWidget {
+class OxChoiceChipGroup<T> extends StatefulWidget {
   const OxChoiceChipGroup({
     super.key,
     required this.items,
@@ -296,37 +298,79 @@ class OxChoiceChipGroup<T> extends StatelessWidget {
   final bool fadeRightEdge;
 
   @override
+  State<OxChoiceChipGroup<T>> createState() => _OxChoiceChipGroupState<T>();
+}
+
+class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
+  final ScrollController _scrollCtrl = ScrollController();
+  bool _canScrollRight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_syncFade);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncFade());
+  }
+
+  @override
+  void didUpdateWidget(covariant OxChoiceChipGroup<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items.length != widget.items.length ||
+        oldWidget.scrollable != widget.scrollable) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncFade());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_syncFade);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncFade() {
+    if (!mounted || !_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    final next = pos.maxScrollExtent > 2.0 &&
+        pos.pixels < pos.maxScrollExtent - 2.0;
+    if (next != _canScrollRight) {
+      setState(() => _canScrollRight = next);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
 
     final chips = <Widget>[
-      for (final item in items)
+      for (final item in widget.items)
         _ChoiceChipItem(
           label: item.label,
           icon: item.icon,
-          selected: item.value == selectedValue,
-          compact: compact,
-          onTap: () => onChanged(item.value),
+          selected: item.value == widget.selectedValue,
+          compact: widget.compact,
+          onTap: () => widget.onChanged(item.value),
         ),
-      ?trailing,
+      ?widget.trailing,
     ];
 
-    if (scrollable) {
+    if (widget.scrollable) {
       final scrollView = SingleChildScrollView(
+        controller: _scrollCtrl,
         scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.only(right: fadeRightEdge ? 44 : 2),
+        padding: const EdgeInsets.only(right: 2),
         child: Row(
           children: <Widget>[
             for (var i = 0; i < chips.length; i++) ...<Widget>[
-              if (i > 0) SizedBox(width: compact ? 5 : 6),
+              if (i > 0) SizedBox(width: widget.compact ? 5 : 6),
               chips[i],
             ],
           ],
         ),
       );
-      if (!fadeRightEdge) {
+      if (!widget.fadeRightEdge || !_canScrollRight) {
         return scrollView;
       }
       return Stack(
@@ -336,7 +380,7 @@ class OxChoiceChipGroup<T> extends StatelessWidget {
             top: 0,
             bottom: 0,
             right: 0,
-            width: 72,
+            width: 36,
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -345,10 +389,10 @@ class OxChoiceChipGroup<T> extends StatelessWidget {
                     end: Alignment.centerRight,
                     colors: <Color>[
                       c.canvas.withValues(alpha: 0.0),
-                      c.canvas.withValues(alpha: 0.86),
+                      c.canvas.withValues(alpha: 0.88),
                       c.canvas,
                     ],
-                    stops: const <double>[0.0, 0.52, 1.0],
+                    stops: const <double>[0.0, 0.55, 1.0],
                   ),
                 ),
               ),

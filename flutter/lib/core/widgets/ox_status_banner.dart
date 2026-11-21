@@ -79,69 +79,61 @@ class OxStatusBanner extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.only(top: 1.5),
-                  child: Icon(icon, size: 17, color: accent),
-                ),
-                SizedBox(width: sp.sm),
+                Icon(icon, size: 17, color: accent),
+                const SizedBox(width: 7),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        title,
-                        style: t.typography.body.copyWith(
-                          fontSize: 14.0,
-                          fontWeight: FontWeight.w600,
-                          height: 1.35,
-                          color: c.contentPrimary,
-                        ),
-                      ),
-                      if (lines.length == 1) ...[
-                        const SizedBox(height: 5),
-                        Text(
-                          lines.first,
-                          style: t.typography.bodyMuted.copyWith(
-                            fontSize: 13.0,
-                            height: 1.6,
-                            color: c.contentSecondary,
-                          ),
-                        ),
-                      ] else if (lines.length > 1) ...[
-                        const SizedBox(height: 6),
-                        for (var i = 0; i < lines.length; i++) ...[
-                          if (i > 0)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 1, bottom: 6),
-                              child: SizedBox(
-                                height: 0.8,
-                                width: double.infinity,
-                                child: ColoredBox(color: c.borderSubtle),
-                              ),
-                            ),
-                          Padding(
-                            padding: EdgeInsets.only(
-                              bottom: i == lines.length - 1 ? 0 : 6,
-                            ),
-                            child: _buildStructuredLine(
-                              lines[i],
-                              t.typography.bodyMuted.copyWith(
-                                fontSize: 12.5,
-                                height: 1.55,
-                                color: c.contentSecondary,
-                              ),
-                              c.contentPrimary,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ],
+                  child: Text(
+                    title,
+                    style: t.typography.body.copyWith(
+                      fontSize: 14.0,
+                      fontWeight: FontWeight.w600,
+                      height: 1.35,
+                      color: c.contentPrimary,
+                    ),
                   ),
                 ),
               ],
             ),
+            if (lines.length == 1) ...[
+              const SizedBox(height: 6),
+              Text(
+                lines.first,
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: 13.0,
+                  height: 1.6,
+                  color: c.contentSecondary,
+                ),
+              ),
+            ] else if (lines.length > 1) ...[
+              const SizedBox(height: 8),
+              for (var i = 0; i < lines.length; i++) ...[
+                if (i > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1, bottom: 7),
+                    child: SizedBox(
+                      height: 0.8,
+                      width: double.infinity,
+                      child: ColoredBox(color: c.borderSubtle),
+                    ),
+                  ),
+                Padding(
+                  padding: EdgeInsets.only(
+                    bottom: i == lines.length - 1 ? 0 : 7,
+                  ),
+                  child: _buildStructuredLine(
+                    lines[i],
+                    t.typography.bodyMuted.copyWith(
+                      fontSize: 12.5,
+                      height: 1.55,
+                      color: c.contentSecondary,
+                    ),
+                    c.contentPrimary,
+                  ),
+                ),
+              ],
+            ],
             if (actionLabel != null && onAction != null) ...[
               SizedBox(height: sp.sm),
               Wrap(

@@ -398,17 +398,26 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             ],
           ),
           const SizedBox(height: 10),
+          Text(
+            '常用核心组件',
+            style: t.typography.label.copyWith(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: c.contentSecondary,
+            ),
+          ),
+          const SizedBox(height: 6),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
             decoration: BoxDecoration(
               color: c.surfaceSubtle,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: c.borderDefault, width: 0.8),
+              border: Border.all(color: c.borderDefault, width: 0.85),
             ),
             child: OxMagnifyDock(
               itemCount: 4,
-              itemExtent: 58,
-              maxScale: 1.28,
+              itemExtent: 74,
+              maxScale: 1.24,
               maxLift: 6.0,
               onSelect: (idx) {
                 const dockTypes = <OxHomeAppType>[
@@ -421,18 +430,18 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               },
               itemBuilder: (ctx, idx, prominence) {
                 const items = <({IconData icon, String label})>[
-                  (icon: Icons.calendar_today_outlined, label: '日历'),
-                  (icon: Icons.timer_outlined, label: '倒数日'),
-                  (icon: Icons.check_circle_outline_rounded, label: '待办'),
-                  (icon: Icons.sticky_note_2_outlined, label: '便笺'),
+                  (icon: Icons.calendar_today_outlined, label: '+ 日历'),
+                  (icon: Icons.timer_outlined, label: '+ 倒数日'),
+                  (icon: Icons.check_circle_outline_rounded, label: '+ 待办'),
+                  (icon: Icons.sticky_note_2_outlined, label: '+ 便笺'),
                 ];
                 final item = items[idx];
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Container(
-                      width: 34,
-                      height: 34,
+                      width: 36,
+                      height: 36,
                       decoration: BoxDecoration(
                         color: Color.lerp(
                           c.surface,
@@ -453,7 +462,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       alignment: Alignment.center,
                       child: Icon(
                         item.icon,
-                        size: 16,
+                        size: 17,
                         color: Color.lerp(
                           c.contentSecondary,
                           c.accentInk,
@@ -461,11 +470,14 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 4),
                     Text(
                       item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: t.typography.label.copyWith(
-                        fontSize: 10.5,
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w500,
                         color: c.contentPrimary,
                       ),
                     ),
@@ -474,18 +486,34 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               },
             ),
           ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final item in primaryCatalog)
-                _PresetChipButton(
-                  label: '+ ${item.label}',
-                  onTap: () => _addPresetApp(item.type),
-                ),
-            ],
+          const SizedBox(height: 12),
+          Text(
+            '扩展与快捷入口',
+            style: t.typography.label.copyWith(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: c.contentSecondary,
+            ),
           ),
+          const SizedBox(height: 6),
+          for (var r = 0; r < 2; r++) ...[
+            if (r > 0) const SizedBox(height: 8),
+            Row(
+              children: [
+                for (var col = 0; col < 2; col++) ...[
+                  if (col > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: _PresetChipButton(
+                      label: '+ ${primaryCatalog[4 + r * 2 + col].label}',
+                      expanded: true,
+                      onTap: () =>
+                          _addPresetApp(primaryCatalog[4 + r * 2 + col].type),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -543,7 +571,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
         type: OxHomeAppType.note,
         icon: Icons.sticky_note_2_outlined,
         title: '随手便笺',
-        hint: '随写随存轻量灵感笔记',
+        hint: '随手记录轻量灵感',
       ),
     ];
 
@@ -1112,7 +1140,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                     borderRadius: BorderRadius.circular(17),
                     child: Stack(
                       children: [
-                        if (isLinedNote)
+                        if (isLinedNote && app.content.trim().isNotEmpty)
                           Positioned.fill(
                             child: IgnorePointer(
                               child: CustomPaint(
@@ -1227,13 +1255,11 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => setState(() => _weekOffset -= 1),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  child: Text(
-                    '‹',
-                    style: t.typography.body.copyWith(
-                      fontSize: 16,
-                      color: c.inkSecondary,
-                    ),
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(
+                    Icons.chevron_left_rounded,
+                    size: 20,
+                    color: c.contentSecondary,
                   ),
                 ),
               ),
@@ -1244,7 +1270,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 textAlign: TextAlign.center,
                 style: t.typography.resolvedBodyReading.copyWith(
                   fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -1255,13 +1281,11 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => setState(() => _weekOffset += 1),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  child: Text(
-                    '›',
-                    style: t.typography.resolvedBodyReading.copyWith(
-                      fontSize: 16,
-                      color: c.inkSecondary,
-                    ),
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: c.contentSecondary,
                   ),
                 ),
               ),
@@ -1417,7 +1441,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
   }) {
     final c = t.colors;
     final fg = dark ? const Color(0xFFF8F1E1) : c.inkPrimary;
-    final muted = dark ? const Color(0xFFC3B5A1) : c.inkMuted;
+    final muted = dark ? const Color(0xFFD9CFC0) : c.contentSecondary;
     final dotBg = dark ? const Color(0xFF514C3E) : c.surfaceSubtle;
     final todos = _lifeStore.ofModule(OxLifeModule.todos);
     final doneCount = todos.where((e) => e.done).length;
@@ -1435,6 +1459,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   '待办',
                   style: t.typography.label.copyWith(
                     fontSize: 12,
+                    fontWeight: FontWeight.w600,
                     color: muted,
                   ),
                 ),
@@ -1443,26 +1468,38 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 todos.isEmpty ? '0' : '$doneCount/${todos.length}',
                 style: t.typography.resolvedTimestamp.copyWith(
                   fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
                   color: muted,
                 ),
               ),
               if (!_store.isEditing) ...[
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Semantics(
                   button: true,
                   label: '新增待办',
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => _addTodoPrompt(context),
-                    child: Padding(
-                      padding: const EdgeInsets.all(2),
-                      child: Text(
-                        '+',
-                        style: t.typography.body.copyWith(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: fg,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: dark
+                            ? const Color(0x28FFFFFF)
+                            : c.surfaceMuted,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: dark
+                              ? const Color(0x45FFFFFF)
+                              : c.borderDefault,
+                          width: 0.85,
                         ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.add_rounded,
+                        size: 15,
+                        color: fg,
                       ),
                     ),
                   ),
@@ -1566,7 +1603,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       behavior: HitTestBehavior.opaque,
       onTap: _store.isEditing ? null : () => _editNoteSheet(context, app),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 74),
+        constraints: BoxConstraints(minHeight: hasText ? 74 : 52),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1579,7 +1616,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       app.title.isEmpty ? '便笺' : app.title,
                       style: t.typography.label.copyWith(
                         fontSize: 12,
-                        color: c.inkMuted,
+                        fontWeight: FontWeight.w600,
+                        color: c.contentSecondary,
                       ),
                     ),
                   ),
@@ -1587,19 +1625,19 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                     '点按可写',
                     style: t.typography.label.copyWith(
                       fontSize: 11.5,
-                      color: c.inkMuted,
+                      color: c.contentSecondary,
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 7),
+            const SizedBox(height: 6),
             Text(
               hasText ? app.content : '记录本机灵感、待办备忘或工作流摘要…',
               style: t.typography.resolvedBodyReading.copyWith(
                 fontSize: 14,
-                height: 1.85,
-                color: hasText ? c.inkPrimary : c.inkMuted,
+                height: hasText ? 1.85 : 1.5,
+                color: hasText ? c.inkPrimary : c.contentSecondary,
               ),
             ),
           ],
@@ -2126,39 +2164,49 @@ class _PresetChipButton extends StatelessWidget {
   const _PresetChipButton({
     required this.label,
     required this.onTap,
+    this.expanded = false,
   });
 
   final String label;
   final VoidCallback onTap;
+  final bool expanded;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
 
     return Material(
-      color: isPaper ? const Color(0x12211E1B) : c.surfaceSubtle,
-      borderRadius: BorderRadius.circular(999),
+      color: c.surface,
+      borderRadius: t.radius.controlBorderRadius,
       child: InkWell(
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: t.radius.controlBorderRadius,
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 34),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: c.borderDefault, width: 0.8),
+            borderRadius: t.radius.controlBorderRadius,
+            border: Border.all(
+              color: c.borderStrong.withValues(alpha: 0.42),
+              width: 0.9,
+            ),
           ),
+          alignment: expanded ? Alignment.center : null,
           child: Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                label,
-                style: t.typography.body.copyWith(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: c.inkPrimary,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.body.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: c.contentPrimary,
+                  ),
                 ),
               ),
             ],

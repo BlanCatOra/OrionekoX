@@ -497,7 +497,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                               border: Border.all(
                                 color: _muted
                                     ? c.contentPrimary
-                                    : c.contentPrimary.withValues(alpha: 0.14),
+                                    : c.contentPrimary.withValues(
+                                        alpha: isDark ? 0.24 : 0.14,
+                                      ),
                                 width: 1.0,
                               ),
                               boxShadow: <BoxShadow>[
@@ -654,13 +656,16 @@ class _AcousticFlightPainter extends CustomPainter {
     final rightBaseX = rightX + 10.0;
 
     final linePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.68)
+      ..color = inkColor.withValues(alpha: 0.74)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15;
+      ..strokeWidth = 1.25
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
     final innerDetailPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.36)
+      ..color = inkColor.withValues(alpha: 0.50)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.85;
+      ..strokeWidth = 1.05
+      ..strokeCap = StrokeCap.round;
 
     // 左侧听筒发声喇叭线描
     canvas.drawOval(
@@ -691,37 +696,35 @@ class _AcousticFlightPainter extends CustomPainter {
       linePaint,
     );
 
-    // 右侧同构双层抛物面收声碟 + 馈源探针 + 同规格椭圆底座
-    final outerDish = Rect.fromCenter(
-      center: Offset(rightBaseX - 4, midY),
-      width: 40,
-      height: 56,
-    );
-    final innerDish = Rect.fromCenter(
-      center: Offset(rightBaseX - 2, midY),
-      width: 30,
-      height: 44,
-    );
-    canvas.drawArc(outerDish, -math.pi * 0.46, math.pi * 0.92, false, linePaint);
-    canvas.drawArc(innerDish, -math.pi * 0.42, math.pi * 0.84, false, innerDetailPaint);
-    // 抛物面背脊支架与中心馈源探针
+    // 右侧同构双壁闭合抛物面收声碟 + 馈源探针 + 同规格椭圆底座（与左侧统一 1.25px 光学线宽）
+    final dishTopX = rightBaseX + 1.0;
+    final dishBackX = rightBaseX + 19.0;
+    final dishPath = Path()
+      ..moveTo(dishTopX, midY - 24)
+      ..quadraticBezierTo(dishBackX, midY, dishTopX, midY + 24)
+      ..lineTo(dishTopX - 4.5, midY + 22)
+      ..quadraticBezierTo(dishBackX - 6.0, midY, dishTopX - 4.5, midY - 22)
+      ..close();
+    canvas.drawPath(dishPath, Paint()..color = inkColor.withValues(alpha: 0.04));
+    canvas.drawPath(dishPath, linePaint);
+    // 抛物面内膛焦轴与馈源探针
     canvas.drawLine(
-      Offset(rightBaseX + 16, midY),
-      Offset(rightBaseX - 4, midY),
+      Offset(dishBackX - 5.0, midY),
+      Offset(rightBaseX - 5.5, midY),
       innerDetailPaint,
     );
     canvas.drawCircle(
-      Offset(rightBaseX - 4, midY),
-      2.2,
-      Paint()..color = inkColor.withValues(alpha: 0.72),
+      Offset(rightBaseX - 5.5, midY),
+      2.6,
+      Paint()..color = inkColor.withValues(alpha: 0.78),
     );
     canvas.drawLine(
-      Offset(rightBaseX, midY + 25),
-      Offset(rightBaseX, midY + 41),
+      Offset(rightBaseX + 2.0, midY + 21),
+      Offset(rightBaseX + 2.0, midY + 41),
       linePaint,
     );
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(rightBaseX, midY + 43), width: 30, height: 7),
+      Rect.fromCenter(center: Offset(rightBaseX + 2.0, midY + 43), width: 30, height: 7),
       linePaint,
     );
 

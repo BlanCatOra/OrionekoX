@@ -201,7 +201,7 @@ class PresetManagerPanel extends StatelessWidget {
               Expanded(
                 child: OxButton(
                   label: '存为新预设',
-                  tone: OxButtonTone.tintedCapsule,
+                  tone: OxButtonTone.secondary,
                   size: OxButtonSize.compact,
                   expanded: true,
                   onPressed: () => _openSavePresetSheet(context),

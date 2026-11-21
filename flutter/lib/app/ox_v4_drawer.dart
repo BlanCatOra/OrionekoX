@@ -207,14 +207,18 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   button: true,
                   label: '关闭导航',
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(10),
                     onTap: widget.onClose,
                     child: Container(
-                      width: 30,
-                      height: 30,
+                      width: 32,
+                      height: 32,
                       decoration: BoxDecoration(
                         color: c.surfaceMuted,
-                        shape: BoxShape.circle,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: c.borderDefault,
+                          width: 0.85,
+                        ),
                       ),
                       alignment: Alignment.center,
                       child: Icon(
@@ -463,12 +467,12 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onCreateNewTerminal,
                 child: Container(
-                  width: 26,
-                  height: 26,
+                  width: 28,
+                  height: 28,
                   decoration: BoxDecoration(
-                    color: c.surfaceMuted,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: c.borderDefault, width: 0.8),
+                    color: c.surface,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: c.borderDefault, width: 0.9),
                   ),
                   alignment: Alignment.center,
                   child: Icon(
@@ -735,21 +739,17 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             ),
           ),
           if (count.isNotEmpty)
-            Container(
-              constraints: const BoxConstraints(minWidth: 26, minHeight: 22),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: c.surfaceMuted,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: c.borderDefault, width: 0.8),
-              ),
-              alignment: Alignment.center,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Text(
                 count,
                 style: tsBase.copyWith(
-                  fontSize: 11.5,
+                  fontSize: 12.0,
                   fontWeight: FontWeight.w600,
                   color: c.contentSecondary,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
                 ),
               ),
             ),
@@ -801,9 +801,15 @@ class _DrawerSessionItem extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 50),
             decoration: BoxDecoration(
               color: selected
-                  ? c.brandPrimary.withValues(alpha: isDark ? 0.24 : 0.14)
-                  : const Color(0x00000000),
+                  ? c.brandPrimary.withValues(alpha: isDark ? 0.18 : 0.09)
+                  : c.surface,
               borderRadius: t.radius.controlBorderRadius,
+              border: Border.all(
+                color: selected
+                    ? c.brandPrimary.withValues(alpha: isDark ? 0.42 : 0.28)
+                    : c.borderDefault,
+                width: selected ? 1.0 : 0.9,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -811,7 +817,7 @@ class _DrawerSessionItem extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
+                    horizontal: 11,
                     vertical: 10,
                   ),
                   child: Row(
@@ -821,16 +827,22 @@ class _DrawerSessionItem extends StatelessWidget {
                         height: 32,
                         decoration: BoxDecoration(
                           color: selected
-                              ? c.brandPrimary.withValues(
-                                  alpha: isDark ? 0.28 : 0.16,
-                                )
+                              ? (isDark ? c.surfaceElevated : c.surface)
                               : c.surfaceMuted,
                           borderRadius: BorderRadius.circular(9),
+                          border: selected
+                              ? Border.all(
+                                  color: c.brandPrimary.withValues(
+                                    alpha: isDark ? 0.34 : 0.20,
+                                  ),
+                                  width: 0.85,
+                                )
+                              : null,
                         ),
                         alignment: Alignment.center,
                         child: Icon(
                           Icons.chat_bubble_outline_rounded,
-                          size: 17,
+                          size: 16,
                           color: selected ? selectedFg : c.contentSecondary,
                         ),
                       ),

@@ -568,11 +568,15 @@ abstract final class OxSkinProjection {
       elevatedTarget,
       isDark ? 0.06 : 0.45,
     )!;
-    final resolvedSurfaceSubtle = Color.lerp(
-      resolvedCanvas,
-      compositeSurface,
-      0.5,
-    )!;
+    final resolvedSurfaceSubtle = (resolvedBrightness == base.brightness &&
+            rawCanvas.toARGB32() == base.colors.canvas.toARGB32() &&
+            rawSurface.toARGB32() == base.colors.surface.toARGB32())
+        ? base.colors.surfaceSubtle
+        : Color.lerp(
+            resolvedCanvas,
+            compositeSurface,
+            0.5,
+          )!;
 
     // 文字三级颜色：显式指定优先，否则在明暗翻转时自动保证对比度
     Color resolvedInkPrimary;
@@ -593,16 +597,46 @@ abstract final class OxSkinProjection {
           : const Color(0xFF1C1B18);
     }
 
-    final resolvedInkSecondary = Color.lerp(
-      resolvedInkPrimary,
-      compositeSurface,
-      isDark ? 0.28 : 0.34,
-    )!;
-    final resolvedInkMuted = Color.lerp(
-      resolvedInkPrimary,
-      compositeSurface,
-      isDark ? 0.46 : 0.52,
-    )!;
+    final bool sameBaseSurface = resolvedBrightness == base.brightness &&
+        rawCanvas.toARGB32() == base.colors.canvas.toARGB32() &&
+        rawSurface.toARGB32() == base.colors.surface.toARGB32() &&
+        resolvedInkPrimary.toARGB32() == base.colors.inkPrimary.toARGB32();
+
+    Color ensureInkContrast(Color candidate, double minRatio) {
+      var cur = candidate;
+      for (final step in const <double>[0.0, 0.20, 0.38, 0.56, 0.74, 0.90, 1.0]) {
+        final test = Color.lerp(candidate, resolvedInkPrimary, step)!;
+        final crSurf = OxContrastAudit.contrastRatio(test, compositeSurface);
+        final crCanv = OxContrastAudit.contrastRatio(test, resolvedCanvas);
+        if (crSurf >= minRatio && crCanv >= minRatio) {
+          cur = test;
+          break;
+        }
+        cur = test;
+      }
+      return cur;
+    }
+
+    final resolvedInkSecondary = sameBaseSurface
+        ? ensureInkContrast(base.colors.inkSecondary, 5.5)
+        : ensureInkContrast(
+            Color.lerp(
+              resolvedInkPrimary,
+              compositeSurface,
+              isDark ? 0.24 : 0.28,
+            )!,
+            5.5,
+          );
+    final resolvedInkMuted = sameBaseSurface
+        ? ensureInkContrast(base.colors.inkMuted, 4.6)
+        : ensureInkContrast(
+            Color.lerp(
+              resolvedInkPrimary,
+              compositeSurface,
+              isDark ? 0.34 : 0.38,
+            )!,
+            4.6,
+          );
 
     // 强调色与关联角色
     final resolvedAccent = Color(effectiveCfg.accentHex);
@@ -646,14 +680,18 @@ abstract final class OxSkinProjection {
       docSuccess = OxColorParser.tryParse(docColors['success']);
     }
 
-    final resolvedSurfaceTinted = isDark
-        ? resolvedAccent.withValues(alpha: 0.16)
-        : Color.lerp(compositeSurface, resolvedAccent, 0.08)!;
-    final resolvedSurfaceMuted = Color.lerp(
-      resolvedCanvas,
-      compositeSurface,
-      isDark ? 0.65 : 0.42,
-    )!;
+    final resolvedSurfaceTinted = sameBaseSurface
+        ? base.colors.surfaceTinted
+        : (isDark
+            ? resolvedAccent.withValues(alpha: 0.16)
+            : Color.lerp(compositeSurface, resolvedAccent, 0.08)!);
+    final resolvedSurfaceMuted = sameBaseSurface
+        ? base.colors.surfaceMuted
+        : Color.lerp(
+            resolvedCanvas,
+            resolvedInkPrimary,
+            isDark ? 0.10 : 0.06,
+          )!;
     final resolvedBorderSubtle = isDark
         ? resolvedInkPrimary.withValues(alpha: 0.09)
         : resolvedInkPrimary.withValues(alpha: 0.10);
