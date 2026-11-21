@@ -1,6 +1,6 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -20,11 +20,11 @@ class OxSegmentItem<T> {
   final IconData? icon;
 }
 
-/// 统一带弹簧滑块动效的分段切换控件。
+/// 统一带液态导航指示器（[OxLiquidIndicator]）的分段切换控件。
 ///
-/// 选项数量 <= 4 且窄屏不发生文字截断时显示连续滑动弹簧胶囊栏；
-/// 选项较多或大字号窄屏下自动切换为等高圆角包裹标签组，确保零溢出且完整可读。
-class OxSegmentedControl<T> extends StatefulWidget {
+/// 切换时滑块先沿运动方向拉伸最多 40%，随后收缩并带约 8% 回弹（320ms 连续动作）；
+/// 选项超过 4 项或窄屏大字号下自动降级为等高圆角胶囊组，保证零溢出。
+class OxSegmentedControl<T> extends StatelessWidget {
   const OxSegmentedControl({
     super.key,
     required this.items,
@@ -38,61 +38,9 @@ class OxSegmentedControl<T> extends StatefulWidget {
   final ValueChanged<T> onChanged;
   final bool allowSlidingBar;
 
-  @override
-  State<OxSegmentedControl<T>> createState() => _OxSegmentedControlState<T>();
-}
-
-class _OxSegmentedControlState<T> extends State<OxSegmentedControl<T>>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _slideCtrl;
-  double _fromIndex = 0.0;
-  double _toIndex = 0.0;
-
   int get _activeIndex {
-    final idx =
-        widget.items.indexWhere((element) => element.value == widget.selectedValue);
+    final idx = items.indexWhere((element) => element.value == selectedValue);
     return idx >= 0 ? idx : 0;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _fromIndex = _activeIndex.toDouble();
-    _toIndex = _fromIndex;
-    _slideCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 240),
-      value: 1.0,
-    );
-  }
-
-  @override
-  void didUpdateWidget(OxSegmentedControl<T> oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final nextIdx = _activeIndex.toDouble();
-    if ((nextIdx - _toIndex).abs() > 0.001) {
-      final motion = OxMotionScope.of(context);
-      _fromIndex = _currentIndex;
-      _toIndex = nextIdx;
-      final duration = motion.scale(const Duration(milliseconds: 240));
-      if (duration == Duration.zero) {
-        _slideCtrl.value = 1.0;
-      } else {
-        _slideCtrl.duration = duration;
-        _slideCtrl.forward(from: 0.0);
-      }
-    }
-  }
-
-  double get _currentIndex {
-    final v = Curves.easeOutBack.transform(_slideCtrl.value.clamp(0.0, 1.0));
-    return ui.lerpDouble(_fromIndex, _toIndex, v) ?? _toIndex;
-  }
-
-  @override
-  void dispose() {
-    _slideCtrl.dispose();
-    super.dispose();
   }
 
   bool _canFitSlidingBar(
@@ -100,14 +48,14 @@ class _OxSegmentedControlState<T> extends State<OxSegmentedControl<T>>
     OxThemeTokens t,
     double maxWidth,
   ) {
-    if (!widget.allowSlidingBar ||
-        widget.items.isEmpty ||
-        widget.items.length > 4 ||
+    if (!allowSlidingBar ||
+        items.isEmpty ||
+        items.length > 4 ||
         !maxWidth.isFinite) {
       return false;
     }
     const double innerPad = 6.0;
-    final double slotWidth = (maxWidth - innerPad) / widget.items.length;
+    final double slotWidth = (maxWidth - innerPad) / items.length;
     if (slotWidth < 68.0) return false;
 
     final TextScaler scaler = MediaQuery.textScalerOf(context);
@@ -117,7 +65,7 @@ class _OxSegmentedControlState<T> extends State<OxSegmentedControl<T>>
       fontWeight: FontWeight.w600,
     );
 
-    for (final item in widget.items) {
+    for (final item in items) {
       final painter = TextPainter(
         text: TextSpan(text: item.label, style: probeStyle),
         maxLines: 1,
@@ -133,7 +81,7 @@ class _OxSegmentedControlState<T> extends State<OxSegmentedControl<T>>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.items.isEmpty) return const SizedBox.shrink();
+    if (items.isEmpty) return const SizedBox.shrink();
     final t = OxThemeScope.of(context);
 
     return LayoutBuilder(
@@ -142,9 +90,9 @@ class _OxSegmentedControlState<T> extends State<OxSegmentedControl<T>>
           return _buildSlidingBar(context, t, constraints.maxWidth);
         }
         return OxChoiceChipGroup<T>(
-          items: widget.items,
-          selectedValue: widget.selectedValue,
-          onChanged: widget.onChanged,
+          items: items,
+          selectedValue: selectedValue,
+          onChanged: onChanged,
         );
       },
     );
@@ -157,19 +105,12 @@ class _OxSegmentedControlState<T> extends State<OxSegmentedControl<T>>
   ) {
     final c = t.colors;
     final motion = OxMotionScope.of(context);
-    final isPaper = t.id == 'paper_ink';
-    final int count = widget.items.length;
+    final int count = items.length;
     const double trackPad = 3.0;
     const double visualTrackH = 38.0;
     final double innerW = math.max(0.0, totalWidth - trackPad * 2);
     final double slotW = innerW / count;
-
-    final trackBg = isPaper ? const Color(0xFFEFE9DD) : c.surfaceSubtle;
-    final trackBorder = isPaper ? const Color(0xFFE2D8C8) : c.border;
-    final thumbBg = isPaper ? const Color(0xFFFFFCF7) : c.surfaceElevated;
-    final thumbBorder = isPaper
-        ? const Color(0x18241E18)
-        : c.accent.withValues(alpha: 0.35);
+    final double targetStart = _activeIndex * slotW;
 
     return Semantics(
       container: true,
@@ -181,40 +122,37 @@ class _OxSegmentedControlState<T> extends State<OxSegmentedControl<T>>
             height: visualTrackH + trackPad * 2,
             padding: const EdgeInsets.all(trackPad),
             decoration: BoxDecoration(
-              color: trackBg,
-              borderRadius: BorderRadius.circular(13),
-              border: Border.all(color: trackBorder),
+              color: c.surfaceMuted,
+              borderRadius: t.radius.controlBorderRadius,
+              border: Border.all(
+                color: c.borderDefault,
+                width: t.components.borderThin,
+              ),
             ),
             child: Stack(
-              children: [
-                AnimatedBuilder(
-                  animation: _slideCtrl,
-                  builder: (context, _) {
-                    final idx = _currentIndex.clamp(0.0, (count - 1).toDouble());
-                    final travel = (_toIndex - _fromIndex).abs();
-                    final stretch = math.sin(_slideCtrl.value * math.pi) *
-                        math.min(10.0, travel * 4.5);
-                    final double left = (idx * slotW - stretch * 0.5)
-                        .clamp(0.0, math.max(0.0, innerW - slotW))
-                        .toDouble();
-                    final double pillW = (slotW + stretch)
-                        .clamp(slotW, math.max(slotW, innerW - left))
-                        .toDouble();
+              children: <Widget>[
+                OxLiquidIndicator(
+                  targetStart: targetStart,
+                  baseExtent: slotW,
+                  minBound: 0.0,
+                  maxBound: innerW,
+                  builder: (context, span) {
                     return Positioned(
-                      left: left,
+                      left: span.start,
                       top: 0,
                       bottom: 0,
-                      width: pillW,
+                      width: span.extent,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: thumbBg,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: thumbBorder, width: 0.8),
-                          boxShadow: [
+                          color: c.surfaceElevated,
+                          borderRadius: t.radius.chipBorderRadius,
+                          border: Border.all(
+                            color: c.brandPrimary.withValues(alpha: 0.24),
+                            width: 0.85,
+                          ),
+                          boxShadow: <BoxShadow>[
                             BoxShadow(
-                              color: isPaper
-                                  ? const Color(0x142A2118)
-                                  : const Color(0x2E000000),
+                              color: c.shadowColor,
                               blurRadius: 8,
                               offset: const Offset(0, 2),
                             ),
@@ -225,20 +163,20 @@ class _OxSegmentedControlState<T> extends State<OxSegmentedControl<T>>
                   },
                 ),
                 Row(
-                  children: [
-                    for (final item in widget.items)
+                  children: <Widget>[
+                    for (final item in items)
                       Expanded(
                         child: _SegmentSlotButton(
                           label: item.label,
                           icon: item.icon,
-                          selected: item.value == widget.selectedValue,
+                          selected: item.value == selectedValue,
                           onTap: () {
-                            if (item.value == widget.selectedValue) return;
+                            if (item.value == selectedValue) return;
                             OxHaptics.trigger(
                               OxHapticKind.select,
                               enabled: motion.hapticsEnabled,
                             );
-                            widget.onChanged(item.value);
+                            onChanged(item.value);
                           },
                         ),
                       ),
@@ -284,12 +222,12 @@ class _SegmentSlotButton extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (icon != null) ...[
+                children: <Widget>[
+                  if (icon != null) ...<Widget>[
                     Icon(
                       icon,
                       size: 14,
-                      color: selected ? c.accent : c.inkSecondary,
+                      color: selected ? c.brandPrimary : c.contentSecondary,
                     ),
                     const SizedBox(width: 4),
                   ],
@@ -302,7 +240,7 @@ class _SegmentSlotButton extends StatelessWidget {
                         fontSize: 13,
                         height: 1.2,
                         fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                        color: selected ? c.inkPrimary : c.inkSecondary,
+                        color: selected ? c.contentPrimary : c.contentSecondary,
                       ),
                     ),
                   ),
@@ -340,7 +278,7 @@ class OxChoiceChipGroup<T> extends StatelessWidget {
       spacing: sp.sm,
       runSpacing: sp.sm,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
+      children: <Widget>[
         for (final item in items)
           _ChoiceChipItem(
             label: item.label,
@@ -371,29 +309,52 @@ class _ChoiceChipItem extends StatefulWidget {
   State<_ChoiceChipItem> createState() => _ChoiceChipItemState();
 }
 
-class _ChoiceChipItemState extends State<_ChoiceChipItem> {
-  bool _pressed = false;
+class _ChoiceChipItemState extends State<_ChoiceChipItem>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _scaleCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _scaleCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
+  }
+
+  @override
+  void dispose() {
+    _scaleCtrl.dispose();
+    super.dispose();
+  }
+
+  void _pressDown(OxMotionConfig motion) {
+    if (!motion.physicsEnabled) return;
+    _scaleCtrl.animateTo(
+      0.965,
+      duration: motion.microDuration,
+      curve: OxMotionSpec.microCurve,
+    );
+  }
+
+  void _release(OxMotionConfig motion) {
+    if (!motion.physicsEnabled) {
+      _scaleCtrl.value = 1.0;
+      return;
+    }
+    _scaleCtrl.animateWith(
+      SpringSimulation(OxMotionSpec.snappySpring, _scaleCtrl.value, 1.0, 0.7),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final motion = OxMotionScope.of(context);
-    final isPaper = t.id == 'paper_ink';
 
-    final bg = widget.selected
-        ? (isPaper ? const Color(0xFFFDF8F0) : c.accentSoft)
-        : (isPaper ? const Color(0xFFF1EBE0) : c.surfaceSubtle);
+    final bg = widget.selected ? c.surfaceTinted : c.surfaceMuted;
     final borderColor = widget.selected
-        ? c.accent.withValues(alpha: 0.72)
-        : (isPaper ? const Color(0xFFE0D6C6) : c.border);
-    final fg = widget.selected
-        ? (isPaper ? const Color(0xFF7B311B) : c.accent)
-        : c.inkPrimary;
-
-    final scaleDur = _pressed
-        ? motion.scale(const Duration(milliseconds: 90))
-        : motion.scale(const Duration(milliseconds: 180));
+        ? c.brandPrimary.withValues(alpha: 0.68)
+        : c.borderDefault;
+    final fg = widget.selected ? c.accentInk : c.contentPrimary;
 
     return Semantics(
       button: true,
@@ -402,9 +363,9 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem> {
       child: ExcludeSemantics(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
+          onTapDown: (_) => _pressDown(motion),
+          onTapUp: (_) => _release(motion),
+          onTapCancel: () => _release(motion),
           onTap: () {
             OxHaptics.trigger(
               OxHapticKind.select,
@@ -416,27 +377,32 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem> {
             constraints: const BoxConstraints(minHeight: 42.0),
             child: Center(
               widthFactor: 1.0,
-              child: AnimatedScale(
-                scale: (_pressed && scaleDur > Duration.zero) ? 0.965 : 1.0,
-                duration: scaleDur,
-                curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
+              child: AnimatedBuilder(
+                animation: _scaleCtrl,
+                builder: (context, child) {
+                  final s = motion.physicsEnabled
+                      ? _scaleCtrl.value.clamp(0.92, 1.06)
+                      : 1.0;
+                  if ((s - 1.0).abs() < 0.0005) return child!;
+                  return Transform.scale(scale: s, child: child);
+                },
                 child: AnimatedContainer(
-                  duration: motion.scale(const Duration(milliseconds: 160)),
-                  curve: Curves.easeOutCubic,
+                  duration: motion.microDuration,
+                  curve: OxMotionSpec.microCurve,
                   constraints: const BoxConstraints(minHeight: 34.0),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
                   decoration: BoxDecoration(
                     color: bg,
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: t.radius.controlBorderRadius,
                     border: Border.all(
                       color: borderColor,
-                      width: 1.0,
+                      width: t.components.borderThin,
                     ),
                     boxShadow: widget.selected
-                        ? [
+                        ? <BoxShadow>[
                             BoxShadow(
-                              color: c.accent.withValues(alpha: 0.10),
+                              color: c.brandPrimary.withValues(alpha: 0.10),
                               blurRadius: 8,
                               offset: const Offset(0, 2),
                             ),
@@ -445,8 +411,8 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem> {
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (widget.icon != null) ...[
+                    children: <Widget>[
+                      if (widget.icon != null) ...<Widget>[
                         Icon(widget.icon, size: 14, color: fg),
                         const SizedBox(width: 5),
                       ],

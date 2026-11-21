@@ -1,6 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
-/// 语义化颜色令牌，覆盖背景、阅读面、操作面、文字三级、边线、选中、焦点与状态角色。
+import 'ox_palette.dart';
+
+/// 语义化颜色令牌（Semantic Token Layer）。
+///
+/// 覆盖页面表面（surface）、文字层级（content）、品牌强调（brand）、
+/// 状态反馈（status）、边线（border）、浮层玻璃与交互控件角色。
+/// 组件层只引用本类的语义令牌，不直接硬编码原始色板值。
 @immutable
 class OxColorTokens {
   const OxColorTokens({
@@ -23,13 +29,24 @@ class OxColorTokens {
     required this.glassFallback,
     required this.glassBorder,
     required this.glassHighlight,
-    this.readingSurface = const Color(0xFF14171E),
-    this.actionSurface = const Color(0xCC1E222E),
-    this.focusRing = const Color(0xFF6BA6FF),
-    this.selectionBg = const Color(0x2E6BA6FF),
-    this.disabledInk = const Color(0xFF5D6474),
-    this.disabledBg = const Color(0xFF1A1D24),
-    this.info = const Color(0xFF60A5FA),
+    this.readingSurface = OxPalette.obsidianReadingSurface,
+    this.actionSurface = OxPalette.obsidianActionSurface,
+    this.focusRing = OxPalette.obsidianAccent,
+    this.selectionBg = OxPalette.obsidianSelectionBg,
+    this.disabledInk = OxPalette.obsidianDisabledInk,
+    this.disabledBg = OxPalette.obsidianDisabledBg,
+    this.info = OxPalette.obsidianAccent,
+    this.surfaceOverlay = OxPalette.obsidianSurfaceOverlay,
+    this.surfaceTinted = OxPalette.obsidianSurfaceTinted,
+    this.surfaceMuted = OxPalette.obsidianSurfaceMuted,
+    this.borderSubtle = OxPalette.obsidianBorderSubtle,
+    this.accentInk = OxPalette.obsidianAccent,
+    this.controlTrack = OxPalette.obsidianControlTrack,
+    this.controlThumb = OxPalette.paperControlThumb,
+    this.rimHighlight = OxPalette.obsidianRimHighlight,
+    this.shadowColor = OxPalette.obsidianShadow,
+    this.railSurface = OxPalette.obsidianRailSurface,
+    this.railDivider = OxPalette.obsidianRailDivider,
   });
 
   final Color canvas;
@@ -73,6 +90,52 @@ class OxColorTokens {
   /// 提示信息状态色。
   final Color info;
 
+  /// 半透明遮罩层颜色（对应 color.surface.overlay）。
+  final Color surfaceOverlay;
+
+  /// 强调着色胶囊、选中面板与高亮卡片底色。
+  final Color surfaceTinted;
+
+  /// 次要控件底色（次级按钮、分段控件轨道、轻底色输入框）。
+  final Color surfaceMuted;
+
+  /// 极浅分隔线与低存在感边框（对应 color.border.subtle）。
+  final Color borderSubtle;
+
+  /// 着色浅底上的高对比强调文字颜色。
+  final Color accentInk;
+
+  /// 开关等控件未选中态轨道底色。
+  final Color controlTrack;
+
+  /// 开关等控件滑块颜色。
+  final Color controlThumb;
+
+  /// 卡片顶部细微光学高光线颜色。
+  final Color rimHighlight;
+
+  /// 卡片与弹层阴影基色。
+  final Color shadowColor;
+
+  /// 侧栏导航轨底色。
+  final Color railSurface;
+
+  /// 侧栏导航轨分组分隔线颜色。
+  final Color railDivider;
+
+  // ── 标准语义别名（对齐 color.surface / content / brand / status / border） ─
+  Color get surfaceDefault => canvas;
+  Color get contentPrimary => inkPrimary;
+  Color get contentSecondary => inkSecondary;
+  Color get contentDisabled => disabledInk;
+  Color get brandPrimary => accent;
+  Color get brandSecondary => accentSoft;
+  Color get statusSuccess => success;
+  Color get statusWarning => warning;
+  Color get statusError => danger;
+  Color get statusInfo => info;
+  Color get borderDefault => border;
+
   OxColorTokens copyWith({
     Color? canvas,
     Color? surface,
@@ -100,6 +163,17 @@ class OxColorTokens {
     Color? disabledInk,
     Color? disabledBg,
     Color? info,
+    Color? surfaceOverlay,
+    Color? surfaceTinted,
+    Color? surfaceMuted,
+    Color? borderSubtle,
+    Color? accentInk,
+    Color? controlTrack,
+    Color? controlThumb,
+    Color? rimHighlight,
+    Color? shadowColor,
+    Color? railSurface,
+    Color? railDivider,
   }) {
     return OxColorTokens(
       canvas: canvas ?? this.canvas,
@@ -128,6 +202,17 @@ class OxColorTokens {
       disabledInk: disabledInk ?? this.disabledInk,
       disabledBg: disabledBg ?? this.disabledBg,
       info: info ?? this.info,
+      surfaceOverlay: surfaceOverlay ?? this.surfaceOverlay,
+      surfaceTinted: surfaceTinted ?? this.surfaceTinted,
+      surfaceMuted: surfaceMuted ?? this.surfaceMuted,
+      borderSubtle: borderSubtle ?? this.borderSubtle,
+      accentInk: accentInk ?? this.accentInk,
+      controlTrack: controlTrack ?? this.controlTrack,
+      controlThumb: controlThumb ?? this.controlThumb,
+      rimHighlight: rimHighlight ?? this.rimHighlight,
+      shadowColor: shadowColor ?? this.shadowColor,
+      railSurface: railSurface ?? this.railSurface,
+      railDivider: railDivider ?? this.railDivider,
     );
   }
 
@@ -159,6 +244,17 @@ class OxColorTokens {
       disabledInk: Color.lerp(disabledInk, other.disabledInk, t)!,
       disabledBg: Color.lerp(disabledBg, other.disabledBg, t)!,
       info: Color.lerp(info, other.info, t)!,
+      surfaceOverlay: Color.lerp(surfaceOverlay, other.surfaceOverlay, t)!,
+      surfaceTinted: Color.lerp(surfaceTinted, other.surfaceTinted, t)!,
+      surfaceMuted: Color.lerp(surfaceMuted, other.surfaceMuted, t)!,
+      borderSubtle: Color.lerp(borderSubtle, other.borderSubtle, t)!,
+      accentInk: Color.lerp(accentInk, other.accentInk, t)!,
+      controlTrack: Color.lerp(controlTrack, other.controlTrack, t)!,
+      controlThumb: Color.lerp(controlThumb, other.controlThumb, t)!,
+      rimHighlight: Color.lerp(rimHighlight, other.rimHighlight, t)!,
+      shadowColor: Color.lerp(shadowColor, other.shadowColor, t)!,
+      railSurface: Color.lerp(railSurface, other.railSurface, t)!,
+      railDivider: Color.lerp(railDivider, other.railDivider, t)!,
     );
   }
 }
@@ -571,16 +667,18 @@ class OxGlassTokens {
   }
 }
 
-/// 动效时序令牌（毫秒）。
+/// 动效时序令牌（毫秒）：对齐微交互 150ms、展开收起 220ms、页面转场 280ms、加载 800ms。
 @immutable
 class OxMotionTokens {
   const OxMotionTokens({
-    this.stateMs = 120,
-    this.selectionMs = 180,
-    this.pageEntranceMs = 220,
-    this.saveFeedbackMs = 160,
-    this.errorMs = 240,
-    this.dismissMs = 180,
+    this.stateMs = 150,
+    this.selectionMs = 150,
+    this.pageEntranceMs = 280,
+    this.saveFeedbackMs = 150,
+    this.errorMs = 220,
+    this.dismissMs = 220,
+    this.loadingCycleMs = 800,
+    this.liquidIndicatorMs = 320,
   });
 
   final int stateMs;
@@ -589,6 +687,8 @@ class OxMotionTokens {
   final int saveFeedbackMs;
   final int errorMs;
   final int dismissMs;
+  final int loadingCycleMs;
+  final int liquidIndicatorMs;
 
   OxMotionTokens withMotionOverrides({
     required bool enabled,
@@ -596,7 +696,7 @@ class OxMotionTokens {
     double durationScale = 1.0,
     int? baseDurationMs,
   }) {
-    if (!enabled || reduceMotion) {
+    if (!enabled) {
       return const OxMotionTokens(
         stateMs: 0,
         selectionMs: 0,
@@ -604,6 +704,20 @@ class OxMotionTokens {
         saveFeedbackMs: 0,
         errorMs: 0,
         dismissMs: 0,
+        loadingCycleMs: 0,
+        liquidIndicatorMs: 0,
+      );
+    }
+    if (reduceMotion) {
+      return const OxMotionTokens(
+        stateMs: 75,
+        selectionMs: 75,
+        pageEntranceMs: 100,
+        saveFeedbackMs: 75,
+        errorMs: 0,
+        dismissMs: 0,
+        loadingCycleMs: 800,
+        liquidIndicatorMs: 0,
       );
     }
     final baseFactor = baseDurationMs == null
@@ -618,6 +732,8 @@ class OxMotionTokens {
       saveFeedbackMs: (saveFeedbackMs * k).round(),
       errorMs: (errorMs * k).round(),
       dismissMs: (dismissMs * k).round(),
+      loadingCycleMs: (loadingCycleMs * k).round(),
+      liquidIndicatorMs: (liquidIndicatorMs * k).round(),
     );
   }
 }
@@ -662,9 +778,7 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
       cardShadows ??
       [
         BoxShadow(
-          color: brightness == Brightness.dark
-              ? const Color(0x28000000)
-              : const Color(0x0D1C1712),
+          color: colors.shadowColor,
           blurRadius: 18,
           offset: const Offset(0, 6),
         ),
@@ -681,33 +795,13 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
     }
     return copyWith(
       typography: scaledType,
-      colors: OxColorTokens(
-        canvas: colors.canvas,
-        surface: colors.surface,
-        surfaceElevated: colors.surfaceElevated,
-        surfaceSubtle: colors.surfaceSubtle,
-        inkPrimary: colors.inkPrimary,
+      colors: colors.copyWith(
         inkSecondary: colors.inkPrimary,
         inkMuted: colors.inkSecondary,
-        accent: colors.accent,
-        accentOn: colors.accentOn,
-        accentSoft: colors.accentSoft,
         border: colors.borderStrong,
+        borderSubtle: colors.borderStrong,
         borderStrong: colors.inkSecondary,
-        danger: colors.danger,
-        success: colors.success,
-        warning: colors.warning,
-        glassTint: colors.glassTint,
-        glassFallback: colors.glassFallback,
         glassBorder: colors.borderStrong,
-        glassHighlight: colors.glassHighlight,
-        readingSurface: colors.readingSurface,
-        actionSurface: colors.actionSurface,
-        focusRing: colors.focusRing,
-        selectionBg: colors.selectionBg,
-        disabledInk: colors.disabledInk,
-        disabledBg: colors.disabledBg,
-        info: colors.info,
       ),
     );
   }

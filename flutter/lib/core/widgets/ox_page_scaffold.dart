@@ -1,8 +1,11 @@
+import 'dart:async' show unawaited;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
+import 'package:orionekox/core/widgets/ox_unsaved_guard.dart';
 
 /// 供 OxShell 向下传递二级路由返回回调，使 OxPageScaffold 及自建顶栏页在壳内也能显示返回箭头。
 class OxShellPopScope extends InheritedWidget {
@@ -26,7 +29,7 @@ class OxShellPopScope extends InheritedWidget {
   }
 }
 
-/// 统一二级页面顶栏返回控件，自动兼容 [Navigator] 与 [OxShellPopScope]。
+/// 统一二级页面顶栏返回控件，自动兼容 [Navigator]、[OxShellPopScope] 与 [OxPopGuardScope]。
 class OxTopBarBackAction extends StatelessWidget {
   const OxTopBarBackAction({
     super.key,
@@ -45,11 +48,16 @@ class OxTopBarBackAction extends StatelessWidget {
     return navCanPop || (shellPop != null && shellPop.canPop);
   }
 
-  static void popContext(BuildContext context) {
+  static Future<void> popContext(BuildContext context) async {
     final nav = Navigator.maybeOf(context);
     if (nav != null && nav.canPop()) {
-      nav.maybePop();
+      await nav.maybePop();
       return;
+    }
+    final guard = OxPopGuardScope.maybeOf(context);
+    if (guard != null && guard.hasGuards) {
+      final allowed = await guard.confirmCanPop();
+      if (!allowed || !context.mounted) return;
     }
     final shellPop = OxShellPopScope.maybeOf(context);
     if (shellPop != null && shellPop.canPop) {
@@ -58,15 +66,19 @@ class OxTopBarBackAction extends StatelessWidget {
   }
 
   /// 供 [SliverAppBar.leading] 使用的可空返回按钮。
-  static Widget? maybeLeading(BuildContext context, {Color? color}) {
-    if (!canPopContext(context)) return null;
-    final c = color ?? OxThemeScope.of(context).colors.inkPrimary;
+  static Widget? maybeLeading(
+    BuildContext context, {
+    Color? color,
+    VoidCallback? onBack,
+  }) {
+    if (onBack == null && !canPopContext(context)) return null;
+    final c = color ?? OxThemeScope.of(context).colors.contentPrimary;
     return Semantics(
       button: true,
       label: '返回',
       child: InkWell(
         borderRadius: BorderRadius.circular(22),
-        onTap: () => popContext(context),
+        onTap: onBack ?? () => unawaited(popContext(context)),
         child: SizedBox(
           width: 44,
           height: 44,
@@ -82,7 +94,7 @@ class OxTopBarBackAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final canPop = onBack != null || canPopContext(context);
     if (!canPop) return const SizedBox.shrink();
-    final c = color ?? OxThemeScope.of(context).colors.inkPrimary;
+    final c = color ?? OxThemeScope.of(context).colors.contentPrimary;
 
     return Padding(
       padding: EdgeInsets.only(right: rightSpacing),
@@ -91,7 +103,7 @@ class OxTopBarBackAction extends StatelessWidget {
         label: '返回',
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: onBack ?? () => popContext(context),
+          onTap: onBack ?? () => unawaited(popContext(context)),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 38, minHeight: 44),
             child: Align(
@@ -109,6 +121,7 @@ class OxTopBarBackAction extends StatelessWidget {
   }
 }
 
+/// 统一二级页面脚手架：语义令牌顶栏、返回守卫衔接与标准下拉刷新支持。
 class OxPageScaffold extends StatelessWidget {
   const OxPageScaffold({
     super.key,
@@ -117,6 +130,7 @@ class OxPageScaffold extends StatelessWidget {
     this.trailing,
     this.showBack = true,
     this.onBack,
+    this.onRefresh,
     required this.children,
   });
 
@@ -125,6 +139,7 @@ class OxPageScaffold extends StatelessWidget {
   final Widget? trailing;
   final bool showBack;
   final VoidCallback? onBack;
+  final Future<void> Function()? onRefresh;
   final List<Widget> children;
 
   @override
@@ -132,6 +147,31 @@ class OxPageScaffold extends StatelessWidget {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final isTerminal = t.id == 'terminal_mono';
+
+    final listView = ListView(
+      physics: onRefresh != null ? const AlwaysScrollableScrollPhysics() : null,
+      padding: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        sp.md,
+        sp.pageHorizontal,
+        sp.pageHorizontal,
+      ),
+      children: <Widget>[
+        ...children,
+        SizedBox(
+          height: OxKeyboardGeometry.of(context).scrollBottomPadding(sp.xl),
+        ),
+      ],
+    );
+
+    final Widget scrollBody = onRefresh == null
+        ? listView
+        : RefreshIndicator(
+            color: t.colors.brandPrimary,
+            backgroundColor: t.colors.surfaceElevated,
+            onRefresh: onRefresh!,
+            child: listView,
+          );
 
     return SizedBox.expand(
       child: DecoratedBox(
@@ -144,7 +184,7 @@ class OxPageScaffold extends StatelessWidget {
           body: Container(
             color: const Color(0x00000000),
             child: Stack(
-              children: [
+              children: <Widget>[
                 if (isTerminal)
                   const Positioned.fill(
                     child: IgnorePointer(
@@ -155,26 +195,10 @@ class OxPageScaffold extends StatelessWidget {
                   ),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+                  children: <Widget>[
                     _buildTopBar(context, t),
                     Expanded(
-                      child: RepaintBoundary(
-                        child: ListView(
-                          padding: EdgeInsets.fromLTRB(
-                            sp.pageHorizontal,
-                            sp.md,
-                            sp.pageHorizontal,
-                            sp.pageHorizontal,
-                          ),
-                          children: [
-                            ...children,
-                            SizedBox(
-                              height: OxKeyboardGeometry.of(context)
-                                  .scrollBottomPadding(sp.xl),
-                            ),
-                          ],
-                        ),
-                      ),
+                      child: RepaintBoundary(child: scrollBody),
                     ),
                   ],
                 ),
@@ -189,7 +213,6 @@ class OxPageScaffold extends StatelessWidget {
   Widget _buildTopBar(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
-    final isPaper = t.id == 'paper_ink';
     final shellPop = OxShellPopScope.maybeOf(context);
     final navCanPop = Navigator.of(context).canPop();
     final canPop = showBack &&
@@ -205,25 +228,28 @@ class OxPageScaffold extends StatelessWidget {
         6,
       ),
       decoration: BoxDecoration(
-        color: isPaper ? const Color(0xEBFAF8F2) : c.surface,
+        color: c.actionSurface,
         border: Border(
-          bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+          bottom: BorderSide(
+            color: c.borderDefault.withValues(alpha: 0.78),
+            width: t.components.borderThin,
+          ),
         ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
+        children: <Widget>[
           if (canPop || onBack != null)
             OxTopBarBackAction(
               onBack: onBack,
-              color: c.inkPrimary,
+              color: c.contentPrimary,
               rightSpacing: sp.xs,
             ),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+              children: <Widget>[
                 Text(
                   title,
                   style: t.typography.topBarTitle.copyWith(
@@ -233,7 +259,7 @@ class OxPageScaffold extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 1),
                   Text(
                     subtitle!,
@@ -245,7 +271,7 @@ class OxPageScaffold extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null) ...[
+          if (trailing != null) ...<Widget>[
             SizedBox(width: sp.sm),
             trailing!,
           ],

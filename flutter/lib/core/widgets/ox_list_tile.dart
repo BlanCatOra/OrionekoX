@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
+/// 统一列表行控件：语义令牌着色、150ms 微交互反馈、标准长按菜单回调与危险操作高亮。
 class OxListTile extends StatefulWidget {
   const OxListTile({
     super.key,
@@ -11,7 +12,9 @@ class OxListTile extends StatefulWidget {
     this.leading,
     this.trailing,
     this.onTap,
+    this.onLongPress,
     this.selected = false,
+    this.destructive = false,
     this.showDivider = true,
     this.showChevron = false,
   });
@@ -21,7 +24,9 @@ class OxListTile extends StatefulWidget {
   final Widget? leading;
   final Widget? trailing;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final bool selected;
+  final bool destructive;
   final bool showDivider;
   final bool showChevron;
 
@@ -38,29 +43,34 @@ class _OxListTileState extends State<OxListTile> {
     final sp = t.spacing;
     final c = t.colors;
     final motion = OxMotionScope.of(context);
-    final hasTap = widget.onTap != null;
+    final hasTap = widget.onTap != null || widget.onLongPress != null;
+
+    final Color titleColor = widget.destructive
+        ? c.statusError
+        : (widget.selected ? c.brandPrimary : c.contentPrimary);
 
     final rowContent = ConstrainedBox(
       constraints: BoxConstraints(minHeight: t.components.rowMinHeight),
       child: AnimatedContainer(
-        duration: motion.scale(const Duration(milliseconds: 110)),
+        duration: motion.microDuration,
+        curve: OxMotionSpec.microCurve,
         color: _pressed && hasTap
-            ? c.inkPrimary.withValues(alpha: 0.045)
+            ? c.contentPrimary.withValues(alpha: 0.045)
             : (widget.selected
-                ? c.accentSoft.withValues(alpha: 0.55)
+                ? c.brandSecondary.withValues(alpha: 0.55)
                 : const Color(0x00000000)),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+          children: <Widget>[
             Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: 15.0,
                 vertical: 11.5,
               ),
               child: Row(
-                children: [
-                  if (widget.leading != null) ...[
+                children: <Widget>[
+                  if (widget.leading != null) ...<Widget>[
                     widget.leading!,
                     SizedBox(width: sp.sm + 2),
                   ],
@@ -68,19 +78,19 @@ class _OxListTileState extends State<OxListTile> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+                      children: <Widget>[
                         Text(
                           widget.title,
                           style: t.typography.body.copyWith(
                             fontSize: 14.5,
                             height: 1.38,
-                            color: widget.selected ? c.accent : c.inkPrimary,
+                            color: titleColor,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         if (widget.subtitle != null &&
-                            widget.subtitle!.isNotEmpty) ...[
+                            widget.subtitle!.isNotEmpty) ...<Widget>[
                           const SizedBox(height: 2.5),
                           Text(
                             widget.subtitle!,
@@ -95,11 +105,11 @@ class _OxListTileState extends State<OxListTile> {
                       ],
                     ),
                   ),
-                  if (widget.trailing != null) ...[
+                  if (widget.trailing != null) ...<Widget>[
                     SizedBox(width: sp.sm),
                     widget.trailing!,
                   ],
-                  if (widget.showChevron) ...[
+                  if (widget.showChevron) ...<Widget>[
                     SizedBox(width: widget.trailing != null ? 6.0 : sp.sm),
                     OxIcon(
                       OxIconGlyph.chevronRight,
@@ -116,7 +126,7 @@ class _OxListTileState extends State<OxListTile> {
                 child: SizedBox(
                   height: 0.8,
                   child: ColoredBox(
-                    color: c.border.withValues(alpha: 0.72),
+                    color: c.borderDefault.withValues(alpha: 0.72),
                   ),
                 ),
               ),
@@ -132,18 +142,23 @@ class _OxListTileState extends State<OxListTile> {
             onTapDown: (_) => setState(() => _pressed = true),
             onTapUp: (_) => setState(() => _pressed = false),
             onTapCancel: () => setState(() => _pressed = false),
-            onTap: () {
-              OxHaptics.trigger(
-                OxHapticKind.tap,
-                enabled: motion.hapticsEnabled,
-              );
-              widget.onTap?.call();
-            },
+            onLongPress: widget.onLongPress,
+            onTap: widget.onTap == null
+                ? null
+                : () {
+                    OxHaptics.trigger(
+                      widget.destructive
+                          ? OxHapticKind.danger
+                          : OxHapticKind.tap,
+                      enabled: motion.hapticsEnabled,
+                    );
+                    widget.onTap?.call();
+                  },
             child: rowContent,
           );
 
     return Semantics(
-      button: hasTap,
+      button: widget.onTap != null,
       selected: widget.selected,
       explicitChildNodes: widget.trailing != null,
       label: widget.subtitle == null

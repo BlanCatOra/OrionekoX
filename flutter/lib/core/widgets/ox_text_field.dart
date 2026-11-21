@@ -141,22 +141,31 @@ class _OxTextFieldState extends State<OxTextField> {
               suffixIcon: suffix,
               enabledBorder: OutlineInputBorder(
                 borderRadius: t.radius.controlBorderRadius,
-                borderSide: BorderSide(color: hasError ? c.danger : c.border),
+                borderSide: BorderSide(
+                  color: hasError ? c.statusError : c.borderDefault,
+                  width: t.components.borderThin,
+                ),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: t.radius.controlBorderRadius,
                 borderSide: BorderSide(
-                  color: hasError ? c.danger : c.accent,
-                  width: 1.5,
+                  color: hasError ? c.statusError : c.brandPrimary,
+                  width: t.components.borderFocus,
                 ),
               ),
               errorBorder: OutlineInputBorder(
                 borderRadius: t.radius.controlBorderRadius,
-                borderSide: BorderSide(color: c.danger),
+                borderSide: BorderSide(
+                  color: c.statusError,
+                  width: t.components.borderThin,
+                ),
               ),
               focusedErrorBorder: OutlineInputBorder(
                 borderRadius: t.radius.controlBorderRadius,
-                borderSide: BorderSide(color: c.danger, width: 1.5),
+                borderSide: BorderSide(
+                  color: c.statusError,
+                  width: t.components.borderFocus,
+                ),
               ),
             ),
           ),

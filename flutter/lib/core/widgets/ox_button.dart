@@ -1,3 +1,4 @@
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_action_guard.dart';
@@ -10,7 +11,7 @@ enum OxButtonTone {
   ghost,
   danger,
 
-  /// 语义化着色操作：温润纸墨着色胶囊。
+  /// 语义化着色操作胶囊。
   tintedCapsule,
 }
 
@@ -19,6 +20,7 @@ enum OxButtonSize {
   compact,
 }
 
+/// 统一按钮组件：消费语义颜色令牌、触控尺寸令牌与 150ms + 物理弹簧按压微交互。
 class OxButton extends StatefulWidget {
   const OxButton({
     super.key,
@@ -51,15 +53,54 @@ class OxButton extends StatefulWidget {
   final OxActionGuard? actionGuard;
 
   /// 为 true 时，同步回调结束后立即释放动作占用。
-  /// 异步动作应设为 false，由调用方在完成后调用 [OxActionGuard.finish]。
   final bool releaseOnComplete;
 
   @override
   State<OxButton> createState() => _OxButtonState();
 }
 
-class _OxButtonState extends State<OxButton> {
+class _OxButtonState extends State<OxButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _scaleCtrl;
   bool _pressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scaleCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
+  }
+
+  @override
+  void dispose() {
+    _scaleCtrl.dispose();
+    super.dispose();
+  }
+
+  void _pressDown(OxMotionConfig motion) {
+    setState(() => _pressed = true);
+    if (!motion.physicsEnabled) {
+      _scaleCtrl.value = 1.0;
+      return;
+    }
+    _scaleCtrl.animateTo(
+      0.965,
+      duration: motion.microDuration,
+      curve: OxMotionSpec.microCurve,
+    );
+  }
+
+  void _release(OxMotionConfig motion) {
+    if (_pressed) {
+      setState(() => _pressed = false);
+    }
+    if (!motion.physicsEnabled) {
+      _scaleCtrl.value = 1.0;
+      return;
+    }
+    _scaleCtrl.animateWith(
+      SpringSimulation(OxMotionSpec.snappySpring, _scaleCtrl.value, 1.0, 0.8),
+    );
+  }
 
   void _handleTap(OxMotionConfig motion) {
     OxHaptics.trigger(
@@ -89,7 +130,6 @@ class _OxButtonState extends State<OxButton> {
     final sp = t.spacing;
     final motion = OxMotionScope.of(context);
     final enabled = widget.onPressed != null && !widget.busy;
-    final isPaper = t.id == 'paper_ink';
     final isCompact = widget.size == OxButtonSize.compact;
 
     final Color bg;
@@ -99,51 +139,49 @@ class _OxButtonState extends State<OxButton> {
 
     switch (widget.tone) {
       case OxButtonTone.primary:
-        bg = enabled ? c.accent : c.disabledBg;
-        fg = enabled ? c.accentOn : c.disabledInk;
+        bg = enabled ? c.brandPrimary : c.disabledBg;
+        fg = enabled ? c.accentOn : c.contentDisabled;
         borderColor = const Color(0x00000000);
-        radius = BorderRadius.circular(isCompact ? 999 : 12);
+        radius = isCompact
+            ? t.radius.capsuleBorderRadius
+            : t.radius.controlBorderRadius;
       case OxButtonTone.secondary:
-        bg = enabled
-            ? (isPaper ? const Color(0xFFF3EDE1) : c.surfaceSubtle)
-            : c.disabledBg;
-        fg = enabled ? c.inkPrimary : c.disabledInk;
-        borderColor = enabled
-            ? (isPaper ? const Color(0xFFE0D6C6) : c.border)
-            : c.border;
-        radius = BorderRadius.circular(isCompact ? 999 : 11);
+        bg = enabled ? c.surfaceMuted : c.disabledBg;
+        fg = enabled ? c.contentPrimary : c.contentDisabled;
+        borderColor = c.borderDefault;
+        radius = isCompact
+            ? t.radius.capsuleBorderRadius
+            : t.radius.controlBorderRadius;
       case OxButtonTone.ghost:
         bg = _pressed && enabled
-            ? c.inkPrimary.withValues(alpha: 0.06)
+            ? c.contentPrimary.withValues(alpha: 0.06)
             : const Color(0x00000000);
-        fg = enabled ? c.accent : c.disabledInk;
+        fg = enabled ? c.brandPrimary : c.contentDisabled;
         borderColor = const Color(0x00000000);
-        radius = BorderRadius.circular(isCompact ? 999 : 10);
+        radius = isCompact
+            ? t.radius.capsuleBorderRadius
+            : t.radius.chipBorderRadius;
       case OxButtonTone.danger:
         bg = enabled
-            ? c.danger.withValues(alpha: 0.08)
+            ? c.statusError.withValues(alpha: 0.09)
             : c.disabledBg;
-        fg = enabled ? c.danger : c.disabledInk;
+        fg = enabled ? c.statusError : c.contentDisabled;
         borderColor = enabled
-            ? c.danger.withValues(alpha: 0.42)
-            : c.border;
-        radius = BorderRadius.circular(isCompact ? 999 : 11);
+            ? c.statusError.withValues(alpha: 0.42)
+            : c.borderDefault;
+        radius = isCompact
+            ? t.radius.capsuleBorderRadius
+            : t.radius.controlBorderRadius;
       case OxButtonTone.tintedCapsule:
-        bg = enabled
-            ? (isPaper ? const Color(0xFFF7EFDF) : c.accentSoft)
-            : c.disabledBg;
-        fg = enabled
-            ? (isPaper ? c.inkPrimary : c.accent)
-            : c.disabledInk;
+        bg = enabled ? c.surfaceTinted : c.disabledBg;
+        fg = enabled ? c.accentInk : c.contentDisabled;
         borderColor = enabled
-            ? (isPaper
-                ? const Color(0xFFD9CBB8)
-                : c.accent.withValues(alpha: 0.34))
-            : c.border;
+            ? c.brandPrimary.withValues(alpha: 0.30)
+            : c.borderDefault;
         radius = t.radius.capsuleBorderRadius;
     }
 
-    // 外层触控热区始终消费设计令牌 buttonMinHeight (48dp)，内部视觉胶囊保持克制呼吸感。
+    // 外层触控热区始终消费设计令牌 buttonMinHeight (48dp)，内部视觉胶囊保持克制留白。
     final double minTouchHeight = t.components.buttonMinHeight;
     final double visualMinHeight = isCompact ? 32.0 : 40.0;
     final EdgeInsetsGeometry visualPadding = isCompact
@@ -151,7 +189,6 @@ class _OxButtonState extends State<OxButton> {
         : EdgeInsets.symmetric(horizontal: sp.lg, vertical: 8.0);
     final bool useChamfer =
         widget.tone == OxButtonTone.primary && t.id == 'terminal_mono';
-    final pressScale = (_pressed && enabled) ? 0.965 : 1.0;
 
     final TextStyle labelStyle = t.typography.body.copyWith(
       fontSize: isCompact ? 12.5 : 13.5,
@@ -162,8 +199,8 @@ class _OxButtonState extends State<OxButton> {
     );
 
     final Widget visualBox = AnimatedContainer(
-      duration: motion.scale(Duration(milliseconds: t.motion.stateMs)),
-      curve: Curves.easeOutCubic,
+      duration: motion.microDuration,
+      curve: OxMotionSpec.microCurve,
       constraints: BoxConstraints(minHeight: visualMinHeight),
       padding: visualPadding,
       decoration: useChamfer
@@ -172,12 +209,15 @@ class _OxButtonState extends State<OxButton> {
               color: bg,
               borderRadius: radius,
               border: borderColor.a > 0
-                  ? Border.all(color: borderColor, width: 1.0)
+                  ? Border.all(
+                      color: borderColor,
+                      width: t.components.borderThin,
+                    )
                   : null,
               boxShadow: (widget.tone == OxButtonTone.primary && enabled)
-                  ? [
+                  ? <BoxShadow>[
                       BoxShadow(
-                        color: c.accent.withValues(alpha: isPaper ? 0.18 : 0.22),
+                        color: c.brandPrimary.withValues(alpha: 0.20),
                         blurRadius: 10,
                         offset: const Offset(0, 3),
                       ),
@@ -187,8 +227,8 @@ class _OxButtonState extends State<OxButton> {
       child: Row(
         mainAxisSize: widget.expanded ? MainAxisSize.max : MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (widget.busy) ...[
+        children: <Widget>[
+          if (widget.busy) ...<Widget>[
             SizedBox(
               width: 13,
               height: 13,
@@ -198,8 +238,12 @@ class _OxButtonState extends State<OxButton> {
               ),
             ),
             SizedBox(width: sp.xs + 2),
-          ] else if (widget.icon != null) ...[
-            Icon(widget.icon, size: isCompact ? 14.0 : t.components.iconSm, color: fg),
+          ] else if (widget.icon != null) ...<Widget>[
+            Icon(
+              widget.icon,
+              size: isCompact ? 14.0 : t.components.iconSm,
+              color: fg,
+            ),
             SizedBox(width: sp.xs + 2),
           ],
           Flexible(
@@ -219,8 +263,8 @@ class _OxButtonState extends State<OxButton> {
             clipper: const OxChamferClipper(primaryCut: 10, secondaryCut: 10),
             child: CustomPaint(
               foregroundPainter: OxChamferBorderPainter(
-                borderColor: enabled ? c.accent : c.border,
-                borderWidth: 1.0,
+                borderColor: enabled ? c.brandPrimary : c.borderDefault,
+                borderWidth: t.components.borderThin,
                 primaryCut: 10,
                 secondaryCut: 10,
               ),
@@ -229,18 +273,19 @@ class _OxButtonState extends State<OxButton> {
           )
         : visualBox;
 
-    final Duration scaleDuration = _pressed
-        ? motion.scale(const Duration(milliseconds: 90))
-        : motion.scale(const Duration(milliseconds: 200));
-
     final Widget hitZone = ConstrainedBox(
       constraints: BoxConstraints(minHeight: minTouchHeight),
       child: Center(
         widthFactor: widget.expanded ? null : 1.0,
-        child: AnimatedScale(
-          scale: scaleDuration == Duration.zero ? 1.0 : pressScale,
-          duration: scaleDuration,
-          curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
+        child: AnimatedBuilder(
+          animation: _scaleCtrl,
+          builder: (context, child) {
+            final s = motion.physicsEnabled
+                ? _scaleCtrl.value.clamp(0.90, 1.06)
+                : 1.0;
+            if ((s - 1.0).abs() < 0.0005) return child!;
+            return Transform.scale(scale: s, child: child);
+          },
           child: widget.expanded
               ? SizedBox(width: double.infinity, child: styledVisual)
               : styledVisual,
@@ -256,9 +301,9 @@ class _OxButtonState extends State<OxButton> {
       child: ExcludeSemantics(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-          onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-          onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+          onTapDown: enabled ? (_) => _pressDown(motion) : null,
+          onTapUp: enabled ? (_) => _release(motion) : null,
+          onTapCancel: enabled ? () => _release(motion) : null,
           onTap: enabled ? () => _handleTap(motion) : null,
           child: widget.expanded
               ? SizedBox(width: double.infinity, child: hitZone)

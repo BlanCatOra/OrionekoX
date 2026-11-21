@@ -354,8 +354,8 @@ class _BotanicalSprigPainter extends CustomPainter {
       oldDelegate.opacity != opacity;
 }
 
-/// 连续按压微回弹反馈（参照 tactile-push-button 交互；减弱动效时即时还原）。
-class OxPressScale extends StatefulWidget {
+/// 连续按压物理回弹反馈（按下 150ms 收敛，松手弹簧回弹；减弱动效直接跳过）。
+class OxPressScale extends StatelessWidget {
   const OxPressScale({
     super.key,
     required this.child,
@@ -368,34 +368,11 @@ class OxPressScale extends StatefulWidget {
   final double pressedScale;
 
   @override
-  State<OxPressScale> createState() => _OxPressScaleState();
-}
-
-class _OxPressScaleState extends State<OxPressScale> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    final motion = OxMotionScope.of(context);
-    final duration = motion.scale(const Duration(milliseconds: 140));
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTapDown: widget.onTap == null
-          ? null
-          : (_) => setState(() => _pressed = true),
-      onTapUp: widget.onTap == null
-          ? null
-          : (_) => setState(() => _pressed = false),
-      onTapCancel: widget.onTap == null
-          ? null
-          : () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: (_pressed && duration > Duration.zero) ? widget.pressedScale : 1.0,
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        child: widget.child,
-      ),
+    return OxSpringPress(
+      onTap: onTap,
+      pressedScale: pressedScale,
+      child: child,
     );
   }
 }
@@ -699,7 +676,6 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
 
     return Semantics(
       container: true,
@@ -717,17 +693,19 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           decoration: BoxDecoration(
-            color: isPaper ? const Color(0xDBFFFEFB) : c.surfaceElevated,
+            color: c.surfaceElevated,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: widget.hasError ? c.accent : c.border,
-              width: widget.hasError ? 1.4 : 1.0,
+              color: widget.hasError ? c.brandPrimary : c.borderDefault,
+              width: widget.hasError
+                  ? t.components.borderFocus
+                  : t.components.borderThin,
             ),
-            boxShadow: const [
+            boxShadow: <BoxShadow>[
               BoxShadow(
-                color: Color(0x0F2A2118),
+                color: c.shadowColor,
                 blurRadius: 20,
-                offset: Offset(0, 6),
+                offset: const Offset(0, 6),
               ),
             ],
           ),

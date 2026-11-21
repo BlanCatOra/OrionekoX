@@ -1,8 +1,12 @@
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
-/// 参照 v4 基准稿的弹簧胶囊开关（44x26dp 视觉轨道 + 按压横向拉伸微交互，外包 48x44dp 触控区）。
+/// 物理弹簧胶囊开关（44x26dp 视觉轨道 + 按压拉伸微交互，外包 48x44dp 触控区）。
+///
+/// 全部颜色由语义令牌 [OxColorTokens] 驱动，滑块位移采用物理弹簧模拟，
+/// 减弱动态模式下取消过冲直接到位。
 class OxSwitch extends StatefulWidget {
   const OxSwitch({
     super.key,
@@ -19,8 +23,45 @@ class OxSwitch extends StatefulWidget {
   State<OxSwitch> createState() => _OxSwitchState();
 }
 
-class _OxSwitchState extends State<OxSwitch> {
+class _OxSwitchState extends State<OxSwitch>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _posCtrl;
   bool _pressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _posCtrl = AnimationController.unbounded(
+      vsync: this,
+      value: widget.value ? 1.0 : 0.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(OxSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value == oldWidget.value) return;
+    final motion = OxMotionScope.of(context);
+    final target = widget.value ? 1.0 : 0.0;
+    if (!motion.physicsEnabled) {
+      _posCtrl.value = target;
+      return;
+    }
+    _posCtrl.animateWith(
+      SpringSimulation(
+        OxMotionSpec.snappySpring,
+        _posCtrl.value,
+        target,
+        widget.value ? 2.0 : -2.0,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _posCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -28,19 +69,13 @@ class _OxSwitchState extends State<OxSwitch> {
     final c = t.colors;
     final motion = OxMotionScope.of(context);
     final enabled = widget.onChanged != null;
-    final isPaper = t.id == 'paper_ink';
 
     final trackColor = !enabled
         ? c.disabledBg
-        : (widget.value
-            ? c.accent
-            : (isPaper
-                ? const Color(0x28241E18)
-                : c.inkPrimary.withValues(alpha: 0.22)));
-
-    final thumbColor = enabled ? const Color(0xFFFFFCF7) : c.disabledInk;
-    final duration = motion.scale(const Duration(milliseconds: 210));
-    final thumbWidth = _pressed && enabled && duration > Duration.zero ? 24.0 : 20.0;
+        : (widget.value ? c.brandPrimary : c.controlTrack);
+    final thumbColor = enabled ? c.controlThumb : c.contentDisabled;
+    final double thumbWidth =
+        (_pressed && enabled && motion.physicsEnabled) ? 24.0 : 20.0;
 
     return Semantics(
       toggled: widget.value,
@@ -65,8 +100,8 @@ class _OxSwitchState extends State<OxSwitch> {
           child: Center(
             widthFactor: 1.0,
             child: AnimatedContainer(
-              duration: duration,
-              curve: Curves.easeOutCubic,
+              duration: motion.microDuration,
+              curve: OxMotionSpec.microCurve,
               width: 44.0,
               height: 26.0,
               padding: const EdgeInsets.all(3.0),
@@ -74,28 +109,32 @@ class _OxSwitchState extends State<OxSwitch> {
                 color: trackColor,
                 borderRadius: BorderRadius.circular(999),
               ),
-              child: AnimatedAlign(
-                duration: duration,
-                curve: Curves.easeOutBack,
-                alignment:
-                    widget.value ? Alignment.centerRight : Alignment.centerLeft,
-                child: AnimatedContainer(
-                  duration: motion.scale(const Duration(milliseconds: 120)),
-                  curve: Curves.easeOutCubic,
-                  width: thumbWidth,
-                  height: 20.0,
-                  decoration: BoxDecoration(
-                    color: thumbColor,
-                    borderRadius: BorderRadius.circular(999),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x2E18130E),
-                        blurRadius: 4,
-                        offset: Offset(0, 1.5),
+              child: AnimatedBuilder(
+                animation: _posCtrl,
+                builder: (context, _) {
+                  final p = _posCtrl.value.clamp(0.0, 1.0);
+                  final alignX = -1.0 + 2.0 * p;
+                  return Align(
+                    alignment: Alignment(alignX, 0.0),
+                    child: AnimatedContainer(
+                      duration: motion.microDuration,
+                      curve: OxMotionSpec.microCurve,
+                      width: thumbWidth,
+                      height: 20.0,
+                      decoration: BoxDecoration(
+                        color: thumbColor,
+                        borderRadius: BorderRadius.circular(999),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: c.shadowColor,
+                            blurRadius: 4,
+                            offset: const Offset(0, 1.5),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
             ),
           ),

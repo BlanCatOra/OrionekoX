@@ -1,14 +1,17 @@
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_chamfer.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:ox_glass/ox_glass.dart';
 
+/// 统一卡片容器：完全由语义令牌驱动表面色、边线、内顶高光与阴影，按压使用物理弹簧回弹。
 class OxCard extends StatefulWidget {
   const OxCard({
     super.key,
     required this.child,
     this.onTap,
+    this.onLongPress,
     this.padding,
     this.highlighted = false,
     this.chamfered,
@@ -18,6 +21,7 @@ class OxCard extends StatefulWidget {
 
   final Widget child;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final EdgeInsetsGeometry? padding;
   final bool highlighted;
   final bool? chamfered;
@@ -28,28 +32,62 @@ class OxCard extends StatefulWidget {
   State<OxCard> createState() => _OxCardState();
 }
 
-class _OxCardState extends State<OxCard> {
-  bool _pressed = false;
+class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
+  late final AnimationController _scaleCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _scaleCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
+  }
+
+  @override
+  void dispose() {
+    _scaleCtrl.dispose();
+    super.dispose();
+  }
+
+  void _pressDown(OxMotionConfig motion) {
+    if (!motion.physicsEnabled) {
+      _scaleCtrl.value = 1.0;
+      return;
+    }
+    _scaleCtrl.animateTo(
+      0.985,
+      duration: motion.microDuration,
+      curve: OxMotionSpec.microCurve,
+    );
+  }
+
+  void _release(OxMotionConfig motion) {
+    if (!motion.physicsEnabled) {
+      _scaleCtrl.value = 1.0;
+      return;
+    }
+    _scaleCtrl.animateWith(
+      SpringSimulation(OxMotionSpec.snappySpring, _scaleCtrl.value, 1.0, 0.5),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final motion = OxMotionScope.of(context);
-    final isPaper = t.id == 'paper_ink';
+    final isLight = t.brightness == Brightness.light;
     final effectivePadding =
         widget.padding ?? EdgeInsets.all(t.spacing.cardPadding);
     final useChamfer =
         widget.chamfered ?? (widget.highlighted && t.id == 'terminal_mono');
 
     final Color cardBg = widget.highlighted
-        ? (isPaper ? const Color(0xFFFAF2E6) : c.surfaceElevated)
+        ? (isLight ? c.surfaceTinted : c.surfaceElevated)
         : c.surface;
     final Color borderColor = widget.highlighted
-        ? c.accent.withValues(alpha: isPaper ? 0.44 : 0.56)
-        : (isPaper ? const Color(0x1C342B22) : c.border);
+        ? c.brandPrimary.withValues(alpha: isLight ? 0.44 : 0.56)
+        : c.borderSubtle;
     final resolvedLeftAccent =
-        widget.leftAccentColor ?? (widget.highlighted ? c.accent : null);
+        widget.leftAccentColor ?? (widget.highlighted ? c.brandPrimary : null);
 
     Widget surface;
     if (useChamfer) {
@@ -59,7 +97,7 @@ class _OxCardState extends State<OxCard> {
           clipper: const OxChamferClipper(),
           child: CustomPaint(
             foregroundPainter: OxChamferBorderPainter(
-              borderColor: widget.highlighted ? c.accent : c.glassBorder,
+              borderColor: widget.highlighted ? c.brandPrimary : c.glassBorder,
               leftAccentColor: resolvedLeftAccent,
             ),
             child: Container(
@@ -71,7 +109,7 @@ class _OxCardState extends State<OxCard> {
           ),
         ),
       );
-    } else if (!isPaper && t.glass.blurSigma > 0 && !widget.highlighted) {
+    } else if (!isLight && t.glass.blurSigma > 0 && !widget.highlighted) {
       surface = LayoutBuilder(
         builder: (context, constraints) {
           final glassBox = DecoratedBox(
@@ -86,7 +124,7 @@ class _OxCardState extends State<OxCard> {
               tintColor: c.glassTint,
               fallbackColor: cardBg,
               borderColor: borderColor,
-              borderWidth: 1.0,
+              borderWidth: t.components.borderThin,
               innerHighlightColor: c.glassHighlight,
               tier: OxGlassBlurTier.none,
               padding: effectivePadding,
@@ -101,13 +139,12 @@ class _OxCardState extends State<OxCard> {
       surface = CustomPaint(
         foregroundPainter: _OxArchivalInnerRimPainter(
           radius: t.radius.cardBorderRadius.topLeft.x,
-          topRimColor: isPaper
-              ? const Color(0xC8FFFFFF)
-              : c.glassHighlight.withValues(alpha: 0.42),
+          topRimColor: c.rimHighlight,
           leftAccentColor: resolvedLeftAccent,
         ),
         child: AnimatedContainer(
-          duration: motion.scale(Duration(milliseconds: t.motion.selectionMs)),
+          duration: motion.microDuration,
+          curve: OxMotionSpec.microCurve,
           width: double.infinity,
           padding: effectivePadding,
           decoration: BoxDecoration(
@@ -115,7 +152,7 @@ class _OxCardState extends State<OxCard> {
             borderRadius: t.radius.cardBorderRadius,
             border: Border.all(
               color: borderColor,
-              width: 0.85,
+              width: t.components.borderThin * 0.85,
             ),
             boxShadow: t.resolvedCardShadows,
           ),
@@ -124,29 +161,35 @@ class _OxCardState extends State<OxCard> {
       );
     }
 
+    final hasInteraction = widget.onTap != null || widget.onLongPress != null;
     Widget interactive;
-    if (widget.onTap == null) {
+    if (!hasInteraction) {
       interactive = surface;
     } else {
-      final scaleDuration = _pressed
-          ? motion.scale(const Duration(milliseconds: 90))
-          : motion.scale(const Duration(milliseconds: 200));
       interactive = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: () {
-          OxHaptics.trigger(
-            OxHapticKind.tap,
-            enabled: motion.hapticsEnabled,
-          );
-          widget.onTap?.call();
-        },
-        child: AnimatedScale(
-          scale: (_pressed && scaleDuration > Duration.zero) ? 0.985 : 1.0,
-          duration: scaleDuration,
-          curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
+        onTapDown: (_) => _pressDown(motion),
+        onTapUp: (_) => _release(motion),
+        onTapCancel: () => _release(motion),
+        onLongPress: widget.onLongPress,
+        onTap: widget.onTap == null
+            ? null
+            : () {
+                OxHaptics.trigger(
+                  OxHapticKind.tap,
+                  enabled: motion.hapticsEnabled,
+                );
+                widget.onTap?.call();
+              },
+        child: AnimatedBuilder(
+          animation: _scaleCtrl,
+          builder: (context, child) {
+            final s = motion.physicsEnabled
+                ? _scaleCtrl.value.clamp(0.94, 1.04)
+                : 1.0;
+            if ((s - 1.0).abs() < 0.0005) return child!;
+            return Transform.scale(scale: s, child: child);
+          },
           child: surface,
         ),
       );

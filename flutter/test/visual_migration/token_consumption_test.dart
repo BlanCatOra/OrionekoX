@@ -110,9 +110,10 @@ void main() {
       );
     });
 
-    test('已知未消费的动效令牌清单不变', () {
+    test('动效令牌：pageEntranceMs 已被消费，其余未消费清单不变', () {
+      expect(consumedFields(const ['pageEntranceMs']), contains('pageEntranceMs'));
       const knownDead = <String>[
-        'pageEntranceMs', 'saveFeedbackMs', 'errorMs', 'dismissMs',
+        'saveFeedbackMs', 'errorMs', 'dismissMs',
       ];
       final consumed = consumedFields(knownDead);
       final stillDead = knownDead.where((f) => !consumed.contains(f)).toList();
@@ -124,10 +125,12 @@ void main() {
       );
     });
 
-    test('已知未消费的玻璃令牌清单不变', () {
-      const knownDead = <String>[
-        'defaultBackgroundIntensity', 'overlayScrimOpacity',
-      ];
+    test('玻璃令牌：overlayScrimOpacity 已被消费，其余未消费清单不变', () {
+      expect(
+        consumedFields(const ['overlayScrimOpacity']),
+        contains('overlayScrimOpacity'),
+      );
+      const knownDead = <String>['defaultBackgroundIntensity'];
       final consumed = consumedFields(knownDead);
       final stillDead = knownDead.where((f) => !consumed.contains(f)).toList();
       expect(
@@ -138,9 +141,13 @@ void main() {
       );
     });
 
-    test('已知未消费的组件令牌清单不变', () {
+    test('组件令牌：borderThin 与 borderFocus 已被消费，其余未消费清单不变', () {
+      expect(
+        consumedFields(const ['borderThin', 'borderFocus']),
+        containsAll(const ['borderThin', 'borderFocus']),
+      );
       const knownDead = <String>[
-        'iconLg', 'borderThin', 'borderFocus', 'floatingElevation',
+        'iconLg', 'floatingElevation',
       ];
       final consumed = consumedFields(knownDead);
       final stillDead = knownDead.where((f) => !consumed.contains(f)).toList();
@@ -152,26 +159,33 @@ void main() {
       );
     });
 
-    test('已知未消费的颜色令牌清单不变', () {
-      const knownDead = <String>['actionSurface'];
-      final consumed = consumedFields(knownDead);
-      final stillDead = knownDead.where((f) => !consumed.contains(f)).toList();
+    test('颜色令牌：actionSurface 与新增语义颜色令牌已被消费', () {
+      const activeColors = <String>[
+        'actionSurface',
+        'surfaceOverlay',
+        'surfaceTinted',
+        'surfaceMuted',
+        'borderSubtle',
+        'accentInk',
+        'controlTrack',
+        'controlThumb',
+        'rimHighlight',
+        'shadowColor',
+        'railSurface',
+        'railDivider',
+      ];
+      final consumed = consumedFields(activeColors);
       expect(
-        stillDead,
-        knownDead,
-        reason: '颜色令牌消费状态变了：'
-            '${knownDead.where((f) => consumed.contains(f)).toList()}。',
+        consumed,
+        containsAll(activeColors),
+        reason: '以下颜色语义令牌未被消费：'
+            '${activeColors.where((f) => !consumed.contains(f)).toList()}',
       );
     });
 
-    test('cardShadows 令牌未被消费（已知）', () {
-      // 三套主题都定义了 cardShadows，但 lib/ 里没有任何地方读取它。
-      final consumed = consumedFields(const ['cardShadows']);
-      expect(
-        consumed,
-        isEmpty,
-        reason: 'cardShadows 开始被消费了，请同步更新令牌消费记录。',
-      );
+    test('cardShadows 通过 resolvedCardShadows 被 OxCard 消费', () {
+      final consumed = consumedFields(const ['resolvedCardShadows']);
+      expect(consumed, contains('resolvedCardShadows'));
     });
   });
 

@@ -645,6 +645,41 @@ abstract final class OxSkinProjection {
       docSuccess = OxColorParser.tryParse(docColors['success']);
     }
 
+    final resolvedSurfaceTinted = isDark
+        ? resolvedAccent.withValues(alpha: 0.16)
+        : Color.lerp(compositeSurface, resolvedAccent, 0.08)!;
+    final resolvedSurfaceMuted = Color.lerp(
+      resolvedCanvas,
+      compositeSurface,
+      isDark ? 0.65 : 0.42,
+    )!;
+    final resolvedBorderSubtle = isDark
+        ? resolvedInkPrimary.withValues(alpha: 0.09)
+        : resolvedInkPrimary.withValues(alpha: 0.10);
+    final resolvedAccentInk = isDark
+        ? resolvedAccent
+        : (Color.lerp(resolvedAccent, resolvedInkPrimary, 0.25) ??
+            resolvedAccent);
+    final resolvedOverlay = (isDark
+            ? const Color(0xFF05070B)
+            : const Color(0xFF18130E))
+        .withValues(alpha: (0.36 + dim * 0.44).clamp(0.28, 0.80));
+    final resolvedRailSurface = Color.lerp(
+      resolvedCanvas,
+      resolvedBorder,
+      isDark ? 0.18 : 0.34,
+    )!;
+    final resolvedRailDivider = resolvedBorderStrong.withValues(alpha: 0.45);
+    final resolvedControlTrack = resolvedInkPrimary.withValues(
+      alpha: isDark ? 0.22 : 0.16,
+    );
+    final resolvedRimHighlight = isDark
+        ? const Color(0x26FFFFFF)
+        : const Color(0xC8FFFFFF);
+    final resolvedShadow = isDark
+        ? const Color(0x2E000000)
+        : const Color(0x162A2118);
+
     final projectedColors = base.colors.copyWith(
       canvas: resolvedCanvas,
       surface: resolvedSurface,
@@ -667,8 +702,19 @@ abstract final class OxSkinProjection {
       glassFallback: compositeSurface,
       glassBorder: resolvedBorder,
       readingSurface: resolvedReadingSurface,
+      actionSurface: compositeSurface.withValues(alpha: 0.92),
       focusRing: resolvedAccent,
       selectionBg: resolvedSelectionBg,
+      surfaceOverlay: resolvedOverlay,
+      surfaceTinted: resolvedSurfaceTinted,
+      surfaceMuted: resolvedSurfaceMuted,
+      borderSubtle: resolvedBorderSubtle,
+      accentInk: resolvedAccentInk,
+      controlTrack: resolvedControlTrack,
+      rimHighlight: resolvedRimHighlight,
+      shadowColor: resolvedShadow,
+      railSurface: resolvedRailSurface,
+      railDivider: resolvedRailDivider,
     );
 
     // 字体与排版投影

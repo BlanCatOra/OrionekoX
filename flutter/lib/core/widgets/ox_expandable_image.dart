@@ -1,0 +1,247 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_cached_image.dart';
+import 'package:orionekox/core/widgets/ox_icons.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+
+/// 6. 原位全屏展开图片缩略图组件。
+///
+/// 点击后从缩略图在屏幕中的真实位置与尺寸连续扩张铺满全屏，支持双指缩放与下拉关闭；
+/// 关闭时缩回原位；若原缩略图已滚出可视区域则退化为柔和淡出。
+class OxExpandableImage extends StatelessWidget {
+  const OxExpandableImage({
+    super.key,
+    required this.title,
+    this.imagePath,
+    this.subtitle,
+    this.thumbnailBuilder,
+    this.width = 136.0,
+    this.height = 96.0,
+    this.borderRadius,
+  });
+
+  final String title;
+  final String? imagePath;
+  final String? subtitle;
+  final WidgetBuilder? thumbnailBuilder;
+  final double width;
+  final double height;
+  final BorderRadius? borderRadius;
+
+  bool get _hasRealFile =>
+      imagePath != null &&
+      imagePath!.trim().isNotEmpty &&
+      File(imagePath!.trim()).existsSync();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final radius = borderRadius ?? t.radius.controlBorderRadius;
+
+    return OxInPlaceExpandable(
+      sourceBorderRadius: radius,
+      scrimColor: c.surfaceOverlay,
+      semanticLabel: '展开查看图片：$title',
+      thumbnailBuilder: thumbnailBuilder ??
+          (ctx) {
+            return Container(
+              width: width,
+              height: height,
+              decoration: BoxDecoration(
+                color: c.surfaceSubtle,
+                borderRadius: radius,
+                border: Border.all(
+                  color: c.borderDefault,
+                  width: t.components.borderThin,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: radius,
+                child: _buildPreviewVisual(ctx, fullscreen: false),
+              ),
+            );
+          },
+      fullscreenBuilder: (ctx, close) {
+        final fullTokens = OxThemeScope.of(ctx);
+        final fc = fullTokens.colors;
+        final topPad = MediaQuery.paddingOf(ctx).top;
+        final bottomPad = MediaQuery.paddingOf(ctx).bottom;
+
+        return Material(
+          color: fc.canvas,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              InteractiveViewer(
+                minScale: 0.85,
+                maxScale: 4.0,
+                child: Center(
+                  child: _buildPreviewVisual(ctx, fullscreen: true),
+                ),
+              ),
+              Positioned(
+                top: topPad + 10,
+                left: 14,
+                right: 14,
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: fc.surfaceElevated.withValues(alpha: 0.92),
+                          borderRadius: fullTokens.radius.capsuleBorderRadius,
+                          border: Border.all(color: fc.borderSubtle),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: fullTokens.typography.body.copyWith(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: fc.contentPrimary,
+                              ),
+                            ),
+                            if (subtitle != null && subtitle!.isNotEmpty)
+                              Text(
+                                subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: fullTokens.typography.topBarSubtitle,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Semantics(
+                      button: true,
+                      label: '关闭全屏预览',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: close,
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: fc.surfaceElevated.withValues(alpha: 0.92),
+                            border: Border.all(color: fc.borderSubtle),
+                          ),
+                          alignment: Alignment.center,
+                          child: OxIcon(
+                            OxIconGlyph.close,
+                            size: 18,
+                            color: fc.contentPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: bottomPad + 14,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: fc.surfaceElevated.withValues(alpha: 0.84),
+                        borderRadius: fullTokens.radius.capsuleBorderRadius,
+                        border: Border.all(color: fc.borderSubtle),
+                      ),
+                      child: Text(
+                        '双指缩放 · 下拉或点关闭缩回原位',
+                        style: fullTokens.typography.topBarSubtitle,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPreviewVisual(BuildContext context, {required bool fullscreen}) {
+    final t = OxThemeScope.of(context);
+
+    if (_hasRealFile) {
+      return Image(
+        image: oxLocalImageProvider(imagePath!.trim()),
+        fit: fullscreen ? BoxFit.contain : BoxFit.cover,
+        errorBuilder: (_, _, _) => _buildFallbackCanvas(t, fullscreen),
+      );
+    }
+    return _buildFallbackCanvas(t, fullscreen);
+  }
+
+  Widget _buildFallbackCanvas(OxThemeTokens t, bool fullscreen) {
+    final c = t.colors;
+    return Container(
+      width: fullscreen ? 320 : double.infinity,
+      height: fullscreen ? 240 : double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            c.surfaceTinted,
+            c.surfaceSubtle,
+          ],
+        ),
+        borderRadius: fullscreen ? t.radius.cardBorderRadius : null,
+        border: fullscreen ? Border.all(color: c.borderDefault) : null,
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Icon(
+            Icons.image_outlined,
+            size: fullscreen ? 38 : 22,
+            color: c.accentInk,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            title,
+            maxLines: fullscreen ? 2 : 1,
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
+            style: fullscreen
+                ? t.typography.body
+                : t.typography.topBarSubtitle.copyWith(color: c.contentPrimary),
+          ),
+          if (fullscreen && subtitle != null && subtitle!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              subtitle!,
+              style: t.typography.topBarSubtitle,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

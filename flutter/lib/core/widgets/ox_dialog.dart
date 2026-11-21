@@ -75,17 +75,13 @@ Widget _wrapModalGlass({
   bool topOnlyBorder = false,
 }) {
   final c = t.colors;
-  final isPaper = t.id == 'paper_ink';
   final useGlass = oxGlassEnabled && t.glass.blurSigma > 0;
-  final bg = useGlass
-      ? (isPaper ? const Color(0xEBFCF9F2) : c.glassTint)
-      : c.surfaceElevated;
+  final bg = useGlass ? c.glassTint : c.surfaceElevated;
   final borderSide = BorderSide(
-    color: useGlass
-        ? (isPaper ? const Color(0xFFE5DCCE) : c.glassBorder)
-        : c.borderStrong,
+    color: useGlass ? c.glassBorder : c.borderStrong,
+    width: t.components.borderThin,
   );
-  final highlight = isPaper ? const Color(0xE6FFFFFF) : c.glassHighlight;
+  final highlight = c.glassHighlight;
 
   final decorated = DecoratedBox(
     decoration: BoxDecoration(
@@ -94,18 +90,18 @@ Widget _wrapModalGlass({
       border: topOnlyBorder
           ? Border(top: borderSide, left: borderSide, right: borderSide)
           : Border.fromBorderSide(borderSide),
-      boxShadow: const [
+      boxShadow: <BoxShadow>[
         BoxShadow(
-          color: Color(0x2618120C),
+          color: c.shadowColor,
           blurRadius: 36,
-          offset: Offset(0, 14),
+          offset: const Offset(0, 14),
         ),
       ],
     ),
     child: ClipRRect(
       borderRadius: borderRadius,
       child: Stack(
-        children: [
+        children: <Widget>[
           Positioned(
             left: 0,
             right: 0,
@@ -137,12 +133,15 @@ Future<T?> _showStyledDialog<T>({
   required OxMotionConfig motion,
   required WidgetBuilder builder,
 }) {
-  final enterDuration = motion.scale(const Duration(milliseconds: 220));
+  final enterDuration = motion.expandDuration;
+  final scrim = t.colors.surfaceOverlay.withValues(
+    alpha: (t.glass.overlayScrimOpacity * 0.56).clamp(0.20, 0.72),
+  );
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: const Color(0x4718130E),
+    barrierColor: scrim,
     transitionDuration: enterDuration,
     pageBuilder: (dialogContext, _, _) {
       return _wrapModalScope(
@@ -157,8 +156,8 @@ Future<T?> _showStyledDialog<T>({
       }
       final curved = CurvedAnimation(
         parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
+        curve: OxMotionSpec.expandCollapseCurve,
+        reverseCurve: Curves.easeIn,
       );
       return FadeTransition(
         opacity: curved,
@@ -212,31 +211,34 @@ abstract final class OxDialog {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                    children: <Widget>[
                       Text(title, style: t.typography.cardTitle),
                       SizedBox(height: sp.sm),
                       Text(message, style: t.typography.bodyMuted),
                       SizedBox(height: sp.lg),
-                      Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: sp.sm,
-                        runSpacing: sp.sm,
-                        children: [
-                          OxButton(
-                            label: cancelLabel,
-                            tone: OxButtonTone.secondary,
-                            onPressed: () =>
-                                Navigator.of(dialogContext).pop(false),
-                          ),
-                          OxButton(
-                            label: confirmLabel,
-                            tone: destructive
-                                ? OxButtonTone.danger
-                                : OxButtonTone.primary,
-                            onPressed: () =>
-                                Navigator.of(dialogContext).pop(true),
-                          ),
-                        ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: sp.sm,
+                          runSpacing: sp.sm,
+                          children: <Widget>[
+                            OxButton(
+                              label: cancelLabel,
+                              tone: OxButtonTone.secondary,
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(false),
+                            ),
+                            OxButton(
+                              label: confirmLabel,
+                              tone: destructive
+                                  ? OxButtonTone.danger
+                                  : OxButtonTone.primary,
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(true),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -284,7 +286,7 @@ abstract final class OxDialog {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                  children: <Widget>[
                     Text(title, style: t.typography.cardTitle),
                     SizedBox(height: sp.sm),
                     Text(message, style: t.typography.bodyMuted),
@@ -348,14 +350,14 @@ abstract final class OxDialog {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+                      children: <Widget>[
                         Text(title, style: t.typography.cardTitle),
                         SizedBox(height: sp.md),
                         OxTextField(label: label, controller: ctrl),
                         SizedBox(height: sp.lg),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
+                          children: <Widget>[
                             OxButton(
                               label: cancelLabel,
                               tone: OxButtonTone.secondary,
@@ -396,18 +398,21 @@ abstract final class OxSheet {
     final c = t.colors;
     final sp = t.spacing;
     const sheetRadius = BorderRadius.vertical(top: Radius.circular(24));
+    final scrim = c.surfaceOverlay.withValues(
+      alpha: (t.glass.overlayScrimOpacity * 0.50).clamp(0.18, 0.68),
+    );
 
     return showModalBottomSheet<T>(
       context: context,
       backgroundColor: const Color(0x00000000),
-      barrierColor: const Color(0x4218130E),
+      barrierColor: scrim,
       elevation: 0,
       isScrollControlled: true,
       sheetAnimationStyle: AnimationStyle(
-        duration: motion.scale(const Duration(milliseconds: 260)),
-        reverseDuration: motion.scale(const Duration(milliseconds: 210)),
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
+        duration: motion.expandDuration,
+        reverseDuration: motion.expandDuration,
+        curve: OxMotionSpec.expandCollapseCurve,
+        reverseCurve: Curves.easeIn,
       ),
       builder: (sheetContext) {
         final kbHeight = OxKeyboardGeometry.of(sheetContext).keyboardHeight;
@@ -440,7 +445,7 @@ abstract final class OxSheet {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                    children: <Widget>[
                       Center(
                         child: Container(
                           width: 36,
@@ -453,7 +458,7 @@ abstract final class OxSheet {
                         ),
                       ),
                       Row(
-                        children: [
+                        children: <Widget>[
                           Expanded(
                             child: Text(
                               title,
@@ -500,21 +505,61 @@ abstract final class OxSheet {
   }
 }
 
+/// 轻提示语义级别。
+enum OxToastTone { info, success, warning, error }
+
 abstract final class OxToast {
-  static void show(BuildContext context, String message) {
+  static void show(
+    BuildContext context,
+    String message, {
+    OxToastTone tone = OxToastTone.info,
+    String? actionLabel,
+    VoidCallback? onAction,
+    Duration duration = const Duration(seconds: 3),
+  }) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
+
+    final (Color accent, IconData? icon) = switch (tone) {
+      OxToastTone.info => (c.borderStrong, null),
+      OxToastTone.success => (c.statusSuccess, Icons.check_circle_outline),
+      OxToastTone.warning => (c.statusWarning, Icons.warning_amber_rounded),
+      OxToastTone.error => (c.statusError, Icons.error_outline),
+    };
+
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: t.colors.surfaceElevated,
+        duration: duration,
+        backgroundColor: c.surfaceElevated,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: t.colors.borderStrong),
+          borderRadius: t.radius.cardBorderRadius,
+          side: BorderSide(
+            color: tone == OxToastTone.info
+                ? c.borderStrong
+                : accent.withValues(alpha: 0.55),
+            width: t.components.borderThin,
+          ),
         ),
-        content: Text(message, style: t.typography.body),
+        action: (actionLabel != null && onAction != null)
+            ? SnackBarAction(
+                label: actionLabel,
+                textColor: c.brandPrimary,
+                onPressed: onAction,
+              )
+            : null,
+        content: Row(
+          children: <Widget>[
+            if (icon != null) ...<Widget>[
+              Icon(icon, size: t.components.iconSm, color: accent),
+              SizedBox(width: t.spacing.sm),
+            ],
+            Expanded(child: Text(message, style: t.typography.body)),
+          ],
+        ),
       ),
     );
   }
