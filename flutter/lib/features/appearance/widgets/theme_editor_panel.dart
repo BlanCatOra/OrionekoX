@@ -176,7 +176,7 @@ class ThemeEditorPanel extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          padding: EdgeInsets.symmetric(horizontal: sp.sm + 2, vertical: 7.5),
+          padding: EdgeInsets.symmetric(horizontal: sp.sm + 2, vertical: 6.5),
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF0E1320) : tokens.colors.surfaceSubtle,
             borderRadius: tokens.radius.controlBorderRadius,
@@ -262,12 +262,12 @@ class ThemeEditorPanel extends StatelessWidget {
     final inkHex = config.inkHex ?? t.colors.inkPrimary.toARGB32();
 
     return OxCard(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 20),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('色彩与版式', style: t.typography.sectionTitle),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Row(
             children: [
               _buildSwatchTile(

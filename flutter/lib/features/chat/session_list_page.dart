@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/widgets/ox_cassette_archive_deck.dart';
 
 class SessionListPage extends StatefulWidget {
   const SessionListPage({super.key, this.onOpenSession, this.runtime});
@@ -20,6 +21,7 @@ class _SessionListPageState extends State<SessionListPage> {
   String _groupBy = '时间';
   String _query = '';
   bool _batchMode = false;
+  bool _cassetteView = false;
   final Set<String> _selected = <String>{};
 
   @override
@@ -118,6 +120,7 @@ class _SessionListPageState extends State<SessionListPage> {
             tone: OxButtonTone.ghost,
             onPressed: () => setState(() {
               _batchMode = !_batchMode;
+              if (_batchMode) _cassetteView = false;
               _selected.clear();
             }),
           ),
@@ -131,16 +134,56 @@ class _SessionListPageState extends State<SessionListPage> {
         SizedBox(height: sp.sm),
         Wrap(
           spacing: sp.sm,
-          children: <String>['时间', 'Agent', '活跃度'].map((g) {
-            return OxButton(
-              label: '按$g',
-              tone: _groupBy == g ? OxButtonTone.primary : OxButtonTone.secondary,
-              onPressed: () => setState(() => _groupBy = g),
-            );
-          }).toList(),
+          runSpacing: sp.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ...<String>['时间', 'Agent', '活跃度'].map((g) {
+              return OxButton(
+                label: '按$g',
+                tone: !_cassetteView && _groupBy == g
+                    ? OxButtonTone.primary
+                    : OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: () => setState(() {
+                  _groupBy = g;
+                  _cassetteView = false;
+                }),
+              );
+            }),
+            OxButton(
+              label: _cassetteView ? '返回列表' : '磁带归档',
+              icon: _cassetteView ? Icons.list_rounded : Icons.album_outlined,
+              tone: _cassetteView ? OxButtonTone.primary : OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: () => setState(() {
+                _cassetteView = !_cassetteView;
+                if (_cassetteView) {
+                  _batchMode = false;
+                  _selected.clear();
+                }
+              }),
+            ),
+          ],
         ),
         SizedBox(height: sp.md),
-        OxCard(
+        if (_cassetteView && !_batchMode)
+          OxCassetteArchiveDeck(
+            tracks: filtered
+                .map(
+                  (s) => OxCassetteTrack(
+                    id: s['id']!,
+                    title: s['title']!,
+                    agent: s['agent']!,
+                    timestamp: s['time']!,
+                  ),
+                )
+                .toList(),
+            onOpenTrack: (id) {
+              widget.onOpenSession?.call(id);
+            },
+          )
+        else
+          OxCard(
           padding: EdgeInsets.zero,
           child: Column(
             children: filtered.map((s) {

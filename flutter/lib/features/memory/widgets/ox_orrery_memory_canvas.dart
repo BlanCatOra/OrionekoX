@@ -797,30 +797,61 @@ class _LunarPhasesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const count = 20;
+    const count = 18;
     final step = size.width / count;
-    final r = math.min(4.6, step * 0.34);
+    final r = math.min(4.8, step * 0.34);
     final cy = size.height / 2;
 
+    // 单调递增盈亏月相序列：左侧 30 天前为细弦月，向右逐步盈满至今晚满月
     for (var i = 0; i < count; i++) {
       final cx = (i + 0.5) * step;
-      final phase = i / (count - 1);
-      final lit = 0.5 - 0.5 * math.cos(phase * 2.0 * math.pi);
+      final t = i / (count - 1); // 0.0 -> 1.0
+      final center = Offset(cx, cy);
+      final isTonight = i == count - 1;
+
+      // 盈满圆盘底色（随时间向今晚单调递增可读度，无中段断裂）
       canvas.drawCircle(
-        Offset(cx, cy),
+        center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: 0.14 + (1.0 - lit) * 0.62)
+          ..color = inkColor.withValues(alpha: 0.14 + t * 0.70)
           ..style = PaintingStyle.fill,
       );
+
+      // 亮面弦弧装饰（前 75% 绘制渐缩暗侧，体现真实盈亏几何）
+      if (t < 0.85) {
+        final shadowSpan = (1.0 - t / 0.85) * r * 1.45;
+        canvas.drawOval(
+          Rect.fromCenter(
+            center: Offset(cx - r * 0.28, cy),
+            width: shadowSpan,
+            height: r * 1.85,
+          ),
+          Paint()
+            ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.42 * (1.0 - t))
+            ..style = PaintingStyle.fill,
+        );
+      }
+
+      // 清晰外环轮廓与今晚强调光环
       canvas.drawCircle(
-        Offset(cx, cy),
+        center,
         r,
         Paint()
-          ..color = mutedColor.withValues(alpha: 0.35)
+          ..color = inkColor.withValues(alpha: isTonight ? 0.92 : 0.42)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.65,
+          ..strokeWidth = isTonight ? 1.1 : 0.75,
       );
+      if (isTonight) {
+        canvas.drawCircle(
+          center,
+          r + 2.4,
+          Paint()
+            ..color = inkColor.withValues(alpha: 0.28)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.8,
+        );
+      }
     }
   }
 
@@ -921,9 +952,10 @@ class _OxConstellationTimelineViewState
           const SizedBox(height: 10),
           for (var i = 0; i < widget.entries.length; i++) ...<Widget>[
             if (i > 0)
-              OxLuminousDivider(
-                color: c.borderSubtle,
-                margin: const EdgeInsets.symmetric(vertical: 10),
+              Divider(
+                height: 22,
+                thickness: 0.8,
+                color: c.borderDefault,
               ),
             _buildRow(t, widget.entries[i], leftText: i.isEven),
           ],
@@ -1048,9 +1080,9 @@ class _ConstellationDiagramPainter extends CustomPainter {
     const starCount = 6;
     final pts = List<Offset>.generate(starCount, (i) {
       final frac = i / (starCount - 1);
-      final x = size.width * (0.14 + frac * 0.72 + (rng.nextDouble() - 0.5) * 0.14);
-      final y = size.height * (0.18 + rng.nextDouble() * 0.64);
-      return Offset(x.clamp(12, size.width - 12), y.clamp(12, size.height - 12));
+      final x = size.width * (0.16 + frac * 0.68 + (rng.nextDouble() - 0.5) * 0.08);
+      final y = size.height * (0.24 + rng.nextDouble() * 0.52);
+      return Offset(x.clamp(14, size.width - 14), y.clamp(16, size.height - 16));
     });
 
     // 背景细星轨弧线（完整留白内缩，不贴边）

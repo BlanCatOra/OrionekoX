@@ -894,19 +894,10 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                 child: InkWell(
                                   borderRadius: t.radius.controlBorderRadius,
                                   onTap: _confirmAndResetInherited,
-                                  child: Container(
+                                  child: Padding(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 7,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: t.colors.surfaceSubtle,
-                                      borderRadius:
-                                          t.radius.controlBorderRadius,
-                                      border: Border.all(
-                                        color: t.colors.borderDefault,
-                                        width: 0.9,
-                                      ),
+                                      horizontal: 6,
+                                      vertical: 8,
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -914,7 +905,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                         Icon(
                                           Icons.restart_alt_rounded,
                                           size: 16,
-                                          color: t.colors.contentPrimary,
+                                          color: t.colors.contentSecondary,
                                         ),
                                         const SizedBox(width: 5),
                                         Text(
@@ -922,7 +913,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                           style: t.typography.body.copyWith(
                                             fontSize: 13.0,
                                             fontWeight: FontWeight.w500,
-                                            color: t.colors.contentPrimary,
+                                            color: t.colors.contentSecondary,
                                           ),
                                         ),
                                       ],

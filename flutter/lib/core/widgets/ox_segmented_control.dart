@@ -163,7 +163,13 @@ class OxSegmentedControl<T> extends StatelessWidget {
                                     offset: const Offset(0, 1),
                                   ),
                                 ]
-                              : null,
+                              : <BoxShadow>[
+                                  BoxShadow(
+                                    color: c.shadowColor.withValues(alpha: 0.14),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ],
                         ),
                       ),
                     );

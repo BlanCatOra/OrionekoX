@@ -518,14 +518,14 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   Text(
                     'Still turning, even when you sleep.',
                     textAlign: TextAlign.center,
                     style: t.typography.resolvedBodyReading.copyWith(
                       fontSize: 11.5,
                       fontStyle: FontStyle.italic,
-                      color: c.inkMuted,
+                      color: c.contentSecondary,
                     ),
                   ),
                 ],

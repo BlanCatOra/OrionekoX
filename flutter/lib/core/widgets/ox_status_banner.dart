@@ -112,13 +112,13 @@ class OxStatusBanner extends StatelessWidget {
                       ] else if (lines.length > 1) ...[
                         const SizedBox(height: 6),
                         for (var i = 0; i < lines.length; i++) ...[
-                          if (i > 0 && lines[i].startsWith('清理范围：'))
+                          if (i > 0)
                             Padding(
-                              padding: const EdgeInsets.only(top: 2, bottom: 7),
+                              padding: const EdgeInsets.only(top: 1, bottom: 6),
                               child: SizedBox(
-                                height: 1.0,
+                                height: 0.8,
                                 width: double.infinity,
-                                child: ColoredBox(color: c.borderDefault),
+                                child: ColoredBox(color: c.borderSubtle),
                               ),
                             ),
                           Padding(

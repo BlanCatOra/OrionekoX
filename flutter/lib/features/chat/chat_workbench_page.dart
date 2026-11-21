@@ -1130,35 +1130,67 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       : _expandedThinking.add(m.id);
                 }),
                 child: Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OxIcon(
-                        thinkingOpen
-                            ? OxIconGlyph.chevronDown
-                            : OxIconGlyph.chevronRight,
-                        size: 13,
-                        color: c.inkMuted,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        thinkingOpen ? '思考过程' : '思考过程 · 展开',
-                        style: t.typography.topBarSubtitle,
-                      ),
-                    ],
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: c.borderSubtle, width: 0.9),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedRotation(
+                          turns: thinkingOpen ? 0.25 : 0.0,
+                          duration: OxMotionScope.of(context).microDuration,
+                          curve: OxMotionSpec.microCurve,
+                          child: Icon(
+                            Icons.chevron_right_rounded,
+                            size: 15,
+                            color: c.contentSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          thinkingOpen ? '思考过程 · 收起' : '思考过程 · 展开',
+                          style: t.typography.label.copyWith(
+                            fontSize: 12.0,
+                            fontWeight: FontWeight.w500,
+                            color: c.contentSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
               OxCollapsible(
                 expanded: thinkingOpen,
                 child: Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.only(left: 12),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
                   decoration: BoxDecoration(
-                    border: Border(left: BorderSide(color: c.borderStrong, width: 1.5)),
+                    color: c.surfaceSubtle.withValues(alpha: 0.55),
+                    borderRadius: const BorderRadius.only(
+                      topRight: Radius.circular(10),
+                      bottomRight: Radius.circular(10),
+                    ),
+                    border: Border(
+                      left: BorderSide(color: c.borderStrong, width: 1.6),
+                    ),
                   ),
-                  child: Text(m.thinkingText, style: t.typography.bodyMuted),
+                  child: Text(
+                    m.thinkingText,
+                    style: t.typography.bodyMuted.copyWith(
+                      fontSize: 13.0,
+                      height: 1.55,
+                      color: c.contentSecondary,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -1233,6 +1265,79 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   label: '分支 ${m.branchIndex + 1}/${m.branches.length}',
                   tone: OxBadgeTone.accent,
                 ),
+              ),
+            ],
+            if (!m.isUser &&
+                m.text.trim().isNotEmpty &&
+                _runtime.phase != OxStreamPhase.streaming) ...[
+              const SizedBox(height: 6),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OxCopyFeedbackButton.clipboard(
+                    textToCopy: m.text,
+                    semanticLabel: '复制回答',
+                    copiedLabel: '已复制',
+                    badgeBackgroundColor: c.contentPrimary,
+                    badgeTextColor: c.surface,
+                    idleIcon: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.content_copy_rounded,
+                            size: 13.5,
+                            color: c.contentSecondary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '复制回答',
+                            style: t.typography.label.copyWith(
+                              fontSize: 11.5,
+                              color: c.contentSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    copiedIcon: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.check_rounded,
+                            size: 13.5,
+                            color: c.statusSuccess,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '已复制',
+                            style: t.typography.label.copyWith(
+                              fontSize: 11.5,
+                              color: c.statusSuccess,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    m.timestampLabel,
+                    style: t.typography.mono.copyWith(
+                      fontSize: 10.5,
+                      color: c.contentSecondary,
+                    ),
+                  ),
+                ],
               ),
             ],
           ],

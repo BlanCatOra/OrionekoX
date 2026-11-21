@@ -5,6 +5,7 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
+import 'package:orionekox/features/appearance/theme_presets_page.dart';
 
 class PresetManagerPanel extends StatelessWidget {
   const PresetManagerPanel({
@@ -61,7 +62,38 @@ class PresetManagerPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('预设主题', style: t.typography.sectionTitle),
+          Row(
+            children: [
+              Expanded(
+                child: Text('预设主题', style: t.typography.sectionTitle),
+              ),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          ThemePresetsPage(controller: themeController),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    '标本画廊 ›',
+                    style: t.typography.label.copyWith(
+                      fontSize: 12.0,
+                      fontWeight: FontWeight.w500,
+                      color: t.colors.accentInk,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
           SizedBox(height: sp.sm),
           OxSegmentedControl<OxThemeVariant>(
             items: OxThemeVariant.values

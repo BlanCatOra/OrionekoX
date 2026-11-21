@@ -51,6 +51,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   _AgentTab _tab = _AgentTab.list;
   bool _gridCards = true;
   int _selectedIndex = 0;
+  final Set<String> _expandedTrayIds = <String>{};
   bool _structuredMode = true;
   String _activeDocKey = 'agents.md';
 
@@ -340,36 +341,88 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
             );
           }
 
+          final trayExpanded = _expandedTrayIds.contains(a.id);
           return Padding(
-            padding: EdgeInsets.only(bottom: sp.sm),
-            child: OxCard(
-              highlighted: active,
-              onTap: () => _selectAgentAt(i),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      _buildAvatar(t, a.avatarCode),
-                      SizedBox(width: sp.sm),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(a.name, style: t.typography.cardTitle),
-                            Text('${a.model} · ${a.status}',
-                                style: t.typography.topBarSubtitle),
-                          ],
+            padding: EdgeInsets.only(bottom: sp.md),
+            child: OxExpandableTrayCard(
+              expanded: trayExpanded,
+              trayLabel: trayExpanded ? '收起工具与用量托盘' : '展开工具与用量明细',
+              trayLabelStyle: t.typography.label.copyWith(
+                fontSize: 12.0,
+                fontWeight: FontWeight.w500,
+                color: t.colors.contentSecondary,
+              ),
+              trailingIcon: Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 16,
+                color: t.colors.contentSecondary,
+              ),
+              trayColor: t.colors.surfaceSubtle,
+              borderColor: t.colors.borderDefault,
+              borderRadius: t.radius.cardBorderRadius,
+              onToggle: () => setState(() {
+                trayExpanded
+                    ? _expandedTrayIds.remove(a.id)
+                    : _expandedTrayIds.add(a.id);
+              }),
+              headerCard: OxCard(
+                highlighted: active,
+                onTap: () => _selectAgentAt(i),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        _buildAvatar(t, a.avatarCode),
+                        SizedBox(width: sp.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(a.name, style: t.typography.cardTitle),
+                              Text(
+                                '${a.model} · ${a.status}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.typography.topBarSubtitle,
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      OxBadge(
-                        label: active ? '使用中' : a.status,
-                        tone: active ? OxBadgeTone.accent : OxBadgeTone.success,
-                      ),
+                        const SizedBox(width: 6),
+                        OxBadge(
+                          label: active ? '使用中' : a.status,
+                          tone: active ? OxBadgeTone.accent : OxBadgeTone.success,
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: sp.sm),
+                    Text(a.roleDesc, style: t.typography.bodyMuted),
+                  ],
+                ),
+              ),
+              trayBody: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: <Widget>[
+                      OxBadge(label: '对话 ${a.dialogCount} 次'),
+                      OxBadge(label: '上下文 ${a.tokenCountK}K'),
+                      OxBadge(label: '工具调用 ${a.toolCallCount}'),
                     ],
                   ),
-                  SizedBox(height: sp.sm),
-                  Text(a.roleDesc, style: t.typography.bodyMuted),
+                  if (a.tools.isNotEmpty) ...<Widget>[
+                    SizedBox(height: sp.xs),
+                    Text(
+                      '已授权工具：${a.tools.join(' · ')}',
+                      style: t.typography.mono.copyWith(
+                        fontSize: 11.5,
+                        color: t.colors.contentSecondary,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

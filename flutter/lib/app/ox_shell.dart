@@ -1399,6 +1399,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             callSequence: _chatRuntime.sessions.length,
           );
         }),
+        _popoverMenuItem(t, '全部会话与磁带', '', itemFg, () {
+          widget.router.pushSubRoute(OxSubRouteId.chatSessions);
+        }),
         Divider(height: 8, color: menuBorder),
         _popoverMenuItem(
           t,

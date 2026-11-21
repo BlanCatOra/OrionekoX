@@ -8,6 +8,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/memory/widgets/memory_layer_viewer.dart';
+import 'package:orionekox/features/memory/widgets/ox_memory_contour_map.dart';
 import 'package:orionekox/features/memory/widgets/ox_orrery_memory_canvas.dart';
 
 enum _MemoryViewTab { library, orrery, timeline, recall, markdownSource }
@@ -87,6 +88,7 @@ class MemoryWorkbenchPage extends StatefulWidget {
 
 class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   _MemoryViewTab _tab = _MemoryViewTab.library;
+  bool _contourMapMode = false;
   MemoryLayerKind _layer = MemoryLayerKind.l1Summary;
   bool _rebuildingIndex = false;
   double _rebuildProgress = 0.0;
@@ -186,7 +188,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       time: '上周',
       kind: '过期',
       memoryId: 'm2',
-      description: 'm2 被标记为已过时，置信度降至 45%',
+      description: 'm2 已标为过时 · 置信度降至 45%',
       tone: OxBadgeTone.warning,
     ),
     const _TimelineEvent(
@@ -367,12 +369,29 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               valueColor: AlwaysStoppedAnimation<Color>(t.colors.accent),
             ),
           ] else
-            OxButton(
-              label: '重建 SQLite 索引',
-              icon: Icons.refresh_rounded,
-              tone: OxButtonTone.secondary,
-              size: OxButtonSize.compact,
-              onPressed: _triggerIndexRebuild,
+            Row(
+              children: <Widget>[
+                OxButton(
+                  label: '重建 SQLite 索引',
+                  icon: Icons.refresh_rounded,
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: _triggerIndexRebuild,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '本地 FTS5 · ${_source.length} 条切片',
+                    textAlign: TextAlign.right,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.mono.copyWith(
+                      fontSize: 11.0,
+                      color: t.colors.contentSecondary,
+                    ),
+                  ),
+                ),
+              ],
             ),
         ],
       ),
@@ -463,11 +482,37 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     ];
   }
 
+  List<OxContourPeak> _buildContourPeaks(List<OxOrreryCluster> clusters) {
+    const coords = <({Offset pos, String coord, int baseElev})>[
+      (pos: Offset(0.24, 0.28), coord: '31.2°N · 121.5°E', baseElev: 128),
+      (pos: Offset(0.76, 0.26), coord: '35.7°N · 139.7°E', baseElev: 96),
+      (pos: Offset(0.48, 0.52), coord: '22.3°N · 114.2°E', baseElev: 84),
+      (pos: Offset(0.20, 0.74), coord: '39.9°N · 116.4°E', baseElev: 64),
+      (pos: Offset(0.78, 0.72), coord: '30.3°N · 120.2°E', baseElev: 48),
+    ];
+    return List<OxContourPeak>.generate(clusters.length, (i) {
+      final cl = clusters[i];
+      final slot = coords[i % coords.length];
+      return OxContourPeak(
+        id: cl.id,
+        code: cl.romanIndex,
+        label: cl.label,
+        count: cl.count,
+        elevationMeters: slot.baseElev + cl.count * 12,
+        coordLabel: slot.coord,
+        normPosition: slot.pos,
+        excerpts: cl.excerpts,
+        seed: 19 + i * 29,
+      );
+    });
+  }
+
   Widget _buildOrreryTab(OxThemeTokens t) {
     final sp = t.spacing;
     final c = t.colors;
     final items = _source;
     final clusters = _buildOrreryClusters();
+    final peaks = _buildContourPeaks(clusters);
     final sinceLabel = items.isEmpty
         ? 'LOCAL ARCHIVE · STANDBY'
         : 'LOCAL ARCHIVE · ${items.length} SLICES INDEXED';
@@ -513,10 +558,112 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        OxOrreryProjectorCanvas(
-          totalCount: items.length,
-          sinceLabel: sinceLabel,
-          clusters: clusters,
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                _contourMapMode ? '等高线密度测绘视图' : '三维轨道投影仪视图',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.label.copyWith(
+                  fontSize: 12.0,
+                  color: c.contentSecondary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: c.surfaceSubtle,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: c.borderDefault, width: 0.8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _contourMapMode = false),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: !_contourMapMode
+                            ? c.surface
+                            : const Color(0x00000000),
+                        borderRadius: BorderRadius.circular(999),
+                        border: !_contourMapMode
+                            ? Border.all(color: c.borderDefault, width: 0.7)
+                            : null,
+                      ),
+                      child: Text(
+                        '星仪投影',
+                        style: t.typography.label.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: !_contourMapMode
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: !_contourMapMode
+                              ? c.contentPrimary
+                              : c.contentSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _contourMapMode = true),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _contourMapMode
+                            ? c.surface
+                            : const Color(0x00000000),
+                        borderRadius: BorderRadius.circular(999),
+                        border: _contourMapMode
+                            ? Border.all(color: c.borderDefault, width: 0.7)
+                            : null,
+                      ),
+                      child: Text(
+                        '记忆海图',
+                        style: t.typography.label.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: _contourMapMode
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: _contourMapMode
+                              ? c.contentPrimary
+                              : c.contentSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: sp.sm),
+        AnimatedSwitcher(
+          duration: OxMotionScope.of(context).expandDuration,
+          child: _contourMapMode
+              ? OxMemoryContourMap(
+                  key: const ValueKey<String>('memory_contour_map'),
+                  totalCount: items.length,
+                  peaks: peaks,
+                )
+              : OxOrreryProjectorCanvas(
+                  key: const ValueKey<String>('memory_orrery_projector'),
+                  totalCount: items.length,
+                  sinceLabel: sinceLabel,
+                  clusters: clusters,
+                ),
         ),
         SizedBox(height: sp.md),
         OxCard(
