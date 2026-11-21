@@ -826,7 +826,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                             config: _draftConfig,
                                             onChanged: _updateDraft,
                                           ),
-                                          const SizedBox(height: 36),
+                                          const SizedBox(height: 56),
                                         ],
                                       ),
                                     ),

@@ -128,10 +128,12 @@ class OxSegmentedControl<T> extends StatelessWidget {
             height: visualTrackH + trackPad * 2 + borderW * 2,
             padding: const EdgeInsets.all(trackPad),
             decoration: BoxDecoration(
-              color: c.surfaceMuted,
+              color: isDark
+                  ? c.surfaceMuted
+                  : Color.lerp(c.surfaceMuted, c.contentPrimary, 0.068)!,
               borderRadius: BorderRadius.circular(outerRadius),
               border: Border.all(
-                color: c.borderStrong.withValues(alpha: isDark ? 0.34 : 0.28),
+                color: c.borderStrong.withValues(alpha: isDark ? 0.34 : 0.16),
                 width: borderW,
               ),
             ),
@@ -161,8 +163,8 @@ class OxSegmentedControl<T> extends StatelessWidget {
                                 ? (isTerminal
                                     ? c.brandPrimary.withValues(alpha: 0.82)
                                     : c.accentInk.withValues(alpha: 0.72))
-                                : c.borderStrong.withValues(alpha: 0.34),
-                            width: isDark ? 1.25 : 0.9,
+                                : c.borderDefault.withValues(alpha: 0.42),
+                            width: isDark ? 1.25 : 0.65,
                           ),
                           boxShadow: isDark
                               ? <BoxShadow>[
@@ -174,9 +176,9 @@ class OxSegmentedControl<T> extends StatelessWidget {
                                 ]
                               : <BoxShadow>[
                                   BoxShadow(
-                                    color: const Color(0x16000000),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 1),
+                                    color: const Color(0x18000000),
+                                    blurRadius: 5,
+                                    offset: const Offset(0, 1.5),
                                   ),
                                 ],
                         ),
@@ -473,12 +475,12 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
 
     final isDark = t.brightness == Brightness.dark;
     final bg = widget.selected
-        ? c.brandPrimary.withValues(alpha: isDark ? 0.30 : 0.18)
-        : (isDark ? c.surfaceSubtle : c.surface);
+        ? c.brandPrimary
+        : (isDark ? c.surfaceSubtle : c.surfaceElevated);
     final borderColor = widget.selected
-        ? (isDark ? c.accentInk : c.brandPrimary)
-        : c.borderStrong.withValues(alpha: isDark ? 0.34 : 0.32);
-    final fg = widget.selected ? c.accentInk : c.contentPrimary;
+        ? c.brandPrimary
+        : c.borderStrong.withValues(alpha: isDark ? 0.34 : 0.30);
+    final fg = widget.selected ? c.accentOn : c.contentPrimary;
 
     return Semantics(
       button: true,
@@ -517,7 +519,7 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
                     minHeight: widget.compact ? 32.0 : 34.0,
                   ),
                   padding: EdgeInsets.symmetric(
-                    horizontal: widget.compact ? 7.5 : 10.5,
+                    horizontal: widget.compact ? 8.5 : 11.0,
                     vertical: widget.compact ? 6.0 : 7.0,
                   ),
                   decoration: BoxDecoration(
@@ -525,7 +527,7 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
                     borderRadius: t.radius.controlBorderRadius,
                     border: Border.all(
                       color: borderColor,
-                      width: widget.selected ? 1.45 : t.components.borderThin,
+                      width: t.components.borderThin,
                     ),
                   ),
                   child: Row(

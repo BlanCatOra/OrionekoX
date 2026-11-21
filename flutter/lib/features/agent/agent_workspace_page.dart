@@ -256,7 +256,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
 
     return OxPageScaffold(
       title: 'Agent 工作区',
-      subtitle: '当前：${_current.name} (${_current.model}) · 隔离生效',
+      subtitle: '${_current.name} · ${_current.model} · 独立记忆',
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -403,7 +403,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 size: 16,
                 color: t.colors.contentSecondary,
               ),
-              trayColor: active ? shellBg : t.colors.surfaceSubtle,
+              trayColor: shellBg,
               borderColor: shellBorder,
               borderRadius: t.radius.cardBorderRadius,
               onToggle: () => setState(() {

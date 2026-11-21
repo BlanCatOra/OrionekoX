@@ -173,7 +173,9 @@ class OxParameterSlider extends StatelessWidget {
                     style: t.typography.topBarSubtitle.copyWith(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
-                      color: c.contentSecondary,
+                      color: c.contentPrimary.withValues(
+                        alpha: t.brightness == Brightness.dark ? 0.72 : 0.68,
+                      ),
                     ),
                   ),
                 const Spacer(),
@@ -183,7 +185,9 @@ class OxParameterSlider extends StatelessWidget {
                     style: t.typography.topBarSubtitle.copyWith(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
-                      color: c.contentSecondary,
+                      color: c.contentPrimary.withValues(
+                        alpha: t.brightness == Brightness.dark ? 0.72 : 0.68,
+                      ),
                     ),
                   ),
               ],

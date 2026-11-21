@@ -170,7 +170,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
               ),
             ),
             Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -187,7 +187,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                                 fontSize: 11.5,
                                 letterSpacing: 1.6,
                                 fontWeight: FontWeight.w700,
-                                color: c.contentPrimary.withValues(alpha: 0.78),
+                                color: c.contentPrimary.withValues(alpha: 0.80),
                               ),
                             ),
                             const SizedBox(height: 2),
@@ -196,20 +196,22 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                               style: t.typography.display.copyWith(
                                 fontFamily: displayFontFamily,
                                 fontFamilyFallback: serifCjkFallback,
-                                fontSize: 44.0,
+                                fontSize: 40.0,
                                 height: 1.04,
                                 fontWeight: FontWeight.w400,
                                 color: c.contentPrimary,
                               ),
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
                             Text(
                               widget.sinceLabel,
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.5,
-                                letterSpacing: 1.0,
+                                fontSize: 11.0,
+                                letterSpacing: 0.9,
                                 fontWeight: FontWeight.w500,
-                                color: c.contentSecondary,
+                                color: c.contentPrimary.withValues(
+                                  alpha: isDark ? 0.72 : 0.66,
+                                ),
                               ),
                             ),
                           ],
@@ -228,8 +230,8 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                             color: c.surfaceSubtle,
                             borderRadius: BorderRadius.circular(999),
                             border: Border.all(
-                              color: c.borderStrong.withValues(alpha: 0.48),
-                              width: 0.9,
+                              color: c.borderStrong.withValues(alpha: 0.56),
+                              width: 0.95,
                             ),
                           ),
                           child: Row(
@@ -238,11 +240,11 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                               Icon(
                                 _inspectingMoon
                                     ? Icons.track_changes_outlined
-                                    : Icons.public_outlined,
-                                size: 14,
+                                    : Icons.brightness_3_outlined,
+                                size: 15,
                                 color: c.contentPrimary,
                               ),
-                              const SizedBox(width: 4),
+                              const SizedBox(width: 5),
                               Text(
                                 _inspectingMoon ? '返回星仪' : '月球检视',
                                 style: t.typography.label.copyWith(
@@ -257,9 +259,9 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   SizedBox(
-                    height: 212,
+                    height: 196,
                     child: AnimatedSwitcher(
                       duration: motion.expandDuration,
                       child: _inspectingMoon && activeCluster != null
@@ -477,20 +479,22 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
           Text(
-            'DRAG TO TURN · ${cluster.code}',
+            'DRAG TO TURN · 360°',
             style: t.typography.mono.copyWith(
               fontSize: 10.5,
               fontWeight: FontWeight.w600,
               letterSpacing: 1.2,
-              color: c.contentSecondary,
+              color: c.contentPrimary.withValues(
+                alpha: t.brightness == Brightness.dark ? 0.74 : 0.68,
+              ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           AnimatedBuilder(
             animation: _spinCtrl,
             builder: (context, _) {
               return CustomPaint(
-                size: const Size.square(156),
+                size: const Size.square(138),
                 painter: _LunarOrbPainter(
                   inkColor: c.contentPrimary,
                   surfaceColor: c.surface,
@@ -502,7 +506,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
               );
             },
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Text(
             '左右轻拨旋转球面 · 再次点击顶部可切回星仪全览',
             style: t.typography.bodyMuted.copyWith(
@@ -851,7 +855,7 @@ class _LunarOrbPainter extends CustomPainter {
       final shadowPath = Path()
         ..arcTo(orbRect.inflate(4.0), -math.pi / 2, math.pi, false)
         ..quadraticBezierTo(
-          center.dx + r * 0.28,
+          center.dx + r * 0.58,
           center.dy,
           center.dx,
           center.dy - r - 4.0,
@@ -991,38 +995,35 @@ class _LunarPhasesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const count = 18;
-    // 首末月相严格对齐正文左右边缘（留出今晚外星环 2.5px 余量，杜绝贴边）
-    final r = math.min(5.0, (size.width / count) * 0.34);
+    const count = 13;
+    // 13 阶宽距完整月相周期（新月 -> 弦月 -> 盈凸 -> 今晚满月），绝不拥挤粘连
+    final r = math.min(5.6, (size.width / count) * 0.28);
     final edgeInset = r + 3.0;
     final usableW = math.max(1.0, size.width - edgeInset * 2);
     final step = usableW / (count - 1);
     final cy = size.height / 2;
 
-    // 真实天文盈亏月相几何：新月细弦 -> 上弦半月 -> 盈凸月 -> 今晚满月
     for (var i = 0; i < count; i++) {
       final cx = edgeInset + i * step;
       final t = i / (count - 1); // 0.0 -> 1.0
-      final phase = 0.08 + t * 0.92; // 亮面占比 0.08..1.0
+      final phase = 0.14 + t * 0.86;
       final center = Offset(cx, cy);
       final isTonight = i == count - 1;
 
-      // 1. 暗面底盘（保证 30 天最浅弦月也有清晰实体轮廓）
+      // 1. 轻盈暗面底盘（保留干净圆形边界而不堆成黑块）
       canvas.drawCircle(
         center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: 0.28)
+          ..color = inkColor.withValues(alpha: 0.14)
           ..style = PaintingStyle.fill,
       );
 
-      // 2. 精确明暗分界线（右侧半圆弧 + 中央椭圆分界弧）绘制真实月相剪影
+      // 2. 精确明暗分界线（右侧半圆弧 + 中央椭圆分界弧）
       final litPath = Path();
       final rect = Rect.fromCircle(center: center, radius: r);
-      // 右侧半圆（北极 -> 南极）
       litPath.arcTo(rect, -math.pi / 2, math.pi, false);
-      // 椭圆分界线半宽：phase=0.5 为直线(0)，<0.5 弦月向右凹，>0.5 凸月向左凸
-      final termFactor = (phase * 2.0 - 1.0).clamp(-1.0, 1.0); // -1..+1
+      final termFactor = (phase * 2.0 - 1.0).clamp(-1.0, 1.0);
       final termRx = termFactor.abs() * r;
       if (termRx < 0.25) {
         litPath.lineTo(cx, cy - r);
@@ -1032,8 +1033,6 @@ class _LunarPhasesPainter extends CustomPainter {
           width: termRx * 2,
           height: r * 2,
         );
-        // termFactor > 0（凸月）：向左侧弧绕回顶部（正角度扫过左半边）
-        // termFactor < 0（弦月）：沿右侧内凹弧返回顶部（负角度扫回）
         litPath.arcTo(
           termRect,
           math.pi / 2,
@@ -1046,25 +1045,25 @@ class _LunarPhasesPainter extends CustomPainter {
       canvas.drawPath(
         litPath,
         Paint()
-          ..color = inkColor.withValues(alpha: isTonight ? 0.96 : (0.74 + t * 0.20))
+          ..color = inkColor.withValues(alpha: isTonight ? 0.90 : (0.56 + t * 0.24))
           ..style = PaintingStyle.fill,
       );
 
-      // 3. 清晰外环轮廓与今晚强调星环
+      // 3. 统一细轮廓环 + 今晚聚焦外星环
       canvas.drawCircle(
         center,
         r,
         Paint()
-          ..color = inkColor.withValues(alpha: isTonight ? 0.96 : 0.62)
+          ..color = inkColor.withValues(alpha: isTonight ? 0.92 : 0.48)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = isTonight ? 1.15 : 0.90,
+          ..strokeWidth = isTonight ? 1.15 : 0.85,
       );
       if (isTonight) {
         canvas.drawCircle(
           center,
-          r + 2.3,
+          r + 2.5,
           Paint()
-            ..color = inkColor.withValues(alpha: 0.32)
+            ..color = inkColor.withValues(alpha: 0.34)
             ..style = PaintingStyle.stroke
             ..strokeWidth = 0.85,
         );
@@ -1141,27 +1140,48 @@ class _OxConstellationTimelineViewState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-            Row(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Expanded(
-                child: Text(
-                  'MILESTONE · CONSTELLATION',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.mono.copyWith(
-                    fontSize: 11.0,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 1.3,
-                    color: c.contentSecondary,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'MILESTONE · CONSTELLATION',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.mono.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 1.3,
+                        color: c.contentPrimary.withValues(
+                          alpha: t.brightness == Brightness.dark ? 0.70 : 0.65,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '星图时间线',
+                      style: t.typography.cardTitle.copyWith(
+                        fontSize: 17.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.contentPrimary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: c.surfaceMuted,
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: c.borderDefault.withValues(alpha: 0.75),
+                    width: 0.75,
+                  ),
                 ),
                 child: Text(
                   '${widget.entries.length} 组星图',
@@ -1169,13 +1189,13 @@ class _OxConstellationTimelineViewState
                   style: t.typography.mono.copyWith(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w600,
-                    color: c.contentSecondary,
+                    color: c.contentPrimary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           for (var i = 0; i < widget.entries.length; i++) ...<Widget>[
             if (i > 0)
               Divider(
@@ -1185,20 +1205,6 @@ class _OxConstellationTimelineViewState
               ),
             _buildRow(t, widget.entries[i], leftText: i.isEven),
           ],
-          Divider(
-            height: 24,
-            thickness: 0.8,
-            color: c.borderSubtle,
-          ),
-          Text(
-            'Day by day, we became a river.',
-            textAlign: TextAlign.center,
-            style: t.typography.resolvedBodyReading.copyWith(
-              fontSize: 12.0,
-              fontStyle: FontStyle.italic,
-              color: c.contentSecondary,
-            ),
-          ),
         ],
       ),
     );
@@ -1210,7 +1216,11 @@ class _OxConstellationTimelineViewState
     required bool leftText,
   }) {
     final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
     final compactMeta = entry.metaNote?.replaceFirst('ID ', '');
+    final isExpired = entry.dateTag.contains('过期');
+    final metaAccent = isExpired ? c.statusWarning : c.brandPrimary;
+    final cleanDesc = entry.description.replaceAll('相关度 ', '相关度\u00A0');
     final textCol = Expanded(
       flex: 12,
       child: Column(
@@ -1219,10 +1229,10 @@ class _OxConstellationTimelineViewState
           Row(
             children: <Widget>[
               Container(
-                width: 5.5,
-                height: 5.5,
+                width: 6.0,
+                height: 6.0,
                 decoration: BoxDecoration(
-                  color: c.brandPrimary,
+                  color: metaAccent,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -1237,8 +1247,12 @@ class _OxConstellationTimelineViewState
                   style: t.typography.mono.copyWith(
                     fontSize: 11.0,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: 0.85,
-                    color: c.contentSecondary,
+                    letterSpacing: 0.75,
+                    color: isExpired
+                        ? c.statusWarning
+                        : c.contentPrimary.withValues(
+                            alpha: isDark ? 0.74 : 0.68,
+                          ),
                   ),
                 ),
               ),
@@ -1255,11 +1269,13 @@ class _OxConstellationTimelineViewState
           ),
           const SizedBox(height: 3),
           Text(
-            entry.description,
+            cleanDesc,
             style: t.typography.bodyMuted.copyWith(
               fontSize: 13.0,
               height: 1.5,
-              color: c.contentSecondary,
+              color: c.contentPrimary.withValues(
+                alpha: isDark ? 0.76 : 0.72,
+              ),
             ),
           ),
         ],
@@ -1378,20 +1394,37 @@ class _ConstellationDiagramPainter extends CustomPainter {
       canvas.drawLine(pts[1], pts[3], subLinePaint);
     }
 
-    // 柔和呼吸光晕 + 精密同心环（靠通透光晕而非杂乱射线确立主星地位）
+    // 径向渐变星冕光晕 + 统一基准半径双同心雕版环（四组星图视觉重量严格一致）
     final primary = pts[2];
+    const coronaRadius = 22.0;
     canvas.drawCircle(
       primary,
-      14.0 + shimmer * 1.8,
-      Paint()..color = inkColor.withValues(alpha: 0.10 + shimmer * 0.04),
+      coronaRadius,
+      Paint()
+        ..shader = RadialGradient(
+          colors: <Color>[
+            inkColor.withValues(alpha: 0.16 + shimmer * 0.04),
+            inkColor.withValues(alpha: 0.06),
+            inkColor.withValues(alpha: 0.0),
+          ],
+          stops: const <double>[0.0, 0.55, 1.0],
+        ).createShader(Rect.fromCircle(center: primary, radius: coronaRadius)),
     );
     canvas.drawCircle(
       primary,
-      18.5 + shimmer * 1.8,
+      12.5,
+      Paint()
+        ..color = inkColor.withValues(alpha: 0.20 + shimmer * 0.05)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.75,
+    );
+    canvas.drawCircle(
+      primary,
+      17.5,
       Paint()
         ..color = inkColor.withValues(alpha: 0.28 + shimmer * 0.06)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9,
+        ..strokeWidth = 0.85,
     );
 
     // 精致 6 向铜版星芒（与连线统一 1.15px 线宽、圆头收口，杜绝毛糙）

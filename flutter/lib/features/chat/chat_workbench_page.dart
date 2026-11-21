@@ -776,8 +776,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           lines: const <String>['当前会话暂无消息'],
           textAlign: TextAlign.center,
           style: t.typography.cardTitle.copyWith(
-            fontSize: 18.5,
-            fontWeight: FontWeight.w600,
+            fontSize: 16.5,
+            fontWeight: FontWeight.w500,
             color: c.contentPrimary,
           ),
         ),
@@ -1928,15 +1928,23 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   _runtime.pendingAttachments.isNotEmpty;
               final btnBg = streaming
                   ? c.statusError
-                  : (canSend ? c.brandPrimary : c.surfaceSubtle);
+                  : (canSend
+                      ? c.brandPrimary
+                      : Color.lerp(
+                          c.surfaceMuted,
+                          c.contentPrimary,
+                          isLight ? 0.05 : 0.08,
+                        )!);
               final iconFg = (streaming || canSend)
                   ? c.accentOn
-                  : c.contentSecondary.withValues(alpha: 0.42);
+                  : c.contentPrimary.withValues(alpha: isLight ? 0.48 : 0.56);
               final Border? btnBorder = (streaming || canSend)
                   ? null
                   : Border.all(
-                      color: c.borderDefault,
-                      width: 0.9,
+                      color: c.borderStrong.withValues(
+                        alpha: isLight ? 0.44 : 0.48,
+                      ),
+                      width: 1.0,
                     );
               return OxPressScale(
                 child: Semantics(

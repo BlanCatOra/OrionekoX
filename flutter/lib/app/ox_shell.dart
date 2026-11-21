@@ -1110,8 +1110,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                               onTap: _closeDrawer,
                                               child: ColoredBox(
                                                 color: Colors.black.withValues(
-                                                  alpha: (0.48 * progress)
-                                                      .clamp(0.0, 0.52),
+                                                  alpha: ((t.brightness ==
+                                                                  Brightness
+                                                                      .dark
+                                                              ? 0.62
+                                                              : 0.48) *
+                                                          progress)
+                                                      .clamp(0.0, 0.66),
                                                 ),
                                               ),
                                             ),

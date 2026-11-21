@@ -134,7 +134,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(
-                              'MEMORY TOPOGRAPHY · SEA CHART',
+                              'MEMORY TOPOGRAPHY',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
@@ -171,7 +171,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                         child: Text(
                           widget.totalCount > 0
                               ? '${widget.totalCount} 条记忆'
-                              : '${peaks.length} 座密度峰',
+                              : '拓扑示意 · ${peaks.length} 峰',
                           style: t.typography.mono.copyWith(
                             fontSize: 11.0,
                             fontWeight: FontWeight.w600,
@@ -256,6 +256,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                   if (activePeak != null) ...<Widget>[
                     const SizedBox(height: 14),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: <Widget>[
                         Expanded(
                           child: Text(
@@ -264,37 +265,25 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(
                               fontSize: 11.5,
-                              letterSpacing: 0.8,
-                              color: c.contentSecondary,
+                              letterSpacing: 0.6,
+                              color: c.contentPrimary.withValues(
+                                alpha: isDark ? 0.72 : 0.68,
+                              ),
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: c.borderDefault,
-                              width: 0.7,
-                            ),
-                          ),
-                          child: Text(
-                            'ELEV +${activePeak.elevationMeters}m',
-                            style: t.typography.mono.copyWith(
-                              fontSize: 11.0,
-                              fontWeight: FontWeight.w600,
-                              color: c.contentPrimary,
-                            ),
+                        Text(
+                          'ELEV +${activePeak.elevationMeters}m',
+                          style: t.typography.mono.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.contentPrimary,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 7),
+                    const SizedBox(height: 8),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: <Widget>[
@@ -320,21 +309,23 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                         const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2.5,
+                            horizontal: 8,
+                            vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: c.brandPrimary.withValues(
-                              alpha: isDark ? 0.22 : 0.10,
-                            ),
+                            color: c.surfaceSubtle,
                             borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: c.borderDefault,
+                              width: 0.75,
+                            ),
                           ),
                           child: Text(
                             '当前峰点',
                             style: t.typography.label.copyWith(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w600,
-                              color: c.brandPrimary,
+                              color: c.contentPrimary,
                             ),
                           ),
                         ),
@@ -759,29 +750,29 @@ class _MarchingSquaresContourPainter extends CustomPainter {
         );
       }
 
-      // 羽化纸面光晕遮罩（等高线在文字周围平滑渐隐，彻底告别硬边注释白框）
-      final haloBase = Color.lerp(mapBg, surface, isDark ? 0.35 : 0.65)!;
-      final haloRect = chosen.inflate(2.5);
+      // 统一制图注记底板：全部 5 座峰标采用一致的柔光纸面圆角底板 + 细描边，杜绝等高线穿透文字
+      final haloBase = Color.lerp(mapBg, surface, isDark ? 0.45 : 0.78)!;
       canvas.drawRRect(
-        RRect.fromRectAndRadius(haloRect, const Radius.circular(8)),
+        RRect.fromRectAndRadius(chosen.inflate(1.5), const Radius.circular(7)),
         Paint()
-          ..color = haloBase.withValues(alpha: isDark ? 0.90 : 0.92)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5),
+          ..color = haloBase.withValues(alpha: isDark ? 0.88 : 0.92)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2),
       );
-      if (selected) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
-          Paint()
-            ..color = surface.withValues(alpha: isDark ? 0.78 : 0.86),
-        );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
-          Paint()
-            ..color = accent.withValues(alpha: 0.42)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.85,
-        );
-      }
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
+        Paint()
+          ..color = (selected ? surface : haloBase)
+              .withValues(alpha: isDark ? 0.92 : 0.94),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(chosen, const Radius.circular(6)),
+        Paint()
+          ..color = selected
+              ? accent.withValues(alpha: 0.52)
+              : gridColor.withValues(alpha: isDark ? 0.55 : 0.72)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = selected ? 1.0 : 0.75,
+      );
 
       labelPainter.paint(canvas, Offset(chosen.left + padH, chosen.top + padV));
     }

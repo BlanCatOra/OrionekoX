@@ -72,7 +72,7 @@ class _OxSwitchState extends State<OxSwitch>
 
     final isDark = t.brightness == Brightness.dark;
     final offTrack = isDark
-        ? c.controlTrack
+        ? Color.lerp(c.controlTrack, c.contentPrimary, 0.22)!
         : Color.lerp(c.controlTrack, c.contentPrimary, 0.14)!;
     final trackColor = !enabled
         ? c.disabledBg

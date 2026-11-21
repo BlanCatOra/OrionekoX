@@ -276,7 +276,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             builder: (context, _) {
                               final db = _muted
                                   ? '-- dB'
-                                  : '-${(22 + (math.sin(_waveCtrl.value * 4 * math.pi) * 6).round()).abs()} dB';
+                                  : '\u2212${(22 + (math.sin(_waveCtrl.value * 4 * math.pi) * 6).round()).abs()} dB';
                               return Text(
                                 db,
                                 style: t.typography.mono.copyWith(
@@ -385,9 +385,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              '3S IN FLIGHT',
+                              '3 SEC IN FLIGHT',
                               style: t.typography.mono.copyWith(
-                                fontSize: 9.5,
+                                fontSize: 10.0,
                                 fontWeight: FontWeight.w600,
                                 letterSpacing: 1.0,
                                 color: c.contentSecondary,
@@ -408,27 +408,29 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  // 底部锚定双语实时转写区（最新一句自然贴近波形刻度条上方，消除底部空洞）
+                  OxLuminousDivider(
+                    color: c.borderDefault,
+                    margin: const EdgeInsets.only(top: 14, bottom: 10),
+                  ),
+                  // 顶部锚定双语实时转写区（紧接示波器分隔线，彻底消除中段空白死区）
                   Expanded(
                     child: Align(
-                      alignment: Alignment.bottomLeft,
+                      alignment: Alignment.topLeft,
                       child: SingleChildScrollView(
-                        reverse: true,
-                        padding: const EdgeInsets.only(top: 8, bottom: 4),
+                        padding: const EdgeInsets.only(top: 6, bottom: 8),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             for (var index = 0; index < _lines.length; index++) ...<Widget>[
-                              if (index > 0) const SizedBox(height: 15),
+                              if (index > 0) const SizedBox(height: 18),
                               Builder(
                                 builder: (_) {
                                   final line = _lines[index];
                                   final isLatest = index == _lines.length - 1;
                                   final bodyAlpha = isLatest
                                       ? 1.0
-                                      : (index == _lines.length - 2 ? 0.90 : 0.80);
+                                      : (index == _lines.length - 2 ? 0.92 : 0.84);
                                   return Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: <Widget>[
@@ -438,7 +440,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                           fontSize: 10.5,
                                           fontWeight: FontWeight.w600,
                                           letterSpacing: 0.9,
-                                          color: c.contentSecondary,
+                                          color: c.contentPrimary.withValues(
+                                            alpha: isDark ? 0.64 : 0.60,
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(height: 3),
@@ -454,15 +458,15 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                               .withValues(alpha: bodyAlpha),
                                         ),
                                       ),
-                                      const SizedBox(height: 2),
+                                      const SizedBox(height: 3),
                                       Text(
                                         line.secondaryText,
                                         style: t.typography.bodyMuted.copyWith(
-                                          fontSize: 12.5,
+                                          fontSize: 13.0,
                                           height: 1.44,
                                           fontWeight: FontWeight.w400,
                                           color: c.contentPrimary.withValues(
-                                            alpha: isDark ? 0.72 : 0.68,
+                                            alpha: isDark ? 0.78 : 0.74,
                                           ),
                                         ),
                                       ),
@@ -540,17 +544,17 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                 color: _muted
                                     ? c.contentPrimary
                                     : (isDark
-                                        ? c.contentPrimary.withValues(alpha: 0.28)
-                                        : c.borderStrong.withValues(alpha: 0.42)),
-                                width: 1.1,
+                                        ? c.contentPrimary.withValues(alpha: 0.34)
+                                        : c.borderStrong.withValues(alpha: 0.62)),
+                                width: 1.25,
                               ),
                               boxShadow: <BoxShadow>[
                                 BoxShadow(
                                   color: Colors.black.withValues(
-                                    alpha: isDark ? 0.28 : 0.07,
+                                    alpha: isDark ? 0.32 : 0.10,
                                   ),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
                                 ),
                               ],
                             ),
@@ -596,16 +600,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Still turning, even when you sleep.',
-                    textAlign: TextAlign.center,
-                    style: t.typography.resolvedBodyReading.copyWith(
-                      fontSize: 11.5,
-                      fontStyle: FontStyle.italic,
-                      color: c.contentSecondary,
-                    ),
-                  ),
+                  const SizedBox(height: 6),
                 ],
               ),
             ),

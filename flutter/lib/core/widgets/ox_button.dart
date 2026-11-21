@@ -220,7 +220,15 @@ class _OxButtonState extends State<OxButton>
                         offset: const Offset(0, 3),
                       ),
                     ]
-                  : null,
+                  : (widget.tone == OxButtonTone.secondary && enabled && isLight)
+                      ? const <BoxShadow>[
+                          BoxShadow(
+                            color: Color(0x0D000000),
+                            blurRadius: 3,
+                            offset: Offset(0, 1),
+                          ),
+                        ]
+                      : null,
             ),
       child: Row(
         mainAxisSize: widget.expanded ? MainAxisSize.max : MainAxisSize.min,

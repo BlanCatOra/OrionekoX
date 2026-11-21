@@ -116,8 +116,10 @@ class _SessionListPageState extends State<SessionListPage> {
             SizedBox(width: sp.xs),
           ] else if (!_batchMode) ...[
             OxButton(
-              label: _cassetteView ? '返回列表' : '磁带归档',
-              icon: _cassetteView ? Icons.list_rounded : Icons.album_outlined,
+              label: _cassetteView ? '列表视图' : '磁带归档',
+              icon: _cassetteView
+                  ? Icons.view_list_rounded
+                  : Icons.album_outlined,
               tone: OxButtonTone.secondary,
               size: OxButtonSize.compact,
               onPressed: () => setState(() {
@@ -216,40 +218,69 @@ class _SessionListPageState extends State<SessionListPage> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                // 12 格精密磁带时长刻度条（每格 5 MIN，避免极小占比退化为单像素杂点）
-                Row(
-                  children: <Widget>[
-                    for (var seg = 0; seg < 12; seg++) ...<Widget>[
-                      if (seg > 0) const SizedBox(width: 4),
-                      Expanded(
-                        child: Container(
-                          height: 6,
+                // 精确比例 C-60 磁带时长进度条 + 6 段 10 MIN 刻度分界
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: SizedBox(
+                    height: 7,
+                    child: Stack(
+                      children: <Widget>[
+                        Container(
                           decoration: BoxDecoration(
-                            color: seg <
-                                    ((filtered.length / 5.0).ceil().clamp(
-                                        filtered.isEmpty ? 0 : 1, 12))
-                                ? t.colors.brandPrimary
-                                : t.colors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(2.5),
+                            color: t.colors.surfaceMuted,
                             border: Border.all(
                               color: t.colors.borderDefault.withValues(
-                                alpha: 0.55,
+                                alpha: 0.65,
                               ),
                               width: 0.6,
                             ),
+                            borderRadius: BorderRadius.circular(4),
                           ),
                         ),
-                      ),
-                    ],
-                  ],
+                        FractionallySizedBox(
+                          widthFactor: filtered.isEmpty
+                              ? 0.0
+                              : (filtered.length / 60.0).clamp(0.035, 1.0),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: t.colors.brandPrimary,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                        ),
+                        Row(
+                          children: <Widget>[
+                            for (var tick = 0; tick < 6; tick++)
+                              Expanded(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    border: tick == 5
+                                        ? null
+                                        : Border(
+                                            right: BorderSide(
+                                              color: t.colors.surface
+                                                  .withValues(alpha: 0.65),
+                                              width: 1.0,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  '全部会话仅存于本机工作区；点击任意音轨即可恢复上下文，长按或切至列表可执行批量整理。',
+                  '全部会话存于本机工作区；点击音轨即可恢复上下文，切至列表可批量整理。',
                   style: t.typography.bodyMuted.copyWith(
                     fontSize: 12.5,
                     height: 1.55,
-                    color: t.colors.contentSecondary,
+                    color: t.colors.contentPrimary.withValues(
+                      alpha: t.brightness == Brightness.dark ? 0.76 : 0.72,
+                    ),
                   ),
                 ),
               ],

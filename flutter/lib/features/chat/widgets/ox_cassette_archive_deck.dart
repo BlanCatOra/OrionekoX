@@ -399,39 +399,49 @@ class _CassetteDeckPainter extends CustomPainter {
       ),
       const Radius.circular(10),
     );
+    final isDarkCard = surfaceColor.computeLuminance() < 0.25;
     canvas.drawRRect(winRect, Paint()..color = surfaceColor);
     canvas.drawRRect(
       winRect,
-      Paint()..color = inkColor.withValues(alpha: 0.035),
+      Paint()..color = inkColor.withValues(alpha: isDarkCard ? 0.06 : 0.035),
     );
     canvas.drawRRect(
       winRect,
       Paint()
-        ..color = inkColor.withValues(alpha: 0.48)
+        ..color = inkColor.withValues(alpha: isDarkCard ? 0.64 : 0.48)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.45,
     );
 
-    // 等径磁带外框 + 内部带体缠绕厚度差（左放带盘较厚、右收带盘较薄，外观平衡且符合机械构造）
-    final outerGuideR = hubR + 14.5;
-    final leftTapeR = hubR + 4.5 + (1.0 - spoolRatio) * 9.5;
-    final rightTapeR = hubR + 4.5 + spoolRatio * 9.5;
+    // 非对称物理带量缠绕（左供带盘丰满并含同心带纹、右收带盘轻薄，真实还原 C-60 走带）
+    final outerGuideR = hubR + 15.0;
+    final leftTapeR = hubR + 7.5 + (1.0 - spoolRatio) * 7.0;
+    final rightTapeR = hubR + 3.2 + spoolRatio * 6.5;
     final guideRingPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.24)
+      ..color = inkColor.withValues(alpha: 0.22)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.9;
+      ..strokeWidth = 0.85;
     canvas.drawCircle(leftCenter, outerGuideR, guideRingPaint);
     canvas.drawCircle(rightCenter, outerGuideR, guideRingPaint);
 
     final tapeFillPaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.24)
+      ..color = inkColor.withValues(alpha: 0.20)
       ..style = PaintingStyle.fill;
     final tapeEdgePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.76)
+      ..color = inkColor.withValues(alpha: 0.68)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.3;
+      ..strokeWidth = 1.1;
     canvas.drawCircle(leftCenter, leftTapeR, tapeFillPaint);
     canvas.drawCircle(leftCenter, leftTapeR, tapeEdgePaint);
+    // 左供带盘缠绕层纹（2 圈细腻同心磁带纹理）
+    final windGroovePaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.16)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7;
+    if (leftTapeR - hubR > 6.5) {
+      canvas.drawCircle(leftCenter, hubR + (leftTapeR - hubR) * 0.42, windGroovePaint);
+      canvas.drawCircle(leftCenter, hubR + (leftTapeR - hubR) * 0.74, windGroovePaint);
+    }
     canvas.drawCircle(rightCenter, rightTapeR, tapeFillPaint);
     canvas.drawCircle(rightCenter, rightTapeR, tapeEdgePaint);
 

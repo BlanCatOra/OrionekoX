@@ -601,11 +601,13 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                '添加日历、倒数日、待办与便笺，长按拖拽排序。',
+                '添加日历、倒数日、待办与便笺，自由排布桌面。',
                 style: t.typography.bodyMuted.copyWith(
                   fontSize: 13.5,
                   height: 1.55,
-                  color: c.contentSecondary,
+                  color: c.contentPrimary.withValues(
+                    alpha: t.brightness == Brightness.dark ? 0.78 : 0.72,
+                  ),
                 ),
               ),
               const SizedBox(height: 18),
@@ -704,7 +706,11 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                               style: t.typography.bodyMuted.copyWith(
                                 fontSize: 13.0,
                                 height: 1.4,
-                                color: c.contentSecondary,
+                                color: c.contentPrimary.withValues(
+                                  alpha: t.brightness == Brightness.dark
+                                      ? 0.76
+                                      : 0.70,
+                                ),
                               ),
                             ),
                           ],
@@ -1473,7 +1479,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             overflow: TextOverflow.ellipsis,
             style: t.typography.bodyMuted.copyWith(
               fontSize: 13.0,
-              color: c.contentSecondary,
+              color: t.brightness == Brightness.dark
+                  ? c.contentSecondary
+                  : c.contentPrimary.withValues(alpha: 0.72),
             ),
           ),
         ],
@@ -1488,10 +1496,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     required bool dark,
   }) {
     final c = t.colors;
-    final fg = dark ? const Color(0xFFF8F1E1) : c.contentPrimary;
-    final muted = dark ? const Color(0xFFD9CFC0) : c.contentSecondary;
+    final fg = dark ? const Color(0xFFFAF6EE) : c.contentPrimary;
+    final muted = dark ? const Color(0xFFE0D7CA) : c.contentSecondary;
     final hintFg = dark
-        ? const Color(0xFFC8C0B4)
+        ? const Color(0xFFDAD3C8)
         : c.contentSecondary;
     final dotBg = dark ? const Color(0xFF514C3E) : c.surfaceSubtle;
     final todos = _lifeStore.ofModule(OxLifeModule.todos);
@@ -1539,15 +1547,21 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         height: 24,
                         decoration: BoxDecoration(
                           color: dark
-                              ? const Color(0x1CFFFFFF)
-                              : c.contentPrimary.withValues(alpha: 0.07),
+                              ? const Color(0x30FFFFFF)
+                              : c.contentPrimary.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(7),
+                          border: Border.all(
+                            color: dark
+                                ? const Color(0x52FFFFFF)
+                                : c.borderStrong.withValues(alpha: 0.25),
+                            width: 0.9,
+                          ),
                         ),
                         alignment: Alignment.center,
                         child: Icon(
                           Icons.add_rounded,
                           size: 16,
-                          color: fg,
+                          color: dark ? const Color(0xFFFFFFFF) : fg,
                         ),
                       ),
                     ),
@@ -1670,12 +1684,28 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       ),
                     ),
                   ),
-                  Text(
-                    '点按可写',
-                    style: t.typography.label.copyWith(
-                      fontSize: 11.5,
-                      color: c.contentSecondary,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.edit_outlined,
+                        size: 13,
+                        color: c.contentPrimary.withValues(
+                          alpha: t.brightness == Brightness.dark ? 0.72 : 0.66,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '点按可写',
+                        style: t.typography.label.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: c.contentPrimary.withValues(
+                            alpha: t.brightness == Brightness.dark ? 0.72 : 0.66,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

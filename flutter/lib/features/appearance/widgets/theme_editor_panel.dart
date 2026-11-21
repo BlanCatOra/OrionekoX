@@ -190,14 +190,14 @@ class ThemeEditorPanel extends StatelessWidget {
                 padding: const EdgeInsets.all(2.0),
                 decoration: BoxDecoration(
                   color: isDark
-                      ? tokens.colors.canvas
-                      : tokens.colors.surfaceMuted,
+                      ? const Color(0xFF070A12)
+                      : const Color(0xFFE5DED0),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: isDark
-                        ? const Color(0x45FFFFFF)
-                        : const Color(0x36000000),
-                    width: 0.9,
+                        ? const Color(0x66FFFFFF)
+                        : const Color(0x48000000),
+                    width: 1.0,
                   ),
                 ),
                 child: Container(
@@ -206,8 +206,8 @@ class ThemeEditorPanel extends StatelessWidget {
                     borderRadius: BorderRadius.circular(5.5),
                     border: Border.all(
                       color: isDark
-                          ? const Color(0x88FFFFFF)
-                          : const Color(0x52000000),
+                          ? const Color(0x99FFFFFF)
+                          : const Color(0x66000000),
                       width: 1.0,
                     ),
                   ),
@@ -233,8 +233,10 @@ class ThemeEditorPanel extends StatelessWidget {
                       hexLabel,
                       style: tokens.typography.mono.copyWith(
                         fontSize: 12.0,
-                        letterSpacing: 0.2,
-                        color: tokens.colors.contentSecondary,
+                        letterSpacing: 0.25,
+                        color: tokens.colors.contentPrimary.withValues(
+                          alpha: isDark ? 0.72 : 0.68,
+                        ),
                         fontFeatures: const <FontFeature>[
                           FontFeature.tabularFigures(),
                         ],

@@ -21,7 +21,7 @@ class ThemePresetsPage extends StatelessWidget {
       OxThemeVariant.paperInk => (
         title: '浅色纸墨',
         tagline: '暖米棉纸 × 陶红印章 × 衬线长文阅读',
-        sampleLine: '在纸页与留白之间，保持克制而清晰的阅读秩序。',
+        sampleLine: '在纸页与留白间，保持克制清晰的阅读秩序。',
         contrastTag: 'AAA 14.2:1',
       ),
       OxThemeVariant.obsidianGlass => (
@@ -68,7 +68,7 @@ class ThemePresetsPage extends StatelessWidget {
               Color(0xFFFFFFFF),
               Color(0x00FFFFFF),
             ],
-            stops: <double>[0.0, 0.90, 1.0],
+            stops: <double>[0.0, 0.85, 0.99],
           ).createShader(bounds),
           child: OxScrollFocusStrip(
             itemCount: variants.length,
@@ -302,19 +302,11 @@ class ThemePresetsPage extends StatelessWidget {
               child: Container(
                 padding: EdgeInsets.all(sp.cardPadding),
                 decoration: BoxDecoration(
-                  color: active
-                      ? (t.brightness == Brightness.dark
-                          ? c.surfaceElevated
-                          : c.surfaceTinted)
-                      : c.surface,
+                  color: c.surface,
                   borderRadius: t.radius.cardBorderRadius,
                   border: Border.all(
-                    color: active
-                        ? c.brandPrimary.withValues(
-                            alpha: t.brightness == Brightness.dark ? 0.65 : 0.48,
-                          )
-                        : c.borderDefault,
-                    width: active ? 1.25 : 0.9,
+                    color: c.borderDefault,
+                    width: 0.9,
                   ),
                   boxShadow: t.resolvedCardShadows,
                 ),
@@ -406,7 +398,11 @@ class ThemePresetsPage extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: t.typography.bodyMuted.copyWith(
                                     fontSize: 12.0,
-                                    color: c.contentSecondary,
+                                    color: c.contentPrimary.withValues(
+                                      alpha: t.brightness == Brightness.dark
+                                          ? 0.78
+                                          : 0.74,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -416,30 +412,44 @@ class ThemePresetsPage extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    SizedBox(
-                      width: 56,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 60),
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: active
                             ? Container(
-                                width: 26,
-                                height: 26,
+                                height: 28,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
                                 decoration: BoxDecoration(
                                   color: c.brandPrimary,
-                                  shape: BoxShape.circle,
+                                  borderRadius: BorderRadius.circular(999),
                                 ),
                                 alignment: Alignment.center,
-                                child: Icon(
-                                  Icons.check_rounded,
-                                  size: 16,
-                                  color: c.accentOn,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.check_rounded,
+                                      size: 13,
+                                      color: c.accentOn,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '当前',
+                                      style: t.typography.label.copyWith(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.accentOn,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               )
                             : Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 5,
-                                ),
+                                height: 28,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 12),
                                 decoration: BoxDecoration(
                                   color: c.surfaceSubtle,
                                   borderRadius: BorderRadius.circular(999),
@@ -448,6 +458,7 @@ class ThemePresetsPage extends StatelessWidget {
                                     width: 1.0,
                                   ),
                                 ),
+                                alignment: Alignment.center,
                                 child: Text(
                                   '应用',
                                   style: t.typography.label.copyWith(

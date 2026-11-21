@@ -252,7 +252,10 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
       subtitle: subtitle,
       trailing: OxButton(
         label: _compareMode ? '退出对比' : '对比模式',
-        tone: _compareMode ? OxButtonTone.secondary : OxButtonTone.ghost,
+        icon: _compareMode ? Icons.close_rounded : Icons.compare_arrows_rounded,
+        tone: _compareMode
+            ? OxButtonTone.secondary
+            : OxButtonTone.tintedCapsule,
         size: OxButtonSize.compact,
         onPressed: () => setState(() => _compareMode = !_compareMode),
       ),
@@ -375,25 +378,30 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
 
   Widget _buildRuntimeActionRow(OxThemeTokens t) {
     final sp = t.spacing;
-    return Wrap(
-      spacing: sp.sm,
-      runSpacing: sp.xs,
+    return Row(
       children: [
-        OxButton(
-          label: _refreshing ? '刷新中…' : '刷新',
-          icon: Icons.refresh_rounded,
-          tone: OxButtonTone.primary,
-          size: OxButtonSize.compact,
-          busy: _refreshing,
-          onPressed: _refreshing ? null : _refreshContext,
+        Expanded(
+          child: OxButton(
+            label: _refreshing ? '刷新中…' : '刷新',
+            icon: Icons.refresh_rounded,
+            tone: OxButtonTone.primary,
+            size: OxButtonSize.compact,
+            expanded: true,
+            busy: _refreshing,
+            onPressed: _refreshing ? null : _refreshContext,
+          ),
         ),
-        OxButton(
-          label: _compacting ? '压缩中…' : '压缩',
-          icon: Icons.compress_rounded,
-          tone: OxButtonTone.secondary,
-          size: OxButtonSize.compact,
-          busy: _compacting,
-          onPressed: _compacting ? null : _compactContext,
+        SizedBox(width: sp.sm),
+        Expanded(
+          child: OxButton(
+            label: _compacting ? '压缩中…' : '压缩',
+            icon: Icons.compress_rounded,
+            tone: OxButtonTone.secondary,
+            size: OxButtonSize.compact,
+            expanded: true,
+            busy: _compacting,
+            onPressed: _compacting ? null : _compactContext,
+          ),
         ),
       ],
     );
@@ -431,7 +439,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                     ),
                     SizedBox(height: sp.xxs),
                     Text(
-                      '点击「刷新」读取当前会话 Token 用量与预算上限，或直接触发原生上下文压缩。',
+                      '点击「刷新」读取本会话 Token 用量与预算，或直接触发原生上下文压缩。',
                       style: t.typography.bodyMuted,
                     ),
                   ],
@@ -441,10 +449,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
           ),
           if (widget.runtime != null) ...[
             SizedBox(height: sp.md),
-            Padding(
-              padding: const EdgeInsets.only(left: 36),
-              child: _buildRuntimeActionRow(t),
-            ),
+            _buildRuntimeActionRow(t),
           ],
         ],
       ),
@@ -563,7 +568,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
               color: t.colors.inkSecondary,
             ),
             title: '压缩工具输出',
-            subtitle: _compressToolOutput ? '已节省 250 tok' : '保留完整工具输出 (410 tok)',
+            subtitle: _compressToolOutput ? '已节省 250 tok' : '关闭时保留完整输出 (410 tok)',
             showDivider: false,
             trailing: OxSwitch(
               value: _compressToolOutput,

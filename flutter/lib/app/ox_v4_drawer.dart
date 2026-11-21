@@ -694,6 +694,9 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
   Widget _buildWorkspaceStatusFooter(OxThemeTokens t) {
     final c = t.colors;
+    final footerFg = c.contentPrimary.withValues(
+      alpha: t.brightness == Brightness.dark ? 0.72 : 0.68,
+    );
     final chatCount = widget.chatRuntime.sessions.length;
     final ttyCount = widget.terminalController.sessions.length;
     return Padding(
@@ -701,7 +704,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.shield_outlined, size: 14, color: c.contentSecondary),
+          Icon(Icons.shield_outlined, size: 14, color: footerFg),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
@@ -711,7 +714,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               style: t.typography.label.copyWith(
                 fontSize: 12.0,
                 fontWeight: FontWeight.w500,
-                color: c.contentSecondary,
+                color: footerFg,
               ),
             ),
           ),

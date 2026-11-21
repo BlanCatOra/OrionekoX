@@ -89,6 +89,7 @@ class MemoryWorkbenchPage extends StatefulWidget {
 class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   _MemoryViewTab _tab = _MemoryViewTab.library;
   bool _contourMapMode = false;
+  bool _showRawTimeline = false;
   MemoryLayerKind _layer = MemoryLayerKind.l1Summary;
   bool _rebuildingIndex = false;
   double _rebuildProgress = 0.0;
@@ -174,7 +175,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       time: '19:18',
       kind: '引用',
       memoryId: 'm1',
-      description: '聊天工作台召回 m1 · 相关度 0.98',
+      description: '对话工作台召回 m1 (0.98)',
       tone: OxBadgeTone.success,
     ),
     const _TimelineEvent(
@@ -388,7 +389,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                 OxButton(
                   label: '重建 SQLite 索引',
                   icon: Icons.refresh_rounded,
-                  tone: OxButtonTone.secondary,
+                  tone: OxButtonTone.tintedCapsule,
                   size: OxButtonSize.compact,
                   onPressed: _triggerIndexRebuild,
                 ),
@@ -400,8 +401,10 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.mono.copyWith(
-                      fontSize: 11.0,
-                      color: t.colors.contentSecondary,
+                      fontSize: 11.5,
+                      color: t.colors.contentPrimary.withValues(
+                        alpha: t.brightness == Brightness.dark ? 0.72 : 0.68,
+                      ),
                     ),
                   ),
                 ),
@@ -589,11 +592,15 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             Container(
               padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
-                color: c.surfaceMuted,
+                color: Color.lerp(
+                  c.surfaceMuted,
+                  c.contentPrimary,
+                  t.brightness == Brightness.dark ? 0.08 : 0.05,
+                ),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: c.borderDefault.withValues(alpha: 0.72),
-                  width: 0.85,
+                  color: c.borderStrong.withValues(alpha: 0.34),
+                  width: 0.9,
                 ),
               ),
               child: Row(
@@ -875,35 +882,72 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         OxConstellationTimelineView(entries: entries),
-        SizedBox(height: sp.md),
-        ..._timeline.map((ev) {
-          return Padding(
-            padding: EdgeInsets.only(bottom: sp.sm),
-            child: OxCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      OxBadge(label: ev.kind, tone: ev.tone),
-                      SizedBox(width: sp.sm),
-                      Expanded(
-                        child: Text(
-                          '${ev.memoryId} · ${ev.time}',
-                          style: t.typography.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: sp.xs),
-                  Text(ev.description, style: t.typography.bodyMuted),
-                ],
+        SizedBox(height: sp.sm),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              OxListTile(
+                leading: Icon(
+                  Icons.history_rounded,
+                  size: 19,
+                  color: t.colors.contentSecondary,
+                ),
+                title: '原始变更日志',
+                subtitle: '共 ${_timeline.length} 条引用、修正与过期轨迹',
+                showDivider: _showRawTimeline,
+                trailing: Icon(
+                  _showRawTimeline
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 20,
+                  color: t.colors.contentSecondary,
+                ),
+                onTap: () =>
+                    setState(() => _showRawTimeline = !_showRawTimeline),
               ),
-            ),
-          );
-        }),
+              if (_showRawTimeline)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(sp.md, sp.xs, sp.md, sp.md),
+                  child: Column(
+                    children: _timeline.map((ev) {
+                      return Padding(
+                        padding: EdgeInsets.only(top: sp.xs),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            OxBadge(label: ev.kind, tone: ev.tone),
+                            SizedBox(width: sp.sm),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    '${ev.memoryId} · ${ev.time}',
+                                    style: t.typography.mono.copyWith(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: t.colors.contentPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    ev.description,
+                                    style: t.typography.bodyMuted,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
       ],
     );
   }
