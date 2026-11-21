@@ -113,20 +113,16 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('字号：${fontSize.round()}sp', style: t.typography.label),
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  activeTrackColor: t.colors.accent,
-                  thumbColor: t.colors.accent,
-                  inactiveTrackColor: t.colors.border,
-                ),
-                child: Slider(
-                  value: fontSize.clamp(10.0, 22.0),
-                  min: 10,
-                  max: 22,
-                  divisions: 24,
-                  onChanged: _setFontSize,
-                ),
+              OxParameterSlider(
+                label: '终端字号',
+                description: '调整等宽终端文本尺寸，调小可显示更多列数',
+                value: fontSize.clamp(10.0, 22.0),
+                min: 10,
+                max: 22,
+                divisions: 24,
+                defaultValue: 13.0,
+                valueLabel: '${fontSize.round()}sp',
+                onChanged: _setFontSize,
               ),
               Text('光标样式', style: t.typography.label),
               const SizedBox(height: 8),

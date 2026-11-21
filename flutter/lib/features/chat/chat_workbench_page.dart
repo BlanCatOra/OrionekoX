@@ -353,7 +353,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildThreadHeader(OxThemeTokens t, {required bool hasMessages}) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final modelLabel = _runtime.activeEffectiveModel.isEmpty
         ? '未选模型'
         : _runtime.activeEffectiveModel;
@@ -398,19 +397,21 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ),
                   ),
                 ),
-                if (!hasMessages) ...[
-                  const SizedBox(width: 10),
-                  Container(
-                    constraints: const BoxConstraints(maxWidth: 156),
+                const SizedBox(width: 10),
+                Semantics(
+                  button: true,
+                  label: '当前模型与智能体：${_runtime.activeAgentLabel}，$modelLabel，点击切换',
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 168),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: isPaper ? const Color(0x88FAF5EC) : c.surfaceSubtle,
+                      color: c.surfaceMuted,
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                        color: c.border.withValues(alpha: 0.65),
+                        color: c.borderDefault.withValues(alpha: 0.72),
                         width: 0.75,
                       ),
                     ),
@@ -424,7 +425,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.bodyMuted.copyWith(
                               fontSize: 11.5,
-                              color: c.inkSecondary,
+                              color: c.contentSecondary,
                             ),
                           ),
                         ),
@@ -437,7 +438,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       ],
                     ),
                   ),
-                ],
+                ),
               ],
             ),
           ),
@@ -469,7 +470,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildEmptyThread(OxThemeTokens t) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final activeAgent =
         widget.providers.resolveAgent(_runtime.activeSession.agentId);
     final boundProvider = widget.providers.resolveProviderForAgent(activeAgent);
@@ -603,12 +603,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: isPaper
-                          ? const Color(0x94FAF5EC)
-                          : c.surfaceSubtle,
+                      color: c.surfaceSubtle,
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                        color: c.border.withValues(alpha: 0.72),
+                        color: c.borderDefault.withValues(alpha: 0.72),
                         width: 0.75,
                       ),
                     ),
@@ -693,6 +691,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildErrorBanner(OxThemeTokens t, String errorText) {
     final sp = t.spacing;
+    final hasRetryableUserMsg = _runtime.messages.any((m) => m.isUser);
     return Container(
       width: double.infinity,
       padding: EdgeInsets.symmetric(
@@ -700,41 +699,61 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         vertical: sp.sm,
       ),
       decoration: BoxDecoration(
-        color: t.colors.accentSoft,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: t.colors.accent.withValues(alpha: 0.28)),
+        color: t.colors.statusError.withValues(alpha: 0.09),
+        borderRadius: t.radius.controlBorderRadius,
+        border: Border.all(
+          color: t.colors.statusError.withValues(alpha: 0.34),
+          width: t.components.borderThin,
+        ),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: Text(
-              errorText,
-              style: t.typography.bodyMuted.copyWith(
-                fontSize: 12.5,
-                color: t.colors.danger,
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
+          Text(
+            errorText,
+            style: t.typography.bodyMuted.copyWith(
+              fontSize: 12.5,
+              color: t.colors.statusError,
             ),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
           ),
-          if (widget.onOpenProviders != null) ...[
-            SizedBox(width: sp.xs),
-            OxButton(
-              label: '配置模型',
-              tone: OxButtonTone.tintedCapsule,
-              size: OxButtonSize.compact,
-              onPressed: widget.onOpenProviders,
-            ),
-          ],
-          SizedBox(width: sp.xs),
-          OxButton(
-            label: '关闭',
-            tone: OxButtonTone.ghost,
-            size: OxButtonSize.compact,
-            onPressed: () {
-              _runtime.lastErrorMessage = null;
-              setState(() {});
-            },
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: sp.xs,
+            runSpacing: sp.xs,
+            children: [
+              if (hasRetryableUserMsg)
+                OxButton(
+                  label: '重试',
+                  tone: OxButtonTone.tintedCapsule,
+                  size: OxButtonSize.compact,
+                  onPressed: () {
+                    final lastUser = _runtime.messages.lastWhere(
+                      (m) => m.isUser,
+                    );
+                    _runtime.lastErrorMessage = null;
+                    _runtime.sendMessageWithActiveConfig(lastUser.text);
+                  },
+                ),
+              if (widget.onOpenProviders != null)
+                OxButton(
+                  label: '配置模型',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: widget.onOpenProviders,
+                ),
+              OxButton(
+                label: '关闭',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () {
+                  _runtime.lastErrorMessage = null;
+                  setState(() {});
+                },
+              ),
+            ],
           ),
         ],
       ),
@@ -842,8 +861,25 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           OxButton(
             label: '删除',
             tone: OxButtonTone.danger,
-            onPressed:
-                _runtime.selectedIds.isEmpty ? null : _runtime.deleteSelected,
+            onPressed: _runtime.selectedIds.isEmpty
+                ? null
+                : () async {
+                    final count = _runtime.selectedIds.length;
+                    final confirmed = await OxDialog.confirm(
+                      context,
+                      title: '删除已选消息',
+                      message: '将永久删除已选中的 $count 条消息，此操作不可恢复。',
+                      confirmLabel: '确认删除',
+                      destructive: true,
+                    );
+                    if (!confirmed || !mounted) return;
+                    _runtime.deleteSelected();
+                    OxToast.show(
+                      context,
+                      '已删除 $count 条消息',
+                      tone: OxToastTone.success,
+                    );
+                  },
           ),
           OxButton(
             label: '退出',
@@ -858,14 +894,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildMessageItem(OxThemeTokens t, OxChatMessage m) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final selected = _runtime.selectedIds.contains(m.id);
     final isHighlighted = _runtime.highlightedMessageId == m.id;
 
     if (m.isUser) {
       final bubbleColor = selected || isHighlighted
           ? c.selectionBg
-          : (isPaper ? const Color(0xFFEBE0CF) : c.readingSurface);
+          : c.readingSurface;
       return GestureDetector(
         onLongPress: () => _openMessageActionsSheet(m),
         onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
@@ -889,10 +924,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   bottomRight: Radius.circular(5),
                 ),
                 border: selected || isHighlighted
-                    ? Border.all(color: c.accent, width: 1.2)
-                    : (isPaper
-                        ? Border.all(color: const Color(0x18342B22), width: 0.7)
-                        : null),
+                    ? Border.all(color: c.brandPrimary, width: 1.2)
+                    : Border.all(color: c.borderSubtle, width: 0.7),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1000,8 +1033,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   fontSize: 15.5,
                   height: 1.72,
                 ),
-                codeBg: isPaper ? const Color(0xFFEEE8DC) : c.surfaceSubtle,
-                codeFg: isPaper ? const Color(0xFF3A332C) : c.inkPrimary,
+                codeBg: c.surfaceMuted,
+                codeFg: c.contentPrimary,
                 borderColor: c.border,
                 mutedColor: c.inkMuted,
                 monoStyle: t.typography.mono,
@@ -1066,7 +1099,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     required VoidCallback onToggle,
   }) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final steps = m.toolChain;
     final first = steps.first;
     final hasFailure = steps.any((s) => s.resolvedOutcome.isFailure);
@@ -1082,20 +1114,14 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ? conciseErr
             : firstFailure.resolvedOutcome.label)
         : (allDone ? '已完成' : '执行中');
-    final statusColor = hasFailure
-        ? (isPaper ? const Color(0xFF7A452C) : c.danger)
-        : (isPaper ? const Color(0xFF465338) : c.success);
+    final statusColor = hasFailure ? c.statusError : c.statusSuccess;
 
     final titleLabel = steps.length == 1
         ? first.toolName
         : '${first.toolName} 等 ${steps.length} 步';
 
-    final cardBg = isPaper
-        ? (expanded ? const Color(0xBFF8F3E8) : const Color(0x8CF5F1E8))
-        : c.surface;
-    final cardBorder = highlighted
-        ? c.accent
-        : (isPaper ? const Color(0xFFDDD2C2) : c.border);
+    final cardBg = expanded ? c.surfaceElevated : c.surface;
+    final cardBorder = highlighted ? c.brandPrimary : c.borderDefault;
 
     return _OriginPulseWrapper(
       highlighted: highlighted,
@@ -1131,10 +1157,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                               height: 26,
                               decoration: BoxDecoration(
                                 color: expanded
-                                    ? c.accent
-                                    : (isPaper
-                                        ? const Color(0x14241E18)
-                                        : c.surfaceSubtle),
+                                    ? c.brandPrimary
+                                    : c.surfaceMuted,
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               alignment: Alignment.center,
@@ -1205,8 +1229,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       button: true,
                       label: '打开终端',
                       child: Material(
-                        color:
-                            isPaper ? const Color(0xFFF7EFDF) : c.surfaceSubtle,
+                        color: c.surfaceTinted,
                         borderRadius: BorderRadius.circular(9),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(9),
@@ -1226,9 +1249,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(9),
                               border: Border.all(
-                                color: isPaper
-                                    ? const Color(0xFFDBCEC0)
-                                    : c.border,
+                                color: c.borderDefault,
                               ),
                             ),
                             alignment: Alignment.center,
@@ -1369,6 +1390,15 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       spacing: 6,
       runSpacing: 6,
       children: attachments.map((att) {
+        if (att.kind == OxAttachmentKind.image) {
+          return OxExpandableImage(
+            title: att.name,
+            subtitle: att.sizeLabel,
+            imagePath: att.path,
+            width: 120,
+            height: 82,
+          );
+        }
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _openAttachmentPreview(att),
@@ -1383,7 +1413,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildFloatingComposerWrap(OxThemeTokens t) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
+    final isLight = t.brightness == Brightness.light;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
     final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
     final effectiveBottomPad = keyboardBottom > 0 ? keyboardBottom : bottomPad;
@@ -1394,16 +1424,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ? '输入本机命令并交由 Agent 执行…'
         : (mode == '审阅' ? '输入待核对的配置或日志问题…' : '输入消息或本机指令…');
 
-    final capsuleBg = isPaper
-        ? const Color(0xA1FFFAEF)
-        : (t.glass.blurSigma > 0 ? c.glassTint : c.surface);
+    final capsuleBg = t.glass.blurSigma > 0 ? c.glassTint : c.surface;
     final capsuleBorder = _composerFocused
-        ? c.accent.withValues(alpha: isPaper ? 0.36 : 0.48)
-        : (isPaper
-            ? (_scrolledAwayFromBottom
-                ? const Color(0xD4DAC6AE)
-                : const Color(0xCCDAC6AE))
-            : c.glassBorder);
+        ? c.brandPrimary.withValues(alpha: isLight ? 0.42 : 0.52)
+        : (_scrolledAwayFromBottom ? c.borderStrong : c.glassBorder);
 
     final capsuleContent = AnimatedContainer(
       duration: OxMotionScope.of(context)
@@ -1442,10 +1466,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       color: _contextTrayOpen ? c.accentSoft : null,
                       border: Border.all(
                         color: _contextTrayOpen
-                            ? c.accent
-                            : (isPaper
-                                ? const Color(0x2B241E18)
-                                : c.borderStrong),
+                            ? c.brandPrimary
+                            : c.borderStrong,
                       ),
                     ),
                     alignment: Alignment.center,
@@ -1476,9 +1498,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 constraints: const BoxConstraints(minHeight: 38, minWidth: 46),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: isPaper
-                      ? const Color(0x0D241E18)
-                      : c.surfaceSubtle,
+                  color: c.surfaceMuted,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 alignment: Alignment.center,
@@ -1567,8 +1587,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             borderRadius: BorderRadius.circular(999),
             child: BackdropFilter(
               filter: ui.ImageFilter.blur(
-                sigmaX: isPaper ? 5.5 : 7.5,
-                sigmaY: isPaper ? 5.5 : 7.5,
+                sigmaX: isLight ? 5.5 : 7.5,
+                sigmaY: isLight ? 5.5 : 7.5,
               ),
               child: Stack(
                 children: [
@@ -1595,15 +1615,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         borderRadius: BorderRadius.circular(999),
         boxShadow: [
           BoxShadow(
-            color: isPaper
-                ? Color.fromRGBO(
-                    74,
-                    52,
-                    32,
-                    _scrolledAwayFromBottom ? 0.15 : 0.10,
-                  )
-                : const Color(0x28000000),
-            blurRadius: 26,
+            color: c.shadowColor.withValues(
+              alpha: _scrolledAwayFromBottom ? 0.20 : 0.14,
+            ),
+            blurRadius: 24,
             offset: const Offset(0, 7),
           ),
         ],
@@ -1711,7 +1726,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '正在流式生成…',
+                      _runtime.activeEffectiveModel.isEmpty
+                          ? '正在流式生成…'
+                          : '正在使用 ${_runtime.activeEffectiveModel} 生成…',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: t.typography.topBarSubtitle,
                     ),
                   ),
@@ -1768,15 +1787,15 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     ({String label, VoidCallback onTap}) action,
   ) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
+    final isLight = t.brightness == Brightness.light;
     final pill = Container(
       constraints: const BoxConstraints(minHeight: 42),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
-        color: isPaper ? const Color(0xF2FAF1E2) : c.surfaceElevated,
+        color: isLight ? c.surfaceTinted : c.surfaceElevated,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: isPaper ? const Color(0xFFD8C5AE) : c.borderStrong,
+          color: c.borderStrong,
         ),
       ),
       child: Row(
@@ -1787,7 +1806,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             style: t.typography.resolvedBodyReading.copyWith(
               fontSize: 13,
               fontWeight: FontWeight.w500,
-              color: isPaper ? const Color(0xFF763B24) : c.accent,
+              color: c.accentInk,
             ),
           ),
           const SizedBox(width: 10),
@@ -1795,7 +1814,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             '›',
             style: t.typography.resolvedBodyReading.copyWith(
               fontSize: 14,
-              color: isPaper ? const Color(0xFF763B24) : c.accent,
+              color: c.accentInk,
             ),
           ),
         ],
@@ -1807,15 +1826,15 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(999),
-          boxShadow: const [
+          boxShadow: [
             BoxShadow(
-              color: Color(0x122A2016),
+              color: c.shadowColor,
               blurRadius: 14,
-              offset: Offset(0, 4),
+              offset: const Offset(0, 4),
             ),
           ],
         ),
-        child: (!isPaper && oxGlassEnabled && t.glass.blurSigma > 0)
+        child: (!isLight && oxGlassEnabled && t.glass.blurSigma > 0)
             ? ClipRRect(
                 borderRadius: BorderRadius.circular(999),
                 child: BackdropFilter(
@@ -1830,7 +1849,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildGlassContextTray(OxThemeTokens t) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final trayActions = <({String label, OxIconGlyph icon, VoidCallback onTap})>[
       (
         label: '添加附件',
@@ -1871,16 +1889,16 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: isPaper ? const Color(0xDBFCF9F2) : c.glassTint,
+        color: c.glassTint,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: isPaper ? const Color(0xD6DAC6AE) : c.glassBorder,
+          color: c.glassBorder,
         ),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x16241E18),
+            color: c.shadowColor,
             blurRadius: 20,
-            offset: Offset(0, 6),
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -1900,23 +1918,21 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     vertical: 7,
                   ),
                   decoration: BoxDecoration(
-                    color: isPaper
-                        ? const Color(0xCCF4ECE0)
-                        : c.surfaceSubtle,
+                    color: c.surfaceSubtle,
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: c.border),
+                    border: Border.all(color: c.borderDefault),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      OxIcon(item.icon, size: 14, color: c.accent),
+                      OxIcon(item.icon, size: 14, color: c.brandPrimary),
                       const SizedBox(width: 6),
                       Text(
                         item.label,
                         style: t.typography.body.copyWith(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w500,
-                          color: c.inkPrimary,
+                          color: c.contentPrimary,
                         ),
                       ),
                     ],
@@ -1938,10 +1954,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: isPaper ? const Color(0xDBFCF9F2) : c.glassTint,
+                color: c.glassTint,
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: isPaper ? const Color(0xD6DAC6AE) : c.glassBorder,
+                  color: c.glassBorder,
                 ),
               ),
               child: trayCard.child,
@@ -1999,10 +2015,20 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           ),
           OxListTile(
             title: '删除消息',
+            destructive: true,
             showDivider: false,
-            onTap: () {
+            onTap: () async {
               Navigator.of(context).pop();
+              final confirmed = await OxDialog.confirm(
+                context,
+                title: '删除消息',
+                message: '将永久删除该条消息，此操作不可恢复。',
+                confirmLabel: '确认删除',
+                destructive: true,
+              );
+              if (!confirmed || !mounted) return;
               _runtime.deleteMessage(m.id);
+              OxToast.show(context, '已删除消息', tone: OxToastTone.success);
             },
           ),
         ],
@@ -2069,7 +2095,20 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   ),
                   if (availableModels.isNotEmpty) ...[
                     const SizedBox(height: 14),
-                    Text('会话模型', style: t.typography.label),
+                    Row(
+                      children: [
+                        Text('会话模型', style: t.typography.label),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '切换后对下一条消息生效',
+                            style: t.typography.topBarSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 6),
                     OxChoiceChipGroup<String>(
                       items: <String>['', ...availableModels]
@@ -2084,6 +2123,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       onChanged: (m) {
                         _runtime.updateActiveSessionBinding(modelOverride: m);
                         setSheetState(() {});
+                        OxToast.show(
+                          context,
+                          m.isEmpty
+                              ? '已恢复跟随默认模型，下一条消息起生效'
+                              : '已切换为 $m，下一条消息起生效',
+                          tone: OxToastTone.info,
+                        );
                       },
                     ),
                   ],
@@ -2153,11 +2199,27 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                     label: '删除',
                                     tone: OxButtonTone.ghost,
                                     size: OxButtonSize.compact,
-                                    onPressed: () {
-                                      _runtime
-                                          .deleteSession(_runtime.sessions[i].id);
+                                    onPressed: () async {
+                                      final targetSession = _runtime.sessions[i];
+                                      final confirmed = await OxDialog.confirm(
+                                        ctx,
+                                        title: '删除对话',
+                                        message:
+                                            '将永久删除「${targetSession.title}」及全部消息记录，此操作不可恢复。',
+                                        confirmLabel: '确认删除',
+                                        destructive: true,
+                                      );
+                                      if (!confirmed || !mounted) return;
+                                      _runtime.deleteSession(targetSession.id);
                                       _syncDraftInputOnSessionChange();
-                                      Navigator.of(ctx).pop();
+                                      if (ctx.mounted) {
+                                        Navigator.of(ctx).pop();
+                                      }
+                                      OxToast.show(
+                                        context,
+                                        '已删除对话「${targetSession.title}」',
+                                        tone: OxToastTone.success,
+                                      );
                                     },
                                   ),
                             onTap: () {

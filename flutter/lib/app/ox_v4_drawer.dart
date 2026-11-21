@@ -64,14 +64,11 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final c = t.colors;
     final media = MediaQuery.of(context);
     final drawerWidth = math.min(media.size.width * 0.80, 336.0);
-    final isPaper = t.id == 'paper_ink';
 
     final useLiveBlur =
         oxGlassEnabled && t.glass.blurSigma > 0 && !widget.isAnimating;
-    final drawerBg = isPaper
-        ? (useLiveBlur ? const Color(0xF0FCF8EF) : const Color(0xFAFCF8EF))
-        : (useLiveBlur ? c.glassTint : c.surfaceElevated);
-    final drawerBorder = isPaper ? const Color(0xFFF8F0E1) : c.glassBorder;
+    final drawerBg = useLiveBlur ? c.glassTint : c.surfaceElevated;
+    final drawerBorder = c.glassBorder;
 
     final panel = Container(
       width: drawerWidth,
@@ -109,13 +106,13 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           );
 
     return DecoratedBox(
-      decoration: const BoxDecoration(
-        borderRadius: BorderRadius.horizontal(right: Radius.circular(23)),
-        boxShadow: [
+      decoration: BoxDecoration(
+        borderRadius: const BorderRadius.horizontal(right: Radius.circular(23)),
+        boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Color(0x2618130E),
+            color: c.shadowColor,
             blurRadius: 44,
-            offset: Offset(16, 0),
+            offset: const Offset(16, 0),
           ),
         ],
       ),
@@ -125,14 +122,12 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
   Widget _buildNarrowRail(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final media = MediaQuery.of(context);
     final topPad = media.padding.top + 14.0;
     final bottomPad = media.padding.bottom + 14.0;
 
-    final railBg = isPaper ? const Color(0xFFF0E8DA) : c.surfaceSubtle;
-    final dividerColor =
-        isPaper ? const Color(0xFFD5C9B8) : c.borderStrong.withValues(alpha: 0.45);
+    final railBg = c.railSurface;
+    final dividerColor = c.railDivider;
     final activePillDest = _hoveredDestination ?? widget.activeDestination;
 
     return Container(
@@ -167,7 +162,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
   Widget _buildSessionColumn(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final media = MediaQuery.of(context);
     final topPad = media.padding.top + 18.0;
     final bottomPad =
@@ -226,9 +220,9 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
-              color: isPaper ? const Color(0xFFF2ECE1) : c.surfaceSubtle,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: c.border),
+              color: c.surfaceMuted,
+              borderRadius: t.radius.controlBorderRadius,
+              border: Border.all(color: c.borderDefault),
             ),
             child: Row(
               children: [
@@ -338,7 +332,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
   Widget _buildChatGroup(OxThemeTokens t, List<OxChatSessionMeta> sessions) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -364,8 +357,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               selected: widget.activeDestination == OxV4NavDestination.chat &&
                   sessions[i].id == widget.chatRuntime.activeSessionId,
               showDivider: i < sessions.length - 1,
-              selectedBg: isPaper ? const Color(0xFFF0E6D7) : c.accentSoft,
-              selectedFg: isPaper ? const Color(0xFF5D2B1B) : c.accent,
+              selectedBg: c.surfaceTinted,
+              selectedFg: c.accentInk,
               onTap: () => widget.onSelectChatSession(sessions[i].id),
               onLongPress: () => _openChatSessionActions(context, sessions[i]),
             ),
@@ -395,11 +388,27 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           if (widget.chatRuntime.sessions.length > 1)
             OxListTile(
               title: '删除此对话',
+              destructive: true,
               showDivider: false,
-              onTap: () {
+              onTap: () async {
                 Navigator.of(context).pop();
+                final confirmed = await OxDialog.confirm(
+                  context,
+                  title: '删除对话',
+                  message: '将永久删除「${session.title}」及全部消息记录，此操作不可恢复。',
+                  confirmLabel: '确认删除',
+                  destructive: true,
+                );
+                if (!confirmed || !mounted) return;
                 widget.chatRuntime.deleteSession(session.id);
-                if (mounted) setState(() {});
+                setState(() {});
+                if (context.mounted) {
+                  OxToast.show(
+                    context,
+                    '已删除对话「${session.title}」',
+                    tone: OxToastTone.success,
+                  );
+                }
               },
             ),
         ],
@@ -412,7 +421,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     List<({int index, OxPtySessionEntry entry})> ttys,
   ) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final canCreate = widget.terminalController.isPlatformSupported;
 
     return Column(
@@ -468,8 +476,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   widget.activeDestination == OxV4NavDestination.terminal &&
                   ttys[i].index == widget.terminalController.activeIndex,
               showDivider: i < ttys.length - 1,
-              selectedBg: isPaper ? const Color(0xFFF0E6D7) : c.accentSoft,
-              selectedFg: isPaper ? const Color(0xFF5D2B1B) : c.accent,
+              selectedBg: c.surfaceTinted,
+              selectedFg: c.accentInk,
               onTap: () => widget.onSelectTerminalSession(ttys[i].index),
             ),
       ],
@@ -613,7 +621,7 @@ class _DrawerSessionItem extends StatelessWidget {
   }
 }
 
-class _RailItemsStack extends StatefulWidget {
+class _RailItemsStack extends StatelessWidget {
   const _RailItemsStack({
     required this.activeDestination,
     required this.pillDestination,
@@ -628,19 +636,9 @@ class _RailItemsStack extends StatefulWidget {
   final ValueChanged<OxV4NavDestination?> onHover;
   final ValueChanged<OxV4NavDestination> onTap;
 
-  @override
-  State<_RailItemsStack> createState() => _RailItemsStackState();
-}
-
-class _RailItemsStackState extends State<_RailItemsStack>
-    with SingleTickerProviderStateMixin {
   static const double _itemH = 54.0;
   static const double _gap = 4.0;
   static const double _dividerH = 15.0;
-
-  late final AnimationController _pillCtrl;
-  double _fromTop = 0.0;
-  double _toTop = 0.0;
 
   static double _topFor(OxV4NavDestination dest) {
     switch (dest) {
@@ -658,56 +656,14 @@ class _RailItemsStackState extends State<_RailItemsStack>
   }
 
   @override
-  void initState() {
-    super.initState();
-    _fromTop = _topFor(widget.pillDestination);
-    _toTop = _fromTop;
-    _pillCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 280),
-      value: 1.0,
-    );
-  }
-
-  @override
-  void didUpdateWidget(_RailItemsStack oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.pillDestination != widget.pillDestination) {
-      final motion = OxMotionScope.of(context);
-      _fromTop = _currentTop;
-      _toTop = _topFor(widget.pillDestination);
-      if (!motion.enabled || motion.reduceMotion) {
-        _pillCtrl.value = 1.0;
-      } else {
-        _pillCtrl.duration = motion.scale(const Duration(milliseconds: 280));
-        _pillCtrl.forward(from: 0.0);
-      }
-    }
-  }
-
-  double get _currentTop {
-    final t = Curves.easeOutBack.transform(_pillCtrl.value.clamp(0.0, 1.0));
-    return ui.lerpDouble(_fromTop, _toTop, t) ?? _toTop;
-  }
-
-  @override
-  void dispose() {
-    _pillCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final totalHeight =
         (_itemH + _gap) * 2 + _itemH + _dividerH + _itemH + _gap + _itemH;
 
-    final pillBg = isPaper ? const Color(0xFFFFF8EF) : c.accentSoft;
-    final pillBorder = isPaper
-        ? const Color(0xFFFFFFFF)
-        : c.accent.withValues(alpha: 0.35);
+    final pillBg = c.surfaceElevated;
+    final pillBorder = c.brandPrimary.withValues(alpha: 0.28);
 
     const items = <({OxV4NavDestination dest, String label, OxIconGlyph icon})>[
       (
@@ -743,29 +699,28 @@ class _RailItemsStackState extends State<_RailItemsStack>
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          AnimatedBuilder(
-            animation: _pillCtrl,
-            builder: (context, _) {
-              final progress = _pillCtrl.value.clamp(0.0, 1.0);
-              final travel = (_toTop - _fromTop).abs();
-              final stretch =
-                  math.sin(progress * math.pi) * math.min(12.0, travel * 0.14);
-              final top = _currentTop - stretch * 0.35;
+          OxLiquidIndicator(
+            axis: Axis.vertical,
+            targetStart: _topFor(pillDestination),
+            baseExtent: _itemH,
+            minBound: 0.0,
+            maxBound: totalHeight,
+            builder: (context, span) {
               return Positioned(
                 left: 0,
                 right: 0,
-                top: top,
-                height: _itemH + stretch,
+                top: span.start,
+                height: span.extent,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: pillBg,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: pillBorder),
-                    boxShadow: const [
+                    boxShadow: <BoxShadow>[
                       BoxShadow(
-                        color: Color(0x1653311A),
+                        color: c.shadowColor,
                         blurRadius: 12,
-                        offset: Offset(0, 4),
+                        offset: const Offset(0, 4),
                       ),
                     ],
                   ),
@@ -778,7 +733,7 @@ class _RailItemsStackState extends State<_RailItemsStack>
             right: 10,
             top: (_itemH + _gap) * 2 + _itemH + (_dividerH / 2),
             height: 1,
-            child: ColoredBox(color: widget.dividerColor),
+            child: ColoredBox(color: dividerColor),
           ),
           for (final item in items)
             Positioned(
@@ -789,10 +744,10 @@ class _RailItemsStackState extends State<_RailItemsStack>
               child: _RailItemButton(
                 label: item.label,
                 icon: item.icon,
-                selected: widget.activeDestination == item.dest,
+                selected: activeDestination == item.dest,
                 onHover: (hovering) =>
-                    widget.onHover(hovering ? item.dest : null),
-                onTap: () => widget.onTap(item.dest),
+                    onHover(hovering ? item.dest : null),
+                onTap: () => onTap(item.dest),
               ),
             ),
         ],
@@ -820,9 +775,7 @@ class _RailItemButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
-    final activeFg = isPaper ? const Color(0xFF79391F) : c.accent;
-    final fg = selected ? activeFg : c.inkSecondary;
+    final fg = selected ? c.accentInk : c.contentSecondary;
 
     return Semantics(
       button: true,

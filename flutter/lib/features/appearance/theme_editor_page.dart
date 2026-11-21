@@ -111,18 +111,15 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
         ),
         SizedBox(height: sp.md),
         OxCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('卡片圆角：${_cardRadius.round()}dp', style: t.typography.label),
-              Slider(
-                value: _cardRadius.clamp(2.0, 24.0),
-                min: 2,
-                max: 24,
-                activeColor: t.colors.accent,
-                onChanged: _setCardRadius,
-              ),
-            ],
+          child: OxParameterSlider(
+            label: '卡片圆角',
+            description: '调小偏硬朗卡片轮廓，调大偏柔和胶囊风格',
+            value: _cardRadius.clamp(2.0, 24.0),
+            min: 2,
+            max: 24,
+            defaultValue: 14.0,
+            valueLabel: '${_cardRadius.round()}dp',
+            onChanged: _setCardRadius,
           ),
         ),
       ],

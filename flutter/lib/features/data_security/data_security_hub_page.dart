@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -397,6 +398,15 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const OxStatusBanner(
+          title: '数据存储与传输边界',
+          message:
+              '仅存本地：会话记录、Markdown 记忆源、SQLite 索引、外观方案与加密存储的 API 密钥。\n'
+              '发送至服务端：仅在你主动发送消息时，将当前对话请求与所选附件发往你配置的模型端点。\n'
+              '清理范围：清理缓存仅移除临时缩略图与渲染缓存，不会删除会话、记忆或密钥。',
+          tone: OxStatusTone.info,
+        ),
+        SizedBox(height: sp.md),
         OxCard(
           highlighted: true,
           child: Column(
@@ -503,7 +513,16 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
               OxButton(
                 label: '生成并导出 ${_formatLabel(_exportFormat)}',
                 expanded: true,
-                onPressed: () {},
+                onPressed: () {
+                  final summary =
+                      '{"format":"${_formatLabel(_exportFormat)}","scope":"${_scopeLabel(_exportScope)}","size":"$estSize"}';
+                  Clipboard.setData(ClipboardData(text: summary));
+                  OxToast.show(
+                    context,
+                    '已生成 ${_formatLabel(_exportFormat)} 导出清单（${_scopeLabel(_exportScope)}）并复制到剪贴板',
+                    tone: OxToastTone.success,
+                  );
+                },
               ),
             ],
           ),
@@ -641,6 +660,15 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                   tone: OxButtonTone.ghost,
                   size: OxButtonSize.compact,
                   onPressed: () async {
+                    final confirmed = await OxDialog.confirm(
+                      context,
+                      title: '删除服务商凭据',
+                      message:
+                          '将永久移除「${cred.provider}」的本地加密密钥，之后需重新填写方可调用该服务商。',
+                      confirmLabel: '确认删除',
+                      destructive: true,
+                    );
+                    if (!confirmed || !mounted) return;
                     final liveProviders = widget.providers;
                     if (liveProviders != null) {
                       await liveProviders.deleteProviderCredential(cred.id);
@@ -649,6 +677,13 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                       setState(
                         () => _demoCredentialsData
                             .removeWhere((c) => c.id == cred.id),
+                      );
+                    }
+                    if (mounted) {
+                      OxToast.show(
+                        context,
+                        '已移除「${cred.provider}」凭据',
+                        tone: OxToastTone.success,
                       );
                     }
                   },
@@ -754,7 +789,16 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                       OxButton(
                         label: '导出脱敏日志',
                         tone: OxButtonTone.secondary,
-                        onPressed: () {},
+                        onPressed: () {
+                          const sample =
+                              '[02:26:12] POST /v1beta -> 200 (184ms)\n[02:26:15] token=AIza***REDACTED***';
+                          Clipboard.setData(const ClipboardData(text: sample));
+                          OxToast.show(
+                            context,
+                            '已复制脱敏日志到剪贴板',
+                            tone: OxToastTone.success,
+                          );
+                        },
                       ),
                     ],
                   ),

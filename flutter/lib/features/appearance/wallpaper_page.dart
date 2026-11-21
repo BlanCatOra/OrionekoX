@@ -210,23 +210,25 @@ class _WallpaperPageState extends State<WallpaperPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '全局背景强度：${(_intensity * 100).round()}%',
-                style: t.typography.label,
-              ),
-              Slider(
+              OxParameterSlider(
+                label: '全局背景强度',
+                description: '控制自定义壁纸或纹理在界面的显现比例',
                 value: _intensity.clamp(0.0, 1.0),
                 min: 0,
                 max: 1.0,
-                activeColor: t.colors.accent,
+                defaultValue: 0.8,
+                valueLabel: '${(_intensity * 100).round()}%',
                 onChanged: _setGlobalIntensity,
               ),
-              Text('模糊强度：${_blurRadius.round()}', style: t.typography.label),
-              Slider(
+              SizedBox(height: sp.sm),
+              OxParameterSlider(
+                label: '模糊强度',
+                description: '越高越柔化背景细节，提升前景文字对比度',
                 value: _blurRadius.clamp(0.0, 40.0),
                 min: 0,
                 max: 40,
-                activeColor: t.colors.accent,
+                defaultValue: 10,
+                valueLabel: '${_blurRadius.round()}px',
                 onChanged: _setBlurRadius,
               ),
             ],
@@ -262,15 +264,14 @@ class _WallpaperPageState extends State<WallpaperPage> {
               ),
               SizedBox(height: sp.xs),
               for (final entry in _pageEntries) ...[
-                Text(
-                  '${entry.label}：${(_pageIntensity(entry.key) * 100).round()}%',
-                  style: t.typography.label,
-                ),
-                Slider(
+                OxParameterSlider(
+                  label: entry.label,
+                  description: '按全局强度乘以此系数，仅作用于${entry.label}页面',
                   value: _pageIntensity(entry.key).clamp(0.0, 1.0),
                   min: 0.0,
                   max: 1.0,
-                  activeColor: t.colors.accent,
+                  defaultValue: 1.0,
+                  valueLabel: '${(_pageIntensity(entry.key) * 100).round()}%',
                   onChanged: (v) => _setPageIntensity(entry.key, v),
                 ),
               ],

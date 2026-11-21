@@ -160,13 +160,19 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   style: t.typography.bodyMuted,
                 ),
                 SizedBox(height: sp.sm),
-                Slider(
+                OxParameterSlider(
+                  label: '采样温度（Temperature）',
+                  description: targetAgent.temperature <= 0.3
+                      ? '更保守准确，适合代码分析与事实核对'
+                      : targetAgent.temperature <= 0.9
+                          ? '兼顾准确度与表达自然度（日常推荐）'
+                          : '更有发散性与创意，适合写作与头脑风暴',
                   value: targetAgent.temperature.clamp(0.0, 2.0),
                   min: 0,
                   max: 2,
                   divisions: 40,
-                  label: targetAgent.temperature.toStringAsFixed(2),
-                  activeColor: t.colors.accent,
+                  defaultValue: 0.7,
+                  valueLabel: targetAgent.temperature.toStringAsFixed(2),
                   onChanged: (v) => _updateSampling(temperature: v),
                 ),
                 OxSegmentedControl<String>(

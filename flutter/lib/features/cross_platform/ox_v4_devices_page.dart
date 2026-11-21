@@ -326,7 +326,6 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
     OxThemeTokens t,
   ) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
     final pairing = widget.providers.wirelessPairing;
     final ttySupported = widget.terminalController?.isPlatformSupported ?? false;
     final ttyCount = widget.terminalController?.sessions.length ?? 0;
@@ -398,16 +397,14 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
-                color: isPaper
-                    ? const Color(0x1F3D6841)
-                    : c.success.withValues(alpha: 0.16),
+                color: c.statusSuccess.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
                 '本机',
                 style: t.typography.label.copyWith(
                   fontSize: 11.5,
-                  color: isPaper ? const Color(0xFF35603A) : c.success,
+                  color: c.statusSuccess,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -757,14 +754,13 @@ class _DeviceSurfaceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       decoration: BoxDecoration(
-        color: isPaper ? const Color(0xBDFFFEFB) : c.surfaceElevated,
+        color: c.surfaceElevated,
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: c.border),
+        border: Border.all(color: c.borderDefault),
       ),
       child: child,
     );

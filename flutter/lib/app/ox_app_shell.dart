@@ -37,15 +37,8 @@ class _OxAppShellState extends State<OxAppShell> {
   int _tabIndex = 0;
 
   void _push(BuildContext context, Widget page) {
-    final motion = widget.appState.motion;
     Navigator.of(context).push(
-      PageRouteBuilder<void>(
-        transitionDuration: motion.scale(const Duration(milliseconds: 220)),
-        pageBuilder: (_, _, _) => page,
-        transitionsBuilder: (_, animation, _, child) {
-          return FadeTransition(opacity: animation, child: child);
-        },
-      ),
+      OxSwipeBackRoute<void>(builder: (_) => page),
     );
   }
 
@@ -198,54 +191,33 @@ class _OxAppShellState extends State<OxAppShell> {
   Widget _buildBottomBar(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    const labels = <String>['首页', '会话', '工作区', '生活', '模块'];
-    const icons = <IconData>[
-      Icons.home_outlined,
-      Icons.chat_bubble_outline,
-      Icons.folder_open_outlined,
-      Icons.spa_outlined,
-      Icons.grid_view_outlined,
+    const items = <OxLiquidTabItem>[
+      OxLiquidTabItem(label: '首页', icon: Icons.home_outlined),
+      OxLiquidTabItem(label: '会话', icon: Icons.chat_bubble_outline),
+      OxLiquidTabItem(label: '工作区', icon: Icons.folder_open_outlined),
+      OxLiquidTabItem(label: '生活', icon: Icons.spa_outlined),
+      OxLiquidTabItem(label: '模块', icon: Icons.grid_view_outlined),
     ];
 
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
-        border: Border(top: BorderSide(color: c.border)),
+        border: Border(top: BorderSide(color: c.borderDefault)),
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 56,
-          child: Row(
-            children: List<Widget>.generate(labels.length, (i) {
-              final active = i == _tabIndex;
-              return Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => setState(() => _tabIndex = i),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        icons[i],
-                        size: 20,
-                        color: active ? c.accent : c.inkMuted,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        labels[i],
-                        style: t.typography.topBarSubtitle.copyWith(
-                          color: active ? c.accent : c.inkMuted,
-                          fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+          child: OxLiquidTabBar(
+            items: items,
+            selectedIndex: _tabIndex,
+            onSelected: (i) => setState(() => _tabIndex = i),
+            backgroundColor: c.surfaceMuted,
+            borderColor: c.borderSubtle,
+            indicatorColor: c.surfaceElevated,
+            indicatorBorderColor: c.brandPrimary.withValues(alpha: 0.28),
+            activeColor: c.brandPrimary,
+            inactiveColor: c.inkMuted,
           ),
         ),
       ),

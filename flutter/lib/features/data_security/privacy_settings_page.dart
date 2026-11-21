@@ -64,6 +64,13 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
       title: '隐私设置',
       subtitle: '本地优先 · 默认关闭遥测',
       children: [
+        const OxStatusBanner(
+          title: '本地优先数据边界',
+          message:
+              '对话记录、记忆源与加密 API 密钥均存储在设备应用目录；仅在你发送消息时，当前对话上下文与所选附件会发送至你配置的模型服务商。可在「会话列表」或「危险区域」随时删除历史记录。',
+          tone: OxStatusTone.info,
+        ),
+        const SizedBox(height: 12),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(

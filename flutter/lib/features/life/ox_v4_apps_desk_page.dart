@@ -63,6 +63,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
   bool _addTrayOpen = false;
   int? _draggingIndex;
   int? _hoverIndex;
+  Offset _dragVelocity = Offset.zero;
   Offset? _petDragStart;
 
   OxHomeAppsStore get _store => widget.providers.homeAppsStore;
@@ -115,6 +116,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     _store.saveEdit();
     _addTrayOpen = false;
     _persistAndRefresh();
+    OxToast.show(context, '已保存桌面应用布局', tone: OxToastTone.success);
   }
 
   void _cancelEditMode() {
@@ -122,6 +124,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     _store.cancelEdit();
     _addTrayOpen = false;
     if (mounted) setState(() {});
+    OxToast.show(context, '已取消编辑并恢复原布局', tone: OxToastTone.info);
   }
 
   void _addPresetApp(OxHomeAppType type) {
@@ -632,22 +635,37 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       builder: (context, _, _) {
         return Draggable<int>(
           data: index,
-          onDragStarted: () => setState(() => _draggingIndex = index),
+          onDragStarted: () => setState(() {
+            _draggingIndex = index;
+            _dragVelocity = Offset.zero;
+          }),
+          onDragUpdate: (details) {
+            final v = details.delta * 60.0;
+            if ((v - _dragVelocity).distance > 20.0) {
+              setState(() => _dragVelocity = v);
+            }
+          },
           onDraggableCanceled: (_, _) => setState(() {
             _draggingIndex = null;
             _hoverIndex = null;
+            _dragVelocity = Offset.zero;
           }),
           onDragEnd: (_) => setState(() {
             _draggingIndex = null;
             _hoverIndex = null;
+            _dragVelocity = Offset.zero;
           }),
           feedback: Material(
             color: const Color(0x00000000),
             child: SizedBox(
               width: tileWidth,
-              child: Transform.scale(
-                scale: 1.03,
-                child: Opacity(opacity: 0.94, child: cardVisual),
+              child: OxVelocityDeform(
+                handlePan: false,
+                velocity: _dragVelocity,
+                child: Transform.scale(
+                  scale: 1.03,
+                  child: Opacity(opacity: 0.94, child: cardVisual),
+                ),
               ),
             ),
           ),

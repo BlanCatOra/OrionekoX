@@ -100,7 +100,24 @@ class PresetManagerPanel extends StatelessWidget {
                       label: '删',
                       tone: OxButtonTone.ghost,
                       size: OxButtonSize.compact,
-                      onPressed: () => onDeleteCustomPreset(preset.id),
+                      onPressed: () async {
+                        final ok = await OxDialog.confirm(
+                          context,
+                          title: '删除自定义预设',
+                          message: '将永久删除预设「${preset.name}」，不影响当前已生效外观。',
+                          confirmLabel: '确认删除',
+                          destructive: true,
+                        );
+                        if (!ok) return;
+                        onDeleteCustomPreset(preset.id);
+                        if (context.mounted) {
+                          OxToast.show(
+                            context,
+                            '已删除预设「${preset.name}」',
+                            tone: OxToastTone.success,
+                          );
+                        }
+                      },
                     ),
                   ],
                 ),

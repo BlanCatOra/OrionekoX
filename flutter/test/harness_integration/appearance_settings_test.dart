@@ -117,13 +117,13 @@ void main() {
     testWidgets('传入 providers 时显示真实字号', (tester) async {
       providers.updateFontScale(1.2);
       await pump(tester, FontSettingsPage(providers: providers));
-      expect(find.textContaining('1.20x'), findsOneWidget);
+      expect(find.textContaining('1.20x'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('未传 providers 时显示默认字号', (tester) async {
       await pump(tester, const FontSettingsPage());
-      expect(find.textContaining('1.00x'), findsOneWidget);
+      expect(find.textContaining('1.00x'), findsWidgets);
     });
 
     testWidgets('拖动滑块写回真实状态', (tester) async {

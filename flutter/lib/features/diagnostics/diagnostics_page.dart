@@ -357,15 +357,14 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   Widget _buildTopBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
-    final isPaper = t.id == 'paper_ink';
 
     final bar = Container(
       height: sp.topBarHeight,
       padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
       decoration: BoxDecoration(
-        color: isPaper ? const Color(0xEBFAF8F2) : c.surface,
+        color: c.actionSurface,
         border: Border(
-          bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+          bottom: BorderSide(color: c.borderDefault.withValues(alpha: 0.78)),
         ),
       ),
       child: Row(

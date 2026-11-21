@@ -56,6 +56,9 @@ enum OxSubRouteId {
   workspaceFiles,
   dataOverview,
   themePresets,
+  notifications,
+  search,
+  lifeHub,
 }
 
 @immutable
@@ -191,7 +194,18 @@ abstract final class OxDeepLinkParser {
     if (host == 'life') {
       return OxRouteEntry(
         tab: OxMainTab.life,
-        subRoute: firstSeg == 'collection' ? OxSubRouteId.lifeCollection : null,
+        subRoute: firstSeg == 'collection'
+            ? OxSubRouteId.lifeCollection
+            : (firstSeg == 'hub' ? OxSubRouteId.lifeHub : null),
+        targetId: firstSeg,
+        params: params,
+      );
+    }
+
+    if (host == 'search') {
+      return OxRouteEntry(
+        tab: OxMainTab.chat,
+        subRoute: OxSubRouteId.search,
         targetId: firstSeg,
         params: params,
       );
@@ -302,6 +316,8 @@ abstract final class OxDeepLinkParser {
         return OxSubRouteId.dataOverview;
       case 'theme_presets':
         return OxSubRouteId.themePresets;
+      case 'notifications':
+        return OxSubRouteId.notifications;
       default:
         return null;
     }
@@ -309,6 +325,9 @@ abstract final class OxDeepLinkParser {
 }
 
 class OxRouter extends ChangeNotifier {
+  /// 全局导航深度上限：主界面（L0）-> 功能页（L1）-> 配置/操作页（L2）。
+  static const int maxSubDepth = 2;
+
   OxMainTab _tab = OxMainTab.chat;
   final List<OxMainTab> _tabHistory = <OxMainTab>[];
   final Map<OxMainTab, List<OxRouteEntry>> _subStacks =
@@ -320,6 +339,9 @@ class OxRouter extends ChangeNotifier {
 
   OxMainTab get tab => _tab;
   String? get lastDeepLink => _lastDeepLink;
+
+  /// 当前所在导航层级：0=主界面，1=一级功能页，2=二级配置/操作页。
+  int get currentDepth => _subStacks[_tab]?.length ?? 0;
 
   List<OxRouteEntry> stackFor(OxMainTab t) =>
       List<OxRouteEntry>.unmodifiable(_subStacks[t] ?? const <OxRouteEntry>[]);
@@ -333,6 +355,21 @@ class OxRouter extends ChangeNotifier {
   bool get hasSubRoute => (_subStacks[_tab]?.isNotEmpty ?? false);
 
   bool get canPop => hasSubRoute || _tabHistory.isNotEmpty;
+
+  void _pushBounded(OxMainTab targetTab, OxRouteEntry entry) {
+    final stack = _subStacks[targetTab]!;
+    if (stack.isNotEmpty &&
+        stack.last.subRoute == entry.subRoute &&
+        stack.last.targetId == entry.targetId) {
+      stack[stack.length - 1] = entry;
+      return;
+    }
+    if (stack.length >= maxSubDepth) {
+      stack[stack.length - 1] = entry;
+      return;
+    }
+    stack.add(entry);
+  }
 
   void switchTab(OxMainTab next) {
     if (_tab == next) {
@@ -359,7 +396,8 @@ class OxRouter extends ChangeNotifier {
       _tabHistory.add(_tab);
       _tab = targetTab;
     }
-    _subStacks[targetTab]!.add(
+    _pushBounded(
+      targetTab,
       OxRouteEntry(
         tab: targetTab,
         subRoute: subRoute,
@@ -379,7 +417,7 @@ class OxRouter extends ChangeNotifier {
       _tab = entry.tab;
     }
     if (entry.subRoute != null) {
-      _subStacks[entry.tab]!.add(entry);
+      _pushBounded(entry.tab, entry);
     }
     notifyListeners();
   }

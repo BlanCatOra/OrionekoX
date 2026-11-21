@@ -76,15 +76,16 @@ class ShaderBackdropPanel extends StatelessWidget {
                 onChanged(config.copyWith(shaderMaterial: kind)),
           ),
           SizedBox(height: sp.md),
-          Text(
-            '玻璃强度：${(config.glassStrength * 100).round()}%',
-            style: t.typography.label,
-          ),
-          Slider(
+          OxParameterSlider(
+            label: '玻璃强度',
             value: config.glassStrength.clamp(0.0, 1.0),
             min: 0.0,
             max: 1.0,
-            activeColor: t.colors.accent,
+            defaultValue: 0.65,
+            valueLabel: '${(config.glassStrength * 100).round()}%',
+            description: '调整半透明浮层与底色背景的融合通透度',
+            lowHint: '实底 0%',
+            highHint: '通透 100%',
             onChanged: (v) => onChanged(config.copyWith(glassStrength: v)),
           ),
           Text('性能与降级档位', style: t.typography.label),

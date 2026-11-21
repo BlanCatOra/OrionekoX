@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
@@ -278,6 +279,19 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     });
   }
 
+  Future<void> _confirmAndResetInherited() async {
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '恢复主题默认外观',
+      message: '将清除当前自定义配色、字号、壁纸与动效微调，恢复为基础主题默认样式。',
+      confirmLabel: '恢复默认',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    _resetInherited();
+    OxToast.show(context, '已恢复默认外观方案', tone: OxToastTone.success);
+  }
+
   void _resetInherited() {
     final targetVariant = _savedSnapshot.baseVariant;
     final ok = _service.resetToInherited(
@@ -467,14 +481,25 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       reduceMotion: _draftConfig.reduceMotion,
     );
 
-    return OxMotionScope(
-      config: previewMotion,
-      child: Theme(
-        data: OxThemes.toMaterialTheme(previewTokens),
-        child: OxThemeScope(
-          tokens: previewTokens,
-          child: Builder(
-            builder: (previewContext) {
+    final overlayStyle = previewTokens.brightness == Brightness.dark
+        ? SystemUiOverlayStyle.light
+        : SystemUiOverlayStyle.dark;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: OxMotionScope(
+        config: previewMotion,
+        child: Theme(
+          data: OxThemes.toMaterialTheme(previewTokens),
+          child: OxThemeScope(
+            tokens: previewTokens,
+            child: OxUnsavedChangesGuard(
+              hasUnsavedChanges: _hasUnsavedDraft,
+              title: '放弃未保存的外观草稿？',
+              message: '当前外观微调尚未保存，直接离开将丢弃草稿并保留上次保存的方案。',
+              onDiscard: _cancelDraft,
+              child: Builder(
+                builder: (previewContext) {
               final t = OxThemeScope.of(previewContext);
               final sp = t.spacing;
 
@@ -603,7 +628,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                 label: '恢复继承',
                                 tone: OxButtonTone.ghost,
                                 size: OxButtonSize.compact,
-                                onPressed: _resetInherited,
+                                onPressed: _confirmAndResetInherited,
                               ),
                             ),
                             const Spacer(),
@@ -636,6 +661,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                 ),
               );
             },
+          ),
+            ),
           ),
         ),
       ),

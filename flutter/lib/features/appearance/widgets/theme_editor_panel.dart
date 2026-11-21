@@ -288,27 +288,40 @@ class ThemeEditorPanel extends StatelessWidget {
             ],
           ),
           SizedBox(height: sp.md),
-          Text(
-            '圆角：${config.customRadius.round()}dp',
-            style: t.typography.label,
-          ),
-          Slider(
-            key: const ValueKey<String>('ox_slider_radius'),
+          OxParameterSlider(
+            sliderKey: const ValueKey<String>('ox_slider_radius'),
+            label: '圆角',
             value: config.customRadius.clamp(0.0, 32.0),
             min: 0,
             max: 32,
+            defaultValue: 14.0,
+            valueLabel: '${config.customRadius.round()}dp',
+            description: config.customRadius <= 6
+                ? '直角利落，适合紧凑信息与终端风格'
+                : (config.customRadius <= 18
+                    ? '温润均衡，适合卡片与表单日常阅读'
+                    : '柔和圆润，强化浮层与胶囊质感'),
+            lowHint: '直角 0dp',
+            highHint: '圆润 32dp',
             activeColor: accentColor,
             onChanged: (v) => onChanged(config.copyWith(customRadius: v)),
           ),
-          Text(
-            '间距密度：${config.customSpacingScale.toStringAsFixed(2)}x',
-            style: t.typography.label,
-          ),
-          Slider(
-            key: const ValueKey<String>('ox_slider_spacing_scale'),
+          SizedBox(height: sp.xs),
+          OxParameterSlider(
+            sliderKey: const ValueKey<String>('ox_slider_spacing_scale'),
+            label: '间距密度',
             value: config.customSpacingScale.clamp(0.7, 1.5),
             min: 0.7,
             max: 1.5,
+            defaultValue: 1.0,
+            valueLabel: '${config.customSpacingScale.toStringAsFixed(2)}x',
+            description: config.customSpacingScale < 0.9
+                ? '紧凑排版，同屏显示更多内容'
+                : (config.customSpacingScale <= 1.12
+                    ? '标准留白，平衡密度与舒适度'
+                    : '宽松留白，减少长文阅读压迫感'),
+            lowHint: '紧凑 0.7x',
+            highHint: '宽松 1.5x',
             activeColor: accentColor,
             onChanged: (v) => onChanged(config.copyWith(customSpacingScale: v)),
           ),

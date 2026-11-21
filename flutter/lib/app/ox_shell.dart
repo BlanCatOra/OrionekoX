@@ -2,12 +2,14 @@ import 'dart:async' show unawaited;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_lifecycle.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_v4_drawer.dart';
+import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -107,6 +109,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   final GlobalKey<OxV4DevicesPageState> _devicesPageKey =
       GlobalKey<OxV4DevicesPageState>();
+  final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   bool _moreMenuOpen = false;
   bool _devicesInPairMode = false;
   int _focusChatEpoch = 0;
@@ -200,23 +203,39 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (overlayNow != _wasOverlaySecondary) {
       _wasOverlaySecondary = overlayNow;
       if (overlayNow) {
-        if (reduce) {
+        if (!motion.enabled) {
           _subRouteCtrl.value = 1.0;
+        } else if (motion.reduceMotion) {
+          _subRouteCtrl.duration = OxMotionSpec.reducedPageFadeDuration;
+          _subRouteCtrl.animateTo(1.0, curve: Curves.linear);
         } else {
-          _subRouteCtrl.duration = motion.scale(
-            const Duration(milliseconds: 280),
+          _subRouteCtrl.duration = motion.pageTransitionDuration;
+          _subRouteCtrl.animateTo(
+            1.0,
+            curve: OxMotionSpec.pageTransitionCurve,
           );
-          _subRouteCtrl.animateTo(1.0, curve: Curves.easeOutCubic);
         }
       } else {
-        if (reduce) {
+        if (!motion.enabled) {
           _subRouteCtrl.value = 0.0;
           _cachedOverlayWidget = null;
+        } else if (motion.reduceMotion) {
+          _subRouteCtrl.reverseDuration = OxMotionSpec.reducedPageFadeDuration;
+          _subRouteCtrl
+              .animateTo(0.0, curve: Curves.linear)
+              .whenCompleteOrCancel(() {
+            if (mounted &&
+                !_isOverlaySecondaryView &&
+                _subRouteCtrl.value <= 0.001) {
+              setState(() {
+                _cachedOverlayWidget = null;
+              });
+            }
+          });
         } else {
-          _subRouteCtrl.reverseDuration = motion.scale(
-            const Duration(milliseconds: 230),
-          );
-          _subRouteCtrl.animateTo(0.0, curve: Curves.easeInCubic)
+          _subRouteCtrl.reverseDuration = motion.pageTransitionDuration;
+          _subRouteCtrl
+              .animateTo(0.0, curve: OxMotionSpec.pageTransitionCurve)
               .whenCompleteOrCancel(() {
             if (mounted &&
                 !_isOverlaySecondaryView &&
@@ -343,6 +362,31 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   /// 是否处于自带独立顶栏的全屏覆盖二级页（含深链直接落入 memory/workspace 标签）。
   bool get _isOverlaySecondaryView => !_usesV4TopBar;
+
+  Future<bool> _popFromShellGuarded() async {
+    if (_popGuardCtrl.hasGuards) {
+      final allowed = await _popGuardCtrl.confirmCanPop();
+      if (!allowed || !mounted) return false;
+    }
+    _popFromShell();
+    return true;
+  }
+
+  void _springBackOverlay({double normalizedVelocity = 0.0}) {
+    final motion = widget.providers.motion;
+    if (!motion.physicsEnabled) {
+      _subRouteCtrl.value = 1.0;
+      return;
+    }
+    _subRouteCtrl.animateWith(
+      SpringSimulation(
+        OxMotionSpec.standardSpring,
+        _subRouteCtrl.value.clamp(0.0, 1.0),
+        1.0,
+        normalizedVelocity.clamp(-4.0, 4.0),
+      ),
+    );
+  }
 
   void _popFromShell() {
     if (_isDevicesPairSubView) {
@@ -548,13 +592,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       _closeDrawer();
                       return;
                     }
-                    _popFromShell();
+                    unawaited(_popFromShellGuarded());
                   },
-                  child: OxShellPopScope(
-                    canPop: widget.router.hasSubRoute ||
-                        _isDevicesPairSubView ||
-                        overlaySecondary,
-                    onPop: _popFromShell,
+                  child: OxPopGuardScope(
+                    controller: _popGuardCtrl,
+                    child: OxShellPopScope(
+                      canPop: widget.router.hasSubRoute ||
+                          _isDevicesPairSubView ||
+                          overlaySecondary,
+                      onPop: _popFromShell,
                     child: AnnotatedRegion<SystemUiOverlayStyle>(
                       value: SystemUiOverlayStyle(
                         statusBarColor: const Color(0x00000000),
@@ -601,10 +647,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                 builder: (context, rootChild) {
                                   final modalOpen =
                                       _isDrawerVisible || _isMoreMenuVisible;
+                                  final motion = OxMotionScope.of(context);
                                   final p = _subRouteCtrl.value.clamp(0.0, 1.0);
-                                  final curvedP =
-                                      const Cubic(0.22, 1.0, 0.36, 1.0)
+                                  // 跟手拖动期间严格保持 1:1 线性位移，禁止叠加缓动。
+                                  final double visualP = _draggingBack
+                                      ? p
+                                      : OxMotionSpec.pageTransitionCurve
                                           .transform(p);
+                                  final bool fadeOnly =
+                                      motion.reduceMotion && !_draggingBack;
                                   final overlaySettled =
                                       overlaySecondary && p >= 0.999;
                                   final showOverlay =
@@ -633,40 +684,34 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                             !overlaySecondary,
                                                         child: Transform
                                                             .translate(
-                                                          offset: Offset(
-                                                            -screenW *
-                                                                0.18 *
-                                                                curvedP,
-                                                            0,
-                                                          ),
-                                                          child:
-                                                              Transform.scale(
-                                                            scale: 1.0 -
-                                                                0.026 * curvedP,
-                                                            alignment: Alignment
-                                                                .centerRight,
-                                                            child: Stack(
-                                                              fit: StackFit
-                                                                  .expand,
-                                                              children: [
-                                                                rootChild!,
-                                                                if (curvedP >
-                                                                    0.001)
-                                                                  IgnorePointer(
-                                                                    child:
-                                                                        ColoredBox(
-                                                                      color: Color
-                                                                          .fromRGBO(
-                                                                        20,
-                                                                        16,
-                                                                        12,
-                                                                        0.14 *
-                                                                            curvedP,
-                                                                      ),
+                                                          offset: fadeOnly
+                                                              ? Offset.zero
+                                                              : Offset(
+                                                                  -screenW *
+                                                                      0.20 *
+                                                                      visualP,
+                                                                  0,
+                                                                ),
+                                                          child: Stack(
+                                                            fit: StackFit
+                                                                .expand,
+                                                            children: [
+                                                              rootChild!,
+                                                              if (visualP >
+                                                                  0.001)
+                                                                IgnorePointer(
+                                                                  child:
+                                                                      ColoredBox(
+                                                                    color: t
+                                                                        .colors
+                                                                        .surfaceOverlay
+                                                                        .withValues(
+                                                                      alpha: 0.24 *
+                                                                          visualP,
                                                                     ),
                                                                   ),
-                                                              ],
-                                                            ),
+                                                                ),
+                                                            ],
                                                           ),
                                                         ),
                                                       ),
@@ -679,84 +724,85 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                 Positioned.fill(
                                                   child: ExcludeFocus(
                                                     excluding: modalOpen,
-                                                    child: Transform.translate(
-                                                      offset: Offset(
-                                                        screenW *
-                                                            (1.0 - curvedP),
-                                                        0,
-                                                      ),
-                                                      child: RepaintBoundary(
-                                                        child: DecoratedBox(
-                                                          decoration: (curvedP >
-                                                                      0.001 &&
-                                                                  curvedP <
-                                                                      0.999)
-                                                              ? const BoxDecoration(
-                                                                  boxShadow: [
-                                                                    BoxShadow(
-                                                                      color: Color(
-                                                                        0x2814100C,
-                                                                      ),
-                                                                      blurRadius:
-                                                                          28,
-                                                                      offset: Offset(
-                                                                        -8,
-                                                                        0,
-                                                                      ),
-                                                                    ),
-                                                                  ],
-                                                                )
-                                                              : const BoxDecoration(),
-                                                          child:
-                                                              AnimatedSwitcher(
-                                                            duration: widget
-                                                                .providers
-                                                                .motion
-                                                                .scale(
-                                                              const Duration(
-                                                                milliseconds:
-                                                                    200,
-                                                              ),
-                                                            ),
-                                                            switchInCurve: Curves
-                                                                .easeOutCubic,
-                                                            switchOutCurve:
-                                                                Curves
-                                                                    .easeInCubic,
-                                                            transitionBuilder: (
-                                                              childWidget,
-                                                              animation,
-                                                            ) {
-                                                              final slide = Tween<
-                                                                  Offset>(
-                                                                begin:
-                                                                    const Offset(
-                                                                  0.05,
-                                                                  0,
-                                                                ),
-                                                                end:
-                                                                    Offset.zero,
-                                                              ).animate(
-                                                                animation,
-                                                              );
-                                                              return FadeTransition(
-                                                                opacity:
-                                                                    animation,
-                                                                child:
-                                                                    SlideTransition(
-                                                                  position:
-                                                                      slide,
-                                                                  child:
-                                                                      childWidget,
-                                                                ),
-                                                              );
-                                                            },
+                                                    child: fadeOnly
+                                                        ? Opacity(
+                                                            opacity: p,
                                                             child:
                                                                 _cachedOverlayWidget!,
+                                                          )
+                                                        : Transform.translate(
+                                                            offset: Offset(
+                                                              screenW *
+                                                                  (1.0 -
+                                                                      visualP),
+                                                              0,
+                                                            ),
+                                                            child:
+                                                                RepaintBoundary(
+                                                              child:
+                                                                  DecoratedBox(
+                                                                decoration: (visualP >
+                                                                            0.001 &&
+                                                                        visualP <
+                                                                            0.999)
+                                                                    ? BoxDecoration(
+                                                                        boxShadow: [
+                                                                          BoxShadow(
+                                                                            color:
+                                                                                t.colors.shadowColor,
+                                                                            blurRadius:
+                                                                                28,
+                                                                            offset:
+                                                                                const Offset(-8, 0),
+                                                                          ),
+                                                                        ],
+                                                                      )
+                                                                    : const BoxDecoration(),
+                                                                child:
+                                                                    AnimatedSwitcher(
+                                                                  duration: motion
+                                                                      .expandDuration,
+                                                                  switchInCurve:
+                                                                      OxMotionSpec
+                                                                          .expandCollapseCurve,
+                                                                  switchOutCurve:
+                                                                      Curves
+                                                                          .easeIn,
+                                                                  transitionBuilder:
+                                                                      (
+                                                                    childWidget,
+                                                                    animation,
+                                                                  ) {
+                                                                    final slide = Tween<
+                                                                        Offset>(
+                                                                      begin:
+                                                                          const Offset(
+                                                                        0.05,
+                                                                        0,
+                                                                      ),
+                                                                      end: Offset
+                                                                          .zero,
+                                                                    ).animate(
+                                                                      animation,
+                                                                    );
+                                                                    return FadeTransition(
+                                                                      opacity:
+                                                                          animation,
+                                                                      child:
+                                                                          SlideTransition(
+                                                                        position:
+                                                                            slide,
+                                                                        child:
+                                                                            childWidget,
+                                                                      ),
+                                                                    );
+                                                                  },
+                                                                  child:
+                                                                      _cachedOverlayWidget!,
+                                                                ),
+                                                              ),
+                                                            ),
                                                           ),
-                                                        ),
-                                                      ),
-                                                    ),
                                                   ),
                                                 ),
                                             ],
@@ -983,33 +1029,38 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                             d.globalPosition.dx - _dragStartX;
                                         final v = d.primaryVelocity ?? 0;
                                         if (overlaySecondary) {
-                                          if (v > 260 ||
-                                              _subRouteCtrl.value < 0.68 ||
-                                              moved > 120) {
-                                            _popFromShell();
+                                          final shouldCommit = moved >
+                                                  screenW *
+                                                      OxMotionSpec
+                                                          .swipeCommitFraction ||
+                                              v >
+                                                  OxMotionSpec
+                                                      .swipeCommitVelocity;
+                                          if (shouldCommit) {
+                                            unawaited(() async {
+                                              final popped =
+                                                  await _popFromShellGuarded();
+                                              if (!popped && mounted) {
+                                                _springBackOverlay();
+                                              }
+                                            }());
                                           } else {
-                                            final motion =
-                                                widget.providers.motion;
-                                            if (!motion.enabled ||
-                                                motion.reduceMotion) {
-                                              _subRouteCtrl.value = 1.0;
-                                            } else {
-                                              _subRouteCtrl.duration =
-                                                  motion.scale(
-                                                const Duration(
-                                                  milliseconds: 200,
-                                                ),
-                                              );
-                                              _subRouteCtrl.animateTo(
-                                                1.0,
-                                                curve: Curves.easeOutCubic,
-                                              );
-                                            }
+                                            _springBackOverlay(
+                                              normalizedVelocity: screenW > 0
+                                                  ? (-v / screenW)
+                                                  : 0.0,
+                                            );
                                           }
                                           return;
                                         }
-                                        if (v > 220 || moved > 96) {
-                                          _popFromShell();
+                                        if (moved >
+                                                screenW *
+                                                    OxMotionSpec
+                                                        .swipeCommitFraction ||
+                                            v >
+                                                OxMotionSpec
+                                                    .swipeCommitVelocity) {
+                                          unawaited(_popFromShellGuarded());
                                         }
                                         return;
                                       }
@@ -1057,11 +1108,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                               behavior: HitTestBehavior.opaque,
                                               onTap: _closeDrawer,
                                               child: ColoredBox(
-                                                color: Color.fromRGBO(
-                                                  28,
-                                                  22,
-                                                  16,
-                                                  0.36 * progress,
+                                                color: t.colors.surfaceOverlay
+                                                    .withValues(
+                                                  alpha: (t.glass
+                                                              .overlayScrimOpacity *
+                                                          0.65 *
+                                                          progress)
+                                                      .clamp(0.0, 0.72),
                                                 ),
                                               ),
                                             ),
@@ -1113,6 +1166,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                     ),
                   ),
+                  ),
                 );
               },
             ),
@@ -1130,17 +1184,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }) {
     final c = t.colors;
     final topInset = MediaQuery.paddingOf(context).top;
-    final isPaper = t.id == 'paper_ink';
+    final isLight = t.brightness == Brightness.light;
 
     final sp = t.spacing;
-    final bgColor = isDarkTerminal
-        ? const Color(0xFF0E0F0D)
-        : (isPaper ? const Color(0xEBFAF8F2) : c.surface);
+    final bgColor = isDarkTerminal ? OxPalette.ptyBarSurface : c.actionSurface;
     final borderColor = isDarkTerminal
-        ? const Color(0x14FFFFFF)
-        : c.border.withValues(alpha: 0.72);
-    final fgColor = isDarkTerminal ? const Color(0xFFE8E5DC) : c.inkPrimary;
-    final mutedFg = isDarkTerminal ? const Color(0xFFC2BAAA) : c.inkSecondary;
+        ? OxPalette.ptyBorderSubtle
+        : c.borderDefault.withValues(alpha: 0.72);
+    final fgColor = isDarkTerminal ? OxPalette.ptyInkPrimary : c.contentPrimary;
+    final mutedFg =
+        isDarkTerminal ? OxPalette.ptyInkMuted : c.contentSecondary;
 
     Widget leftControl;
     if (_isDevicesPairSubView) {
@@ -1234,21 +1287,21 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
 
     final double rightPad = math.max(4.0, sp.pageHorizontal - 12.0);
-    final bool seamlessPaperBar = isPaper && !isDarkTerminal;
+    final bool seamlessLightBar = isLight && !isDarkTerminal;
     final bar = Container(
       height: 54 + topInset,
       padding: EdgeInsets.fromLTRB(sp.pageHorizontal, topInset, rightPad, 0),
-      decoration: seamlessPaperBar
-          ? const BoxDecoration(
+      decoration: seamlessLightBar
+          ? BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [
-                  Color(0xF5F6F1E7),
-                  Color(0xDCF6F1E7),
-                  Color(0x00F6F1E7),
+                colors: <Color>[
+                  c.canvas.withValues(alpha: 0.96),
+                  c.canvas.withValues(alpha: 0.86),
+                  c.canvas.withValues(alpha: 0.0),
                 ],
-                stops: [0.0, 0.74, 1.0],
+                stops: const <double>[0.0, 0.74, 1.0],
               ),
             )
           : BoxDecoration(
@@ -1323,13 +1376,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final c = t.colors;
     final topInset = MediaQuery.paddingOf(context).top;
     final dest = _activeDestination;
-    final isPaper = t.id == 'paper_ink';
 
-    final menuBg = isDarkTerminal
-        ? const Color(0xEB1E201D)
-        : (isPaper ? const Color(0xEBFCF9F2) : c.surfaceElevated);
-    final menuBorder = isDarkTerminal ? const Color(0x26FFFFFF) : c.border;
-    final itemFg = isDarkTerminal ? const Color(0xFFE8E5DC) : c.inkPrimary;
+    final menuBg = isDarkTerminal ? OxPalette.ptyPopoverSurface : c.glassTint;
+    final menuBorder = isDarkTerminal ? OxPalette.ptyBorder : c.glassBorder;
+    final itemFg = isDarkTerminal ? OxPalette.ptyInkPrimary : c.contentPrimary;
 
     final items = <Widget>[];
     if (dest == OxV4NavDestination.chat) {
@@ -1347,21 +1397,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           '全局搜索',
           '',
           itemFg,
-          () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => SearchPage(
-                providers: widget.providers,
-                runtime: _chatRuntime,
-              ),
-            ),
-          ),
-        ),
-        _popoverMenuItem(
-          t,
-          '外观 (${_themeLabel(widget.providers.themeController.value)})',
-          '',
-          itemFg,
-          _cycleTheme,
+          () => widget.router.pushSubRoute(OxSubRouteId.search),
         ),
       ]);
     } else if (dest == OxV4NavDestination.terminal) {
@@ -1381,11 +1417,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     } else if (dest == OxV4NavDestination.apps) {
       items.addAll([
         _popoverMenuItem(t, '生活记录库', '', itemFg, () {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => LifeHubPage(providers: widget.providers),
-            ),
-          );
+          widget.router.pushSubRoute(OxSubRouteId.lifeHub);
         }),
         _popoverMenuItem(t, '资料与收藏', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.lifeCollection);
@@ -1407,7 +1439,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     } else {
       items.addAll([
         _popoverMenuItem(t, '外观中心', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.appearanceCenter);
+          widget.router.pushSubRoute(OxSubRouteId.appearanceHub);
         }),
         _popoverMenuItem(t, '开发者诊断', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.diagnostics);
@@ -1418,14 +1450,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           '全局搜索',
           '',
           itemFg,
-          () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => SearchPage(
-                providers: widget.providers,
-                runtime: _chatRuntime,
-              ),
-            ),
-          ),
+          () => widget.router.pushSubRoute(OxSubRouteId.search),
         ),
       ]);
     }
@@ -1448,11 +1473,11 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final elevatedPopover = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        boxShadow: const [
+        boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Color(0x221C1712),
+            color: c.shadowColor,
             blurRadius: 30,
-            offset: Offset(0, 12),
+            offset: const Offset(0, 12),
           ),
         ],
       ),
@@ -1545,8 +1570,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   Widget _buildWideSideRail(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
-    final railBg = isPaper ? const Color(0xFFF0E8DA) : c.surface;
+    final railBg = c.railSurface;
     final activeDest = _activeDestination;
 
     const entries = <({OxV4NavDestination dest, String label, OxIconGlyph icon})>[
@@ -1603,7 +1627,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 8),
                 child: Material(
                   color: activeDest == entries[i].dest
-                      ? (isPaper ? const Color(0xFFF8E9DB) : c.accentSoft)
+                      ? c.surfaceTinted
                       : const Color(0x00000000),
                   borderRadius: BorderRadius.circular(14),
                   child: InkWell(
@@ -1717,11 +1741,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     children: [
                       OxListTile(
                         title: '外观与主题',
-                        trailing: OxButton(
-                          label: _themeLabel(widget.providers.themeController.value),
-                          tone: OxButtonTone.tintedCapsule,
-                          size: OxButtonSize.compact,
-                          onPressed: _cycleTheme,
+                        trailing: _trailingValueText(
+                          t,
+                          _themeLabel(widget.providers.themeController.value),
                         ),
                         showChevron: true,
                         onTap: () => widget.router
@@ -1886,12 +1908,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       OxListTile(
                         title: '通知与语音',
                         showChevron: true,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                NotificationsPage(providers: widget.providers),
-                          ),
-                        ),
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.notifications),
                       ),
                       OxListTile(
                         title: '无障碍',
@@ -2008,6 +2026,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.lifeCollection:
         return CollectionPage(providers: widget.providers);
       case OxSubRouteId.appearanceHub:
+      case OxSubRouteId.appearanceCenter:
         return AppearanceCenterPage(
           themeController: widget.providers.themeController,
           initialFontScale: widget.providers.fontScale,
@@ -2061,11 +2080,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return const AboutPage();
       case OxSubRouteId.agentTemplate:
         return AgentTemplatePage(providers: widget.providers);
-      case OxSubRouteId.appearanceCenter:
-        return AppearanceCenterPage(
-          themeController: widget.providers.themeController,
-          onMotionChanged: widget.providers.updateMotion,
-        );
       case OxSubRouteId.appearanceThemeEditor:
         return ThemeEditorPage(providers: widget.providers);
       case OxSubRouteId.appearanceWallpaper:
@@ -2107,6 +2121,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return const OxComponentGalleryPage();
       case OxSubRouteId.stateGallery:
         return const OxStateGalleryPage();
+      case OxSubRouteId.notifications:
+        return NotificationsPage(providers: widget.providers);
+      case OxSubRouteId.search:
+        return SearchPage(
+          providers: widget.providers,
+          runtime: _chatRuntime,
+        );
+      case OxSubRouteId.lifeHub:
+        return LifeHubPage(providers: widget.providers);
     }
   }
 
@@ -2192,21 +2215,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
-  void _cycleTheme() {
-    final values = OxThemeVariant.values;
-    final next =
-        (widget.providers.themeController.value.index + 1) % values.length;
-    widget.providers.themeController.select(values[next]);
-  }
-
   String _themeLabel(OxThemeVariant v) {
     switch (v) {
       case OxThemeVariant.paperInk:
-        return '纸墨';
+        return '浅色纸墨';
       case OxThemeVariant.obsidianGlass:
-        return '玻璃';
+        return '深色玻璃';
       case OxThemeVariant.terminalMono:
-        return '终端';
+        return '深色终端';
     }
   }
 

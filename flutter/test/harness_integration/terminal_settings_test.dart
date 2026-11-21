@@ -93,7 +93,7 @@ void main() {
       providers.updateTerminalFontSize(16);
       providers.updateTerminalScrollback(10000);
       await pump(tester, TerminalSettingsPage(providers: providers));
-      expect(find.text('字号：16sp'), findsOneWidget);
+      expect(find.text('16sp'), findsOneWidget);
       expect(find.textContaining('10000 行'), findsOneWidget);
     });
 

@@ -80,20 +80,25 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('字号缩放', style: t.typography.label),
-              Slider(
+              OxParameterSlider(
+                label: '字号缩放',
+                description: '等比缩放全局正文、标题与代码字体',
                 value: _scale.clamp(0.85, 1.3),
                 min: 0.85,
                 max: 1.3,
-                activeColor: t.colors.accent,
+                defaultValue: 1.0,
+                valueLabel: '${_scale.toStringAsFixed(2)}x',
                 onChanged: _setScale,
               ),
-              Text('行高倍率', style: t.typography.label),
-              Slider(
+              SizedBox(height: sp.sm),
+              OxParameterSlider(
+                label: '行高倍率',
+                description: '控制正文多行排版的纵向呼吸间距',
                 value: _lineHeight,
                 min: 1.2,
                 max: 1.8,
-                activeColor: t.colors.accent,
+                defaultValue: 1.45,
+                valueLabel: '${_lineHeight.toStringAsFixed(2)}x',
                 onChanged: (v) => setState(() => _lineHeight = v),
               ),
             ],

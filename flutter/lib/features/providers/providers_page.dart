@@ -84,6 +84,18 @@ class _ProvidersPageState extends State<ProvidersPage> {
     return list[idx];
   }
 
+  bool get _hasUnsavedDraft {
+    if (_store.providers.isEmpty) return false;
+    final p = _current;
+    return _draftProtocol != p.protocol ||
+        _draftEndpoint.trim() != p.endpoint.trim() ||
+        _draftApiKey.trim() != p.apiKey.trim() ||
+        _draftModel.trim() != p.selectedModel.trim() ||
+        _thinkingLevel != p.thinkingLevel ||
+        _timeoutSec != p.timeoutSec ||
+        _maxRetries != p.maxRetries;
+  }
+
   void _syncDraftFromSelected() {
     final p = _current;
     _draftProtocol = p.protocol;
@@ -294,19 +306,24 @@ class _ProvidersPageState extends State<ProvidersPage> {
       );
     }
 
-    return Scaffold(
-      backgroundColor: c.canvas,
-      resizeToAvoidBottomInset: false,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildTopBar(t),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.all(sp.pageHorizontal),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+    return OxUnsavedChangesGuard(
+      hasUnsavedChanges: _hasUnsavedDraft,
+      title: '放弃未保存的服务商配置？',
+      message: '当前服务商的连接地址、密钥或模型改动尚未保存，离开后将还原为上次保存内容。',
+      onDiscard: _syncDraftFromSelected,
+      child: Scaffold(
+        backgroundColor: c.canvas,
+        resizeToAvoidBottomInset: false,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildTopBar(t),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.all(sp.pageHorizontal),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                   if (_lastSaveOk == false) ...[
                     OxErrorState(
                       whatHappened: _lastSaveDetail,
@@ -407,11 +424,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
                     height: OxKeyboardGeometry.of(context)
                         .scrollBottomPadding(sp.xl),
                   ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -420,15 +438,14 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Widget _buildTopBar(OxThemeTokens t, {bool hasProviders = true}) {
     final c = t.colors;
     final sp = t.spacing;
-    final isPaper = t.id == 'paper_ink';
 
     final bar = Container(
       height: sp.topBarHeight,
       padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
       decoration: BoxDecoration(
-        color: isPaper ? const Color(0xEBFAF8F2) : c.surface,
+        color: c.actionSurface,
         border: Border(
-          bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
+          bottom: BorderSide(color: c.borderDefault.withValues(alpha: 0.78)),
         ),
       ),
       child: Row(
@@ -554,14 +571,14 @@ class _ProvidersPageState extends State<ProvidersPage> {
             controller: _endpointCtrl,
             mono: true,
             showClearButton: true,
-            onChanged: (v) => _draftEndpoint = v,
+            onChanged: (v) => setState(() => _draftEndpoint = v),
           ),
           SizedBox(height: sp.sm),
           OxTextField(
             label: 'API Key',
             controller: _apiKeyCtrl,
             obscureText: true,
-            onChanged: (v) => _draftApiKey = v,
+            onChanged: (v) => setState(() => _draftApiKey = v),
           ),
           SizedBox(height: sp.sm),
           OxTextField(
@@ -569,7 +586,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
             controller: _modelCtrl,
             mono: true,
             showClearButton: true,
-            onChanged: (v) => _draftModel = v,
+            onChanged: (v) => setState(() => _draftModel = v),
           ),
           if (_current.models.isNotEmpty) ...[
             SizedBox(height: sp.sm),
@@ -662,7 +679,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   SizedBox(height: sp.sm),
                   OxListTile(
                     title: '请求超时',
-                    subtitle: '$_timeoutSec 秒',
+                    subtitle: '$_timeoutSec 秒 · 等待模型响应的最长时间',
                     trailing: OxButton(
                       label: _timeoutSec == 30 ? '改为 60s' : '改为 30s',
                       tone: OxButtonTone.tintedCapsule,
@@ -677,7 +694,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   ),
                   OxListTile(
                     title: '失败重试次数',
-                    subtitle: '最多 $_maxRetries 次',
+                    subtitle: '最多 $_maxRetries 次 · 网络波动时自动重试请求',
                     showDivider: false,
                     trailing: OxButton(
                       label: '+1',

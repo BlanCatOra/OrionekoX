@@ -55,6 +55,23 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
   void _applyModelOverride(String nextModel) {
     setState(() => _model = nextModel);
     widget.runtime?.updateActiveSessionBinding(modelOverride: nextModel);
+    OxToast.show(
+      context,
+      nextModel.isEmpty
+          ? '已恢复跟随智能体默认模型，下一条消息起生效'
+          : '已切换为 $nextModel，下一条消息起生效',
+      tone: OxToastTone.info,
+    );
+  }
+
+  String _temperatureHint(double temp) {
+    if (temp <= 0.25) {
+      return '低随机性：输出更严谨一致，适合代码排查与事实检索';
+    }
+    if (temp <= 0.65) {
+      return '均衡模式：兼顾准确性与自然表达，适合日常对话';
+    }
+    return '高随机性：回答更发散多变，适合创意构思';
   }
 
   void _applyAgentBinding(String nextAgentId) {
@@ -113,6 +130,11 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('模型覆盖', style: t.typography.sectionTitle),
+              const SizedBox(height: 2),
+              Text(
+                '切换后仅对当前会话的下一条消息生效',
+                style: t.typography.topBarSubtitle,
+              ),
               SizedBox(height: sp.sm),
               OxChoiceChipGroup<String>(
                 items: modelChoices
@@ -127,18 +149,17 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                 onChanged: _applyModelOverride,
               ),
               SizedBox(height: sp.md),
-              Row(
-                children: [
-                  Expanded(child: Text('温度参数', style: t.typography.label)),
-                  Text(_temp.toStringAsFixed(2), style: t.typography.mono),
-                ],
-              ),
-              Slider(
+              OxParameterSlider(
+                label: '温度参数',
                 value: _temp,
                 min: 0.0,
                 max: 1.0,
                 divisions: 20,
-                activeColor: t.colors.accent,
+                defaultValue: 0.30,
+                valueLabel: _temp.toStringAsFixed(2),
+                description: _temperatureHint(_temp),
+                lowHint: '严谨 0.0',
+                highHint: '创意 1.0',
                 onChanged: (v) => setState(() => _temp = v),
               ),
             ],

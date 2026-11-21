@@ -90,23 +90,16 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
         ),
         SizedBox(height: t.spacing.md),
         OxCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '时长倍率：${_durationScale.toStringAsFixed(1)}x',
-                style: t.typography.label,
-              ),
-              Slider(
-                value: _durationScale,
-                min: 0.5,
-                max: 2.0,
-                divisions: 6,
-                activeColor: t.colors.accent,
-                onChanged: (v) =>
-                    _apply(_config.copyWith(durationScale: v)),
-              ),
-            ],
+          child: OxParameterSlider(
+            label: '时长倍率',
+            description: '调低使转场与微交互更干脆，调高更舒缓',
+            value: _durationScale,
+            min: 0.5,
+            max: 2.0,
+            divisions: 6,
+            defaultValue: 1.0,
+            valueLabel: '${_durationScale.toStringAsFixed(1)}x',
+            onChanged: (v) => _apply(_config.copyWith(durationScale: v)),
           ),
         ),
       ],
