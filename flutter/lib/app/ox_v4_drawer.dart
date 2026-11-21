@@ -556,6 +556,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   ? ttys[i].entry.name
                   : '${ttys[i].entry.name} (已退出)',
               meta: _prettyTtyMeta(ttys[i].entry),
+              icon: Icons.terminal_rounded,
               selected:
                   widget.activeDestination == OxV4NavDestination.terminal &&
                   ttys[i].index == widget.terminalController.activeIndex,
@@ -772,6 +773,7 @@ class _DrawerSessionItem extends StatelessWidget {
     required this.selectedFg,
     required this.onTap,
     this.onLongPress,
+    this.icon = Icons.chat_bubble_outline_rounded,
   });
 
   final String title;
@@ -782,6 +784,7 @@ class _DrawerSessionItem extends StatelessWidget {
   final Color selectedFg;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -842,7 +845,7 @@ class _DrawerSessionItem extends StatelessWidget {
                         ),
                         alignment: Alignment.center,
                         child: Icon(
-                          Icons.chat_bubble_outline_rounded,
+                          icon,
                           size: 16,
                           color: selected ? selectedFg : c.contentSecondary,
                         ),

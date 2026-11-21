@@ -81,10 +81,32 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
     }
   }
 
+  IconData _iconForAttachment(String name, String meta) {
+    final lower = '${name.toLowerCase()} ${meta.toLowerCase()}';
+    if (lower.contains('.png') ||
+        lower.contains('.jpg') ||
+        lower.contains('图片') ||
+        lower.contains('image')) {
+      return Icons.image_outlined;
+    }
+    if (lower.contains('.m4a') ||
+        lower.contains('.wav') ||
+        lower.contains('录音') ||
+        lower.contains('audio')) {
+      return Icons.graphic_eq_rounded;
+    }
+    if (lower.contains('.md') ||
+        lower.contains('.dart') ||
+        lower.contains('文本')) {
+      return Icons.description_outlined;
+    }
+    return Icons.attach_file_rounded;
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final sp = t.spacing;
+    final c = t.colors;
     final items = _items;
 
     return OxPageScaffold(
@@ -93,27 +115,36 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
       children: [
         if (items.isEmpty)
           OxEmptyState(
+            icon: Icons.attach_file_rounded,
             title: '当前会话暂无附件',
             actionHint: '在聊天输入框粘贴图片或文档即可附加到会话。',
             actionLabel: '返回会话',
+            actionTone: OxButtonTone.secondary,
             onAction: () => Navigator.of(context).maybePop(),
           )
         else
-          ...items.map(
-            (item) => Padding(
-              padding: EdgeInsets.only(bottom: sp.sm),
-              child: OxCard(
-                padding: EdgeInsets.zero,
-                child: OxListTile(
-                  title: item['name']!,
-                  subtitle: item['meta'],
-                  trailing: OxButton(
-                    label: '删除',
-                    tone: OxButtonTone.ghost,
-                    onPressed: () => _remove(item),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < items.length; i++)
+                  OxListTile(
+                    leading: Icon(
+                      _iconForAttachment(items[i]['name']!, items[i]['meta'] ?? ''),
+                      size: 20,
+                      color: c.contentSecondary,
+                    ),
+                    title: items[i]['name']!,
+                    subtitle: items[i]['meta'],
+                    showDivider: i < items.length - 1,
+                    trailing: OxButton(
+                      label: '删除',
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: () => _remove(items[i]),
+                    ),
                   ),
-                ),
-              ),
+              ],
             ),
           ),
       ],

@@ -81,18 +81,37 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             children: [
               Text('Agent 当时做了什么与花了多少', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
-              const Wrap(
+              Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  OxBadge(label: '输入 1,420 tok', tone: OxBadgeTone.neutral),
-                  OxBadge(label: '输出 386 tok', tone: OxBadgeTone.accent),
-                  OxBadge(label: '耗时 1.84s', tone: OxBadgeTone.success),
+                  OxBadge(
+                    label: msg != null && msg.inputTokens > 0
+                        ? '输入 ${msg.inputTokens} tok'
+                        : '输入 1,420 tok',
+                    tone: OxBadgeTone.neutral,
+                  ),
+                  OxBadge(
+                    label: msg != null && msg.outputTokens > 0
+                        ? '输出 ${msg.outputTokens} tok'
+                        : '输出 386 tok',
+                    tone: OxBadgeTone.accent,
+                  ),
+                  OxBadge(
+                    label: msg != null
+                        ? (msg.deliveryState.isEmpty ? '已完成' : msg.deliveryState)
+                        : '耗时 1.84s',
+                    tone: OxBadgeTone.success,
+                  ),
                 ],
               ),
               SizedBox(height: sp.sm),
               Text(
-                '1. 接收系统指令与 3 条置顶记忆\n2. 调用 workspace_reader 读取 ox_tokens.dart\n3. 生成最终结构化回复',
+                msg != null && msg.toolChain.isNotEmpty
+                    ? '1. 接收系统指令与会话上下文\n'
+                        '2. 执行 ${msg.toolChain.length} 次工具调用\n'
+                        '3. 生成最终结构化回复'
+                    : '1. 接收系统指令与 3 条置顶记忆\n2. 调用 workspace_reader 读取 ox_tokens.dart\n3. 生成最终结构化回复',
                 style: t.typography.bodyMuted,
               ),
             ],
@@ -115,9 +134,23 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                 ],
               ),
               SizedBox(height: sp.sm),
-              Text(
-                _body,
-                style: _showRawMarkdown ? t.typography.mono : t.typography.body,
+              Container(
+                width: double.infinity,
+                padding: _showRawMarkdown
+                    ? EdgeInsets.all(sp.sm)
+                    : EdgeInsets.zero,
+                decoration: _showRawMarkdown
+                    ? BoxDecoration(
+                        color: t.colors.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(t.radius.sm),
+                        border: Border.all(color: t.colors.borderSubtle),
+                      )
+                    : null,
+                child: Text(
+                  _body,
+                  style:
+                      _showRawMarkdown ? t.typography.mono : t.typography.body,
+                ),
               ),
             ],
           ),
@@ -130,6 +163,11 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
               if (msg != null && msg.toolChain.isNotEmpty)
                 for (final trace in msg.toolChain)
                   OxListTile(
+                    leading: Icon(
+                      Icons.handyman_outlined,
+                      size: 18,
+                      color: t.colors.inkMuted,
+                    ),
                     title: '工具调用：${trace.toolName}',
                     subtitle: trace.outputSummary.isEmpty
                         ? '尚无结果'
@@ -142,20 +180,37 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                     ),
                   )
               else
-                const OxListTile(
+                OxListTile(
+                  leading: Icon(
+                    Icons.handyman_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
                   title: '工具调用：workspace_reader',
                   subtitle: '读取 lib/core/design_tokens/ox_tokens.dart · 42ms',
-                  trailing: OxBadge(label: '成功', tone: OxBadgeTone.success),
+                  trailing:
+                      const OxBadge(label: '成功', tone: OxBadgeTone.success),
                 ),
               if (msg != null && msg.attachments.isNotEmpty)
                 for (final a in msg.attachments)
                   OxListTile(
+                    leading: Icon(
+                      Icons.attach_file_rounded,
+                      size: 18,
+                      color: t.colors.inkMuted,
+                    ),
                     title: '附件：${a.name}',
                     subtitle: '${a.kind.name} · ${a.sizeLabel}',
                   ),
-              const OxListTile(
+              OxListTile(
+                leading: Icon(
+                  Icons.tune_rounded,
+                  size: 18,
+                  color: t.colors.inkMuted,
+                ),
                 title: '采样参数',
                 subtitle: 'temperature=0.3 · thinking=medium',
+                showDivider: false,
               ),
             ],
           ),

@@ -166,21 +166,30 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: c.surfaceMuted.withValues(alpha: 0.72),
+                  color: c.surfaceSubtle,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: c.borderDefault.withValues(alpha: 0.65),
+                    color: c.borderDefault,
+                    width: 0.75,
                   ),
                 ),
-                child: Text(
-                  diagnostics.contains('; ')
-                      ? diagnostics.split('; ').join('\n')
-                      : diagnostics,
-                  style: t.typography.mono.copyWith(
-                    fontSize: 11.8,
-                    height: 1.52,
-                    color: c.contentPrimary,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    for (final seg in diagnostics.contains('; ')
+                        ? diagnostics.split('; ')
+                        : <String>[diagnostics])
+                      Text(
+                        seg.trim(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.mono.copyWith(
+                          fontSize: 11.5,
+                          height: 1.52,
+                          color: c.contentPrimary,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (error.isNotEmpty) ...[
@@ -234,7 +243,8 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                   if (providers != null)
                     OxButton(
                       label: '刷新状态',
-                      tone: OxButtonTone.ghost,
+                      icon: Icons.refresh_rounded,
+                      tone: OxButtonTone.secondary,
                       onPressed: _refresh,
                     ),
                   if (state.usable && running)

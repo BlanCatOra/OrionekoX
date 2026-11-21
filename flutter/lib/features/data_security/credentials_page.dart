@@ -44,7 +44,9 @@ class _CredentialsPageState extends State<CredentialsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final sp = OxThemeScope.of(context).spacing;
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
     final providers = widget.providers;
     final configured = providers?.providers
             .where((p) => hasSecret(p.apiKey))
@@ -61,6 +63,32 @@ class _CredentialsPageState extends State<CredentialsPage> {
         const <OxAgentSummary>[];
     final totalCount = configured.length + agentCreds.length;
     final vaultError = providers?.lastCredentialError;
+
+    final entries = providers == null
+        ? _demo
+            .map((e) => (title: e.$1, subtitle: '${e.$2} · 演示数据', tag: '演示'))
+            .toList()
+        : <({String title, String subtitle, String tag})>[
+            ...configured.map(
+              (p) => (
+                title: p.name,
+                subtitle: '${maskSecret(p.apiKey)} · ${p.selectedModel}',
+                tag: 'Provider',
+              ),
+            ),
+            ...agentCreds.map((a) {
+              final secret = hasSecret(a.harnessToken)
+                  ? a.harnessToken
+                  : (hasSecret(a.harnessKeyPool)
+                      ? a.harnessKeyPool
+                      : a.harnessCustomHeaders);
+              return (
+                title: '${a.name} (${a.harness})',
+                subtitle: '${maskSecret(secret)} · Harness 凭据',
+                tag: 'Harness',
+              );
+            }),
+          ];
 
     return OxPageScaffold(
       title: '凭据管理',
@@ -79,45 +107,62 @@ class _CredentialsPageState extends State<CredentialsPage> {
         ],
         if (providers != null && totalCount == 0)
           OxCard(
-            child: Text(
-              '还没有设置任何 Provider 密钥。到「模型与 Provider」里填写后，'
-              '这里会显示脱敏后的值。',
-              style: OxThemeScope.of(context).typography.bodyMuted,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: c.surfaceMuted,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.vpn_key_outlined,
+                    size: 19,
+                    color: c.contentPrimary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('暂无已保存的凭据', style: t.typography.cardTitle),
+                      SizedBox(height: sp.xxs),
+                      Text(
+                        '还没有设置任何 Provider 密钥。到「模型与 Provider」里填写后，'
+                        '这里会显示脱敏后的值。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           )
         else
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
-              children: providers == null
-                  ? _demo
-                      .map(
-                        (e) => OxListTile(
-                          title: e.$1,
-                          subtitle: '${e.$2} · 演示数据',
-                        ),
-                      )
-                      .toList()
-                  : <Widget>[
-                      ...configured.map((p) {
-                        return OxListTile(
-                          title: p.name,
-                          subtitle:
-                              '${maskSecret(p.apiKey)} · ${p.selectedModel}',
-                        );
-                      }),
-                      ...agentCreds.map((a) {
-                        final secret = hasSecret(a.harnessToken)
-                            ? a.harnessToken
-                            : (hasSecret(a.harnessKeyPool)
-                                ? a.harnessKeyPool
-                                : a.harnessCustomHeaders);
-                        return OxListTile(
-                          title: '${a.name} (${a.harness})',
-                          subtitle: '${maskSecret(secret)} · Harness 凭据',
-                        );
-                      }),
-                    ],
+              children: [
+                for (var i = 0; i < entries.length; i++)
+                  OxListTile(
+                    leading: Icon(
+                      Icons.vpn_key_outlined,
+                      size: 19,
+                      color: c.contentSecondary,
+                    ),
+                    title: entries[i].title,
+                    subtitle: entries[i].subtitle,
+                    showDivider: i < entries.length - 1,
+                    trailing: OxBadge(
+                      label: entries[i].tag,
+                      tone: OxBadgeTone.neutral,
+                    ),
+                  ),
+              ],
             ),
           ),
       ],

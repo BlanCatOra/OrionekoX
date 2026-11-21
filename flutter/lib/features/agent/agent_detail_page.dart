@@ -175,6 +175,8 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   valueLabel: targetAgent.temperature.toStringAsFixed(2),
                   onChanged: (v) => _updateSampling(temperature: v),
                 ),
+                Text('工具调用策略', style: t.typography.label),
+                SizedBox(height: sp.xs),
                 OxSegmentedControl<String>(
                   items: <String>['auto', 'always', 'never']
                       .map(
@@ -187,7 +189,9 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   selectedValue: targetAgent.toolPolicy,
                   onChanged: (policy) => _updateSampling(toolPolicy: policy),
                 ),
-                SizedBox(height: sp.sm),
+                SizedBox(height: sp.md),
+                Text('最大输出 Token', style: t.typography.label),
+                SizedBox(height: sp.xs),
                 OxSegmentedControl<int>(
                   items: <int>[1024, 4096, 8192, 16384]
                       .map(
@@ -210,8 +214,13 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
           child: Column(
             children: [
               OxListTile(
+                leading: Icon(
+                  Icons.tune_rounded,
+                  size: 18,
+                  color: t.colors.inkMuted,
+                ),
                 title: '编辑 Agent',
-                subtitle: '浅色纸墨 / 深色玻璃 / 深色终端',
+                subtitle: '名称、模型与系统提示词',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -223,17 +232,27 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.auto_stories_outlined,
+                  size: 18,
+                  color: t.colors.inkMuted,
+                ),
                 title: '结构化人设编辑器',
-                subtitle: '分段提示词、变量插入与版本历史',
+                subtitle: '分段提示词、变量插入与实时预览',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => const PersonaEditorPage(),
+                    builder: (_) => PersonaEditorPage(providers: providers),
                   ),
                 ),
               ),
               if (providers != null)
                 OxListTile(
+                  leading: Icon(
+                    Icons.hub_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
                   title: 'Harness 连接',
                   subtitle: '宿主桥接地址、鉴权与后端能力',
                   showChevron: true,
@@ -247,13 +266,21 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   ),
                 ),
               OxListTile(
+                leading: Icon(
+                  Icons.bar_chart_rounded,
+                  size: 18,
+                  color: t.colors.inkMuted,
+                ),
                 title: '使用统计',
                 subtitle: 'Token 消耗、工具调用与活跃时段',
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => const AgentStatsPage(),
+                    builder: (_) => AgentStatsPage(
+                      providers: providers,
+                      runtime: widget.runtime,
+                    ),
                   ),
                 ),
               ),

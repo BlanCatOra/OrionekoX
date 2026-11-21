@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_motion/ox_motion.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
@@ -86,10 +87,20 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('总对话数', style: t.typography.label),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.forum_outlined,
+                          size: 14,
+                          color: t.colors.inkMuted,
+                        ),
+                        SizedBox(width: sp.xs),
+                        Text('总对话数', style: t.typography.label),
+                      ],
+                    ),
                     SizedBox(height: sp.xs),
-                    Text(
-                      hasLive ? '${stats.sessionCount}' : '42',
+                    OxSpringCounter(
+                      value: (hasLive ? stats.sessionCount : 42).toDouble(),
                       style: t.typography.display,
                     ),
                   ],
@@ -102,10 +113,20 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('工具调用', style: t.typography.label),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.handyman_outlined,
+                          size: 14,
+                          color: t.colors.inkMuted,
+                        ),
+                        SizedBox(width: sp.xs),
+                        Text('工具调用', style: t.typography.label),
+                      ],
+                    ),
                     SizedBox(height: sp.xs),
-                    Text(
-                      hasLive ? '${stats.toolCallCount}' : '129',
+                    OxSpringCounter(
+                      value: (hasLive ? stats.toolCallCount : 129).toDouble(),
                       style: t.typography.display,
                     ),
                   ],
@@ -120,17 +141,33 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
           child: Column(
             children: [
               OxListTile(
+                leading: Icon(
+                  Icons.token_outlined,
+                  size: 18,
+                  color: t.colors.inkMuted,
+                ),
                 title: 'Token 消耗',
                 subtitle: hasLive ? stats.tokenLabel : '输入 184k · 输出 62k',
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.schedule_rounded,
+                  size: 18,
+                  color: t.colors.inkMuted,
+                ),
                 title: '活跃时段',
                 subtitle: hasLive
                     ? stats.activeHourLabel
                     : '19:00 – 23:00（占比 64%）',
+                showDivider: hasLive,
               ),
               if (hasLive)
                 OxListTile(
+                  leading: Icon(
+                    Icons.verified_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
                   title: '工具成功率',
                   subtitle: stats.toolCallCount == 0
                       ? '暂无调用'
@@ -140,8 +177,14 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
                 ),
               if (hasLive)
                 OxListTile(
+                  leading: Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
                   title: '消息总数',
                   subtitle: '${stats.messageCount}',
+                  showDivider: false,
                 ),
             ],
           ),

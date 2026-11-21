@@ -52,8 +52,10 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
   /// 分支列表：有真实消息时用它的分支，否则用演示数据。
   List<String> get _branches => _message?.branches ?? _demoBranches;
 
+  int _demoActiveBranch = 1;
+
   /// 当前分支下标。
-  int get _activeBranch => _message?.branchIndex ?? 1;
+  int get _activeBranch => _message?.branchIndex ?? _demoActiveBranch;
 
   /// 切换分支：有真实消息时写回 runtime。
   void _selectBranch(int index) {
@@ -62,7 +64,7 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
     if (runtime != null && id != null) {
       runtime.selectBranch(id, index);
     } else {
-      setState(() {});
+      setState(() => _demoActiveBranch = index);
     }
   }
 

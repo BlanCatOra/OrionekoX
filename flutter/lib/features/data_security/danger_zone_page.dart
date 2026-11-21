@@ -59,30 +59,60 @@ class _DangerZonePageState extends State<DangerZonePage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final count = _sessionCount;
     final hasLive = widget.runtime != null;
 
     return OxPageScaffold(
       title: '危险区域',
-      subtitle: '每项操作均不可撤销',
+      subtitle: '每项操作均不可撤销，执行前请先导出备份',
       children: [
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('清空全部会话与缓存', style: t.typography.cardTitle),
-              SizedBox(height: sp.xs),
-              Text(
-                count < 0
-                    ? '影响：删除全部会话历史与附件，保留 Agent 与 API 凭据。'
-                    : '影响：删除 $count 个会话历史与附件，保留 Agent 与 API 凭据。',
-                style: t.typography.bodyMuted,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: c.danger.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.delete_sweep_outlined,
+                      size: 19,
+                      color: c.danger,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('清空全部会话与缓存', style: t.typography.cardTitle),
+                        SizedBox(height: sp.xxs),
+                        Text(
+                          count < 0
+                              ? '影响：删除全部会话历史与附件，保留 Agent 与 API 凭据。'
+                              : '影响：删除 $count 个会话历史与附件，保留 Agent 与 API 凭据。',
+                          style: t.typography.bodyMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              SizedBox(height: sp.sm),
+              SizedBox(height: sp.md),
               OxButton(
                 label: '清空会话数据',
+                icon: Icons.delete_outline_rounded,
                 tone: OxButtonTone.danger,
+                expanded: true,
                 onPressed: hasLive ? _clearSessions : null,
               ),
               if (!hasLive) ...[
@@ -100,16 +130,45 @@ class _DangerZonePageState extends State<DangerZonePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('重置整个应用', style: t.typography.cardTitle),
-              SizedBox(height: sp.xs),
-              Text(
-                '影响：删除全部会话、记忆、Agent、凭据并回到首次引导。',
-                style: t.typography.bodyMuted,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: c.danger.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.warning_amber_rounded,
+                      size: 19,
+                      color: c.danger,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('重置整个应用', style: t.typography.cardTitle),
+                        SizedBox(height: sp.xxs),
+                        Text(
+                          '影响：删除全部会话、记忆、Agent、凭据并回到首次引导。',
+                          style: t.typography.bodyMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              SizedBox(height: sp.sm),
+              SizedBox(height: sp.md),
               OxButton(
                 label: '重置应用',
+                icon: Icons.restart_alt_rounded,
                 tone: OxButtonTone.danger,
+                expanded: true,
                 onPressed: () => OxDialog.confirm(
                   context,
                   title: '确认重置应用',

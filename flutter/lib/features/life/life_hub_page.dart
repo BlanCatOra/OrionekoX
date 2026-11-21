@@ -399,64 +399,78 @@ class _LifeHubPageState extends State<LifeHubPage> {
             ],
           ),
           SizedBox(height: sp.sm),
-          Wrap(
-            spacing: sp.xs + 2,
-            runSpacing: sp.xs,
+          Row(
             children: [
-              OxButton(
-                label: _coActive ? (_coPlaying ? '暂停' : '继续') : '开始共读',
-                tone: _coActive ? OxButtonTone.primary : OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: () => setState(() {
-                  if (!_coActive) {
-                    _coActive = true;
-                    _coPlaying = true;
-                  } else {
-                    _coPlaying = !_coPlaying;
-                  }
-                }),
-              ),
-              OxButton(
-                label: _coMode == '共读' ? '切一起听' : '切共读',
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: () => setState(() {
-                  _coMode = _coMode == '共读' ? '一起听' : '共读';
-                  _coMaterial = _coMode == '共读'
-                      ? '《存在与时间》第三章'
-                      : 'Gymnopédie No. 1 · Erik Satie';
-                }),
-              ),
-              OxButton(
-                label: '换 Agent',
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: () => setState(() {
-                  _coAgent = _coAgent == 'researcher' ? 'architect' : 'researcher';
-                }),
-              ),
-              if (_coActive)
-                OxButton(
-                  label: '退出并保存记录',
-                  tone: OxButtonTone.ghost,
+              Expanded(
+                child: OxButton(
+                  label: _coActive ? (_coPlaying ? '暂停' : '继续') : '开始共读',
+                  tone:
+                      _coActive ? OxButtonTone.primary : OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  expanded: true,
                   onPressed: () => setState(() {
-                    _entries.insert(
-                      0,
-                      _LifeEntry(
-                        id: 'co_${DateTime.now().millisecondsSinceEpoch}',
-                        module: _LifeModule.records,
-                        title: '$_coMode记录：$_coMaterial',
-                        detail: '协作者：$_coAgent · 时区 UTC+8',
-                        metaTag: _coMode,
-                        timestampLabel: '刚刚',
-                      ),
-                    );
-                    _coActive = false;
-                    _coPlaying = false;
+                    if (!_coActive) {
+                      _coActive = true;
+                      _coPlaying = true;
+                    } else {
+                      _coPlaying = !_coPlaying;
+                    }
                   }),
                 ),
+              ),
+              SizedBox(width: sp.xs + 2),
+              Expanded(
+                child: OxButton(
+                  label: _coMode == '共读' ? '切一起听' : '切共读',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  expanded: true,
+                  onPressed: () => setState(() {
+                    _coMode = _coMode == '共读' ? '一起听' : '共读';
+                    _coMaterial = _coMode == '共读'
+                        ? '《存在与时间》第三章'
+                        : 'Gymnopédie No. 1 · Erik Satie';
+                  }),
+                ),
+              ),
+              SizedBox(width: sp.xs + 2),
+              Expanded(
+                child: OxButton(
+                  label: '换 Agent',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  expanded: true,
+                  onPressed: () => setState(() {
+                    _coAgent =
+                        _coAgent == 'researcher' ? 'architect' : 'researcher';
+                  }),
+                ),
+              ),
             ],
           ),
+          if (_coActive) ...[
+            SizedBox(height: sp.xs),
+            OxButton(
+              label: '退出并保存记录',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () => setState(() {
+                _entries.insert(
+                  0,
+                  _LifeEntry(
+                    id: 'co_${DateTime.now().millisecondsSinceEpoch}',
+                    module: _LifeModule.records,
+                    title: '$_coMode记录：$_coMaterial',
+                    detail: '协作者：$_coAgent · 时区 UTC+8',
+                    metaTag: _coMode,
+                    timestampLabel: '刚刚',
+                  ),
+                );
+                _coActive = false;
+                _coPlaying = false;
+              }),
+            ),
+          ],
         ],
       ),
     );

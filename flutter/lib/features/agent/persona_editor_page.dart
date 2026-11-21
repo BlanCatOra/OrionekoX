@@ -58,16 +58,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
       return;
     }
     final agent = providers.resolveAgent(providers.currentAgentId);
-    providers.upsertAgent(
-      OxAgentSummary(
-        id: agent.id,
-        name: agent.name,
-        systemPrompt: _composed,
-        model: agent.model,
-        harness: agent.harness,
-        harnessEndpoint: agent.harnessEndpoint,
-      ),
-    );
+    providers.upsertAgent(agent.copyWith(systemPrompt: _composed));
     Navigator.of(context).maybePop();
   }
 

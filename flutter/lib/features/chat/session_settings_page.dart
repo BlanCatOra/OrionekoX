@@ -167,34 +167,51 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
         ),
         SizedBox(height: sp.md),
         OxCard(
-          padding: EdgeInsets.zero,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              OxListTile(
-                title: '记忆检索范围',
-                subtitle: _memoryScope,
-                trailing: OxButton(
-                  label: '切换',
-                  tone: OxButtonTone.tintedCapsule,
-                  size: OxButtonSize.compact,
-                  onPressed: () => setState(() {
-                    _memoryScope = _memoryScope == '全局 + 本会话'
-                        ? '仅本会话'
-                        : '全局 + 本会话';
-                  }),
-                ),
+              Row(
+                children: [
+                  Icon(
+                    Icons.psychology_outlined,
+                    size: 18,
+                    color: t.colors.contentSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('记忆检索范围', style: t.typography.cardTitle),
+                  ),
+                ],
               ),
-              OxListTile(
-                title: '工具白名单：shell_runner',
-                subtitle: _allowShell ? '允许本会话执行终端命令' : '已禁止',
-                showDivider: false,
-                trailing: OxSwitch(
-                  value: _allowShell,
-                  semanticLabel: '允许终端命令工具',
-                  onChanged: (v) => setState(() => _allowShell = v),
-                ),
+              SizedBox(height: sp.sm),
+              OxSegmentedControl<String>(
+                items: const <OxSegmentItem<String>>[
+                  OxSegmentItem(value: '全局 + 本会话', label: '全局 + 本会话'),
+                  OxSegmentItem(value: '仅本会话', label: '仅本会话'),
+                ],
+                selectedValue: _memoryScope,
+                onChanged: (v) => setState(() => _memoryScope = v),
               ),
             ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: OxListTile(
+            leading: Icon(
+              Icons.terminal_rounded,
+              size: 20,
+              color: t.colors.contentSecondary,
+            ),
+            title: '工具白名单：shell_runner',
+            subtitle: _allowShell ? '允许本会话执行终端命令' : '已禁止',
+            showDivider: false,
+            trailing: OxSwitch(
+              value: _allowShell,
+              semanticLabel: '允许终端命令工具',
+              onChanged: (v) => setState(() => _allowShell = v),
+            ),
           ),
         ),
       ],

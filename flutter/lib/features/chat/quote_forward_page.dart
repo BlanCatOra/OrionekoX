@@ -17,6 +17,7 @@ class QuoteForwardPage extends StatefulWidget {
 class _QuoteForwardPageState extends State<QuoteForwardPage> {
   /// 选中的目标会话标识；空表示未选。
   String _targetSessionId = '';
+  String _demoTarget = '架构审阅会话';
   final TextEditingController _noteController = TextEditingController();
 
   @override
@@ -81,7 +82,7 @@ class _QuoteForwardPageState extends State<QuoteForwardPage> {
 
   /// 目标会话显示名。
   String get _targetLabel {
-    if (widget.runtime == null) return '架构审阅会话';
+    if (widget.runtime == null) return _demoTarget;
     if (_targetSessionId.isEmpty) return '未选择';
     final match = _targets.where((s) => s.id == _targetSessionId);
     return match.isEmpty ? '未选择' : match.first.title;
@@ -91,6 +92,7 @@ class _QuoteForwardPageState extends State<QuoteForwardPage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    const demoTargets = <String>['架构审阅会话', '日常整理会话', '新开独立会话'];
 
     return OxPageScaffold(
       title: '引用与转发',
@@ -100,13 +102,35 @@ class _QuoteForwardPageState extends State<QuoteForwardPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('已选引用片段', style: t.typography.label),
-              SizedBox(height: sp.xs),
-              Text(
-                widget.runtime == null
-                    ? '“OxGlassSurface 的 tier 必须是 OxGlassBlurTier 枚举，不能传整数。”'
-                    : (_quoteText.isEmpty ? '当前没有可引用的消息' : '“$_quoteText”'),
-                style: t.typography.body,
+              Row(
+                children: [
+                  Icon(
+                    Icons.format_quote_rounded,
+                    size: 16,
+                    color: t.colors.accentInk,
+                  ),
+                  SizedBox(width: sp.xs),
+                  Text('已选引用片段', style: t.typography.label),
+                ],
+              ),
+              SizedBox(height: sp.sm),
+              Container(
+                width: double.infinity,
+                padding: EdgeInsets.only(left: sp.sm),
+                decoration: BoxDecoration(
+                  border: Border(
+                    left: BorderSide(
+                      color: t.colors.accentInk.withValues(alpha: 0.65),
+                      width: 2.5,
+                    ),
+                  ),
+                ),
+                child: Text(
+                  widget.runtime == null
+                      ? '“OxGlassSurface 的 tier 必须是 OxGlassBlurTier 枚举，不能传整数。”'
+                      : (_quoteText.isEmpty ? '当前没有可引用的消息' : '“$_quoteText”'),
+                  style: t.typography.body,
+                ),
               ),
             ],
           ),
@@ -126,40 +150,63 @@ class _QuoteForwardPageState extends State<QuoteForwardPage> {
           padding: EdgeInsets.zero,
           child: Column(
             children: widget.runtime == null
-                ? <String>['架构审阅会话', '日常整理会话', '新开独立会话'].map((s) {
-                    final selected = s == _targetLabel;
-                    return OxListTile(
-                      title: s,
-                      trailing: selected
-                          ? const OxBadge(
-                              label: '已选',
-                              tone: OxBadgeTone.accent,
-                            )
-                          : null,
-                      onTap: () => setState(() {}),
-                    );
-                  }).toList()
+                ? [
+                    for (var i = 0; i < demoTargets.length; i++)
+                      OxListTile(
+                        leading: Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          size: 18,
+                          color: demoTargets[i] == _demoTarget
+                              ? t.colors.accentInk
+                              : t.colors.inkMuted,
+                        ),
+                        title: demoTargets[i],
+                        trailing: demoTargets[i] == _demoTarget
+                            ? const OxBadge(
+                                label: '已选',
+                                tone: OxBadgeTone.accent,
+                              )
+                            : null,
+                        showDivider: i < demoTargets.length - 1,
+                        onTap: () => setState(() => _demoTarget = demoTargets[i]),
+                      ),
+                  ]
                 : _targets.isEmpty
                     ? <Widget>[
-                        const OxListTile(
+                        OxListTile(
+                          leading: Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            size: 18,
+                            color: t.colors.inkMuted,
+                          ),
                           title: '没有其他会话可转发',
                           subtitle: '先创建另一个会话再回来。',
+                          showDivider: false,
                         ),
                       ]
-                    : _targets.map((session) {
-                        final selected = session.id == _targetSessionId;
-                        return OxListTile(
-                          title: session.title,
-                          trailing: selected
-                              ? const OxBadge(
-                                  label: '已选',
-                                  tone: OxBadgeTone.accent,
-                                )
-                              : null,
-                          onTap: () =>
-                              setState(() => _targetSessionId = session.id),
-                        );
-                      }).toList(),
+                    : [
+                        for (var i = 0; i < _targets.length; i++)
+                          OxListTile(
+                            leading: Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 18,
+                              color: _targets[i].id == _targetSessionId
+                                  ? t.colors.accentInk
+                                  : t.colors.inkMuted,
+                            ),
+                            title: _targets[i].title,
+                            trailing: _targets[i].id == _targetSessionId
+                                ? const OxBadge(
+                                    label: '已选',
+                                    tone: OxBadgeTone.accent,
+                                  )
+                                : null,
+                            showDivider: i < _targets.length - 1,
+                            onTap: () => setState(
+                              () => _targetSessionId = _targets[i].id,
+                            ),
+                          ),
+                      ],
           ),
         ),
         SizedBox(height: sp.lg),
