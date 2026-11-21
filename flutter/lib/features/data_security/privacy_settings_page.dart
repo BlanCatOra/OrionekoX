@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -60,6 +61,7 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
     return OxPageScaffold(
       title: '隐私设置',
       subtitle: '本地优先 · 默认关闭遥测',
@@ -76,6 +78,11 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
           child: Column(
             children: [
               OxListTile(
+                leading: Icon(
+                  Icons.analytics_outlined,
+                  size: 18,
+                  color: t.colors.inkMuted,
+                ),
                 title: '匿名诊断遥测',
                 subtitle: _telemetryValue ? '已开启' : '已关闭（不上传任何数据）',
                 trailing: OxSwitch(
@@ -85,6 +92,11 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.shield_outlined,
+                  size: 18,
+                  color: t.colors.inkMuted,
+                ),
                 title: '日志自动脱敏',
                 subtitle: '导出前自动替换 API Key 与路径',
                 showDivider: false,

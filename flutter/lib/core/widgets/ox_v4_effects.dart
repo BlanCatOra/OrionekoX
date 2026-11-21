@@ -344,20 +344,35 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
       _sweepCtrl.repeat();
     }
 
+    final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
+    final gradientColors = isDark
+        ? <Color>[
+            Color.lerp(c.surfaceElevated, c.brandPrimary, 0.16)!,
+            Color.lerp(c.surface, c.brandPrimary, 0.22)!,
+          ]
+        : const <Color>[Color(0xC7E2ECF5), Color(0xD1CBDFF0)];
+    final borderColor = isDark
+        ? c.brandPrimary.withValues(alpha: 0.42)
+        : const Color(0x8C9ABCD6);
+    final spinnerColor = isDark ? c.accentInk : const Color(0xFF3B6E9C);
+    final spinnerTrack = isDark
+        ? c.accentInk.withValues(alpha: 0.24)
+        : const Color(0x403F709A);
+    final labelColor = isDark ? c.contentPrimary : const Color(0xFF2D4356);
+
     final box = Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
-        gradient: const LinearGradient(
-          colors: <Color>[Color(0xC7E2ECF5), Color(0xD1CBDFF0)],
-        ),
-        border: Border.all(color: const Color(0x8C9ABCD6)),
+        gradient: LinearGradient(colors: gradientColors),
+        border: Border.all(color: borderColor),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(15),
         child: Stack(
           children: [
-            const Positioned.fill(
-              child: CustomPaint(painter: _FlutedRibsPainter()),
+            Positioned.fill(
+              child: CustomPaint(painter: _FlutedRibsPainter(isDark: isDark)),
             ),
             if (!reduce)
               Positioned.fill(
@@ -367,15 +382,17 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
                     final dx = _sweepCtrl.value * 2.4 - 1.2;
                     return FractionalTranslation(
                       translation: Offset(dx, 0),
-                      child: const DecoratedBox(
+                      child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
-                            begin: Alignment(-0.4, -0.2),
-                            end: Alignment(0.4, 0.2),
+                            begin: const Alignment(-0.4, -0.2),
+                            end: const Alignment(0.4, 0.2),
                             colors: <Color>[
-                              Color(0x00FFFFFF),
-                              Color(0xA6FFFFFF),
-                              Color(0x00FFFFFF),
+                              const Color(0x00FFFFFF),
+                              isDark
+                                  ? c.accentInk.withValues(alpha: 0.16)
+                                  : const Color(0xA6FFFFFF),
+                              const Color(0x00FFFFFF),
                             ],
                           ),
                         ),
@@ -388,14 +405,13 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
               child: Row(
                 children: [
-                  const SizedBox(
+                  SizedBox(
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      valueColor:
-                          AlwaysStoppedAnimation<Color>(Color(0xFF3B6E9C)),
-                      backgroundColor: Color(0x403F709A),
+                      valueColor: AlwaysStoppedAnimation<Color>(spinnerColor),
+                      backgroundColor: spinnerTrack,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -404,7 +420,7 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
                       widget.label,
                       style: t.typography.body.copyWith(
                         fontSize: 13.5,
-                        color: const Color(0xFF2D4356),
+                        color: labelColor,
                       ),
                     ),
                   ),
@@ -430,12 +446,16 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
 }
 
 class _FlutedRibsPainter extends CustomPainter {
-  const _FlutedRibsPainter();
+  const _FlutedRibsPainter({this.isDark = false});
+
+  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final highlight = Paint()..color = const Color(0x52FFFFFF);
-    final shadow = Paint()..color = const Color(0x3DA4C6E0);
+    final highlight = Paint()
+      ..color = isDark ? const Color(0x14FFFFFF) : const Color(0x52FFFFFF);
+    final shadow = Paint()
+      ..color = isDark ? const Color(0x24000000) : const Color(0x3DA4C6E0);
     for (double x = 0; x < size.width; x += 9.0) {
       canvas.drawRect(Rect.fromLTWH(x, 0, 3.0, size.height), highlight);
       canvas.drawRect(Rect.fromLTWH(x + 3.0, 0, 3.0, size.height), shadow);

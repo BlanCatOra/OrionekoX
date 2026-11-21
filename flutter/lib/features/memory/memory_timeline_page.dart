@@ -85,6 +85,15 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
                   children: [
                     Row(
                       children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: t.colors.brandPrimary,
+                          ),
+                        ),
+                        SizedBox(width: sp.xs + 2),
                         Expanded(
                           child: Text(
                             r.layer.label,
@@ -114,6 +123,17 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
                   children: [
                     Row(
                       children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: e.$2.contains('过时')
+                                ? t.colors.statusWarning
+                                : t.colors.brandPrimary,
+                          ),
+                        ),
+                        SizedBox(width: sp.xs + 2),
                         Expanded(
                           child: Text(e.$2, style: t.typography.cardTitle),
                         ),

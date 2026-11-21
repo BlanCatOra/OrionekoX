@@ -245,12 +245,18 @@ class _ToolsPageState extends State<ToolsPage> {
                   OxCard(
                     padding: EdgeInsets.zero,
                     child: OxListTile(
+                      leading: Icon(
+                        Icons.dns_outlined,
+                        size: 19,
+                        color: c.inkMuted,
+                      ),
                       title: 'fetch-server (stdio)',
                       subtitle: 'uvx mcp-server-fetch · 状态正常',
                       trailing: const OxBadge(
                         label: '在线',
                         tone: OxBadgeTone.success,
                       ),
+                      showDivider: false,
                       onTap: () {},
                     ),
                   ),
@@ -341,7 +347,7 @@ class _ToolsPageState extends State<ToolsPage> {
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
         decoration: BoxDecoration(
-          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          color: c.actionSurface,
           border: Border(
             bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
           ),

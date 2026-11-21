@@ -85,13 +85,39 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                   tone: OxBadgeTone.accent,
                 ),
                 SizedBox(height: sp.sm),
-                Text(record.content, style: t.typography.body),
+                Container(
+                  width: double.infinity,
+                  padding: EdgeInsets.only(left: sp.sm),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(
+                        color: t.colors.accentInk.withValues(alpha: 0.65),
+                        width: 2.5,
+                      ),
+                    ),
+                  ),
+                  child: Text(record.content, style: t.typography.body),
+                ),
                 SizedBox(height: sp.sm),
-                Text(
-                  '来源会话：'
-                  '${record.sourceSession.isEmpty ? '未记录' : record.sourceSession}'
-                  ' · ${record.updatedAt.isEmpty ? '时间未知' : record.updatedAt}',
-                  style: t.typography.topBarSubtitle,
+                Row(
+                  children: [
+                    Icon(
+                      Icons.auto_stories_outlined,
+                      size: 14,
+                      color: t.colors.inkMuted,
+                    ),
+                    SizedBox(width: sp.xs),
+                    Expanded(
+                      child: Text(
+                        '来源会话：'
+                        '${record.sourceSession.isEmpty ? '未记录' : record.sourceSession}'
+                        ' · ${record.updatedAt.isEmpty ? '时间未知' : record.updatedAt}',
+                        style: t.typography.topBarSubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -103,15 +129,41 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
               children: [
                 const OxBadge(label: '原话摘录', tone: OxBadgeTone.accent),
                 SizedBox(height: sp.sm),
-                Text(
-                  '“不要用 package:material_ui/material_ui.dart，'
-                  'Flutter 3.50 已废弃。”',
-                  style: t.typography.body,
+                Container(
+                  width: double.infinity,
+                  padding: EdgeInsets.only(left: sp.sm),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(
+                        color: t.colors.accentInk.withValues(alpha: 0.65),
+                        width: 2.5,
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    '“不要用 package:material_ui/material_ui.dart，'
+                    'Flutter 3.50 已废弃。”',
+                    style: t.typography.body,
+                  ),
                 ),
                 SizedBox(height: sp.sm),
-                Text(
-                  '来源文件：项目资料.md · 2026-11-14 17:26',
-                  style: t.typography.topBarSubtitle,
+                Row(
+                  children: [
+                    Icon(
+                      Icons.auto_stories_outlined,
+                      size: 14,
+                      color: t.colors.inkMuted,
+                    ),
+                    SizedBox(width: sp.xs),
+                    Expanded(
+                      child: Text(
+                        '来源文件：项目资料.md · 2026-11-14 17:26',
+                        style: t.typography.topBarSubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

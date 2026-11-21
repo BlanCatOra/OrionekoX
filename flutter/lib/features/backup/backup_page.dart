@@ -311,15 +311,27 @@ class _BackupPageState extends State<BackupPage> {
                     padding: EdgeInsets.zero,
                     child: widget.providers == null
                         ? OxListTile(
+                            leading: Icon(
+                              Icons.archive_outlined,
+                              size: 19,
+                              color: c.inkMuted,
+                            ),
                             title: 'orionekox_20261113.oxbak',
                             subtitle: '全部数据 · 4.2 MB（演示数据）',
                             trailing: const OxBadge(label: '可恢复'),
+                            showDivider: false,
                             onTap: _confirmAndImport,
                           )
                         : OxListTile(
+                            leading: Icon(
+                              Icons.history_rounded,
+                              size: 19,
+                              color: c.inkMuted,
+                            ),
                             title: '没有历史备份记录',
                             subtitle: '当前版本不扫描本地备份文件；'
                                 '需要恢复时请用上方「选择备份文件」手动指定。',
+                            showDivider: false,
                           ),
                   ),
                   SizedBox(height: sp.xl),
@@ -369,7 +381,7 @@ class _BackupPageState extends State<BackupPage> {
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
         decoration: BoxDecoration(
-          color: t.id == 'paper_ink' ? const Color(0xF2FAF8F2) : c.surface,
+          color: c.actionSurface,
           border: Border(
             bottom: BorderSide(color: c.border.withValues(alpha: 0.78)),
           ),

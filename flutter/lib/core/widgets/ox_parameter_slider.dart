@@ -58,9 +58,10 @@ class OxParameterSlider extends StatelessWidget {
     final canReset =
         defaultValue != null && (clamped - defaultValue!).abs() > 0.005;
 
-    final isDark = t.brightness == Brightness.dark;
-    final sliderAccent =
-        activeColor ?? (isDark ? const Color(0xFF4F88F0) : c.brandPrimary);
+    final sliderAccent = activeColor ??
+        (t.id == 'obsidian_glass'
+            ? Color.lerp(c.brandPrimary, c.accentInk, 0.35)!
+            : c.brandPrimary);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

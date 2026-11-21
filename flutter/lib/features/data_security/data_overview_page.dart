@@ -110,26 +110,47 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
             child: Column(
               children: [
                 OxListTile(
+                  leading: Icon(
+                    Icons.storage_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
                   title: '状态文件',
                   subtitle: usage.stateFileLabel,
                 ),
                 OxListTile(
+                  leading: Icon(
+                    Icons.forum_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
                   title: '会话记录',
                   subtitle: usage.sessionCount < 0
                       ? '未知'
                       : '${usage.sessionCount} 个会话',
                 ),
                 OxListTile(
+                  leading: Icon(
+                    Icons.auto_stories_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
                   title: '长期记忆库',
                   subtitle: usage.memoryCount < 0
                       ? '未知'
                       : '${usage.memoryCount} 条记忆',
                 ),
                 OxListTile(
+                  leading: Icon(
+                    Icons.attach_file_rounded,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
                   title: '附件',
                   subtitle: usage.attachmentCount < 0
                       ? '未知'
                       : '${usage.attachmentCount} 个附件',
+                  showDivider: false,
                 ),
               ],
             ),
@@ -138,6 +159,7 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
           SizedBox(height: t.spacing.md),
           OxButton(
             label: '重新统计',
+            icon: Icons.refresh_rounded,
             tone: OxButtonTone.secondary,
             onPressed: _refresh,
           ),

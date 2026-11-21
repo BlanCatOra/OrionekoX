@@ -101,6 +101,19 @@ class _CollectionPageState extends State<CollectionPage> {
     }
   }
 
+  OxCollectionKind _storeKindOf(CollectionKind kind) {
+    switch (kind) {
+      case CollectionKind.card:
+        return OxCollectionKind.card;
+      case CollectionKind.quote:
+        return OxCollectionKind.quote;
+      case CollectionKind.file:
+        return OxCollectionKind.file;
+      case CollectionKind.project:
+        return OxCollectionKind.project;
+    }
+  }
+
   /// 当前数据源。
   List<_CollectionItem> get _source =>
       widget.providers == null ? _items : _liveItems;
@@ -261,6 +274,7 @@ class _CollectionPageState extends State<CollectionPage> {
         SizedBox(height: sp.md),
         if (list.isEmpty)
           OxEmptyState(
+            icon: Icons.collections_bookmark_outlined,
             title: '没有符合筛选条件的收藏',
             actionHint: '重置筛选条件，或从当前对话保存新的卡片与引用。',
             actionLabel: '重置筛选',
@@ -354,6 +368,7 @@ class _CollectionPageState extends State<CollectionPage> {
           title: item.title,
           subtitle: '${_kindLabel(item.kind)} · ${item.sourceName} · ${item.savedAt}',
           trailing: dragHandle,
+          showDivider: false,
           onTap: () => _openDetailSheet(item),
         ),
       );
@@ -427,7 +442,14 @@ class _CollectionPageState extends State<CollectionPage> {
                 label: '删除',
                 tone: OxButtonTone.danger,
                 onPressed: () {
-                  setState(() => _items.removeWhere((e) => e.id == item.id));
+                  final providers = widget.providers;
+                  if (providers != null) {
+                    providers.collectionStore.remove(item.id);
+                    providers.persistNow();
+                  } else {
+                    _items.removeWhere((e) => e.id == item.id);
+                  }
+                  if (mounted) setState(() {});
                   Navigator.of(context).pop();
                 },
               ),
@@ -492,22 +514,43 @@ class _CollectionPageState extends State<CollectionPage> {
                 label: '保存到收藏库',
                 expanded: true,
                 onPressed: () {
-                  setState(() {
+                  final title = titleCtrl.text.trim();
+                  final excerpt = excerptCtrl.text.trim();
+                  final tag = tagCtrl.text.trim();
+                  final id = 'col_${DateTime.now().millisecondsSinceEpoch}';
+                  final providers = widget.providers;
+                  if (providers != null) {
+                    providers.collectionStore.upsert(
+                      OxCollectionEntry(
+                        id: id,
+                        kind: _storeKindOf(kind),
+                        title: title.isEmpty ? '新对话产出卡片' : title,
+                        excerpt: excerpt,
+                        sourceName: '对话',
+                        timeBucket: '今天',
+                        savedAt: '刚刚',
+                        linkedSession: '当前对话',
+                        tags: tag.isEmpty ? const <String>[] : <String>[tag],
+                      ),
+                    );
+                    providers.persistNow();
+                  } else {
                     _items.insert(
                       0,
                       _CollectionItem(
-                        id: 'col_${DateTime.now().millisecondsSinceEpoch}',
+                        id: id,
                         kind: kind,
-                        title: titleCtrl.text.trim(),
-                        excerpt: excerptCtrl.text.trim(),
+                        title: title,
+                        excerpt: excerpt,
                         sourceName: '对话',
                         timeBucket: '今天',
                         savedAt: '刚刚',
                         linkedSession: '示例会话 · 当前对话',
-                        tags: <String>[tagCtrl.text.trim()],
+                        tags: <String>[tag],
                       ),
                     );
-                  });
+                  }
+                  if (mounted) setState(() {});
                   Navigator.of(ctx).pop();
                 },
               ),
