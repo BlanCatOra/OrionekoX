@@ -27,7 +27,7 @@ class _UpdateCheckPageState extends State<UpdateCheckPage> {
 
     return OxPageScaffold(
       title: '检查更新',
-      subtitle: '当前 $oxAppVersionLabel',
+      subtitle: '离线构建校验与版本信息',
       children: [
         OxCard(
           child: Column(

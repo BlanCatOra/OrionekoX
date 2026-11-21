@@ -5,6 +5,7 @@ import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 /// MCP 服务器管理。
 ///
@@ -148,7 +149,7 @@ class _McpServersPageState extends State<McpServersPage> {
     return OxPageScaffold(
       title: 'MCP 服务器管理',
       subtitle: configs.isEmpty
-          ? '尚未配置'
+          ? '模型上下文协议 · 本地 stdio 与 SSE 端点'
           : '运行中 $runningCount / ${configs.length}',
       children: [
         if (hasLive) ...[
@@ -159,15 +160,21 @@ class _McpServersPageState extends State<McpServersPage> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: c.surfaceMuted,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      alignment: Alignment.center,
                       child: Icon(
                         Icons.hub_outlined,
-                        size: 20,
-                        color: c.accent,
+                        size: 19,
+                        color: c.contentPrimary,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -183,12 +190,12 @@ class _McpServersPageState extends State<McpServersPage> {
                     ),
                   ],
                 ),
-                SizedBox(height: sp.sm),
+                SizedBox(height: sp.md),
                 OxButton(
                   label: '添加服务器',
                   icon: Icons.add_rounded,
-                  tone: OxButtonTone.tintedCapsule,
-                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.primary,
+                  expanded: true,
                   onPressed: _addServer,
                 ),
               ],
@@ -197,31 +204,39 @@ class _McpServersPageState extends State<McpServersPage> {
           SizedBox(height: sp.md),
         ],
         if (configs.isEmpty)
-          OxCard(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          OxDashedBorderBox(
+            borderColor: c.borderStrong.withValues(alpha: 0.45),
+            borderRadius: t.radius.cardBorderRadius,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: c.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.borderDefault, width: 0.9),
+                  ),
+                  alignment: Alignment.center,
                   child: Icon(
                     Icons.dns_outlined,
                     size: 20,
                     color: c.contentSecondary,
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('还没有 MCP 服务器，点击上方添加。', style: t.typography.cardTitle),
-                      SizedBox(height: sp.xxs),
-                      Text(
-                        '支持本地 stdio 进程与 SSE 模型上下文协议端点。',
-                        style: t.typography.bodyMuted,
-                      ),
-                    ],
-                  ),
+                const SizedBox(height: 12),
+                Text(
+                  '还没有 MCP 服务器',
+                  textAlign: TextAlign.center,
+                  style: t.typography.cardTitle,
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  '支持本地 stdio 进程与 SSE 模型上下文协议端点，添加后可按需启停。',
+                  textAlign: TextAlign.center,
+                  style: t.typography.bodyMuted,
                 ),
               ],
             ),

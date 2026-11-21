@@ -27,6 +27,7 @@ class OxEmptyState extends StatelessWidget {
     required this.actionLabel,
     required this.onAction,
     this.icon = Icons.inbox_outlined,
+    this.actionTone = OxButtonTone.primary,
   });
 
   final String title;
@@ -34,6 +35,7 @@ class OxEmptyState extends StatelessWidget {
   final String actionLabel;
   final VoidCallback onAction;
   final IconData icon;
+  final OxButtonTone actionTone;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +47,16 @@ class OxEmptyState extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 22, color: c.accent),
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: c.surfaceMuted,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, size: 19, color: c.contentPrimary),
+          ),
           SizedBox(height: sp.sm),
           Text(title, style: t.typography.cardTitle),
           SizedBox(height: sp.xs),
@@ -53,7 +64,7 @@ class OxEmptyState extends StatelessWidget {
           SizedBox(height: sp.md),
           OxButton(
             label: actionLabel,
-            tone: OxButtonTone.primary,
+            tone: actionTone,
             onPressed: onAction,
           ),
         ],

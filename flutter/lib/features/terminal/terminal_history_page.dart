@@ -124,9 +124,11 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           ),
         ] else if (_entries.isEmpty)
           OxEmptyState(
+            icon: Icons.history_rounded,
             title: '暂无终端历史',
             actionHint: '关闭终端会话后，命令与输出会归档到这里。',
             actionLabel: '返回',
+            actionTone: OxButtonTone.secondary,
             onAction: () => Navigator.of(context).maybePop(),
           )
         else ...[

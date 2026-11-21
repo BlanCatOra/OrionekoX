@@ -64,24 +64,33 @@ class _RecallTestPageState extends State<RecallTestPage> {
       title: '召回测试',
       subtitle: hasLive ? '验证命中理由与相关度' : '未接入记忆库',
       children: [
-        OxTextField(
-          label: '测试问题',
-          hint: '输入关键词后点击检索',
-          controller: _queryCtrl,
-          onChanged: (_) => setState(() {}),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              OxTextField(
+                label: '测试问题',
+                hint: '输入关键词后点击检索',
+                prefixIcon: Icons.search_rounded,
+                controller: _queryCtrl,
+                onChanged: (_) => setState(() {}),
+              ),
+              SizedBox(height: sp.sm),
+              OxButton(
+                label: '检索',
+                icon: Icons.manage_search_rounded,
+                expanded: true,
+                onPressed: hasLive && _queryCtrl.text.trim().isNotEmpty
+                    ? _runSearch
+                    : null,
+              ),
+              if (!hasLive) ...[
+                SizedBox(height: sp.xs),
+                Text('未接入记忆库，无法执行检索。', style: t.typography.bodyMuted),
+              ],
+            ],
+          ),
         ),
-        SizedBox(height: sp.sm),
-        OxButton(
-          label: '检索',
-          expanded: true,
-          onPressed: hasLive && _queryCtrl.text.trim().isNotEmpty
-              ? _runSearch
-              : null,
-        ),
-        if (!hasLive) ...[
-          SizedBox(height: sp.xs),
-          Text('未接入记忆库，无法执行检索。', style: t.typography.bodyMuted),
-        ],
         if (hits != null) ...[
           SizedBox(height: sp.md),
           if (hits.isEmpty)

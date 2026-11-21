@@ -251,12 +251,14 @@ class _SearchPageState extends State<SearchPage> {
                         .toList(),
                     selectedValue: _scope,
                     onChanged: (s) => setState(() => _scope = s),
+                    scrollable: true,
                     compact: true,
                     fadeRightEdge: true,
                   ),
                   SizedBox(height: sp.md),
                   if (hits.isEmpty)
                     OxEmptyState(
+                      icon: Icons.manage_search_rounded,
                       title: _query.trim().isEmpty
                           ? '输入关键词开始本地检索'
                           : '未找到“$_query”的匹配位置',
@@ -265,6 +267,7 @@ class _SearchPageState extends State<SearchPage> {
                           : '可切换范围到“全部”，或搜索“material_ui”、“超时”、“OxGlassSurface”。',
                       actionLabel:
                           _query.trim().isEmpty ? '查看全部范围' : '重置筛选并查看全部',
+                      actionTone: OxButtonTone.secondary,
                       onAction: () {
                         _queryController.clear();
                         setState(() {
@@ -332,7 +335,7 @@ class _SearchPageState extends State<SearchPage> {
                                 hit.locationPath,
                                 style: t.typography.mono.copyWith(
                                   fontSize: 11.5,
-                                  color: c.accent,
+                                  color: c.accentInk,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

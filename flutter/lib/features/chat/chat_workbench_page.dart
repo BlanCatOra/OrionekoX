@@ -371,7 +371,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                               t,
                                               hasMessages: false,
                                             ),
-                                            if (widget.onOpenProviders != null)
+                                            if (widget.onOpenProviders != null &&
+                                                _runtime.lastErrorMessage ==
+                                                    null)
                                               Padding(
                                                 padding: const EdgeInsets.only(
                                                   top: 10,
@@ -703,10 +705,14 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
             const SizedBox(width: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+              padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3.5),
               decoration: BoxDecoration(
-                color: rawStatus.withValues(alpha: isDark ? 0.18 : 0.10),
+                color: rawStatus.withValues(alpha: isDark ? 0.20 : 0.13),
                 borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: rawStatus.withValues(alpha: isDark ? 0.40 : 0.34),
+                  width: 0.8,
+                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1864,11 +1870,15 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 _modeIndex = (_modeIndex + 1) % _composerModes.length;
               }),
               child: Container(
-                constraints: const BoxConstraints(minHeight: 34, minWidth: 56),
-                padding: const EdgeInsets.fromLTRB(10, 5, 7, 5),
+                constraints: const BoxConstraints(minHeight: 36, minWidth: 56),
+                padding: const EdgeInsets.fromLTRB(11, 5, 8, 5),
                 decoration: BoxDecoration(
-                  color: c.surfaceMuted.withValues(alpha: isLight ? 0.85 : 0.72),
-                  borderRadius: BorderRadius.circular(10),
+                  color: c.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: c.borderDefault,
+                    width: 0.9,
+                  ),
                 ),
                 alignment: Alignment.center,
                 child: Row(

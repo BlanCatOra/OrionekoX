@@ -76,6 +76,7 @@ class _FileTransferPageState extends State<FileTransferPage> {
           const OxLoadingState(
             title: '上传 ox_tokens.dart 到容器',
             progress: 0.78,
+            leadingIcon: Icons.upload_rounded,
           ),
           SizedBox(height: sp.md),
           Text(
@@ -107,9 +108,11 @@ class _FileTransferPageState extends State<FileTransferPage> {
           ),
         ] else if (records.isEmpty)
           OxEmptyState(
+            icon: Icons.swap_horiz_rounded,
             title: '暂无传输记录',
             actionHint: '在容器里上传或下载文件后，进度会显示在这里。',
             actionLabel: '返回',
+            actionTone: OxButtonTone.secondary,
             onAction: () => Navigator.of(context).maybePop(),
           )
         else ...[

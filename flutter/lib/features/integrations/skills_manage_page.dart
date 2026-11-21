@@ -104,8 +104,8 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     return OxPageScaffold(
       title: 'Skills 管理',
       subtitle: providers == null
-          ? '已安装 2 个技能包'
-          : '已安装 ${skills.length} 个 · 启用 $enabledCount 个',
+          ? '工作区能力扩展 · 已安装 2 个技能包'
+          : '工作区能力扩展 · 已安装 ${skills.length} 个',
       children: [
         Row(
           children: [
@@ -120,10 +120,11 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
               ),
             ),
             Text(
-              '$enabledCount / $totalCount 启用',
+              '已启用 $enabledCount / $totalCount',
               style: t.typography.mono.copyWith(
                 fontSize: 11.5,
-                color: c.inkMuted,
+                fontWeight: FontWeight.w600,
+                color: c.contentSecondary,
               ),
             ),
           ],
@@ -203,26 +204,35 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
               ],
             ),
           ),
-        SizedBox(height: sp.sm),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Icon(
-                Icons.folder_special_outlined,
-                size: 15,
-                color: c.contentSecondary,
+        SizedBox(height: sp.md),
+        OxCard(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.folder_special_outlined,
+                  size: 19,
+                  color: c.contentSecondary,
+                ),
               ),
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                '本地技能包保存在工作区 skills 目录，启用后仅在会话上下文内按需加载说明与脚本。',
-                style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('本地技能目录说明', style: t.typography.cardTitle),
+                    SizedBox(height: sp.xxs),
+                    Text(
+                      '技能包保存在本机工作区 skills 目录；启用后仅在会话上下文内按需加载说明与脚本，不自动上传外部目录。',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );

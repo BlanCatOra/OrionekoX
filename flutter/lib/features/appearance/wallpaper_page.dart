@@ -308,7 +308,8 @@ class _WallpaperPageState extends State<WallpaperPage> {
               for (final entry in _pageEntries) ...[
                 OxParameterSlider(
                   label: entry.label,
-                  description: '按全局强度乘以此系数，仅作用于${entry.label}页面',
+                  description:
+                      '按全局强度乘以此系数，仅作用于${entry.label.replaceFirst('页强度', '')}页面',
                   value: _pageIntensity(entry.key).clamp(0.0, 1.0),
                   min: 0.0,
                   max: 1.0,
