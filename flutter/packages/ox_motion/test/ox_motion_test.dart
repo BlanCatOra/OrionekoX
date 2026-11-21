@@ -259,5 +259,82 @@ void main() {
       expect(find.byType(OxWaveformScrubBar), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxAnimatedSize 在减弱动效与正常动效下切换高度均零异常', (tester) async {
+      for (final reduce in const <bool>[true, false]) {
+        var tall = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: OxMotionScope(
+                config: OxMotionConfig(reduceMotion: reduce),
+                child: StatefulBuilder(
+                  builder: (context, setState) {
+                    return Column(
+                      children: <Widget>[
+                        GestureDetector(
+                          onTap: () => setState(() => tall = !tall),
+                          child: const Text('toggle-size'),
+                        ),
+                        OxAnimatedSize(
+                          duration: const Duration(milliseconds: 200),
+                          child: SizedBox(
+                            height: tall ? 96 : 24,
+                            child: Text(tall ? 'tall-box' : 'short-box'),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('short-box'), findsOneWidget);
+        await tester.tap(find.text('toggle-size'));
+        await tester.pumpAndSettle();
+        expect(find.text('tall-box'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('OxSkeletonShimmer 与 OxInteractivePhysicsCard 响应减弱动效与点击', (
+      tester,
+    ) async {
+      var tapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Column(
+                children: <Widget>[
+                  const OxSkeletonShimmer(
+                    baseColor: Color(0xFFE8E0D1),
+                    highlightColor: Color(0x80FFFFFF),
+                    child: SizedBox(width: 140, height: 18),
+                  ),
+                  OxInteractivePhysicsCard(
+                    onTap: () => tapped = true,
+                    child: const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('physics-card'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(OxSkeletonShimmer), findsOneWidget);
+      await tester.tap(find.text('physics-card'));
+      await tester.pumpAndSettle();
+      expect(tapped, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -69,15 +69,31 @@ class _AgentTemplatePageState extends State<AgentTemplatePage> {
         ? providers.resolveAgent(providers.currentAgentId)
         : null;
     providers.upsertAgent(
-      OxAgentSummary(
-        id: _newAgentId(),
-        name: source != null ? '${source.name} 副本' : tpl['name']!,
-        systemPrompt:
-            source?.systemPrompt ?? (tpl['prompt'] ?? ''),
-        model: source?.model ?? '',
-        harness: source?.harness ?? '',
-        harnessEndpoint: source?.harnessEndpoint ?? '',
-      ),
+      source != null
+          ? OxAgentSummary(
+              id: _newAgentId(),
+              name: '${source.name} 副本',
+              providerId: source.providerId,
+              model: source.model,
+              systemPrompt: source.systemPrompt,
+              harness: source.harness,
+              harnessEndpoint: source.harnessEndpoint,
+              harnessAuthType: source.harnessAuthType,
+              harnessCwd: source.harnessCwd,
+              harnessModel: source.harnessModel,
+              harnessAgent: source.harnessAgent,
+              temperature: source.temperature,
+              maxTokens: source.maxTokens,
+              toolPolicy: source.toolPolicy,
+            )
+          : OxAgentSummary(
+              id: _newAgentId(),
+              name: tpl['name']!,
+              systemPrompt: tpl['prompt'] ?? '',
+              model: '',
+              harness: '',
+              harnessEndpoint: '',
+            ),
     );
     Navigator.of(context).maybePop();
   }
@@ -101,7 +117,15 @@ class _AgentTemplatePageState extends State<AgentTemplatePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(tpl['name']!, style: t.typography.cardTitle),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(tpl['name']!, style: t.typography.cardTitle),
+                      ),
+                      if (active)
+                        const OxBadge(label: '已选', tone: OxBadgeTone.accent),
+                    ],
+                  ),
                   SizedBox(height: sp.xs),
                   Text(tpl['desc']!, style: t.typography.bodyMuted),
                 ],

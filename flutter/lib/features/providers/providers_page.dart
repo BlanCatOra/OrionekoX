@@ -360,9 +360,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
                     ),
                     SizedBox(height: sp.md),
                   ],
-                  AnimatedSize(
-                    duration: OxMotionScope.of(context)
-                        .scale(const Duration(milliseconds: 180)),
+                  OxAnimatedSize(
+                    duration: const Duration(milliseconds: 180),
                     curve: Curves.easeOutCubic,
                     alignment: Alignment.topCenter,
                     child: (_testing || _lastTestOk != null)
@@ -930,6 +929,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   SizedBox(height: sp.md),
                   Row(
                     children: [
+                      Text('上下文长度', style: t.typography.label),
+                      const Spacer(),
                       Text(
                         'Tokens',
                         style: t.typography.mono.copyWith(
@@ -937,8 +938,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                           color: t.colors.contentSecondary,
                         ),
                       ),
-                      const Spacer(),
-                      Text('上下文长度', style: t.typography.label),
                     ],
                   ),
                   SizedBox(height: sp.xs + 2),

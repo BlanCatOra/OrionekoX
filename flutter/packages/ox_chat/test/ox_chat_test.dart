@@ -356,5 +356,91 @@ def run():
       expect(find.textContaining('校验设计系统语义令牌'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxCitationStrip 展示引用编号、置信度、过时标记并触发点击', (tester) async {
+      OxCitationItem? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: OxCitationStrip(
+                heading: '引用事实源',
+                items: const <OxCitationItem>[
+                  OxCitationItem(
+                    index: 1,
+                    title: 'material_ui 导入规范',
+                    confidence: 0.98,
+                  ),
+                  OxCitationItem(
+                    index: 2,
+                    title: '旧版模糊层级草稿',
+                    confidence: 0.45,
+                    stale: true,
+                  ),
+                ],
+                backgroundColor: const Color(0xFFFFFDF9),
+                borderColor: const Color(0xFFD7CDBA),
+                indexBgColor: const Color(0x1C9E3B24),
+                indexFgColor: const Color(0xFF7C2A17),
+                textColor: const Color(0xFF1E1914),
+                mutedColor: const Color(0xFF4F463D),
+                warningColor: const Color(0xFF6B3800),
+                labelStyle: const TextStyle(fontSize: 12),
+                monoStyle: const TextStyle(fontSize: 11),
+                onTapItem: (item) => selected = item,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('引用事实源'), findsOneWidget);
+      expect(find.text('material_ui 导入规范'), findsOneWidget);
+      expect(find.text('98%'), findsOneWidget);
+      expect(find.text('45%'), findsOneWidget);
+      await tester.tap(find.text('material_ui 导入规范'));
+      await tester.pumpAndSettle();
+      expect(selected?.index, equals(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('OxMessageActionBar 集成复制反馈、快捷动作与时间戳', (tester) async {
+      var quoted = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: OxMessageActionBar(
+                textToCopy: '本地优先架构核对完成。',
+                timestampLabel: '07:14',
+                metaLabel: 'gpt-4.1',
+                foregroundColor: const Color(0xFF4F463D),
+                successColor: const Color(0xFF245B32),
+                badgeBackgroundColor: const Color(0xFF1E1914),
+                badgeTextColor: const Color(0xFFFFFFFF),
+                labelStyle: const TextStyle(fontSize: 12),
+                monoStyle: const TextStyle(fontSize: 11),
+                actions: <OxMessageQuickAction>[
+                  OxMessageQuickAction(
+                    icon: Icons.format_quote_rounded,
+                    label: '引用',
+                    onTap: () => quoted = true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('复制回答'), findsOneWidget);
+      expect(find.text('07:14 · gpt-4.1'), findsOneWidget);
+      await tester.tap(find.text('引用'));
+      await tester.pumpAndSettle();
+      expect(quoted, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -101,15 +101,21 @@ class OxSkeletonCard extends StatelessWidget {
           width: t.components.borderThin,
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          const OxSkeletonBox(width: 140, height: 14),
-          SizedBox(height: sp.sm),
-          const OxSkeletonBox(height: 12),
-          SizedBox(height: sp.xs + 2),
-          const OxSkeletonBox(width: 210, height: 12),
-        ],
+      child: OxSkeletonShimmer(
+        baseColor: t.colors.surfaceSubtle,
+        highlightColor: t.colors.rimHighlight.withValues(
+          alpha: t.brightness == Brightness.dark ? 0.24 : 0.65,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const OxSkeletonBox(width: 140, height: 14),
+            SizedBox(height: sp.sm),
+            const OxSkeletonBox(height: 12),
+            SizedBox(height: sp.xs + 2),
+            const OxSkeletonBox(width: 210, height: 12),
+          ],
+        ),
       ),
     );
   }

@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_chat/ox_chat.dart';
+import 'package:ox_glass/ox_glass.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -26,6 +28,10 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
   bool _switchValue = true;
   int? _snappedAnchor;
   int _focusedCardIndex = 1;
+  int _counterDemo = 128;
+  double _progressDemo = 0.62;
+  double _waveDemo = 0.48;
+  bool _thinkingExpanded = false;
 
   @override
   void dispose() {
@@ -258,6 +264,11 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                         Text('物理动效套件（8 项）', style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
                         _buildPhysicsShowcase(themedContext, t),
+                        SizedBox(height: sp.sectionGap),
+                        Text('ox_glass / ox_motion / ox_chat v0.4 扩展库',
+                            style: t.typography.sectionTitle),
+                        SizedBox(height: sp.sm),
+                        _buildLibraryV04Showcase(themedContext, t),
                         SizedBox(height: sp.sectionGap),
                         Text('骨架屏 OxSkeletonCard', style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
@@ -646,6 +657,242 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                     );
                   },
                 ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLibraryV04Showcase(BuildContext context, OxThemeTokens t) {
+    final c = t.colors;
+    final sp = t.spacing;
+    const sampleDiff = '''
+@@ -4,3 +4,3 @@
+ final tier = OxGlassBlurTier.staticBlur;
+-final opacity = 0.45;
++final opacity = 0.88;''';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        // ox_glass: OxGlassPill & OxAdaptiveCardShell
+        OxAdaptiveCardShell(
+          backgroundColor: c.surface,
+          borderColor: c.borderDefault,
+          rimHighlightColor: c.rimHighlight,
+          shadowColor: c.shadowColor,
+          outerRadius: t.radius.cardBorderRadius.topLeft.x,
+          paperNoiseOpacity: t.brightness == Brightness.light ? 0.035 : 0.0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('ox_glass · 悬浮胶囊与自适应材质外壳', style: t.typography.cardTitle),
+              SizedBox(height: sp.xs),
+              Text(
+                '顶部 1px 光学高光檐线、同心内圆角推导与分级毛玻璃回退。',
+                style: t.typography.bodyMuted,
+              ),
+              SizedBox(height: sp.sm),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  OxGlassPill(
+                    label: 'Ox 助手 · gpt-4.1',
+                    dotColor: c.statusSuccess,
+                    trailingIcon: Icons.keyboard_arrow_down_rounded,
+                    tintColor: c.glassTint,
+                    fallbackColor: c.glassFallback,
+                    borderColor: c.glassBorder,
+                    highlightColor: c.glassHighlight,
+                    foregroundColor: c.contentPrimary,
+                    labelStyle: t.typography.label,
+                    onTap: () => OxToast.show(context, '已点击毛玻璃状态胶囊'),
+                  ),
+                  OxGlassPill(
+                    label: '本地 PTY 就绪',
+                    leadingIcon: Icons.terminal_rounded,
+                    tintColor: c.surfaceSubtle,
+                    fallbackColor: c.surfaceSubtle,
+                    borderColor: c.borderDefault,
+                    highlightColor: c.rimHighlight,
+                    foregroundColor: c.contentPrimary,
+                    labelStyle: t.typography.label,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+
+        // ox_motion: OxInteractivePhysicsCard + OxSpringCounter + OxSpringProgressBar + OxWaveformScrubBar
+        OxInteractivePhysicsCard(
+          onTap: () => setState(() {
+            _counterDemo += 12;
+            _progressDemo = _progressDemo >= 0.92 ? 0.24 : _progressDemo + 0.18;
+          }),
+          child: OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        'ox_motion · 触感卡片、弹簧计数与分簇波纹',
+                        style: t.typography.cardTitle,
+                      ),
+                    ),
+                    OxSpringCounter(
+                      value: _counterDemo.toDouble(),
+                      formatter: (v) => '${v.round()} tok',
+                      style: t.typography.mono.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: c.accentInk,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.xs),
+                Text(
+                  '轻点卡片体验三维倾角按压、弹簧数字递增与 6 段刻度进度条。',
+                  style: t.typography.bodyMuted,
+                ),
+                SizedBox(height: sp.sm),
+                OxSpringProgressBar(
+                  value: _progressDemo,
+                  trackColor: c.surfaceMuted,
+                  fillColor: c.brandPrimary,
+                  segments: 6,
+                ),
+                SizedBox(height: sp.md),
+                OxWaveformScrubBar(
+                  amplitudes: const <double>[
+                    0.32, 0.78, 0.54, 0.92, 0.44, 0.68,
+                    0.36, 0.85, 0.62, 0.74, 0.48, 0.82,
+                  ],
+                  progress: _waveDemo,
+                  activeColor: c.contentPrimary,
+                  inactiveColor: c.contentSecondary.withValues(alpha: 0.32),
+                  groupCount: 3,
+                  onChanged: (v) => setState(() => _waveDemo = v),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: sp.md),
+
+        // ox_chat: OxThinkingAccordion + OxToolCallBadge + OxCitationStrip + OxCodeDiffView + OxMessageActionBar
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('ox_chat · 思考轨迹、引用溯源、代码差异与操作栏',
+                  style: t.typography.cardTitle),
+              SizedBox(height: sp.sm),
+              OxThinkingAccordion(
+                content: '1. 检索本地 SQLite FTS5 记忆索引\n2. 核对 4 套主题 WCAG AA 对比度令牌',
+                expanded: _thinkingExpanded,
+                durationLabel: '1.2s',
+                onToggle: () =>
+                    setState(() => _thinkingExpanded = !_thinkingExpanded),
+                surfaceColor: c.surfaceSubtle,
+                borderColor: c.borderDefault,
+                accentColor: c.brandPrimary,
+                headerTextStyle: t.typography.label,
+                bodyTextStyle: t.typography.bodyMuted,
+              ),
+              SizedBox(height: sp.sm),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  OxToolCallBadge(
+                    name: 'workspace_reader',
+                    state: OxToolCallState.success,
+                    durationMs: 42,
+                    backgroundColor: c.surfaceSubtle,
+                    borderColor: c.borderDefault,
+                    foregroundColor: c.contentPrimary,
+                    accentColor: c.brandPrimary,
+                    successColor: c.statusSuccess,
+                    errorColor: c.statusError,
+                    mutedColor: c.contentSecondary,
+                    labelStyle: t.typography.label,
+                    monoStyle: t.typography.mono,
+                  ),
+                  OxToolCallBadge(
+                    name: 'sqlite_fts_query',
+                    state: OxToolCallState.running,
+                    backgroundColor: c.surfaceSubtle,
+                    borderColor: c.borderDefault,
+                    foregroundColor: c.contentPrimary,
+                    accentColor: c.brandPrimary,
+                    successColor: c.statusSuccess,
+                    errorColor: c.statusError,
+                    mutedColor: c.contentSecondary,
+                    labelStyle: t.typography.label,
+                    monoStyle: t.typography.mono,
+                  ),
+                ],
+              ),
+              SizedBox(height: sp.sm),
+              OxCitationStrip(
+                heading: '引用事实源',
+                items: const <OxCitationItem>[
+                  OxCitationItem(
+                    index: 1,
+                    title: 'material_ui 导入规范',
+                    confidence: 0.98,
+                  ),
+                  OxCitationItem(
+                    index: 2,
+                    title: '旧版模糊草稿',
+                    confidence: 0.45,
+                    stale: true,
+                  ),
+                ],
+                backgroundColor: c.surfaceSubtle,
+                borderColor: c.borderDefault,
+                indexBgColor: c.accentSoft,
+                indexFgColor: c.accentInk,
+                textColor: c.contentPrimary,
+                mutedColor: c.contentSecondary,
+                warningColor: c.statusWarning,
+                labelStyle: t.typography.label,
+                monoStyle: t.typography.mono,
+              ),
+              SizedBox(height: sp.sm),
+              OxCodeDiffView.fromUnified(
+                sampleDiff,
+                fileLabel: 'ox_glass_surface.dart',
+                palette: OxCodeDiffPalette.resolve(
+                  themeId: t.id,
+                  brightness: t.brightness,
+                ),
+              ),
+              SizedBox(height: sp.sm),
+              OxMessageActionBar(
+                textToCopy: 'ox_chat v0.4.0 组件验证通过。',
+                timestampLabel: '07:20',
+                metaLabel: 'gpt-4.1',
+                foregroundColor: c.contentSecondary,
+                successColor: c.statusSuccess,
+                badgeBackgroundColor: c.contentPrimary,
+                badgeTextColor: c.surface,
+                labelStyle: t.typography.label,
+                monoStyle: t.typography.mono,
+                actions: <OxMessageQuickAction>[
+                  OxMessageQuickAction(
+                    icon: Icons.format_quote_rounded,
+                    label: '引用',
+                    onTap: () => OxToast.show(context, '已插入引用片段'),
+                  ),
+                ],
               ),
             ],
           ),

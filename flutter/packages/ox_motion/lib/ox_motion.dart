@@ -1,7 +1,9 @@
+export 'src/ox_animated_size.dart';
 export 'src/ox_collision_canvas.dart';
 export 'src/ox_copy_feedback.dart';
 export 'src/ox_error_shake.dart';
 export 'src/ox_in_place_expand.dart';
+export 'src/ox_interactive_physics_card.dart';
 export 'src/ox_layered_parallax.dart';
 export 'src/ox_liquid_indicator.dart';
 export 'src/ox_magnetic_snap.dart';
@@ -9,6 +11,7 @@ export 'src/ox_motion_spec.dart';
 export 'src/ox_motion_widgets.dart';
 export 'src/ox_radial_theme_reveal.dart';
 export 'src/ox_scroll_focus_strip.dart';
+export 'src/ox_skeleton_shimmer.dart';
 export 'src/ox_spring_counter.dart';
 export 'src/ox_spring_progress_bar.dart';
 export 'src/ox_staggered_reveal.dart';

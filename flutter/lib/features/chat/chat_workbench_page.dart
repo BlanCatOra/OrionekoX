@@ -606,9 +606,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
           ),
         ),
-        AnimatedSize(
-          duration: OxMotionScope.of(context)
-              .scale(const Duration(milliseconds: 180)),
+        OxAnimatedSize(
+          duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           child: Column(
@@ -1390,71 +1389,20 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 m.text.trim().isNotEmpty &&
                 _runtime.phase != OxStreamPhase.streaming) ...[
               const SizedBox(height: 6),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  OxCopyFeedbackButton.clipboard(
-                    textToCopy: m.text,
-                    semanticLabel: '复制回答',
-                    copiedLabel: '已复制',
-                    badgeBackgroundColor: c.contentPrimary,
-                    badgeTextColor: c.surface,
-                    idleIcon: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 2,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.content_copy_rounded,
-                            size: 13.5,
-                            color: c.contentSecondary,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '复制回答',
-                            style: t.typography.label.copyWith(
-                              fontSize: 11.5,
-                              color: c.contentSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    copiedIcon: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 2,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.check_rounded,
-                            size: 13.5,
-                            color: c.statusSuccess,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '已复制',
-                            style: t.typography.label.copyWith(
-                              fontSize: 11.5,
-                              color: c.statusSuccess,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    m.timestampLabel,
-                    style: t.typography.mono.copyWith(
-                      fontSize: 10.5,
-                      color: c.contentSecondary,
-                    ),
+              OxMessageActionBar(
+                textToCopy: m.text,
+                timestampLabel: m.timestampLabel,
+                foregroundColor: c.contentSecondary,
+                successColor: c.statusSuccess,
+                badgeBackgroundColor: c.contentPrimary,
+                badgeTextColor: c.surface,
+                labelStyle: t.typography.label,
+                monoStyle: t.typography.mono,
+                actions: <OxMessageQuickAction>[
+                  OxMessageQuickAction(
+                    icon: Icons.info_outline_rounded,
+                    label: '详情',
+                    onTap: () => _openMessageDetailSheet(m),
                   ),
                 ],
               ),

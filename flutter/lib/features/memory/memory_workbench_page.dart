@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_chat/ox_chat.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -968,10 +969,12 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        OxTextField(
-          label: '输入模拟用户问题',
-          controller: _recallCtrl,
-          onChanged: (_) => setState(() {}),
+        OxCard(
+          child: OxTextField(
+            label: '输入模拟用户问题',
+            controller: _recallCtrl,
+            onChanged: (_) => setState(() {}),
+          ),
         ),
         SizedBox(height: sp.md),
         if (hits.isEmpty)
@@ -981,7 +984,38 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             actionLabel: '填入示例问题',
             onAction: () => setState(() => _recallCtrl.text = 'material_ui'),
           )
-        else
+        else ...[
+          OxCitationStrip(
+            heading: '召回锚点溯源（点击校验）',
+            items: <OxCitationItem>[
+              for (var i = 0; i < hits.length; i++)
+                OxCitationItem(
+                  index: i + 1,
+                  id: hits[i].id,
+                  title: hits[i].sourceSession,
+                  confidence: hits[i].stale
+                      ? 0.41
+                      : (hits[i].pinned ? 0.96 : 0.91),
+                  stale: hits[i].stale,
+                ),
+            ],
+            backgroundColor: t.colors.surface,
+            borderColor: t.colors.borderDefault,
+            indexBgColor: t.colors.accentSoft,
+            indexFgColor: t.colors.accentInk,
+            textColor: t.colors.contentPrimary,
+            mutedColor: t.colors.contentSecondary,
+            warningColor: t.colors.statusWarning,
+            labelStyle: t.typography.label,
+            monoStyle: t.typography.mono,
+            onTapItem: (citation) {
+              final match = hits.where((h) => h.id == citation.id);
+              if (match.isNotEmpty) {
+                _openCorrectionSheet(match.first);
+              }
+            },
+          ),
+          SizedBox(height: sp.sm),
           ...hits.map((h) {
             final score = h.stale ? 0.41 : (h.pinned ? 0.96 : 0.91);
             return Padding(
@@ -1014,6 +1048,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               ),
             );
           }),
+        ],
       ],
     );
   }

@@ -191,9 +191,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           ),
           children: [
             _buildDeskHeader(t),
-            AnimatedSize(
-              duration: OxMotionScope.of(context)
-                  .scale(const Duration(milliseconds: 220)),
+            OxAnimatedSize(
+              duration: const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
               alignment: Alignment.topCenter,
               child: AnimatedSwitcher(
@@ -889,9 +888,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           }
         }
 
-        return AnimatedSize(
-          duration: OxMotionScope.of(context)
-              .scale(const Duration(milliseconds: 220)),
+        return OxAnimatedSize(
+          duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

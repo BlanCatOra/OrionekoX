@@ -1,6 +1,6 @@
 name: ox_glass
-description: Ox 玻璃材质、纸面纹理、浮空停靠坞与弹层表面组件库。
-version: 0.3.0
+description: Ox 玻璃材质、悬浮胶囊、自适应材质卡片与弹层表面组件库。
+version: 0.4.0
 publish_to: none
 
 environment:

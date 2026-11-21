@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_motion/ox_motion.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -41,16 +42,7 @@ class _PersonalityQuizPageState extends State<PersonalityQuizPage> {
       return;
     }
     final agent = providers.resolveAgent(providers.currentAgentId);
-    providers.upsertAgent(
-      OxAgentSummary(
-        id: agent.id,
-        name: agent.name,
-        systemPrompt: _draft,
-        model: agent.model,
-        harness: agent.harness,
-        harnessEndpoint: agent.harnessEndpoint,
-      ),
-    );
+    providers.upsertAgent(agent.copyWith(systemPrompt: _draft));
     OxSheet.show<void>(
       context,
       title: '已写入当前 Agent',
@@ -67,6 +59,34 @@ class _PersonalityQuizPageState extends State<PersonalityQuizPage> {
       title: '性格问卷（简版）',
       subtitle: '已完成 ${_answers.length}/${_questions.length} 题',
       children: [
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text('答题进度', style: t.typography.label)),
+                  Text(
+                    '${_answers.length} / ${_questions.length}',
+                    style: t.typography.mono.copyWith(
+                      fontSize: 11.5,
+                      color: t.colors.accentInk,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: sp.sm),
+              OxSpringProgressBar(
+                value: _answers.length / _questions.length,
+                segments: _questions.length,
+                trackColor: t.colors.surfaceMuted,
+                fillColor: t.colors.brandPrimary,
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
         ...List<Widget>.generate(_questions.length, (i) {
           final q = _questions[i];
           final opts = q['opts']! as List<String>;

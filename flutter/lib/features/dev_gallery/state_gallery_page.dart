@@ -20,6 +20,15 @@ class _OxStateGalleryPageState extends State<OxStateGalleryPage> {
     super.dispose();
   }
 
+  String _variantLabel(OxThemeVariant v) {
+    return switch (v) {
+      OxThemeVariant.paperInk => '浅色纸墨',
+      OxThemeVariant.obsidianGlass => '深色玻璃',
+      OxThemeVariant.terminalMono => '深色终端',
+      OxThemeVariant.orreryAstral => '星仪素纸',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     return OxThemeHost(
@@ -40,25 +49,24 @@ class _OxStateGalleryPageState extends State<OxStateGalleryPage> {
                     child: ListView(
                       padding: EdgeInsets.all(sp.pageHorizontal),
                       children: [
-                        Wrap(
-                          spacing: sp.sm,
-                          runSpacing: sp.sm,
-                          children: OxThemeVariant.values.map((variant) {
-                            final selected = _themeController.value == variant;
-                            return OxButton(
-                              label: variant.name,
-                              tone: selected
-                                  ? OxButtonTone.primary
-                                  : OxButtonTone.secondary,
-                              onPressed: () =>
-                                  setState(() => _themeController.select(variant)),
-                            );
-                          }).toList(),
+                        OxSegmentedControl<OxThemeVariant>(
+                          items: OxThemeVariant.values
+                              .map(
+                                (variant) => OxSegmentItem<OxThemeVariant>(
+                                  value: variant,
+                                  label: _variantLabel(variant),
+                                ),
+                              )
+                              .toList(),
+                          selectedValue: _themeController.value,
+                          onChanged: (variant) =>
+                              setState(() => _themeController.select(variant)),
                         ),
                         SizedBox(height: sp.sectionGap),
                         Text('空态（行动邀请）', style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
                         OxEmptyState(
+                          icon: Icons.smart_toy_outlined,
                           title: '还没有任何 Agent',
                           actionHint: '创建一个带明确指令与工具边界的 Agent 开始第一轮对话。',
                           actionLabel: '新建 Agent',
@@ -79,11 +87,13 @@ class _OxStateGalleryPageState extends State<OxStateGalleryPage> {
                         Text('加载态（可测百分比 / 不可测阶段）', style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
                         const OxLoadingState(
+                          leadingIcon: Icons.archive_outlined,
                           title: '导入本地会话归档',
                           progress: 0.64,
                         ),
                         SizedBox(height: sp.sm),
                         const OxLoadingState(
+                          leadingIcon: Icons.sync_rounded,
                           title: '建立容器沙箱连接',
                           stage: '阶段 2/3 · 校验运行时套接字',
                         ),

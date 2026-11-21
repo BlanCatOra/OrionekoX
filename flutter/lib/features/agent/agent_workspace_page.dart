@@ -392,7 +392,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               headerColor: shellBg,
               boxShadow: t.resolvedCardShadows,
               expanded: trayExpanded,
-              trayLabel: trayExpanded ? '收起工具与用量托盘' : '展开工具与用量明细',
+              trayLabel: trayExpanded ? '收起工具与用量明细' : '展开工具与用量明细',
               trayLabelAlignment: MainAxisAlignment.start,
               dividerColor: t.colors.borderSubtle,
               trayLabelStyle: t.typography.label.copyWith(

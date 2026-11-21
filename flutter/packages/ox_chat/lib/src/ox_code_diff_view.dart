@@ -331,19 +331,26 @@ class OxCodeDiffView extends StatelessWidget {
                   ],
                 ),
               ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 280),
-                child: IntrinsicWidth(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      for (final line in lines) _buildLineRow(line, p, monoStyle),
-                    ],
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final minWidth =
+                    constraints.maxWidth.isFinite ? constraints.maxWidth : 280.0;
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: minWidth),
+                    child: IntrinsicWidth(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          for (final line in lines)
+                            _buildLineRow(line, p, monoStyle),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ],
         ),
@@ -371,7 +378,7 @@ class OxCodeDiffView extends StatelessWidget {
     final String marker = switch (line.kind) {
       OxDiffLineKind.added => '+',
       OxDiffLineKind.removed => '-',
-      OxDiffLineKind.hunk => '@',
+      OxDiffLineKind.hunk => '',
       OxDiffLineKind.context => ' ',
     };
 

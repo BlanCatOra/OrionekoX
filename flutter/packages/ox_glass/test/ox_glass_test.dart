@@ -126,5 +126,46 @@ void main() {
       expect(find.text('sheet-body'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxGlassPill 与 OxAdaptiveCardShell 支持点击回调、状态点与同心圆角推导', (
+      tester,
+    ) async {
+      var pillTapped = false;
+      const shell = OxAdaptiveCardShell(
+        backgroundColor: Color(0xFFFFFDF9),
+        borderColor: Color(0xFFD7CDBA),
+        rimHighlightColor: Color(0xD9FFFFFF),
+        shadowColor: Color(0x1248321A),
+        outerRadius: 18,
+        paperNoiseOpacity: 0.04,
+        child: Text('shell-content'),
+      );
+      expect(shell.innerRadiusFor(6), equals(BorderRadius.circular(12)));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: <Widget>[
+                OxGlassPill(
+                  label: 'Ox 助手 · gpt-4.1',
+                  dotColor: const Color(0xFF245B32),
+                  trailingIcon: Icons.keyboard_arrow_down_rounded,
+                  onTap: () => pillTapped = true,
+                ),
+                const SizedBox(height: 12),
+                shell,
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Ox 助手 · gpt-4.1'), findsOneWidget);
+      expect(find.text('shell-content'), findsOneWidget);
+      await tester.tap(find.text('Ox 助手 · gpt-4.1'));
+      expect(pillTapped, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
