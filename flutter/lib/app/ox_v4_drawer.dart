@@ -463,8 +463,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onCreateNewTerminal,
                 child: Container(
-                  width: 30,
-                  height: 30,
+                  width: 26,
+                  height: 26,
                   decoration: BoxDecoration(
                     color: c.surfaceMuted,
                     shape: BoxShape.circle,
@@ -473,7 +473,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   alignment: Alignment.center,
                   child: Icon(
                     Icons.add_rounded,
-                    size: 18,
+                    size: 16,
                     color: c.contentPrimary,
                   ),
                 ),
@@ -496,16 +496,16 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               child: Row(
                 children: [
                   Container(
-                    width: 34,
-                    height: 34,
+                    width: 32,
+                    height: 32,
                     decoration: BoxDecoration(
                       color: c.surfaceMuted,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(9),
                     ),
                     alignment: Alignment.center,
                     child: Icon(
                       Icons.terminal_rounded,
-                      size: 18,
+                      size: 17,
                       color: c.contentSecondary,
                     ),
                   ),
@@ -621,10 +621,19 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                     ),
                     child: Row(
                       children: [
-                        Icon(
-                          links[i].icon,
-                          size: 18,
-                          color: c.inkMuted,
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: c.surfaceMuted,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            links[i].icon,
+                            size: 17,
+                            color: c.contentSecondary,
+                          ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -640,35 +649,37 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                                 ),
                               ),
                               const SizedBox(height: 1),
-                                Text(
-                                  links[i].hint,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.typography.bodyMuted.copyWith(
-                                    fontSize: 12.0,
-                                    color: c.contentSecondary,
-                                  ),
+                              Text(
+                                links[i].hint,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.typography.bodyMuted.copyWith(
+                                  fontSize: 12.0,
+                                  color: c.contentSecondary,
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                            color: c.contentSecondary,
-                          ),
-                        ],
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: c.contentSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (i < links.length - 1)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 54, right: 12),
+                    child: SizedBox(
+                      height: 1.0,
+                      child: ColoredBox(
+                        color: c.borderDefault.withValues(alpha: 0.72),
                       ),
                     ),
                   ),
-                  if (i < links.length - 1)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: SizedBox(
-                        height: 1.0,
-                        child: ColoredBox(color: c.borderSubtle),
-                      ),
-                    ),
                 ],
               ],
             ),
@@ -709,7 +720,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final c = t.colors;
     final tsBase = t.typography.timestamp ?? t.typography.mono;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         children: [
           Expanded(
@@ -718,18 +729,28 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               style: t.typography.label.copyWith(
                 fontSize: 12.0,
                 fontWeight: FontWeight.w600,
-                color: c.inkMuted,
-                letterSpacing: 0.4,
+                color: c.contentSecondary,
+                letterSpacing: 0.35,
               ),
             ),
           ),
           if (count.isNotEmpty)
-            Text(
-              count,
-              style: tsBase.copyWith(
-                fontSize: 12.0,
-                fontWeight: FontWeight.w600,
-                color: c.contentSecondary,
+            Container(
+              constraints: const BoxConstraints(minWidth: 26, minHeight: 22),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: c.surfaceMuted,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: c.borderDefault, width: 0.8),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                count,
+                style: tsBase.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.contentSecondary,
+                ),
               ),
             ),
         ],
@@ -795,10 +816,23 @@ class _DrawerSessionItem extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 18,
-                        color: selected ? selectedFg : c.contentSecondary,
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? c.brandPrimary.withValues(
+                                  alpha: isDark ? 0.28 : 0.16,
+                                )
+                              : c.surfaceMuted,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          size: 17,
+                          color: selected ? selectedFg : c.contentSecondary,
+                        ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(

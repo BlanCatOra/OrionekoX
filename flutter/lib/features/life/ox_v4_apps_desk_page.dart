@@ -320,7 +320,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       label: '编辑',
                       semanticLabel: '编辑桌面应用',
                       active: false,
-                      ghost: true,
+                      ghost: false,
                       onTap: _enterEditMode,
                     ),
                     _DeskActionPill(
@@ -657,16 +657,20 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                                 ),
                                 const Spacer(),
                                 Container(
-                                  width: 28,
-                                  height: 28,
+                                  width: 30,
+                                  height: 30,
                                   decoration: BoxDecoration(
-                                    color: c.brandPrimary.withValues(alpha: 0.11),
+                                    color: c.brandPrimary.withValues(alpha: 0.09),
                                     shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: c.brandPrimary.withValues(alpha: 0.24),
+                                      width: 0.9,
+                                    ),
                                   ),
                                   alignment: Alignment.center,
                                   child: Icon(
                                     Icons.add_rounded,
-                                    size: 17,
+                                    size: 16,
                                     color: c.accentInk,
                                   ),
                                 ),
@@ -704,60 +708,80 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             ],
           ],
         ),
-        const SizedBox(height: 20),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              button: true,
-              label: '查看 OXMD 协议说明',
-              child: InkWell(
-                borderRadius: t.radius.controlBorderRadius,
-                onTap: () => _openOxmdProtocolSheet(context),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 40),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.description_outlined,
-                          size: 16,
-                          color: c.accentInk,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '查看 OXMD 协议说明',
-                          style: t.typography.body.copyWith(
-                            fontSize: 13.0,
-                            fontWeight: FontWeight.w500,
+        const SizedBox(height: 22),
+        Container(
+          padding: const EdgeInsets.only(top: 14),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: c.borderDefault, width: 0.8),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                button: true,
+                label: '查看 OXMD 协议说明',
+                child: InkWell(
+                  borderRadius: t.radius.controlBorderRadius,
+                  onTap: () => _openOxmdProtocolSheet(context),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 38),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.description_outlined,
+                            size: 15,
                             color: c.accentInk,
                           ),
-                        ),
-                        const SizedBox(width: 2),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 16,
-                          color: c.accentInk,
-                        ),
-                      ],
+                          const SizedBox(width: 7),
+                          Text(
+                            '查看 OXMD 协议说明',
+                            style: t.typography.body.copyWith(
+                              fontSize: 13.0,
+                              fontWeight: FontWeight.w500,
+                              color: c.accentInk,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: c.accentInk,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              '全部组件布局与笔记均仅存储于本机',
-              style: t.typography.label.copyWith(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-                color: c.contentSecondary,
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Icon(
+                    Icons.lock_outline_rounded,
+                    size: 15,
+                    color: c.contentSecondary,
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      '全部组件布局与笔记均仅存储于本机',
+                      style: t.typography.label.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: c.contentSecondary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );

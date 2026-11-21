@@ -398,24 +398,36 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                '背景 ${(_draftConfig.backgroundIntensity * 100).round()}%',
-                style: t.typography.mono.copyWith(
-                  fontSize: 11.0,
-                  color: t.colors.contentSecondary,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: t.colors.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: t.colors.borderDefault,
+                    width: 0.8,
+                  ),
+                ),
+                child: Text(
+                  '背景 ${(_draftConfig.backgroundIntensity * 100).round()}%',
+                  style: t.typography.mono.copyWith(
+                    fontSize: 11.0,
+                    fontWeight: FontWeight.w500,
+                    color: t.colors.contentSecondary,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          // 真实局部渲染样例（无双框套娃，严格按外圆角-内距派生同心圆角）
+          // 真实局部渲染样例（四边等距内边距，强调示例采用内联色点避免误读为按钮）
           Container(
             key: const ValueKey<String>('ox_skin_preview_reading_surface'),
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               color: t.colors.readingSurface,
               borderRadius: insetRadius,
@@ -443,7 +455,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                         '字号 ${_draftConfig.fontScale.toStringAsFixed(2)}x · 行高 ${_draftConfig.lineHeight.toStringAsFixed(2)} · 圆角 ${_draftConfig.customRadius.round()}dp',
                         key: const ValueKey<String>('ox_skin_preview_mono'),
                         style: t.typography.mono.copyWith(
-                          fontSize: 11.0,
+                          fontSize: 11.5,
                           color: t.colors.contentSecondary,
                           fontFeatures: const <FontFeature>[
                             FontFeature.tabularFigures(),
@@ -453,51 +465,33 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? t.colors.brandPrimary.withValues(alpha: 0.14)
-                            : t.colors.brandPrimary.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(
-                          color: isDark
-                              ? t.colors.accentInk.withValues(alpha: 0.65)
-                              : t.colors.brandPrimary.withValues(alpha: 0.38),
-                          width: 0.9,
+                    const SizedBox(width: 10),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0xFFD6E4FF)
+                                : t.colors.brandPrimary,
+                            shape: BoxShape.circle,
+                          ),
                         ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? const Color(0xFFD6E4FF)
-                                  : t.colors.brandPrimary,
-                              shape: BoxShape.circle,
-                            ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '强调示例',
+                          style: t.typography.label.copyWith(
+                            fontSize: 11.5,
+                            color: isDark
+                                ? const Color(0xFFD6E4FF)
+                                : t.colors.accentInk,
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '强调示例',
-                            style: t.typography.label.copyWith(
-                              fontSize: 10.5,
-                              color: isDark
-                                  ? const Color(0xFFD6E4FF)
-                                  : t.colors.accentInk,
-                              fontWeight: FontWeight.w600,
-                              height: 1.15,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -687,18 +681,28 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                               ? Container(
                                                   padding: const EdgeInsets
                                                       .symmetric(
-                                                    horizontal: 10,
-                                                    vertical: 5,
+                                                    horizontal: 9,
+                                                    vertical: 4,
                                                   ),
                                                   decoration: BoxDecoration(
                                                     color: t.colors.statusWarning
                                                         .withValues(
                                                       alpha:
-                                                          isDark ? 0.16 : 0.13,
+                                                          isDark ? 0.14 : 0.08,
                                                     ),
                                                     borderRadius:
                                                         BorderRadius.circular(
-                                                            7),
+                                                            999),
+                                                    border: Border.all(
+                                                      color: t
+                                                          .colors.statusWarning
+                                                          .withValues(
+                                                        alpha: isDark
+                                                            ? 0.28
+                                                            : 0.22,
+                                                      ),
+                                                      width: 0.8,
+                                                    ),
                                                   ),
                                                   child: Row(
                                                     mainAxisSize:

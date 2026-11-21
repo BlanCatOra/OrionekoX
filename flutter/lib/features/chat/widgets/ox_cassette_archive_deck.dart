@@ -95,14 +95,18 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
         ? 0
         : _activeTrackIdx.clamp(0, currentTracks.length - 1);
     final spoolRatio = currentTracks.isEmpty
-        ? 0.5
-        : ((safeIdx + 1) / (currentTracks.length + 1)).clamp(0.18, 0.82);
+        ? 0.28
+        : (0.24 + (safeIdx / math.max(1, currentTracks.length)) * 0.52)
+            .clamp(0.22, 0.78);
 
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: t.radius.cardBorderRadius,
-        border: Border.all(color: c.borderDefault, width: 0.9),
+        border: Border.all(
+          color: c.borderStrong.withValues(alpha: isDark ? 0.35 : 0.26),
+          width: 1.0,
+        ),
         boxShadow: t.resolvedCardShadows,
       ),
       child: ClipRRect(
@@ -134,17 +138,19 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.0,
-                                fontWeight: FontWeight.w500,
-                                letterSpacing: 1.4,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 1.2,
                                 color: c.contentSecondary,
                               ),
                             ),
-                            const SizedBox(height: 2),
+                            const SizedBox(height: 3),
                             Text(
                               '磁带会话归档 · C-60',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: t.typography.cardTitle.copyWith(
-                                fontSize: 16.5,
+                                fontSize: 16.0,
                                 fontWeight: FontWeight.w600,
                                 color: c.contentPrimary,
                               ),
@@ -152,13 +158,16 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                           ],
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 16),
                       Container(
-                        padding: const EdgeInsets.all(2),
+                        padding: const EdgeInsets.all(2.5),
                         decoration: BoxDecoration(
-                          color: c.surfaceSubtle,
+                          color: c.surfaceMuted,
                           borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: c.borderDefault, width: 0.8),
+                          border: Border.all(
+                            color: c.borderStrong.withValues(alpha: 0.35),
+                            width: 0.9,
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -389,44 +398,48 @@ class _CassetteDeckPainter extends CustomPainter {
         ..strokeWidth = 0.9,
     );
 
-    // 磁带卷绕厚度外圈（左右互补）
-    final leftTapeR = hubR + 5.0 + (1.0 - spoolRatio) * 14.0;
-    final rightTapeR = hubR + 5.0 + spoolRatio * 14.0;
-    final tapePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.14)
+    // 磁带卷绕厚度外圈（左放带盘更厚、右收带盘更薄，真实表现走带进度）
+    final leftTapeR = hubR + 3.5 + (1.0 - spoolRatio) * 16.0;
+    final rightTapeR = hubR + 3.5 + spoolRatio * 16.0;
+    final tapeFillPaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.16)
       ..style = PaintingStyle.fill;
-    canvas.drawCircle(leftCenter, leftTapeR, tapePaint);
-    canvas.drawCircle(rightCenter, rightTapeR, tapePaint);
+    final tapeEdgePaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.34)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.85;
+    canvas.drawCircle(leftCenter, leftTapeR, tapeFillPaint);
+    canvas.drawCircle(leftCenter, leftTapeR, tapeEdgePaint);
+    canvas.drawCircle(rightCenter, rightTapeR, tapeFillPaint);
+    canvas.drawCircle(rightCenter, rightTapeR, tapeEdgePaint);
 
-    // 顶部细色带装饰线与双轮切线磁带
+    // 上下双轮切线真实磁带路径（消除悬空顶线）
+    final tapePathPaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.40)
+      ..strokeWidth = 1.0;
+    canvas.drawLine(
+      Offset(leftCenter.dx, leftCenter.dy - leftTapeR),
+      Offset(rightCenter.dx, rightCenter.dy - rightTapeR),
+      tapePathPaint,
+    );
     canvas.drawLine(
       Offset(leftCenter.dx, leftCenter.dy + leftTapeR),
       Offset(rightCenter.dx, rightCenter.dy + rightTapeR),
-      Paint()
-        ..color = inkColor.withValues(alpha: 0.35)
-        ..strokeWidth = 1.0,
-    );
-    canvas.drawLine(
-      Offset(size.width * 0.18, 8),
-      Offset(size.width * 0.82, 8),
-      Paint()
-        ..color = accentColor.withValues(alpha: 0.55)
-        ..strokeWidth = 1.6
-        ..strokeCap = StrokeCap.round,
+      tapePathPaint,
     );
 
     // 绘制左右双齿轮卷盘
     _drawReel(canvas, leftCenter, hubR, spinRadians);
     _drawReel(canvas, rightCenter, hubR, spinRadians * 1.15);
 
-    // 中央 A/B 标识与螺丝定位孔
+    // 中央 A/B 标识与走带比例刻度
     final tp = TextPainter(
       text: TextSpan(
         text: 'SIDE $sideLabel',
         style: TextStyle(
-          fontSize: 9.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 1.4,
+          fontSize: 10.0,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.3,
           color: mutedColor,
         ),
       ),
@@ -438,17 +451,27 @@ class _CassetteDeckPainter extends CustomPainter {
     );
     tp.dispose();
 
-    final screwPaint = Paint()
-      ..color = mutedColor.withValues(alpha: 0.40)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8;
+    // 底部梯形磁头窗桥与四角实心定位销
+    final bridgePath = Path()
+      ..moveTo(size.width * 0.30, size.height - 1)
+      ..lineTo(size.width * 0.34, size.height - 9)
+      ..lineTo(size.width * 0.66, size.height - 9)
+      ..lineTo(size.width * 0.70, size.height - 1);
+    canvas.drawPath(
+      bridgePath,
+      Paint()
+        ..color = inkColor.withValues(alpha: 0.22)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85,
+    );
+    final pinPaint = Paint()..color = mutedColor.withValues(alpha: 0.34);
     for (final pt in <Offset>[
       const Offset(8, 8),
       Offset(size.width - 8, 8),
       Offset(8, size.height - 8),
       Offset(size.width - 8, size.height - 8),
     ]) {
-      canvas.drawCircle(pt, 2.6, screwPaint);
+      canvas.drawCircle(pt, 2.2, pinPaint);
     }
   }
 

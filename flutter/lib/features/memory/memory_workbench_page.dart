@@ -188,7 +188,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       time: '上周',
       kind: '过期',
       memoryId: 'm2',
-      description: 'm2 已标为过时 · 置信度降至 45%',
+      description: 'm2 标为过时 · 置信度\u00A045%',
       tone: OxBadgeTone.warning,
     ),
     const _TimelineEvent(
@@ -337,6 +337,16 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   Widget _buildIndexStatusCard(OxThemeTokens t) {
     final sp = t.spacing;
+    final hasSlices = _source.isNotEmpty;
+    final badgeLabel = _rebuildingIndex
+        ? '重建中'
+        : (hasSlices ? '已同步' : '待索引');
+    final badgeTone = _rebuildingIndex
+        ? OxBadgeTone.warning
+        : (hasSlices ? OxBadgeTone.success : OxBadgeTone.neutral);
+    final statusDetail = _rebuildingIndex || hasSlices
+        ? _rebuildStatus
+        : '写入或重建后将自动更新 SQLite FTS5 索引';
     return OxCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -350,14 +360,18 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                 ),
               ),
               OxBadge(
-                label: _rebuildingIndex ? '重建中' : '已同步',
-                tone:
-                    _rebuildingIndex ? OxBadgeTone.warning : OxBadgeTone.success,
+                label: badgeLabel,
+                tone: badgeTone,
               ),
             ],
           ),
           SizedBox(height: sp.xs),
-          Text(_rebuildStatus, style: t.typography.bodyMuted),
+          Text(
+            statusDetail,
+            style: t.typography.bodyMuted.copyWith(
+              color: t.colors.contentSecondary,
+            ),
+          ),
           SizedBox(height: sp.sm),
           if (_rebuildingIndex) ...[
             OxBlueFlutedGlassBanner(label: _rebuildStatus),

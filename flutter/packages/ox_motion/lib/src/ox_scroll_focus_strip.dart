@@ -14,6 +14,7 @@ class OxScrollFocusStrip extends StatefulWidget {
     required this.itemBuilder,
     this.initialIndex = 0,
     this.viewportFraction = 0.72,
+    this.padEnds = true,
     this.minScale = 0.85,
     this.minOpacity = 0.78,
     this.height = 148.0,
@@ -25,6 +26,7 @@ class OxScrollFocusStrip extends StatefulWidget {
       itemBuilder;
   final int initialIndex;
   final double viewportFraction;
+  final bool padEnds;
   final double minScale;
   final double minOpacity;
   final double height;
@@ -100,6 +102,7 @@ class _OxScrollFocusStripState extends State<OxScrollFocusStrip> {
       height: widget.height,
       child: PageView.builder(
         controller: _pageCtrl,
+        padEnds: widget.padEnds,
         itemCount: widget.itemCount,
         physics: const BouncingScrollPhysics(),
         itemBuilder: (context, index) {

@@ -658,7 +658,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         <({String label, IconData icon, VoidCallback onTap})>[
       (
         label: '命令协助',
-        icon: Icons.terminal_rounded,
+        icon: Icons.code_rounded,
         onTap: () {
           setState(() => _modeIndex = 1);
           _inputFocusNode.requestFocus();
@@ -672,7 +672,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       if (widget.onOpenDevices != null)
         (
           label: '设备配对',
-          icon: Icons.devices_rounded,
+          icon: Icons.devices_outlined,
           onTap: widget.onOpenDevices!,
         ),
     ];
@@ -688,11 +688,21 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             decoration: BoxDecoration(
               color: c.surface,
               shape: BoxShape.circle,
-              border: Border.all(color: c.borderDefault, width: 1.0),
+              border: Border.all(
+                color: c.borderStrong.withValues(alpha: 0.24),
+                width: 1.0,
+              ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: c.shadowColor.withValues(alpha: 0.14),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
             alignment: Alignment.center,
             child: Icon(
-              Icons.chat_bubble_outline_rounded,
+              Icons.forum_outlined,
               size: 22,
               color: c.contentPrimary,
             ),
@@ -1718,9 +1728,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     height: 34,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: _contextTrayOpen
-                          ? c.accentSoft
-                          : const Color(0x00000000),
+                      color: _contextTrayOpen ? c.accentSoft : c.surfaceSubtle,
+                      border: Border.all(
+                        color: _contextTrayOpen
+                            ? c.brandPrimary.withValues(alpha: 0.32)
+                            : c.borderDefault,
+                        width: 0.85,
+                      ),
                     ),
                     alignment: Alignment.center,
                     child: AnimatedRotation(
@@ -1729,7 +1743,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                           .scale(const Duration(milliseconds: 180)),
                       child: Icon(
                         Icons.add_rounded,
-                        size: 21,
+                        size: 20,
                         color: _contextTrayOpen ? c.brandPrimary : c.contentPrimary,
                       ),
                     ),
@@ -1750,8 +1764,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 constraints: const BoxConstraints(minHeight: 34, minWidth: 58),
                 padding: const EdgeInsets.fromLTRB(10, 5, 8, 5),
                 decoration: BoxDecoration(
-                  color: c.surfaceMuted,
+                  color: c.surfaceSubtle,
                   borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: c.borderDefault, width: 0.85),
                 ),
                 alignment: Alignment.center,
                 child: Row(

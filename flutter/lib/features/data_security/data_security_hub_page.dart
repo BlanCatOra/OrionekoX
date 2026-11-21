@@ -380,7 +380,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
     return OxChoiceChipGroup<_SecurityTab>(
       scrollable: true,
       compact: true,
-      fadeRightEdge: false,
+      fadeRightEdge: true,
       items: const <OxSegmentItem<_SecurityTab>>[
         OxSegmentItem(value: _SecurityTab.overview, label: '数据概览'),
         OxSegmentItem(value: _SecurityTab.backupRestore, label: '备份恢复'),
@@ -478,8 +478,8 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                           '本机加密存储',
                           style: t.typography.label.copyWith(
                             fontSize: 12.0,
-                            fontWeight: FontWeight.w600,
-                            color: c.statusSuccess,
+                            fontWeight: FontWeight.w500,
+                            color: c.contentSecondary,
                           ),
                         ),
                       ],
@@ -568,25 +568,28 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                   onPressed: _cleanCaches,
                 )
               else ...[
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.check_circle_outline_rounded,
-                      size: 15,
-                      color: c.contentSecondary,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '暂无冗余缓存需要清理',
-                      style: t.typography.bodyMuted.copyWith(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: c.contentSecondary,
+                Divider(height: 1, color: c.borderSubtle),
+                Padding(
+                  padding: const EdgeInsets.only(top: 12, bottom: 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.check_circle_outline_rounded,
+                        size: 15,
+                        color: c.statusSuccess,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      Text(
+                        '暂无冗余缓存需要清理',
+                        style: t.typography.bodyMuted.copyWith(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: c.contentSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ],

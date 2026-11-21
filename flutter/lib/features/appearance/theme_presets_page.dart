@@ -15,28 +15,31 @@ class ThemePresetsPage extends StatelessWidget {
 
   final OxThemeController controller;
 
-  static ({String title, String tagline, String contrastTag}) _metaOf(
-    OxThemeVariant v,
-  ) {
+  static ({String title, String tagline, String sampleLine, String contrastTag})
+      _metaOf(OxThemeVariant v) {
     return switch (v) {
       OxThemeVariant.paperInk => (
         title: '浅色纸墨',
         tagline: '暖米棉纸 × 陶红印章 × 衬线长文阅读',
+        sampleLine: '在纸页与留白之间，保持克制而清晰的阅读秩序。',
         contrastTag: 'AAA 14.2:1',
       ),
       OxThemeVariant.obsidianGlass => (
         title: '深色玻璃',
         tagline: '曜石夜空 × 霜感毛玻璃 × 钴蓝微光聚焦',
+        sampleLine: '低眩光深空层次，让夜间思考与终端协作更专注。',
         contrastTag: 'AAA 16.4:1',
       ),
       OxThemeVariant.terminalMono => (
         title: '深色终端',
         tagline: '墨绿磷光 × 全等宽字排 × 琥珀指令标尺',
+        sampleLine: '所有数字、路径与命令严格按等宽字符网格对齐。',
         contrastTag: 'AAA 15.1:1',
       ),
       OxThemeVariant.orreryAstral => (
         title: '星仪素纸',
         tagline: '美术馆素纸 × 碳墨衬线 × 天文仪器美学',
+        sampleLine: '以极简素纸与碳墨线条承载长久记忆与时间刻度。',
         contrastTag: 'AAA 16.8:1',
       ),
     };
@@ -48,19 +51,21 @@ class ThemePresetsPage extends StatelessWidget {
     final sp = t.spacing;
     final c = t.colors;
     const variants = OxThemeVariant.values;
-    final initialIdx = variants.indexOf(controller.value).clamp(0, variants.length - 1);
+    final initialIdx =
+        variants.indexOf(controller.value).clamp(0, variants.length - 1);
 
     return OxPageScaffold(
       title: '主题预设库',
-      subtitle: '当前：${t.id} · 左右滑动预览全部主题标本',
+      subtitle: '当前：${_metaOf(controller.value).title} · 左右滑动预览全部主题标本',
       children: [
         OxScrollFocusStrip(
           itemCount: variants.length,
           initialIndex: initialIdx,
-          viewportFraction: 0.80,
-          minScale: 0.90,
-          minOpacity: 0.80,
-          height: 212,
+          viewportFraction: 0.86,
+          padEnds: false,
+          minScale: 0.93,
+          minOpacity: 0.84,
+          height: 214,
           itemBuilder: (ctx, index, focus) {
             final v = variants[index];
             final preview = OxThemes.of(v);
@@ -70,7 +75,11 @@ class ThemePresetsPage extends StatelessWidget {
             final isDarkPreview = preview.brightness == Brightness.dark;
 
             return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              padding: EdgeInsets.only(
+                right: index == variants.length - 1 ? 0 : 12,
+                top: 2,
+                bottom: 6,
+              ),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => controller.select(v),
@@ -79,8 +88,10 @@ class ThemePresetsPage extends StatelessWidget {
                     gradient: preview.resolvedCanvasGradient,
                     borderRadius: preview.radius.cardBorderRadius,
                     border: Border.all(
-                      color: active ? pc.brandPrimary : pc.borderStrong.withValues(alpha: 0.45),
-                      width: active ? 1.6 : 1.0,
+                      color: active
+                          ? pc.brandPrimary
+                          : pc.borderStrong.withValues(alpha: 0.45),
+                      width: active ? 1.5 : 1.0,
                     ),
                     boxShadow: preview.resolvedCardShadows,
                   ),
@@ -90,13 +101,13 @@ class ThemePresetsPage extends StatelessWidget {
                       children: <Widget>[
                         Positioned.fill(
                           child: OxPaperNoiseOverlay(
-                            opacity: isDarkPreview ? 0.025 : 0.036,
+                            opacity: isDarkPreview ? 0.024 : 0.034,
                             grainColor: pc.contentPrimary,
                             density: 110,
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.all(14),
+                          padding: const EdgeInsets.all(15),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
@@ -107,17 +118,19 @@ class ThemePresetsPage extends StatelessWidget {
                                       meta.title,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: preview.typography.cardTitle.copyWith(
-                                        fontSize: 16.5,
+                                      style: preview.typography.cardTitle
+                                          .copyWith(
+                                        fontSize: 17.5,
                                         fontWeight: FontWeight.w700,
                                         color: pc.contentPrimary,
                                       ),
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 3,
+                                      horizontal: 8,
+                                      vertical: 3.5,
                                     ),
                                     decoration: BoxDecoration(
                                       color: active
@@ -134,7 +147,7 @@ class ThemePresetsPage extends StatelessWidget {
                                     child: Text(
                                       active ? '当前使用' : meta.contrastTag,
                                       style: preview.typography.mono.copyWith(
-                                        fontSize: 9.5,
+                                        fontSize: 10.0,
                                         fontWeight: FontWeight.w600,
                                         color: active
                                             ? pc.accentOn
@@ -150,7 +163,7 @@ class ThemePresetsPage extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: preview.typography.bodyMuted.copyWith(
-                                  fontSize: 11.5,
+                                  fontSize: 12.0,
                                   color: pc.contentSecondary,
                                 ),
                               ),
@@ -159,7 +172,7 @@ class ThemePresetsPage extends StatelessWidget {
                               Expanded(
                                 child: Container(
                                   width: double.infinity,
-                                  padding: const EdgeInsets.all(10),
+                                  padding: const EdgeInsets.all(12),
                                   decoration: BoxDecoration(
                                     color: pc.surface,
                                     borderRadius: OxConcentricRadius.circular(
@@ -168,23 +181,26 @@ class ThemePresetsPage extends StatelessWidget {
                                     ),
                                     border: Border.all(
                                       color: pc.borderDefault,
-                                      width: 0.8,
+                                      width: 0.85,
                                     ),
                                   ),
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     mainAxisAlignment:
                                         MainAxisAlignment.spaceBetween,
                                     children: <Widget>[
                                       Text(
-                                        '纸墨与星仪 · Typography 01',
-                                        maxLines: 1,
+                                        meta.sampleLine,
+                                        maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
-                                        style: preview.typography.resolvedBodyReading
+                                        style: preview
+                                            .typography.resolvedBodyReading
                                             .copyWith(
-                                          fontSize: 13.0,
-                                          fontWeight: FontWeight.w500,
-                                          color: pc.contentPrimary,
+                                          fontSize: 12.5,
+                                          height: 1.48,
+                                          fontWeight: FontWeight.w400,
+                                          color: pc.contentSecondary,
                                         ),
                                       ),
                                       Row(
@@ -196,16 +212,19 @@ class ThemePresetsPage extends StatelessWidget {
                                             pc.contentPrimary,
                                           ])
                                             Container(
-                                              width: 14,
-                                              height: 14,
-                                              margin: const EdgeInsets.only(right: 6),
+                                              width: 15,
+                                              height: 15,
+                                              margin: const EdgeInsets.only(
+                                                right: 6,
+                                              ),
                                               decoration: BoxDecoration(
                                                 color: sw,
                                                 shape: BoxShape.circle,
                                                 border: Border.all(
-                                                  color: pc.borderStrong
-                                                      .withValues(alpha: 0.45),
-                                                  width: 0.8,
+                                                  color: isDarkPreview
+                                                      ? const Color(0x40FFFFFF)
+                                                      : const Color(0x2E000000),
+                                                  width: 1.0,
                                                 ),
                                               ),
                                             ),
@@ -215,8 +234,10 @@ class ThemePresetsPage extends StatelessWidget {
                                               textAlign: TextAlign.right,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: preview.typography.mono.copyWith(
-                                                fontSize: 9.5,
+                                              style: preview.typography.mono
+                                                  .copyWith(
+                                                fontSize: 10.0,
+                                                fontWeight: FontWeight.w500,
                                                 color: pc.contentSecondary,
                                               ),
                                             ),
@@ -251,6 +272,7 @@ class ThemePresetsPage extends StatelessWidget {
         ...variants.map((v) {
           final active = controller.value == v;
           final meta = _metaOf(v);
+          final preview = OxThemes.of(v);
           return Padding(
             padding: EdgeInsets.only(bottom: sp.sm),
             child: OxCard(
@@ -258,15 +280,62 @@ class ThemePresetsPage extends StatelessWidget {
               onTap: () => controller.select(v),
               child: Row(
                 children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: preview.colors.canvas,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: c.borderStrong.withValues(alpha: 0.35),
+                        width: 0.9,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: preview.colors.brandPrimary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(v.name, style: t.typography.cardTitle),
+                        Row(
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                meta.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.typography.cardTitle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                v.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.typography.mono.copyWith(
+                                  fontSize: 11.0,
+                                  color: c.contentSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                         const SizedBox(height: 2),
                         Text(
-                          '${meta.title} · ${meta.contrastTag}',
+                          '${meta.contrastTag} · ${meta.tagline.split(' × ').take(2).join(' × ')}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: t.typography.bodyMuted.copyWith(
                             fontSize: 12.0,
                             color: c.contentSecondary,
@@ -275,10 +344,45 @@ class ThemePresetsPage extends StatelessWidget {
                       ],
                     ),
                   ),
-                  OxBadge(
-                    label: active ? '使用中' : '应用',
-                    tone: active ? OxBadgeTone.accent : OxBadgeTone.neutral,
-                  ),
+                  const SizedBox(width: 8),
+                  if (active)
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: c.brandPrimary,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 15,
+                        color: c.accentOn,
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: c.borderStrong.withValues(alpha: 0.45),
+                          width: 0.9,
+                        ),
+                      ),
+                      child: Text(
+                        '应用',
+                        style: t.typography.label.copyWith(
+                          fontSize: 12.0,
+                          fontWeight: FontWeight.w600,
+                          color: c.contentPrimary,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),

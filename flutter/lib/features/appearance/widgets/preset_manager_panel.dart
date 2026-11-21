@@ -185,14 +185,12 @@ class PresetManagerPanel extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 12),
-          Divider(height: 1, color: t.colors.borderSubtle),
-          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: OxButton(
                   label: '存为新预设',
-                  tone: OxButtonTone.secondary,
+                  tone: OxButtonTone.tintedCapsule,
                   size: OxButtonSize.compact,
                   expanded: true,
                   onPressed: () => _openSavePresetSheet(context),

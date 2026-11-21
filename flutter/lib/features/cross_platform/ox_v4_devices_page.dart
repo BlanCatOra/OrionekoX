@@ -660,6 +660,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
               const SizedBox(width: 10),
               OxButton(
                 label: '扫描局域网',
+                icon: Icons.radar_rounded,
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
                 onPressed: _scanLanHosts,

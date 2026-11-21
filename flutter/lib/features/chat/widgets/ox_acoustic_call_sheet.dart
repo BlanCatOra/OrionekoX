@@ -184,9 +184,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
           SafeArea(
             child: Padding(
               padding: EdgeInsets.fromLTRB(
-                22,
+                24,
                 12,
-                22,
+                24,
                 math.max(18.0, media.padding.bottom + 8.0),
               ),
               child: Column(
@@ -235,9 +235,10 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             Text(
                               'ON THE LINE · N° ${widget.callSequence.toString().padLeft(2, '0')}',
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.0,
-                                letterSpacing: 1.8,
-                                color: c.inkMuted,
+                                fontSize: 11.0,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 1.2,
+                                color: c.contentSecondary,
                               ),
                             ),
                             const SizedBox(height: 4),
@@ -257,8 +258,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             Text(
                               'LOCAL VOICE CHANNEL · REAL-TIME',
                               style: t.typography.mono.copyWith(
-                                fontSize: 9.5,
-                                letterSpacing: 1.4,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 1.1,
                                 color: c.contentSecondary,
                               ),
                             ),
@@ -271,9 +273,10 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           Text(
                             'LEVEL',
                             style: t.typography.mono.copyWith(
-                              fontSize: 9.5,
-                              letterSpacing: 1.6,
-                              color: c.inkMuted,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 1.2,
+                              color: c.contentSecondary,
                             ),
                           ),
                           const SizedBox(height: 6),
@@ -286,7 +289,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                               return Text(
                                 db,
                                 style: t.typography.mono.copyWith(
-                                  fontSize: 15.0,
+                                  fontSize: 15.5,
                                   fontWeight: FontWeight.w600,
                                   color: c.contentPrimary,
                                   fontFeatures: const <FontFeature>[
@@ -300,10 +303,10 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           Text(
                             '${widget.agentName.toUpperCase()} → YOU',
                             style: t.typography.mono.copyWith(
-                              fontSize: 10.0,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 1.0,
-                              color: c.contentPrimary.withValues(alpha: 0.78),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.9,
+                              color: c.contentSecondary,
                             ),
                           ),
                         ],
@@ -336,9 +339,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                       Text(
                         widget.agentName.toUpperCase(),
                         style: t.typography.mono.copyWith(
-                          fontSize: 10.0,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 1.1,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.0,
                           color: c.contentSecondary,
                         ),
                       ),
@@ -349,8 +352,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.mono.copyWith(
-                            fontSize: 9.5,
-                            letterSpacing: 1.2,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: 1.1,
                             color: c.contentSecondary,
                           ),
                         ),
@@ -358,16 +362,16 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                       Text(
                         'YOU',
                         style: t.typography.mono.copyWith(
-                          fontSize: 10.0,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 1.1,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.0,
                           color: c.contentSecondary,
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 18),
-                  // 渐隐双语实时转写区（仅元信息时间戳分层渐隐，正文保持 ≥4.5:1 高可读对比度）
+                  // 渐隐双语实时转写区（固定次级行高与对比度，保持垂直节奏一致）
                   Expanded(
                     child: ListView.separated(
                       padding: EdgeInsets.zero,
@@ -376,23 +380,19 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                       itemBuilder: (context, index) {
                         final line = _lines[index];
                         final isLatest = index == _lines.length - 1;
-                        final metaAlpha = isLatest
-                            ? 0.92
-                            : (index == _lines.length - 2 ? 0.78 : 0.68);
                         final bodyAlpha = isLatest
                             ? 1.0
-                            : (index == _lines.length - 2 ? 0.86 : 0.76);
+                            : (index == _lines.length - 2 ? 0.88 : 0.78);
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(
                               '${line.timestamp} · ${line.speaker}',
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.0,
-                                fontWeight: FontWeight.w500,
-                                letterSpacing: 1.0,
-                                color: c.contentSecondary
-                                    .withValues(alpha: metaAlpha),
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.9,
+                                color: c.contentSecondary,
                               ),
                             ),
                             const SizedBox(height: 3),
@@ -403,7 +403,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                 height: 1.45,
                                 fontWeight: isLatest
                                     ? FontWeight.w600
-                                    : FontWeight.w400,
+                                    : FontWeight.w500,
                                 color: c.contentPrimary
                                     .withValues(alpha: bodyAlpha),
                               ),
@@ -414,8 +414,8 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                               style: t.typography.bodyMuted.copyWith(
                                 fontSize: 13.0,
                                 height: 1.45,
-                                color: c.contentSecondary
-                                    .withValues(alpha: bodyAlpha),
+                                fontWeight: FontWeight.w400,
+                                color: c.contentSecondary,
                               ),
                             ),
                           ],
@@ -433,9 +433,10 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.mono.copyWith(
-                            fontSize: 9.5,
-                            letterSpacing: 1.3,
-                            color: c.inkMuted,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1.1,
+                            color: c.contentSecondary,
                           ),
                         ),
                       ),
@@ -444,8 +445,9 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                         '${_lines.length} TURNS',
                         maxLines: 1,
                         style: t.typography.mono.copyWith(
-                          fontSize: 9.5,
-                          letterSpacing: 1.1,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.0,
                           color: c.contentSecondary,
                         ),
                       ),
@@ -456,12 +458,12 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                     amplitudes: _turnAmplitudes,
                     progress: _scrubProgress,
                     activeColor: c.contentPrimary,
-                    inactiveColor: c.inkMuted.withValues(alpha: 0.28),
+                    inactiveColor: c.contentSecondary.withValues(alpha: 0.28),
                     height: 28,
                     onChanged: (v) => setState(() => _scrubProgress = v),
                   ),
                   const SizedBox(height: 18),
-                  // 极简底部静音与挂断操作
+                  // 极简底部静音与挂断操作（挂断使用高识别实心红底白图标）
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: <Widget>[
@@ -472,15 +474,37 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                         child: OxPressScale(
                           onTap: () => setState(() => _muted = !_muted),
                           child: Container(
-                            width: 52,
-                            height: 52,
+                            width: 54,
+                            height: 54,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: _muted
                                   ? c.contentPrimary
-                                  : c.surfaceElevated,
-                              border: Border.all(color: c.borderDefault),
-                              boxShadow: t.resolvedCardShadows,
+                                  : (isDark
+                                      ? c.surfaceElevated
+                                      : const Color(0xFFFBFAF6)),
+                              border: Border.all(
+                                color: _muted
+                                    ? c.contentPrimary
+                                    : c.contentPrimary.withValues(alpha: 0.14),
+                                width: 1.0,
+                              ),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: isDark ? 0.28 : 0.06,
+                                  ),
+                                  blurRadius: 3,
+                                  offset: const Offset(0, 1),
+                                ),
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: isDark ? 0.36 : 0.09,
+                                  ),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                             ),
                             alignment: Alignment.center,
                             child: Icon(
@@ -499,19 +523,25 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                         child: OxPressScale(
                           onTap: () => Navigator.of(context).pop(),
                           child: Container(
-                            width: 52,
-                            height: 52,
+                            width: 54,
+                            height: 54,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: c.surfaceElevated,
-                              border: Border.all(color: c.borderDefault),
-                              boxShadow: t.resolvedCardShadows,
+                              color: const Color(0xFFC0392B),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: const Color(0xFFC0392B)
+                                      .withValues(alpha: 0.28),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                             ),
                             alignment: Alignment.center,
-                            child: Icon(
-                              Icons.call_end_outlined,
-                              size: 22,
-                              color: c.statusError,
+                            child: const Icon(
+                              Icons.call_end_rounded,
+                              size: 23,
+                              color: Color(0xFFFFFFFF),
                             ),
                           ),
                         ),
@@ -553,6 +583,7 @@ class _FloatingOrbIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
     return Semantics(
       button: true,
       label: semanticLabel,
@@ -563,13 +594,21 @@ class _FloatingOrbIconButton extends StatelessWidget {
           height: 42,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: c.surfaceElevated,
-            border: Border.all(color: c.borderSubtle, width: 0.8),
+            color: isDark ? c.surfaceElevated : const Color(0xFFFBFAF6),
+            border: Border.all(
+              color: c.contentPrimary.withValues(alpha: isDark ? 0.18 : 0.12),
+              width: 1.0,
+            ),
             boxShadow: <BoxShadow>[
               BoxShadow(
-                color: c.shadowColor.withValues(alpha: 0.14),
+                color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.05),
+                blurRadius: 3,
+                offset: const Offset(0, 1),
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
                 blurRadius: 14,
-                offset: const Offset(0, 4),
+                offset: const Offset(0, 5),
               ),
             ],
           ),
@@ -596,71 +635,102 @@ class _AcousticFlightPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final midY = size.height * 0.46;
-    final leftX = 52.0;
-    final rightX = size.width - 52.0;
+    final midY = size.height * 0.45;
+    final leftX = 50.0;
+    final rightX = size.width - 50.0;
     final span = math.max(40.0, rightX - leftX);
+    final leftBaseX = leftX - 10.0;
+    final rightBaseX = rightX + 10.0;
 
     final linePaint = Paint()
-      ..color = inkColor.withValues(alpha: 0.62)
+      ..color = inkColor.withValues(alpha: 0.68)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1;
+      ..strokeWidth = 1.15;
+    final innerDetailPaint = Paint()
+      ..color = inkColor.withValues(alpha: 0.36)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.85;
 
     // 左侧听筒发声喇叭线描
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(leftX - 38, midY), width: 7, height: 28),
+      Rect.fromCenter(center: Offset(leftBaseX - 28, midY), width: 7, height: 24),
       linePaint,
     );
     canvas.drawLine(
-      Offset(leftX - 35, midY - 12),
-      Offset(leftX - 10, midY - 6),
+      Offset(leftBaseX - 25, midY - 11),
+      Offset(leftBaseX - 2, midY - 21),
       linePaint,
     );
     canvas.drawLine(
-      Offset(leftX - 35, midY + 12),
-      Offset(leftX - 10, midY + 6),
+      Offset(leftBaseX - 25, midY + 11),
+      Offset(leftBaseX - 2, midY + 21),
       linePaint,
     );
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(leftX - 6, midY), width: 10, height: 42),
+      Rect.fromCenter(center: Offset(leftBaseX, midY), width: 10, height: 42),
       linePaint,
     );
     canvas.drawLine(
-      Offset(leftX - 6, midY + 21),
-      Offset(leftX - 6, midY + 42),
+      Offset(leftBaseX, midY + 21),
+      Offset(leftBaseX, midY + 41),
       linePaint,
     );
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(leftX - 6, midY + 43), width: 32, height: 7),
+      Rect.fromCenter(center: Offset(leftBaseX, midY + 43), width: 30, height: 7),
       linePaint,
     );
 
-    // 右侧抛物面收声碟线描
-    final dishRect = Rect.fromCenter(
-      center: Offset(rightX + 8, midY),
-      width: 44,
-      height: 62,
+    // 右侧同构双层抛物面收声碟 + 馈源探针 + 同规格椭圆底座
+    final outerDish = Rect.fromCenter(
+      center: Offset(rightBaseX - 4, midY),
+      width: 40,
+      height: 56,
     );
-    canvas.drawArc(dishRect, -math.pi * 0.46, math.pi * 0.92, false, linePaint);
+    final innerDish = Rect.fromCenter(
+      center: Offset(rightBaseX - 2, midY),
+      width: 30,
+      height: 44,
+    );
+    canvas.drawArc(outerDish, -math.pi * 0.46, math.pi * 0.92, false, linePaint);
+    canvas.drawArc(innerDish, -math.pi * 0.42, math.pi * 0.84, false, innerDetailPaint);
+    // 抛物面背脊支架与中心馈源探针
     canvas.drawLine(
-      Offset(rightX + 22, midY + 28),
-      Offset(rightX + 22, midY + 42),
+      Offset(rightBaseX + 16, midY),
+      Offset(rightBaseX - 4, midY),
+      innerDetailPaint,
+    );
+    canvas.drawCircle(
+      Offset(rightBaseX - 4, midY),
+      2.2,
+      Paint()..color = inkColor.withValues(alpha: 0.72),
+    );
+    canvas.drawLine(
+      Offset(rightBaseX, midY + 25),
+      Offset(rightBaseX, midY + 41),
       linePaint,
     );
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(rightX + 22, midY + 43), width: 26, height: 6),
+      Rect.fromCenter(center: Offset(rightBaseX, midY + 43), width: 30, height: 7),
       linePaint,
     );
 
-    // 底部 3 秒刻度基准线
-    final rulerY = midY + 44;
+    // 底部 3 秒刻度基准线：严格起于左底座右沿、收于右底座左沿
+    final rulerY = midY + 43;
+    final rulerStart = leftBaseX + 16;
+    final rulerEnd = rightBaseX - 16;
+    final rulerSpan = math.max(20.0, rulerEnd - rulerStart);
     final rulerPaint = Paint()
-      ..color = mutedColor.withValues(alpha: 0.35)
-      ..strokeWidth = 0.75;
-    canvas.drawLine(Offset(leftX + 12, rulerY), Offset(rightX - 12, rulerY), rulerPaint);
+      ..color = mutedColor.withValues(alpha: 0.45)
+      ..strokeWidth = 0.8;
+    canvas.drawLine(Offset(rulerStart, rulerY), Offset(rulerEnd, rulerY), rulerPaint);
     for (var i = 0; i <= 8; i++) {
-      final tx = leftX + 12 + (span - 24) * (i / 8);
-      canvas.drawLine(Offset(tx, rulerY - 3), Offset(tx, rulerY + 3), rulerPaint);
+      final tx = rulerStart + rulerSpan * (i / 8);
+      final major = i == 0 || i == 4 || i == 8;
+      canvas.drawLine(
+        Offset(tx, rulerY - (major ? 4.2 : 2.6)),
+        Offset(tx, rulerY + (major ? 4.2 : 2.6)),
+        rulerPaint,
+      );
     }
 
     // 9 股多谐波声波丝带

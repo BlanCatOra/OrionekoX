@@ -258,13 +258,16 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         children: [
           OxButton(
             label: '编辑',
-            tone: OxButtonTone.ghost,
+            tone: OxButtonTone.secondary,
+            size: OxButtonSize.compact,
             onPressed: _current.id.isEmpty ? null : _openEditPage,
           ),
           SizedBox(width: sp.xs),
           OxButton(
             label: '新建',
-            tone: OxButtonTone.ghost,
+            icon: Icons.add_rounded,
+            tone: OxButtonTone.primary,
+            size: OxButtonSize.compact,
             onPressed: _openCreateWizard,
           ),
         ],
@@ -287,6 +290,8 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
 
   Widget _buildTopTabs(OxThemeTokens t) {
     return OxChoiceChipGroup<_AgentTab>(
+      scrollable: true,
+      fadeRightEdge: true,
       items: const <OxSegmentItem<_AgentTab>>[
         OxSegmentItem(value: _AgentTab.list, label: 'Agent 列表'),
         OxSegmentItem(value: _AgentTab.personaAndDocs, label: '人设与设定文件'),
@@ -309,11 +314,33 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               child: Text('全部 Agent (${_agents.length})',
                   style: t.typography.sectionTitle),
             ),
-            OxButton(
-              label: _gridCards ? '切为列表视图' : '切为卡片视图',
-              tone: OxButtonTone.ghost,
-              size: OxButtonSize.compact,
-              onPressed: () => setState(() => _gridCards = !_gridCards),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _gridCards = !_gridCards),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      _gridCards
+                          ? Icons.view_list_outlined
+                          : Icons.view_agenda_outlined,
+                      size: 16,
+                      color: t.colors.contentSecondary,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _gridCards ? '切为列表视图' : '切为卡片视图',
+                      style: t.typography.label.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: t.colors.contentSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -381,10 +408,13 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                             children: [
                               Text(a.name, style: t.typography.cardTitle),
                               Text(
-                                '${a.model} · ${a.status}',
+                                a.model,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: t.typography.topBarSubtitle,
+                                style: t.typography.mono.copyWith(
+                                  fontSize: 12.0,
+                                  color: t.colors.contentSecondary,
+                                ),
                               ),
                             ],
                           ),

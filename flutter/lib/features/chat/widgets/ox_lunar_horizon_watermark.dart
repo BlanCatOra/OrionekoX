@@ -1,6 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
-/// 月面地平线细线水印（专用于星仪素纸主题空态对话背景，柔和烘托空气感且不干扰文字可读性）。
+/// 天文地平线精密弧线水印（专用于星仪素纸主题空态对话背景，同心弧与极细经度分划烘托素纸呼吸感）。
 class OxLunarHorizonWatermark extends StatelessWidget {
   const OxLunarHorizonWatermark({
     super.key,
@@ -38,56 +40,70 @@ class _LunarHorizonPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final radius = size.width * 1.04;
-    final center = Offset(size.width * 0.64, size.height + radius * 0.44);
+    final radius = size.width * 1.18;
+    final center = Offset(size.width * 0.50, size.height + radius * 0.56);
 
-    // 柔和月面弧底
+    // 极淡柔和月面地平辉光（无杂散斑块）
     canvas.drawCircle(
       center,
       radius,
       Paint()
         ..shader = RadialGradient(
-          center: const Alignment(-0.25, -0.75),
-          radius: 0.9,
+          center: const Alignment(0.0, -0.82),
+          radius: 0.88,
           colors: <Color>[
-            inkColor.withValues(alpha: opacity * 0.62),
-            inkColor.withValues(alpha: opacity * 0.22),
+            inkColor.withValues(alpha: opacity * 0.45),
+            inkColor.withValues(alpha: opacity * 0.16),
             inkColor.withValues(alpha: 0.0),
           ],
-          stops: const <double>[0.0, 0.55, 1.0],
+          stops: const <double>[0.0, 0.50, 1.0],
         ).createShader(Rect.fromCircle(center: center, radius: radius)),
     );
 
-    // 月面边沿细线与外层同心轨道线
-    final arcPaint = Paint()
-      ..color = inkColor.withValues(alpha: opacity * 1.25)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.85;
-    canvas.drawCircle(center, radius, arcPaint);
+    // 三条同心精密天球地平弧线
     canvas.drawCircle(
       center,
-      radius + 24,
+      radius,
       Paint()
-        ..color = inkColor.withValues(alpha: opacity * 0.65)
+        ..color = inkColor.withValues(alpha: opacity * 1.35)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85,
+    );
+    canvas.drawCircle(
+      center,
+      radius + 22,
+      Paint()
+        ..color = inkColor.withValues(alpha: opacity * 0.72)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.65,
     );
+    canvas.drawCircle(
+      center,
+      radius - 26,
+      Paint()
+        ..color = inkColor.withValues(alpha: opacity * 0.50)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.6,
+    );
 
-    // 克制的环形山轮廓（无杂散脏点）
-    final craters = <({double dx, double dy, double r})>[
-      (dx: 0.58, dy: 0.72, r: 22.0),
-      (dx: 0.77, dy: 0.78, r: 34.0),
-      (dx: 0.40, dy: 0.81, r: 15.0),
-    ];
-    for (final cr in craters) {
-      final p = Offset(size.width * cr.dx, size.height * cr.dy);
-      canvas.drawOval(
-        Rect.fromCenter(center: p, width: cr.r * 2.1, height: cr.r * 1.3),
-        Paint()
-          ..color = inkColor.withValues(alpha: opacity * 0.85)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.7,
+    // 沿主地平弧均匀排布的精密天体分划刻度（每 3° 一短刻、每 15° 一长刻）
+    final tickPaint = Paint()
+      ..color = inkColor.withValues(alpha: opacity * 1.1)
+      ..strokeWidth = 0.7
+      ..strokeCap = StrokeCap.round;
+    for (var deg = -24; deg <= 24; deg += 3) {
+      final rad = (-90 + deg) * math.pi / 180.0;
+      final isMajor = deg % 15 == 0;
+      final len = isMajor ? 9.0 : 4.5;
+      final p0 = Offset(
+        center.dx + radius * math.cos(rad),
+        center.dy + radius * math.sin(rad),
       );
+      final p1 = Offset(
+        center.dx + (radius - len) * math.cos(rad),
+        center.dy + (radius - len) * math.sin(rad),
+      );
+      canvas.drawLine(p0, p1, tickPaint);
     }
   }
 

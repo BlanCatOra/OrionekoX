@@ -681,22 +681,27 @@ class _ProvidersPageState extends State<ProvidersPage> {
         Text(
           '支持能力',
           style: t.typography.label.copyWith(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w500,
-            color: c.inkMuted,
+            fontSize: 12.0,
+            fontWeight: FontWeight.w600,
+            color: c.contentSecondary,
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 7),
         Wrap(
           spacing: 6,
           runSpacing: 6,
           children: [
             for (final item in items)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                height: 26,
+                padding: const EdgeInsets.symmetric(horizontal: 7.5),
                 decoration: BoxDecoration(
                   color: c.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(7),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: c.borderDefault.withValues(alpha: 0.72),
+                    width: 0.8,
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -704,15 +709,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
                     Icon(
                       item.icon,
                       size: 12.5,
-                      color: item.active ? c.contentSecondary : c.inkMuted,
+                      color: item.active ? c.contentPrimary : c.contentSecondary,
                     ),
                     const SizedBox(width: 4),
                     Text(
                       item.label,
                       style: t.typography.label.copyWith(
-                        fontSize: 11.5,
+                        fontSize: 11.2,
                         fontWeight: FontWeight.w500,
-                        color: item.active ? c.contentPrimary : c.inkMuted,
+                        color: item.active ? c.contentPrimary : c.contentSecondary,
                       ),
                     ),
                   ],
@@ -728,6 +733,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final sp = t.spacing;
     return OxCard(
       key: ValueKey<String>('provider_form_${_current.id}'),
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -740,7 +746,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
             errorText: _endpointErrorText,
             errorColor: t.colors.statusError,
             child: OxTextField(
-              label: '接口地址 (Endpoint)',
+              label: '接口地址',
               hint: 'https://api.openai.com/v1',
               controller: _endpointCtrl,
               mono: true,
@@ -757,7 +763,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
           const SizedBox(height: 14),
           OxTextField(
-            label: 'API 密钥 (Key)',
+            label: 'API 密钥',
             hint: '粘贴你的 API Key（sk-...）',
             controller: _apiKeyCtrl,
             obscureText: true,
@@ -773,15 +779,16 @@ class _ProvidersPageState extends State<ProvidersPage> {
             onChanged: (v) => setState(() => _draftModel = v),
           ),
           if (_current.models.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             Text(
               '常用模型',
               style: t.typography.label.copyWith(
-                fontSize: 11.5,
-                color: t.colors.inkMuted,
+                fontSize: 12.0,
+                fontWeight: FontWeight.w600,
+                color: t.colors.contentSecondary,
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             OxChoiceChipGroup<String>(
               items: _current.models
                   .map((m) => OxSegmentItem<String>(value: m, label: m))

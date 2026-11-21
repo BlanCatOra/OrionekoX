@@ -116,10 +116,13 @@ class _OxListTileState extends State<OxListTile> {
                   ],
                   if (widget.showChevron) ...<Widget>[
                     SizedBox(width: widget.trailing != null ? 4.0 : sp.sm),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 18,
-                      color: c.inkMuted,
+                    Transform.translate(
+                      offset: const Offset(4.0, 0),
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: c.contentSecondary,
+                      ),
                     ),
                   ],
                 ],

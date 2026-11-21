@@ -114,6 +114,21 @@ class _SessionListPageState extends State<SessionListPage> {
               onPressed: _deleteSelected,
             ),
             SizedBox(width: sp.xs),
+          ] else if (!_batchMode) ...[
+            OxButton(
+              label: _cassetteView ? '返回列表' : '磁带归档',
+              icon: _cassetteView ? Icons.list_rounded : Icons.album_outlined,
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: () => setState(() {
+                _cassetteView = !_cassetteView;
+                if (_cassetteView) {
+                  _batchMode = false;
+                  _selected.clear();
+                }
+              }),
+            ),
+            SizedBox(width: sp.xs),
           ],
           OxButton(
             label: _batchMode ? '完成' : '批量',
@@ -132,41 +147,20 @@ class _SessionListPageState extends State<SessionListPage> {
           onChanged: (v) => setState(() => _query = v),
         ),
         SizedBox(height: sp.sm),
-        Wrap(
-          spacing: sp.sm,
-          runSpacing: sp.xs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ...<String>['时间', 'Agent', '活跃度'].map((g) {
-              return OxButton(
-                label: '按$g',
-                tone: !_cassetteView && _groupBy == g
-                    ? OxButtonTone.primary
-                    : OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: () => setState(() {
-                  _groupBy = g;
-                  _cassetteView = false;
-                }),
-              );
-            }),
-            OxButton(
-              label: _cassetteView ? '返回列表' : '磁带归档',
-              icon: _cassetteView ? Icons.list_rounded : Icons.album_outlined,
-              tone: _cassetteView ? OxButtonTone.primary : OxButtonTone.secondary,
-              size: OxButtonSize.compact,
-              onPressed: () => setState(() {
-                _cassetteView = !_cassetteView;
-                if (_cassetteView) {
-                  _batchMode = false;
-                  _selected.clear();
-                }
-              }),
-            ),
+        OxChoiceChipGroup<String>(
+          scrollable: true,
+          compact: true,
+          fadeRightEdge: false,
+          items: const <OxSegmentItem<String>>[
+            OxSegmentItem(value: '时间', label: '按时间'),
+            OxSegmentItem(value: 'Agent', label: '按Agent'),
+            OxSegmentItem(value: '活跃度', label: '按活跃度'),
           ],
+          selectedValue: _groupBy,
+          onChanged: (g) => setState(() => _groupBy = g),
         ),
         SizedBox(height: sp.md),
-        if (_cassetteView && !_batchMode)
+        if (_cassetteView && !_batchMode) ...[
           OxCassetteArchiveDeck(
             tracks: filtered
                 .map(
@@ -181,8 +175,32 @@ class _SessionListPageState extends State<SessionListPage> {
             onOpenTrack: (id) {
               widget.onOpenSession?.call(id);
             },
-          )
-        else
+          ),
+          SizedBox(height: sp.md),
+          OxCard(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  Icons.inventory_2_outlined,
+                  size: 18,
+                  color: t.colors.contentSecondary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '磁带规格 C-60 · 当前收录 ${filtered.length} 条本地会话，点击任意音轨即可恢复对话上下文。',
+                    style: t.typography.bodyMuted.copyWith(
+                      fontSize: 12.5,
+                      height: 1.5,
+                      color: t.colors.contentSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ] else
           OxCard(
           padding: EdgeInsets.zero,
           child: Column(

@@ -1109,10 +1109,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                               behavior: HitTestBehavior.opaque,
                                               onTap: _closeDrawer,
                                               child: ColoredBox(
-                                                color: t.colors.surfaceOverlay
-                                                    .withValues(
-                                                  alpha: (0.52 * progress)
-                                                      .clamp(0.0, 0.60),
+                                                color: Colors.black.withValues(
+                                                  alpha: (0.36 * progress)
+                                                      .clamp(0.0, 0.40),
                                                 ),
                                               ),
                                             ),
@@ -1729,13 +1728,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ListView(
           padding: EdgeInsets.fromLTRB(
             sp.pageHorizontal,
-            14,
+            8,
             sp.pageHorizontal,
             bottomInset + 40,
           ),
           children: [
             Padding(
-              padding: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Text(
                 '设置',
                 style: t.typography.resolvedPageTitle.copyWith(
@@ -1848,7 +1847,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             .pushSubRoute(OxSubRouteId.agentWorkspace),
                       ),
                       OxListTile(
-                        leading: _settingsIcon(t, Icons.hub_outlined),
+                        leading: _settingsIcon(t, Icons.extension_outlined),
                         title: '工具、MCP 与执行链',
                         showChevron: true,
                         onTap: () =>

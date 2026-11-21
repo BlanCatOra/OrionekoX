@@ -106,9 +106,11 @@ class OxSegmentedControl<T> extends StatelessWidget {
     final c = t.colors;
     final motion = OxMotionScope.of(context);
     final int count = items.length;
-    const double trackPad = 3.0;
+    const double trackPad = 3.5;
     const double visualTrackH = 38.0;
-    final double innerW = math.max(0.0, totalWidth - trackPad * 2);
+    final double borderW = t.components.borderThin;
+    final double innerW =
+        math.max(0.0, totalWidth - trackPad * 2 - borderW * 2);
     final double slotW = innerW / count;
     final double targetStart = _activeIndex * slotW;
 
@@ -120,14 +122,14 @@ class OxSegmentedControl<T> extends StatelessWidget {
         child: Center(
           child: Container(
             width: totalWidth,
-            height: visualTrackH + trackPad * 2,
+            height: visualTrackH + trackPad * 2 + borderW * 2,
             padding: const EdgeInsets.all(trackPad),
             decoration: BoxDecoration(
               color: c.surfaceMuted,
               borderRadius: t.radius.controlBorderRadius,
               border: Border.all(
                 color: c.borderDefault,
-                width: t.components.borderThin,
+                width: borderW,
               ),
             ),
             child: Stack(
@@ -152,8 +154,8 @@ class OxSegmentedControl<T> extends StatelessWidget {
                           border: Border.all(
                             color: isDark
                                 ? c.accentInk.withValues(alpha: 0.72)
-                                : c.borderDefault,
-                            width: isDark ? 1.2 : 1.0,
+                                : c.borderStrong.withValues(alpha: 0.34),
+                            width: isDark ? 1.2 : 0.9,
                           ),
                           boxShadow: isDark
                               ? <BoxShadow>[
@@ -165,7 +167,7 @@ class OxSegmentedControl<T> extends StatelessWidget {
                                 ]
                               : <BoxShadow>[
                                   BoxShadow(
-                                    color: c.shadowColor.withValues(alpha: 0.14),
+                                    color: const Color(0x16000000),
                                     blurRadius: 4,
                                     offset: const Offset(0, 1),
                                   ),
@@ -426,7 +428,7 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
         : (isDark ? c.surfaceSubtle : c.surface);
     final borderColor = widget.selected
         ? (isDark ? c.accentInk : c.brandPrimary)
-        : c.borderSubtle;
+        : c.borderDefault;
     final fg = widget.selected ? c.accentInk : c.contentPrimary;
 
     return Semantics(

@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:ox_glass/ox_glass.dart';
 
@@ -34,10 +33,10 @@ class OxContourPeak {
   final int seed;
 }
 
-/// 等高线记忆海图画布（过程式等高线地形曲线 + 经纬分划网格 + 可点选记忆峰标）。
+/// 等高线记忆海图画布（统一高斯密度场 + Marching Squares 等值线 + 经纬分划网格 + 可点选记忆峰标）。
 ///
-/// 按各记忆簇的引用权重与密度渲染柔和嵌套等高线环，点击任意峰标即可高亮
-/// 对应坐标与摘要切片；所有绘制均为纯矢量曲线，不依赖外部图片且无高开销离屏裁剪。
+/// 通过统一连续标量场生成严格不相交、自然汇合鞍部的等高闭合曲线，
+/// 每个峰标配备引线与浅色底板注记，避免等高线穿透文字。
 class OxMemoryContourMap extends StatefulWidget {
   const OxMemoryContourMap({
     super.key,
@@ -118,13 +117,12 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
           children: <Widget>[
             Positioned.fill(
               child: OxPaperNoiseOverlay(
-                opacity: isDark ? 0.025 : 0.036,
+                opacity: isDark ? 0.024 : 0.032,
                 grainColor: c.contentPrimary,
-                density: 150,
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -140,19 +138,20 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.0,
+                                fontSize: 10.5,
+                                letterSpacing: 1.5,
                                 fontWeight: FontWeight.w500,
-                                letterSpacing: 1.4,
                                 color: c.contentSecondary,
                               ),
                             ),
-                            const SizedBox(height: 3),
+                            const SizedBox(height: 5),
                             Text(
                               '记忆等高海图',
-                              style: t.typography.sectionTitle.copyWith(
-                                fontSize: 20.0,
+                              style: t.typography.resolvedPageTitle.copyWith(
+                                fontSize: 21,
                                 fontWeight: FontWeight.w600,
                                 color: c.contentPrimary,
+                                height: 1.15,
                               ),
                             ),
                           ],
@@ -161,8 +160,8 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
+                          horizontal: 10,
+                          vertical: 5,
                         ),
                         decoration: BoxDecoration(
                           color: c.surfaceSubtle,
@@ -170,9 +169,11 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                           border: Border.all(color: c.borderDefault, width: 0.8),
                         ),
                         child: Text(
-                          '${widget.totalCount} SLICES',
+                          widget.totalCount > 0
+                              ? '${widget.totalCount} 条记忆'
+                              : '${peaks.length} 座密度峰',
                           style: t.typography.mono.copyWith(
-                            fontSize: 10.0,
+                            fontSize: 11.0,
                             fontWeight: FontWeight.w600,
                             color: c.contentSecondary,
                           ),
@@ -180,126 +181,141 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  ClipRRect(
-                    borderRadius: t.radius.controlBorderRadius,
-                    child: Container(
-                      height: 228,
-                      decoration: BoxDecoration(
-                        color: c.surfaceSubtle,
-                        borderRadius: t.radius.controlBorderRadius,
-                        border: Border.all(color: c.borderDefault, width: 0.85),
-                      ),
-                      child: LayoutBuilder(
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 248,
+                    child: LayoutBuilder(
                       builder: (context, constraints) {
-                        final size = Size(
-                          constraints.maxWidth,
-                          constraints.maxHeight,
-                        );
-                        return AnimatedBuilder(
-                          animation: _pulseCtrl,
-                          builder: (context, _) {
-                            return Stack(
+                        final size = Size(constraints.maxWidth, 248);
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: c.surfaceSubtle.withValues(
+                                alpha: isDark ? 0.55 : 0.72,
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: c.borderDefault,
+                                width: 0.85,
+                              ),
+                            ),
+                            child: Stack(
+                              clipBehavior: Clip.hardEdge,
                               children: <Widget>[
                                 Positioned.fill(
-                                  child: CustomPaint(
-                                    painter: _TopographicContourPainter(
-                                      peaks: peaks,
-                                      selectedIdx: safeIdx,
-                                      pulse: _pulseCtrl.value,
-                                      inkColor: c.contentPrimary,
-                                      mutedColor: c.contentSecondary,
-                                      borderColor: c.borderDefault,
-                                      accentColor: c.brandPrimary,
+                                  child: RepaintBoundary(
+                                    child: AnimatedBuilder(
+                                      animation: _pulseCtrl,
+                                      builder: (context, _) {
+                                        return CustomPaint(
+                                          painter: _MarchingSquaresContourPainter(
+                                            peaks: peaks,
+                                            selectedIndex: safeIdx,
+                                            pulse: _pulseCtrl.value,
+                                            inkPrimary: c.contentPrimary,
+                                            inkSecondary: c.contentSecondary,
+                                            accent: c.brandPrimary,
+                                            surface: c.surface,
+                                            mapBg: c.surfaceSubtle,
+                                            gridColor: c.borderDefault,
+                                            isDark: isDark,
+                                          ),
+                                        );
+                                      },
                                     ),
                                   ),
                                 ),
                                 for (var i = 0; i < peaks.length; i++)
-                                  _buildPeakMarker(
-                                    t: t,
-                                    peak: peaks[i],
-                                    size: size,
-                                    selected: i == safeIdx,
-                                    onTap: () => _selectPeak(i),
-                                  ),
-                                Positioned(
-                                  left: 10,
-                                  bottom: 8,
-                                  child: IgnorePointer(
-                                    child: Text(
-                                      'SCALE 1:2400 · ISO-DENSITY',
-                                      style: t.typography.mono.copyWith(
-                                        fontSize: 8.5,
-                                        letterSpacing: 1.0,
-                                        color: c.contentSecondary,
+                                  Positioned(
+                                    left: size.width * peaks[i].normPosition.dx -
+                                        24,
+                                    top: size.height *
+                                            _mapY(peaks[i].normPosition.dy) -
+                                        24,
+                                    width: 48,
+                                    height: 48,
+                                    child: Semantics(
+                                      button: true,
+                                      selected: i == safeIdx,
+                                      label:
+                                          '${peaks[i].label}，海拔 ${peaks[i].elevationMeters} 米',
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () => _selectPeak(i),
                                       ),
                                     ),
                                   ),
-                                ),
                               ],
-                            );
-                          },
+                            ),
+                          ),
                         );
                       },
                     ),
                   ),
-                  ),
-                  OxLuminousDivider(
-                    color: c.borderDefault,
-                    margin: const EdgeInsets.symmetric(vertical: 10),
-                  ),
                   if (activePeak != null) ...<Widget>[
+                    const SizedBox(height: 14),
                     Row(
                       children: <Widget>[
                         Expanded(
                           child: Text(
-                            '${activePeak.code} · ${activePeak.coordLabel}',
+                            '坐标 · ${activePeak.coordLabel}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(
-                              fontSize: 10.0,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 1.0,
+                              fontSize: 11.5,
+                              letterSpacing: 0.8,
                               color: c.contentSecondary,
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          'ELEV +${activePeak.elevationMeters}m',
-                          maxLines: 1,
-                          style: t.typography.mono.copyWith(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: c.contentPrimary,
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: c.borderDefault,
+                              width: 0.7,
+                            ),
+                          ),
+                          child: Text(
+                            'ELEV +${activePeak.elevationMeters}m',
+                            style: t.typography.mono.copyWith(
+                              fontSize: 11.0,
+                              fontWeight: FontWeight.w600,
+                              color: c.contentPrimary,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
                     Text(
                       activePeak.label,
-                      style: t.typography.sectionTitle.copyWith(
-                        fontSize: 17.0,
+                      style: t.typography.cardTitle.copyWith(
+                        fontSize: 17.5,
                         fontWeight: FontWeight.w600,
                         color: c.contentPrimary,
                       ),
                     ),
                     const SizedBox(height: 5),
-                    for (final excerpt in activePeak.excerpts.take(2))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 3),
-                        child: Text(
-                          excerpt,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.bodyMuted.copyWith(
-                            fontSize: 12.5,
-                            height: 1.45,
-                            color: c.contentSecondary,
-                          ),
-                        ),
+                    Text(
+                      activePeak.excerpts.isEmpty
+                          ? '该海域尚待沉淀新的长期记忆切片。'
+                          : activePeak.excerpts.first,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.bodyMuted.copyWith(
+                        fontSize: 13.0,
+                        height: 1.5,
+                        color: c.contentSecondary,
                       ),
+                    ),
                   ],
                 ],
               ),
@@ -309,220 +325,418 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
       ),
     );
   }
-
-  Widget _buildPeakMarker({
-    required OxThemeTokens t,
-    required OxContourPeak peak,
-    required Size size,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    final c = t.colors;
-    final px = (peak.normPosition.dx * size.width).clamp(28.0, size.width - 28.0);
-    final py = (peak.normPosition.dy * size.height).clamp(26.0, size.height - 28.0);
-
-    return Positioned(
-      left: px - 22,
-      top: py - 22,
-      width: 44,
-      height: 44,
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: '${peak.label}，海拔 ${peak.elevationMeters} 米',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: Center(
-            child: AnimatedContainer(
-              duration: OxMotionScope.of(context).microDuration,
-              width: selected ? 14 : 9,
-              height: selected ? 14 : 9,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected ? c.brandPrimary : c.surface,
-                border: Border.all(
-                  color: selected ? c.brandPrimary : c.contentPrimary,
-                  width: selected ? 2.0 : 1.4,
-                ),
-                boxShadow: selected
-                    ? <BoxShadow>[
-                        BoxShadow(
-                          color: c.brandPrimary.withValues(alpha: 0.25),
-                          blurRadius: 8,
-                        ),
-                      ]
-                    : null,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
-class _TopographicContourPainter extends CustomPainter {
-  const _TopographicContourPainter({
+/// 将原始峰点 Y 坐标微调至画布光学居中带（0.24..0.76），消除底部留白失衡。
+double _mapY(double rawY) => 0.50 + (rawY - 0.50) * 0.88 + 0.015;
+
+class _MarchingSquaresContourPainter extends CustomPainter {
+  const _MarchingSquaresContourPainter({
     required this.peaks,
-    required this.selectedIdx,
+    required this.selectedIndex,
     required this.pulse,
-    required this.inkColor,
-    required this.mutedColor,
-    required this.borderColor,
-    required this.accentColor,
+    required this.inkPrimary,
+    required this.inkSecondary,
+    required this.accent,
+    required this.surface,
+    required this.mapBg,
+    required this.gridColor,
+    required this.isDark,
   });
 
   final List<OxContourPeak> peaks;
-  final int selectedIdx;
+  final int selectedIndex;
   final double pulse;
-  final Color inkColor;
-  final Color mutedColor;
-  final Color borderColor;
-  final Color accentColor;
+  final Color inkPrimary;
+  final Color inkSecondary;
+  final Color accent;
+  final Color surface;
+  final Color mapBg;
+  final Color gridColor;
+  final bool isDark;
+
+  static const int _cols = 46;
+  static const int _rows = 32;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
 
-    // 1. 经纬分划微网格
+    // 1. 细腻经纬测绘网格
     final gridPaint = Paint()
-      ..color = borderColor.withValues(alpha: 0.45)
+      ..color = gridColor.withValues(alpha: isDark ? 0.22 : 0.42)
       ..strokeWidth = 0.6;
-    const cols = 6;
-    const rows = 4;
-    for (var i = 1; i < cols; i++) {
-      final x = size.width * (i / cols);
+    for (var i = 1; i < 6; i++) {
+      final x = size.width * (i / 6);
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
     }
-    for (var j = 1; j < rows; j++) {
-      final y = size.height * (j / rows);
+    for (var j = 1; j < 4; j++) {
+      final y = size.height * (j / 4);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
-    // 2. 围绕每个记忆峰值绘制有机嵌套等高线闭合环
-    for (var pIdx = 0; pIdx < peaks.length; pIdx++) {
-      final peak = peaks[pIdx];
-      final isSelected = pIdx == selectedIdx;
-      final cx = peak.normPosition.dx * size.width;
-      final cy = peak.normPosition.dy * size.height;
-      final rings = isSelected ? 5 : 4;
-      final baseR = 16.0 + (peak.elevationMeters / 160.0).clamp(0.2, 1.0) * 14.0;
+    if (peaks.isEmpty) return;
 
-      for (var rIdx = 1; rIdx <= rings; rIdx++) {
-        final radius = baseR * (0.55 + rIdx * 0.46);
-        final path = _buildOrganicContourRing(
-          center: Offset(cx, cy),
-          radiusX: radius * 1.18,
-          radiusY: radius * 0.78,
-          seed: peak.seed + rIdx * 11,
-          phase: isSelected ? pulse * 0.16 : 0.0,
-        );
-        final fade = 1.0 - (rIdx / (rings + 1.2));
-        final strokeColor = isSelected
-            ? accentColor.withValues(alpha: (0.14 + fade * 0.28).clamp(0.08, 0.46))
-            : inkColor.withValues(alpha: (0.09 + fade * 0.18).clamp(0.06, 0.30));
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = strokeColor
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = (isSelected && rIdx == 1) ? 1.25 : 0.85,
-        );
+    // 2. 构建统一连续 2D 高斯密度标量场（确保所有等高线严格拓扑嵌套、永不相交）
+    final aspect = size.width / math.max(1.0, size.height);
+    final peakCenters = <Offset>[
+      for (final p in peaks)
+        Offset(p.normPosition.dx, _mapY(p.normPosition.dy)),
+    ];
+    final peakWeights = <double>[
+      for (var i = 0; i < peaks.length; i++)
+        (0.56 + (peaks[i].elevationMeters / 160.0).clamp(0.15, 0.95)) *
+            (i == selectedIndex ? 1.08 : 1.0),
+    ];
+    final peakSigmas = <double>[
+      for (var i = 0; i < peaks.length; i++)
+        0.135 + (peaks[i].elevationMeters / 1200.0).clamp(0.01, 0.055),
+    ];
+
+    final field = List<double>.filled((_cols + 1) * (_rows + 1), 0.0);
+    double maxVal = 0.001;
+    for (var r = 0; r <= _rows; r++) {
+      final ny = r / _rows;
+      for (var col = 0; col <= _cols; col++) {
+        final nx = col / _cols;
+        double v = 0.0;
+        for (var k = 0; k < peaks.length; k++) {
+          final dx = (nx - peakCenters[k].dx) * aspect;
+          final dy = ny - peakCenters[k].dy;
+          final s = peakSigmas[k];
+          final distSq = dx * dx + dy * dy;
+          v += peakWeights[k] * math.exp(-distSq / (2.0 * s * s));
+        }
+        // 微弱边缘衰减，使最外层等高环自然闭合在画框之内
+        final edgeX = math.min(nx, 1.0 - nx);
+        final edgeY = math.min(ny, 1.0 - ny);
+        final margin = math.min(edgeX, edgeY);
+        final edgeFade = (margin / 0.075).clamp(0.0, 1.0);
+        v *= edgeFade;
+        field[r * (_cols + 1) + col] = v;
+        if (v > maxVal) maxVal = v;
       }
+    }
 
-      // 选中峰值的柔和呼吸测绘光环
-      if (isSelected) {
+    // 3. 按 sqrt 梯度抽取 8 层等值线（越靠近峰顶等高线越密集）
+    const levels = <double>[0.12, 0.22, 0.34, 0.47, 0.60, 0.72, 0.83, 0.92];
+    final cellW = size.width / _cols;
+    final cellH = size.height / _rows;
+
+    for (var li = 0; li < levels.length; li++) {
+      final threshold = maxVal * levels[li];
+      final isIndexContour = li == 2 || li == 5 || li == 7;
+      final lineAlpha = isIndexContour
+          ? (isDark ? 0.36 : 0.32)
+          : (isDark ? 0.19 : 0.17);
+      final paint = Paint()
+        ..color = inkPrimary.withValues(alpha: lineAlpha)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = isIndexContour ? 1.05 : 0.7
+        ..strokeCap = StrokeCap.round;
+
+      final path = Path();
+      for (var r = 0; r < _rows; r++) {
+        final rowOffset = r * (_cols + 1);
+        final nextRowOffset = (r + 1) * (_cols + 1);
+        final y0 = r * cellH;
+        final y1 = (r + 1) * cellH;
+
+        for (var col = 0; col < _cols; col++) {
+          final v0 = field[rowOffset + col]; // TL
+          final v1 = field[rowOffset + col + 1]; // TR
+          final v2 = field[nextRowOffset + col + 1]; // BR
+          final v3 = field[nextRowOffset + col]; // BL
+
+          final mask = (v0 >= threshold ? 8 : 0) |
+              (v1 >= threshold ? 4 : 0) |
+              (v2 >= threshold ? 2 : 0) |
+              (v3 >= threshold ? 1 : 0);
+          if (mask == 0 || mask == 15) continue;
+
+          final x0 = col * cellW;
+          final x1 = (col + 1) * cellW;
+
+          Offset top() => Offset(
+                x0 + _interp(v0, v1, threshold) * cellW,
+                y0,
+              );
+          Offset right() => Offset(
+                x1,
+                y0 + _interp(v1, v2, threshold) * cellH,
+              );
+          Offset bottom() => Offset(
+                x0 + _interp(v3, v2, threshold) * cellW,
+                y1,
+              );
+          Offset left() => Offset(
+                x0,
+                y0 + _interp(v0, v3, threshold) * cellH,
+              );
+
+          void seg(Offset a, Offset b) {
+            path
+              ..moveTo(a.dx, a.dy)
+              ..lineTo(b.dx, b.dy);
+          }
+
+          switch (mask) {
+            case 1:
+            case 14:
+              seg(left(), bottom());
+              break;
+            case 2:
+            case 13:
+              seg(bottom(), right());
+              break;
+            case 3:
+            case 12:
+              seg(left(), right());
+              break;
+            case 4:
+            case 11:
+              seg(top(), right());
+              break;
+            case 5:
+              final centerVal = (v0 + v1 + v2 + v3) * 0.25;
+              if (centerVal >= threshold) {
+                seg(top(), left());
+                seg(bottom(), right());
+              } else {
+                seg(top(), right());
+                seg(left(), bottom());
+              }
+              break;
+            case 6:
+            case 9:
+              seg(top(), bottom());
+              break;
+            case 7:
+            case 8:
+              seg(top(), left());
+              break;
+            case 10:
+              final centerVal = (v0 + v1 + v2 + v3) * 0.25;
+              if (centerVal >= threshold) {
+                seg(top(), right());
+                seg(left(), bottom());
+              } else {
+                seg(top(), left());
+                seg(bottom(), right());
+              }
+              break;
+          }
+        }
+      }
+      canvas.drawPath(path, paint);
+    }
+
+    // 4. 峰点微弱航线连线
+    if (peaks.length >= 2) {
+      final linkPaint = Paint()
+        ..color = inkPrimary.withValues(alpha: isDark ? 0.14 : 0.12)
+        ..strokeWidth = 0.75;
+      for (var i = 0; i < peaks.length - 1; i++) {
+        final a = Offset(
+          size.width * peakCenters[i].dx,
+          size.height * peakCenters[i].dy,
+        );
+        final b = Offset(
+          size.width * peakCenters[i + 1].dx,
+          size.height * peakCenters[i + 1].dy,
+        );
+        canvas.drawLine(a, b, linkPaint);
+      }
+    }
+
+    // 5. 峰点标记、呼吸定位环 + 引导短线与防遮挡注记底板
+    final placedLabelRects = <Rect>[];
+    for (var i = 0; i < peaks.length; i++) {
+      final peak = peaks[i];
+      final center = Offset(
+        size.width * peakCenters[i].dx,
+        size.height * peakCenters[i].dy,
+      );
+      final selected = i == selectedIndex;
+
+      if (selected) {
+        final haloR = 11.0 + pulse * 3.5;
         canvas.drawCircle(
-          Offset(cx, cy),
-          14.0 + pulse * 6.0,
+          center,
+          haloR,
+          Paint()..color = accent.withValues(alpha: 0.12 - pulse * 0.04),
+        );
+        canvas.drawCircle(
+          center,
+          9.2,
           Paint()
-            ..color = accentColor.withValues(alpha: 0.14 * (1.0 - pulse * 0.5))
+            ..color = accent.withValues(alpha: 0.50)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.1,
+            ..strokeWidth = 1.0,
+        );
+      } else {
+        canvas.drawCircle(
+          center,
+          7.2,
+          Paint()
+            ..color = inkPrimary.withValues(alpha: 0.16)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.75,
         );
       }
 
-      // 峰标简短代码注记（按水平位置左右避让，防止标签相互遮挡）
-      final tp = TextPainter(
+      canvas.drawCircle(
+        center,
+        selected ? 4.8 : 3.6,
+        Paint()..color = selected ? accent : surface,
+      );
+      if (!selected) {
+        canvas.drawCircle(
+          center,
+          3.6,
+          Paint()
+            ..color = inkPrimary.withValues(alpha: 0.85)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      }
+
+      // 文本标签 + 浅色底板（彻底隔绝等高线穿透文字）+ 细引线
+      final labelPainter = TextPainter(
         text: TextSpan(
           text: '${peak.label} +${peak.elevationMeters}m',
           style: TextStyle(
-            fontSize: 9.5,
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-            color: isSelected ? inkColor : mutedColor,
-            letterSpacing: 0.2,
+            fontSize: selected ? 10.5 : 9.8,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+            color: selected ? inkPrimary : inkSecondary,
+            letterSpacing: 0.15,
+            height: 1.1,
           ),
         ),
+        maxLines: 1,
         textDirection: TextDirection.ltr,
       )..layout();
-      final placeLeft = peak.normPosition.dx > 0.56;
-      final placeBelow = peak.normPosition.dy > 0.62;
-      final rawX = placeLeft ? cx - tp.width - 10 : cx + 10;
-      final rawY = placeBelow ? cy + 8 : cy - tp.height - 6;
-      final labelX = rawX.clamp(8.0, size.width - tp.width - 8.0);
-      final labelY = rawY.clamp(6.0, size.height - tp.height - 18.0);
-      tp.paint(canvas, Offset(labelX, labelY));
-      tp.dispose();
+
+      const padH = 5.5;
+      const padV = 2.5;
+      final pillW = labelPainter.width + padH * 2;
+      final pillH = labelPainter.height + padV * 2;
+
+      // 候选偏移方位（优先错开顶部两峰与底部两峰，绝不重叠）
+      final candidates = <Offset>[
+        if (peakCenters[i].dx < 0.35 && peakCenters[i].dy < 0.45) ...<Offset>[
+          Offset(center.dx - 12, center.dy - pillH - 12),
+          Offset(center.dx + 12, center.dy - pillH - 10),
+          Offset(center.dx - 10, center.dy + 12),
+        ] else if (peakCenters[i].dx > 0.62 && peakCenters[i].dy < 0.45) ...<Offset>[
+          Offset(center.dx - pillW + 12, center.dy - pillH - 12),
+          Offset(center.dx - pillW - 10, center.dy + 10),
+        ] else if (peakCenters[i].dy > 0.62 && peakCenters[i].dx < 0.45) ...<Offset>[
+          Offset(center.dx - 10, center.dy + 12),
+          Offset(center.dx + 12, center.dy - pillH - 10),
+        ] else if (peakCenters[i].dy > 0.62 && peakCenters[i].dx >= 0.45) ...<Offset>[
+          Offset(center.dx - pillW + 14, center.dy + 12),
+          Offset(center.dx - pillW - 10, center.dy - pillH - 10),
+        ] else ...<Offset>[
+          Offset(center.dx + 13, center.dy - pillH / 2),
+          Offset(center.dx - pillW - 13, center.dy - pillH / 2),
+          Offset(center.dx - pillW / 2, center.dy - pillH - 12),
+        ],
+      ];
+
+      Rect chosen = Rect.fromLTWH(
+        candidates.first.dx.clamp(6.0, math.max(6.0, size.width - pillW - 6.0)),
+        candidates.first.dy
+            .clamp(6.0, math.max(6.0, size.height - pillH - 22.0)),
+        pillW,
+        pillH,
+      );
+      for (final cand in candidates) {
+        final r = Rect.fromLTWH(
+          cand.dx.clamp(6.0, math.max(6.0, size.width - pillW - 6.0)),
+          cand.dy.clamp(6.0, math.max(6.0, size.height - pillH - 22.0)),
+          pillW,
+          pillH,
+        );
+        final overlaps = placedLabelRects.any(
+          (other) => other.inflate(3.0).overlaps(r),
+        );
+        if (!overlaps) {
+          chosen = r;
+          break;
+        }
+      }
+      placedLabelRects.add(chosen);
+
+      // 细引导短线（峰点 -> 底板最近边缘）
+      final anchorX = center.dx.clamp(chosen.left + 4, chosen.right - 4);
+      final anchorY = center.dy < chosen.top
+          ? chosen.top
+          : (center.dy > chosen.bottom ? chosen.bottom : center.dy);
+      final leaderDir = Offset(anchorX - center.dx, anchorY - center.dy);
+      final leaderLen = leaderDir.distance;
+      if (leaderLen > 7.5) {
+        final ux = leaderDir.dx / leaderLen;
+        final uy = leaderDir.dy / leaderLen;
+        final start = Offset(center.dx + ux * 6.5, center.dy + uy * 6.5);
+        canvas.drawLine(
+          start,
+          Offset(anchorX, anchorY),
+          Paint()
+            ..color = (selected ? accent : inkSecondary)
+                .withValues(alpha: selected ? 0.65 : 0.45)
+            ..strokeWidth = 0.85,
+        );
+      }
+
+      // 防穿透纸感底板
+      final pillRRect = RRect.fromRectAndRadius(chosen, const Radius.circular(5));
+      canvas.drawRRect(
+        pillRRect,
+        Paint()
+          ..color = (isDark ? surface : surface)
+              .withValues(alpha: isDark ? 0.84 : 0.88),
+      );
+      canvas.drawRRect(
+        pillRRect,
+        Paint()
+          ..color = (selected ? accent : gridColor)
+              .withValues(alpha: selected ? 0.38 : 0.65)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.7,
+      );
+
+      labelPainter.paint(canvas, Offset(chosen.left + padH, chosen.top + padV));
     }
 
-    // 3. 峰值之间的微弱航路连线
-    if (peaks.length >= 2) {
-      final routePaint = Paint()
-        ..color = mutedColor.withValues(alpha: 0.28)
-        ..strokeWidth = 0.8;
-      for (var i = 0; i < peaks.length - 1; i++) {
-        final a = Offset(
-          peaks[i].normPosition.dx * size.width,
-          peaks[i].normPosition.dy * size.height,
-        );
-        final b = Offset(
-          peaks[i + 1].normPosition.dx * size.width,
-          peaks[i + 1].normPosition.dy * size.height,
-        );
-        canvas.drawLine(a, b, routePaint);
-      }
-    }
+    // 6. 左下角测绘比例尺注记（提深至 WCAG AA+）
+    final scalePainter = TextPainter(
+      text: TextSpan(
+        text: 'SCALE 1:2400 · ISO-DENSITY',
+        style: TextStyle(
+          fontSize: 9.8,
+          letterSpacing: 1.1,
+          fontWeight: FontWeight.w500,
+          color: inkSecondary,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    scalePainter.paint(canvas, Offset(10, size.height - 17));
   }
 
-  Path _buildOrganicContourRing({
-    required Offset center,
-    required double radiusX,
-    required double radiusY,
-    required int seed,
-    required double phase,
-  }) {
-    const segments = 36;
-    final pts = <Offset>[];
-    final a1 = (seed % 7) * 0.45 + phase;
-    final a2 = ((seed * 3) % 11) * 0.31 - phase * 0.6;
-    for (var i = 0; i < segments; i++) {
-      final theta = (i / segments) * 2.0 * math.pi;
-      final warp = 1.0 +
-          0.11 * math.sin(theta * 2.0 + a1) +
-          0.07 * math.cos(theta * 3.0 + a2);
-      pts.add(
-        Offset(
-          center.dx + math.cos(theta) * radiusX * warp,
-          center.dy + math.sin(theta) * radiusY * warp,
-        ),
-      );
-    }
-    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-    for (var i = 0; i < pts.length; i++) {
-      final curr = pts[i];
-      final next = pts[(i + 1) % pts.length];
-      final mid = Offset((curr.dx + next.dx) / 2, (curr.dy + next.dy) / 2);
-      path.quadraticBezierTo(curr.dx, curr.dy, mid.dx, mid.dy);
-    }
-    path.close();
-    return path;
+  double _interp(double a, double b, double threshold) {
+    final diff = b - a;
+    if (diff.abs() < 1e-6) return 0.5;
+    return ((threshold - a) / diff).clamp(0.0, 1.0);
   }
 
   @override
-  bool shouldRepaint(_TopographicContourPainter oldDelegate) =>
-      oldDelegate.selectedIdx != selectedIdx ||
+  bool shouldRepaint(_MarchingSquaresContourPainter oldDelegate) =>
+      oldDelegate.peaks != peaks ||
+      oldDelegate.selectedIndex != selectedIndex ||
       oldDelegate.pulse != pulse ||
-      oldDelegate.inkColor != inkColor ||
-      oldDelegate.peaks.length != peaks.length;
+      oldDelegate.inkPrimary != inkPrimary ||
+      oldDelegate.accent != accent ||
+      oldDelegate.isDark != isDark;
 }

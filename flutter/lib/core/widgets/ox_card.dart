@@ -263,16 +263,16 @@ class _OxArchivalInnerRimPainter extends CustomPainter {
       );
     }
 
-    if (leftAccentColor != null && size.height > radius * 1.4) {
+    if (leftAccentColor != null && size.height > radius * 2.1 + 8) {
       final accentPaint = Paint()
-        ..color = leftAccentColor!.withValues(alpha: 0.72)
+        ..color = leftAccentColor!.withValues(alpha: 0.78)
         ..style = PaintingStyle.fill;
-      final insetY = radius * 0.72;
+      final insetY = radius > 14.0 ? radius : 14.0;
       final barRect = RRect.fromRectAndRadius(
         Rect.fromLTWH(
-          1.2,
+          2.0,
           insetY,
-          2.2,
+          2.6,
           size.height - insetY * 2,
         ),
         const Radius.circular(1.5),
