@@ -73,7 +73,7 @@ class _CredentialsPageState extends State<CredentialsPage> {
               (p) => (
                 title: p.name,
                 subtitle: '${maskSecret(p.apiKey)} · ${p.selectedModel}',
-                tag: 'Provider',
+                tag: '模型服务商',
               ),
             ),
             ...agentCreds.map((a) {
@@ -84,8 +84,8 @@ class _CredentialsPageState extends State<CredentialsPage> {
                       : a.harnessCustomHeaders);
               return (
                 title: '${a.name} (${a.harness})',
-                subtitle: '${maskSecret(secret)} · Harness 凭据',
-                tag: 'Harness',
+                subtitle: '${maskSecret(secret)} · 桥接凭据',
+                tag: '桥接服务',
               );
             }),
           ];
@@ -132,7 +132,7 @@ class _CredentialsPageState extends State<CredentialsPage> {
                       Text('暂无已保存的凭据', style: t.typography.cardTitle),
                       SizedBox(height: sp.xxs),
                       Text(
-                        '还没有设置任何 Provider 密钥。到「模型与 Provider」里填写后，'
+                        '还没有设置任何服务商密钥。到「模型与服务商」里填写后，'
                         '这里会显示脱敏后的值。',
                         style: t.typography.bodyMuted,
                       ),

@@ -508,11 +508,33 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         children: [
           OxListTile(
             title: '切换到此对话',
-            showDivider: widget.chatRuntime.sessions.length > 1,
+            showDivider: true,
             showChevron: true,
             onTap: () {
               Navigator.of(context).pop();
               widget.onSelectChatSession(session.id);
+            },
+          ),
+          OxListTile(
+            title: '重命名此对话',
+            showDivider: widget.chatRuntime.sessions.length > 1,
+            onTap: () async {
+              Navigator.of(context).pop();
+              final renamed = await OxDialog.prompt(
+                context,
+                title: '重命名对话',
+                label: '会话标题',
+                initialValue: session.title,
+                confirmLabel: '保存',
+              );
+              if (renamed != null && renamed.trim().isNotEmpty && mounted) {
+                widget.chatRuntime.switchSession(session.id);
+                widget.chatRuntime.renameActiveSession(renamed);
+                setState(() {});
+                if (context.mounted) {
+                  OxToast.show(context, '对话标题已更新', tone: OxToastTone.success);
+                }
+              }
             },
           ),
           if (widget.chatRuntime.sessions.length > 1)
@@ -631,7 +653,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                         if (_query.isEmpty) ...[
                           const SizedBox(height: 3),
                           Text(
-                            canCreate ? '点击开启本地 PTY 终端' : '当前平台不支持本地 PTY',
+                            canCreate ? '点击打开本地终端' : '当前环境不支持本地终端',
                             style: t.typography.bodyMuted.copyWith(
                               fontSize: 12.0,
                               color: c.inkMuted,

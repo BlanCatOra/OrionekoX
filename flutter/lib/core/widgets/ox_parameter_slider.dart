@@ -165,6 +165,9 @@ class OxParameterSlider extends StatelessWidget {
           data: SliderTheme.of(context).copyWith(
             padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.0),
             trackHeight: trackGradient != null ? 8.0 : 4.5,
+            tickMarkShape: (divisions != null && divisions! > 10)
+                ? SliderTickMarkShape.noTickMark
+                : null,
             trackShape: trackGradient != null
                 ? _OxGradientSliderTrackShape(
                     gradient: trackGradient!,

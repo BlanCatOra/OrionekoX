@@ -61,7 +61,7 @@ void main() {
   group('凭据页', () {
     testWidgets('无密钥时显示空态', (tester) async {
       await pump(tester, CredentialsPage(providers: providers));
-      expect(find.textContaining('还没有设置任何 Provider 密钥'), findsOneWidget);
+      expect(find.textContaining('还没有设置任何服务商密钥'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

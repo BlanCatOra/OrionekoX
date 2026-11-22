@@ -311,6 +311,13 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   ]
                 : [
                     _DeskActionPill(
+                      label: 'OX.md',
+                      semanticLabel: '查看 OX.md 能力清单',
+                      active: false,
+                      ghost: true,
+                      onTap: () => _openOxmdProtocolSheet(context),
+                    ),
+                    _DeskActionPill(
                       label: '编辑',
                       semanticLabel: '编辑桌面应用',
                       active: false,
@@ -970,17 +977,17 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       OxHomeAppType.terminalPortal => _buildPortalBody(
           t,
           icon: Icons.terminal_rounded,
-          badgeText: termCount > 0 ? '$termCount 条命令' : 'PTY',
+          badgeText: termCount > 0 ? '$termCount 条命令' : '终端',
           title: app.title,
-          subtitle: '打开本地 PTY 终端会话',
+          subtitle: '打开本地终端会话',
           onTap: widget.onOpenTerminal,
         ),
       OxHomeAppType.sessionPortal => _buildPortalBody(
           t,
           icon: Icons.chat_bubble_outline_rounded,
-          badgeText: agentCount > 0 ? '$agentCount 智能体' : 'CHAT',
+          badgeText: agentCount > 0 ? '$agentCount 智能体' : '对话',
           title: app.title,
-          subtitle: '返回当前 Agent 对话工作台',
+          subtitle: '返回当前智能体对话工作台',
           onTap: widget.onOpenChat,
         ),
       OxHomeAppType.memoryPortal => _buildPortalBody(
@@ -2183,8 +2190,61 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                     ],
                   ),
                   const SizedBox(height: 12),
+                  Text('精选矢量模板（一键填入）', style: t.typography.label),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OxButton(
+                        label: '小橘猫',
+                        tone: OxButtonTone.secondary,
+                        size: OxButtonSize.compact,
+                        onPressed: () => setSheetState(() {
+                          svgCtrl.text =
+                              '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">'
+                              '<circle cx="60" cy="66" r="36" fill="#E89A5B"/>'
+                              '<polygon points="30,44 26,18 50,34" fill="#E89A5B"/>'
+                              '<polygon points="90,44 94,18 70,34" fill="#E89A5B"/>'
+                              '<circle cx="47" cy="62" r="4.5" fill="#2A1F1A"/>'
+                              '<circle cx="73" cy="62" r="4.5" fill="#2A1F1A"/>'
+                              '<polygon points="60,68 55,74 65,74" fill="#B84B35"/>'
+                              '<path d="M51 78 Q60 85 69 78" stroke="#2A1F1A" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
+                              '</svg>';
+                        }),
+                      ),
+                      OxButton(
+                        label: '星月灵',
+                        tone: OxButtonTone.secondary,
+                        size: OxButtonSize.compact,
+                        onPressed: () => setSheetState(() {
+                          svgCtrl.text =
+                              '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">'
+                              '<circle cx="60" cy="60" r="40" fill="#2F4A78"/>'
+                              '<path d="M72 32 A28 28 0 1 0 72 88 A21 21 0 1 1 72 32 Z" fill="#F6D365"/>'
+                              '<circle cx="82" cy="44" r="3.5" fill="#FFF8DC"/>'
+                              '<circle cx="76" cy="66" r="2.2" fill="#FFF8DC"/>'
+                              '</svg>';
+                        }),
+                      ),
+                      OxButton(
+                        label: '青松徽章',
+                        tone: OxButtonTone.secondary,
+                        size: OxButtonSize.compact,
+                        onPressed: () => setSheetState(() {
+                          svgCtrl.text =
+                              '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">'
+                              '<rect x="18" y="18" width="84" height="84" rx="24" fill="#2F6F6D"/>'
+                              '<polygon points="60,30 36,78 84,78" fill="#E6F4F1"/>'
+                              '<rect x="56" y="78" width="8" height="14" rx="3" fill="#C79F6D"/>'
+                              '</svg>';
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   OxTextField(
-                    label: 'SVG 矢量源码（也可在对话中让 AI 通过 desk_pet_set_svg 绘制）',
+                    label: 'SVG 矢量源码（也可在对话中让 AI 为你绘制）',
                     hint: '<svg viewBox="0 0 100 100">...</svg>',
                     controller: svgCtrl,
                     maxLines: 4,

@@ -544,6 +544,123 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final double titleScale = (t.typography.body.fontSize ?? 15.0) / 15.0;
     final double titleFontSize =
         ((hasMessages ? 21.0 : 26.0) * titleScale.clamp(0.90, 1.25));
+    final bool stackHeader =
+        hasMessages || _runtime.activeSession.title.runes.length > 7;
+
+    final Widget titleWidget = Semantics(
+      button: true,
+      label: '会话标题：${_runtime.activeSession.title}，点击${hasMessages ? '重命名' : '打开会话设置'}',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTitleTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  _runtime.activeSession.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.resolvedPageTitle.copyWith(
+                    fontSize: titleFontSize,
+                    height: 1.22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.45,
+                  ),
+                ),
+              ),
+              if (hasMessages) ...[
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.edit_outlined,
+                  size: 14.5,
+                  color: c.inkMuted.withValues(alpha: 0.72),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final Widget modelPillWidget = OxPressScale(
+      pressedScale: 0.95,
+      onTap: onModelPillTap,
+      child: Semantics(
+        button: true,
+        label: hasConfigured
+            ? '当前模型与智能体：$pillText，点击快速切换模型或会话设置'
+            : '待配置模型服务商，点击前往配置',
+        child: Container(
+          constraints: BoxConstraints(
+            minHeight: 36,
+            maxWidth: stackHeader
+                ? double.infinity
+                : (t.id == 'terminal_mono' ? 222 : 204),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: c.surfaceElevated,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: hasConfigured
+                  ? c.borderDefault
+                  : c.statusWarning.withValues(alpha: 0.45),
+              width: 1.0,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!hasConfigured) ...[
+                Container(
+                  width: 6.5,
+                  height: 6.5,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: c.statusWarning,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ] else ...[
+                OxAvatar(
+                  name: activeAgent.name,
+                  avatarSpec: activeAgent.avatar,
+                  size: 18,
+                  isAssistant: true,
+                  circular: true,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  pillText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.label.copyWith(
+                    fontSize: ((t.typography.label.fontSize ?? 12.0) *
+                            (t.id == 'terminal_mono' ? 0.96 : 1.02))
+                        .clamp(11.0, 16.0),
+                    fontWeight: FontWeight.w500,
+                    color: c.contentPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                hasConfigured
+                    ? Icons.keyboard_arrow_down_rounded
+                    : Icons.chevron_right_rounded,
+                size: 16,
+                color: c.inkMuted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -551,7 +668,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         Container(
           padding: EdgeInsets.fromLTRB(
             0,
-            hasMessages ? 14 : 14,
+            hasMessages ? 12 : 14,
             0,
             hasMessages ? 12 : 8,
           ),
@@ -566,128 +683,23 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ),
                 )
               : null,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Semantics(
-                  button: true,
-                  label: '会话标题：${_runtime.activeSession.title}，点击重命名',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onTitleTap,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              _runtime.activeSession.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.typography.resolvedPageTitle.copyWith(
-                                fontSize: titleFontSize,
-                                height: 1.2,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.45,
-                              ),
-                            ),
-                          ),
-                          if (hasMessages) ...[
-                            const SizedBox(width: 5),
-                            Icon(
-                              Icons.edit_outlined,
-                              size: 14,
-                              color: c.inkMuted.withValues(alpha: 0.72),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
+          child: stackHeader
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    titleWidget,
+                    const SizedBox(height: 8),
+                    modelPillWidget,
+                  ],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: titleWidget),
+                    const SizedBox(width: 10),
+                    modelPillWidget,
+                  ],
                 ),
-              ),
-              const SizedBox(width: 10),
-              OxPressScale(
-                pressedScale: 0.95,
-                onTap: onModelPillTap,
-                child: Semantics(
-                  button: true,
-                  label: hasConfigured
-                      ? '当前模型与智能体：$pillText，点击快速切换模型或会话设置'
-                      : '待配置模型服务商，点击前往配置',
-                  child: Container(
-                    constraints: BoxConstraints(
-                      minHeight: 36,
-                      maxWidth: t.id == 'terminal_mono' ? 222 : 204,
-                    ),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: t.id == 'terminal_mono' ? 10 : 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.surfaceElevated,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: hasConfigured
-                            ? c.borderDefault
-                            : c.statusWarning.withValues(alpha: 0.45),
-                        width: 1.0,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!hasConfigured) ...[
-                          Container(
-                            width: 6.5,
-                            height: 6.5,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: c.statusWarning,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                        ] else ...[
-                          OxAvatar(
-                            name: activeAgent.name,
-                            avatarSpec: activeAgent.avatar,
-                            size: 18,
-                            isAssistant: true,
-                            circular: true,
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        Flexible(
-                          child: Text(
-                            pillText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.typography.label.copyWith(
-                              fontSize: ((t.typography.label.fontSize ?? 12.0) *
-                                      (t.id == 'terminal_mono' ? 0.96 : 1.02))
-                                  .clamp(11.0, 16.0),
-                              fontWeight: FontWeight.w500,
-                              color: c.contentPrimary,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          hasConfigured
-                              ? Icons.keyboard_arrow_down_rounded
-                              : Icons.chevron_right_rounded,
-                          size: 16,
-                          color: c.inkMuted,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
         OxAnimatedSize(
           duration: const Duration(milliseconds: 180),

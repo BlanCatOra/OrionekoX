@@ -1,7 +1,7 @@
 name: orionekox
 description: OrionekoX 前端，本地优先的 Android AI 智能体客户端。
 publish_to: none
-version: 3.3.0+3300
+version: 3.4.0+3400
 
 environment:
   sdk: ^3.14.0

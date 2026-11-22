@@ -430,7 +430,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                   const SizedBox(height: 4),
                   Text(
                     ttySupported
-                        ? '本地 PTY 可用 · 活动终端会话 $ttyCount 个'
+                        ? '本地终端就绪 · 活动终端会话 $ttyCount 个'
                         : '本地持久化与离线索引就绪',
                     style: t.typography.bodyMuted.copyWith(
                       fontSize: 13.0,

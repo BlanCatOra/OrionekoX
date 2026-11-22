@@ -1403,18 +1403,18 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
 
     final double rightPad = math.max(4.0, sp.pageHorizontal - 13.0);
-    final bool seamlessLightBar = isLight && !isDarkTerminal;
+    final bool seamlessCanvasBar = !isDarkTerminal;
     final bar = Container(
       height: 54 + topInset,
       padding: EdgeInsets.fromLTRB(sp.pageHorizontal, topInset, rightPad, 0),
-      decoration: seamlessLightBar
+      decoration: seamlessCanvasBar
           ? BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: <Color>[
-                  c.canvas.withValues(alpha: 0.96),
-                  c.canvas.withValues(alpha: 0.86),
+                  c.canvas.withValues(alpha: isLight ? 0.96 : 0.88),
+                  c.canvas.withValues(alpha: isLight ? 0.86 : 0.66),
                   c.canvas.withValues(alpha: 0.0),
                 ],
                 stops: const <double>[0.0, 0.74, 1.0],

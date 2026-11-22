@@ -525,7 +525,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                                             ? '无法访问 ${_current.endpoint}'
                                             : _lastTestDetail,
                                         howToFix:
-                                            '核对 Endpoint 地址、端口与 API Key 是否正确，或切换其他服务商。',
+                                            '核对接口地址、端口与 API Key 是否正确，或切换其他服务商。',
                                         onRetry: _runTest,
                                       )),
                           )
@@ -1188,13 +1188,13 @@ class _ProvidersPageState extends State<ProvidersPage> {
               compact: true,
               items: const <OxSegmentItem<String>>[
                 OxSegmentItem(value: 'auto', label: '自动'),
-                OxSegmentItem(value: 'none', label: 'none'),
-                OxSegmentItem(value: 'minimal', label: 'minimal'),
-                OxSegmentItem(value: 'low', label: 'low'),
-                OxSegmentItem(value: 'medium', label: 'medium'),
-                OxSegmentItem(value: 'high', label: 'high'),
-                OxSegmentItem(value: 'xhigh', label: 'xhigh'),
-                OxSegmentItem(value: 'max', label: 'max'),
+                OxSegmentItem(value: 'none', label: '关闭'),
+                OxSegmentItem(value: 'minimal', label: '极简'),
+                OxSegmentItem(value: 'low', label: '低'),
+                OxSegmentItem(value: 'medium', label: '中'),
+                OxSegmentItem(value: 'high', label: '高'),
+                OxSegmentItem(value: 'xhigh', label: '极高'),
+                OxSegmentItem(value: 'max', label: '最大'),
               ],
               selectedValue: _thinkingLevel,
               onChanged: (level) {
@@ -1297,7 +1297,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
             if (_temperature != null) ...[
               const SizedBox(height: 6),
               OxParameterSlider(
-                label: 'Temperature',
+                label: '当前温度',
                 value: _temperature!.clamp(0.0, 2.0),
                 min: 0.0,
                 max: 2.0,
@@ -1346,7 +1346,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
             if (_topP != null) ...[
               const SizedBox(height: 6),
               OxParameterSlider(
-                label: 'Top P',
+                label: '当前阈值',
                 value: _topP!.clamp(0.05, 1.0),
                 min: 0.05,
                 max: 1.0,
