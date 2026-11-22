@@ -96,6 +96,86 @@ class WallpaperPanel extends StatelessWidget {
             ],
           ),
           SizedBox(height: sp.sm),
+          Row(
+            children: [
+              for (var i = 0; i < _presets.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: Builder(
+                    builder: (_) {
+                      final p = _presets[i];
+                      final selected = customPath == null &&
+                          _normalizePresetLabel(config.wallpaperPreset) == p;
+                      final gradient = switch (p) {
+                        '纸张纹理' => const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xFFFAF8F4),
+                              Color(0xFFEFEAE0),
+                            ],
+                          ),
+                        '深色渐变' => const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xFF1A2236),
+                              Color(0xFF0A0D14),
+                            ],
+                          ),
+                        '浅灰纹理' => const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xFFE7EAEF),
+                              Color(0xFFD5DBE3),
+                            ],
+                          ),
+                        _ => null,
+                      };
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => onChanged(
+                          config.copyWith(
+                            wallpaperPreset: p,
+                            clearCustomWallpaperPath: true,
+                            extensions: <String, dynamic>{
+                              ...config.extensions,
+                              'unavailableWallpaperImage': null,
+                            },
+                          ),
+                        ),
+                        child: Container(
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: gradient == null ? t.colors.canvas : null,
+                            gradient: gradient,
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(
+                              color: selected
+                                  ? t.colors.brandPrimary
+                                  : t.colors.borderDefault,
+                              width: selected ? 2.0 : 0.9,
+                            ),
+                          ),
+                          alignment: Alignment.bottomRight,
+                          padding: const EdgeInsets.all(4),
+                          child: selected
+                              ? Icon(
+                                  Icons.check_circle_rounded,
+                                  size: 13,
+                                  color: t.colors.brandPrimary,
+                                )
+                              : null,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+          SizedBox(height: sp.sm),
           OxChoiceChipGroup<String>(
             items: _presets
                 .map((p) => OxSegmentItem<String>(value: p, label: p))

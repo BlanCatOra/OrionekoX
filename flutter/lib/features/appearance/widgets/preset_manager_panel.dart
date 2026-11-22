@@ -50,6 +50,26 @@ class PresetManagerPanel extends StatelessWidget {
     };
   }
 
+  ({Color canvas, Color card, Color accent, Color ink}) _variantSwatch(
+    OxThemeVariant variant,
+  ) {
+    final tokens = OxThemes.of(variant);
+    return (
+      canvas: tokens.colors.canvas,
+      card: tokens.colors.surfaceElevated,
+      accent: tokens.colors.brandPrimary,
+      ink: tokens.colors.contentPrimary,
+    );
+  }
+
+  void _selectTheme(OxThemeVariant variant) {
+    if (onSelectVariant != null) {
+      onSelectVariant!(variant);
+    } else {
+      themeController.select(variant);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -66,6 +86,100 @@ class PresetManagerPanel extends StatelessWidget {
             children: [
               Text('预设主题', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
+              Row(
+                children: [
+                  for (var i = 0; i < OxThemeVariant.values.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: Builder(
+                        builder: (_) {
+                          final variant = OxThemeVariant.values[i];
+                          final active = variant == selectedVariant;
+                          final sw = _variantSwatch(variant);
+                          return Semantics(
+                            button: true,
+                            selected: active,
+                            label: '预览主题 ${_variantLabel(variant)}',
+                            child: OxPressScale(
+                              pressedScale: 0.95,
+                              onTap: () => _selectTheme(variant),
+                              child: AnimatedContainer(
+                                duration:
+                                    OxMotionScope.of(context).microDuration,
+                                height: 42,
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: sw.canvas,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: active
+                                        ? t.colors.brandPrimary
+                                        : t.colors.borderDefault,
+                                    width: active ? 2.0 : 0.9,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Container(
+                                          width: 10,
+                                          height: 10,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: sw.accent,
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        if (active)
+                                          Icon(
+                                            Icons.check_circle_rounded,
+                                            size: 12,
+                                            color: sw.accent,
+                                          ),
+                                      ],
+                                    ),
+                                    Container(
+                                      height: 12,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: sw.card,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Container(
+                                          width: 24,
+                                          height: 3,
+                                          decoration: BoxDecoration(
+                                            color: sw.ink.withValues(
+                                              alpha: 0.55,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              2,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              SizedBox(height: sp.sm),
               OxSegmentedControl<OxThemeVariant>(
                 items: OxThemeVariant.values
                     .map(
@@ -76,18 +190,12 @@ class PresetManagerPanel extends StatelessWidget {
                     )
                     .toList(),
                 selectedValue: selectedVariant,
-                onChanged: (variant) {
-                  if (onSelectVariant != null) {
-                    onSelectVariant!(variant);
-                  } else {
-                    themeController.select(variant);
-                  }
-                },
+                onChanged: _selectTheme,
               ),
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         OxCard(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -98,6 +206,19 @@ class PresetManagerPanel extends StatelessWidget {
                 SizedBox(height: sp.sm),
                 ...customPresets.map(
                   (preset) => OxListTile(
+                    leading: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: Color(preset.config.accentHex),
+                        borderRadius: BorderRadius.circular(
+                          (preset.config.customRadius * 0.5).clamp(4.0, 12.0),
+                        ),
+                        border: Border.all(
+                          color: t.colors.borderStrong.withValues(alpha: 0.35),
+                        ),
+                      ),
+                    ),
                     title: preset.name,
                     subtitle:
                         '圆角 ${preset.config.customRadius.round()}dp · ${preset.config.uiFontFamily}',
@@ -111,7 +232,7 @@ class PresetManagerPanel extends StatelessWidget {
                           onPressed: () => onApplyCustomPreset(preset),
                         ),
                         OxButton(
-                          label: '删',
+                          label: '删除',
                           tone: OxButtonTone.ghost,
                           size: OxButtonSize.compact,
                           onPressed: () async {

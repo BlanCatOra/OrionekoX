@@ -256,7 +256,28 @@ class TypographyMotionPanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('字体与排版', style: t.typography.sectionTitle),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('字体与排版', style: t.typography.sectionTitle),
+                  ),
+                  if ((config.fontScale - 1.0).abs() > 0.02 ||
+                      (config.lineHeight - 1.6).abs() > 0.02 ||
+                      config.fontWeightValue != 400)
+                    OxButton(
+                      label: '恢复默认',
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: () => onChanged(
+                        config.copyWith(
+                          fontScale: 1.0,
+                          lineHeight: 1.6,
+                          fontWeightValue: 400,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
               SizedBox(height: sp.sm),
               Container(
                 width: double.infinity,
@@ -264,6 +285,7 @@ class TypographyMotionPanel extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: t.colors.surfaceSubtle,
                   borderRadius: t.radius.controlBorderRadius,
+                  border: Border.all(color: t.colors.borderSubtle),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -281,6 +303,42 @@ class TypographyMotionPanel extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+              SizedBox(height: sp.sm),
+              OxChoiceChipGroup<String>(
+                scrollable: false,
+                compact: true,
+                items: const <OxSegmentItem<String>>[
+                  OxSegmentItem(value: 'compact', label: '紧凑信息'),
+                  OxSegmentItem(value: 'standard', label: '标准均衡'),
+                  OxSegmentItem(value: 'reading', label: '舒朗阅读'),
+                  OxSegmentItem(value: 'large', label: '长辈大字'),
+                ],
+                selectedValue: config.fontScale <= 0.93
+                    ? 'compact'
+                    : (config.fontScale >= 1.28
+                        ? 'large'
+                        : (config.fontScale >= 1.10 ? 'reading' : 'standard')),
+                onChanged: (preset) {
+                  switch (preset) {
+                    case 'compact':
+                      onChanged(
+                        config.copyWith(fontScale: 0.90, lineHeight: 1.45),
+                      );
+                    case 'reading':
+                      onChanged(
+                        config.copyWith(fontScale: 1.15, lineHeight: 1.75),
+                      );
+                    case 'large':
+                      onChanged(
+                        config.copyWith(fontScale: 1.35, lineHeight: 1.80),
+                      );
+                    default:
+                      onChanged(
+                        config.copyWith(fontScale: 1.00, lineHeight: 1.60),
+                      );
+                  }
+                },
               ),
               if (fontNote != null) ...[
                 SizedBox(height: sp.xs),
