@@ -60,6 +60,12 @@ class OxStatusBanner extends StatelessWidget {
             .where((e) => e.isNotEmpty)
             .toList();
 
+    final double bodySize = t.typography.body.fontSize ?? 15.0;
+    final double titleSize = (bodySize * 0.94).clamp(12.5, 22.0);
+    final double msgSize = (bodySize * 0.87).clamp(11.5, 20.0);
+    final double rowSize = (bodySize * 0.83).clamp(11.0, 19.0);
+    final double prefixWidth = (74.0 * (bodySize / 15.0)).clamp(72.0, 112.0);
+
     return Semantics(
       container: true,
       liveRegion: tone == OxStatusTone.error || tone == OxStatusTone.warning,
@@ -87,7 +93,7 @@ class OxStatusBanner extends StatelessWidget {
                   child: Text(
                     title,
                     style: t.typography.body.copyWith(
-                      fontSize: 14.0,
+                      fontSize: titleSize,
                       fontWeight: FontWeight.w600,
                       height: 1.35,
                       color: c.contentPrimary,
@@ -101,7 +107,7 @@ class OxStatusBanner extends StatelessWidget {
               Text(
                 lines.first,
                 style: t.typography.bodyMuted.copyWith(
-                  fontSize: 13.0,
+                  fontSize: msgSize,
                   height: 1.6,
                   color: c.contentSecondary,
                 ),
@@ -125,11 +131,12 @@ class OxStatusBanner extends StatelessWidget {
                   child: _buildStructuredLine(
                     lines[i],
                     t.typography.bodyMuted.copyWith(
-                      fontSize: 12.5,
+                      fontSize: rowSize,
                       height: 1.55,
                       color: c.contentSecondary,
                     ),
                     c.contentPrimary,
+                    prefixWidth: prefixWidth,
                   ),
                 ),
               ],
@@ -167,21 +174,23 @@ class OxStatusBanner extends StatelessWidget {
   Widget _buildStructuredLine(
     String line,
     TextStyle bodyStyle,
-    Color labelColor,
-  ) {
+    Color labelColor, {
+    double prefixWidth = 74.0,
+  }) {
     final colonIndex = line.indexOf('：');
     if (colonIndex > 0 && colonIndex <= 8) {
       final prefix = line.substring(0, colonIndex);
       final rest = line.substring(colonIndex + 1).trim();
+      final subSize = ((bodyStyle.fontSize ?? 12.5) * 0.96).clamp(10.5, 18.0);
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           SizedBox(
-            width: 74,
+            width: prefixWidth,
             child: Text(
               prefix,
               style: bodyStyle.copyWith(
-                fontSize: 12.0,
+                fontSize: subSize,
                 color: labelColor,
                 fontWeight: FontWeight.w600,
               ),
@@ -191,7 +200,7 @@ class OxStatusBanner extends StatelessWidget {
           Expanded(
             child: Text(
               rest,
-              style: bodyStyle.copyWith(fontSize: 12.0, height: 1.5),
+              style: bodyStyle.copyWith(fontSize: subSize, height: 1.5),
             ),
           ),
         ],

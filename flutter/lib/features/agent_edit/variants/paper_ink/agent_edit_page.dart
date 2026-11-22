@@ -269,7 +269,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
 
   void _openQuizForThisAgent() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      OxPageRoute<void>(
         builder: (_) => PersonalityQuizPage(
           providers: widget.providers,
           agentId: widget.agentId,

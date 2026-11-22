@@ -188,8 +188,15 @@ class _OxButtonState extends State<OxButton>
     final bool useChamfer =
         widget.tone == OxButtonTone.primary && t.id == 'terminal_mono';
 
+    final double bodySize = t.typography.body.fontSize ?? 15.0;
+    final double resolvedFontSize =
+        (isCompact ? bodySize * 0.87 : bodySize * 0.93).clamp(11.5, 22.0);
+    final double resolvedIconSize =
+        (isCompact ? resolvedFontSize * 1.08 : resolvedFontSize * 1.14)
+            .clamp(13.5, 22.0);
+
     final TextStyle labelStyle = t.typography.body.copyWith(
-      fontSize: isCompact ? 13.0 : 14.0,
+      fontSize: resolvedFontSize,
       height: 1.25,
       fontWeight: FontWeight.w600,
       letterSpacing: 0.1,
@@ -247,7 +254,7 @@ class _OxButtonState extends State<OxButton>
           ] else if (widget.icon != null) ...<Widget>[
             Icon(
               widget.icon,
-              size: isCompact ? 14.0 : t.components.iconSm,
+              size: resolvedIconSize,
               color: fg,
             ),
             SizedBox(width: sp.xs + 2),

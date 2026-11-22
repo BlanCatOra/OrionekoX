@@ -259,7 +259,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 subtitle: '名称、模型与系统提示词',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  OxPageRoute<void>(
                     builder: (_) => AgentEditVariantsPage(
                       providers: providers,
                       agentId: targetAgentId,
@@ -277,7 +277,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 subtitle: '分段提示词、变量插入与实时预览',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  OxPageRoute<void>(
                     builder: (_) => PersonaEditorPage(providers: providers),
                   ),
                 ),
@@ -293,7 +293,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   subtitle: '宿主桥接地址、鉴权与后端能力',
                   showChevron: true,
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
+                    OxPageRoute<void>(
                       builder: (_) => HarnessConnectionPage(
                         providers: providers!,
                         agentId: targetAgentId,
@@ -312,7 +312,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  OxPageRoute<void>(
                     builder: (_) => AgentStatsPage(
                       providers: providers,
                       runtime: widget.runtime,

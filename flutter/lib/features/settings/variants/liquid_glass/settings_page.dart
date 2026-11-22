@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'agent_list_page.dart';
 import 'widgets/settings_group.dart';
 import 'widgets/settings_row.dart';
+import 'package:orionekox/core/widgets/ox_page_route.dart';
 
 class LiquidGlassSettingsPage extends StatefulWidget {
   const LiquidGlassSettingsPage({super.key});
@@ -65,7 +66,7 @@ class _LiquidGlassSettingsPageState extends State<LiquidGlassSettingsPage> {
           valueText: '2 位在线',
           onTap: () => Navigator.push(
             context,
-            MaterialPageRoute<void>(
+            OxPageRoute<void>(
               builder: (_) => const GlassAgentListPage(),
             ),
           ),

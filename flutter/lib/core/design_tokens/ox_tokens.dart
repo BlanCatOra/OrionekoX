@@ -871,6 +871,12 @@ class OxThemeTokens extends ThemeExtension<OxThemeTokens> {
       glass: t < 0.5 ? glass : other.glass,
       components: t < 0.5 ? components : other.components,
       motion: t < 0.5 ? motion : other.motion,
+      canvasGradient: LinearGradient.lerp(
+        canvasGradient,
+        other.canvasGradient,
+        t,
+      ),
+      cardShadows: BoxShadow.lerpList(cardShadows, other.cardShadows, t),
     );
   }
 }

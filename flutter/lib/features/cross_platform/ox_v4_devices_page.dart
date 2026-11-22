@@ -727,7 +727,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
               title: 'Shizuku 与系统权限通道',
               showChevron: true,
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+                OxPageRoute<void>(
                   builder: (_) => PermissionsPage(providers: widget.providers),
                 ),
               ),
@@ -742,7 +742,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
               showChevron: true,
               showDivider: false,
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+                OxPageRoute<void>(
                   builder: (_) => CrossPlatformPage(
                     providers: widget.providers,
                     discovery: widget.discovery,

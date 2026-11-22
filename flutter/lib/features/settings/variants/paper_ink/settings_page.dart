@@ -5,6 +5,7 @@ import 'package:orionekox/features/tools/tools_page.dart';
 import 'agent_list_page.dart';
 import 'widgets/settings_group.dart';
 import 'widgets/settings_row.dart';
+import 'package:orionekox/core/widgets/ox_page_route.dart';
 
 class PaperInkSettingsPage extends StatefulWidget {
   const PaperInkSettingsPage({super.key, this.providers});
@@ -22,7 +23,7 @@ class _PaperInkSettingsPageState extends State<PaperInkSettingsPage> {
   /// 打开工具与 MCP 页面，带上全局状态容器。
   void _openTools(BuildContext context) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      OxPageRoute<void>(
         builder: (_) => ToolsPage(providers: widget.providers),
       ),
     );
@@ -85,7 +86,7 @@ class _PaperInkSettingsPageState extends State<PaperInkSettingsPage> {
           valueText: '2 个已配置',
           onTap: () => Navigator.push(
             context,
-            MaterialPageRoute<void>(
+            OxPageRoute<void>(
               builder: (_) => const PaperInkAgentListPage(),
             ),
           ),

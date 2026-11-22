@@ -141,7 +141,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
 
   void _openEditPage(OxAgentSummary agent) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      OxPageRoute<void>(
         builder: (_) => PaperInkAgentEditPage(
           initialName: agent.name,
           initialPrompt: agent.systemPrompt,
@@ -177,7 +177,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
 
   void _openQuizForAgent(OxAgentSummary agent) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      OxPageRoute<void>(
         builder: (_) => PersonalityQuizPage(
           providers: widget.providers,
           agentId: agent.id,

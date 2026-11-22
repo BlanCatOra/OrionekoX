@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
@@ -154,7 +155,7 @@ abstract final class OxDialog {
     final t = OxThemeScope.of(context);
     final motion = OxMotionScope.of(context);
     final sp = t.spacing;
-    final radius = BorderRadius.circular(22);
+    final radius = BorderRadius.circular((t.radius.lg + 6).clamp(8.0, 28.0));
 
     final result = await _showStyledDialog<bool>(
       context: context,
@@ -234,7 +235,7 @@ abstract final class OxDialog {
     final t = OxThemeScope.of(context);
     final motion = OxMotionScope.of(context);
     final sp = t.spacing;
-    final radius = BorderRadius.circular(22);
+    final radius = BorderRadius.circular((t.radius.lg + 6).clamp(8.0, 28.0));
 
     await _showStyledDialog<void>(
       context: context,
@@ -292,7 +293,7 @@ abstract final class OxDialog {
     final t = OxThemeScope.of(context);
     final motion = OxMotionScope.of(context);
     final sp = t.spacing;
-    final radius = BorderRadius.circular(22);
+    final radius = BorderRadius.circular((t.radius.lg + 6).clamp(8.0, 28.0));
 
     return _showStyledDialog<String>(
       context: context,
@@ -369,7 +370,9 @@ abstract final class OxSheet {
     final hostSafeBottom = MediaQuery.viewPaddingOf(context).bottom;
     final c = t.colors;
     final sp = t.spacing;
-    const sheetRadius = BorderRadius.vertical(top: Radius.circular(24));
+    final sheetRadius = BorderRadius.vertical(
+      top: Radius.circular((t.radius.lg + 10).clamp(10.0, 32.0)),
+    );
     final scrim = c.surfaceOverlay.withValues(
       alpha: (t.glass.overlayScrimOpacity * 0.72).clamp(0.32, 0.74),
     );
@@ -445,25 +448,12 @@ abstract final class OxSheet {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            Semantics(
-                              button: true,
-                              label: '关闭面板',
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => Navigator.of(sheetContext).pop(),
-                                child: Container(
-                                  constraints: const BoxConstraints(
-                                    minWidth: 40,
-                                    minHeight: 40,
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Icon(
-                                    Icons.close,
-                                    size: t.components.iconMd,
-                                    color: c.inkMuted,
-                                  ),
-                                ),
-                              ),
+                            OxIconButton(
+                              icon: Icons.close_rounded,
+                              semanticLabel: '关闭面板',
+                              color: c.inkMuted,
+                              iconSize: t.components.iconMd,
+                              onPressed: () => Navigator.of(sheetContext).pop(),
                             ),
                           ],
                         ),
@@ -500,6 +490,7 @@ abstract final class OxToast {
     final c = t.colors;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
+    final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
 
     final (Color accent, IconData? icon) = switch (tone) {
       OxToastTone.info => (c.borderStrong, null),
@@ -512,11 +503,12 @@ abstract final class OxToast {
     messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
+        elevation: 6,
         margin: EdgeInsets.fromLTRB(
           t.spacing.pageHorizontal,
           0,
           t.spacing.pageHorizontal,
-          14,
+          14 + (bottomSafe > 0 ? 4 : 0),
         ),
         duration: duration,
         backgroundColor: c.surfaceElevated,

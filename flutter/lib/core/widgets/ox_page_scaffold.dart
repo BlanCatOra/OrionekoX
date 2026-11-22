@@ -1,10 +1,12 @@
 import 'dart:async' show unawaited;
 
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_unsaved_guard.dart';
 
 /// 供 OxShell 向下传递二级路由返回回调，使 OxPageScaffold 及自建顶栏页在壳内也能显示返回箭头。
@@ -30,12 +32,14 @@ class OxShellPopScope extends InheritedWidget {
 }
 
 /// 统一二级页面顶栏返回控件，自动兼容 [Navigator]、[OxShellPopScope] 与 [OxPopGuardScope]。
-class OxTopBarBackAction extends StatelessWidget {
+///
+/// 始终保证 ≥44×44dp 触控热区，并在按压时提供物理弹簧反馈与轻触震动。
+class OxTopBarBackAction extends StatefulWidget {
   const OxTopBarBackAction({
     super.key,
     this.onBack,
     this.color,
-    this.rightSpacing = 6.0,
+    this.rightSpacing = 4.0,
   });
 
   final VoidCallback? onBack;
@@ -72,44 +76,132 @@ class OxTopBarBackAction extends StatelessWidget {
     VoidCallback? onBack,
   }) {
     if (onBack == null && !canPopContext(context)) return null;
-    final c = color ?? OxThemeScope.of(context).colors.contentPrimary;
-    return Semantics(
-      button: true,
-      label: '返回',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(22),
-        onTap: onBack ?? () => unawaited(popContext(context)),
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: OxIcon(OxIconGlyph.back, size: 20, color: c),
-          ),
-        ),
-      ),
+    return OxTopBarBackAction(
+      onBack: onBack,
+      color: color,
+      rightSpacing: 0.0,
     );
   }
 
   @override
+  State<OxTopBarBackAction> createState() => _OxTopBarBackActionState();
+}
+
+class _OxTopBarBackActionState extends State<OxTopBarBackAction>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _scaleCtrl;
+  bool _pressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scaleCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
+  }
+
+  @override
+  void dispose() {
+    _scaleCtrl.dispose();
+    super.dispose();
+  }
+
+  void _pressDown(OxMotionConfig motion) {
+    setState(() => _pressed = true);
+    if (!motion.physicsEnabled) {
+      _scaleCtrl.value = 1.0;
+      return;
+    }
+    _scaleCtrl.animateTo(
+      0.90,
+      duration: motion.microDuration,
+      curve: OxMotionSpec.microCurve,
+    );
+  }
+
+  void _release(OxMotionConfig motion) {
+    if (_pressed) {
+      setState(() => _pressed = false);
+    }
+    if (!motion.physicsEnabled) {
+      _scaleCtrl.value = 1.0;
+      return;
+    }
+    _scaleCtrl.animateWith(
+      SpringSimulation(OxMotionSpec.tactileSpring, _scaleCtrl.value, 1.0, 0.45),
+    );
+  }
+
+  void _handleTap(BuildContext context, OxMotionConfig motion) {
+    OxHaptics.trigger(OxHapticKind.tap, enabled: motion.hapticsEnabled);
+    if (widget.onBack != null) {
+      widget.onBack!();
+    } else {
+      unawaited(OxTopBarBackAction.popContext(context));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final canPop = onBack != null || canPopContext(context);
+    final canPop =
+        widget.onBack != null || OxTopBarBackAction.canPopContext(context);
     if (!canPop) return const SizedBox.shrink();
-    final c = color ?? OxThemeScope.of(context).colors.contentPrimary;
+    final t = OxThemeScope.of(context);
+    final c = widget.color ?? t.colors.contentPrimary;
+    final motion = OxMotionScope.of(context);
+    final isDark = t.brightness == Brightness.dark;
 
     return Padding(
-      padding: EdgeInsets.only(right: rightSpacing),
+      padding: EdgeInsets.only(right: widget.rightSpacing),
       child: Semantics(
         button: true,
         label: '返回',
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onBack ?? () => unawaited(popContext(context)),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 44),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              widthFactor: 1.0,
-              child: OxIcon(OxIconGlyph.back, size: 20, color: c),
+        onTap: () => _handleTap(context, motion),
+        child: ExcludeSemantics(
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: t.radius.controlBorderRadius,
+              splashColor: t.colors.contentPrimary.withValues(
+                alpha: isDark ? 0.10 : 0.06,
+              ),
+              highlightColor: t.colors.contentPrimary.withValues(
+                alpha: isDark ? 0.08 : 0.04,
+              ),
+              onTapDown: (_) => _pressDown(motion),
+              onTapUp: (_) => _release(motion),
+              onTapCancel: () => _release(motion),
+              onTap: () => _handleTap(context, motion),
+              child: SizedBox(
+                width: 44.0,
+                height: 44.0,
+                child: Center(
+                  child: AnimatedBuilder(
+                    animation: _scaleCtrl,
+                    builder: (context, child) {
+                      final s = motion.physicsEnabled
+                          ? _scaleCtrl.value.clamp(0.84, 1.08)
+                          : 1.0;
+                      if ((s - 1.0).abs() < 0.0005) return child!;
+                      return Transform.scale(scale: s, child: child);
+                    },
+                    child: AnimatedContainer(
+                      duration: motion.microDuration,
+                      curve: OxMotionSpec.microCurve,
+                      width: 36.0,
+                      height: 36.0,
+                      decoration: BoxDecoration(
+                        color: _pressed
+                            ? t.colors.contentPrimary
+                                .withValues(alpha: isDark ? 0.12 : 0.07)
+                            : const Color(0x00000000),
+                        borderRadius: t.radius.controlBorderRadius,
+                      ),
+                      child: Center(
+                        child: OxIcon(OxIconGlyph.back, size: 20, color: c),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -118,8 +210,8 @@ class OxTopBarBackAction extends StatelessWidget {
   }
 }
 
-/// 统一二级页面脚手架：语义令牌顶栏、返回守卫衔接与标准下拉刷新支持。
-class OxPageScaffold extends StatelessWidget {
+/// 统一二级页面脚手架：语义令牌顶栏、滚动感知分割线、返回守卫衔接与标准下拉刷新支持。
+class OxPageScaffold extends StatefulWidget {
   const OxPageScaffold({
     super.key,
     required this.title,
@@ -142,13 +234,38 @@ class OxPageScaffold extends StatelessWidget {
   final List<Widget> children;
 
   @override
+  State<OxPageScaffold> createState() => _OxPageScaffoldState();
+}
+
+class _OxPageScaffoldState extends State<OxPageScaffold> {
+  final ValueNotifier<bool> _scrolled = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _scrolled.dispose();
+    super.dispose();
+  }
+
+  bool _handleScroll(ScrollNotification notification) {
+    if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
+      final isScrolled = notification.metrics.pixels > 2.0;
+      if (_scrolled.value != isScrolled) {
+        _scrolled.value = isScrolled;
+      }
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final isTerminal = t.id == 'terminal_mono';
 
     final listView = ListView(
-      physics: onRefresh != null ? const AlwaysScrollableScrollPhysics() : null,
+      physics: widget.onRefresh != null
+          ? const AlwaysScrollableScrollPhysics()
+          : null,
       padding: EdgeInsets.fromLTRB(
         sp.pageHorizontal,
         sp.pageHorizontal,
@@ -156,21 +273,24 @@ class OxPageScaffold extends StatelessWidget {
         sp.pageHorizontal,
       ),
       children: <Widget>[
-        ...children,
+        ...widget.children,
         SizedBox(
           height: OxKeyboardGeometry.of(context).scrollBottomPadding(sp.xl),
         ),
       ],
     );
 
-    final Widget scrollBody = onRefresh == null
-        ? listView
-        : RefreshIndicator(
-            color: t.colors.brandPrimary,
-            backgroundColor: t.colors.surfaceElevated,
-            onRefresh: onRefresh!,
-            child: listView,
-          );
+    final Widget scrollBody = NotificationListener<ScrollNotification>(
+      onNotification: _handleScroll,
+      child: widget.onRefresh == null
+          ? listView
+          : RefreshIndicator(
+              color: t.colors.brandPrimary,
+              backgroundColor: t.colors.surfaceElevated,
+              onRefresh: widget.onRefresh!,
+              child: listView,
+            ),
+    );
 
     return SizedBox.expand(
       child: DecoratedBox(
@@ -236,72 +356,95 @@ class OxPageScaffold extends StatelessWidget {
   Widget _buildTopBar(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
+    final motion = OxMotionScope.of(context);
     final shellPop = OxShellPopScope.maybeOf(context);
     final navCanPop = Navigator.of(context).canPop();
-    final canPop = showBack &&
+    final canPop = widget.showBack &&
         (navCanPop || (shellPop != null && shellPop.canPop));
+    final hasBack = canPop || widget.onBack != null;
     final topPad = MediaQuery.paddingOf(context).top;
+    final isDark = t.brightness == Brightness.dark;
 
-    final inner = Container(
-      constraints: BoxConstraints(minHeight: 54 + topPad),
-      padding: EdgeInsets.fromLTRB(
-        sp.pageHorizontal,
-        topPad + 6,
-        sp.pageHorizontal,
-        6,
-      ),
-      decoration: BoxDecoration(
-        color: c.canvas,
-        border: Border(
-          bottom: BorderSide(
-            color: c.borderDefault.withValues(alpha: 0.65),
-            width: t.components.borderThin,
+    // 存在返回按钮时左侧收紧 8dp，使 44dp 触控热区内的图标左边缘与正文 20dp 基准线光学对齐。
+    final double leftPad = hasBack
+        ? (sp.pageHorizontal - 8.0).clamp(8.0, sp.pageHorizontal)
+        : sp.pageHorizontal;
+
+    final Widget row = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: <Widget>[
+        if (hasBack)
+          OxTopBarBackAction(
+            onBack: widget.onBack,
+            color: c.contentPrimary,
+            rightSpacing: 2.0,
           ),
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          if (canPop || onBack != null)
-            OxTopBarBackAction(
-              onBack: onBack,
-              color: c.contentPrimary,
-              rightSpacing: 4.0,
-            ),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                widget.title,
+                style: t.typography.topBarTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (widget.showSubtitle &&
+                  widget.subtitle != null &&
+                  widget.subtitle!.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 2),
                 Text(
-                  title,
-                  style: t.typography.topBarTitle,
+                  widget.subtitle!,
+                  style: t.typography.topBarSubtitle.copyWith(
+                    color: c.contentSecondary,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (showSubtitle && subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    style: t.typography.topBarSubtitle.copyWith(
-                      color: c.contentSecondary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
-          if (trailing != null) ...<Widget>[
-            SizedBox(width: sp.sm),
-            trailing!,
-          ],
+        ),
+        if (widget.trailing != null) ...<Widget>[
+          SizedBox(width: sp.sm),
+          widget.trailing!,
         ],
-      ),
+      ],
     );
 
-    return RepaintBoundary(child: inner);
+    return RepaintBoundary(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _scrolled,
+        child: row,
+        builder: (context, isScrolled, child) {
+          final borderAlpha = isScrolled
+              ? (isDark ? 0.78 : 0.72)
+              : (isDark ? 0.24 : 0.22);
+          return AnimatedContainer(
+            duration: motion.microDuration,
+            curve: OxMotionSpec.standardCurve,
+            constraints: BoxConstraints(minHeight: 54 + topPad),
+            padding: EdgeInsets.fromLTRB(
+              leftPad,
+              topPad + 5,
+              sp.pageHorizontal,
+              5,
+            ),
+            decoration: BoxDecoration(
+              color: c.canvas,
+              border: Border(
+                bottom: BorderSide(
+                  color: c.borderDefault.withValues(alpha: borderAlpha),
+                  width: t.components.borderThin,
+                ),
+              ),
+            ),
+            child: child,
+          );
+        },
+      ),
+    );
   }
 }
 

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'widgets/agent_row.dart';
 import 'widgets/agent_detail_page.dart';
+import 'package:orionekox/core/widgets/ox_page_route.dart';
 
 class GlassAgentListPage extends StatelessWidget {
   const GlassAgentListPage({super.key});
@@ -44,7 +45,7 @@ class GlassAgentListPage extends StatelessWidget {
             tooltip: '新建 Agent',
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute<void>(
+              OxPageRoute<void>(
                 builder: (_) => const GlassNewAgentWizard(),
               ),
             ),
@@ -58,7 +59,7 @@ class GlassAgentListPage extends StatelessWidget {
           agent: _agents[index],
           onTap: () => Navigator.push(
             context,
-            MaterialPageRoute<void>(
+            OxPageRoute<void>(
               builder: (_) => GlassAgentDetailPage(agent: _agents[index]),
             ),
           ),

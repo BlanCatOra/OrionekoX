@@ -2,10 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
-/// 带语义说明与默认值重置能力的统一参数滑块控件。
+/// 带语义说明、可选渐变轨道与默认值重置能力的统一参数滑块控件。
 ///
-/// 避免仅暴露裸露数字：始终展示参数名称、格式化数值与人类可读的作用说明，
-/// 可选提供「恢复默认」快捷操作。
+/// 避免仅暴露裸露数字：始终展示参数名称、等宽对齐格式化数值与人类可读的作用说明，
+/// 可选提供「重置默认」快捷操作（≥36dp 视觉 / ≥44dp 触控高度）以及光谱/渐变轨道。
 class OxParameterSlider extends StatelessWidget {
   const OxParameterSlider({
     super.key,
@@ -15,11 +15,13 @@ class OxParameterSlider extends StatelessWidget {
     required this.max,
     required this.onChanged,
     required this.valueLabel,
+    this.onChangeEnd,
     this.description = '',
     this.divisions,
     this.defaultValue,
     this.sliderKey,
     this.activeColor,
+    this.trackGradient,
     this.lowHint,
     this.highHint,
   });
@@ -29,6 +31,7 @@ class OxParameterSlider extends StatelessWidget {
   final double min;
   final double max;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
 
   /// 当前数值的格式化展示文本（如 `0.30`、`1.20x`、`14dp`）。
   final String valueLabel;
@@ -45,6 +48,10 @@ class OxParameterSlider extends StatelessWidget {
   final Key? sliderKey;
 
   final Color? activeColor;
+
+  /// 可选全轨道渐变（如色相彩虹条、饱和度/亮度滑块）。
+  final LinearGradient? trackGradient;
+
   final String? lowHint;
   final String? highHint;
 
@@ -63,6 +70,14 @@ class OxParameterSlider extends StatelessWidget {
             ? Color.lerp(c.brandPrimary, c.accentInk, 0.35)!
             : c.brandPrimary);
 
+    final double bodySize = t.typography.body.fontSize ?? 15.0;
+    final double labelFontSize = (bodySize * 0.90).clamp(12.0, 20.0);
+    final double valueFontSize =
+        (t.typography.mono.fontSize ?? 13.0).clamp(11.5, 19.0);
+    final double hintFontSize =
+        ((t.typography.topBarSubtitle.fontSize ?? 12.0) * 1.02)
+            .clamp(11.0, 17.0);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -73,7 +88,7 @@ class OxParameterSlider extends StatelessWidget {
               child: Text(
                 label,
                 style: t.typography.label.copyWith(
-                  fontSize: 13.5,
+                  fontSize: labelFontSize,
                   fontWeight: FontWeight.w600,
                   color: c.contentPrimary,
                 ),
@@ -92,17 +107,25 @@ class OxParameterSlider extends StatelessWidget {
                       OxHapticKind.select,
                       enabled: motion.hapticsEnabled,
                     );
-                    onChanged(defaultValue!.clamp(min, max).toDouble());
+                    final resetVal = defaultValue!.clamp(min, max).toDouble();
+                    onChanged(resetVal);
+                    onChangeEnd?.call(resetVal);
                   },
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: sp.xs + 2,
-                      vertical: sp.xxs,
-                    ),
-                    child: Text(
-                      '重置默认',
-                      style: t.typography.topBarSubtitle.copyWith(
-                        color: c.accentInk,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 36.0),
+                    child: Center(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: sp.sm,
+                          vertical: sp.xs,
+                        ),
+                        child: Text(
+                          '重置默认',
+                          style: t.typography.topBarSubtitle.copyWith(
+                            color: c.accentInk,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -116,7 +139,7 @@ class OxParameterSlider extends StatelessWidget {
               child: Text(
                 valueLabel,
                 style: t.typography.mono.copyWith(
-                  fontSize: 13.0,
+                  fontSize: valueFontSize,
                   fontWeight: FontWeight.w600,
                   color: c.contentPrimary,
                   height: 1.2,
@@ -141,14 +164,20 @@ class OxParameterSlider extends StatelessWidget {
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
             padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.0),
-            trackHeight: 4.5,
+            trackHeight: trackGradient != null ? 8.0 : 4.5,
+            trackShape: trackGradient != null
+                ? _OxGradientSliderTrackShape(
+                    gradient: trackGradient!,
+                    borderColor: c.borderStrong.withValues(alpha: 0.35),
+                  )
+                : const RoundedRectSliderTrackShape(),
             thumbShape: _OxRingSliderThumbShape(
-              radius: 8.5,
+              radius: trackGradient != null ? 9.5 : 8.5,
               ringColor: Color.alphaBlend(c.surface, c.canvas),
               ringWidth: 2.5,
               shadowColor: sliderAccent.withValues(alpha: 0.26),
             ),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 16.0),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 17.0),
             activeTrackColor: sliderAccent,
             inactiveTrackColor: c.controlTrack,
             thumbColor: sliderAccent,
@@ -161,6 +190,7 @@ class OxParameterSlider extends StatelessWidget {
             max: max,
             divisions: divisions,
             onChanged: onChanged,
+            onChangeEnd: onChangeEnd,
           ),
         ),
         if (lowHint != null || highHint != null)
@@ -168,34 +198,99 @@ class OxParameterSlider extends StatelessWidget {
             padding: const EdgeInsets.only(top: 2, bottom: 2),
             child: Row(
               children: <Widget>[
-                if (lowHint != null)
-                  Text(
-                    lowHint!,
-                    style: t.typography.topBarSubtitle.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: c.contentPrimary.withValues(
-                        alpha: t.brightness == Brightness.dark ? 0.80 : 0.78,
-                      ),
-                    ),
-                  ),
-                const Spacer(),
-                if (highHint != null)
-                  Text(
-                    highHint!,
-                    style: t.typography.topBarSubtitle.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: c.contentPrimary.withValues(
-                        alpha: t.brightness == Brightness.dark ? 0.80 : 0.78,
-                      ),
-                    ),
-                  ),
+                Expanded(
+                  child: lowHint == null
+                      ? const SizedBox.shrink()
+                      : Text(
+                          lowHint!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.start,
+                          style: t.typography.topBarSubtitle.copyWith(
+                            fontSize: hintFontSize,
+                            fontWeight: FontWeight.w500,
+                            color: c.contentPrimary.withValues(
+                              alpha: t.brightness == Brightness.dark
+                                  ? 0.80
+                                  : 0.78,
+                            ),
+                          ),
+                        ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: highHint == null
+                      ? const SizedBox.shrink()
+                      : Text(
+                          highHint!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: t.typography.topBarSubtitle.copyWith(
+                            fontSize: hintFontSize,
+                            fontWeight: FontWeight.w500,
+                            color: c.contentPrimary.withValues(
+                              alpha: t.brightness == Brightness.dark
+                                  ? 0.80
+                                  : 0.78,
+                            ),
+                          ),
+                        ),
+                ),
               ],
             ),
           ),
       ],
     );
+  }
+}
+
+class _OxGradientSliderTrackShape extends SliderTrackShape
+    with BaseSliderTrackShape {
+  const _OxGradientSliderTrackShape({
+    required this.gradient,
+    required this.borderColor,
+  });
+
+  final LinearGradient gradient;
+  final Color borderColor;
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required TextDirection textDirection,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isDiscrete = false,
+    bool isEnabled = false,
+    double additionalActiveTrackHeight = 0,
+  }) {
+    final trackRect = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    if (trackRect.width <= 0 || trackRect.height <= 0) return;
+    final rrect = RRect.fromRectAndRadius(
+      trackRect,
+      Radius.circular(trackRect.height / 2),
+    );
+    final fillPaint = Paint()
+      ..shader = gradient.createShader(trackRect)
+      ..style = PaintingStyle.fill;
+    context.canvas.drawRRect(rrect, fillPaint);
+
+    final borderPaint = Paint()
+      ..color = borderColor
+      ..strokeWidth = 0.8
+      ..style = PaintingStyle.stroke;
+    context.canvas.drawRRect(rrect, borderPaint);
   }
 }
 
@@ -234,7 +329,9 @@ class _OxRingSliderThumbShape extends SliderComponentShape {
     final canvas = context.canvas;
     final outerR = radius + ringWidth;
     final shadowPath = Path()
-      ..addOval(Rect.fromCircle(center: center + const Offset(0, 1.0), radius: outerR));
+      ..addOval(
+        Rect.fromCircle(center: center + const Offset(0, 1.0), radius: outerR),
+      );
     canvas.drawShadow(shadowPath, const Color(0x1F000000), 1.5, true);
     canvas.drawCircle(center, outerR, Paint()..color = ringColor);
     canvas.drawCircle(

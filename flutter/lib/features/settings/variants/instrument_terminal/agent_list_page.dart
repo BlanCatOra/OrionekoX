@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'widgets/agent_row.dart';
 import 'widgets/agent_detail_page.dart';
+import 'package:orionekox/core/widgets/ox_page_route.dart';
 
 class TerminalAgentListPage extends StatelessWidget {
   const TerminalAgentListPage({super.key});
@@ -46,7 +47,7 @@ class TerminalAgentListPage extends StatelessWidget {
             tooltip: '新建 Agent',
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute<void>(
+              OxPageRoute<void>(
                 builder: (_) => const TerminalNewAgentWizard(),
               ),
             ),
@@ -60,7 +61,7 @@ class TerminalAgentListPage extends StatelessWidget {
           agent: _agents[index],
           onTap: () => Navigator.push(
             context,
-            MaterialPageRoute<void>(
+            OxPageRoute<void>(
               builder: (_) => TerminalAgentDetailPage(agent: _agents[index]),
             ),
           ),

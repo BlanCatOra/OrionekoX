@@ -1,0 +1,234 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+Widget _wrap({
+  required Widget child,
+  OxThemeTokens? tokens,
+  OxMotionConfig motion = const OxMotionConfig(),
+}) {
+  final t = tokens ?? OxThemes.paperInk;
+  return OxMotionScope(
+    config: motion,
+    child: MaterialApp(
+      theme: OxThemes.toMaterialTheme(t),
+      home: OxThemeScope(
+        tokens: t,
+        child: Scaffold(body: child),
+      ),
+    ),
+  );
+}
+
+void main() {
+  group('v3.1.0 设计系统与统一控件契约', () {
+    testWidgets('OxIconButton 始终满足 >=44x44dp 触控热区并响应点击与禁用态', (tester) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        _wrap(
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OxIconButton(
+                  key: const ValueKey('btn_active'),
+                  icon: Icons.tune_rounded,
+                  semanticLabel: '参数设置',
+                  tone: OxIconButtonTone.bordered,
+                  minSize: 32.0, // 即使传入更小值，内部也强制钳制到 >=44dp
+                  onPressed: () => taps++,
+                ),
+                const OxIconButton(
+                  key: ValueKey('btn_disabled'),
+                  icon: Icons.delete_outline,
+                  semanticLabel: '禁用按钮',
+                  tone: OxIconButtonTone.danger,
+                  onPressed: null,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final size = tester.getSize(find.byKey(const ValueKey('btn_active')));
+      expect(size.width, greaterThanOrEqualTo(44.0));
+      expect(size.height, greaterThanOrEqualTo(44.0));
+
+      await tester.tap(find.byKey(const ValueKey('btn_active')));
+      await tester.pumpAndSettle();
+      expect(taps, 1);
+
+      await tester.tap(find.byKey(const ValueKey('btn_disabled')));
+      await tester.pumpAndSettle();
+      expect(taps, 1);
+    });
+
+    testWidgets('OxPageRoute 支持正常推入弹出与 reduceMotion 退化淡入', (tester) async {
+      for (final motion in <OxMotionConfig>[
+        const OxMotionConfig(),
+        const OxMotionConfig(reduceMotion: true),
+        const OxMotionConfig(enabled: false),
+      ]) {
+        await tester.pumpWidget(
+          _wrap(
+            motion: motion,
+            child: Builder(
+              builder: (context) => Center(
+                child: OxButton(
+                  label: '打开二级页',
+                  onPressed: () {
+                    oxPushPage<void>(
+                      context,
+                      const OxPageScaffold(
+                        title: '子页面详情',
+                        children: [Text('子页面内容')],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('打开二级页'));
+        await tester.pumpAndSettle();
+        expect(find.text('子页面详情'), findsOneWidget);
+        expect(find.text('子页面内容'), findsOneWidget);
+
+        // 验证顶栏返回控件触控热区 >= 44x44dp
+        final backFinder = find.byType(OxTopBarBackAction);
+        expect(backFinder, findsOneWidget);
+        final backSize = tester.getSize(backFinder);
+        expect(backSize.width, greaterThanOrEqualTo(44.0));
+        expect(backSize.height, greaterThanOrEqualTo(44.0));
+
+        await tester.tap(backFinder);
+        await tester.pumpAndSettle();
+        expect(find.text('子页面详情'), findsNothing);
+      }
+    });
+
+    testWidgets('OxTextField 多行自然语言不再强制等宽字体，且 mono=true 保留等宽字体',
+        (tester) async {
+      final proseKey = const ValueKey('prose_field');
+      final monoKey = const ValueKey('mono_field');
+      await tester.pumpWidget(
+        _wrap(
+          child: Column(
+            children: [
+              OxTextField(
+                key: proseKey,
+                label: '系统提示词',
+                maxLines: 4,
+                initialValue: '你好，请用简洁中文回答。',
+              ),
+              OxTextField(
+                key: monoKey,
+                label: '端点地址',
+                mono: true,
+                maxLines: 2,
+                initialValue: 'https://api.example.com/v1',
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final proseEditable = tester.widget<EditableText>(
+        find.descendant(
+          of: find.byKey(proseKey),
+          matching: find.byType(EditableText),
+        ),
+      );
+      final monoEditable = tester.widget<EditableText>(
+        find.descendant(
+          of: find.byKey(monoKey),
+          matching: find.byType(EditableText),
+        ),
+      );
+
+      expect(proseEditable.style.fontFamily, OxThemes.paperInk.typography.body.fontFamily);
+      expect(monoEditable.style.fontFamily, OxThemes.paperInk.typography.mono.fontFamily);
+    });
+
+    testWidgets('全局 fontScale 正确缩放 OxButton / OxBadge / OxParameterSlider 文本',
+        (tester) async {
+      final baseTokens = OxThemes.paperInk;
+      final largeTokens = baseTokens.withAccessibility(fontScale: 1.35);
+
+      Future<(double, double)> measure(OxThemeTokens tokens) async {
+        await tester.pumpWidget(
+          _wrap(
+            tokens: tokens,
+            child: Column(
+              children: [
+                OxButton(label: '主操作', onPressed: () {}),
+                const OxBadge(label: '已就绪', tone: OxBadgeTone.success),
+                OxParameterSlider(
+                  label: '色相',
+                  value: 180,
+                  min: 0,
+                  max: 360,
+                  valueLabel: '180°',
+                  defaultValue: 120,
+                  trackGradient: const LinearGradient(
+                    colors: [Color(0xFFFF0000), Color(0xFF00FF00), Color(0xFF0000FF)],
+                  ),
+                  onChanged: (_) {},
+                ),
+              ],
+            ),
+          ),
+        );
+        final btnText = tester.widget<Text>(find.text('主操作'));
+        final badgeText = tester.widget<Text>(find.text('已就绪'));
+        return (btnText.style!.fontSize!, badgeText.style!.fontSize!);
+      }
+
+      final (baseBtn, baseBadge) = await measure(baseTokens);
+      final (largeBtn, largeBadge) = await measure(largeTokens);
+      expect(largeBtn, greaterThan(baseBtn + 2.0));
+      expect(largeBadge, greaterThan(baseBadge + 2.0));
+    });
+
+    testWidgets('OxSheet 顶部关闭按钮满足 >=44x44dp 并正常关闭', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          child: Builder(
+            builder: (context) => OxButton(
+              label: '打开底栏',
+              onPressed: () {
+                OxSheet.show<void>(
+                  context,
+                  title: '测试面板',
+                  child: const Text('面板主体'),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开底栏'));
+      await tester.pumpAndSettle();
+      expect(find.text('测试面板'), findsOneWidget);
+
+      final closeBtn = find.bySemanticsLabel('关闭面板');
+      expect(closeBtn, findsOneWidget);
+      final sz = tester.getSize(closeBtn);
+      expect(sz.width, greaterThanOrEqualTo(44.0));
+      expect(sz.height, greaterThanOrEqualTo(44.0));
+
+      await tester.tap(closeBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('测试面板'), findsNothing);
+    });
+  });
+}

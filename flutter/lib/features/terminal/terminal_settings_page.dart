@@ -256,7 +256,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 title: '终端历史',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  OxPageRoute<void>(
                     builder: (_) =>
                         TerminalHistoryPage(providers: widget.providers),
                   ),
@@ -271,7 +271,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 title: '文件传输',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  OxPageRoute<void>(
                     builder: (_) =>
                         FileTransferPage(providers: widget.providers),
                   ),
@@ -287,7 +287,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  OxPageRoute<void>(
                     builder: (_) => const ShortcutsPage(),
                   ),
                 ),

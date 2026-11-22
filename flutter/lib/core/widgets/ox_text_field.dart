@@ -16,12 +16,16 @@ class OxTextField extends StatefulWidget {
     this.controller,
     this.initialValue,
     this.onChanged,
+    this.onSubmitted,
+    this.minLines,
     this.maxLines = 1,
     this.obscureText = false,
     this.mono = false,
     this.showClearButton = false,
+    this.autofocus = false,
     this.prefixIcon,
     this.keyboardType,
+    this.textInputAction,
   });
 
   final String? label;
@@ -33,12 +37,16 @@ class OxTextField extends StatefulWidget {
   final TextEditingController? controller;
   final String? initialValue;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final int? minLines;
   final int maxLines;
   final bool obscureText;
   final bool mono;
   final bool showClearButton;
+  final bool autofocus;
   final IconData? prefixIcon;
   final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
 
   @override
   State<OxTextField> createState() => _OxTextFieldState();
@@ -165,21 +173,25 @@ class _OxTextFieldState extends State<OxTextField> {
               controller: widget.controller,
               initialValue: controllerOrInitial(),
               keyboardType: widget.keyboardType,
+              textInputAction: widget.textInputAction,
+              autofocus: widget.autofocus,
+              onFieldSubmitted: widget.onSubmitted,
               onChanged: (v) {
                 widget.onChanged?.call(v);
                 if (widget.showClearButton) setState(() {});
               },
               obscureText: _obscured,
+              minLines: widget.obscureText ? 1 : widget.minLines,
               maxLines: widget.obscureText ? 1 : widget.maxLines,
-              style: widget.mono || widget.maxLines > 1
-                  ? t.typography.mono
-                  : t.typography.body,
+              style: widget.mono ? t.typography.mono : t.typography.body,
               decoration: InputDecoration(
                 hintText: widget.hint,
-                hintStyle: t.typography.bodyMuted.copyWith(
-                  color: c.contentSecondary,
-                  fontSize: 14.0,
-                ),
+                hintStyle: (widget.mono
+                        ? t.typography.mono
+                        : t.typography.bodyMuted)
+                    .copyWith(
+                      color: c.contentSecondary.withValues(alpha: 0.80),
+                    ),
                 prefixIcon: widget.prefixIcon == null
                     ? null
                     : Icon(
@@ -208,7 +220,9 @@ class _OxTextFieldState extends State<OxTextField> {
                   borderSide: BorderSide(
                     color: hasError
                         ? c.statusError
-                        : c.borderStrong.withValues(alpha: 0.45),
+                        : c.borderStrong.withValues(
+                            alpha: t.brightness == Brightness.dark ? 0.52 : 0.45,
+                          ),
                     width: t.components.borderThin,
                   ),
                 ),

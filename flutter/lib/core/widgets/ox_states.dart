@@ -52,7 +52,7 @@ class OxEmptyState extends StatelessWidget {
             height: 38,
             decoration: BoxDecoration(
               color: c.surfaceMuted,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: t.radius.controlBorderRadius,
             ),
             alignment: Alignment.center,
             child: Icon(icon, size: 19, color: c.contentPrimary),

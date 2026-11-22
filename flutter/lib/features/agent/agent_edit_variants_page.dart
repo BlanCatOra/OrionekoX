@@ -144,7 +144,7 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
     final tokens = OxThemes.of(variant);
     final isDark = tokens.brightness == Brightness.dark;
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      OxPageRoute<void>(
         builder: (ctx) => AnnotatedRegion<SystemUiOverlayStyle>(
           value: isDark
               ? SystemUiOverlayStyle.light

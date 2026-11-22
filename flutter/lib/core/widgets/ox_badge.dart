@@ -102,6 +102,10 @@ class OxBadge extends StatelessWidget {
       );
     }
 
+    final badgeRadius = (t.radius.sm * 0.78).clamp(3.0, 12.0);
+    final baseLabelSize = t.typography.label.fontSize ?? 12.0;
+    final badgeFontSize = baseLabelSize.clamp(10.5, 18.0);
+
     return Semantics(
       label: label,
       child: ExcludeSemantics(
@@ -109,7 +113,7 @@ class OxBadge extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(badgeRadius),
             border: Border.all(
               color: tone == OxBadgeTone.neutral
                   ? border.withValues(alpha: isDark ? 0.44 : 0.36)
@@ -120,10 +124,11 @@ class OxBadge extends StatelessWidget {
           child: Text(
             label,
             style: t.typography.label.copyWith(
-              fontSize: 12.0,
+              fontSize: badgeFontSize,
               color: fg,
               fontWeight: FontWeight.w600,
               height: 1.2,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

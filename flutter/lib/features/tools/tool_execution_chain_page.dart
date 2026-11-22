@@ -228,7 +228,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 ),
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  OxPageRoute<void>(
                     builder: (_) => McpServersPage(providers: widget.providers),
                   ),
                 ),
@@ -247,7 +247,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  OxPageRoute<void>(
                     builder: (_) =>
                         SkillsManagePage(providers: widget.providers),
                   ),

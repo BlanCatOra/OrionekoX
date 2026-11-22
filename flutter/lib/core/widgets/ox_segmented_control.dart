@@ -60,8 +60,10 @@ class OxSegmentedControl<T> extends StatelessWidget {
 
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     final TextDirection dir = Directionality.of(context);
+    final double bodySize = t.typography.body.fontSize ?? 15.0;
+    final double probeFontSize = (bodySize * 0.87).clamp(11.5, 19.0);
     final TextStyle probeStyle = t.typography.body.copyWith(
-      fontSize: 13.0,
+      fontSize: probeFontSize,
       fontWeight: FontWeight.w600,
     );
 
@@ -155,7 +157,11 @@ class OxSegmentedControl<T> extends StatelessWidget {
                           color: isDark
                               ? (isTerminal
                                   ? c.brandPrimary.withValues(alpha: 0.18)
-                                  : const Color(0xFF232D44))
+                                  : Color.lerp(
+                                      c.surfaceElevated,
+                                      c.brandPrimary,
+                                      0.14,
+                                    )!)
                               : c.surfaceElevated,
                           borderRadius: BorderRadius.circular(innerRadius),
                           border: Border.all(
@@ -261,7 +267,8 @@ class _SegmentSlotButton extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.body.copyWith(
-                        fontSize: 13,
+                        fontSize: ((t.typography.body.fontSize ?? 15.0) * 0.87)
+                            .clamp(11.5, 19.0),
                         height: 1.2,
                         fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                         color: selected ? c.contentPrimary : c.contentSecondary,
@@ -531,7 +538,7 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
             widget.onTap();
           },
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 42.0),
+            constraints: const BoxConstraints(minHeight: 44.0),
             child: Center(
               widthFactor: 1.0,
               child: AnimatedBuilder(
@@ -547,10 +554,10 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
                   duration: motion.microDuration,
                   curve: OxMotionSpec.microCurve,
                   constraints: BoxConstraints(
-                    minHeight: widget.compact ? 32.0 : 34.0,
+                    minHeight: widget.compact ? 34.0 : 36.0,
                   ),
                   padding: EdgeInsets.symmetric(
-                    horizontal: widget.compact ? 8.5 : 11.0,
+                    horizontal: widget.compact ? 9.5 : 12.0,
                     vertical: widget.compact ? 6.0 : 7.0,
                   ),
                   decoration: BoxDecoration(
@@ -574,7 +581,9 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.body.copyWith(
-                            fontSize: widget.compact ? 12.2 : 13.0,
+                            fontSize: ((t.typography.body.fontSize ?? 15.0) *
+                                    (widget.compact ? 0.82 : 0.87))
+                                .clamp(11.0, 19.0),
                             height: 1.25,
                             fontWeight: widget.selected
                                 ? FontWeight.w600

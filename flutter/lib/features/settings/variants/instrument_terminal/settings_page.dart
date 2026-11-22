@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'agent_list_page.dart';
 import 'widgets/settings_group.dart';
 import 'widgets/settings_row.dart';
+import 'package:orionekox/core/widgets/ox_page_route.dart';
 
 class InstrumentTerminalSettingsPage extends StatefulWidget {
   const InstrumentTerminalSettingsPage({super.key});
@@ -66,7 +67,7 @@ class _InstrumentTerminalSettingsPageState
           valueText: '2 ACTIVE',
           onTap: () => Navigator.push(
             context,
-            MaterialPageRoute<void>(
+            OxPageRoute<void>(
               builder: (_) => const TerminalAgentListPage(),
             ),
           ),
