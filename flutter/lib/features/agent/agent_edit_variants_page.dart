@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent_edit/variants/obsidian_glass/agent_edit_page.dart';
@@ -97,6 +99,7 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               onSave: _save,
               onCancel: () => Navigator.of(context).pop(),
             ),
+            OxThemeVariant.paperInk,
           ),
         ),
         SizedBox(height: sp.sm),
@@ -113,6 +116,7 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               onSave: _save,
               onCancel: () => Navigator.of(context).pop(),
             ),
+            OxThemeVariant.obsidianGlass,
           ),
         ),
         SizedBox(height: sp.sm),
@@ -129,14 +133,33 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               onSave: _save,
               onCancel: () => Navigator.of(context).pop(),
             ),
+            OxThemeVariant.terminalMono,
           ),
         ),
       ],
     );
   }
 
-  void _open(Widget page) {
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  void _open(Widget page, OxThemeVariant variant) {
+    final tokens = OxThemes.of(variant);
+    final isDark = tokens.brightness == Brightness.dark;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: isDark
+              ? SystemUiOverlayStyle.light
+              : SystemUiOverlayStyle.dark,
+          child: Theme(
+            data: Theme.of(ctx).copyWith(
+              brightness: tokens.brightness,
+              scaffoldBackgroundColor: tokens.colors.canvas,
+              extensions: <ThemeExtension<dynamic>>[tokens],
+            ),
+            child: OxThemeScope(tokens: tokens, child: page),
+          ),
+        ),
+      ),
+    );
   }
 }
 

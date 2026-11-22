@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/onboarding/onboarding_state.dart';
 
 class TerminalMonoOnboardingPage extends StatefulWidget {
@@ -77,6 +78,22 @@ class _TerminalMonoOnboardingPageState
             child: Column(
               children: [
                 _buildTopBar(t, draft),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    sp.pageHorizontal,
+                    10,
+                    sp.pageHorizontal,
+                    2,
+                  ),
+                  child: OxSpringProgressBar(
+                    value: (draft.currentStep.index + 1) /
+                        OnboardingStep.values.length,
+                    height: 3.5,
+                    segments: OnboardingStep.values.length,
+                    trackColor: c.surfaceMuted,
+                    fillColor: c.accent,
+                  ),
+                ),
                 if (draft.resumedFromDisk) _buildResumeLine(t),
                 Expanded(
                   child: ListView(

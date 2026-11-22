@@ -95,7 +95,7 @@ class _OxStateGalleryPageState extends State<OxStateGalleryPage> {
                         const OxLoadingState(
                           leadingIcon: Icons.sync_rounded,
                           title: '建立容器沙箱连接',
-                          stage: '阶段 2/3 · 校验运行时套接字',
+                          stage: '阶段 2/3 · 校验套接字',
                         ),
                         SizedBox(height: sp.xl),
                       ],

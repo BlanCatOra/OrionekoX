@@ -43,14 +43,23 @@ class _ObsidianGlassLifePageState extends State<ObsidianGlassLifePage> {
           body: Stack(
             children: [
               Positioned(
-                top: -70,
-                right: -50,
-                child: Container(
-                  width: 240,
-                  height: 240,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: c.accentSoft,
+                top: -100,
+                right: -70,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 320,
+                    height: 320,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: <Color>[
+                          c.accent.withValues(alpha: 0.22),
+                          c.accent.withValues(alpha: 0.06),
+                          const Color(0x00000000),
+                        ],
+                        stops: const <double>[0.0, 0.52, 1.0],
+                      ),
+                    ),
                   ),
                 ),
               ),

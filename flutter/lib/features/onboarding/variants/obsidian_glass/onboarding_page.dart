@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/onboarding/onboarding_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
@@ -77,14 +78,23 @@ class _ObsidianGlassOnboardingPageState
           body: Stack(
             children: [
               Positioned(
-                top: -60,
-                left: -40,
-                child: Container(
-                  width: 220,
-                  height: 220,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: c.accentSoft,
+                top: -90,
+                left: -70,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 300,
+                    height: 300,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: <Color>[
+                          c.accent.withValues(alpha: 0.22),
+                          c.accent.withValues(alpha: 0.06),
+                          const Color(0x00000000),
+                        ],
+                        stops: const <double>[0.0, 0.52, 1.0],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -92,6 +102,22 @@ class _ObsidianGlassOnboardingPageState
                 child: Column(
                   children: [
                     _buildTopBar(t, draft),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        sp.pageHorizontal,
+                        10,
+                        sp.pageHorizontal,
+                        2,
+                      ),
+                      child: OxSpringProgressBar(
+                        value: (draft.currentStep.index + 1) /
+                            OnboardingStep.values.length,
+                        height: 3.5,
+                        segments: OnboardingStep.values.length,
+                        trackColor: c.surfaceMuted,
+                        fillColor: c.accent,
+                      ),
+                    ),
                     if (draft.resumedFromDisk) _buildResumeBanner(t),
                     Expanded(
                       child: ListView(
@@ -118,60 +144,68 @@ class _ObsidianGlassOnboardingPageState
     final sp = t.spacing;
     final ty = t.typography;
 
-    return OxGlassSurface(
-      blurSigma: t.glass.blurSigma,
-      saturation: t.glass.saturation,
-      borderRadius: BorderRadius.zero,
-      tintColor: c.glassTint,
-      fallbackColor: c.glassFallback,
-      borderColor: c.glassBorder,
-      borderWidth: t.glass.borderWidth,
-      innerHighlightColor: c.glassHighlight,
-      tier: OxGlassBlurTier.live,
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      child: SizedBox(
-        height: sp.topBarHeight,
-        child: Row(
-          children: [
-            if (_controller.canGoBack)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _controller.back,
-                child: Padding(
-                  padding: EdgeInsets.only(right: sp.sm, top: sp.xs, bottom: sp.xs),
-                  child: Icon(Icons.arrow_back, size: 20, color: c.inkPrimary),
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: c.glassBorder, width: 0.8)),
+      ),
+      child: OxGlassSurface(
+        blurSigma: t.glass.blurSigma,
+        saturation: t.glass.saturation,
+        borderRadius: BorderRadius.zero,
+        tintColor: c.glassTint,
+        fallbackColor: c.glassFallback,
+        borderColor: const Color(0x00000000),
+        borderWidth: 0,
+        innerHighlightColor: const Color(0x00000000),
+        tier: OxGlassBlurTier.live,
+        padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+        child: SizedBox(
+          height: sp.topBarHeight,
+          child: Row(
+            children: [
+              if (_controller.canGoBack)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _controller.back,
+                  child: Padding(
+                    padding: EdgeInsets.only(right: sp.sm, top: sp.xs, bottom: sp.xs),
+                    child: Icon(Icons.arrow_back, size: 20, color: c.inkPrimary),
+                  ),
+                ),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '欢迎使用',
+                      style: ty.topBarTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      _stepSubtitle(draft.currentStep),
+                      style: ty.topBarSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
               ),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '欢迎使用',
-                    style: ty.topBarTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+              SizedBox(width: sp.sm),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onSkip,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: sp.xs, vertical: sp.xs),
+                  child: Text(
+                    '跳过',
+                    style: ty.label.copyWith(color: c.inkMuted),
                   ),
-                  Text(
-                    _stepSubtitle(draft.currentStep),
-                    style: ty.topBarSubtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+                ),
               ),
-            ),
-            SizedBox(width: sp.sm),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onSkip,
-              child: Text(
-                '跳过',
-                style: ty.label.copyWith(color: c.inkMuted),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -478,18 +512,25 @@ class _ObsidianGlassOnboardingPageState
     final isLast = draft.currentStep == OnboardingStep.ready;
     final enabled = _controller.canProceed;
 
-    return OxGlassSurface(
-      blurSigma: t.glass.blurSigma,
-      saturation: t.glass.saturation,
-      borderRadius: BorderRadius.zero,
-      tintColor: c.glassTint,
-      fallbackColor: c.glassFallback,
-      borderColor: c.glassBorder,
-      borderWidth: t.glass.borderWidth,
-      innerHighlightColor: c.glassHighlight,
-      tier: OxGlassBlurTier.live,
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal, vertical: sp.md),
-      child: Row(
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: c.glassBorder, width: 0.8)),
+      ),
+      child: OxGlassSurface(
+        blurSigma: t.glass.blurSigma,
+        saturation: t.glass.saturation,
+        borderRadius: BorderRadius.zero,
+        tintColor: c.glassTint,
+        fallbackColor: c.glassFallback,
+        borderColor: const Color(0x00000000),
+        borderWidth: 0,
+        innerHighlightColor: const Color(0x00000000),
+        tier: OxGlassBlurTier.live,
+        padding: EdgeInsets.symmetric(
+          horizontal: sp.pageHorizontal,
+          vertical: sp.md,
+        ),
+        child: Row(
         children: [
           if (_controller.canGoBack)
             GestureDetector(
@@ -540,6 +581,7 @@ class _ObsidianGlassOnboardingPageState
             ),
           ),
         ],
+      ),
       ),
     );
   }
