@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 class SessionSettingsPage extends StatefulWidget {
   const SessionSettingsPage({
@@ -23,6 +25,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
   String _model = '';
   String _agentId = 'ox';
   double _temp = 0.3;
+  int _maxOutputTokens = 4096;
   String _memoryScope = '全局 + 本会话';
   bool _allowShell = false;
 
@@ -162,6 +165,51 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                 highHint: '创意 1.0',
                 onChanged: (v) => setState(() => _temp = v),
               ),
+              const SizedBox(height: 12),
+              Divider(height: 1, color: t.colors.borderSubtle),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('单次输出上限', style: t.typography.cardTitle),
+                        const SizedBox(height: 2),
+                        Text(
+                          '限制单条回复的最大 Token 预算',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.bodyMuted.copyWith(fontSize: 12.0),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OxSpringStepper(
+                    value: _maxOutputTokens,
+                    min: 1024,
+                    max: 16384,
+                    step: 1024,
+                    formatValue: (v) => '${v ~/ 1024}K',
+                    surfaceColor: t.colors.surfaceSubtle,
+                    buttonColor: t.colors.surface,
+                    borderColor: t.colors.borderDefault,
+                    foregroundColor: t.colors.contentPrimary,
+                    accentColor: t.colors.brandPrimary,
+                    disabledColor:
+                        t.colors.contentSecondary.withValues(alpha: 0.35),
+                    valueStyle: t.typography.mono.copyWith(
+                      fontSize: 12.2,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    minValueWidth: 52,
+                    semanticLabel: '单次输出 Token 上限',
+                    onChanged: (next) =>
+                        setState(() => _maxOutputTokens = next),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -184,12 +232,23 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                 ],
               ),
               SizedBox(height: sp.sm),
-              OxSegmentedControl<String>(
-                items: const <OxSegmentItem<String>>[
-                  OxSegmentItem(value: '全局 + 本会话', label: '全局 + 本会话'),
-                  OxSegmentItem(value: '仅本会话', label: '仅本会话'),
+              OxGlassSegmentedTrack<String>(
+                options: const <OxGlassSegmentOption<String>>[
+                  OxGlassSegmentOption(value: '全局 + 本会话', label: '全局 + 本会话'),
+                  OxGlassSegmentOption(value: '仅本会话', label: '仅本会话'),
                 ],
                 selectedValue: _memoryScope,
+                trackTint: t.colors.surfaceSubtle,
+                trackFallbackColor: t.colors.surfaceSubtle,
+                trackBorderColor: t.colors.borderDefault,
+                activePillColor: t.colors.surfaceElevated,
+                activePillBorderColor: t.colors.borderDefault,
+                activeTextColor: t.colors.contentPrimary,
+                inactiveTextColor: t.colors.contentSecondary,
+                blurTier: t.id == 'obsidian_glass'
+                    ? OxGlassBlurTier.staticBlur
+                    : OxGlassBlurTier.none,
+                reduceMotion: OxMotionScope.of(context).isReduced,
                 onChanged: (v) => setState(() => _memoryScope = v),
               ),
             ],

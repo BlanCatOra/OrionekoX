@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 /// 记忆来源追溯。
 ///
@@ -80,23 +82,54 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                OxBadge(
-                  label: record.layer.label,
-                  tone: OxBadgeTone.accent,
-                ),
-                SizedBox(height: sp.sm),
-                Container(
-                  width: double.infinity,
-                  padding: EdgeInsets.only(left: sp.sm),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      left: BorderSide(
-                        color: t.colors.accentInk.withValues(alpha: 0.65),
-                        width: 2.5,
+                Row(
+                  children: [
+                    OxBadge(
+                      label: record.layer.label,
+                      tone: OxBadgeTone.accent,
+                    ),
+                    const Spacer(),
+                    OxCopyFeedbackButton.clipboard(
+                      textToCopy: record.content,
+                      copiedLabel: '已复制摘录',
+                      badgeBackgroundColor: t.colors.contentPrimary,
+                      badgeTextColor: t.colors.surface,
+                      idleIcon: Icon(
+                        Icons.copy_rounded,
+                        size: 16,
+                        color: t.colors.contentSecondary,
+                      ),
+                      copiedIcon: Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: t.colors.statusSuccess,
                       ),
                     ),
+                  ],
+                ),
+                SizedBox(height: sp.sm),
+                OxMaterialBevelFrame(
+                  backgroundColor: t.colors.surfaceSubtle,
+                  borderRadius: 10,
+                  isDark: t.brightness == Brightness.dark,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  child: Container(
+                    width: double.infinity,
+                    padding: EdgeInsets.only(left: sp.sm),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(
+                          color: t.colors.accentInk.withValues(alpha: 0.72),
+                          width: 2.5,
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      record.content,
+                      style: (t.typography.bodyReading ?? t.typography.body)
+                          .copyWith(height: 1.55),
+                    ),
                   ),
-                  child: Text(record.content, style: t.typography.body),
                 ),
                 SizedBox(height: sp.sm),
                 Row(
@@ -127,23 +160,51 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const OxBadge(label: '原话摘录', tone: OxBadgeTone.accent),
-                SizedBox(height: sp.sm),
-                Container(
-                  width: double.infinity,
-                  padding: EdgeInsets.only(left: sp.sm),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      left: BorderSide(
-                        color: t.colors.accentInk.withValues(alpha: 0.65),
-                        width: 2.5,
+                Row(
+                  children: [
+                    const OxBadge(label: '原话摘录', tone: OxBadgeTone.accent),
+                    const Spacer(),
+                    OxCopyFeedbackButton.clipboard(
+                      textToCopy: '“不要用 package:material_ui/material_ui.dart，Flutter 3.50 已废弃。”',
+                      copiedLabel: '已复制摘录',
+                      badgeBackgroundColor: t.colors.contentPrimary,
+                      badgeTextColor: t.colors.surface,
+                      idleIcon: Icon(
+                        Icons.copy_rounded,
+                        size: 16,
+                        color: t.colors.contentSecondary,
+                      ),
+                      copiedIcon: Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: t.colors.statusSuccess,
                       ),
                     ),
-                  ),
-                  child: Text(
-                    '“不要用 package:material_ui/material_ui.dart，'
-                    'Flutter 3.50 已废弃。”',
-                    style: t.typography.body,
+                  ],
+                ),
+                SizedBox(height: sp.sm),
+                OxMaterialBevelFrame(
+                  backgroundColor: t.colors.surfaceSubtle,
+                  borderRadius: 10,
+                  isDark: t.brightness == Brightness.dark,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  child: Container(
+                    width: double.infinity,
+                    padding: EdgeInsets.only(left: sp.sm),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(
+                          color: t.colors.accentInk.withValues(alpha: 0.72),
+                          width: 2.5,
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      '“不要用 package:material_ui/material_ui.dart，'
+                      'Flutter 3.50 已废弃。”',
+                      style: (t.typography.bodyReading ?? t.typography.body)
+                          .copyWith(height: 1.55),
+                    ),
                   ),
                 ),
                 SizedBox(height: sp.sm),

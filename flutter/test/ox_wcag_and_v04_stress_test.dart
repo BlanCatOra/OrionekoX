@@ -22,6 +22,7 @@ import 'package:orionekox/features/chat/attachments_page.dart';
 import 'package:orionekox/features/chat/message_branches_page.dart';
 import 'package:orionekox/features/chat/message_detail_page.dart';
 import 'package:orionekox/features/chat/quote_forward_page.dart';
+import 'package:orionekox/features/chat/session_settings_page.dart';
 import 'package:orionekox/features/collection/collection_page.dart';
 import 'package:orionekox/features/context_governance/context_governance_page.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
@@ -34,9 +35,9 @@ import 'package:orionekox/features/diagnostics/diagnostics_page.dart';
 import 'package:orionekox/features/memory/memory_diff_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_timeline_page.dart';
-import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
+import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 import 'package:orionekox/features/tools/tools_page.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
@@ -518,6 +519,67 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(OxCodeBlockCard), findsOneWidget);
       expect(find.text('request_payload.json'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ProvidersPage 高级参数弹簧步进器写回超时与重试，SessionSettingsPage 窄屏大字零溢出', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final providers = OxAppProviders();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.orreryAstral),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: MediaQuery(
+                data: const MediaQueryData(textScaler: TextScaler.linear(1.35)),
+                child: ProvidersPage(providersState: providers),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final initialTimeout = providers.activeProvider!.timeoutSec;
+      await tester.scrollUntilVisible(
+        find.text('协议与高级参数'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('协议与高级参数'));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.bySemanticsLabel('增加超时时间'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.bySemanticsLabel('增加超时时间'));
+      await tester.pumpAndSettle();
+      expect(providers.activeProvider!.timeoutSec, equals(initialTimeout + 15));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.terminalMono),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: MediaQuery(
+                data: const MediaQueryData(textScaler: TextScaler.linear(1.35)),
+                child: SessionSettingsPage(providers: providers),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(OxSpringStepper), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

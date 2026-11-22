@@ -883,6 +883,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   Widget _buildProtocolAndAdvancedCard(OxThemeTokens t) {
     final sp = t.spacing;
+    final c = t.colors;
     final protoLabel = OxProviderRegistry.displayNameOf(_draftProtocol);
     final thinkingCn = switch (_thinkingLevel) {
       'low' => '轻度推理',
@@ -891,117 +892,167 @@ class _ProvidersPageState extends State<ProvidersPage> {
     };
     return OxCard(
       padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          OxListTile(
-            title: '协议与高级参数',
-            subtitle: '$protoLabel · $thinkingCn · 超时 $_timeoutSec 秒',
-            showDivider: _advancedOpen,
-            trailing: AnimatedRotation(
-              turns: _advancedOpen ? 0.25 : 0.0,
-              duration: OxMotionScope.of(context)
-                  .scale(const Duration(milliseconds: 180)),
-              curve: Curves.easeOutCubic,
-              child: OxIcon(
-                OxIconGlyph.chevronRight,
-                size: 14,
-                color: t.colors.inkMuted,
-              ),
+      child: OxElasticAccordion(
+        title: '协议与高级参数',
+        subtitle: '$protoLabel · $thinkingCn · 超时 $_timeoutSec 秒',
+        expanded: _advancedOpen,
+        titleStyle: t.typography.cardTitle,
+        subtitleStyle: t.typography.bodyMuted.copyWith(fontSize: 12.2),
+        chevronColor: c.contentSecondary,
+        dividerColor: c.borderSubtle,
+        headerPadding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+        bodyPadding: EdgeInsets.fromLTRB(
+          sp.cardPadding,
+          sp.sm,
+          sp.cardPadding,
+          sp.md,
+        ),
+        onToggle: () => setState(() => _advancedOpen = !_advancedOpen),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('协议', style: t.typography.label),
+            SizedBox(height: sp.xs + 2),
+            _buildProtocolGrid(t),
+            SizedBox(height: sp.md),
+            Row(
+              children: [
+                Text('上下文长度', style: t.typography.label),
+                const Spacer(),
+                Text(
+                  'Tokens',
+                  style: t.typography.mono.copyWith(
+                    fontSize: 11.5,
+                    color: c.contentSecondary,
+                  ),
+                ),
+              ],
             ),
-            onTap: () => setState(() => _advancedOpen = !_advancedOpen),
-          ),
-          OxCollapsible(
-            expanded: _advancedOpen,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                sp.cardPadding,
-                sp.sm,
-                sp.cardPadding,
-                sp.sm,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('协议', style: t.typography.label),
-                  SizedBox(height: sp.xs + 2),
-                  _buildProtocolGrid(t),
-                  SizedBox(height: sp.md),
-                  Row(
+            SizedBox(height: sp.xs + 2),
+            OxSegmentedControl<int>(
+              items: const <OxSegmentItem<int>>[
+                OxSegmentItem(value: 8, label: '8K'),
+                OxSegmentItem(value: 16, label: '16K'),
+                OxSegmentItem(value: 32, label: '32K'),
+                OxSegmentItem(value: 64, label: '64K'),
+                OxSegmentItem(value: 128, label: '128K'),
+              ],
+              selectedValue: _contextWindowK,
+              onChanged: (k) => setState(() => _contextWindowK = k),
+            ),
+            SizedBox(height: sp.md),
+            Text('思考强度', style: t.typography.label),
+            SizedBox(height: sp.xs + 2),
+            OxSegmentedControl<String>(
+              items: const <OxSegmentItem<String>>[
+                OxSegmentItem(value: 'low', label: 'low'),
+                OxSegmentItem(value: 'medium', label: 'medium'),
+                OxSegmentItem(value: 'high', label: 'high'),
+              ],
+              selectedValue: _thinkingLevel,
+              onChanged: (level) {
+                setState(() => _thinkingLevel = level);
+                _saveCurrentProvider();
+              },
+            ),
+            SizedBox(height: sp.md),
+            Divider(height: 1, color: c.borderSubtle),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('上下文长度', style: t.typography.label),
-                      const Spacer(),
+                      Text('请求超时', style: t.typography.cardTitle),
+                      const SizedBox(height: 2),
                       Text(
-                        'Tokens',
-                        style: t.typography.mono.copyWith(
-                          fontSize: 11.5,
-                          color: t.colors.contentSecondary,
-                        ),
+                        '等待模型响应的最长时间',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.bodyMuted.copyWith(fontSize: 12.0),
                       ),
                     ],
                   ),
-                  SizedBox(height: sp.xs + 2),
-                  OxSegmentedControl<int>(
-                    items: const <OxSegmentItem<int>>[
-                      OxSegmentItem(value: 8, label: '8K'),
-                      OxSegmentItem(value: 16, label: '16K'),
-                      OxSegmentItem(value: 32, label: '32K'),
-                      OxSegmentItem(value: 64, label: '64K'),
-                      OxSegmentItem(value: 128, label: '128K'),
-                    ],
-                    selectedValue: _contextWindowK,
-                    onChanged: (k) => setState(() => _contextWindowK = k),
+                ),
+                const SizedBox(width: 10),
+                OxSpringStepper(
+                  value: _timeoutSec.clamp(15, 180),
+                  min: 15,
+                  max: 180,
+                  step: 15,
+                  formatValue: (v) => '${v}s',
+                  surfaceColor: c.surfaceSubtle,
+                  buttonColor: c.surface,
+                  borderColor: c.borderDefault,
+                  foregroundColor: c.contentPrimary,
+                  accentColor: c.brandPrimary,
+                  disabledColor: c.contentSecondary.withValues(alpha: 0.35),
+                  valueStyle: t.typography.mono.copyWith(
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w600,
                   ),
-                  SizedBox(height: sp.md),
-                  Text('思考强度', style: t.typography.label),
-                  SizedBox(height: sp.xs + 2),
-                  OxSegmentedControl<String>(
-                    items: const <OxSegmentItem<String>>[
-                      OxSegmentItem(value: 'low', label: 'low'),
-                      OxSegmentItem(value: 'medium', label: 'medium'),
-                      OxSegmentItem(value: 'high', label: 'high'),
-                    ],
-                    selectedValue: _thinkingLevel,
-                    onChanged: (level) {
-                      setState(() => _thinkingLevel = level);
-                      _saveCurrentProvider();
-                    },
-                  ),
-                  SizedBox(height: sp.sm),
-                  OxListTile(
-                    title: '请求超时',
-                    subtitle: '$_timeoutSec 秒 · 等待模型响应的最长时间',
-                    trailing: OxButton(
-                      label: _timeoutSec == 30 ? '改为 60s' : '改为 30s',
-                      tone: OxButtonTone.tintedCapsule,
-                      size: OxButtonSize.compact,
-                      onPressed: () {
-                        setState(
-                          () => _timeoutSec = _timeoutSec == 30 ? 60 : 30,
-                        );
-                        _saveCurrentProvider();
-                      },
-                    ),
-                  ),
-                  OxListTile(
-                    title: '失败重试次数',
-                    subtitle: '最多 $_maxRetries 次 · 网络波动时自动重试请求',
-                    showDivider: false,
-                    trailing: OxButton(
-                      label: '+1',
-                      tone: OxButtonTone.tintedCapsule,
-                      size: OxButtonSize.compact,
-                      onPressed: () {
-                        setState(() => _maxRetries = (_maxRetries + 1) % 4);
-                        _saveCurrentProvider();
-                      },
-                    ),
-                  ),
-                ],
-              ),
+                  minValueWidth: 52,
+                  semanticLabel: '请求超时时间',
+                  decrementSemanticLabel: '减少超时时间',
+                  incrementSemanticLabel: '增加超时时间',
+                  onChanged: (next) {
+                    setState(() => _timeoutSec = next);
+                    _saveCurrentProvider();
+                  },
+                ),
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            Divider(height: 1, color: c.borderSubtle),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('失败重试次数', style: t.typography.cardTitle),
+                      const SizedBox(height: 2),
+                      Text(
+                        '网络波动时自动重试请求',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.bodyMuted.copyWith(fontSize: 12.0),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OxSpringStepper(
+                  value: _maxRetries.clamp(0, 5),
+                  min: 0,
+                  max: 5,
+                  step: 1,
+                  formatValue: (v) => '$v 次',
+                  surfaceColor: c.surfaceSubtle,
+                  buttonColor: c.surface,
+                  borderColor: c.borderDefault,
+                  foregroundColor: c.contentPrimary,
+                  accentColor: c.brandPrimary,
+                  disabledColor: c.contentSecondary.withValues(alpha: 0.35),
+                  valueStyle: t.typography.mono.copyWith(
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  minValueWidth: 52,
+                  semanticLabel: '失败重试次数',
+                  decrementSemanticLabel: '减少重试次数',
+                  incrementSemanticLabel: '增加重试次数',
+                  onChanged: (next) {
+                    setState(() => _maxRetries = next);
+                    _saveCurrentProvider();
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
