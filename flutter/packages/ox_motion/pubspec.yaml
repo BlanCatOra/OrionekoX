@@ -1,6 +1,6 @@
 name: ox_motion
 description: Ox 物理动效、弹簧开关、精密步进器、棘轮刻度尺、弹性折叠、徽章、弹层关闭与手势交互组件库。
-version: 0.8.0
+version: 0.9.0
 publish_to: none
 
 environment:

@@ -269,7 +269,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                         SizedBox(height: sp.sm),
                         _buildPhysicsShowcase(themedContext, t),
                         SizedBox(height: sp.sectionGap),
-                        Text('ox_* v0.7 扩展组件库',
+                        Text('ox_* v0.9 扩展组件库',
                             style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
                         _buildLibraryV04Showcase(themedContext, t),
@@ -717,7 +717,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                     borderColor: c.borderDefault,
                     titleStyle: t.typography.cardTitle.copyWith(fontSize: 14),
                     subtitleStyle: t.typography.topBarSubtitle,
-                    trailing: const OxBadge(label: 'v0.7', tone: OxBadgeTone.accent),
+                    trailing: const OxBadge(label: 'v0.9', tone: OxBadgeTone.accent),
                   ),
                 ),
                 SizedBox(height: sp.sm),
@@ -776,6 +776,40 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                       highlightColor: c.rimHighlight,
                       foregroundColor: c.contentPrimary,
                       labelStyle: t.typography.label,
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.sm),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OxGlassMetricTile(
+                        eyebrow: 'CONTRAST',
+                        value: '16.4:1',
+                        caption: 'WCAG AAA 达标',
+                        leadingIcon: Icons.verified_outlined,
+                        backgroundColor: c.surfaceSubtle,
+                        foregroundColor: c.contentPrimary,
+                        mutedColor: c.contentSecondary,
+                        accentColor: c.brandPrimary,
+                        eyebrowStyle: t.typography.mono.copyWith(fontSize: 10),
+                        isDark: t.brightness == Brightness.dark,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OxGlassMetricTile(
+                        eyebrow: 'LIBRARIES',
+                        value: 'v0.9.0',
+                        caption: '三库全量就绪',
+                        leadingIcon: Icons.widgets_outlined,
+                        backgroundColor: c.surfaceSubtle,
+                        foregroundColor: c.contentPrimary,
+                        mutedColor: c.contentSecondary,
+                        accentColor: c.brandPrimary,
+                        eyebrowStyle: t.typography.mono.copyWith(fontSize: 10),
+                        isDark: t.brightness == Brightness.dark,
+                      ),
                     ),
                   ],
                 ),
@@ -1091,7 +1125,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
               SizedBox(height: sp.sm),
               OxCodeBlockCard(
                 code:
-                    '{\n  "library": "ox_v0.8.0",\n  "bevelRim": true,\n  "step": $_stepperDemo\n}',
+                    '{\n  "library": "ox_v0.9.0",\n  "bevelRim": true,\n  "step": $_stepperDemo\n}',
                 language: 'json',
                 title: 'instrument_config.json',
                 surfaceColor: c.surfaceSubtle,
@@ -1109,8 +1143,21 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                 ),
               ),
               SizedBox(height: sp.sm),
+              OxQuoteBanner(
+                author: 'Ox 助手 · 引用条',
+                metaLabel: 'v0.9.0',
+                excerpt: '所有核心交互与四套主题已通过窄屏大字零溢出与对比度校验。',
+                surfaceColor: c.surfaceSubtle,
+                borderColor: c.borderDefault,
+                accentColor: c.brandPrimary,
+                textColor: c.contentPrimary,
+                mutedColor: c.contentSecondary,
+                labelStyle: t.typography.label,
+                bodyStyle: t.typography.body.copyWith(fontSize: 13.0),
+              ),
+              SizedBox(height: sp.sm),
               OxMessageActionBar(
-                textToCopy: 'ox_chat v0.8.0 组件验证通过。',
+                textToCopy: 'ox_chat v0.9.0 组件验证通过。',
                 timestampLabel: '07:45',
                 metaLabel: 'gpt-4.1',
                 foregroundColor: c.contentSecondary,
@@ -1136,9 +1183,9 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
 
 | 组件库 | 版本 | 状态 |
 | --- | --- | --- |
-| ox_motion | 0.8.0 | 已验证 |
-| ox_glass | 0.8.0 | 已验证 |
-| ox_chat | 0.8.0 | 已验证 |
+| ox_motion | 0.9.0 | 已验证 |
+| ox_glass | 0.9.0 | 已验证 |
+| ox_chat | 0.9.0 | 已验证 |
 
 ```dart
 final tier = OxGlassBlurTier.staticBlur;

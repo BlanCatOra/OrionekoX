@@ -552,5 +552,40 @@ void main() {
       expect(val, equals(5000));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxSpringReveal 支持物理入场、减弱动效零计时器与提前卸载安全', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: OxMotionConfig(reduceMotion: true),
+              child: OxSpringReveal(
+                delay: Duration(milliseconds: 120),
+                child: Text('instant-reveal'),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('instant-reveal'), findsOneWidget);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: OxMotionConfig(reduceMotion: false),
+              child: OxSpringReveal(
+                delay: Duration(milliseconds: 80),
+                child: Text('spring-reveal'),
+              ),
+            ),
+          ),
+        ),
+      );
+      // 提前卸载验证计时器自动取消，无残留异常
+      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

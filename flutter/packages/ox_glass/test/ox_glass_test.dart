@@ -344,5 +344,36 @@ void main() {
       expect(find.text('dark-bevel'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxGlassMetricTile 渲染倒角计量卡并响应点击回调', (tester) async {
+      var tapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: OxGlassMetricTile(
+                eyebrow: 'LOCAL MEMORY',
+                value: '128 条',
+                caption: 'SQLite FTS5 就绪',
+                leadingIcon: Icons.auto_stories_outlined,
+                backgroundColor: const Color(0xFFFFFDF9),
+                foregroundColor: const Color(0xFF1F1A15),
+                mutedColor: const Color(0xFF6B6258),
+                accentColor: const Color(0xFF9E3B24),
+                onTap: () => tapped = true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('LOCAL MEMORY'), findsOneWidget);
+      expect(find.text('128 条'), findsOneWidget);
+      await tester.tap(find.text('128 条'));
+      await tester.pump();
+      expect(tapped, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -1,6 +1,6 @@
 name: ox_chat
 description: Ox 对话阅读、独立语法代码卡、工具执行时间轴、流式状态胶囊、GFM 提示框、内联差异与悬浮输入组件库。
-version: 0.8.0
+version: 0.9.0
 publish_to: none
 
 environment:

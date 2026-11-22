@@ -652,5 +652,36 @@ def run():
       expect(find.textContaining('1'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxQuoteBanner 渲染引用摘要、作者并响应清除回调', (tester) async {
+      var dismissed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: OxQuoteBanner(
+                author: 'Ox 助手',
+                metaLabel: '10:42',
+                excerpt: '所有核心交互均已通过四套主题对比度门禁校验。',
+                surfaceColor: const Color(0xFFFAF8F3),
+                borderColor: const Color(0xFFD7CDBA),
+                accentColor: const Color(0xFF9E3B24),
+                textColor: const Color(0xFF1F1A15),
+                mutedColor: const Color(0xFF6B6258),
+                onDismiss: () => dismissed = true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Ox 助手'), findsOneWidget);
+      expect(find.textContaining('四套主题对比度门禁'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('清除引用'));
+      await tester.pump();
+      expect(dismissed, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

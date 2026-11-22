@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 class QuoteForwardPage extends StatefulWidget {
   const QuoteForwardPage({super.key, this.runtime});
@@ -99,40 +100,20 @@ class _QuoteForwardPageState extends State<QuoteForwardPage> {
       subtitle: '选择片段并发送到目标会话',
       children: [
         OxCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.format_quote_rounded,
-                    size: 16,
-                    color: t.colors.accentInk,
-                  ),
-                  SizedBox(width: sp.xs),
-                  Text('已选引用片段', style: t.typography.label),
-                ],
-              ),
-              SizedBox(height: sp.sm),
-              Container(
-                width: double.infinity,
-                padding: EdgeInsets.only(left: sp.sm),
-                decoration: BoxDecoration(
-                  border: Border(
-                    left: BorderSide(
-                      color: t.colors.accentInk.withValues(alpha: 0.65),
-                      width: 2.5,
-                    ),
-                  ),
-                ),
-                child: Text(
-                  widget.runtime == null
-                      ? '“OxGlassSurface 的 tier 必须是 OxGlassBlurTier 枚举，不能传整数。”'
-                      : (_quoteText.isEmpty ? '当前没有可引用的消息' : '“$_quoteText”'),
-                  style: t.typography.body,
-                ),
-              ),
-            ],
+          child: OxQuoteBanner(
+            author: '已选引用片段',
+            metaLabel: _quoted?.timestampLabel,
+            excerpt: widget.runtime == null
+                ? '“OxGlassSurface 的 tier 必须是 OxGlassBlurTier 枚举，不能传整数。”'
+                : (_quoteText.isEmpty ? '当前没有可引用的消息' : '“$_quoteText”'),
+            surfaceColor: t.colors.surfaceSubtle,
+            borderColor: t.colors.borderDefault,
+            accentColor: t.colors.accentInk,
+            textColor: t.colors.contentPrimary,
+            mutedColor: t.colors.contentSecondary,
+            labelStyle: t.typography.label,
+            bodyStyle: t.typography.body,
+            maxLines: 5,
           ),
         ),
         SizedBox(height: sp.md),
