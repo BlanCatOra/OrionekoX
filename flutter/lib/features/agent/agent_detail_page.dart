@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_glass/ox_glass.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -92,53 +93,88 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
         agentId ?? providers?.currentAgentId ?? '';
     final targetAgent = providers?.resolveAgent(targetAgentId);
 
+    final isDark = t.brightness == Brightness.dark;
     return OxPageScaffold(
       title: 'Agent 详情',
       subtitle: targetAgent == null
           ? '未选择 Agent'
           : '${targetAgent.name} · ${targetAgent.usesHarness ? oxHarnessLabel(targetAgent.harness) : '本地模型'}',
       children: [
-        OxCard(
+        OxMaterialBevelFrame(
+          backgroundColor: t.colors.surfaceElevated,
+          borderRadius: t.radius.lg,
+          isDark: isDark,
+          padding: EdgeInsets.all(sp.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                targetAgent?.name ?? '文献与综述助手',
-                style: t.typography.cardTitle,
-              ),
-              SizedBox(height: sp.xs),
-              Text(
-                targetAgent == null
-                    ? '未选择 Agent'
-                    : (targetAgent.systemPrompt.isEmpty
-                        ? '未设置系统提示'
-                        : _firstLine(targetAgent.systemPrompt)),
-                style: t.typography.bodyMuted,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              SizedBox(height: sp.sm),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          targetAgent?.name ?? '文献与综述助手',
+                          style: t.typography.cardTitle,
+                        ),
+                        SizedBox(height: sp.xs),
+                        Text(
+                          targetAgent == null
+                              ? '未选择 Agent'
+                              : (targetAgent.systemPrompt.isEmpty
+                                  ? '未设置系统提示'
+                                  : _firstLine(targetAgent.systemPrompt)),
+                          style: t.typography.bodyMuted,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(width: sp.sm),
                   OxBadge(
                     label: targetAgent?.model.isNotEmpty == true
                         ? targetAgent!.model
                         : '未指定模型',
                     tone: OxBadgeTone.accent,
                   ),
-                  OxBadge(
-                    label: _sessionCount < 0
-                        ? '会话数未知'
-                        : '$_sessionCount 个会话',
-                    tone: OxBadgeTone.neutral,
+                ],
+              ),
+              SizedBox(height: sp.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: OxGlassMetricTile(
+                      eyebrow: 'SESSIONS',
+                      value: _sessionCount < 0 ? '—' : '$_sessionCount',
+                      caption: _sessionCount < 0
+                          ? '会话数未知'
+                          : '$_sessionCount 个会话',
+                      leadingIcon: Icons.chat_bubble_outline_rounded,
+                      backgroundColor: t.colors.surfaceSubtle,
+                      foregroundColor: t.colors.contentPrimary,
+                      mutedColor: t.colors.contentSecondary,
+                      accentColor: t.colors.brandPrimary,
+                      isDark: isDark,
+                    ),
                   ),
-                  OxBadge(
-                    label: _memoryCount < 0
-                        ? '记忆数未知'
-                        : '记忆 $_memoryCount 条',
-                    tone: OxBadgeTone.success,
+                  SizedBox(width: sp.sm),
+                  Expanded(
+                    child: OxGlassMetricTile(
+                      eyebrow: 'MEMORIES',
+                      value: _memoryCount < 0 ? '—' : '$_memoryCount',
+                      caption: _memoryCount < 0
+                          ? '记忆数未知'
+                          : '记忆 $_memoryCount 条',
+                      leadingIcon: Icons.auto_awesome_outlined,
+                      backgroundColor: t.colors.surfaceSubtle,
+                      foregroundColor: t.colors.contentPrimary,
+                      mutedColor: t.colors.contentSecondary,
+                      accentColor: t.colors.statusSuccess,
+                      isDark: isDark,
+                    ),
                   ),
                 ],
               ),

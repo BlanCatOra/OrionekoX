@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_glass/ox_glass.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -157,6 +158,21 @@ class _ToolsPageState extends State<ToolsPage> {
     final c = t.colors;
     final sp = t.spacing;
 
+    final totalToolCount =
+        widget.providers == null ? _demoTools.length : _liveTools.length;
+    final enabledToolCount = widget.providers == null
+        ? _demoTools.where((tool) => tool.enabled).length
+        : _liveTools.where((tool) => tool.enabled).length;
+    final guardedToolCount = widget.providers == null
+        ? _demoTools
+            .where((tool) => tool.permissions.contains('执行命令'))
+            .length
+        : _liveTools
+            .where((tool) => tool.policy != OxToolPolicy.auto)
+            .length;
+    final isDark = t.brightness == Brightness.dark;
+    final liveMcpServers = widget.providers?.mcpServers;
+
     return Scaffold(
       backgroundColor: c.canvas,
       body: SafeArea(
@@ -167,6 +183,38 @@ class _ToolsPageState extends State<ToolsPage> {
               child: ListView(
                 padding: EdgeInsets.all(sp.pageHorizontal),
                 children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OxGlassMetricTile(
+                          eyebrow: 'TOOLS ACTIVE',
+                          value: '$enabledToolCount/$totalToolCount',
+                          caption: '已启用工具边界',
+                          leadingIcon: Icons.build_circle_outlined,
+                          backgroundColor: c.surfaceElevated,
+                          foregroundColor: c.contentPrimary,
+                          mutedColor: c.contentSecondary,
+                          accentColor: c.brandPrimary,
+                          isDark: isDark,
+                        ),
+                      ),
+                      SizedBox(width: sp.sm),
+                      Expanded(
+                        child: OxGlassMetricTile(
+                          eyebrow: 'GUARDED',
+                          value: '$guardedToolCount',
+                          caption: '需确认或受限策略',
+                          leadingIcon: Icons.shield_outlined,
+                          backgroundColor: c.surfaceElevated,
+                          foregroundColor: c.contentPrimary,
+                          mutedColor: c.contentSecondary,
+                          accentColor: c.statusWarning,
+                          isDark: isDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: sp.sectionGap),
                   Text('可用工具与权限边界', style: t.typography.sectionTitle),
                   SizedBox(height: sp.sm),
                   if (widget.providers == null)
@@ -219,6 +267,7 @@ class _ToolsPageState extends State<ToolsPage> {
                               Wrap(
                                 spacing: sp.xs + 2,
                                 runSpacing: sp.xs,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   OxButton(
                                     label: '策略：${tool.policy.label}',
@@ -242,24 +291,97 @@ class _ToolsPageState extends State<ToolsPage> {
                   SizedBox(height: sp.sectionGap),
                   Text('MCP 服务器', style: t.typography.sectionTitle),
                   SizedBox(height: sp.sm),
-                  OxCard(
-                    padding: EdgeInsets.zero,
-                    child: OxListTile(
-                      leading: Icon(
-                        Icons.dns_outlined,
-                        size: 19,
-                        color: c.inkMuted,
+                  if (liveMcpServers == null)
+                    OxMaterialBevelFrame(
+                      backgroundColor: c.surfaceElevated,
+                      borderRadius: t.radius.lg,
+                      isDark: isDark,
+                      padding: EdgeInsets.zero,
+                      child: OxListTile(
+                        leading: Icon(
+                          Icons.dns_outlined,
+                          size: 19,
+                          color: c.inkMuted,
+                        ),
+                        title: 'fetch-server (stdio)',
+                        subtitle: 'uvx mcp-server-fetch · 演示节点',
+                        trailing: const OxBadge(
+                          label: '在线',
+                          tone: OxBadgeTone.success,
+                        ),
+                        showDivider: false,
+                        onTap: () {},
                       ),
-                      title: 'fetch-server (stdio)',
-                      subtitle: 'uvx mcp-server-fetch · 状态正常',
-                      trailing: const OxBadge(
-                        label: '在线',
-                        tone: OxBadgeTone.success,
+                    )
+                  else if (liveMcpServers.isEmpty)
+                    OxMaterialBevelFrame(
+                      backgroundColor: c.surfaceElevated,
+                      borderRadius: t.radius.lg,
+                      isDark: isDark,
+                      padding: EdgeInsets.all(sp.md),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.dns_outlined,
+                            size: 19,
+                            color: c.inkMuted,
+                          ),
+                          SizedBox(width: sp.sm),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '尚未配置 MCP 服务器',
+                                  style: t.typography.cardTitle.copyWith(
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                SizedBox(height: sp.xs / 2),
+                                Text(
+                                  '前往 设置 → MCP 服务器 接入本地 stdio 或远端工具服务。',
+                                  style: t.typography.bodyMuted,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      showDivider: false,
-                      onTap: () {},
+                    )
+                  else
+                    OxMaterialBevelFrame(
+                      backgroundColor: c.surfaceElevated,
+                      borderRadius: t.radius.lg,
+                      isDark: isDark,
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < liveMcpServers.length; i++)
+                            OxListTile(
+                              leading: Icon(
+                                Icons.dns_outlined,
+                                size: 19,
+                                color: liveMcpServers[i].enabled
+                                    ? c.brandPrimary
+                                    : c.inkMuted,
+                              ),
+                              title: liveMcpServers[i].name,
+                              subtitle: <String>[
+                                liveMcpServers[i].command,
+                                ...liveMcpServers[i].arguments,
+                              ].join(' ').trim(),
+                              trailing: OxBadge(
+                                label: liveMcpServers[i].enabled ? '已启用' : '已停用',
+                                tone: liveMcpServers[i].enabled
+                                    ? OxBadgeTone.success
+                                    : OxBadgeTone.neutral,
+                              ),
+                              showDivider: i < liveMcpServers.length - 1,
+                              onTap: () {},
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
                   SizedBox(height: sp.xl),
                 ],
               ),
@@ -315,10 +437,31 @@ class _ToolsPageState extends State<ToolsPage> {
   Widget _buildTopBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
+    final canPop = Navigator.of(context).canPop();
     final inner = SizedBox(
       height: sp.topBarHeight,
       child: Row(
         children: [
+          if (canPop) ...[
+            Semantics(
+              button: true,
+              label: '返回',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => Navigator.of(context).maybePop(),
+                child: SizedBox(
+                  width: 38,
+                  height: 38,
+                  child: Icon(
+                    Icons.arrow_back_rounded,
+                    size: 21,
+                    color: c.contentPrimary,
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(width: sp.xs),
+          ],
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
