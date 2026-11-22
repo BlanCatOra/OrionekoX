@@ -1,6 +1,6 @@
 name: ox_glass
-description: Ox 玻璃材质、悬浮胶囊、毛玻璃顶栏、聚光表面与弹层组件库。
-version: 0.5.0
+description: Ox 玻璃材质、同心分段滑轨、径向遮罩、悬浮胶囊、毛玻璃顶栏、聚光表面与弹层组件库。
+version: 0.6.0
 publish_to: none
 
 environment:

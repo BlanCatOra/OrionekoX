@@ -1,6 +1,6 @@
 name: ox_motion
-description: Ox 物理动效、弹层跟手关闭、视差头图、骨架扫光与手势交互组件库。
-version: 0.5.0
+description: Ox 物理动效、弹簧开关与徽章、弹层跟手关闭、视差头图、骨架扫光与手势交互组件库。
+version: 0.6.0
 publish_to: none
 
 environment:

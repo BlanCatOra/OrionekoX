@@ -206,5 +206,74 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxGlassSegmentedTrack 支持同心胶囊滑移，OxAdaptiveBackdropScrim 支持遮罩点击关闭', (
+      tester,
+    ) async {
+      var selected = 'paper';
+      var scrimTapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: <Widget>[
+                OxAdaptiveBackdropScrim(
+                  baseColor: const Color(0xFF0A0D14),
+                  opacity: 0.45,
+                  blurSigma: 4.0,
+                  onTap: () => scrimTapped = true,
+                ),
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: StatefulBuilder(
+                      builder: (context, setState) {
+                        return OxGlassSegmentedTrack<String>(
+                          options: const <OxGlassSegmentOption<String>>[
+                            OxGlassSegmentOption(
+                              value: 'paper',
+                              label: '纸墨',
+                              icon: Icons.menu_book_outlined,
+                            ),
+                            OxGlassSegmentOption(
+                              value: 'glass',
+                              label: '玻璃',
+                              icon: Icons.blur_on_rounded,
+                            ),
+                            OxGlassSegmentOption(
+                              value: 'mono',
+                              label: '终端',
+                              icon: Icons.terminal_rounded,
+                            ),
+                          ],
+                          selectedValue: selected,
+                          trackTint: const Color(0xFFF3EFE6),
+                          trackBorderColor: const Color(0xFFD7CDBA),
+                          activePillColor: const Color(0xFFFFFFFF),
+                          activeTextColor: const Color(0xFF1F1A15),
+                          inactiveTextColor: const Color(0xFF6B6258),
+                          onChanged: (next) => setState(() => selected = next),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('纸墨'), findsOneWidget);
+      await tester.tap(find.text('终端'));
+      await tester.pumpAndSettle();
+      expect(selected, equals('mono'));
+
+      await tester.tapAt(const Offset(10, 400));
+      await tester.pump();
+      expect(scrimTapped, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

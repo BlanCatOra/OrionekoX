@@ -384,5 +384,77 @@ void main() {
       expect(dismissed, isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxSpringSwitch 支持点按与拖拽切换，OxSpringBadge 响应显隐与计数脉冲', (
+      tester,
+    ) async {
+      var switched = false;
+      var count = 1;
+      var badgeVisible = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: false),
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  return Column(
+                    children: <Widget>[
+                      OxSpringSwitch(
+                        value: switched,
+                        semanticLabel: '物理弹簧开关',
+                        activeTrackColor: const Color(0xFF9E3B24),
+                        inactiveTrackColor: const Color(0xFFD7CDBA),
+                        thumbColor: const Color(0xFFFFFFFF),
+                        onChanged: (next) => setState(() => switched = next),
+                      ),
+                      GestureDetector(
+                        onTap: () => setState(() => count += 1),
+                        child: OxSpringBadge(
+                          label: '$count 次',
+                          visible: badgeVisible,
+                          dotColor: const Color(0xFF245B32),
+                          backgroundColor: const Color(0xFFF3ECE0),
+                          foregroundColor: const Color(0xFF221D18),
+                          borderColor: const Color(0xFFD7CDBA),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () =>
+                            setState(() => badgeVisible = !badgeVisible),
+                        child: const Text('toggle-badge'),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(switched, isFalse);
+      expect(find.text('1 次'), findsOneWidget);
+
+      // 点按切换开关
+      await tester.tap(find.byType(OxSpringSwitch));
+      await tester.pumpAndSettle();
+      expect(switched, isTrue);
+
+      // 向左拖拽关闭开关
+      await tester.drag(find.byType(OxSpringSwitch), const Offset(-42, 0));
+      await tester.pumpAndSettle();
+      expect(switched, isFalse);
+
+      // 徽章计数更新与显隐切换
+      await tester.tap(find.text('1 次'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 次'), findsOneWidget);
+
+      await tester.tap(find.text('toggle-badge'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 次'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

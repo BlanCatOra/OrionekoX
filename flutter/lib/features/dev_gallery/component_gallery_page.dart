@@ -32,6 +32,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
   double _progressDemo = 0.62;
   double _waveDemo = 0.48;
   bool _thinkingExpanded = false;
+  String _glassTrackMode = 'static';
 
   @override
   void dispose() {
@@ -265,7 +266,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                         SizedBox(height: sp.sm),
                         _buildPhysicsShowcase(themedContext, t),
                         SizedBox(height: sp.sectionGap),
-                        Text('ox_glass / ox_motion / ox_chat v0.5 扩展库',
+                        Text('ox_* v0.6 扩展组件库',
                             style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
                         _buildLibraryV04Showcase(themedContext, t),
@@ -713,8 +714,38 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                     borderColor: c.borderDefault,
                     titleStyle: t.typography.cardTitle.copyWith(fontSize: 14),
                     subtitleStyle: t.typography.topBarSubtitle,
-                    trailing: const OxBadge(label: 'v0.5', tone: OxBadgeTone.accent),
+                    trailing: const OxBadge(label: 'v0.6', tone: OxBadgeTone.accent),
                   ),
+                ),
+                SizedBox(height: sp.sm),
+                OxGlassSegmentedTrack<String>(
+                  options: const <OxGlassSegmentOption<String>>[
+                    OxGlassSegmentOption(
+                      value: 'static',
+                      label: '静态磨砂',
+                      icon: Icons.layers_outlined,
+                    ),
+                    OxGlassSegmentOption(
+                      value: 'live',
+                      label: '实时流光',
+                      icon: Icons.blur_on_rounded,
+                    ),
+                    OxGlassSegmentOption(
+                      value: 'matte',
+                      label: '棉纸哑光',
+                      icon: Icons.auto_stories_outlined,
+                    ),
+                  ],
+                  selectedValue: _glassTrackMode,
+                  trackTint: c.surfaceSubtle,
+                  trackFallbackColor: c.surfaceSubtle,
+                  trackBorderColor: c.borderDefault,
+                  activePillColor: c.surfaceElevated,
+                  activePillBorderColor: c.borderDefault,
+                  activeTextColor: c.contentPrimary,
+                  inactiveTextColor: c.contentSecondary,
+                  reduceMotion: OxMotionScope.of(context).isReduced,
+                  onChanged: (next) => setState(() => _glassTrackMode = next),
                 ),
                 SizedBox(height: sp.sm),
                 Wrap(
@@ -765,10 +796,24 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        'ox_motion · 触感卡片、弹簧计数与分簇波纹',
+                        'ox_motion · 触感与弹簧',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: t.typography.cardTitle,
                       ),
                     ),
+                    OxSpringBadge(
+                      label: '${(_counterDemo - 128) ~/ 12} 次脉冲',
+                      dotColor: c.statusSuccess,
+                      backgroundColor: c.surfaceSubtle,
+                      foregroundColor: c.contentPrimary,
+                      borderColor: c.borderDefault,
+                      textStyle: t.typography.mono.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                     OxSpringCounter(
                       value: _counterDemo.toDouble(),
                       formatter: (v) => '${v.round()} tok',
@@ -900,7 +945,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
               ),
               SizedBox(height: sp.sm),
               OxMessageActionBar(
-                textToCopy: 'ox_chat v0.5.0 组件验证通过。',
+                textToCopy: 'ox_chat v0.6.0 组件验证通过。',
                 timestampLabel: '07:45',
                 metaLabel: 'gpt-4.1',
                 foregroundColor: c.contentSecondary,
@@ -926,7 +971,8 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
 
 | 组件库 | 版本 | 状态 |
 | --- | --- | --- |
-| ox_motion | 0.5.0 | 已验证 |
+| ox_motion | 0.6.0 | 已验证 |
+| ox_glass | 0.6.0 | 已验证 |
 | ox_chat | 0.6.0 | 已验证 |
 
 ```dart
