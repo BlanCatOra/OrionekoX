@@ -402,6 +402,7 @@ class OxAgentSummary {
   const OxAgentSummary({
     required this.id,
     required this.name,
+    this.avatar = '',
     this.providerId = '',
     this.model = '',
     this.systemPrompt = '',
@@ -427,6 +428,9 @@ class OxAgentSummary {
 
   final String id;
   final String name;
+
+  /// 智能体头像规格：空串为自动首字头像，`emoji:<字符>`、`color:#RRGGBB` 或 `image:<本地路径>`。
+  final String avatar;
   final String providerId;
   final String model;
   final String systemPrompt;
@@ -484,6 +488,7 @@ class OxAgentSummary {
 
   OxAgentSummary copyWith({
     String? name,
+    String? avatar,
     String? providerId,
     String? model,
     String? systemPrompt,
@@ -509,6 +514,7 @@ class OxAgentSummary {
     return OxAgentSummary(
       id: id,
       name: name ?? this.name,
+      avatar: avatar ?? this.avatar,
       providerId: providerId ?? this.providerId,
       model: model ?? this.model,
       systemPrompt: systemPrompt ?? this.systemPrompt,
@@ -537,6 +543,7 @@ class OxAgentSummary {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'name': name,
+    if (avatar.isNotEmpty) 'avatar': avatar,
     'providerId': providerId,
     'model': model,
     'systemPrompt': systemPrompt,
@@ -570,6 +577,7 @@ class OxAgentSummary {
     return OxAgentSummary(
       id: _readString(json, 'id', fallback: 'ox'),
       name: _readString(json, 'name', fallback: 'Ox 助手'),
+      avatar: _readString(json, 'avatar'),
       providerId: _readString(json, 'providerId'),
       model: _readString(json, 'model'),
       systemPrompt: _readString(json, 'systemPrompt'),
@@ -862,6 +870,13 @@ class OxAppProviders extends ChangeNotifier {
   String _wallpaperScope = 'global';
   int _preferredRefreshRate = 0;
   String _embeddingModel = 'bge-small-zh-v1.5';
+  String _userNickname = '我';
+  String _userAvatar = '';
+  bool _showChatAvatars = true;
+  bool _showChatTimestamps = true;
+  bool _showChatTokenStats = true;
+  String _chatBubbleStyle = 'paper';
+  String _chatDensity = 'standard';
   final Map<String, double> _pageBackgroundIntensities = <String, double>{
     'chat': 1.0,
     'apps': 1.0,
@@ -919,6 +934,89 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 本地向量检索模型标识。
   String get embeddingModel => _embeddingModel;
+
+  /// 用户在对话中的显示昵称。
+  String get userNickname => _userNickname;
+
+  /// 用户头像规格：空串为自动首字头像，`emoji:<字符>`、`color:#RRGGBB` 或 `image:<本地路径>`。
+  String get userAvatar => _userAvatar;
+
+  /// 对话流中是否显示用户与智能体头像及昵称。
+  bool get showChatAvatars => _showChatAvatars;
+
+  /// 对话流中是否显示消息时间戳。
+  bool get showChatTimestamps => _showChatTimestamps;
+
+  /// 助手回复底部是否显示耗时与 Token 用量摘要。
+  bool get showChatTokenStats => _showChatTokenStats;
+
+  /// 对话气泡风格：`paper`（纸墨卡片）、`minimal`（极简通栏）、`bubble`（圆角气泡）。
+  String get chatBubbleStyle => _chatBubbleStyle;
+
+  /// 对话消息排版密度：`compact`（紧凑）、`standard`（标准）、`relaxed`（舒展）。
+  String get chatDensity => _chatDensity;
+
+  void updateUserNickname(String nickname) {
+    final trimmed = nickname.trim();
+    final normalized = trimmed.isEmpty
+        ? '我'
+        : (trimmed.length > 24 ? trimmed.substring(0, 24) : trimmed);
+    if (_userNickname == normalized) return;
+    _userNickname = normalized;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateUserAvatar(String avatarSpec) {
+    final normalized = avatarSpec.trim();
+    if (_userAvatar == normalized) return;
+    _userAvatar = normalized;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateShowChatAvatars(bool visible) {
+    if (_showChatAvatars == visible) return;
+    _showChatAvatars = visible;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateShowChatTimestamps(bool visible) {
+    if (_showChatTimestamps == visible) return;
+    _showChatTimestamps = visible;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateShowChatTokenStats(bool visible) {
+    if (_showChatTokenStats == visible) return;
+    _showChatTokenStats = visible;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateChatBubbleStyle(String style) {
+    final normalized = const <String>{'paper', 'minimal', 'bubble'}
+            .contains(style)
+        ? style
+        : 'paper';
+    if (_chatBubbleStyle == normalized) return;
+    _chatBubbleStyle = normalized;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateChatDensity(String density) {
+    final normalized = const <String>{'compact', 'standard', 'relaxed'}
+            .contains(density)
+        ? density
+        : 'standard';
+    if (_chatDensity == normalized) return;
+    _chatDensity = normalized;
+    persistNow();
+    notifyListeners();
+  }
 
   void setWallpaperScope(String scope) {
     final normalized = scope == 'chat' ? 'chat' : 'global';
@@ -1658,6 +1756,35 @@ class OxAppProviders extends ChangeNotifier {
         (data['embeddingModel'] as String).trim().isNotEmpty) {
       _embeddingModel = (data['embeddingModel'] as String).trim();
     }
+    if (data['userNickname'] is String &&
+        (data['userNickname'] as String).trim().isNotEmpty) {
+      final nick = (data['userNickname'] as String).trim();
+      _userNickname = nick.length > 24 ? nick.substring(0, 24) : nick;
+    }
+    if (data['userAvatar'] is String) {
+      _userAvatar = (data['userAvatar'] as String).trim();
+    }
+    if (data['showChatAvatars'] is bool) {
+      _showChatAvatars = data['showChatAvatars'] as bool;
+    }
+    if (data['showChatTimestamps'] is bool) {
+      _showChatTimestamps = data['showChatTimestamps'] as bool;
+    }
+    if (data['showChatTokenStats'] is bool) {
+      _showChatTokenStats = data['showChatTokenStats'] as bool;
+    }
+    if (data['chatBubbleStyle'] is String) {
+      final s = (data['chatBubbleStyle'] as String).trim();
+      if (const <String>{'paper', 'minimal', 'bubble'}.contains(s)) {
+        _chatBubbleStyle = s;
+      }
+    }
+    if (data['chatDensity'] is String) {
+      final d = (data['chatDensity'] as String).trim();
+      if (const <String>{'compact', 'standard', 'relaxed'}.contains(d)) {
+        _chatDensity = d;
+      }
+    }
     final rawPageBg = data['pageBackgroundIntensities'];
     if (rawPageBg is Map) {
       for (final entry in rawPageBg.entries) {
@@ -1750,6 +1877,13 @@ class OxAppProviders extends ChangeNotifier {
       'wallpaperScope': _wallpaperScope,
       'preferredRefreshRate': _preferredRefreshRate,
       'embeddingModel': _embeddingModel,
+      'userNickname': _userNickname,
+      'userAvatar': _userAvatar,
+      'showChatAvatars': _showChatAvatars,
+      'showChatTimestamps': _showChatTimestamps,
+      'showChatTokenStats': _showChatTokenStats,
+      'chatBubbleStyle': _chatBubbleStyle,
+      'chatDensity': _chatDensity,
       'pageBackgroundIntensities': Map<String, double>.from(
         _pageBackgroundIntensities,
       ),

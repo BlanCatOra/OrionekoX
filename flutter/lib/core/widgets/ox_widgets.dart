@@ -1,3 +1,4 @@
+export 'ox_avatar.dart';
 export 'ox_badge.dart';
 export 'ox_button.dart';
 export 'ox_card.dart';

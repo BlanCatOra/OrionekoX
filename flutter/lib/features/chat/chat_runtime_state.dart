@@ -1035,6 +1035,34 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  static final RegExp _defaultSessionTitlePattern = RegExp(
+    r'^新(对话|会话)(\s*\d+)?$',
+  );
+
+  /// 根据首条用户消息提炼简洁可读的默认会话标题。
+  static String suggestSessionTitle(String prompt, {int maxChars = 18}) {
+    final firstLine = prompt
+        .split(RegExp(r'[\r\n]+'))
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty, orElse: () => '');
+    if (firstLine.isEmpty) return '';
+    final cleaned = firstLine
+        .replaceFirst(RegExp(r'^[#>*\-`"\u201c\u300c\s]+'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.isEmpty) return '';
+    final chars = cleaned.runes.toList();
+    if (chars.length <= maxChars) return cleaned;
+    return '${String.fromCharCodes(chars.take(maxChars))}…';
+  }
+
+  void _maybeAutoTitleSession(OxChatSessionMeta meta, String prompt) {
+    if (!_defaultSessionTitlePattern.hasMatch(meta.title.trim())) return;
+    final suggested = suggestSessionTitle(prompt);
+    if (suggested.isEmpty) return;
+    meta.title = suggested;
+  }
+
   void deleteSession(String id) {
     if (sessions.length <= 1) return;
     if (streamingSessionId == id || _harnessSessionId == id) {
@@ -1464,7 +1492,10 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
-    if (originIdx >= 0) sessions[originIdx].updatedAt = '刚刚';
+    if (originIdx >= 0) {
+      sessions[originIdx].updatedAt = '刚刚';
+      _maybeAutoTitleSession(sessions[originIdx], prompt);
+    }
 
     _activeStreamToken = reqToken;
     _toolCallSlots.clear();
@@ -2110,6 +2141,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
+      _maybeAutoTitleSession(sessions[originIdx], trimmed);
     }
     _activeStreamToken = reqToken;
     _clearContentBlockBuffers();

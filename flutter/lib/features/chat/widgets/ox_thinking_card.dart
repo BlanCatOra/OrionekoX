@@ -1,0 +1,393 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+
+/// 旗舰级深度思考过程卡片。
+///
+/// - 流式思考中：展示温和呼吸脉动光点、实时计时（`深度思考中 · 2.4s`）与最新两行推理预览。
+/// - 思考完成后：提供 ≥44dp 舒适触控热区的折叠胶囊（保留「思考过程 · 展开 / 收起」语义与字数计量），
+///   展开后以编辑感左侧细竖线呈现完整思考内容，并内置一键复制反馈按钮。
+class OxThinkingCard extends StatefulWidget {
+  const OxThinkingCard({
+    super.key,
+    required this.thinkingText,
+    required this.expanded,
+    required this.onToggle,
+    this.isStreamingThinking = false,
+  });
+
+  final String thinkingText;
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  /// 为 true 表示当前消息正处于流式思考阶段（尚未进入正文或仍在持续输出思考流）。
+  final bool isStreamingThinking;
+
+  @override
+  State<OxThinkingCard> createState() => _OxThinkingCardState();
+}
+
+class _OxThinkingCardState extends State<OxThinkingCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+  Timer? _elapsedTimer;
+  DateTime? _startedAt;
+  double _elapsedSeconds = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
+    if (widget.isStreamingThinking) {
+      _startLiveTracking();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant OxThinkingCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isStreamingThinking && !oldWidget.isStreamingThinking) {
+      _startLiveTracking();
+    } else if (!widget.isStreamingThinking && oldWidget.isStreamingThinking) {
+      _stopLiveTracking();
+    }
+  }
+
+  void _startLiveTracking() {
+    _startedAt ??= DateTime.now();
+    _elapsedTimer?.cancel();
+    _elapsedTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (!mounted || _startedAt == null) return;
+      final sec =
+          DateTime.now().difference(_startedAt!).inMilliseconds / 1000.0;
+      if ((sec - _elapsedSeconds).abs() >= 0.09) {
+        setState(() => _elapsedSeconds = sec);
+      }
+    });
+  }
+
+  void _stopLiveTracking() {
+    _elapsedTimer?.cancel();
+    _elapsedTimer = null;
+    if (_pulseCtrl.isAnimating) {
+      _pulseCtrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _elapsedTimer?.cancel();
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  String _previewSnippet(String text) {
+    final cleaned = text
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length <= 120) return cleaned;
+    return '…${cleaned.substring(cleaned.length - 110)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final motion = OxMotionScope.of(context);
+    final isDark = t.brightness == Brightness.dark;
+
+    if (widget.isStreamingThinking && motion.physicsEnabled) {
+      if (!_pulseCtrl.isAnimating) {
+        _pulseCtrl.repeat(reverse: true);
+      }
+    } else if (_pulseCtrl.isAnimating) {
+      _pulseCtrl.stop();
+    }
+
+    final bodySize = t.typography.body.fontSize ?? 15.0;
+    final labelFontSize = (bodySize * 0.84).clamp(11.5, 18.0);
+    final metaFontSize = (bodySize * 0.76).clamp(10.5, 16.0);
+    final reasoningFontSize = (bodySize * 0.88).clamp(12.0, 20.0);
+
+    final charCount = widget.thinkingText.trim().length;
+    final headerText = widget.isStreamingThinking
+        ? '深度思考中'
+        : (widget.expanded ? '思考过程 · 收起' : '思考过程 · 展开');
+    final durationLabel = _elapsedSeconds >= 0.1
+        ? '${_elapsedSeconds.toStringAsFixed(1)}s'
+        : '';
+    final metaParts = <String>[
+      if (durationLabel.isNotEmpty) durationLabel,
+      if (charCount > 0) '$charCount 字',
+    ];
+    final metaSummary = metaParts.join(' · ');
+
+    final borderColor = widget.isStreamingThinking
+        ? c.brandPrimary.withValues(alpha: isDark ? 0.50 : 0.38)
+        : (widget.expanded ? c.borderStrong : c.borderDefault);
+    final surfaceBg = widget.isStreamingThinking
+        ? c.surfaceTinted.withValues(alpha: isDark ? 0.55 : 0.78)
+        : (widget.expanded ? c.surfaceElevated : c.surfaceSubtle);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: surfaceBg,
+        borderRadius: t.radius.controlBorderRadius,
+        border: Border.all(
+          color: borderColor,
+          width: t.components.borderThin,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Semantics(
+            button: true,
+            expanded: widget.expanded,
+            label: headerText,
+            child: InkWell(
+              onTap: () {
+                OxHaptics.trigger(
+                  OxHapticKind.select,
+                  enabled: motion.hapticsEnabled,
+                );
+                widget.onToggle();
+              },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44.0),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      _buildLeadingGlyph(c, motion),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          headerText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.label.copyWith(
+                            fontSize: labelFontSize,
+                            fontWeight: FontWeight.w600,
+                            color: widget.isStreamingThinking
+                                ? c.accentInk
+                                : c.contentPrimary,
+                          ),
+                        ),
+                      ),
+                      if (metaSummary.isNotEmpty) ...<Widget>[
+                        const SizedBox(width: 8),
+                        Text(
+                          metaSummary,
+                          style: t.typography.mono.copyWith(
+                            fontSize: metaFontSize,
+                            color: c.contentSecondary,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 4),
+                      AnimatedRotation(
+                        turns: widget.expanded ? 0.25 : 0.0,
+                        duration: motion.microDuration,
+                        curve: OxMotionSpec.microCurve,
+                        child: Icon(
+                          Icons.chevron_right_rounded,
+                          size: 17,
+                          color: c.contentSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (widget.isStreamingThinking &&
+              !widget.expanded &&
+              widget.thinkingText.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: Text(
+                _previewSnippet(widget.thinkingText),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.bodyMuted.copyWith(
+                  fontSize: (reasoningFontSize * 0.94).clamp(11.5, 18.0),
+                  height: 1.5,
+                  color: c.contentSecondary.withValues(alpha: 0.86),
+                ),
+              ),
+            ),
+          OxCollapsible(
+            expanded: widget.expanded,
+            child: Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? c.surface.withValues(alpha: 0.72)
+                    : c.canvas.withValues(alpha: 0.55),
+                border: Border(
+                  top: BorderSide(
+                    color: c.borderSubtle,
+                    width: t.components.borderThin,
+                  ),
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.only(left: 10),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(
+                          color: c.brandPrimary.withValues(alpha: 0.45),
+                          width: 2.0,
+                        ),
+                      ),
+                    ),
+                    child: SelectableText(
+                      widget.thinkingText,
+                      style: t.typography.bodyMuted.copyWith(
+                        fontSize: reasoningFontSize,
+                        height: 1.62,
+                        color: c.contentSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: <Widget>[
+                      OxCopyFeedbackButton.clipboard(
+                        textToCopy: widget.thinkingText,
+                        semanticLabel: '复制思考过程',
+                        copiedLabel: '已复制思考',
+                        badgeBackgroundColor: c.contentPrimary,
+                        badgeTextColor: c.surface,
+                        idleIcon: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.content_copy_rounded,
+                                size: 13.5,
+                                color: c.contentSecondary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '复制思考',
+                                style: t.typography.label.copyWith(
+                                  fontSize: metaFontSize,
+                                  color: c.contentSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        copiedIcon: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.check_rounded,
+                                size: 13.5,
+                                color: c.statusSuccess,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '已复制',
+                                style: t.typography.label.copyWith(
+                                  fontSize: metaFontSize,
+                                  color: c.statusSuccess,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLeadingGlyph(dynamic c, OxMotionConfig motion) {
+    if (!widget.isStreamingThinking) {
+      return Icon(
+        Icons.auto_awesome_outlined,
+        size: 16,
+        color: widget.expanded ? c.brandPrimary : c.contentSecondary,
+      );
+    }
+    if (!motion.physicsEnabled) {
+      return Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: c.brandPrimary,
+        ),
+      );
+    }
+    return AnimatedBuilder(
+      animation: _pulseCtrl,
+      builder: (_, _) {
+        final v = _pulseCtrl.value;
+        final scale = 0.85 + 0.30 * v;
+        final alpha = 0.50 + 0.50 * v;
+        return SizedBox(
+          width: 16,
+          height: 16,
+          child: Center(
+            child: Transform.scale(
+              scale: scale,
+              child: Container(
+                width: 8.5,
+                height: 8.5,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: c.brandPrimary.withValues(alpha: alpha),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: c.brandPrimary.withValues(alpha: 0.35 * v),
+                      blurRadius: 6,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

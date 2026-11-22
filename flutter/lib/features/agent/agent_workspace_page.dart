@@ -144,6 +144,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       OxPageRoute<void>(
         builder: (_) => PaperInkAgentEditPage(
           initialName: agent.name,
+          initialAvatar: agent.avatar,
           initialPrompt: agent.systemPrompt,
           initialModel: agent.model,
           availableModels: _availableModels(),
@@ -151,10 +152,12 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
           agentId: agent.id,
           onSave: (draft) {
             final nextName = (draft['name']?.toString() ?? '').trim();
+            final nextAvatar = (draft['avatar']?.toString() ?? '').trim();
             final nextPrompt = draft['prompt']?.toString() ?? '';
             final nextModel = (draft['model']?.toString() ?? '').trim();
             final updated = agent.copyWith(
               name: nextName.isEmpty ? agent.name : nextName,
+              avatar: nextAvatar,
               systemPrompt: nextPrompt,
               model: nextModel,
             );
@@ -188,6 +191,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
 
   Future<void> _openCreateSheet() async {
     String selectedModel = '';
+    String selectedAvatar = '';
     final models = _availableModels();
 
     await OxSheet.show<void>(
@@ -209,10 +213,41 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  OxTextField(
-                    label: '名称',
-                    hint: '输入智能体名称',
-                    controller: nameCtrl,
+                  Row(
+                    children: [
+                      OxAvatar(
+                        name: nameCtrl.text.trim().isEmpty
+                            ? '新'
+                            : nameCtrl.text.trim(),
+                        avatarSpec: selectedAvatar,
+                        size: 48,
+                        isAssistant: true,
+                        showActiveRing: true,
+                        onTap: () async {
+                          final picked = await OxAvatarPickerSheet.show(
+                            ctx,
+                            title: '选择智能体头像',
+                            displayName: nameCtrl.text.trim().isEmpty
+                                ? '新建智能体'
+                                : nameCtrl.text.trim(),
+                            currentSpec: selectedAvatar,
+                            isAssistant: true,
+                          );
+                          if (picked != null && ctx.mounted) {
+                            setSheetState(() => selectedAvatar = picked);
+                          }
+                        },
+                      ),
+                      SizedBox(width: sp.md),
+                      Expanded(
+                        child: OxTextField(
+                          label: '名称',
+                          hint: '输入智能体名称',
+                          controller: nameCtrl,
+                          onChanged: (_) => setSheetState(() {}),
+                        ),
+                      ),
+                    ],
                   ),
                   SizedBox(height: sp.md),
                   Text('默认模型', style: t.typography.label),
@@ -251,6 +286,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                       final created = OxAgentSummary(
                         id: newId,
                         name: newName,
+                        avatar: selectedAvatar,
                         model: selectedModel,
                         systemPrompt: promptCtrl.text.trim(),
                       );
@@ -354,9 +390,6 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   Widget _buildAgentCard(OxThemeTokens t, OxAgentSummary agent, int index) {
     final sp = t.spacing;
     final active = agent.id == _selectedId;
-    final code = agent.name.trim().isEmpty
-        ? 'A'
-        : agent.name.trim().substring(0, 1).toUpperCase();
     final promptPreview = agent.systemPrompt.trim().isEmpty
         ? '未设置系统提示词'
         : agent.systemPrompt.trim();
@@ -369,7 +402,13 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         children: [
           Row(
             children: [
-              _buildAvatar(t, code, index: index),
+              OxAvatar(
+                name: agent.name,
+                avatarSpec: agent.avatar,
+                size: 42,
+                isAssistant: true,
+                showActiveRing: active,
+              ),
               SizedBox(width: sp.sm),
               Expanded(
                 child: Column(
@@ -435,41 +474,6 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
             ],
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildAvatar(OxThemeTokens t, String code, {int index = 0}) {
-    final isDark = t.brightness == Brightness.dark;
-    final palette = <Color>[
-      t.colors.brandPrimary,
-      t.colors.statusInfo,
-      t.colors.statusSuccess,
-      t.colors.statusWarning,
-    ];
-    final tint = palette[index % palette.length];
-    final fg = isDark
-        ? Color.lerp(tint, const Color(0xFFFFFFFF), 0.30)!
-        : Color.lerp(tint, const Color(0xFF000000), 0.22)!;
-    return Container(
-      width: 36,
-      height: 36,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: isDark ? 0.20 : 0.12),
-        borderRadius: t.radius.controlBorderRadius,
-        border: Border.all(
-          color: tint.withValues(alpha: isDark ? 0.50 : 0.36),
-          width: 0.9,
-        ),
-      ),
-      child: Text(
-        code,
-        style: t.typography.body.copyWith(
-          fontWeight: FontWeight.w700,
-          height: 1.0,
-          color: fg,
-        ),
       ),
     );
   }

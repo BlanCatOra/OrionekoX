@@ -16,8 +16,8 @@ class OxMessageQuickAction {
 
 /// 助手消息底部微交互工具栏。
 ///
-/// 统一集成弹簧反馈剪贴板复制按钮、可选快捷动作（引用、重生成、详情）与等宽时间戳，
-/// 保持对话阅读区克制低噪的同时提供清晰触觉反馈。
+/// 统一集成弹簧反馈剪贴板复制按钮、可选快捷动作（重生成、引用、详情等）与等宽时间戳，
+/// 所有控件遵循全局字号缩放并提供 ≥36dp 舒适触控热区。
 class OxMessageActionBar extends StatelessWidget {
   const OxMessageActionBar({
     super.key,
@@ -50,8 +50,13 @@ class OxMessageActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final baseLabel = (labelStyle.fontSize ?? 12.0).clamp(11.0, 17.0);
+    final actionFontSize = (baseLabel * 0.96).clamp(11.0, 16.5);
+    final metaFontSize = ((monoStyle.fontSize ?? 12.0) * 0.88).clamp(10.5, 15.0);
+    final iconSize = (actionFontSize * 1.18).clamp(13.5, 18.0);
+
     return Wrap(
-      spacing: 8,
+      spacing: 6,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
@@ -61,42 +66,48 @@ class OxMessageActionBar extends StatelessWidget {
           copiedLabel: copiedLabel,
           badgeBackgroundColor: badgeBackgroundColor,
           badgeTextColor: badgeTextColor,
-          idleIcon: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  Icons.content_copy_rounded,
-                  size: 13.5,
-                  color: foregroundColor,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  copyLabel,
-                  style: labelStyle.copyWith(
-                    fontSize: 11.5,
+          idleIcon: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 36),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.content_copy_rounded,
+                    size: iconSize,
                     color: foregroundColor,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  Text(
+                    copyLabel,
+                    style: labelStyle.copyWith(
+                      fontSize: actionFontSize,
+                      color: foregroundColor,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          copiedIcon: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(Icons.check_rounded, size: 13.5, color: successColor),
-                const SizedBox(width: 4),
-                Text(
-                  copiedLabel,
-                  style: labelStyle.copyWith(
-                    fontSize: 11.5,
-                    color: successColor,
+          copiedIcon: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 36),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.check_rounded, size: iconSize, color: successColor),
+                  const SizedBox(width: 4),
+                  Text(
+                    copiedLabel,
+                    style: labelStyle.copyWith(
+                      fontSize: actionFontSize,
+                      color: successColor,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -107,33 +118,43 @@ class OxMessageActionBar extends StatelessWidget {
             child: Semantics(
               button: true,
               label: action.label,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(action.icon, size: 13.5, color: foregroundColor),
-                    const SizedBox(width: 3.5),
-                    Text(
-                      action.label,
-                      style: labelStyle.copyWith(
-                        fontSize: 11.5,
-                        color: foregroundColor,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 36),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(action.icon, size: iconSize, color: foregroundColor),
+                      const SizedBox(width: 4),
+                      Text(
+                        action.label,
+                        style: labelStyle.copyWith(
+                          fontSize: actionFontSize,
+                          color: foregroundColor,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        if (timestampLabel.isNotEmpty)
-          Text(
-            metaLabel == null || metaLabel!.isEmpty
-                ? timestampLabel
-                : '$timestampLabel · $metaLabel',
-            style: monoStyle.copyWith(
-              fontSize: 10.5,
-              color: foregroundColor,
+        if (timestampLabel.isNotEmpty || (metaLabel != null && metaLabel!.isNotEmpty))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Text(
+              <String>[
+                if (timestampLabel.isNotEmpty) timestampLabel,
+                if (metaLabel != null && metaLabel!.isNotEmpty) metaLabel!,
+              ].join(' · '),
+              style: monoStyle.copyWith(
+                fontSize: metaFontSize,
+                color: foregroundColor,
+                fontFeatures: const <FontFeature>[
+                  FontFeature.tabularFigures(),
+                ],
+              ),
             ),
           ),
       ],

@@ -24,6 +24,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
   const PaperInkAgentEditPage({
     super.key,
     this.initialName = '智能体',
+    this.initialAvatar = '',
     this.initialRole = '',
     this.initialPrompt = '',
     this.initialModel = '',
@@ -35,6 +36,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
   });
 
   final String initialName;
+  final String initialAvatar;
   final String initialRole;
   final String initialPrompt;
   final String initialModel;
@@ -51,6 +53,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
 class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   late final TextEditingController _nameController;
   late final TextEditingController _promptController;
+  late String _avatarSpec;
   late String _selectedModel;
   final List<_PersonaPlugin> _plugins = <_PersonaPlugin>[];
 
@@ -66,6 +69,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.initialName);
+    _avatarSpec = widget.initialAvatar;
     _selectedModel = widget.initialModel;
     final parsed = _parsePromptAndPlugins(widget.initialPrompt);
     _promptController = TextEditingController(text: parsed.basePrompt);
@@ -294,10 +298,26 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   void _handleSave() {
     widget.onSave?.call(<String, dynamic>{
       'name': _nameController.text.trim(),
+      'avatar': _avatarSpec,
       'role': widget.initialRole,
       'prompt': _compilePrompt(),
       'model': _selectedModel,
     });
+  }
+
+  Future<void> _pickAvatar() async {
+    final next = await OxAvatarPickerSheet.show(
+      context,
+      title: '设置智能体头像',
+      displayName: _nameController.text.trim().isEmpty
+          ? '智能体'
+          : _nameController.text.trim(),
+      currentSpec: _avatarSpec,
+      isAssistant: true,
+    );
+    if (next != null && mounted) {
+      setState(() => _avatarSpec = next);
+    }
   }
 
   @override
@@ -322,10 +342,50 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  OxAvatar(
+                    name: _nameController.text.trim().isEmpty
+                        ? '智能体'
+                        : _nameController.text.trim(),
+                    avatarSpec: _avatarSpec,
+                    size: 56,
+                    isAssistant: true,
+                    showActiveRing: true,
+                    onTap: _pickAvatar,
+                    semanticLabel: '更换智能体头像',
+                  ),
+                  SizedBox(width: sp.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('形象与头像', style: t.typography.cardTitle),
+                        const SizedBox(height: 2),
+                        Text(
+                          '支持相册照片、表情符号或首字配色，将同步显示在对话流与抽屉中',
+                          style: t.typography.topBarSubtitle,
+                        ),
+                        SizedBox(height: sp.xs),
+                        OxButton(
+                          label: '更换头像',
+                          icon: Icons.face_retouching_natural_outlined,
+                          tone: OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
+                          onPressed: _pickAvatar,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: sp.md),
               OxTextField(
                 label: '名称',
                 hint: '输入智能体名称',
                 controller: _nameController,
+                onChanged: (_) => setState(() {}),
               ),
               SizedBox(height: sp.md),
               Text('默认模型', style: t.typography.label),
@@ -372,7 +432,6 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                 hint: '可留空，不强制注入任何默认提示词',
                 controller: _promptController,
                 maxLines: 4,
-                mono: true,
                 onChanged: (_) => setState(() {}),
               ),
             ],

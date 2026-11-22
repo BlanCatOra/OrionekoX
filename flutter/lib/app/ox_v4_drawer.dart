@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_avatar.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
+import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
@@ -224,31 +226,13 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                     ),
                   ),
                 ),
-                Semantics(
-                  button: true,
-                  label: '关闭导航',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: widget.onClose,
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: c.surfaceMuted,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: c.borderDefault,
-                          width: 0.85,
-                        ),
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 17,
-                        color: c.contentPrimary,
-                      ),
-                    ),
-                  ),
+                OxIconButton(
+                  icon: Icons.close_rounded,
+                  semanticLabel: '关闭导航',
+                  tone: OxIconButtonTone.bordered,
+                  visualSize: 34,
+                  iconSize: 18,
+                  onPressed: widget.onClose,
                 ),
               ],
             ),
@@ -403,24 +387,13 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               child: _groupHeader(t, '智能体', '${agents.length}'),
             ),
             if (widget.onManageAgents != null)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onManageAgents,
-                child: Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: c.surface,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: c.borderDefault, width: 0.9),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.add_rounded,
-                    size: 16,
-                    color: c.contentPrimary,
-                  ),
-                ),
+              OxIconButton(
+                icon: Icons.add_rounded,
+                semanticLabel: '管理或新建智能体',
+                tone: OxIconButtonTone.bordered,
+                visualSize: 32,
+                iconSize: 17,
+                onPressed: widget.onManageAgents,
               ),
           ],
         ),
@@ -430,38 +403,50 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           runSpacing: 6,
           children: [
             for (final ag in agents)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
+              OxPressScale(
+                pressedScale: 0.95,
                 onTap: () => widget.onSelectAgent?.call(ag.id),
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
+                  duration: OxMotionScope.of(context).microDuration,
+                  padding: const EdgeInsets.fromLTRB(7, 5, 11, 5),
                   decoration: BoxDecoration(
                     color: ag.id == activeAgentId
                         ? c.surfaceTinted
                         : c.surface,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: t.radius.controlBorderRadius,
                     border: Border.all(
                       color: ag.id == activeAgentId
-                          ? c.brandPrimary.withValues(alpha: 0.45)
+                          ? c.brandPrimary.withValues(alpha: 0.50)
                           : c.borderDefault,
                     ),
                   ),
-                  child: Text(
-                    ag.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.label.copyWith(
-                      fontWeight: ag.id == activeAgentId
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      color: ag.id == activeAgentId
-                          ? c.accentInk
-                          : c.contentPrimary,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OxAvatar(
+                        name: ag.name,
+                        avatarSpec: ag.avatar,
+                        size: 20,
+                        isAssistant: true,
+                        circular: true,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          ag.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.label.copyWith(
+                            fontWeight: ag.id == activeAgentId
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: ag.id == activeAgentId
+                                ? c.accentInk
+                                : c.contentPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

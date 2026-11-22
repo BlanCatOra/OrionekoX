@@ -121,7 +121,11 @@ void main() {
         of: find.byType(ChatWorkbenchPage),
         matching: find.byType(Scrollable),
       );
-      await tester.drag(scrollableFinder.first, const Offset(0, -260));
+      await tester.scrollUntilVisible(
+        find.text('终端 ↗'),
+        220,
+        scrollable: scrollableFinder.first,
+      );
       await tester.pumpAndSettle();
 
       final scrollState = tester.state<ScrollableState>(scrollableFinder.first);
