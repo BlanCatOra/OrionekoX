@@ -378,11 +378,12 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           if (_rebuildingIndex) ...[
             OxBlueFlutedGlassBanner(label: _rebuildStatus),
             SizedBox(height: sp.xs),
-            LinearProgressIndicator(
+            OxSpringProgressBar(
               value: _rebuildProgress,
-              minHeight: 4,
-              backgroundColor: t.colors.surfaceSubtle,
-              valueColor: AlwaysStoppedAnimation<Color>(t.colors.accent),
+              height: 5,
+              segments: 6,
+              trackColor: t.colors.surfaceSubtle,
+              fillColor: t.colors.accent,
             ),
           ] else
             Row(

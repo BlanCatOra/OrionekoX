@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_chat/ox_chat.dart';
@@ -81,28 +83,78 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                OxBadge(
-                  label: record.updatedAt.isEmpty
-                      ? '当前 · 时间未知'
-                      : '当前 · ${record.updatedAt}',
-                  tone: OxBadgeTone.success,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: OxBadge(
+                          label: record.updatedAt.isEmpty
+                              ? '当前 · 时间未知'
+                              : '当前 · ${record.updatedAt}',
+                          tone: OxBadgeTone.success,
+                        ),
+                      ),
+                    ),
+                    OxCopyFeedbackButton(
+                      idleIcon: Icon(
+                        Icons.copy_rounded,
+                        size: 16,
+                        color: t.colors.contentSecondary,
+                      ),
+                      copiedIcon: Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: t.colors.statusSuccess,
+                      ),
+                      onCopy: () {
+                        Clipboard.setData(ClipboardData(text: record.content));
+                        OxToast.show(context, '已复制当前记忆内容');
+                      },
+                    ),
+                  ],
                 ),
                 SizedBox(height: sp.sm),
-                Text(record.content, style: t.typography.mono),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: t.colors.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: t.colors.borderDefault),
+                  ),
+                  child: Text(record.content, style: t.typography.mono),
+                ),
               ],
             ),
           ),
           SizedBox(height: sp.md),
           OxCard(
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('无历史版本', style: t.typography.cardTitle),
-                SizedBox(height: sp.xs),
-                Text(
-                  '当前存储只保留每条记忆的最新内容，不保留逐条版本链，'
-                  '因此无法展示旧版本差异。修改记忆会直接覆盖原内容。',
-                  style: t.typography.bodyMuted,
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.history_toggle_off_rounded,
+                    size: 19,
+                    color: t.colors.contentSecondary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('无历史版本', style: t.typography.cardTitle),
+                      SizedBox(height: sp.xs),
+                      Text(
+                        '当前存储只保留每条记忆的最新内容，不保留逐条版本链，'
+                        '因此无法展示旧版本差异。修改记忆会直接覆盖原内容。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

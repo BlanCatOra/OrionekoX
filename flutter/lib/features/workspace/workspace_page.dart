@@ -1,9 +1,12 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 enum WorkspaceFileKind { code, image, pdf, html }
 
@@ -233,6 +236,88 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
   }
 
+  IconData _kindIcon(WorkspaceFileKind kind) {
+    return switch (kind) {
+      WorkspaceFileKind.code => Icons.code_rounded,
+      WorkspaceFileKind.image => Icons.image_outlined,
+      WorkspaceFileKind.pdf => Icons.picture_as_pdf_outlined,
+      WorkspaceFileKind.html => Icons.language_rounded,
+    };
+  }
+
+  String _detectLanguage(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.dart')) return 'dart';
+    if (lower.endsWith('.py')) return 'python';
+    if (lower.endsWith('.json')) return 'json';
+    if (lower.endsWith('.sh') || lower.endsWith('.bash')) return 'bash';
+    if (lower.endsWith('.sql')) return 'sql';
+    if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'ts';
+    if (lower.endsWith('.js') || lower.endsWith('.jsx')) return 'js';
+    if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'yaml';
+    if (lower.endsWith('.md')) return 'markdown';
+    return 'text';
+  }
+
+  String _buildUnifiedDiff(String previous, String current) {
+    final oldLines = previous.split('\n');
+    final newLines = current.split('\n');
+    var prefix = 0;
+    while (prefix < oldLines.length &&
+        prefix < newLines.length &&
+        oldLines[prefix] == newLines[prefix]) {
+      prefix += 1;
+    }
+    var suffix = 0;
+    while (suffix < oldLines.length - prefix &&
+        suffix < newLines.length - prefix &&
+        oldLines[oldLines.length - 1 - suffix] ==
+            newLines[newLines.length - 1 - suffix]) {
+      suffix += 1;
+    }
+    final buf = StringBuffer('@@ -1,${oldLines.length} +1,${newLines.length} @@\n');
+    for (var i = 0; i < prefix; i++) {
+      buf.writeln(' ${oldLines[i]}');
+    }
+    for (var i = prefix; i < oldLines.length - suffix; i++) {
+      buf.writeln('-${oldLines[i]}');
+    }
+    for (var i = prefix; i < newLines.length - suffix; i++) {
+      buf.writeln('+${newLines[i]}');
+    }
+    for (var i = oldLines.length - suffix; i < oldLines.length; i++) {
+      buf.writeln(' ${oldLines[i]}');
+    }
+    return buf.toString().trimRight();
+  }
+
+  void _saveEditedContent() {
+    final nextText = _editorController.text;
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.workspaceStore.updateContent(_current.path, nextText);
+      providers.persistNow();
+    } else {
+      _current.content = nextText;
+    }
+    setState(() => _editing = false);
+    OxToast.show(context, '已保存文件新版本', tone: OxToastTone.success);
+  }
+
+  void _relocateOriginal() {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.workspaceStore.setStatus(
+        _current.path,
+        OxWorkspaceStatus.ready,
+      );
+      providers.persistNow();
+    } else {
+      _current.status = WorkspaceAttachmentStatus.ready;
+    }
+    setState(() {});
+  }
+
   OxBadgeTone _statusTone(WorkspaceAttachmentStatus s) {
     switch (s) {
       case WorkspaceAttachmentStatus.ready:
@@ -339,6 +424,13 @@ class _WorkspacePageState extends State<WorkspacePage> {
                                 List<Widget>.generate(_source.length, (i) {
                               final f = _source[i];
                               return OxListTile(
+                                leading: Icon(
+                                  _kindIcon(f.kind),
+                                  size: 19,
+                                  color: i == _selectedIndex
+                                      ? c.accent
+                                      : c.contentSecondary,
+                                ),
                                 title: f.path,
                                 subtitle: _statusLabel(f.status),
                                 selected: i == _selectedIndex,
@@ -481,9 +573,12 @@ class _WorkspacePageState extends State<WorkspacePage> {
         whatHappened: '${_current.path} · ${_statusLabel(_current.status)}',
         howToFix: _current.content,
         retryLabel: '重新定位原件',
-        onRetry: () => setState(() => _current.status = WorkspaceAttachmentStatus.ready),
+        onRetry: _relocateOriginal,
       );
     }
+
+    final fileName = _current.path.split('/').last;
+    final lang = _detectLanguage(_current.path);
 
     return OxCard(
       child: Column(
@@ -496,6 +591,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
               if (_current.previousVersion.isNotEmpty)
                 OxButton(
                   label: _showDiff ? '关闭差异' : '查看差异',
+                  icon: Icons.compare_arrows_rounded,
                   tone: _showDiff
                       ? OxButtonTone.primary
                       : OxButtonTone.secondary,
@@ -505,20 +601,27 @@ class _WorkspacePageState extends State<WorkspacePage> {
               if (_isEditable)
                 OxButton(
                   label: _editing ? '保存版本' : '编辑文件',
+                  icon: _editing ? Icons.check_rounded : Icons.edit_outlined,
                   tone: OxButtonTone.tintedCapsule,
                   size: OxButtonSize.compact,
                   onPressed: () {
-                    setState(() {
-                      if (_editing) {
-                        _current.content = _editorController.text;
-                      }
-                      _editing = !_editing;
-                    });
+                    if (_editing) {
+                      _saveEditedContent();
+                    } else {
+                      _editorController.text = _current.content;
+                      setState(() {
+                        _showDiff = false;
+                        _editing = true;
+                      });
+                    }
                   },
                 ),
               if (_current.kind == WorkspaceFileKind.image)
                 OxButton(
                   label: _imageZoomed ? '还原尺寸' : '放大查看',
+                  icon: _imageZoomed
+                      ? Icons.zoom_out_rounded
+                      : Icons.zoom_in_rounded,
                   tone: OxButtonTone.secondary,
                   size: OxButtonSize.compact,
                   onPressed: () => setState(() => _imageZoomed = !_imageZoomed),
@@ -527,11 +630,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
           ),
           SizedBox(height: sp.md),
           if (_showDiff) ...[
-            Text('- ${_current.previousVersion}',
-                style: t.typography.mono.copyWith(color: c.danger)),
-            SizedBox(height: sp.xs),
-            Text('+ ${_current.content}',
-                style: t.typography.mono.copyWith(color: c.success)),
+            OxCodeDiffView.fromUnified(
+              _buildUnifiedDiff(_current.previousVersion, _current.content),
+              fileLabel: fileName,
+              palette: OxCodeDiffPalette.resolve(
+                themeId: t.id,
+                brightness: t.brightness,
+              ),
+            ),
           ] else if (_editing && _isEditable) ...[
             OxTextField(
               controller: _editorController,
@@ -556,17 +662,90 @@ class _WorkspacePageState extends State<WorkspacePage> {
           ] else ...[
             Container(
               width: double.infinity,
-              padding: EdgeInsets.all(sp.md),
               decoration: BoxDecoration(
                 color: c.readingSurface,
                 borderRadius: t.radius.controlBorderRadius,
                 border: Border.all(color: c.border),
               ),
-              child: SelectableText(
-                _current.content,
-                style: _current.kind == WorkspaceFileKind.code
-                    ? t.typography.mono
-                    : t.typography.bodyReading,
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.surfaceSubtle,
+                      border: Border(bottom: BorderSide(color: c.borderSubtle)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _kindIcon(_current.kind),
+                          size: 14,
+                          color: c.contentSecondary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            _current.kind == WorkspaceFileKind.code
+                                ? '$fileName · ${lang.toUpperCase()}'
+                                : fileName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.mono.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.contentSecondary,
+                            ),
+                          ),
+                        ),
+                        OxCopyFeedbackButton(
+                          idleIcon: Icon(
+                            Icons.copy_rounded,
+                            size: 15,
+                            color: c.contentSecondary,
+                          ),
+                          copiedIcon: Icon(
+                            Icons.check_rounded,
+                            size: 15,
+                            color: c.statusSuccess,
+                          ),
+                          onCopy: () {
+                            Clipboard.setData(
+                              ClipboardData(text: _current.content),
+                            );
+                            OxToast.show(context, '已复制文件内容');
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.all(sp.md),
+                    child: _current.kind == WorkspaceFileKind.code
+                        ? SelectableText.rich(
+                            OxSyntaxHighlighter.highlight(
+                              _current.content,
+                              language: lang,
+                              baseStyle: t.typography.mono.copyWith(
+                                fontSize: 13.0,
+                                height: 1.55,
+                              ),
+                              palette: OxSyntaxPalette.resolve(
+                                brightness: t.brightness,
+                                themeId: t.id,
+                              ),
+                            ),
+                          )
+                        : SelectableText(
+                            _current.content,
+                            style: t.typography.bodyReading,
+                          ),
+                  ),
+                ],
               ),
             ),
           ],

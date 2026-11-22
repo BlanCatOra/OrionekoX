@@ -6,6 +6,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
@@ -19,16 +20,21 @@ import 'package:orionekox/features/chat/message_branches_page.dart';
 import 'package:orionekox/features/chat/message_detail_page.dart';
 import 'package:orionekox/features/chat/quote_forward_page.dart';
 import 'package:orionekox/features/collection/collection_page.dart';
+import 'package:orionekox/features/context_governance/context_governance_page.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
 import 'package:orionekox/features/data_security/danger_zone_page.dart';
 import 'package:orionekox/features/data_security/data_overview_page.dart';
 import 'package:orionekox/features/data_security/privacy_settings_page.dart';
 import 'package:orionekox/features/dev_gallery/component_gallery_page.dart';
 import 'package:orionekox/features/dev_gallery/state_gallery_page.dart';
+import 'package:orionekox/features/memory/memory_diff_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_timeline_page.dart';
+import 'package:orionekox/features/memory/recall_test_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/tools/tools_page.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 /// 将半透明前景合成到不透明背景色上，用于精确计算实际视觉对比度。
 Color _alphaBlendOver(Color fg, Color bg) {
@@ -258,6 +264,26 @@ void main() {
           page: ProvidersPage(providersState: providers),
           variant: OxThemeVariant.terminalMono,
         ),
+        (
+          name: 'WorkspacePage',
+          page: const WorkspacePage(),
+          variant: OxThemeVariant.obsidianGlass,
+        ),
+        (
+          name: 'ContextGovernancePage',
+          page: const ContextGovernancePage(),
+          variant: OxThemeVariant.orreryAstral,
+        ),
+        (
+          name: 'RecallTestPage',
+          page: RecallTestPage(providers: providers),
+          variant: OxThemeVariant.paperInk,
+        ),
+        (
+          name: 'MemoryDiffPage',
+          page: const MemoryDiffPage(),
+          variant: OxThemeVariant.terminalMono,
+        ),
       ];
 
       await tester.binding.setSurfaceSize(const Size(360, 800));
@@ -345,6 +371,53 @@ void main() {
       expect(afterPersona.temperature, closeTo(0.25, 0.001));
       expect(afterPersona.maxTokens, equals(16384));
       expect(afterPersona.toolPolicy, equals('always'));
+    });
+
+    testWidgets('WorkspacePage 实时保存写回 OxWorkspaceStore 并通过 OxCodeDiffView 展示差异', (
+      tester,
+    ) async {
+      final providers = OxAppProviders();
+      providers.workspaceStore.upsert(
+        const OxWorkspaceFile(
+          path: 'lib/sample.dart',
+          kind: OxWorkspaceFileKind.code,
+          origin: OxWorkspaceOrigin.agentModified,
+          status: OxWorkspaceStatus.ready,
+          content: 'final v = 1;',
+          previousVersion: 'final v = 0;',
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.obsidianGlass),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: WorkspacePage(providers: providers),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 查看差异 -> 应通过 OxCodeDiffView 渲染
+      await tester.tap(find.text('查看差异'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OxCodeDiffView), findsOneWidget);
+
+      // 编辑文件并保存 -> 应持久化写回 OxWorkspaceStore 并保留旧版
+      await tester.tap(find.text('编辑文件'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'final v = 2;');
+      await tester.tap(find.text('保存版本'));
+      await tester.pumpAndSettle();
+
+      final saved = providers.workspaceStore.byPath('lib/sample.dart');
+      expect(saved, isNotNull);
+      expect(saved!.content, equals('final v = 2;'));
+      expect(saved.previousVersion, equals('final v = 1;'));
+      expect(tester.takeException(), isNull);
     });
   });
 }

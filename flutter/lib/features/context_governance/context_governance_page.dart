@@ -506,16 +506,12 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             ],
           ),
           SizedBox(height: sp.sm),
-          ClipRRect(
-            borderRadius: t.radius.chipBorderRadius,
-            child: LinearProgressIndicator(
-              value: ratio,
-              minHeight: 8,
-              backgroundColor: t.colors.surfaceSubtle,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                overBudget ? t.colors.danger : t.colors.accent,
-              ),
-            ),
+          OxSpringProgressBar(
+            value: ratio,
+            height: 8,
+            segments: 8,
+            trackColor: t.colors.surfaceSubtle,
+            fillColor: overBudget ? t.colors.danger : t.colors.accent,
           ),
           if (slices.isNotEmpty) ...[
             SizedBox(height: sp.sm),

@@ -540,15 +540,11 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                       ),
                       if (hasCleanable) ...[
                         const SizedBox(height: 6),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
-                          child: LinearProgressIndicator(
-                            value: (_storage[i].sizeMb / total).clamp(0.0, 1.0),
-                            minHeight: 4,
-                            backgroundColor: c.surfaceMuted,
-                            valueColor:
-                                AlwaysStoppedAnimation<Color>(c.brandPrimary),
-                          ),
+                        OxSpringProgressBar(
+                          value: (_storage[i].sizeMb / total).clamp(0.0, 1.0),
+                          height: 4.5,
+                          trackColor: c.surfaceMuted,
+                          fillColor: c.brandPrimary,
                         ),
                       ] else if (i < _storage.length - 1) ...[
                         const SizedBox(height: 8),

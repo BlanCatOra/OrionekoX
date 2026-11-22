@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 /// 召回测试。
 ///
@@ -103,13 +105,36 @@ class _RecallTestPageState extends State<RecallTestPage> {
               ),
             )
           else ...[
+            OxCitationStrip(
+              heading: '命中溯源',
+              items: <OxCitationItem>[
+                for (var i = 0; i < hits.length; i++)
+                  OxCitationItem(
+                    index: i + 1,
+                    title: '${hits[i].id} · ${hits[i].layer}',
+                    confidence: (1.0 / (1.0 + hits[i].rank.abs())).clamp(0.1, 1.0),
+                  ),
+              ],
+              backgroundColor: t.colors.surfaceSubtle,
+              borderColor: t.colors.borderDefault,
+              indexBgColor: t.colors.accentSoft,
+              indexFgColor: t.colors.accentInk,
+              textColor: t.colors.contentPrimary,
+              mutedColor: t.colors.contentSecondary,
+              warningColor: t.colors.statusWarning,
+              labelStyle: t.typography.label,
+              monoStyle: t.typography.mono,
+            ),
+            SizedBox(height: sp.sm),
             Text(
               '命中 ${hits.length} 条',
               style: t.typography.label,
             ),
             SizedBox(height: sp.sm),
-            ...hits.map(
-              (hit) => Padding(
+            ...hits.map((hit) {
+              final strength =
+                  (1.0 / (1.0 + hit.rank.abs())).clamp(0.12, 1.0);
+              return Padding(
                 padding: EdgeInsets.only(bottom: sp.sm),
                 child: OxCard(
                   highlighted: true,
@@ -131,6 +156,14 @@ class _RecallTestPageState extends State<RecallTestPage> {
                         ],
                       ),
                       SizedBox(height: sp.xs),
+                      OxSpringProgressBar(
+                        value: strength,
+                        height: 4.5,
+                        segments: 5,
+                        trackColor: t.colors.surfaceMuted,
+                        fillColor: t.colors.statusSuccess,
+                      ),
+                      SizedBox(height: sp.xs),
                       Text(hit.snippet, style: t.typography.bodyMuted),
                       if (hit.sourceSession.isNotEmpty) ...[
                         SizedBox(height: sp.xs),
@@ -142,8 +175,8 @@ class _RecallTestPageState extends State<RecallTestPage> {
                     ],
                   ),
                 ),
-              ),
-            ),
+              );
+            }),
           ],
         ],
       ],
