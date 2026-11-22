@@ -152,6 +152,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 180));
       expect(find.text('AUDIO ARCHIVE · EARLIER'), findsOneWidget);
       expect(find.text('早期归档讨论'), findsOneWidget);
+
+      // 水平滑动磁带视窗走带，确保机械计数更新且无任何异常
+      await tester.tap(find.text('A 面'));
+      await tester.pump(const Duration(milliseconds: 180));
+      await tester.drag(
+        find.bySemanticsLabel(RegExp('磁带走带视窗')),
+        const Offset(110, 0),
+      );
+      await tester.pump(const Duration(milliseconds: 220));
       expect(tester.takeException(), isNull);
     });
 

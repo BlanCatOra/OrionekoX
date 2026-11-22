@@ -98,6 +98,14 @@ void main() {
       expect(find.text('常驻核心约束'), findsOneWidget);
       expect(find.text('月球检视'), findsOneWidget);
 
+      // 星仪投影态下水平拨动轨道平面，惯性微调相位无异常
+      await tester.drag(
+        find.byKey(const ValueKey<String>('orrery_projector')),
+        const Offset(75, 0),
+      );
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(tester.takeException(), isNull);
+
       await tester.tap(find.text('月球检视'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('返回星仪'), findsOneWidget);
@@ -196,6 +204,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('静音麦克风'));
       await tester.pump(const Duration(milliseconds: 120));
       expect(find.text('-- dB'), findsOneWidget);
+      expect(find.text('MUTED · STANDBY'), findsOneWidget);
 
       await tester.tap(find.bySemanticsLabel('收藏本次通话记录'));
       await tester.pump(const Duration(milliseconds: 120));

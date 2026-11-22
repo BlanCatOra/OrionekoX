@@ -78,6 +78,7 @@ class OxOrreryProjectorCanvas extends StatefulWidget {
 class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
     with TickerProviderStateMixin {
   late final AnimationController _orbitCtrl;
+  late final AnimationController _orbitNudgeCtrl;
   late final AnimationController _spinCtrl;
   int _selectedIdx = 0;
   bool _inspectingMoon = false;
@@ -89,6 +90,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
       vsync: this,
       duration: const Duration(seconds: 26),
     );
+    _orbitNudgeCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
     _spinCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -101,8 +103,25 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
   @override
   void dispose() {
     _orbitCtrl.dispose();
+    _orbitNudgeCtrl.dispose();
     _spinCtrl.dispose();
     super.dispose();
+  }
+
+  void _onOrbitDragUpdate(DragUpdateDetails d) {
+    _orbitNudgeCtrl.stop();
+    _orbitNudgeCtrl.value += d.delta.dx * 0.016;
+  }
+
+  void _onOrbitDragEnd(DragEndDetails d) {
+    final motion = OxMotionScope.of(context);
+    if (!motion.physicsEnabled) return;
+    final velocity = ((d.primaryVelocity ?? 0.0) * 0.010).clamp(-14.0, 14.0);
+    if (velocity.abs() > 0.25) {
+      _orbitNudgeCtrl.animateWith(
+        FrictionSimulation(0.28, _orbitNudgeCtrl.value, velocity),
+      );
+    }
   }
 
   void _handleSelectCluster(int idx) {
@@ -369,44 +388,51 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
           (m, e) => e.count > m ? e.count : m,
         );
 
-        return AnimatedBuilder(
-          animation: _orbitCtrl,
-          builder: (context, _) {
-            final phase = _orbitCtrl.value * 2.0 * math.pi;
-            final positions = _computeSpherePositions(size, clusters, phase);
-            final depths = _computeSphereDepths(clusters, phase);
-            final drawOrder = List<int>.generate(clusters.length, (i) => i)
-              ..sort((a, b) => positions[a].dy.compareTo(positions[b].dy));
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragUpdate: _onOrbitDragUpdate,
+          onHorizontalDragEnd: _onOrbitDragEnd,
+          child: AnimatedBuilder(
+            animation: Listenable.merge(<Listenable>[_orbitCtrl, _orbitNudgeCtrl]),
+            builder: (context, _) {
+              final phase =
+                  _orbitCtrl.value * 2.0 * math.pi + _orbitNudgeCtrl.value;
+              final positions = _computeSpherePositions(size, clusters, phase);
+              final depths = _computeSphereDepths(clusters, phase);
+              final drawOrder = List<int>.generate(clusters.length, (i) => i)
+                ..sort((a, b) => positions[a].dy.compareTo(positions[b].dy));
 
-            return Stack(
-              children: <Widget>[
-                Positioned.fill(
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _OrreryProjectorPainter(
-                        inkColor: c.contentPrimary,
-                        mutedColor: c.inkMuted,
-                        borderColor: c.borderDefault,
-                        positions: positions,
-                        selectedIdx: selectedIdx,
-                        phase: phase,
+              return Stack(
+                children: <Widget>[
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _OrreryProjectorPainter(
+                          inkColor: c.contentPrimary,
+                          mutedColor: c.inkMuted,
+                          borderColor: c.borderDefault,
+                          positions: positions,
+                          selectedIdx: selectedIdx,
+                          phase: phase,
+                          isDark: t.brightness == Brightness.dark,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                for (final i in drawOrder)
-                  _buildSphereHitNode(
-                    t: t,
-                    cluster: clusters[i],
-                    center: positions[i],
-                    radius: (15.0 + (clusters[i].count / maxCount) * 12.0) *
-                        depths[i],
-                    selected: i == selectedIdx,
-                    onTap: () => _handleSelectCluster(i),
-                  ),
-              ],
-            );
-          },
+                  for (final i in drawOrder)
+                    _buildSphereHitNode(
+                      t: t,
+                      cluster: clusters[i],
+                      center: positions[i],
+                      radius: (15.0 + (clusters[i].count / maxCount) * 12.0) *
+                          depths[i],
+                      selected: i == selectedIdx,
+                      onTap: () => _handleSelectCluster(i),
+                    ),
+                ],
+              );
+            },
+          ),
         );
       },
     );
@@ -560,6 +586,7 @@ class _OrreryProjectorPainter extends CustomPainter {
     required this.positions,
     required this.selectedIdx,
     required this.phase,
+    required this.isDark,
   });
 
   final Color inkColor;
@@ -568,6 +595,7 @@ class _OrreryProjectorPainter extends CustomPainter {
   final List<Offset> positions;
   final int selectedIdx;
   final double phase;
+  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -589,8 +617,8 @@ class _OrreryProjectorPainter extends CustomPainter {
           begin: Alignment.bottomCenter,
           end: Alignment.topCenter,
           colors: <Color>[
-            inkColor.withValues(alpha: 0.14),
-            inkColor.withValues(alpha: 0.055),
+            inkColor.withValues(alpha: isDark ? 0.22 : 0.14),
+            inkColor.withValues(alpha: isDark ? 0.085 : 0.055),
             inkColor.withValues(alpha: 0.0),
             inkColor.withValues(alpha: 0.0),
           ],
@@ -698,7 +726,7 @@ class _OrreryProjectorPainter extends CustomPainter {
       Offset(baseCenter.dx - 17, baseCenter.dy - 5.2),
       Offset(baseCenter.dx + 17, baseCenter.dy - 5.2),
       Paint()
-        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.65)
+        ..color = const Color(0xFFFFFFFF).withValues(alpha: isDark ? 0.28 : 0.65)
         ..strokeWidth = 0.9,
     );
     // 光学聚光锥筒 + 双层镜筒刻线
@@ -735,7 +763,8 @@ class _OrreryProjectorPainter extends CustomPainter {
   bool shouldRepaint(_OrreryProjectorPainter oldDelegate) =>
       oldDelegate.phase != phase ||
       oldDelegate.selectedIdx != selectedIdx ||
-      oldDelegate.inkColor != inkColor;
+      oldDelegate.inkColor != inkColor ||
+      oldDelegate.isDark != isDark;
 }
 
 class _LunarOrbPainter extends CustomPainter {

@@ -91,6 +91,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
   bool _muted = false;
   bool _bookmarked = false;
   double _scrubProgress = 0.28;
+  bool _userScrubbed = false;
 
   late final List<OxCallTranscriptLine> _lines;
 
@@ -164,6 +165,19 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
     final c = t.colors;
     final isDark = t.brightness == Brightness.dark;
     final media = MediaQuery.of(context);
+    final motion = OxMotionScope.of(context);
+    if (motion.physicsEnabled && !_waveCtrl.isAnimating) {
+      _waveCtrl.repeat();
+    } else if (!motion.physicsEnabled && _waveCtrl.isAnimating) {
+      _waveCtrl.stop();
+    }
+    final focusedTurnIdx = _lines.isEmpty
+        ? 0
+        : (_userScrubbed
+            ? (_scrubProgress * _lines.length)
+                .floor()
+                .clamp(0, _lines.length - 1)
+            : _lines.length - 1);
 
     return Scaffold(
       backgroundColor: c.canvas,
@@ -174,6 +188,16 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
               decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
             ),
           ),
+          if (isDark)
+            Positioned.fill(
+              child: OxAmbientHaloBackdrop(
+                color: c.brandPrimary,
+                diameter: 360,
+                peakOpacity: 0.14,
+                alignment: const Alignment(0.0, -0.25),
+                offset: Offset.zero,
+              ),
+            ),
           Positioned.fill(
             child: OxPaperNoiseOverlay(
               opacity: isDark ? 0.025 : 0.038,
@@ -217,6 +241,10 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             : Icons.bookmark_border_rounded,
                         semanticLabel: '收藏本次通话记录',
                         onTap: () {
+                          OxHaptics.trigger(
+                            OxHapticKind.select,
+                            enabled: motion.hapticsEnabled,
+                          );
                           setState(() => _bookmarked = !_bookmarked);
                           widget.onBookmark?.call();
                         },
@@ -328,20 +356,27 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                     color: c.borderDefault,
                     margin: const EdgeInsets.only(top: 14, bottom: 6),
                   ),
-                  // 核心视觉：双抛物面线描收发器 + 多股声波丝带
+                  // 核心视觉：双抛物面线描收发器 + 多股谐波声波丝带（静音时平滑阻尼衰减至静息载波）
                   SizedBox(
                     height: 144,
                     child: RepaintBoundary(
-                      child: AnimatedBuilder(
-                        animation: _waveCtrl,
-                        builder: (context, _) {
-                          return CustomPaint(
-                            painter: _AcousticFlightPainter(
-                              phase: _waveCtrl.value * 2.0 * math.pi,
-                              amplitude: _muted ? 0.08 : 1.0,
-                              inkColor: c.contentPrimary,
-                              mutedColor: c.contentSecondary,
-                            ),
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: _muted ? 0.06 : 1.0),
+                        duration: motion.expandDuration,
+                        curve: Curves.easeOutCubic,
+                        builder: (context, dampedAmp, _) {
+                          return AnimatedBuilder(
+                            animation: _waveCtrl,
+                            builder: (context, _) {
+                              return CustomPaint(
+                                painter: _AcousticFlightPainter(
+                                  phase: _waveCtrl.value * 2.0 * math.pi,
+                                  amplitude: dampedAmp,
+                                  inkColor: c.contentPrimary,
+                                  mutedColor: c.contentSecondary,
+                                ),
+                              );
+                            },
                           );
                         },
                       ),
@@ -387,7 +422,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              '3 SEC IN FLIGHT',
+                              _muted ? 'MUTED · STANDBY' : '3 SEC IN FLIGHT',
                               style: t.typography.mono.copyWith(
                                 fontSize: 10.0,
                                 fontWeight: FontWeight.w600,
@@ -430,14 +465,16 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                 builder: (_) {
                                   final line = _lines[index];
                                   final isLatest = index == _lines.length - 1;
-                                  final bodyAlpha = isLatest
+                                  final isFocused = index == focusedTurnIdx;
+                                  final bodyAlpha = isFocused
                                       ? 1.0
-                                      : (index == _lines.length - 2 ? 0.94 : 0.88);
-                                  return Container(
-                                    padding: isLatest
+                                      : (isLatest ? 0.94 : 0.82);
+                                  return AnimatedContainer(
+                                    duration: motion.microDuration,
+                                    padding: isFocused
                                         ? const EdgeInsets.only(left: 11)
                                         : EdgeInsets.zero,
-                                    decoration: isLatest
+                                    decoration: isFocused
                                         ? BoxDecoration(
                                             border: Border(
                                               left: BorderSide(
@@ -559,7 +596,10 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                     inactiveColor: c.contentSecondary.withValues(alpha: 0.36),
                     height: 36,
                     groupCount: _lines.length,
-                    onChanged: (v) => setState(() => _scrubProgress = v),
+                    onChanged: (v) => setState(() {
+                      _scrubProgress = v;
+                      _userScrubbed = true;
+                    }),
                   ),
                   const SizedBox(height: 14),
                   // 极简底部静音与挂断操作（挂断使用高识别实心红底白图标）
@@ -571,7 +611,13 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                         toggled: _muted,
                         label: _muted ? '取消静音' : '静音麦克风',
                         child: OxPressScale(
-                          onTap: () => setState(() => _muted = !_muted),
+                          onTap: () {
+                            OxHaptics.trigger(
+                              OxHapticKind.tap,
+                              enabled: motion.hapticsEnabled,
+                            );
+                            setState(() => _muted = !_muted);
+                          },
                           child: Container(
                             width: 54,
                             height: 54,
