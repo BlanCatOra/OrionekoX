@@ -3,6 +3,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -222,6 +223,7 @@ class _SearchPageState extends State<SearchPage> {
     final c = t.colors;
     final sp = t.spacing;
     final hits = _results;
+    final isLive = widget.providers != null && widget.runtime != null;
 
     return Scaffold(
       backgroundColor: c.canvas,
@@ -237,6 +239,7 @@ class _SearchPageState extends State<SearchPage> {
                     controller: _queryController,
                     hint: '搜索消息、记忆、文件或设置项…',
                     prefixIcon: Icons.search_rounded,
+                    showClearButton: true,
                     onChanged: (v) => setState(() => _query = v),
                   ),
                   SizedBox(height: sp.sm),
@@ -264,7 +267,9 @@ class _SearchPageState extends State<SearchPage> {
                           : '未找到“$_query”的匹配位置',
                       actionHint: _query.trim().isEmpty
                           ? '支持按会话、记忆、Agent、工作区文件与设置项快速定位。'
-                          : '可切换范围到“全部”，或搜索“material_ui”、“超时”、“OxGlassSurface”。',
+                          : (isLive
+                              ? '可切换范围到“全部”，或缩短关键词重新检索本地会话与记忆。'
+                              : '可切换范围到“全部”，或搜索“material_ui”、“超时”、“OxGlassSurface”。'),
                       actionLabel:
                           _query.trim().isEmpty ? '查看全部范围' : '重置筛选并查看全部',
                       actionTone: OxButtonTone.secondary,
@@ -346,6 +351,31 @@ class _SearchPageState extends State<SearchPage> {
                                 style: t.typography.bodyMuted,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
+                              ),
+                              SizedBox(height: sp.xs + 2),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OxSpringProgressBar(
+                                      value: hit.score.clamp(0.05, 1.0),
+                                      height: 4.0,
+                                      trackColor: c.surfaceMuted,
+                                      fillColor: c.brandPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '${(hit.score.clamp(0.0, 1.0) * 100).round()}%',
+                                    style: t.typography.mono.copyWith(
+                                      fontSize: 10.8,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.contentSecondary,
+                                      fontFeatures: const <FontFeature>[
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),

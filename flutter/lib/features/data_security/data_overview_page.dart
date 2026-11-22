@@ -5,6 +5,8 @@ import 'package:orionekox/core/services/settings/ox_data_usage.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:ox_glass/ox_glass.dart';
+import 'package:ox_motion/ox_motion.dart';
 
 /// 数据概览。
 ///
@@ -104,7 +106,62 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
               style: t.typography.bodyMuted,
             ),
           )
-        else
+        else ...[
+          if (usage.hasData) ...[
+            OxMaterialBevelFrame(
+              backgroundColor: t.colors.surface,
+              borderRadius: t.radius.cardBorderRadius.topLeft.x,
+              isDark: t.brightness == Brightness.dark,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'LOCAL ARCHIVE FOOTPRINT',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.mono.copyWith(
+                            fontSize: 10.2,
+                            letterSpacing: 1.0,
+                            fontWeight: FontWeight.w600,
+                            color: t.colors.contentSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          usage.stateFileLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.display.copyWith(
+                            fontSize: 26,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OxSpringBadge(
+                    label: '本机存储',
+                    dotColor: t.colors.statusSuccess,
+                    backgroundColor: t.colors.surfaceSubtle,
+                    foregroundColor: t.colors.contentPrimary,
+                    borderColor: t.colors.borderDefault,
+                    textStyle: t.typography.label.copyWith(
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(height: t.spacing.md),
+          ],
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
@@ -116,7 +173,7 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
                     color: t.colors.inkMuted,
                   ),
                   title: '状态文件',
-                  subtitle: usage.stateFileLabel,
+                  subtitle: usage.hasData ? '本地持久化状态快照' : usage.stateFileLabel,
                 ),
                 OxListTile(
                   leading: Icon(
@@ -155,6 +212,7 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
               ],
             ),
           ),
+        ],
         if (hasLive) ...[
           SizedBox(height: t.spacing.md),
           OxButton(

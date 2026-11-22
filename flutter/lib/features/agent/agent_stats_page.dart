@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_glass/ox_glass.dart';
 import 'package:ox_motion/ox_motion.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -83,7 +84,11 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
         Row(
           children: [
             Expanded(
-              child: OxCard(
+              child: OxMaterialBevelFrame(
+                backgroundColor: t.colors.surface,
+                borderRadius: t.radius.cardBorderRadius.topLeft.x,
+                isDark: t.brightness == Brightness.dark,
+                padding: EdgeInsets.all(sp.cardPadding),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -95,13 +100,24 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
                           color: t.colors.inkMuted,
                         ),
                         SizedBox(width: sp.xs),
-                        Text('总对话数', style: t.typography.label),
+                        Expanded(
+                          child: Text(
+                            '总对话数',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.label,
+                          ),
+                        ),
                       ],
                     ),
                     SizedBox(height: sp.xs),
                     OxSpringCounter(
                       value: (hasLive ? stats.sessionCount : 42).toDouble(),
-                      style: t.typography.display,
+                      style: t.typography.display.copyWith(
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -109,7 +125,11 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
             ),
             SizedBox(width: sp.sm),
             Expanded(
-              child: OxCard(
+              child: OxMaterialBevelFrame(
+                backgroundColor: t.colors.surface,
+                borderRadius: t.radius.cardBorderRadius.topLeft.x,
+                isDark: t.brightness == Brightness.dark,
+                padding: EdgeInsets.all(sp.cardPadding),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -121,13 +141,24 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
                           color: t.colors.inkMuted,
                         ),
                         SizedBox(width: sp.xs),
-                        Text('工具调用', style: t.typography.label),
+                        Expanded(
+                          child: Text(
+                            '工具调用',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.label,
+                          ),
+                        ),
                       ],
                     ),
                     SizedBox(height: sp.xs),
                     OxSpringCounter(
                       value: (hasLive ? stats.toolCallCount : 129).toDouble(),
-                      style: t.typography.display,
+                      style: t.typography.display.copyWith(
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -135,6 +166,38 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
             ),
           ],
         ),
+        if (hasLive && stats.toolCallCount > 0) ...[
+          SizedBox(height: sp.sm),
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('工具执行健康度', style: t.typography.label),
+                    ),
+                    Text(
+                      '${(stats.toolSuccessRate * 100).round()}%',
+                      style: t.typography.mono.copyWith(
+                        fontSize: 12.0,
+                        fontWeight: FontWeight.w700,
+                        color: t.colors.contentPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.xs),
+                OxSpringProgressBar(
+                  value: stats.toolSuccessRate.clamp(0.0, 1.0),
+                  segments: 5,
+                  trackColor: t.colors.surfaceMuted,
+                  fillColor: t.colors.statusSuccess,
+                ),
+              ],
+            ),
+          ),
+        ],
         SizedBox(height: sp.md),
         OxCard(
           padding: EdgeInsets.zero,
