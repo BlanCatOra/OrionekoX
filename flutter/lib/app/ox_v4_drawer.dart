@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -13,7 +12,6 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
-import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 
 /// v4 主导航分区，对应左侧窄竖栏的五个入口。
 enum OxV4NavDestination { chat, terminal, apps, devices, settings }
@@ -73,9 +71,13 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final media = MediaQuery.of(context);
     final drawerWidth = math.min(media.size.width * 0.80, 336.0);
 
-    final useLiveBlur =
-        oxGlassEnabled && t.glass.blurSigma > 0 && !widget.isAnimating;
-    final drawerBg = useLiveBlur ? c.glassTint : c.surfaceElevated;
+    final isDark = t.brightness == Brightness.dark;
+    final drawerBg = isDark
+        ? Color.alphaBlend(
+            c.glassTint.withValues(alpha: 0.92),
+            c.surfaceElevated,
+          )
+        : c.surfaceElevated;
     final drawerBorder = c.glassBorder;
 
     final panel = Container(
@@ -96,26 +98,17 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
       ),
     );
 
-    final Widget blurredOrPlain = !useLiveBlur
-        ? panel
-        : ClipRect(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-              child: panel,
-            ),
-          );
-
     return DecoratedBox(
       decoration: BoxDecoration(
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: const Color(0x2818120C),
+            color: isDark ? const Color(0x52000000) : const Color(0x2818120C),
             blurRadius: 32,
             offset: const Offset(10, 0),
           ),
         ],
       ),
-      child: blurredOrPlain,
+      child: panel,
     );
   }
 

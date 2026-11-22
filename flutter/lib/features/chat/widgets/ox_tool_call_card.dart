@@ -409,15 +409,19 @@ class OxToolCallCard extends StatelessWidget {
                                         ),
                                       ),
                                       if (totalDurationMs > 0) ...<Widget>[
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          '${totalDurationMs}ms',
-                                          style: t.typography.mono.copyWith(
-                                            fontSize: subFontSize,
-                                            color: c.inkMuted,
-                                            fontFeatures: const <FontFeature>[
-                                              FontFeature.tabularFigures(),
-                                            ],
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            '${totalDurationMs}ms',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: t.typography.mono.copyWith(
+                                              fontSize: subFontSize,
+                                              color: c.inkMuted,
+                                              fontFeatures: const <FontFeature>[
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ],

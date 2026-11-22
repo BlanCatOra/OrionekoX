@@ -314,7 +314,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       label: 'OX.md',
                       semanticLabel: '查看 OX.md 能力清单',
                       active: false,
-                      ghost: true,
+                      ghost: false,
                       onTap: () => _openOxmdProtocolSheet(context),
                     ),
                     _DeskActionPill(
@@ -701,12 +701,16 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       color: c.accentInk,
                     ),
                     const SizedBox(width: 7),
-                    Text(
-                      '查看 OX.md（AI 应用操控协议）',
-                      style: t.typography.body.copyWith(
-                        fontSize: 13.0,
-                        fontWeight: FontWeight.w500,
-                        color: c.accentInk,
+                    Flexible(
+                      child: Text(
+                        '查看 OX.md（AI 应用操控协议）',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.body.copyWith(
+                          fontSize: 13.0,
+                          fontWeight: FontWeight.w500,
+                          color: c.accentInk,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 2),

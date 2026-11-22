@@ -410,15 +410,17 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                       'relaxed' => 22.0,
                                       _ => 16.0,
                                     };
-                                return Padding(
-                                  padding: EdgeInsets.only(bottom: turnGap),
-                                  child: _initialMessageIds.contains(msg.id)
-                                      ? item
-                                      : _ChatMessageEntrance(
-                                          key: ValueKey<String>(
-                                              'enter_${msg.id}'),
-                                          child: item,
-                                        ),
+                                return RepaintBoundary(
+                                  child: Padding(
+                                    padding: EdgeInsets.only(bottom: turnGap),
+                                    child: _initialMessageIds.contains(msg.id)
+                                        ? item
+                                        : _ChatMessageEntrance(
+                                            key: ValueKey<String>(
+                                                'enter_${msg.id}'),
+                                            child: item,
+                                          ),
+                                  ),
                                 );
                               },
                             ),

@@ -104,11 +104,15 @@ class ChatStylePanel extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 5),
                                 ],
-                                Text(
-                                  providers.userNickname,
-                                  style: t.typography.label.copyWith(
-                                    fontSize: 11.0,
-                                    color: c.contentSecondary,
+                                Flexible(
+                                  child: Text(
+                                    providers.userNickname,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.typography.label.copyWith(
+                                      fontSize: 11.0,
+                                      color: c.contentSecondary,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 5),
@@ -155,12 +159,16 @@ class ChatStylePanel extends StatelessWidget {
                                   isAssistant: true,
                                 ),
                                 const SizedBox(width: 5),
-                                Text(
-                                  providers.currentAgent.name,
-                                  style: t.typography.label.copyWith(
-                                    fontSize: 11.0,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.contentPrimary,
+                                Flexible(
+                                  child: Text(
+                                    providers.currentAgent.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.typography.label.copyWith(
+                                      fontSize: 11.0,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.contentPrimary,
+                                    ),
                                   ),
                                 ),
                                 if (providers.showChatTimestamps) ...<Widget>[
