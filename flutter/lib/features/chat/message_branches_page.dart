@@ -1,3 +1,6 @@
+import 'dart:async' show unawaited;
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -66,11 +69,17 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
     } else {
       setState(() => _demoActiveBranch = index);
     }
+    OxToast.show(
+      context,
+      '已切换至版本 ${String.fromCharCode(65 + index)}',
+      tone: OxToastTone.info,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
 
     return OxPageScaffold(
@@ -79,6 +88,8 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
       children: [
         ...List<Widget>.generate(_branches.length, (i) {
           final active = i == _activeBranch;
+          final label = '版本 ${String.fromCharCode(65 + i)}';
+          final text = _branches[i];
           return Padding(
             padding: EdgeInsets.only(bottom: sp.sm),
             child: OxCard(
@@ -91,10 +102,17 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
                     children: [
                       Expanded(
                         child: Text(
-                          '版本 ${String.fromCharCode(65 + i)}',
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: t.typography.cardTitle,
                         ),
                       ),
+                      Text(
+                        '${text.length} 字',
+                        style: t.typography.mono.copyWith(color: c.inkMuted),
+                      ),
+                      const SizedBox(width: 8),
                       OxBadge(
                         label: active ? '当前主线' : '切换至此',
                         tone: active ? OxBadgeTone.accent : OxBadgeTone.neutral,
@@ -102,7 +120,34 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
                     ],
                   ),
                   SizedBox(height: sp.xs),
-                  Text(_branches[i], style: t.typography.bodyMuted),
+                  Container(
+                    width: double.infinity,
+                    padding: EdgeInsets.all(sp.sm),
+                    decoration: BoxDecoration(
+                      color: c.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(t.radius.sm),
+                      border: Border.all(color: c.borderSubtle),
+                    ),
+                    child: Text(text, style: t.typography.body),
+                  ),
+                  SizedBox(height: sp.xs),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: OxButton(
+                      label: '复制此版本',
+                      icon: Icons.copy_rounded,
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: () {
+                        unawaited(Clipboard.setData(ClipboardData(text: text)));
+                        OxToast.show(
+                          context,
+                          '已复制$label',
+                          tone: OxToastTone.success,
+                        );
+                      },
+                    ),
+                  ),
                 ],
               ),
             ),
