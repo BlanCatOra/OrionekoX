@@ -1081,7 +1081,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 child: Padding(
                   padding: EdgeInsets.only(top: sp.xs),
                   child: Text(
-                    '{"model":"gemini-2.5-pro","temperature":0.3,"auth":"***REDACTED***"}',
+                    '{"model":"gemini-4-neon","temperature":0.3,"auth":"***REDACTED***"}',
                     style: t.typography.mono,
                   ),
                 ),

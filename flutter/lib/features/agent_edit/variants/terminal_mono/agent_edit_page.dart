@@ -28,15 +28,15 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
   late final TextEditingController _roleController;
   late final TextEditingController _promptController;
 
-  String _selectedModel = 'gemini-2.5-pro';
+  String _selectedModel = 'gemini-4-neon';
   double _temperature = 0.2;
   bool _allowWebSearch = true;
   bool _allowWorkspace = false;
 
   static const List<String> _models = <String>[
-    'gemini-2.5-pro',
-    'gemini-2.5-flash',
-    'claude-sonnet-4-6',
+    'gemini-4-neon',
+    'gpt-6.2-sol',
+    'claude-sonnet-5-5',
   ];
 
   @override

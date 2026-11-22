@@ -222,14 +222,30 @@ class OxAnthropicProtocol extends OxProviderProtocol {
     final lowerModel = model.trim().toLowerCase();
     final isOfficialClaude = lowerModel.contains('claude-');
     final isClaude4Plus = RegExp(
-      r'claude-(?:sonnet|opus|haiku)-[4-9]',
+      r'claude-(?:sonnet|opus|haiku|fable|mythos)-[4-9]',
+    ).hasMatch(lowerModel);
+    final isClaude5Plus = RegExp(
+      r'claude-(?:sonnet|opus|haiku|fable|mythos)-[5-9]',
     ).hasMatch(lowerModel);
     // Claude 4.7+ / 5.x 起上游移除 temperature/top_p/top_k，传入即返回 HTTP 400。
     final isClaudeSamplingDeprecated = RegExp(
-      r'claude-(?:sonnet|opus|haiku)-(?:4-[7-9]|[5-9])',
+      r'claude-(?:sonnet|opus|haiku|fable|mythos)-(?:4-[7-9]|[5-9])',
     ).hasMatch(lowerModel);
 
-    if (thinkingBudget != null) {
+    final explicitBudget =
+        (options?.reasoningBudget != null && options!.reasoningBudget! > 0)
+            ? options.reasoningBudget
+            : null;
+    final rawEffort = (options?.reasoningEffort ?? 'auto').trim().toLowerCase();
+    final useOutputEffort = isClaude5Plus &&
+        explicitBudget == null &&
+        rawEffort.isNotEmpty &&
+        rawEffort != 'auto';
+
+    if (useOutputEffort) {
+      // Claude 5.x 原生支持 output_config.effort（low/medium/high/xhigh/max）。
+      body['output_config'] = <String, dynamic>{'effort': rawEffort};
+    } else if (thinkingBudget != null) {
       body['thinking'] = <String, dynamic>{
         'type': 'enabled',
         'budget_tokens': thinkingBudget,

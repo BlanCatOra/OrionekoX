@@ -42,21 +42,21 @@ void main() {
       final textFieldWidget = tester.widget<TextField>(inputField);
       expect(textFieldWidget.controller?.text, equals('未配置密钥时的草稿内容'));
 
-      // 3) 通过顶栏更多菜单进入会话设置页，从当前绑定 Provider 实际可用模型（default activeProvider 为 openai_compatible: gpt-4.1 / o4-mini）选择 o4-mini
+      // 3) 通过顶栏更多菜单进入会话设置页，从当前绑定 Provider 实际可用模型（default activeProvider 为 openai_compatible: gpt-6.2-sol / gpt-6.2-astra）选择 gpt-6.2-astra
       await tester.tap(find.bySemanticsLabel('更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('会话设置'));
       await tester.pumpAndSettle();
       expect(find.byType(SessionSettingsPage), findsOneWidget);
 
-      expect(find.text('o4-mini'), findsOneWidget);
-      await tester.tap(find.text('o4-mini'));
+      expect(find.text('gpt-6.2-astra'), findsOneWidget);
+      await tester.tap(find.text('gpt-6.2-astra'));
       await tester.pumpAndSettle();
 
       // 4) 校验持久化文件中准确写入实际所选 modelOverride
       final reloaded = OxPersistenceService(filePath: stateFilePath).loadSync();
       final savedSessions = reloaded['chatSessions'] as List<dynamic>;
-      expect(savedSessions.first['modelOverride'], equals('o4-mini'));
+      expect(savedSessions.first['modelOverride'], equals('gpt-6.2-astra'));
     });
   });
 }

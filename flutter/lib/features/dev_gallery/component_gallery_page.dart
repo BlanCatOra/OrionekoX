@@ -20,7 +20,7 @@ class OxComponentGalleryPage extends StatefulWidget {
 class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
   final OxThemeController _themeController = OxThemeController();
   final TextEditingController _inputController = TextEditingController(
-    text: 'gemini-2.5-pro',
+    text: 'gemini-4-neon',
   );
   int _liquidTabIdx = 0;
   String _segmentValue = 'standard';
@@ -756,7 +756,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                   runSpacing: 8,
                   children: <Widget>[
                     OxGlassPill(
-                      label: 'Ox 助手 · gpt-4.1',
+                      label: 'Ox 助手 · gpt-6.2-sol',
                       dotColor: c.statusSuccess,
                       trailingIcon: Icons.keyboard_arrow_down_rounded,
                       tintColor: c.glassTint,
@@ -1159,7 +1159,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
               OxMessageActionBar(
                 textToCopy: 'ox_chat v0.9.0 组件验证通过。',
                 timestampLabel: '07:45',
-                metaLabel: 'gpt-4.1',
+                metaLabel: 'gpt-6.2-sol',
                 foregroundColor: c.contentSecondary,
                 successColor: c.statusSuccess,
                 badgeBackgroundColor: c.contentPrimary,

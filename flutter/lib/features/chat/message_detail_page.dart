@@ -48,7 +48,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   /// 副标题：有真实消息时显示它的标识与后端。
   String get _subtitle {
     final msg = _message;
-    if (msg == null) return 'msg_094 · gemini-2.5-pro · 1.84s';
+    if (msg == null) return 'msg_094 · gemini-4-neon · 1.84s';
     final backend = msg.backend.isEmpty ? '本地' : msg.backend;
     return '${msg.id} · $backend · ${msg.deliveryState}';
   }

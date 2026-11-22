@@ -679,7 +679,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     List<_ContextSlice> slices,
   ) async {
     final payload =
-        '{\n  "model": "gemini-2.5-pro",\n  "total_tokens": $totalTokens,\n  "api_key": "***REDACTED***",\n  "slices": [${slices.map((s) => '"${_kindLabel(s.kind)}:${s.tokens}"').join(', ')}]\n}';
+        '{\n  "model": "gemini-4-neon",\n  "total_tokens": $totalTokens,\n  "api_key": "***REDACTED***",\n  "slices": [${slices.map((s) => '"${_kindLabel(s.kind)}:${s.tokens}"').join(', ')}]\n}';
     await OxSheet.show<void>(
       context,
       title: '脱敏请求 JSON（可直接下载）',

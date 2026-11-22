@@ -91,7 +91,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       id: 'ox',
       name: 'Ox 助手',
       avatarCode: 'OX',
-      model: 'gpt-4.1',
+      model: 'gpt-6.2-sol',
       status: '在线',
       roleDesc: '本地优先主助手 · 通用对话与任务拆解',
       docs: <String, String>{
@@ -109,7 +109,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       id: 'architect',
       name: '架构审阅者',
       avatarCode: 'AR',
-      model: 'gemini-2.5-pro',
+      model: 'gemini-4-neon',
       status: '在线',
       roleDesc: '令牌系统 · 静态分析 · 接口校验',
       docs: <String, String>{
@@ -127,7 +127,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       id: 'researcher',
       name: '文献综述助手',
       avatarCode: 'RS',
-      model: 'claude-sonnet-4-6',
+      model: 'claude-sonnet-5-5',
       status: '待命',
       roleDesc: '一手来源核验 · 结构化摘要',
       docs: <String, String>{
@@ -173,7 +173,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                   : (saved.name.isNotEmpty
                       ? saved.name.substring(0, 1).toUpperCase()
                       : 'AG'),
-              model: saved.model.isEmpty ? 'gpt-4.1' : saved.model,
+              model: saved.model.isEmpty ? 'gpt-6.2-sol' : saved.model,
               status: '在线',
               roleDesc: saved.systemPrompt.isEmpty ? '自定义 Agent' : saved.systemPrompt,
               docs: <String, String>{
@@ -823,7 +823,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   Future<void> _openCreateWizard() async {
     int step = 0;
     String avatarCode = 'NX';
-    String model = 'gemini-2.5-pro';
+    String model = 'gemini-4-neon';
     bool allowReader = true;
 
     await OxSheet.show<void>(
@@ -869,7 +869,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 OxTextField(label: 'Agent 名称', controller: nameCtrl)
               else if (step == 2)
                 OxSegmentedControl<String>(
-                  items: <String>['gemini-2.5-pro', 'claude-sonnet-4-6']
+                  items: <String>['gemini-4-neon', 'claude-sonnet-5-5']
                       .map((m) => OxSegmentItem<String>(value: m, label: m))
                       .toList(),
                   selectedValue: model,

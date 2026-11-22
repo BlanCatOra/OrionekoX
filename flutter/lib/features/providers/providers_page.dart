@@ -212,21 +212,21 @@ class _ProvidersPageState extends State<ProvidersPage> {
         label: 'OpenRouter',
         name: 'OpenRouter',
         endpoint: 'https://openrouter.ai/api/v1',
-        model: 'openai/gpt-4.1',
+        model: 'openai/gpt-6.2-sol',
         protocol: 'openai',
       ),
       (
         label: '硅基流动',
         name: '硅基流动 SiliconFlow',
         endpoint: 'https://api.siliconflow.cn/v1',
-        model: 'Qwen/Qwen2.5-72B-Instruct',
+        model: 'deepseek-ai/DeepSeek-V4.1-Flash',
         protocol: 'openai',
       ),
       (
         label: 'Ollama',
         name: '本地 Ollama',
         endpoint: 'http://127.0.0.1:11434/v1',
-        model: 'qwen2.5-coder:14b',
+        model: 'qwen3-coder:30b',
         protocol: 'openai',
       ),
       (
@@ -246,7 +246,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           TextEditingController(text: '本地 Ollama'),
           TextEditingController(text: 'http://127.0.0.1:11434/v1'),
           TextEditingController(),
-          TextEditingController(text: 'qwen2.5-coder:14b'),
+          TextEditingController(text: 'qwen3-coder:30b'),
         ],
         builder: (sheetCtx, ctrls) {
           final nameCtrl = ctrls[0];
@@ -970,13 +970,13 @@ class _ProvidersPageState extends State<ProvidersPage> {
   String _protocolUpstreamSpec(String protoId) {
     return switch (protoId) {
       'openai-responses' =>
-        'POST /responses · Authorization: Bearer · 输出上限字段 max_output_tokens；o1/o3/o4/GPT-5+ 自动省略不兼容采样项，非推理模型不发 reasoning',
+        'POST /responses · Authorization: Bearer · 输出上限字段 max_output_tokens；GPT-6/5/o 系列自动省略不兼容采样项，非推理模型不发 reasoning',
       'anthropic' =>
-        'POST /messages · x-api-key + anthropic-version: 2023-06-01 · 启用 thinking 自动省略 temperature/top_k；Claude 4+ 互斥 temperature/top_p，4.7+ 省略采样项',
+        'POST /messages · x-api-key · Claude 5.x 使用 output_config.effort 并自动省略采样项；旧代启用 thinking 自动省略 temperature/top_k',
       'gemini' =>
-        'POST /models/{model}:streamGenerateContent?alt=sse · x-goog-api-key · Gemini 2.5 仅发整数 thinkingBudget，Gemini 3+ 仅发分档 thinkingLevel',
+        'POST /models/{model}:streamGenerateContent?alt=sse · x-goog-api-key · Gemini 4/3 使用分档 thinkingLevel，旧代 Gemini 2.5 使用整数 thinkingBudget',
       _ =>
-        'POST /chat/completions · Authorization: Bearer · o1/o3/o4/GPT-5+ 改用 max_completion_tokens 并省略采样项；非推理模型不发 reasoning_effort/top_k',
+        'POST /chat/completions · Authorization: Bearer · GPT-6/5/o 系列自动切换 max_completion_tokens 并省略采样项；非推理模型不发 reasoning_effort/top_k',
     };
   }
 

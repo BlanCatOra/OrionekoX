@@ -404,7 +404,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                       bodyPadding: EdgeInsets.all(sp.cardPadding),
                       body: OxCodeBlockCard(
                         code:
-                            '{\n  "model": "gemini-2.5-pro",\n  "temperature": 0.3,\n  "tools": ["web_search"]\n}',
+                            '{\n  "model": "gemini-4-neon",\n  "temperature": 0.3,\n  "tools": ["web_search"]\n}',
                         language: 'json',
                         title: 'request_payload.json',
                         surfaceColor: c.surfaceSubtle,
@@ -453,7 +453,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                         children: [
                           OxCodeBlockCard(
                             code:
-                                '[19:12:04] POST /v1beta/models/gemini-2.5-pro -> 200 (184ms)\n[19:12:09] auth_header=Bearer sk-***REDACTED***',
+                                '[19:12:04] POST /v1beta/models/gemini-4-neon -> 200 (184ms)\n[19:12:09] auth_header=Bearer sk-***REDACTED***',
                             language: 'bash',
                             title: 'redacted_trace.log',
                             surfaceColor: c.surfaceSubtle,

@@ -420,8 +420,8 @@ void main() {
       expect(body.containsKey('frequency_penalty'), isFalse);
       expect(body['reasoning_effort'], 'high');
 
-      final gpt5 = openai.buildRequestBody(
-        model: 'gpt-5',
+      final gpt6 = openai.buildRequestBody(
+        model: 'gpt-6.2-astra',
         messages: const <Map<String, dynamic>>[
           <String, dynamic>{'role': 'user', 'content': 'analyze'},
         ],
@@ -432,11 +432,11 @@ void main() {
           reasoningEffort: 'medium',
         ),
       );
-      expect(gpt5['max_completion_tokens'], 8192);
-      expect(gpt5.containsKey('max_tokens'), isFalse);
-      expect(gpt5.containsKey('temperature'), isFalse);
-      expect(gpt5.containsKey('top_p'), isFalse);
-      expect(gpt5['reasoning_effort'], 'medium');
+      expect(gpt6['max_completion_tokens'], 8192);
+      expect(gpt6.containsKey('max_tokens'), isFalse);
+      expect(gpt6.containsKey('temperature'), isFalse);
+      expect(gpt6.containsKey('top_p'), isFalse);
+      expect(gpt6['reasoning_effort'], 'medium');
     });
 
     test('OpenAI gpt-4.1 标准模型不发送 reasoning_effort 与 top_k', () {
@@ -500,16 +500,33 @@ void main() {
       expect(regularBody.containsKey('top_p'), isFalse);
 
       final claude5 = anthropic.buildRequestBody(
-        model: 'claude-opus-5-5',
+        model: 'claude-sonnet-5-5',
         messages: const <Map<String, dynamic>>[
           <String, dynamic>{'role': 'user', 'content': 'plain'},
         ],
         temperature: 0.6,
-        options: const OxProviderRequestOptions(topP: 0.9, topK: 20),
+        options: const OxProviderRequestOptions(
+          topP: 0.9,
+          topK: 20,
+          reasoningEffort: 'high',
+        ),
       );
+      expect(claude5['output_config'], <String, dynamic>{'effort': 'high'});
+      expect(claude5.containsKey('thinking'), isFalse);
       expect(claude5.containsKey('temperature'), isFalse);
       expect(claude5.containsKey('top_p'), isFalse);
       expect(claude5.containsKey('top_k'), isFalse);
+
+      final claudeFable = anthropic.buildRequestBody(
+        model: 'claude-fable-5-2',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'plain'},
+        ],
+        temperature: 0.6,
+        options: const OxProviderRequestOptions(topP: 0.9),
+      );
+      expect(claudeFable.containsKey('temperature'), isFalse);
+      expect(claudeFable.containsKey('top_p'), isFalse);
     });
 
     test('Gemini 2.5 使用整数 thinkingBudget，Gemini 3+ / 4+ 使用分档 thinkingLevel', () {
@@ -526,7 +543,7 @@ void main() {
       expect(g25Think.containsKey('thinkingLevel'), isFalse);
 
       final g3 = gemini.buildRequestBody(
-        model: 'gemini-3-pro',
+        model: 'gemini-3.8-flash',
         messages: const <Map<String, dynamic>>[
           <String, dynamic>{'role': 'user', 'content': 'hi'},
         ],
@@ -537,7 +554,7 @@ void main() {
       expect(g3Think.containsKey('thinkingBudget'), isFalse);
 
       final g4 = gemini.buildRequestBody(
-        model: 'gemini-4-pro',
+        model: 'gemini-4-neon',
         messages: const <Map<String, dynamic>>[
           <String, dynamic>{'role': 'user', 'content': 'hi'},
         ],
@@ -548,24 +565,29 @@ void main() {
       expect(g4Think.containsKey('thinkingBudget'), isFalse);
     });
 
-    test('内置预设 Provider 具备真实官方 Base URL、规范模型 ID 且默认思考强度为 auto', () {
+    test('内置预设 Provider 具备真实官方 Base URL、2026 现役模型 ID 且默认思考强度为 auto', () {
       final store = OxAppProviders();
       addTearDown(store.dispose);
       final byId = <String, OxProviderConfig>{
         for (final p in store.providers) p.id: p,
       };
       expect(byId['openai_compatible']!.endpoint, 'https://api.openai.com/v1');
+      expect(byId['openai_compatible']!.selectedModel, 'gpt-6.2-sol');
       expect(byId['openai_compatible']!.thinkingLevel, 'auto');
+      expect(byId['openai_responses']!.selectedModel, 'gpt-6.2-astra');
       expect(byId['anthropic']!.endpoint, 'https://api.anthropic.com/v1');
-      expect(byId['anthropic']!.selectedModel, 'claude-sonnet-4-6');
+      expect(byId['anthropic']!.selectedModel, 'claude-sonnet-5-5');
       expect(
         byId['gemini']!.endpoint,
         'https://generativelanguage.googleapis.com/v1beta',
       );
+      expect(byId['gemini']!.selectedModel, 'gemini-4-neon');
       expect(byId['deepseek']!.endpoint, 'https://api.deepseek.com/v1');
       expect(byId['deepseek']!.selectedModel, 'deepseek-flash');
       expect(byId['openrouter']!.endpoint, 'https://openrouter.ai/api/v1');
+      expect(byId['openrouter']!.selectedModel, 'openai/gpt-6.2-sol');
       expect(byId['ollama_local']!.endpoint, 'http://127.0.0.1:11434/v1');
+      expect(byId['ollama_local']!.selectedModel, 'qwen3-coder:30b');
     });
   });
 }
