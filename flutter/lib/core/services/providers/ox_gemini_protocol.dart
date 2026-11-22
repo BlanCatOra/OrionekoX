@@ -285,7 +285,7 @@ class OxGeminiProtocol extends OxProviderProtocol {
       generationConfig['stopSequences'] = options.stop;
     }
 
-    final thinkingConfig = _buildThinkingConfig(options);
+    final thinkingConfig = _buildThinkingConfig(model, options);
     if (thinkingConfig != null) {
       generationConfig['thinkingConfig'] = thinkingConfig;
     }
@@ -308,11 +308,59 @@ class OxGeminiProtocol extends OxProviderProtocol {
   }
 
   static Map<String, dynamic>? _buildThinkingConfig(
+    String model,
     OxProviderRequestOptions? options,
   ) {
     if (options == null) return null;
+    final lower = model.trim().toLowerCase();
+    final isGemini25 = lower.contains('gemini-2.5');
+    final isGemini3Plus = RegExp(r'gemini-[3-9]').hasMatch(lower);
     final budget = options.reasoningBudget;
     final effort = options.reasoningEffort.trim().toLowerCase();
+
+    // Gemini 2.5 仅支持整数 thinkingBudget（传入 thinkingLevel 会触发 HTTP 400）。
+    if (isGemini25) {
+      if (budget != null && budget > 0) {
+        return <String, dynamic>{
+          'includeThoughts': true,
+          'thinkingBudget': budget,
+        };
+      }
+      final mappedBudget = switch (effort) {
+        'low' => 1024,
+        'medium' => 8192,
+        'high' => 16384,
+        _ => null,
+      };
+      if (mappedBudget != null) {
+        return <String, dynamic>{
+          'includeThoughts': true,
+          'thinkingBudget': mappedBudget,
+        };
+      }
+      return null;
+    }
+
+    // Gemini 3+ / 4+ 仅支持分档 thinkingLevel（传入 thinkingBudget 会触发 HTTP 400）。
+    if (isGemini3Plus) {
+      if (effort.isNotEmpty && effort != 'auto') {
+        return <String, dynamic>{
+          'includeThoughts': true,
+          'thinkingLevel': effort,
+        };
+      }
+      if (budget != null && budget > 0) {
+        final mappedLevel = budget <= 2048
+            ? 'low'
+            : (budget <= 8192 ? 'medium' : 'high');
+        return <String, dynamic>{
+          'includeThoughts': true,
+          'thinkingLevel': mappedLevel,
+        };
+      }
+      return null;
+    }
+
     if (budget != null && budget > 0) {
       return <String, dynamic>{
         'includeThoughts': true,

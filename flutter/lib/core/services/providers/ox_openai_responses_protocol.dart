@@ -133,14 +133,20 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
       }
     }
 
-    if (effectiveTemp != null) body['temperature'] = effectiveTemp;
-    if (options?.topP != null) body['top_p'] = options!.topP;
+    final bareModel = _bareModelName(model);
+    final isReasoningOnly = _isOpenAiReasoningModel(bareModel);
+    final isNonReasoningStandard = _isOpenAiStandardModel(bareModel);
+
+    if (!isReasoningOnly) {
+      if (effectiveTemp != null) body['temperature'] = effectiveTemp;
+      if (options?.topP != null) body['top_p'] = options!.topP;
+    }
     if (effectiveMaxTokens != null && effectiveMaxTokens > 0) {
       body['max_output_tokens'] = effectiveMaxTokens;
     }
 
     final effort = (options?.reasoningEffort ?? 'auto').trim();
-    if (effort.isNotEmpty && effort != 'auto') {
+    if (!isNonReasoningStandard && effort.isNotEmpty && effort != 'auto') {
       body['reasoning'] = <String, dynamic>{
         'effort': effort,
         'summary': 'auto',
@@ -160,6 +166,33 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
     }
 
     return body;
+  }
+
+  static String _bareModelName(String raw) {
+    final trimmed = raw.trim().toLowerCase();
+    final slash = trimmed.lastIndexOf('/');
+    return slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+  }
+
+  static bool _isOpenAiReasoningModel(String bare) {
+    return bare == 'o1' ||
+        bare.startsWith('o1-') ||
+        bare == 'o3' ||
+        bare.startsWith('o3-') ||
+        bare == 'o4' ||
+        bare.startsWith('o4-') ||
+        bare == 'gpt-5' ||
+        bare.startsWith('gpt-5-') ||
+        bare.startsWith('gpt-5.') ||
+        bare == 'gpt-6' ||
+        bare.startsWith('gpt-6-') ||
+        bare.startsWith('gpt-6.');
+  }
+
+  static bool _isOpenAiStandardModel(String bare) {
+    return bare.startsWith('gpt-4') ||
+        bare.startsWith('gpt-3.5') ||
+        bare.startsWith('chatgpt-');
   }
 
   @override

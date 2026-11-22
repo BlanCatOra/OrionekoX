@@ -393,4 +393,179 @@ void main() {
       expect(restored.isCustom, isTrue);
     });
   });
+
+  group('上游真实参数兼容性守卫与预设校验', () {
+    test('OpenAI o4-mini 推理模型使用 max_completion_tokens 并省略不兼容采样项', () {
+      final body = openai.buildRequestBody(
+        model: 'o4-mini',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'prove it'},
+        ],
+        temperature: 0.7,
+        maxTokens: 4096,
+        options: const OxProviderRequestOptions(
+          topP: 0.9,
+          topK: 40,
+          presencePenalty: 0.2,
+          frequencyPenalty: 0.2,
+          reasoningEffort: 'high',
+        ),
+      );
+      expect(body['max_completion_tokens'], 4096);
+      expect(body.containsKey('max_tokens'), isFalse);
+      expect(body.containsKey('temperature'), isFalse);
+      expect(body.containsKey('top_p'), isFalse);
+      expect(body.containsKey('top_k'), isFalse);
+      expect(body.containsKey('presence_penalty'), isFalse);
+      expect(body.containsKey('frequency_penalty'), isFalse);
+      expect(body['reasoning_effort'], 'high');
+
+      final gpt5 = openai.buildRequestBody(
+        model: 'gpt-5',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'analyze'},
+        ],
+        temperature: 0.7,
+        maxTokens: 8192,
+        options: const OxProviderRequestOptions(
+          topP: 0.9,
+          reasoningEffort: 'medium',
+        ),
+      );
+      expect(gpt5['max_completion_tokens'], 8192);
+      expect(gpt5.containsKey('max_tokens'), isFalse);
+      expect(gpt5.containsKey('temperature'), isFalse);
+      expect(gpt5.containsKey('top_p'), isFalse);
+      expect(gpt5['reasoning_effort'], 'medium');
+    });
+
+    test('OpenAI gpt-4.1 标准模型不发送 reasoning_effort 与 top_k', () {
+      final chatBody = openai.buildRequestBody(
+        model: 'gpt-4.1',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hello'},
+        ],
+        temperature: 0.5,
+        maxTokens: 2048,
+        options: const OxProviderRequestOptions(
+          topK: 20,
+          reasoningEffort: 'medium',
+        ),
+      );
+      expect(chatBody['max_tokens'], 2048);
+      expect(chatBody['temperature'], 0.5);
+      expect(chatBody.containsKey('top_k'), isFalse);
+      expect(chatBody.containsKey('reasoning_effort'), isFalse);
+
+      final respBody = responses.buildRequestBody(
+        model: 'gpt-4.1',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hello'},
+        ],
+        options: const OxProviderRequestOptions(reasoningEffort: 'medium'),
+      );
+      expect(respBody.containsKey('reasoning'), isFalse);
+    });
+
+    test('Anthropic Claude 4+ 启用 thinking 时省略 temperature/top_k，关闭时保持 temperature 与 top_p 互斥', () {
+      final thinkingBody = anthropic.buildRequestBody(
+        model: 'claude-sonnet-4-6',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'think'},
+        ],
+        temperature: 0.7,
+        options: const OxProviderRequestOptions(
+          topP: 0.9,
+          topK: 32,
+          reasoningEffort: 'medium',
+        ),
+      );
+      expect(thinkingBody['thinking'], <String, dynamic>{
+        'type': 'enabled',
+        'budget_tokens': 4096,
+      });
+      expect(thinkingBody.containsKey('temperature'), isFalse);
+      expect(thinkingBody.containsKey('top_p'), isFalse);
+      expect(thinkingBody.containsKey('top_k'), isFalse);
+
+      final regularBody = anthropic.buildRequestBody(
+        model: 'claude-sonnet-4-6',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'plain'},
+        ],
+        temperature: 0.6,
+        options: const OxProviderRequestOptions(topP: 0.9),
+      );
+      expect(regularBody['temperature'], 0.6);
+      expect(regularBody.containsKey('top_p'), isFalse);
+
+      final claude5 = anthropic.buildRequestBody(
+        model: 'claude-opus-5-5',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'plain'},
+        ],
+        temperature: 0.6,
+        options: const OxProviderRequestOptions(topP: 0.9, topK: 20),
+      );
+      expect(claude5.containsKey('temperature'), isFalse);
+      expect(claude5.containsKey('top_p'), isFalse);
+      expect(claude5.containsKey('top_k'), isFalse);
+    });
+
+    test('Gemini 2.5 使用整数 thinkingBudget，Gemini 3+ / 4+ 使用分档 thinkingLevel', () {
+      final g25 = gemini.buildRequestBody(
+        model: 'gemini-2.5-flash',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hi'},
+        ],
+        options: const OxProviderRequestOptions(reasoningEffort: 'medium'),
+      );
+      final g25Think =
+          (g25['generationConfig'] as Map)['thinkingConfig'] as Map;
+      expect(g25Think['thinkingBudget'], 8192);
+      expect(g25Think.containsKey('thinkingLevel'), isFalse);
+
+      final g3 = gemini.buildRequestBody(
+        model: 'gemini-3-pro',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hi'},
+        ],
+        options: const OxProviderRequestOptions(reasoningBudget: 4096),
+      );
+      final g3Think = (g3['generationConfig'] as Map)['thinkingConfig'] as Map;
+      expect(g3Think['thinkingLevel'], 'medium');
+      expect(g3Think.containsKey('thinkingBudget'), isFalse);
+
+      final g4 = gemini.buildRequestBody(
+        model: 'gemini-4-pro',
+        messages: const <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hi'},
+        ],
+        options: const OxProviderRequestOptions(reasoningEffort: 'high'),
+      );
+      final g4Think = (g4['generationConfig'] as Map)['thinkingConfig'] as Map;
+      expect(g4Think['thinkingLevel'], 'high');
+      expect(g4Think.containsKey('thinkingBudget'), isFalse);
+    });
+
+    test('内置预设 Provider 具备真实官方 Base URL、规范模型 ID 且默认思考强度为 auto', () {
+      final store = OxAppProviders();
+      addTearDown(store.dispose);
+      final byId = <String, OxProviderConfig>{
+        for (final p in store.providers) p.id: p,
+      };
+      expect(byId['openai_compatible']!.endpoint, 'https://api.openai.com/v1');
+      expect(byId['openai_compatible']!.thinkingLevel, 'auto');
+      expect(byId['anthropic']!.endpoint, 'https://api.anthropic.com/v1');
+      expect(byId['anthropic']!.selectedModel, 'claude-sonnet-4-6');
+      expect(
+        byId['gemini']!.endpoint,
+        'https://generativelanguage.googleapis.com/v1beta',
+      );
+      expect(byId['deepseek']!.endpoint, 'https://api.deepseek.com/v1');
+      expect(byId['deepseek']!.selectedModel, 'deepseek-flash');
+      expect(byId['openrouter']!.endpoint, 'https://openrouter.ai/api/v1');
+      expect(byId['ollama_local']!.endpoint, 'http://127.0.0.1:11434/v1');
+    });
+  });
 }

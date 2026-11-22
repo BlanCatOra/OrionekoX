@@ -56,19 +56,31 @@ class OxOpenAiProtocol extends OxProviderProtocol {
       }
     }
 
-    if (effectiveTemp != null) body['temperature'] = effectiveTemp;
-    if (options?.topP != null) body['top_p'] = options!.topP;
-    if (options?.topK != null && options!.topK! > 0) {
+    final normalizedModel = _bareModelName(model);
+    final isOpenAiReasoning = _isOpenAiReasoningModel(normalizedModel);
+    final isOpenAiStandard = _isOpenAiStandardModel(normalizedModel);
+    final isOpenAiOfficial = isOpenAiReasoning || isOpenAiStandard;
+
+    if (!isOpenAiReasoning) {
+      if (effectiveTemp != null) body['temperature'] = effectiveTemp;
+      if (options?.topP != null) body['top_p'] = options!.topP;
+      if (options?.presencePenalty != null && options!.presencePenalty != 0) {
+        body['presence_penalty'] = options.presencePenalty;
+      }
+      if (options?.frequencyPenalty != null && options!.frequencyPenalty != 0) {
+        body['frequency_penalty'] = options.frequencyPenalty;
+      }
+    }
+    // OpenAI 官方接口不支持 top_k；仅在兼容网关 / 本地推理服务透传。
+    if (!isOpenAiOfficial && options?.topK != null && options!.topK! > 0) {
       body['top_k'] = options.topK;
     }
     if (effectiveMaxTokens != null && effectiveMaxTokens > 0) {
-      body['max_tokens'] = effectiveMaxTokens;
-    }
-    if (options?.presencePenalty != null && options!.presencePenalty != 0) {
-      body['presence_penalty'] = options.presencePenalty;
-    }
-    if (options?.frequencyPenalty != null && options!.frequencyPenalty != 0) {
-      body['frequency_penalty'] = options.frequencyPenalty;
+      if (isOpenAiReasoning) {
+        body['max_completion_tokens'] = effectiveMaxTokens;
+      } else {
+        body['max_tokens'] = effectiveMaxTokens;
+      }
     }
     if (options?.seed != null && options!.seed! >= 0) {
       body['seed'] = options.seed;
@@ -77,7 +89,8 @@ class OxOpenAiProtocol extends OxProviderProtocol {
       body['stop'] = options.stop;
     }
     final effort = (options?.reasoningEffort ?? 'auto').trim();
-    if (effort.isNotEmpty && effort != 'auto') {
+    // gpt-4.1 / gpt-4o 等非推理模型发送 reasoning_effort 会触发上游 400。
+    if (!isOpenAiStandard && effort.isNotEmpty && effort != 'auto') {
       body['reasoning_effort'] = effort;
     }
 
@@ -90,6 +103,35 @@ class OxOpenAiProtocol extends OxProviderProtocol {
     }
 
     return body;
+  }
+
+  static String _bareModelName(String raw) {
+    final trimmed = raw.trim().toLowerCase();
+    final slash = trimmed.lastIndexOf('/');
+    return slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+  }
+
+  /// OpenAI o1 / o3 / o4 与 GPT-5+ 系列推理模型（要求 max_completion_tokens 且禁用自定义采样参数）。
+  static bool _isOpenAiReasoningModel(String bare) {
+    return bare == 'o1' ||
+        bare.startsWith('o1-') ||
+        bare == 'o3' ||
+        bare.startsWith('o3-') ||
+        bare == 'o4' ||
+        bare.startsWith('o4-') ||
+        bare == 'gpt-5' ||
+        bare.startsWith('gpt-5-') ||
+        bare.startsWith('gpt-5.') ||
+        bare == 'gpt-6' ||
+        bare.startsWith('gpt-6-') ||
+        bare.startsWith('gpt-6.');
+  }
+
+  /// OpenAI 标准非推理 Chat 模型（不支持 reasoning_effort 与 top_k）。
+  static bool _isOpenAiStandardModel(String bare) {
+    return bare.startsWith('gpt-4') ||
+        bare.startsWith('gpt-3.5') ||
+        bare.startsWith('chatgpt-');
   }
 
   static Map<String, dynamic> _normalizeMessage(Map<String, dynamic> m) {

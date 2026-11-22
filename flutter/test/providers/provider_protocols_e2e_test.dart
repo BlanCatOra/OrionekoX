@@ -543,7 +543,9 @@ void main() {
         'type': 'enabled',
         'budget_tokens': 1500,
       });
-      expect(req1.body['top_k'], 15);
+      // Anthropic 启用 extended thinking 时上游禁止同时传 temperature 与 top_k。
+      expect(req1.body.containsKey('temperature'), isFalse);
+      expect(req1.body.containsKey('top_k'), isFalse);
       expect(req1.body['stop_sequences'], <String>['HALT']);
       final antTool = (req1.body['tools'] as List).single as Map;
       expect(antTool['name'], 'read_entry');

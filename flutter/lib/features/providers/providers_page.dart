@@ -8,7 +8,7 @@ import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart' show OxMaterialBevelFrame, oxGlassEnabled;
 
 class ProvidersPage extends StatefulWidget {
   const ProvidersPage({super.key, this.providersState});
@@ -37,9 +37,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late String _draftApiKey;
   late String _draftModel;
   late String _thinkingLevel;
+  late int _maxTokens;
   late int _timeoutSec;
   late int _maxRetries;
-  int _contextWindowK = 32;
   bool _advancedOpen = false;
   int _endpointErrorEpoch = 0;
   String? _endpointErrorText;
@@ -95,6 +95,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _draftApiKey.trim() != p.apiKey.trim() ||
         _draftModel.trim() != p.selectedModel.trim() ||
         _thinkingLevel != p.thinkingLevel ||
+        _maxTokens != p.maxTokens ||
         _timeoutSec != p.timeoutSec ||
         _maxRetries != p.maxRetries;
   }
@@ -106,6 +107,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _draftApiKey = p.apiKey;
     _draftModel = p.selectedModel;
     _thinkingLevel = p.thinkingLevel;
+    _maxTokens = p.maxTokens;
     _timeoutSec = p.timeoutSec;
     _maxRetries = p.maxRetries;
     _endpointCtrl.text = _draftEndpoint;
@@ -125,6 +127,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       selectedModel: trimmedModel,
       models: updatedModels,
       thinkingLevel: _thinkingLevel,
+      maxTokens: _maxTokens,
       timeoutSec: _timeoutSec,
       maxRetries: _maxRetries,
     );
@@ -191,25 +194,97 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Future<void> _openAddProviderSheet() async {
+    const templates = <({
+      String label,
+      String name,
+      String endpoint,
+      String model,
+      String protocol,
+    })>[
+      (
+        label: 'DeepSeek',
+        name: 'DeepSeek',
+        endpoint: 'https://api.deepseek.com/v1',
+        model: 'deepseek-flash',
+        protocol: 'openai',
+      ),
+      (
+        label: 'OpenRouter',
+        name: 'OpenRouter',
+        endpoint: 'https://openrouter.ai/api/v1',
+        model: 'openai/gpt-4.1',
+        protocol: 'openai',
+      ),
+      (
+        label: '硅基流动',
+        name: '硅基流动 SiliconFlow',
+        endpoint: 'https://api.siliconflow.cn/v1',
+        model: 'Qwen/Qwen2.5-72B-Instruct',
+        protocol: 'openai',
+      ),
+      (
+        label: 'Ollama',
+        name: '本地 Ollama',
+        endpoint: 'http://127.0.0.1:11434/v1',
+        model: 'qwen2.5-coder:14b',
+        protocol: 'openai',
+      ),
+      (
+        label: 'LM Studio',
+        name: '本地 LM Studio',
+        endpoint: 'http://127.0.0.1:1234/v1',
+        model: 'local-model',
+        protocol: 'openai',
+      ),
+    ];
+
     await OxSheet.show<void>(
       context,
       title: '新增自定义服务商',
       child: OxModalControllers(
         create: () => <TextEditingController>[
-          TextEditingController(text: '自定义 OpenAI'),
+          TextEditingController(text: '本地 Ollama'),
           TextEditingController(text: 'http://127.0.0.1:11434/v1'),
           TextEditingController(),
-          TextEditingController(text: 'gpt-4.1-mini'),
+          TextEditingController(text: 'qwen2.5-coder:14b'),
         ],
         builder: (sheetCtx, ctrls) {
           final nameCtrl = ctrls[0];
           final endpointCtrl = ctrls[1];
           final keyCtrl = ctrls[2];
           final modelCtrl = ctrls[3];
+          final t = OxThemeScope.of(sheetCtx);
+          final c = t.colors;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Text(
+                '常用真实上游模板',
+                style: t.typography.label.copyWith(
+                  fontSize: 12.0,
+                  color: c.contentSecondary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final tpl in templates)
+                    OxButton(
+                      label: tpl.label,
+                      tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
+                      onPressed: () {
+                        nameCtrl.text = tpl.name;
+                        endpointCtrl.text = tpl.endpoint;
+                        modelCtrl.text = tpl.model;
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
               OxTextField(
                 label: '服务商名称',
                 controller: nameCtrl,
@@ -217,7 +292,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
               ),
               const SizedBox(height: 10),
               OxTextField(
-                label: 'API Endpoint',
+                label: 'API Base URL',
                 controller: endpointCtrl,
                 mono: true,
                 showClearButton: true,
@@ -288,6 +363,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
         backgroundColor: c.canvas,
         resizeToAvoidBottomInset: false,
         body: SafeArea(
+          top: false,
+          bottom: false,
           child: Column(
             children: [
               _buildTopBar(t, hasProviders: false),
@@ -328,6 +405,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
         backgroundColor: c.canvas,
         resizeToAvoidBottomInset: false,
         body: SafeArea(
+          top: false,
+          bottom: false,
           child: Column(
             children: [
               _buildTopBar(t),
@@ -361,8 +440,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
                     SizedBox(height: sp.md),
                   ],
                   OxAnimatedSize(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
+                    duration: OxMotionSpec.moveDuration,
+                    curve: OxMotionSpec.moveCurve,
                     alignment: Alignment.topCenter,
                     child: (_testing || _lastTestOk != null)
                         ? Padding(
@@ -521,12 +600,13 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Widget _buildBottomActionBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     return Container(
       padding: EdgeInsets.fromLTRB(
         sp.pageHorizontal,
-        sp.sm,
+        sp.sm + 2,
         sp.pageHorizontal,
-        sp.sm,
+        sp.sm + 2 + bottomInset,
       ),
       decoration: BoxDecoration(
         color: c.surface,
@@ -575,9 +655,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final sp = t.spacing;
     final configured = hasProviders && _current.isConfigured;
 
+    final topInset = MediaQuery.paddingOf(context).top;
     final bar = Container(
-      height: sp.topBarHeight,
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+      constraints: BoxConstraints(minHeight: sp.topBarHeight + topInset),
+      padding: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        topInset + 6,
+        sp.pageHorizontal,
+        6,
+      ),
       decoration: BoxDecoration(
         color: c.actionSurface,
         border: Border(
@@ -881,15 +967,32 @@ class _ProvidersPageState extends State<ProvidersPage> {
     );
   }
 
+  String _protocolUpstreamSpec(String protoId) {
+    return switch (protoId) {
+      'openai-responses' =>
+        'POST /responses · Authorization: Bearer · 输出上限字段 max_output_tokens；o1/o3/o4/GPT-5+ 自动省略不兼容采样项，非推理模型不发 reasoning',
+      'anthropic' =>
+        'POST /messages · x-api-key + anthropic-version: 2023-06-01 · 启用 thinking 自动省略 temperature/top_k；Claude 4+ 互斥 temperature/top_p，4.7+ 省略采样项',
+      'gemini' =>
+        'POST /models/{model}:streamGenerateContent?alt=sse · x-goog-api-key · Gemini 2.5 仅发整数 thinkingBudget，Gemini 3+ 仅发分档 thinkingLevel',
+      _ =>
+        'POST /chat/completions · Authorization: Bearer · o1/o3/o4/GPT-5+ 改用 max_completion_tokens 并省略采样项；非推理模型不发 reasoning_effort/top_k',
+    };
+  }
+
   Widget _buildProtocolAndAdvancedCard(OxThemeTokens t) {
     final sp = t.spacing;
     final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
     final protoLabel = OxProviderRegistry.displayNameOf(_draftProtocol);
     final thinkingCn = switch (_thinkingLevel) {
       'low' => '轻度推理',
+      'medium' => '中等推理',
       'high' => '深度推理',
-      _ => '中等推理',
+      _ => '推理自动',
     };
+    final maxTokensLabel =
+        _maxTokens <= 0 ? '自动' : '${(_maxTokens / 1024).round()}K';
     return OxCard(
       padding: EdgeInsets.zero,
       child: OxElasticAccordion(
@@ -914,16 +1017,34 @@ class _ProvidersPageState extends State<ProvidersPage> {
             Text('协议', style: t.typography.label),
             SizedBox(height: sp.xs + 2),
             _buildProtocolGrid(t),
+            const SizedBox(height: 10),
+            OxMaterialBevelFrame(
+              backgroundColor: c.surfaceSubtle,
+              borderRadius: 10,
+              isDark: isDark,
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+              child: Text(
+                _protocolUpstreamSpec(_draftProtocol),
+                style: t.typography.mono.copyWith(
+                  fontSize: 11.2,
+                  height: 1.45,
+                  color: c.contentSecondary,
+                ),
+              ),
+            ),
             SizedBox(height: sp.md),
             Row(
               children: [
-                Text('上下文长度', style: t.typography.label),
+                Text('单次最大输出', style: t.typography.label),
                 const Spacer(),
                 Text(
-                  'Tokens',
+                  maxTokensLabel,
                   style: t.typography.mono.copyWith(
                     fontSize: 11.5,
                     color: c.contentSecondary,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
                   ),
                 ),
               ],
@@ -931,25 +1052,36 @@ class _ProvidersPageState extends State<ProvidersPage> {
             SizedBox(height: sp.xs + 2),
             OxSegmentedControl<int>(
               items: const <OxSegmentItem<int>>[
-                OxSegmentItem(value: 8, label: '8K'),
-                OxSegmentItem(value: 16, label: '16K'),
-                OxSegmentItem(value: 32, label: '32K'),
-                OxSegmentItem(value: 64, label: '64K'),
-                OxSegmentItem(value: 128, label: '128K'),
+                OxSegmentItem(value: 0, label: '自动'),
+                OxSegmentItem(value: 2048, label: '2K'),
+                OxSegmentItem(value: 4096, label: '4K'),
+                OxSegmentItem(value: 8192, label: '8K'),
+                OxSegmentItem(value: 16384, label: '16K'),
               ],
-              selectedValue: _contextWindowK,
-              onChanged: (k) => setState(() => _contextWindowK = k),
+              selectedValue: const <int>{0, 2048, 4096, 8192, 16384}
+                      .contains(_maxTokens)
+                  ? _maxTokens
+                  : 0,
+              onChanged: (tokens) {
+                setState(() => _maxTokens = tokens);
+                _saveCurrentProvider();
+              },
             ),
             SizedBox(height: sp.md),
             Text('思考强度', style: t.typography.label),
             SizedBox(height: sp.xs + 2),
             OxSegmentedControl<String>(
               items: const <OxSegmentItem<String>>[
+                OxSegmentItem(value: 'auto', label: '自动'),
                 OxSegmentItem(value: 'low', label: 'low'),
                 OxSegmentItem(value: 'medium', label: 'medium'),
                 OxSegmentItem(value: 'high', label: 'high'),
               ],
-              selectedValue: _thinkingLevel,
+              selectedValue:
+                  const <String>{'auto', 'low', 'medium', 'high'}
+                          .contains(_thinkingLevel)
+                      ? _thinkingLevel
+                      : 'auto',
               onChanged: (level) {
                 setState(() => _thinkingLevel = level);
                 _saveCurrentProvider();

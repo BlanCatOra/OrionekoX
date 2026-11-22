@@ -219,17 +219,42 @@ class OxAnthropicProtocol extends OxProviderProtocol {
       }
     }
 
+    final lowerModel = model.trim().toLowerCase();
+    final isOfficialClaude = lowerModel.contains('claude-');
+    final isClaude4Plus = RegExp(
+      r'claude-(?:sonnet|opus|haiku)-[4-9]',
+    ).hasMatch(lowerModel);
+    // Claude 4.7+ / 5.x 起上游移除 temperature/top_p/top_k，传入即返回 HTTP 400。
+    final isClaudeSamplingDeprecated = RegExp(
+      r'claude-(?:sonnet|opus|haiku)-(?:4-[7-9]|[5-9])',
+    ).hasMatch(lowerModel);
+
     if (thinkingBudget != null) {
       body['thinking'] = <String, dynamic>{
         'type': 'enabled',
         'budget_tokens': thinkingBudget,
       };
-    }
-
-    if (effectiveTemp != null) body['temperature'] = effectiveTemp;
-    if (options?.topP != null) body['top_p'] = options!.topP;
-    if (options?.topK != null && options!.topK! > 0) {
-      body['top_k'] = options.topK;
+      // Anthropic 启用 extended thinking 时：禁止传入非 1.0 的 temperature，且 Claude 官方模型禁用 top_k；
+      // 仅旧代 Claude 允许 top_p >= 0.95。
+      if (!isClaudeSamplingDeprecated &&
+          options?.topP != null &&
+          options!.topP! >= 0.95) {
+        body['top_p'] = options.topP;
+      }
+      if (!isOfficialClaude && options?.topK != null && options!.topK! > 0) {
+        body['top_k'] = options.topK;
+      }
+    } else if (!isClaudeSamplingDeprecated) {
+      if (effectiveTemp != null) {
+        body['temperature'] = effectiveTemp;
+      }
+      // Claude 4+ 要求 temperature 与 top_p 互斥，同时传入会返回 HTTP 400。
+      if (options?.topP != null && !(isClaude4Plus && effectiveTemp != null)) {
+        body['top_p'] = options!.topP;
+      }
+      if (options?.topK != null && options!.topK! > 0) {
+        body['top_k'] = options.topK;
+      }
     }
     if (options != null && options.stop.isNotEmpty) {
       body['stop_sequences'] = options.stop;

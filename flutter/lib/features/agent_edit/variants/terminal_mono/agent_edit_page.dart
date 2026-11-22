@@ -36,7 +36,7 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
   static const List<String> _models = <String>[
     'gemini-2.5-pro',
     'gemini-2.5-flash',
-    'claude-3.7-sonnet',
+    'claude-sonnet-4-6',
   ];
 
   @override

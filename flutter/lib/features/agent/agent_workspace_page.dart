@@ -127,7 +127,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       id: 'researcher',
       name: '文献综述助手',
       avatarCode: 'RS',
-      model: 'claude-3-7-sonnet',
+      model: 'claude-sonnet-4-6',
       status: '待命',
       roleDesc: '一手来源核验 · 结构化摘要',
       docs: <String, String>{
@@ -869,7 +869,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 OxTextField(label: 'Agent 名称', controller: nameCtrl)
               else if (step == 2)
                 OxSegmentedControl<String>(
-                  items: <String>['gemini-2.5-pro', 'claude-3-7-sonnet']
+                  items: <String>['gemini-2.5-pro', 'claude-sonnet-4-6']
                       .map((m) => OxSegmentItem<String>(value: m, label: m))
                       .toList(),
                   selectedValue: model,
