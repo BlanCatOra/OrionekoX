@@ -3,6 +3,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_glass/ox_glass.dart';
@@ -292,27 +293,41 @@ class _McpServersPageState extends State<McpServersPage> {
                       ),
                     ],
                     SizedBox(height: sp.xs),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.surfaceMuted.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: c.borderDefault.withValues(alpha: 0.65),
-                        ),
-                      ),
-                      child: Text(
-                        '\$ $cmdLine',
-                        style: t.typography.mono.copyWith(
-                          fontSize: 11.5,
-                          color: c.contentSecondary,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                    OxMaterialBevelFrame(
+                      backgroundColor: c.surfaceSubtle,
+                      borderRadius: 9,
+                      isDark: t.brightness == Brightness.dark,
+                      padding: const EdgeInsets.fromLTRB(10, 5, 4, 5),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '\$ $cmdLine',
+                              style: t.typography.mono.copyWith(
+                                fontSize: 11.5,
+                                color: c.contentPrimary,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          OxCopyFeedbackButton.clipboard(
+                            textToCopy: cmdLine,
+                            copiedLabel: '已复制命令',
+                            badgeBackgroundColor: c.contentPrimary,
+                            badgeTextColor: c.surface,
+                            idleIcon: Icon(
+                              Icons.copy_rounded,
+                              size: 14.5,
+                              color: c.contentSecondary,
+                            ),
+                            copiedIcon: Icon(
+                              Icons.check_rounded,
+                              size: 15.0,
+                              color: c.statusSuccess,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     if (svc.lastError != null) ...[

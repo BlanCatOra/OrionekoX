@@ -3,6 +3,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 class FontSettingsPage extends StatefulWidget {
   const FontSettingsPage({super.key, this.providers});
@@ -116,25 +117,26 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                 ),
               ),
               SizedBox(height: sp.sm),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
+              OxCodeBlockCard(
+                code: 'final tokens = OxThemeScope.of(context);\nfinal scale = ${_scale.toStringAsFixed(2)}; // live preview',
+                language: 'dart',
+                title: 'typography_specimen.dart',
+                showLineNumbers: false,
+                showCopyButton: false,
+                surfaceColor: c.surfaceSubtle,
+                headerColor: c.surfaceMuted,
+                borderColor: c.borderDefault,
+                mutedColor: c.contentSecondary,
+                copyBadgeBg: c.contentPrimary,
+                copyBadgeFg: c.surface,
+                successColor: c.statusSuccess,
+                monoStyle: t.typography.mono.copyWith(
+                  fontSize: (12.0 * _scale).clamp(10.0, 17.0),
                 ),
-                decoration: BoxDecoration(
-                  color: c.surfaceMuted.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: c.borderDefault.withValues(alpha: 0.65),
-                  ),
-                ),
-                child: Text(
-                  'code_preview: OxThemeScope.of(context);',
-                  style: t.typography.mono.copyWith(
-                    fontSize: 12.5 * _scale,
-                    color: c.contentPrimary,
-                  ),
+                labelStyle: t.typography.label,
+                palette: OxSyntaxPalette.resolve(
+                  brightness: t.brightness,
+                  themeId: t.id,
                 ),
               ),
             ],
