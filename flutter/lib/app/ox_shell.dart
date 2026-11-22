@@ -2153,7 +2153,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.appearanceMotion:
         return MotionSettingsPage(providers: widget.providers);
       case OxSubRouteId.automationRules:
-        return const AutomationRulesPage();
+        return AutomationRulesPage(providers: widget.providers);
       case OxSubRouteId.externalConnections:
         return ExternalConnectionsPage(providers: widget.providers);
       case OxSubRouteId.terminal:

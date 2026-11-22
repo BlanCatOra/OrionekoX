@@ -173,71 +173,150 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 children: [
                   Text('进行中任务与通知', style: sectionStyle),
                   SizedBox(height: sp.xs),
-                  const OxLoadingState(
-                    title: '代码库索引同步',
-                    progress: 0.72,
-                    leadingIcon: Icons.sync_rounded,
-                  ),
-                  SizedBox(height: sp.sm),
-                  OxCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.approval_outlined,
-                              size: 19,
-                              color: c.statusWarning,
+                  if (widget.providers != null) ...[
+                    Builder(
+                      builder: (_) {
+                        final tasks = widget
+                            .providers!
+                            .notificationSync
+                            .dispatchedNotifications;
+                        if (tasks.isEmpty) {
+                          return OxCard(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: c.surfaceMuted,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    Icons.notifications_none_rounded,
+                                    size: 18,
+                                    color: c.contentSecondary,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '当前无进行中任务或审批待办',
+                                        style: t.typography.cardTitle,
+                                      ),
+                                      SizedBox(height: sp.xxs),
+                                      Text(
+                                        '触发后台长任务或高危工具二次确认时，进度与审批操作会实时汇总于此。',
+                                        style: t.typography.bodyMuted,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '审批待办 · 写入工作区配置',
-                                style: t.typography.cardTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const OxBadge(
-                              label: '等待确认',
-                              tone: OxBadgeTone.warning,
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: sp.xs),
-                        Text(
-                          '目标文件：workspace_config.json · 来源：Agent architect',
-                          style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
-                        ),
-                        SizedBox(height: sp.sm),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OxButton(
-                                label: '批准执行',
-                                tone: OxButtonTone.primary,
-                                size: OxButtonSize.compact,
-                                expanded: true,
-                                onPressed: () {},
-                              ),
-                            ),
-                            SizedBox(width: sp.sm),
-                            Expanded(
-                              child: OxButton(
-                                label: '拒绝',
-                                tone: OxButtonTone.secondary,
-                                size: OxButtonSize.compact,
-                                expanded: true,
-                                onPressed: () {},
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                          );
+                        }
+                        return OxCard(
+                          padding: EdgeInsets.zero,
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < tasks.length; i++)
+                                OxListTile(
+                                  leading: Icon(
+                                    Icons.sync_rounded,
+                                    size: 19,
+                                    color: c.accent,
+                                  ),
+                                  title: tasks[i].summary.isEmpty
+                                      ? '任务 ${tasks[i].taskId}'
+                                      : tasks[i].summary,
+                                  subtitle: tasks[i].displayStatus,
+                                  showDivider: i < tasks.length - 1,
+                                  trailing: OxBadge(
+                                    label: tasks[i].lastKnownStatus.isEmpty
+                                        ? '进行中'
+                                        : tasks[i].lastKnownStatus,
+                                    tone: OxBadgeTone.accent,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
-                  ),
+                  ] else ...[
+                    const OxLoadingState(
+                      title: '代码库索引同步',
+                      progress: 0.72,
+                      leadingIcon: Icons.sync_rounded,
+                    ),
+                    SizedBox(height: sp.sm),
+                    OxCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.approval_outlined,
+                                size: 19,
+                                color: c.statusWarning,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '审批待办 · 写入工作区配置',
+                                  style: t.typography.cardTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const OxBadge(
+                                label: '等待确认',
+                                tone: OxBadgeTone.warning,
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: sp.xs),
+                          Text(
+                            '目标文件：workspace_config.json · 来源：Agent architect',
+                            style:
+                                t.typography.bodyMuted.copyWith(fontSize: 12.5),
+                          ),
+                          SizedBox(height: sp.sm),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OxButton(
+                                  label: '批准执行',
+                                  tone: OxButtonTone.primary,
+                                  size: OxButtonSize.compact,
+                                  expanded: true,
+                                  onPressed: () {},
+                                ),
+                              ),
+                              SizedBox(width: sp.sm),
+                              Expanded(
+                                child: OxButton(
+                                  label: '拒绝',
+                                  tone: OxButtonTone.secondary,
+                                  size: OxButtonSize.compact,
+                                  expanded: true,
+                                  onPressed: () {},
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   SizedBox(height: sp.md),
                   Text('语音链路与系统媒体协调', style: sectionStyle),
                   SizedBox(height: sp.xs),

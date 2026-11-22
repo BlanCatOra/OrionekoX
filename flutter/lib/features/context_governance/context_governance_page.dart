@@ -543,6 +543,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   }
 
   Widget _buildEditImpactCard(OxThemeTokens t) {
+    final bound = widget.runtime != null;
     return OxCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -554,7 +555,9 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
               color: t.colors.inkSecondary,
             ),
             title: '注入已过时记忆',
-            subtitle: _includeStaleMemory ? '下一轮将增加 +340 tok' : '当前已自动排除过时记忆',
+            subtitle: _includeStaleMemory
+                ? (bound ? '将在下轮请求附带历史过期记忆' : '下一轮将增加 +340 tok')
+                : '当前已自动排除过时记忆',
             trailing: OxSwitch(
               value: _includeStaleMemory,
               semanticLabel: '注入已过时记忆',
@@ -568,7 +571,9 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
               color: t.colors.inkSecondary,
             ),
             title: '压缩工具输出',
-            subtitle: _compressToolOutput ? '已节省 250 tok' : '关闭时保留完整输出 (410 tok)',
+            subtitle: _compressToolOutput
+                ? (bound ? '将自动折叠冗长工具返回体' : '已节省 250 tok')
+                : (bound ? '关闭时保留工具调用完整输出' : '关闭时保留完整输出 (410 tok)'),
             showDivider: false,
             trailing: OxSwitch(
               value: _compressToolOutput,

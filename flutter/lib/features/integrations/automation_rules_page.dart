@@ -1,11 +1,15 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/integrations/external_connections_page.dart';
 
 class AutomationRulesPage extends StatefulWidget {
-  const AutomationRulesPage({super.key});
+  const AutomationRulesPage({super.key, this.providers});
+
+  /// 全局状态容器；传入后透传至外部连接子页。
+  final OxAppProviders? providers;
 
   @override
   State<AutomationRulesPage> createState() => _AutomationRulesPageState();
@@ -114,7 +118,8 @@ class _AutomationRulesPageState extends State<AutomationRulesPage> {
             showDivider: false,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => const ExternalConnectionsPage(),
+                builder: (_) =>
+                    ExternalConnectionsPage(providers: widget.providers),
               ),
             ),
           ),

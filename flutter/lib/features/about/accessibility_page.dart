@@ -120,6 +120,7 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
         Text('边界清晰度预览', style: sectionStyle),
         SizedBox(height: sp.xs),
         OxCard(
+          highlighted: _highContrast,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -156,7 +157,7 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
                         Text('正文阅读对比度', style: t.typography.cardTitle),
                         const SizedBox(height: 2),
                         Text(
-                          '浅色纸墨 14.2:1 · 深色玻璃 16.4:1',
+                          '纸墨 14.2:1 · 玻璃 16.4:1 · 四套主题 ≥ AA',
                           style: t.typography.mono.copyWith(
                             fontSize: 11.5,
                             color: c.contentSecondary,
