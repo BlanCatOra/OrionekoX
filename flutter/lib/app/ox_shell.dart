@@ -1325,7 +1325,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             child: Text(
               '‹ 设备',
               style: t.typography.body.copyWith(
-                fontSize: 16,
+                fontSize: t.typography.sp(15.5, max: 19.0),
                 fontWeight: FontWeight.w500,
                 color: fgColor,
               ),
@@ -1346,7 +1346,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             child: Text(
               '‹ 对话',
               style: t.typography.body.copyWith(
-                fontSize: 16,
+                fontSize: t.typography.sp(15.5, max: 19.0),
                 fontWeight: FontWeight.w500,
                 color: fgColor,
               ),
@@ -1355,6 +1355,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ),
       );
     } else if (!isWide) {
+      final brandColor = isDarkTerminal ? fgColor : c.contentSecondary;
       leftControl = Semantics(
         button: true,
         onTap: _openDrawer,
@@ -1364,18 +1365,29 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onTap: _openDrawer,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.only(right: 8),
+            padding: const EdgeInsets.only(right: 10),
             alignment: Alignment.centerLeft,
-            child: Text(
-              'OrionekoX',
-              style: t.typography.label.copyWith(
-                fontFamily: uiFontFamily,
-                fontFamilyFallback: cjkFontFallback,
-                fontSize: 15.5,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.25,
-                color: isDarkTerminal ? fgColor : c.contentSecondary,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.menu_rounded,
+                  size: 19,
+                  color: brandColor,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  'OrionekoX',
+                  style: t.typography.topBarTitle.copyWith(
+                    fontFamily: uiFontFamily,
+                    fontFamilyFallback: cjkFontFallback,
+                    fontSize: t.typography.sp(15.5, max: 18.5),
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.25,
+                    color: brandColor,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -1393,7 +1405,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             child: Text(
               _destinationTitle(_activeDestination),
               style: t.typography.topBarTitle.copyWith(
-                fontSize: 17,
+                fontSize: t.typography.sp(17.0, max: 20.0),
                 color: fgColor,
               ),
             ),
@@ -1443,8 +1455,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       maxLines: 1,
                       textAlign: TextAlign.center,
                       overflow: TextOverflow.ellipsis,
-                      style: t.typography.resolvedBodyReading.copyWith(
-                        fontSize: 12.5,
+                      style: t.typography.topBarSubtitle.copyWith(
+                        fontSize: t.typography.sp(12.5, max: 15.5),
                         color: mutedFg,
                       ),
                     );
@@ -1456,7 +1468,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             children: [
               leftControl,
               const Spacer(),
-              if (_activeDestination == OxV4NavDestination.settings)
+              if (_activeDestination == OxV4NavDestination.settings ||
+                  _activeDestination == OxV4NavDestination.chat)
                 Semantics(
                   button: true,
                   label: '全局搜索',
@@ -1475,8 +1488,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                     ),
                   ),
-                )
-              else if (_activeDestination != OxV4NavDestination.apps)
+                ),
+              if (_activeDestination != OxV4NavDestination.settings &&
+                  _activeDestination != OxV4NavDestination.apps)
                 Semantics(
                   button: true,
                   label: '更多操作',
@@ -1836,7 +1850,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                   child: Text(
                     'Ox',
                     style: t.typography.topBarTitle.copyWith(
-                      fontSize: 22,
+                      fontSize: t.typography.sp(22, max: 26),
                       fontWeight: FontWeight.w700,
                       color: c.inkPrimary,
                     ),
@@ -1881,8 +1895,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           const SizedBox(height: 3),
                           Text(
                             entries[i].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: t.typography.label.copyWith(
-                              fontSize: 11,
+                              fontSize: t.typography.sp(11, max: 13),
                               color: activeDest == entries[i].dest
                                   ? c.accent
                                   : c.inkSecondary,
@@ -1908,7 +1924,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       child: Text(
         label,
         style: t.typography.label.copyWith(
-          fontSize: 12.5,
           color: t.colors.contentSecondary,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.35,
@@ -1925,7 +1940,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: t.typography.bodyMuted.copyWith(
-          fontSize: 13.5,
           fontWeight: FontWeight.w500,
           color: t.colors.contentSecondary,
         ),
@@ -1960,7 +1974,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               child: Text(
                 '设置',
                 style: t.typography.resolvedPageTitle.copyWith(
-                  fontSize: 27,
+                  fontSize: t.typography.sp(26, max: 36),
                   fontWeight: FontWeight.w600,
                   height: 1.2,
                 ),

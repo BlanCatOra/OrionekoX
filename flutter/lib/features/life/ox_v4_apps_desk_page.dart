@@ -244,7 +244,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               child: Text(
                 dayNumber,
                 style: t.typography.display.copyWith(
-                  fontSize: 50,
+                  fontSize: t.typography.sp(50, max: 58.0),
                   height: 0.94,
                   fontWeight: FontWeight.w500,
                   letterSpacing: -1.4,
@@ -268,7 +268,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 Text(
                   monthText,
                   style: t.typography.body.copyWith(
-                    fontSize: 13.5,
+                    fontSize: t.typography.sp(13.5, max: 18.6),
                     fontWeight: FontWeight.w600,
                     height: 1.3,
                     color: c.contentPrimary,
@@ -277,7 +277,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 Text(
                   dowText,
                   style: t.typography.bodyMuted.copyWith(
-                    fontSize: 13.0,
+                    fontSize: t.typography.sp(13.0, max: 17.9),
                     height: 1.3,
                     color: c.contentSecondary,
                   ),
@@ -373,7 +373,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 child: Text(
                   '添加桌面组件',
                   style: t.typography.bodyMuted.copyWith(
-                    fontSize: 13,
+                    fontSize: t.typography.sp(13, max: 17.9),
                     fontWeight: FontWeight.w600,
                     color: c.inkSecondary,
                   ),
@@ -390,7 +390,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       Text(
                         '查看 OX.md',
                         style: t.typography.label.copyWith(
-                          fontSize: 12,
+                          fontSize: t.typography.sp(12, max: 16.6),
                           color: c.accent,
                           fontWeight: FontWeight.w600,
                         ),
@@ -477,7 +477,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.label.copyWith(
-                        fontSize: 11.0,
+                        fontSize: t.typography.sp(11.0, max: 15.2),
                         fontWeight: FontWeight.w500,
                         color: c.contentPrimary,
                       ),
@@ -550,7 +550,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               Text(
                 '尚未添加桌面应用',
                 style: t.typography.cardTitle.copyWith(
-                  fontSize: 17.0,
+                  fontSize: t.typography.sp(17.0, max: 23.0),
                   color: c.contentPrimary,
                 ),
               ),
@@ -558,7 +558,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               Text(
                 '添加日历、倒数日、待办与便笺，自由排布桌面。',
                 style: t.typography.bodyMuted.copyWith(
-                  fontSize: 13.5,
+                  fontSize: t.typography.sp(13.5, max: 18.6),
                   height: 1.55,
                   color: c.contentPrimary.withValues(
                     alpha: t.brightness == Brightness.dark ? 0.78 : 0.72,
@@ -597,7 +597,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           child: Text(
             '可添加组件预览',
             style: t.typography.label.copyWith(
-              fontSize: 12.5,
+              fontSize: t.typography.sp(12.5, max: 17.2),
               fontWeight: FontWeight.w600,
               color: c.contentSecondary,
               letterSpacing: 0.35,
@@ -651,7 +651,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.body.copyWith(
-                                fontSize: 14.5,
+                                fontSize: t.typography.sp(14.5, max: 20.0),
                                 fontWeight: FontWeight.w600,
                                 color: c.contentPrimary,
                               ),
@@ -662,7 +662,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.bodyMuted.copyWith(
-                                fontSize: 13.0,
+                                fontSize: t.typography.sp(13.0, max: 17.9),
                                 height: 1.4,
                                 color: c.contentPrimary.withValues(
                                   alpha: t.brightness == Brightness.dark
@@ -707,7 +707,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: t.typography.body.copyWith(
-                          fontSize: 13.0,
+                          fontSize: t.typography.sp(13.0, max: 17.9),
                           fontWeight: FontWeight.w500,
                           color: c.accentInk,
                         ),
@@ -1156,7 +1156,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 child: Text(
                   app.span >= 2 ? '双列宽' : '单列宽',
                   style: t.typography.label.copyWith(
-                    fontSize: 10.5,
+                    fontSize: t.typography.sp(10.5, max: 14.5),
                     color: c.inkSecondary,
                   ),
                 ),
@@ -1200,7 +1200,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 headerMonth,
                 textAlign: TextAlign.center,
                 style: t.typography.resolvedBodyReading.copyWith(
-                  fontSize: 13.5,
+                  fontSize: t.typography.sp(13.5, max: 18.6),
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1232,7 +1232,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   d,
                   textAlign: TextAlign.center,
                   style: t.typography.resolvedBodyReading.copyWith(
-                    fontSize: 12.0,
+                    fontSize: t.typography.sp(12.0, max: 16.6),
                     fontWeight: FontWeight.w500,
                     color: c.contentSecondary,
                   ),
@@ -1269,7 +1269,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       child: Text(
                         '${day.day}',
                         style: t.typography.resolvedBodyReading.copyWith(
-                          fontSize: 13,
+                          fontSize: t.typography.sp(13, max: 17.9),
                           height: 1.1,
                           fontWeight:
                               selected ? FontWeight.w600 : FontWeight.w400,
@@ -1315,7 +1315,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.label.copyWith(
-                      fontSize: 12.5,
+                      fontSize: t.typography.sp(12.5, max: 17.2),
                       fontWeight: FontWeight.w600,
                       color: c.contentSecondary,
                     ),
@@ -1330,7 +1330,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                     Text(
                       hasTarget ? '${app.targetDays}' : '—',
                       style: t.typography.display.copyWith(
-                        fontSize: 24,
+                        fontSize: t.typography.sp(24, max: 30.0),
                         height: 1.0,
                         fontWeight: FontWeight.w600,
                         color: c.brandPrimary,
@@ -1341,7 +1341,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       Text(
                         '天',
                         style: t.typography.label.copyWith(
-                          fontSize: 11.5,
+                          fontSize: t.typography.sp(11.5, max: 15.9),
                           fontWeight: FontWeight.w600,
                           color: c.contentSecondary,
                         ),
@@ -1358,7 +1358,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: t.typography.bodyMuted.copyWith(
-              fontSize: 13.0,
+              fontSize: t.typography.sp(13.0, max: 17.9),
               color: t.brightness == Brightness.dark
                   ? c.contentSecondary
                   : c.contentPrimary.withValues(alpha: 0.72),
@@ -1400,7 +1400,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   child: Text(
                     '待办',
                     style: t.typography.label.copyWith(
-                      fontSize: 12.5,
+                      fontSize: t.typography.sp(12.5, max: 17.2),
                       fontWeight: FontWeight.w600,
                       color: muted,
                     ),
@@ -1409,7 +1409,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 Text(
                   todos.isEmpty ? '0' : '$doneCount/${todos.length}',
                   style: t.typography.resolvedTimestamp.copyWith(
-                    fontSize: 12.0,
+                    fontSize: t.typography.sp(12.0, max: 16.6),
                     fontWeight: FontWeight.w600,
                     color: muted,
                   ),
@@ -1467,7 +1467,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: t.typography.bodyMuted.copyWith(
-                fontSize: 13.0,
+                fontSize: t.typography.sp(13.0, max: 17.9),
                 color: hintFg,
               ),
             ),
@@ -1504,13 +1504,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         duration: OxMotionScope.of(context)
                             .scale(const Duration(milliseconds: 180)),
                         curve: Curves.easeOutBack,
-                        child: Text(
-                          '✓',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: fg,
-                          ),
+                        child: Icon(
+                          Icons.check_rounded,
+                          size: 11,
+                          color: fg,
                         ),
                       ),
                     ),
@@ -1521,7 +1518,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: t.typography.resolvedBodyReading.copyWith(
-                          fontSize: 13.2,
+                          fontSize: t.typography.sp(13.2, max: 18.2),
                           height: 1.38,
                           color: item.done ? muted : fg,
                           decoration: item.done
@@ -1564,7 +1561,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                     child: Text(
                       app.title.isEmpty ? '便笺' : app.title,
                       style: t.typography.label.copyWith(
-                        fontSize: 12,
+                        fontSize: t.typography.sp(12, max: 16.6),
                         fontWeight: FontWeight.w600,
                         color: c.contentSecondary,
                       ),
@@ -1584,7 +1581,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       Text(
                         '点按可写',
                         style: t.typography.label.copyWith(
-                          fontSize: 11.5,
+                          fontSize: t.typography.sp(11.5, max: 15.9),
                           fontWeight: FontWeight.w500,
                           color: c.contentPrimary.withValues(
                             alpha: t.brightness == Brightness.dark ? 0.72 : 0.66,
@@ -1600,7 +1597,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             Text(
               hasText ? app.content : '记录本机灵感、待办备忘或工作流摘要…',
               style: t.typography.resolvedBodyReading.copyWith(
-                fontSize: 14,
+                fontSize: t.typography.sp(14, max: 19.3),
                 height: hasText ? 1.85 : 1.5,
                 color: hasText ? c.inkPrimary : c.contentSecondary,
               ),
@@ -1664,7 +1661,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             '空白桌宠画布 · 点此选图、粘贴 SVG 或让 AI 绘制',
             textAlign: TextAlign.center,
             style: t.typography.bodyMuted.copyWith(
-              fontSize: 11.8,
+              fontSize: t.typography.sp(11.8, max: 16.3),
               color: c.contentSecondary,
             ),
           ),
@@ -1701,7 +1698,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       : app.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: t.typography.cardTitle.copyWith(fontSize: 14),
+                  style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(14, max: 19.3)),
                 ),
               ),
               GestureDetector(
@@ -1803,7 +1800,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.label.copyWith(
-                    fontSize: 11.5,
+                    fontSize: t.typography.sp(11.5, max: 15.9),
                     color: c.inkSecondary,
                   ),
                 ),
@@ -1812,7 +1809,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 Text(
                   '${_store.petEvents.length} 次互动',
                   style: t.typography.mono.copyWith(
-                    fontSize: 10.5,
+                    fontSize: t.typography.sp(10.5, max: 14.5),
                     color: c.inkMuted,
                   ),
                 ),
@@ -1868,7 +1865,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   app.title.isEmpty ? '天气' : app.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: t.typography.cardTitle.copyWith(fontSize: 13.5),
+                  style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(13.5, max: 18.6)),
                 ),
               ),
               if (!_store.isEditing)
@@ -1885,7 +1882,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           Text(
             '--°',
             style: t.typography.mono.copyWith(
-              fontSize: 25,
+              fontSize: t.typography.sp(25, max: 31.2),
               height: 1.05,
               fontWeight: FontWeight.w500,
               letterSpacing: 1.5,
@@ -1901,7 +1898,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: t.typography.bodyMuted.copyWith(
-              fontSize: 11.8,
+              fontSize: t.typography.sp(11.8, max: 16.3),
               height: 1.4,
               color: c.inkMuted,
             ),
@@ -1912,7 +1909,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: t.typography.resolvedBodyReading.copyWith(
-              fontSize: 14.0,
+              fontSize: t.typography.sp(14.0, max: 19.3),
               fontWeight: FontWeight.w500,
               height: 1.45,
               color: c.inkPrimary,
@@ -1922,7 +1919,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           Text(
             '本机城市与天气备注',
             style: t.typography.label.copyWith(
-              fontSize: 11.0,
+              fontSize: t.typography.sp(11.0, max: 15.2),
               color: c.inkMuted,
             ),
           ),
@@ -1994,7 +1991,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.mono.copyWith(
-                        fontSize: 10.0,
+                        fontSize: t.typography.sp(10.0, max: 13.8),
                         fontWeight: FontWeight.w600,
                         color: c.inkSecondary,
                       ),
@@ -2016,7 +2013,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: t.typography.cardTitle.copyWith(fontSize: 14.2),
+          style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(14.2, max: 19.6)),
         ),
         const SizedBox(height: 3),
         Text(
@@ -2024,7 +2021,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: t.typography.bodyMuted.copyWith(
-            fontSize: 12.0,
+            fontSize: t.typography.sp(12.0, max: 16.6),
             height: 1.4,
             color: c.inkSecondary,
           ),
@@ -2342,7 +2339,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             ),
             child: SelectableText(
               oxMd,
-              style: t.typography.mono.copyWith(fontSize: 11.8, height: 1.5),
+              style: t.typography.mono.copyWith(fontSize: t.typography.sp(11.8, max: 16.3), height: 1.5),
             ),
           ),
           const SizedBox(height: 12),
@@ -2427,7 +2424,7 @@ class _DeskActionPill extends StatelessWidget {
                 Text(
                   label,
                   style: t.typography.body.copyWith(
-                    fontSize: 13.5,
+                    fontSize: t.typography.sp(13.5, max: 18.6),
                     height: 1.15,
                     fontWeight: FontWeight.w600,
                     color: fg,
@@ -2530,7 +2527,7 @@ class _PresetChipButton extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.body.copyWith(
-                    fontSize: 12.5,
+                    fontSize: t.typography.sp(12.5, max: 17.2),
                     fontWeight: FontWeight.w500,
                     color: c.contentPrimary,
                   ),

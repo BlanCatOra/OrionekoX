@@ -812,7 +812,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.body.copyWith(
-                      fontSize: 13.5,
                       fontWeight: FontWeight.w500,
                       height: 1.3,
                       color: c.contentPrimary,
@@ -824,7 +823,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.bodyMuted.copyWith(
-                      fontSize: 12.0,
                       height: 1.35,
                       color: c.contentSecondary,
                     ),
@@ -859,7 +857,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   Text(
                     providerReady ? '已就绪' : '待配置',
                     style: t.typography.label.copyWith(
-                      fontSize: 11.5,
+                      fontSize: t.typography.sp(11.5, max: 16.0),
                       fontWeight: FontWeight.w600,
                       color: statusColor,
                     ),
@@ -1091,7 +1089,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           Text(
             errorText,
             style: t.typography.bodyMuted.copyWith(
-              fontSize: 12.5,
               color: t.colors.statusError,
             ),
             maxLines: 3,
@@ -1153,7 +1150,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             child: Text(
               '流式连接已中断，已保留已生成文本',
               style: t.typography.bodyMuted.copyWith(
-                fontSize: 12.5,
                 color: t.colors.danger,
               ),
               maxLines: 1,
@@ -2319,8 +2315,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         children: [
           Text(
             action.label,
-            style: t.typography.resolvedBodyReading.copyWith(
-              fontSize: 13,
+            style: t.typography.label.copyWith(
               fontWeight: FontWeight.w500,
               color: c.accentInk,
             ),
@@ -2328,8 +2323,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           const SizedBox(width: 10),
           Text(
             '›',
-            style: t.typography.resolvedBodyReading.copyWith(
-              fontSize: 14,
+            style: t.typography.body.copyWith(
               color: c.accentInk,
             ),
           ),
@@ -2430,7 +2424,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.mono.copyWith(
-                      fontSize: 10.5,
+                      fontSize: t.typography.sp(10.5, max: 14.5),
                       color: c.inkMuted,
                     ),
                   ),

@@ -314,7 +314,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
               Text(
                 '常用真实上游模板',
                 style: t.typography.label.copyWith(
-                  fontSize: 12.0,
                   color: c.contentSecondary,
                 ),
               ),
@@ -538,7 +537,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                         child: Text(
                           '服务商',
                           style: t.typography.label.copyWith(
-                            fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                             color: c.contentSecondary,
                             letterSpacing: 0.35,
@@ -553,8 +551,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
                           onTap: _openAddProviderSheet,
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 6,
+                              horizontal: 8,
+                              vertical: 8,
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -568,7 +566,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                                 Text(
                                   '自定义',
                                   style: t.typography.label.copyWith(
-                                    fontSize: 13.0,
                                     fontWeight: FontWeight.w600,
                                     color: c.contentPrimary,
                                   ),
@@ -708,7 +705,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
             child: Text(
               '模型与服务商',
               style: t.typography.topBarTitle.copyWith(
-                fontSize: 18,
                 fontWeight: FontWeight.w600,
                 height: 1.25,
               ),
@@ -732,7 +728,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 Text(
                   configured ? '已就绪' : '待配置',
                   style: t.typography.label.copyWith(
-                    fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     color: configured ? c.statusSuccess : c.statusWarning,
                   ),
@@ -786,7 +781,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
         Text(
           '支持能力',
           style: t.typography.label.copyWith(
-            fontSize: 12.0,
             fontWeight: FontWeight.w600,
             color: c.contentSecondary,
           ),
@@ -798,8 +792,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
           children: [
             for (final item in items)
               Container(
-                height: 25,
-                padding: const EdgeInsets.symmetric(horizontal: 7.5),
+                constraints: const BoxConstraints(minHeight: 26),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: c.surfaceMuted,
                   borderRadius: BorderRadius.circular(7),
@@ -809,14 +803,14 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   children: [
                     Icon(
                       item.icon,
-                      size: 12.5,
+                      size: 13,
                       color: item.active ? c.contentPrimary : c.contentSecondary,
                     ),
                     const SizedBox(width: 4),
                     Text(
                       item.label,
                       style: t.typography.label.copyWith(
-                        fontSize: 11.2,
+                        fontSize: t.typography.sp(11.5, max: 16.0),
                         fontWeight: FontWeight.w500,
                         color: item.active ? c.contentPrimary : c.contentSecondary,
                       ),
@@ -890,7 +884,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.label.copyWith(
-                    fontSize: 12.0,
                     fontWeight: FontWeight.w600,
                     color: t.colors.contentSecondary,
                   ),
@@ -1004,8 +997,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
       onTap: () => setState(() => _draftProtocol = protoId),
       child: AnimatedContainer(
         duration: OxMotionScope.of(context).microDuration,
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        constraints: const BoxConstraints(minHeight: 40),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         decoration: BoxDecoration(
           color: selected
               ? c.brandPrimary.withValues(alpha: isDark ? 0.18 : 0.10)
@@ -1025,7 +1018,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
           style: t.typography.label.copyWith(
-            fontSize: 10.8,
+            fontSize: t.typography.sp(11.0, max: 15.0),
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? c.accentInk : c.contentPrimary,
           ),
@@ -1072,7 +1065,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         subtitle: '$protoLabel · $thinkingCn · 超时 $_timeoutSec 秒',
         expanded: _advancedOpen,
         titleStyle: t.typography.cardTitle,
-        subtitleStyle: t.typography.bodyMuted.copyWith(fontSize: 12.2),
+        subtitleStyle: t.typography.topBarSubtitle,
         chevronColor: c.contentSecondary,
         dividerColor: c.borderSubtle,
         headerPadding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
@@ -1098,7 +1091,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
               child: Text(
                 _protocolUpstreamSpec(_draftProtocol),
                 style: t.typography.mono.copyWith(
-                  fontSize: 11.2,
+                  fontSize: t.typography.sp(11.5, max: 16.0),
                   height: 1.45,
                   color: c.contentSecondary,
                 ),
@@ -1124,7 +1117,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.right,
                     style: t.typography.mono.copyWith(
-                      fontSize: 11.5,
                       color: c.contentSecondary,
                       fontFeatures: const <FontFeature>[
                         FontFeature.tabularFigures(),
@@ -1205,7 +1197,26 @@ class _ProvidersPageState extends State<ProvidersPage> {
             SizedBox(height: sp.md),
             Divider(height: 1, color: c.borderSubtle),
             const SizedBox(height: 12),
-            Text('采样参数预设', style: t.typography.label),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('采样参数预设', style: t.typography.label),
+                ),
+                Text(
+                  (_temperature == null && _topP == null)
+                      ? '当前：均衡自动'
+                      : (_temperature != null && (_temperature! - 0.2).abs() < 0.05)
+                          ? '当前：精准严谨'
+                          : (_temperature != null &&
+                                  (_temperature! - 1.1).abs() < 0.05)
+                              ? '当前：创意发散'
+                              : '当前：自定义',
+                  style: t.typography.topBarSubtitle.copyWith(
+                    color: c.contentSecondary,
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
@@ -1429,7 +1440,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   accentColor: c.brandPrimary,
                   disabledColor: c.contentSecondary.withValues(alpha: 0.35),
                   valueStyle: t.typography.mono.copyWith(
-                    fontSize: 12.2,
                     fontWeight: FontWeight.w600,
                   ),
                   minValueWidth: 52,
@@ -1465,7 +1475,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   accentColor: c.brandPrimary,
                   disabledColor: c.contentSecondary.withValues(alpha: 0.35),
                   valueStyle: t.typography.mono.copyWith(
-                    fontSize: 12.2,
                     fontWeight: FontWeight.w600,
                   ),
                   minValueWidth: 52,

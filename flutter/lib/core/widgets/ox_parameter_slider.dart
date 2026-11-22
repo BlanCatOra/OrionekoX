@@ -152,10 +152,12 @@ class OxParameterSlider extends StatelessWidget {
           ],
         ),
         if (description.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Text(
             description,
-            style: t.typography.bodyMuted.copyWith(
+            style: t.typography.topBarSubtitle.copyWith(
+              fontSize: hintFontSize,
+              height: 1.4,
               color: c.contentSecondary,
             ),
           ),
@@ -165,9 +167,7 @@ class OxParameterSlider extends StatelessWidget {
           data: SliderTheme.of(context).copyWith(
             padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.0),
             trackHeight: trackGradient != null ? 8.0 : 4.5,
-            tickMarkShape: (divisions != null && divisions! > 10)
-                ? SliderTickMarkShape.noTickMark
-                : null,
+            tickMarkShape: SliderTickMarkShape.noTickMark,
             trackShape: trackGradient != null
                 ? _OxGradientSliderTrackShape(
                     gradient: trackGradient!,

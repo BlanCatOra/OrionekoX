@@ -212,8 +212,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 Expanded(
                   child: Text(
                     '工作台',
-                    style: t.typography.cardTitle.copyWith(
-                      fontSize: 17.5,
+                    style: t.typography.sectionTitle.copyWith(
                       fontWeight: FontWeight.w600,
                       color: c.contentPrimary,
                     ),
@@ -231,8 +230,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             ),
           ),
           Container(
-            height: 42,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            constraints: const BoxConstraints(minHeight: 42),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
               color: c.surfaceElevated,
               borderRadius: t.radius.controlBorderRadius,
@@ -246,15 +245,12 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   child: TextField(
                     controller: _searchCtrl,
                     onChanged: (v) => setState(() => _query = v),
-                    style: t.typography.body.copyWith(
-                      fontSize: 14,
-                    ),
+                    style: t.typography.body,
                     decoration: InputDecoration(
                       isDense: true,
                       border: InputBorder.none,
                       hintText: '搜索会话…',
                       hintStyle: t.typography.bodyMuted.copyWith(
-                        fontSize: 13.5,
                         color: c.inkMuted,
                       ),
                     ),
@@ -335,8 +331,11 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               button: true,
               label: '新建对话',
               child: Container(
-                height: 44,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                constraints: const BoxConstraints(minHeight: 44),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: c.brandPrimary,
                   borderRadius: t.radius.controlBorderRadius,
@@ -346,12 +345,15 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   children: [
                     Icon(Icons.add_rounded, size: 19, color: c.accentOn),
                     const SizedBox(width: 6),
-                    Text(
-                      '新建对话',
-                      style: t.typography.body.copyWith(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: c.accentOn,
+                    Flexible(
+                      child: Text(
+                        '新建对话',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.body.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: c.accentOn,
+                        ),
                       ),
                     ),
                   ],
@@ -467,7 +469,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             child: Text(
               _query.isEmpty ? '暂无对话' : '无匹配对话',
               style: t.typography.bodyMuted.copyWith(
-                fontSize: 12.5,
                 color: c.inkMuted,
               ),
             ),
@@ -648,7 +649,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                         Text(
                           _query.isEmpty ? '暂无终端会话' : '无匹配终端',
                           style: t.typography.body.copyWith(
-                            fontSize: 13.5,
                             fontWeight: FontWeight.w500,
                             color: c.contentPrimary,
                           ),
@@ -658,7 +658,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                           Text(
                             canCreate ? '点击打开本地终端' : '当前环境不支持本地终端',
                             style: t.typography.bodyMuted.copyWith(
-                              fontSize: 12.0,
                               color: c.inkMuted,
                             ),
                           ),
@@ -811,7 +810,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: t.typography.label.copyWith(
-                fontSize: 12.0,
                 fontWeight: FontWeight.w500,
                 color: footerFg,
               ),
@@ -825,8 +823,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   Widget _groupHeader(OxThemeTokens t, String label, String count) {
     final c = t.colors;
     final tsBase = t.typography.timestamp ?? t.typography.mono;
-    return SizedBox(
-      height: 28,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 28),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Row(
@@ -836,7 +834,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               child: Text(
                 label,
                 style: t.typography.label.copyWith(
-                  fontSize: 12.0,
                   fontWeight: FontWeight.w600,
                   color: c.contentSecondary,
                   letterSpacing: 0.35,
@@ -849,7 +846,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 child: Text(
                   count,
                   style: tsBase.copyWith(
-                    fontSize: 12.0,
                     fontWeight: FontWeight.w600,
                     color: c.contentSecondary,
                     fontFeatures: const <FontFeature>[
@@ -963,7 +959,6 @@ class _DrawerSessionItem extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.body.copyWith(
-                                fontSize: 14.0,
                                 height: 1.32,
                                 fontWeight: selected
                                     ? FontWeight.w600
@@ -977,7 +972,6 @@ class _DrawerSessionItem extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: tsBase.copyWith(
-                                fontSize: 12.5,
                                 color: selected
                                     ? c.contentPrimary.withValues(alpha: 0.78)
                                     : c.contentSecondary,
@@ -1189,7 +1183,7 @@ class _RailItemButton extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.label.copyWith(
-                      fontSize: 12.0,
+                      fontSize: t.typography.sp(12.0, max: 13.5),
                       height: 1.2,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                       color: fg,

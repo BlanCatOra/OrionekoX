@@ -98,7 +98,7 @@ class ChatStylePanel extends StatelessWidget {
                                   Text(
                                     '18:30',
                                     style: t.typography.mono.copyWith(
-                                      fontSize: 10.0,
+                                      fontSize: t.typography.sp(10.0, max: 13.5),
                                       color: c.inkMuted,
                                     ),
                                   ),
@@ -110,7 +110,7 @@ class ChatStylePanel extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: t.typography.label.copyWith(
-                                      fontSize: 11.0,
+                                      fontSize: t.typography.sp(11.0, max: 15.0),
                                       color: c.contentSecondary,
                                     ),
                                   ),
@@ -137,7 +137,9 @@ class ChatStylePanel extends StatelessWidget {
                           ),
                           child: Text(
                             '帮我对比一下这套排版密度。',
-                            style: t.typography.body.copyWith(fontSize: 12.5),
+                            style: t.typography.body.copyWith(
+                              fontSize: t.typography.sp(12.5, max: 17.5),
+                            ),
                           ),
                         ),
                       ],
@@ -165,7 +167,7 @@ class ChatStylePanel extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: t.typography.label.copyWith(
-                                      fontSize: 11.0,
+                                      fontSize: t.typography.sp(11.0, max: 15.0),
                                       fontWeight: FontWeight.w600,
                                       color: c.contentPrimary,
                                     ),
@@ -176,7 +178,7 @@ class ChatStylePanel extends StatelessWidget {
                                   Text(
                                     '18:31',
                                     style: t.typography.mono.copyWith(
-                                      fontSize: 10.0,
+                                      fontSize: t.typography.sp(10.0, max: 13.5),
                                       color: c.inkMuted,
                                     ),
                                   ),
@@ -186,14 +188,16 @@ class ChatStylePanel extends StatelessWidget {
                           ),
                         Text(
                           '留白克制，层级清晰，阅读长文更轻松。',
-                          style: t.typography.body.copyWith(fontSize: 12.5),
+                          style: t.typography.body.copyWith(
+                            fontSize: t.typography.sp(12.5, max: 17.5),
+                          ),
                         ),
                         if (providers.showChatTokenStats) ...<Widget>[
                           const SizedBox(height: 3),
                           Text(
-                            '0.9s · 128 tok',
+                            '0.9s · 128 字',
                             style: t.typography.mono.copyWith(
-                              fontSize: 10.0,
+                              fontSize: t.typography.sp(10.0, max: 13.5),
                               color: c.inkMuted,
                             ),
                           ),

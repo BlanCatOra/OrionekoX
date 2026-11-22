@@ -311,13 +311,21 @@ class OxTypographyTokens {
   TextStyle get resolvedTimestamp =>
       timestamp ?? topBarSubtitle.copyWith(fontSize: 11.0, height: 1.2);
 
+  /// 当前字号缩放相对基准（以 14.5sp 正文为参考），供局部自定义字号按全局比例换算。
+  double get scaleFactor => ((body.fontSize ?? 14.5) / 14.5).clamp(0.8, 1.8);
+
+  /// 将基准字号按当前全局字号比例缩放并限制在合理区间，杜绝写死字号忽略全局设置。
+  double sp(double base, {double min = 10.0, double max = 60.0}) =>
+      (base * scaleFactor).clamp(min, max).toDouble();
+
   OxTypographyTokens scaled(double factor) {
     if ((factor - 1.0).abs() < 0.01) return this;
-    TextStyle scaleStyle(TextStyle s) {
+    TextStyle scaleStyle(TextStyle s, {double? overrideFactor}) {
       final base = s.fontSize ?? 14.0;
-      return s.copyWith(fontSize: base * factor);
+      return s.copyWith(fontSize: base * (overrideFactor ?? factor));
     }
 
+    final barFactor = factor.clamp(0.9, 1.25);
     return OxTypographyTokens(
       display: scaleStyle(display),
       sectionTitle: scaleStyle(sectionTitle),
@@ -328,9 +336,9 @@ class OxTypographyTokens {
       bodyMuted: scaleStyle(bodyMuted),
       label: scaleStyle(label),
       mono: scaleStyle(mono),
-      pageTitle: pageTitle == null ? null : scaleStyle(pageTitle!),
+      pageTitle: scaleStyle(resolvedPageTitle),
       bodyReading: scaleStyle(resolvedBodyReading),
-      timestamp: timestamp,
+      timestamp: scaleStyle(resolvedTimestamp, overrideFactor: barFactor),
     );
   }
 
