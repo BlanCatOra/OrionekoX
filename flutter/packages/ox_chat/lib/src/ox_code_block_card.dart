@@ -60,24 +60,24 @@ class OxCodeBlockCard extends StatelessWidget {
     final langLabel = language.trim().isEmpty
         ? 'TEXT'
         : OxSyntaxHighlighter.displayLanguage(language).toUpperCase();
+    final resolvedCodeSize = (monoStyle?.fontSize ?? 12.2).clamp(11.0, 18.0);
     final codeTextStyle = (monoStyle ??
             const TextStyle(
               fontFamily: 'monospace',
-              fontSize: 12.0,
               height: 1.55,
             ))
         .copyWith(
-      fontSize: 12.0,
+      fontSize: resolvedCodeSize,
       height: 1.55,
     );
+    final resolvedMetaSize = ((labelStyle?.fontSize ?? 11.5) * 0.92).clamp(10.0, 15.0);
     final metaStyle = (labelStyle ??
             const TextStyle(
-              fontSize: 10.5,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.7,
             ))
         .copyWith(
-      fontSize: 10.5,
+      fontSize: resolvedMetaSize,
       fontWeight: FontWeight.w600,
       letterSpacing: 0.7,
       color: mutedColor,

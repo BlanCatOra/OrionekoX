@@ -850,28 +850,41 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Widget _buildEmptyHeroBlock(OxThemeTokens t) {
     final c = t.colors;
+    final activeAgent = widget.providers.resolveAgent(
+      _runtime.activeSession.agentId,
+    );
+    final nick = widget.providers.userNickname.trim();
+    final greeting = widget.providers.hasConfiguredProvider
+        ? (nick.isEmpty
+            ? '${activeAgent.name} 已就绪 · 输入消息或键入 / 呼出快捷命令'
+            : '你好，$nick · ${activeAgent.name} 已就绪，键入 / 可呼出快捷命令')
+        : '输入问题、指令或通过下方快捷入口开始对话';
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Center(
-          child: Container(
-            width: 54,
-            height: 54,
-            decoration: BoxDecoration(
-              color: c.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: c.borderDefault,
-                width: 1.0,
+          child: OxPressScale(
+            pressedScale: 0.95,
+            onTap: _openQuickModelSwitcherSheet,
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: c.borderDefault,
+                  width: 1.0,
+                ),
+                boxShadow: t.resolvedCardShadows,
               ),
-              boxShadow: t.resolvedCardShadows,
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              Icons.chat_bubble_outline_rounded,
-              size: 22,
-              color: c.contentPrimary,
+              child: OxAvatar(
+                name: activeAgent.name,
+                avatarSpec: activeAgent.avatar,
+                size: 48,
+                isAssistant: true,
+              ),
             ),
           ),
         ),
@@ -881,7 +894,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           lines: const <String>['当前会话暂无消息'],
           textAlign: TextAlign.center,
           style: t.typography.cardTitle.copyWith(
-            fontSize: 16.5,
             fontWeight: FontWeight.w500,
             color: c.contentPrimary,
           ),
@@ -889,12 +901,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         const SizedBox(height: 8),
         Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 276),
+            constraints: const BoxConstraints(maxWidth: 296),
             child: Text(
-              '输入问题、指令或通过下方快捷入口开始对话',
+              greeting,
               textAlign: TextAlign.center,
               style: t.typography.bodyMuted.copyWith(
-                fontSize: 13.5,
                 height: 1.55,
                 color: c.contentSecondary,
               ),
@@ -905,17 +916,42 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  void _prefillPrompt(String text) {
+    _inputCtrl.text = text;
+    _inputCtrl.selection = TextSelection.collapsed(offset: text.length);
+    _runtime.saveDraft(text);
+    setState(() {});
+    _inputFocusNode.requestFocus();
+  }
+
   Widget _buildEmptyQuickActions(OxThemeTokens t) {
     final c = t.colors;
+    final hasConfigured = widget.providers.hasConfiguredProvider;
     return OxPromptSuggestionBar(
       suggestions: <OxPromptSuggestion>[
-        if (!widget.providers.hasConfiguredProvider &&
-            widget.onOpenProviders != null)
+        if (!hasConfigured && widget.onOpenProviders != null)
           OxPromptSuggestion(
             label: '配置模型',
             icon: Icons.vpn_key_outlined,
             onTap: widget.onOpenProviders!,
           ),
+        if (hasConfigured) ...[
+          OxPromptSuggestion(
+            label: '梳理方案',
+            icon: Icons.account_tree_outlined,
+            onTap: () => _prefillPrompt('帮我把下面这个想法拆解成清晰的执行步骤与风险点：\n'),
+          ),
+          OxPromptSuggestion(
+            label: '润色文字',
+            icon: Icons.auto_fix_high_rounded,
+            onTap: () => _prefillPrompt('请帮我把下面这段文字润色得更克制、准确且易读：\n'),
+          ),
+          OxPromptSuggestion(
+            label: '代码审查',
+            icon: Icons.code_rounded,
+            onTap: () => _prefillPrompt('请从正确性、边界条件与性能三个维度审查这段代码：\n'),
+          ),
+        ],
         OxPromptSuggestion(
           label: '添加附件',
           icon: Icons.attach_file_rounded,
@@ -1926,6 +1962,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
 
     final followUpAction = _resolveFollowUpAction();
+    final slashMatches = _matchingSlashCommands();
+    final charCount = _inputCtrl.text.trim().length;
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -1950,6 +1988,27 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (slashMatches.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _buildSlashCommandTray(t, slashMatches),
+            ),
+          if (charCount > 120)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 5, right: 10),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '$charCount 字',
+                  style: t.typography.mono.copyWith(
+                    color: c.inkMuted,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           if (followUpAction != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8, right: 4),
@@ -1994,6 +2053,165 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               ),
             ),
           glassCapsule,
+        ],
+      ),
+    );
+  }
+
+  List<({String cmd, String label, String desc, IconData icon})>
+      _matchingSlashCommands() {
+    final raw = _inputCtrl.text;
+    if (!raw.startsWith('/') || raw.contains('\n') || raw.contains(' ')) {
+      return const [];
+    }
+    final q = raw.toLowerCase();
+    const all = <({String cmd, String label, String desc, IconData icon})>[
+      (
+        cmd: '/new',
+        label: '新建对话',
+        desc: '开启一条干净的新会话',
+        icon: Icons.add_comment_outlined,
+      ),
+      (
+        cmd: '/model',
+        label: '切换模型',
+        desc: '快速更换当前助手或模型',
+        icon: Icons.auto_awesome_outlined,
+      ),
+      (
+        cmd: '/export',
+        label: '导出 Markdown',
+        desc: '复制当前对话完整记录',
+        icon: Icons.ios_share_rounded,
+      ),
+      (
+        cmd: '/compact',
+        label: '压缩上下文',
+        desc: '保留最近 4 条并收拢历史',
+        icon: Icons.compress_rounded,
+      ),
+      (
+        cmd: '/settings',
+        label: '会话设置',
+        desc: '修改标题、工具权限与记忆范围',
+        icon: Icons.tune_rounded,
+      ),
+      (
+        cmd: '/profile',
+        label: '个人形象',
+        desc: '编辑你的昵称与对话头像',
+        icon: Icons.face_retouching_natural_rounded,
+      ),
+    ];
+    return all
+        .where(
+          (item) =>
+              item.cmd.startsWith(q) ||
+              item.label.toLowerCase().contains(q.substring(1)),
+        )
+        .toList();
+  }
+
+  void _executeSlashCommand(String cmd) {
+    unawaited(HapticFeedback.selectionClick());
+    _inputCtrl.clear();
+    _runtime.saveDraft('');
+    setState(() {});
+    switch (cmd) {
+      case '/new':
+        _runtime.createSession(
+          '新对话',
+          agentId: widget.providers.currentAgentId,
+        );
+        OxToast.show(context, '已开启新对话', tone: OxToastTone.info);
+      case '/model':
+        unawaited(_openQuickModelSwitcherSheet());
+      case '/export':
+        if (_runtime.messages.isEmpty) {
+          OxToast.show(context, '当前会话暂无可导出的消息', tone: OxToastTone.info);
+        } else {
+          final md = _runtime.exportMessages(OxExportFormat.markdown);
+          unawaited(Clipboard.setData(ClipboardData(text: md)));
+          OxToast.show(
+            context,
+            '已复制 ${_runtime.messages.length} 条消息（Markdown）',
+            tone: OxToastTone.success,
+          );
+        }
+      case '/compact':
+        final res = _runtime.compactLocalSessionHistory(keepRecent: 4);
+        OxToast.show(context, res.message, tone: OxToastTone.info);
+      case '/settings':
+        if (widget.onOpenSessionSettings != null) {
+          widget.onOpenSessionSettings!();
+        } else {
+          unawaited(_openSessionSheet());
+        }
+      case '/profile':
+        unawaited(_openQuickProfileSheet());
+    }
+  }
+
+  Widget _buildSlashCommandTray(
+    OxThemeTokens t,
+    List<({String cmd, String label, String desc, IconData icon})> items,
+  ) {
+    final c = t.colors;
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surfaceElevated,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.borderDefault),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: c.shadowColor.withValues(alpha: 0.18),
+            blurRadius: 20,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: () => _executeSlashCommand(items[i].cmd),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(items[i].icon, size: 17, color: c.accentInk),
+                      const SizedBox(width: 10),
+                      Text(
+                        items[i].cmd,
+                        style: t.typography.mono.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: c.accentInk,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${items[i].label} · ${items[i].desc}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.bodyMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (i < items.length - 1)
+              Divider(height: 1, color: c.borderSubtle),
+          ],
         ],
       ),
     );

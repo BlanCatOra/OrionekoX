@@ -500,7 +500,11 @@ class OxEditorialMarkdown extends StatelessWidget {
   }
 
   Widget _buildTable(_MdTableBlock table) {
-    final cellStyle = theme.bodyStyle.copyWith(fontSize: 13.5, height: 1.45);
+    final baseBody = theme.bodyStyle.fontSize ?? 15.0;
+    final cellStyle = theme.bodyStyle.copyWith(
+      fontSize: (baseBody * 0.90).clamp(12.0, 19.0),
+      height: 1.45,
+    );
     final isTwoColumnKv =
         table.headers.isEmpty && table.rows.every((r) => r.length == 2);
 
@@ -581,7 +585,8 @@ class OxEditorialMarkdown extends StatelessWidget {
                       cIdx < table.headers.length ? table.headers[cIdx] : '',
                       style: cellStyle.copyWith(
                         fontWeight: FontWeight.w600,
-                        fontSize: 12.5,
+                        fontSize: ((cellStyle.fontSize ?? 13.5) * 0.94)
+                            .clamp(11.5, 18.0),
                       ),
                     ),
                   ),
@@ -786,7 +791,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     final lines = code.isEmpty ? const <String>[''] : code.split('\n');
     final showLineNumbers = lines.length >= theme.showLineNumbersThreshold;
     final codeStyle = theme.monoStyle.copyWith(
-      fontSize: 12.2,
+      fontSize: ((theme.monoStyle.fontSize ?? 12.5) * 0.96).clamp(11.0, 18.0),
       height: 1.52,
       color: theme.codeFg,
     );
