@@ -50,6 +50,28 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
   bool get _reduceMotion => _config.reduceMotion;
   double get _durationScale => _config.durationScale;
 
+  static const List<double> _speedDetents = <double>[0.5, 0.8, 1.0, 1.5, 2.0];
+  static const List<String> _speedDetentLabels = <String>[
+    '0.5x',
+    '0.8x',
+    '1.0x',
+    '1.5x',
+    '2.0x',
+  ];
+
+  int _nearestDetentIndex(double scale) {
+    var bestIdx = 2;
+    var bestDiff = double.infinity;
+    for (var i = 0; i < _speedDetents.length; i++) {
+      final d = (_speedDetents[i] - scale).abs();
+      if (d < bestDiff) {
+        bestDiff = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
   /// 写入新配置：有 providers 时写回全局状态。
   void _apply(OxMotionConfig next) {
     final providers = widget.providers;
@@ -144,18 +166,47 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           ),
           SizedBox(height: sp.xs),
           OxCard(
-            child: OxParameterSlider(
-              label: '时长倍率',
-              description: '调低使转场与微交互更干脆，调高更舒缓',
-              value: _durationScale,
-              min: 0.5,
-              max: 2.0,
-              divisions: 6,
-              defaultValue: 1.0,
-              valueLabel: '${_durationScale.toStringAsFixed(1)}x',
-              lowHint: '0.5x 干脆',
-              highHint: '2.0x 舒缓',
-              onChanged: (v) => _apply(_config.copyWith(durationScale: v)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                OxParameterSlider(
+                  label: '时长倍率',
+                  description: '调低使转场与微交互更干脆，调高更舒缓',
+                  value: _durationScale,
+                  min: 0.5,
+                  max: 2.0,
+                  divisions: 6,
+                  defaultValue: 1.0,
+                  valueLabel: '${_durationScale.toStringAsFixed(1)}x',
+                  lowHint: '0.5x 干脆',
+                  highHint: '2.0x 舒缓',
+                  onChanged: (v) => _apply(_config.copyWith(durationScale: v)),
+                ),
+                SizedBox(height: sp.xs),
+                Divider(height: 1, color: c.borderSubtle),
+                SizedBox(height: sp.sm),
+                Text(
+                  '常用档位棘轮',
+                  style: t.typography.label.copyWith(
+                    fontSize: 12.0,
+                    fontWeight: FontWeight.w600,
+                    color: c.contentSecondary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                OxTactileDetentBar(
+                  steps: _speedDetentLabels,
+                  selectedIndex: _nearestDetentIndex(_durationScale),
+                  activeColor: c.brandPrimary,
+                  trackColor: c.surfaceMuted,
+                  tickColor: c.contentSecondary.withValues(alpha: 0.65),
+                  thumbColor: c.brandPrimary,
+                  semanticLabel: '常用动效倍率棘轮',
+                  onChanged: (idx) => _apply(
+                    _config.copyWith(durationScale: _speedDetents[idx]),
+                  ),
+                ),
+              ],
             ),
           ),
           SizedBox(height: sp.md),

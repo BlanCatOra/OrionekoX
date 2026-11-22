@@ -1343,6 +1343,23 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 ),
               ),
             ],
+            if (!m.isUser && m.deliveryState == 'streaming') ...[
+              const SizedBox(height: 8),
+              OxStreamingStatusPill(
+                statusLabel: m.thinkingText.isNotEmpty && m.text.isEmpty
+                    ? '正在深度思考'
+                    : '正在生成回复',
+                metricLabel: m.text.isEmpty ? null : '${m.text.length} 字',
+                backgroundColor: c.surfaceSubtle,
+                borderColor: c.borderDefault,
+                accentColor: c.brandPrimary,
+                textColor: c.contentPrimary,
+                mutedColor: c.contentSecondary,
+                labelStyle: t.typography.label,
+                monoStyle: t.typography.mono,
+                onStop: _runtime.stopStream,
+              ),
+            ],
             if (!m.isUser &&
                 m.text.trim().isNotEmpty &&
                 _runtime.phase != OxStreamPhase.streaming) ...[

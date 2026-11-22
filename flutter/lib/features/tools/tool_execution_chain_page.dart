@@ -10,6 +10,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
 import 'package:orionekox/features/tools/tools_page.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 enum _ToolViewTab { catalog, chain, matrix }
 
@@ -503,7 +504,14 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                             if (!ok) return;
                           }
                           if (!mounted) return;
-                          setState(() => tool.enabled = v);
+                          final providers = widget.providers;
+                          if (providers != null) {
+                            providers.toolRegistry.setEnabled(tool.name, v);
+                            providers.persistNow();
+                            setState(() {});
+                          } else {
+                            setState(() => tool.enabled = v);
+                          }
                         },
                       ),
                     ],
@@ -527,10 +535,83 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   }
 
   Widget _buildChainTab(OxThemeTokens t) {
+    final c = t.colors;
     final sp = t.spacing;
+    final steps = _chainSteps;
+    if (steps.isEmpty) {
+      return OxCard(
+        padding: const EdgeInsets.all(18),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: c.surfaceMuted,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.timeline_rounded,
+                size: 20,
+                color: c.contentSecondary,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('本会话暂无工具调用记录', style: t.typography.cardTitle),
+                  SizedBox(height: sp.xxs),
+                  Text(
+                    '当 Agent 调用文件读写、检索或 MCP 工具时，将按时间轴完整记录参数、耗时与输出。',
+                    style: t.typography.bodyMuted,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: _chainSteps.map((step) {
+      children: [
+        OxToolTimeline(
+          steps: steps
+              .map(
+                (s) => OxToolTimelineStep(
+                  id: s.id,
+                  toolName: s.toolName,
+                  status: switch (s.status) {
+                    _ChainStepStatus.success => OxToolTimelineStatus.success,
+                    _ChainStepStatus.failed => OxToolTimelineStatus.failed,
+                    _ChainStepStatus.pendingDanger =>
+                      OxToolTimelineStatus.pending,
+                    _ChainStepStatus.abandoned => OxToolTimelineStatus.failed,
+                  },
+                  summary: s.capability,
+                  detail: s.output,
+                  durationMs: s.durationMs,
+                ),
+              )
+              .toList(),
+          surfaceColor: c.surface,
+          borderColor: c.borderDefault,
+          textColor: c.contentPrimary,
+          mutedColor: c.contentSecondary,
+          accentColor: c.brandPrimary,
+          successColor: c.statusSuccess,
+          errorColor: c.statusError,
+          warningColor: c.statusWarning,
+          titleStyle: t.typography.label,
+          monoStyle: t.typography.mono,
+        ),
+        SizedBox(height: sp.md),
+        ...steps.map((step) {
         final expanded = _expandedSteps.contains(step.id);
         final statusBadge = switch (step.status) {
           _ChainStepStatus.success =>
@@ -653,7 +734,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
             ),
           ),
         );
-      }).toList(),
+      }),
+      ],
     );
   }
 

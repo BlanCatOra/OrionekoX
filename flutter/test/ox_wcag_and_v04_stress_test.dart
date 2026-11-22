@@ -8,12 +8,15 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/agent_template_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
+import 'package:orionekox/features/appearance/motion_settings_page.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/attachments_page.dart';
 import 'package:orionekox/features/chat/message_branches_page.dart';
@@ -32,6 +35,7 @@ import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_timeline_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
+import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 import 'package:orionekox/features/tools/tools_page.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_chat/ox_chat.dart';
@@ -417,6 +421,55 @@ void main() {
       expect(saved, isNotNull);
       expect(saved!.content, equals('final v = 2;'));
       expect(saved.previousVersion, equals('final v = 1;'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ToolExecutionChainPage 实时开关写回注册表，MotionSettingsPage 棘轮写回动效倍率', (
+      tester,
+    ) async {
+      final providers = OxAppProviders();
+      providers.toolRegistry.upsert(
+        const OxToolSpec(
+          name: 'live_reader',
+          description: '本地只读工具',
+          source: OxToolSource.builtin,
+          enabled: true,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.paperInk),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: ToolExecutionChainPage(providers: providers),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(providers.toolRegistry.byName('live_reader')?.enabled, isTrue);
+      await tester.tap(find.byType(OxSwitch).first);
+      await tester.pumpAndSettle();
+      expect(providers.toolRegistry.byName('live_reader')?.enabled, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.terminalMono),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: MotionSettingsPage(providers: providers),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1.5x'));
+      await tester.pumpAndSettle();
+      expect(providers.motion.durationScale, closeTo(1.5, 0.01));
       expect(tester.takeException(), isNull);
     });
   });
