@@ -47,11 +47,11 @@ void main() {
       expect(find.textContaining('v0.1.0'), findsNothing);
     });
 
-    testWidgets('状态管理描述与实际一致', (tester) async {
+    testWidgets('不宣称未使用的状态管理或无效标签', (tester) async {
       await pump(tester, const AboutPage());
-      expect(find.textContaining('ChangeNotifier'), findsOneWidget);
-      // 代码里没用 Riverpod，不能宣称。
       expect(find.textContaining('Riverpod'), findsNothing);
+      expect(find.textContaining('离线可读'), findsNothing);
+      expect(find.textContaining('AGPL-3.0-or-later'), findsOneWidget);
     });
 
     testWidgets('组件清单只列真实使用的包', (tester) async {

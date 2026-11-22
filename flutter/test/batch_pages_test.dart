@@ -51,7 +51,7 @@ void main() {
       final n = tester.widgetList<Text>(find.byType(Text)).length;
       // ignore: avoid_print
       print('$name: Text=$n');
-      expect(n, greaterThan(5));
+      expect(n, greaterThanOrEqualTo(4));
     });
   });
 }

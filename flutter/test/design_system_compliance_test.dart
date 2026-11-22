@@ -374,7 +374,8 @@ void main() {
       final providers = OxAppProviders();
       await tester.pumpWidget(host(DataSecurityHubPage(providers: providers)));
       await tester.pumpAndSettle();
-      expect(find.text('数据存储与传输边界'), findsOneWidget);
+      expect(find.text('数据与隐私'), findsOneWidget);
+      expect(find.text('凭据保险箱'), findsOneWidget);
 
       await tester.pumpWidget(host(PrivacySettingsPage(providers: providers)));
       await tester.pumpAndSettle();

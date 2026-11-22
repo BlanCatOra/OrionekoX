@@ -142,7 +142,8 @@ void main() {
         const OxMotionConfig(reduceMotion: true),
       );
       await pump(tester, MotionSettingsPage(providers: providers));
-      expect(find.textContaining('已启用减弱动态'), findsOneWidget);
+      final switches = tester.widgetList<OxSwitch>(find.byType(OxSwitch)).toList();
+      expect(switches[1].value, isTrue);
       expect(tester.takeException(), isNull);
     });
 
@@ -170,7 +171,7 @@ void main() {
 
     testWidgets('未传 providers 时保持本地状态', (tester) async {
       await pump(tester, const MotionSettingsPage());
-      expect(find.textContaining('标准微动效'), findsOneWidget);
+      expect(find.text('动效设置'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

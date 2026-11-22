@@ -164,18 +164,19 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('MemoryWorkbenchPage 可切换至星仪与星图视图', (tester) async {
+    testWidgets('MemoryWorkbenchPage 使用清晰三栏结构（记忆库/召回测试/向量模型）', (tester) async {
       await tester.pumpWidget(_wrapOrrery(const MemoryWorkbenchPage()));
       await tester.pump(const Duration(milliseconds: 180));
 
-      await tester.tap(find.text('星仪'));
+      expect(find.text('记忆库'), findsOneWidget);
+      expect(find.byType(OxOrreryProjectorCanvas), findsNothing);
+      await tester.tap(find.text('召回测试'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(OxOrreryProjectorCanvas), findsOneWidget);
-      expect(find.byType(OxCollisionCanvas), findsOneWidget);
+      expect(find.text('检索'), findsOneWidget);
 
-      await tester.tap(find.text('星图'));
+      await tester.tap(find.text('向量模型'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(OxConstellationTimelineView), findsOneWidget);
+      expect(find.text('重建索引'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -39,10 +39,18 @@ void main() {
   }
 
   group('诊断页版本', () {
-    testWidgets('演示分支显示真实版本', (tester) async {
-      await pump(tester, const DiagnosticsPage());
-      expect(find.textContaining(oxAppVersionLabel), findsWidgets);
-      // 旧的写死版本不能出现。
+    testWidgets('真实诊断分支显示真实版本且无假版本号', (tester) async {
+      await tester.runAsync(() async {
+        await pump(tester, DiagnosticsPage(providers: providers));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.textContaining(oxAppVersion),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.textContaining(oxAppVersion), findsWidgets);
       expect(find.textContaining('v0.9.4'), findsNothing);
     });
   });

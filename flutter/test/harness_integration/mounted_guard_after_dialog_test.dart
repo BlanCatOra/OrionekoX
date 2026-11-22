@@ -84,7 +84,7 @@ void main() {
     testWidgets('三个视图页签可切换且无异常', (tester) async {
       await pump(tester, ToolExecutionChainPage(providers: providers));
 
-      for (final label in ['执行链时间轴', '权限矩阵', '工具目录']) {
+      for (final label in ['内置工具', 'MCP 与技能', '调用记录']) {
         final tab = find.textContaining(label);
         expect(tab, findsWidgets, reason: '页签「$label」应存在');
         await tester.tap(tab.first);

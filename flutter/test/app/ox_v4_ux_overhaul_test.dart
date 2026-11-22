@@ -11,7 +11,6 @@ import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/appearance/appearance_center_page.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
-import 'package:orionekox/features/dev_gallery/component_gallery_page.dart';
 import 'package:orionekox/features/diagnostics/diagnostics_page.dart';
 import 'package:orionekox/features/notifications/notifications_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
@@ -162,34 +161,13 @@ void main() {
       await tester.tap(find.text('开发者诊断'));
       await tester.pumpAndSettle();
       expect(find.byType(DiagnosticsPage), findsOneWidget);
-
-      final diagScroll = find
-          .descendant(
-            of: find.byType(DiagnosticsPage),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await tester.scrollUntilVisible(
-        find.text('开发者调试与视觉画廊'),
-        220.0,
-        scrollable: diagScroll,
-      );
-      await tester.tap(find.text('开发者调试与视觉画廊'));
-      await tester.pumpAndSettle();
-
-      await tester.scrollUntilVisible(
-        find.text('组件画廊'),
-        160.0,
-        scrollable: diagScroll,
-      );
-      await tester.tap(find.text('组件画廊'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.byType(OxComponentGalleryPage), findsOneWidget);
+      expect(find.text('帧率采样'), findsOneWidget);
+      expect(find.text('复制脱敏报告'), findsOneWidget);
 
       await tester.tap(find.byType(OxTopBarBackAction).last);
       await tester.pumpAndSettle();
-      expect(find.byType(DiagnosticsPage), findsOneWidget);
+      expect(find.byType(DiagnosticsPage), findsNothing);
+      expect(find.text('模型与智能体'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();

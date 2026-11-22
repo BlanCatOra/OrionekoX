@@ -303,10 +303,11 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('未传 providers 时保持演示指标', (tester) async {
+    testWidgets('未传 providers 时显示诚实空态无演示假数字', (tester) async {
       await pump(tester, const DiagnosticsPage());
-      expect(find.text('运行指标'), findsOneWidget);
-      expect(find.textContaining('59.8 FPS'), findsOneWidget);
+      expect(find.text('帧率采样'), findsOneWidget);
+      expect(find.text('暂无检测项'), findsOneWidget);
+      expect(find.textContaining('59.8 FPS'), findsNothing);
     });
 
     testWidgets('真实诊断不显示演示指标', (tester) async {

@@ -214,14 +214,14 @@ void main() {
       expect(result.message, contains('先发一条消息'));
     });
 
-    test('本地模型 Agent 没有 Harness 上下文', () async {
+    test('API 直连 Agent 不走 Harness 上下文', () async {
       providers.upsertAgent(
         const OxAgentSummary(id: 'api', name: 'API'),
       );
       runtime.createSession('API 会话', agentId: 'api');
       final result = await runtime.refreshHarnessContext();
       expect(result.ok, isFalse);
-      expect(result.message, contains('本地模型'));
+      expect(result.message, contains('API'));
     });
 
     test('未配置桥接地址时给出明确提示', () async {

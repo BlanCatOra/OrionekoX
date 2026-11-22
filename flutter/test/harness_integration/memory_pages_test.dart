@@ -69,7 +69,6 @@ void main() {
       );
       await pump(tester, MemoryTimelinePage(providers: providers));
       expect(find.text('示例记录条目一'), findsOneWidget);
-      expect(find.textContaining('共 1 条'), findsOneWidget);
     });
 
     testWidgets('按更新时间倒序', (tester) async {

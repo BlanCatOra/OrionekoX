@@ -179,7 +179,7 @@ void main() {
       );
       await pump(tester, SkillsManagePage(providers: providers));
       expect(find.text('real-skill'), findsOneWidget);
-      expect(find.textContaining('已安装 1 个'), findsOneWidget);
+      expect(find.textContaining('v3.0'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

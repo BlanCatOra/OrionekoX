@@ -225,9 +225,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     }
 
-    testWidgets('未传 providers 时保持演示语料', (tester) async {
+    testWidgets('未传 providers 时显示空态且不出现假演示语料', (tester) async {
       await pump(tester, const SearchPage());
-      expect(find.textContaining('material_ui'), findsWidgets);
+      expect(find.textContaining('material_ui'), findsNothing);
+      expect(find.textContaining('输入关键词'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 

@@ -49,35 +49,38 @@ void main() {
     await tester.tap(finder);
   }
 
-  testWidgets('渲染四道题', (tester) async {
+  testWidgets('渲染三套真实测评与题目', (tester) async {
     await pump(tester, const PersonalityQuizPage());
-    expect(find.textContaining('回复篇幅偏好'), findsOneWidget);
+    expect(find.text('MBTI 理想型'), findsOneWidget);
+    expect(find.text('依恋陪伴'), findsOneWidget);
+    expect(find.text('表达节奏'), findsOneWidget);
+    expect(find.textContaining('聊天开场时'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未传 providers 时只弹草稿', (tester) async {
+  testWidgets('未传 providers 时弹出测评结果', (tester) async {
     await pump(tester, const PersonalityQuizPage());
-    await tapAfterScroll(tester, '精炼要点');
+    await tapAfterScroll(tester, '主动展开话题、接住情绪');
     await tester.pump(const Duration(milliseconds: 100));
-    await tapAfterScroll(tester, '生成初始人设');
+    await tapAfterScroll(tester, '生成测评结果并写入人设');
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('已生成人设草稿'), findsOneWidget);
+    expect(find.textContaining('MBTI 人格倾向'), findsOneWidget);
   });
 
-  testWidgets('传入 providers 时写回当前 Agent', (tester) async {
+  testWidgets('传入 providers 时写回当前 Agent 人设', (tester) async {
     providers.upsertAgent(
       const OxAgentSummary(id: 'a1', name: '保留名', model: 'm1'),
     );
     providers.setAgent('a1');
     await pump(tester, PersonalityQuizPage(providers: providers));
 
-    await tapAfterScroll(tester, '精炼要点');
+    await tapAfterScroll(tester, '主动展开话题、接住情绪');
     await tester.pump(const Duration(milliseconds: 100));
-    await tapAfterScroll(tester, '生成初始人设');
+    await tapAfterScroll(tester, '生成测评结果并写入人设');
     await tester.pump(const Duration(milliseconds: 200));
 
     final agent = providers.resolveAgent('a1');
-    expect(agent.systemPrompt, contains('精炼要点'));
+    expect(agent.systemPrompt, contains('MBTI 人格倾向'));
     expect(agent.name, '保留名');
     expect(agent.model, 'm1');
   });

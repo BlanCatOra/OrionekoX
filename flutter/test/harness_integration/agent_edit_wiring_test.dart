@@ -181,7 +181,7 @@ void main() {
 
       // 修改名称字段。
       final nameField = find.ancestor(
-        of: find.text('Agent 名称'),
+        of: find.text('名称'),
         matching: find.byType(Column),
       );
       final input = find.descendant(

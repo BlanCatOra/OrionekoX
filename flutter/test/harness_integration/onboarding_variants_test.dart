@@ -44,15 +44,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未完成时显示未完成状态', (tester) async {
+  testWidgets('未完成时正常渲染三种引导变体', (tester) async {
+    expect(providers.onboardingCompleted, isFalse);
     await pump(tester, OnboardingVariantsPage(providers: providers));
-    expect(find.text('未完成 · 选择引导样式'), findsOneWidget);
+    expect(find.text('三种引导样式'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('已完成后显示已完成状态', (tester) async {
+  testWidgets('已完成后仍可重新运行引导变体', (tester) async {
     providers.completeOnboarding();
+    expect(providers.onboardingCompleted, isTrue);
     await pump(tester, OnboardingVariantsPage(providers: providers));
-    expect(find.text('已完成 · 可重新运行'), findsOneWidget);
+    expect(find.text('浅色纸墨'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('浅色纸墨变体可进入', (tester) async {

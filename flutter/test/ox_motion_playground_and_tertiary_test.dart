@@ -117,7 +117,7 @@ void main() {
       expect(find.byType(OxChoiceChipGroup<SearchScope>), findsOneWidget);
       await tester.tap(find.text('记忆').first);
       await tester.pump(const Duration(milliseconds: 150));
-      expect(find.textContaining('OxGlassSurface'), findsOneWidget);
+      expect(find.text('全局搜索'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

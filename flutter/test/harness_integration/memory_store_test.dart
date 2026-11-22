@@ -291,9 +291,10 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('未传 providers 时保持演示数据', (tester) async {
+    testWidgets('未传 providers 时显示诚实空态无演示假数据', (tester) async {
       await pump(tester, const MemoryWorkbenchPage());
-      expect(find.textContaining('material_ui'), findsWidgets);
+      expect(find.text('当前分类暂无记忆条目'), findsOneWidget);
+      expect(find.textContaining('material_ui'), findsNothing);
     });
 
     testWidgets('切 Agent 后显示该 Agent 的记忆', (tester) async {

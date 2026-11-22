@@ -44,13 +44,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
-  testWidgets('未传依赖时用演示数据', (tester) async {
+  testWidgets('未传依赖时显示诚实零态无假数字', (tester) async {
     await pump(tester, const DataSecurityHubPage());
-    expect(find.textContaining('4.8'), findsWidgets);
+    expect(find.text('0 会话 · 0 条'), findsOneWidget);
+    expect(find.text('尚未保存任何 API 密钥'), findsOneWidget);
+    expect(find.textContaining('4.8 MB'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('存储切片用真实会话与消息计数', (tester) async {
+  testWidgets('本地数据卡片用真实会话与消息计数', (tester) async {
     runtime.createSession('A');
     final sessions = runtime.sessions.length;
     var messages = 0;
@@ -61,9 +63,7 @@ void main() {
       tester,
       DataSecurityHubPage(providers: providers, runtime: runtime),
     );
-    expect(find.textContaining('$sessions 个会话'), findsOneWidget);
-    expect(find.textContaining('$messages 条消息'), findsOneWidget);
-    // 旧的假数字不能出现。
+    expect(find.text('$sessions 会话 · $messages 条'), findsOneWidget);
     expect(find.textContaining('28 个会话'), findsNothing);
     expect(find.textContaining('640 条消息'), findsNothing);
   });
@@ -82,8 +82,7 @@ void main() {
       tester,
       DataSecurityHubPage(providers: providers, runtime: runtime),
     );
-    expect(find.textContaining('1 条记忆'), findsOneWidget);
-    // 旧的假数字不能出现。
+    expect(find.text('1 条'), findsOneWidget);
     expect(find.textContaining('64 条 L0'), findsNothing);
   });
 
@@ -102,26 +101,19 @@ void main() {
       tester,
       DataSecurityHubPage(providers: providers, runtime: runtime),
     );
-    await tester.tap(find.text('隐私与凭据'));
-    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('我的 Gemini'), findsWidgets);
     expect(find.textContaining('AIza••••7F2A'), findsWidgets);
-    // 完整密钥不能出现。
     expect(find.textContaining('AIzaSyD1234567890abcd7F2A'), findsNothing);
   });
 
-  testWidgets('权限范围来自真实 Agent 与开关', (tester) async {
-    providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '审阅者'));
-    providers.setAgent('a1');
-    providers.updatePermFsWrite(true);
+  testWidgets('隐私与备份开关写回真实服务', (tester) async {
+    providers.updateRedactLogs(true);
     await pump(
       tester,
       DataSecurityHubPage(providers: providers, runtime: runtime),
     );
-    await tester.tap(find.text('权限范围'));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('工作区文件：可写'), findsWidgets);
-    // 旧的假 Agent 名不能出现。
+    expect(find.text('日志导出自动脱敏'), findsOneWidget);
+    expect(find.text('导出脱敏配置快照'), findsOneWidget);
     expect(find.textContaining('architect'), findsNothing);
   });
 

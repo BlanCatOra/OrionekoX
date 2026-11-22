@@ -174,10 +174,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     }
 
-    testWidgets('未传来源时保持演示数据', (tester) async {
+    testWidgets('未传来源时如实归零不造假数据', (tester) async {
       await pump(tester, const AgentStatsPage());
-      expect(find.text('42'), findsOneWidget);
-      expect(find.text('129'), findsOneWidget);
+      expect(find.text('42'), findsNothing);
+      expect(find.text('129'), findsNothing);
+      expect(find.text('0'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 

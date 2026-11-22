@@ -420,7 +420,7 @@ void main() {
       );
       await pump(tester, TerminalHistoryPage(providers: providers));
       expect(find.text('flutter test'), findsOneWidget);
-      expect(find.textContaining('共 1 条记录'), findsOneWidget);
+      expect(find.textContaining('19:01 · 退出码 0'), findsOneWidget);
     });
 
     testWidgets('终端历史空态', (tester) async {
@@ -458,7 +458,7 @@ void main() {
       );
       await pump(tester, FileTransferPage(providers: providers));
       expect(find.textContaining('report.json'), findsOneWidget);
-      expect(find.textContaining('共 1 条记录'), findsOneWidget);
+      expect(find.textContaining('179.7 KB'), findsOneWidget);
     });
 
     testWidgets('文件传输空态', (tester) async {

@@ -58,7 +58,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('MCP 来源工具归到 MCP 分类', (tester) async {
+  testWidgets('MCP 来源工具归到 MCP 与技能分类', (tester) async {
     providers.toolRegistry.upsert(
       const OxToolSpec(
         name: 'mcp_tool',
@@ -67,14 +67,15 @@ void main() {
       ),
     );
     await pump(tester, ToolExecutionChainPage(providers: providers));
-    await tester.tap(find.text('MCP'));
+    await tester.tap(find.text('MCP 与技能'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('mcp_tool'), findsOneWidget);
   });
 
-  testWidgets('未传 providers 时用演示目录', (tester) async {
+  testWidgets('未传 providers 时显示诚实空态无假工具', (tester) async {
     await pump(tester, const ToolExecutionChainPage());
-    expect(find.text('workspace_reader'), findsOneWidget);
+    expect(find.text('暂无已注册内置工具'), findsOneWidget);
+    expect(find.text('workspace_reader'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

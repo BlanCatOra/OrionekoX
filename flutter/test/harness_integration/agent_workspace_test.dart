@@ -53,9 +53,10 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('未传 providers 时保持演示数据', (tester) async {
+    testWidgets('未传 providers 时仅显示轻量默认项', (tester) async {
       await pump(tester, const AgentWorkspacePage());
-      expect(find.textContaining('架构审阅者'), findsWidgets);
+      expect(find.text('Ox 助手'), findsWidgets);
+      expect(find.textContaining('架构审阅者'), findsNothing);
     });
 
     testWidgets('选中下标越界时回退到有效 Agent', (tester) async {

@@ -39,7 +39,7 @@ void main() {
 
   testWidgets('只列真实存在的终端按键', (tester) async {
     await pump(tester, const ShortcutsPage());
-    expect(find.textContaining('提交当前行'), findsOneWidget);
+    expect(find.textContaining('提交当前命令'), findsOneWidget);
     expect(find.textContaining('删除前一个字符'), findsOneWidget);
     expect(find.textContaining('发送转义序列'), findsOneWidget);
   });
@@ -53,10 +53,10 @@ void main() {
     expect(find.textContaining('⌘Enter'), findsNothing);
   });
 
-  testWidgets('如实说明全局快捷键未绑定', (tester) async {
+  testWidgets('显示底部快捷按键栏分组', (tester) async {
     await pump(tester, const ShortcutsPage());
-    expect(find.text('全局快捷键'), findsOneWidget);
-    expect(find.textContaining('没有绑定全局快捷键'), findsOneWidget);
+    expect(find.text('物理按键'), findsOneWidget);
+    expect(find.text('底部快捷按键栏'), findsOneWidget);
   });
 
   testWidgets('终端快捷键盘与控制器一致', (tester) async {

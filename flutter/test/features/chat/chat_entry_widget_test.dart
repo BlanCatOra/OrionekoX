@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/session_settings_page.dart';
 import 'package:orionekox/main.dart';
@@ -22,9 +23,13 @@ void main() {
       }
     });
 
-    testWidgets('首装空态渲染、未配置单处错误反馈保留草稿、会话设置绑定真实可选模型并落盘', (WidgetTester tester) async {
+    testWidgets('首装空态渲染、未配置单处错误反馈保留草稿、会话设置绑定真实已配置模型并落盘', (WidgetTester tester) async {
       final persistence = OxPersistenceService(filePath: stateFilePath);
-      await tester.pumpWidget(OxApp(persistence: persistence));
+      final providers = OxAppProviders(persistence: persistence);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(
+        OxApp(persistence: persistence, providers: providers),
+      );
       await tester.pumpAndSettle();
 
       // 1) 首装空态正确渲染
@@ -42,21 +47,34 @@ void main() {
       final textFieldWidget = tester.widget<TextField>(inputField);
       expect(textFieldWidget.controller?.text, equals('未配置密钥时的草稿内容'));
 
-      // 3) 通过顶栏更多菜单进入会话设置页，从当前绑定 Provider 实际可用模型（default activeProvider 为 openai_compatible: gpt-6.2-sol / gpt-6.2-astra）选择 gpt-6.2-astra
+      // 3) 配置真实服务商后，通过顶栏更多菜单进入会话设置页，仅显示已配置服务商的模型
+      providers.upsertProvider(
+        const OxProviderConfig(
+          id: 'deepseek',
+          name: 'DeepSeek',
+          endpoint: 'https://api.deepseek.com/v1',
+          models: <String>['deepseek-chat', 'deepseek-reasoner'],
+          selectedModel: 'deepseek-chat',
+          apiKey: 'sk-test-configured-key',
+        ),
+      );
+      await tester.pumpAndSettle();
+
       await tester.tap(find.bySemanticsLabel('更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('会话设置'));
       await tester.pumpAndSettle();
       expect(find.byType(SessionSettingsPage), findsOneWidget);
 
-      expect(find.text('gpt-6.2-astra'), findsOneWidget);
-      await tester.tap(find.text('gpt-6.2-astra'));
+      expect(find.text('deepseek-reasoner'), findsOneWidget);
+      expect(find.text('gpt-6.2-astra'), findsNothing);
+      await tester.tap(find.text('deepseek-reasoner'));
       await tester.pumpAndSettle();
 
       // 4) 校验持久化文件中准确写入实际所选 modelOverride
       final reloaded = OxPersistenceService(filePath: stateFilePath).loadSync();
       final savedSessions = reloaded['chatSessions'] as List<dynamic>;
-      expect(savedSessions.first['modelOverride'], equals('gpt-6.2-astra'));
+      expect(savedSessions.first['modelOverride'], equals('deepseek-reasoner'));
     });
   });
 }

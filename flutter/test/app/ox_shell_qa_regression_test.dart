@@ -117,6 +117,9 @@ void main() {
 
       final router = OxRouter();
       final providers = OxAppProviders();
+      providers.upsertProvider(
+        providers.providers.first.copyWith(apiKey: 'sk-test-key'),
+      );
       await tester.pumpWidget(
         OxApp(router: router, providers: providers),
       );
@@ -124,14 +127,13 @@ void main() {
 
       await tester.tap(find.text('新对话').first);
       await tester.pumpAndSettle();
-      expect(find.text('会话、智能体与模型'), findsOneWidget);
+      expect(find.text('会话设置'), findsOneWidget);
 
       await tester.tap(find.text('保存'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
       await tester.pumpAndSettle();
 
-      expect(find.text('会话、智能体与模型'), findsNothing);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());

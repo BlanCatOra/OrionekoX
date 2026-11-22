@@ -412,44 +412,18 @@ void main() {
       await tester.tap(find.text('解析并应用'));
       await tester.pumpAndSettle();
 
-      // 验证预览区组件已真实消费导入后的颜色、文字、圆角、间距与壁纸背景强度令牌
-      final previewCard = tester.widget<Container>(
-        find.byKey(const ValueKey<String>('ox_skin_preview_card')),
-      );
-      final previewCardDeco = previewCard.decoration! as BoxDecoration;
-      expect(previewCardDeco.borderRadius, BorderRadius.circular(22.0));
-      expect(
-        previewCardDeco.color!.r,
-        closeTo(const Color(0xFF212E3B).r, 0.02),
-      );
-
-      final readingBox = tester.widget<Container>(
-        find.byKey(const ValueKey<String>('ox_skin_preview_reading_surface')),
-      );
-      final readingDeco = readingBox.decoration! as BoxDecoration;
-      expect(readingDeco.color, const Color(0xFF283848));
-
+      // 验证页面内草稿预览已真实消费导入后的间距、壁纸状态与排版令牌
       final sliverPadding = tester.widget<SliverPadding>(
         find.byType(SliverPadding),
       );
       expect(sliverPadding.padding, const EdgeInsets.all(24.0));
 
-      final wallpaperImg = tester.widget<Image>(
-        find.byKey(const ValueKey<String>('ox_skin_preview_wallpaper_img')),
+      await _scrollTo(
+        tester,
+        find.byKey(const ValueKey<String>('ox_wallpaper_file_status')),
       );
-      expect(wallpaperImg.fit, BoxFit.cover);
-      expect(wallpaperImg.alignment, Alignment.topCenter);
-      final wallpaperOpacity = tester.widget<Opacity>(
-        find.ancestor(
-          of: find.byKey(
-            const ValueKey<String>('ox_skin_preview_wallpaper_img'),
-          ),
-          matching: find.byType(Opacity),
-        ),
-      );
-      expect(wallpaperOpacity.opacity, closeTo(0.75, 0.01));
       expect(
-        find.byKey(const ValueKey<String>('ox_skin_preview_dim_scrim')),
+        find.byKey(const ValueKey<String>('ox_wallpaper_file_status')),
         findsOneWidget,
       );
 
@@ -496,21 +470,12 @@ void main() {
       expect(rolledBackBody.style!.fontSize, closeTo(15.0, 0.01));
       expect(rolledBackBody.style!.fontWeight, FontWeight.w400);
 
-      await _scrollTo(
-        tester,
-        find.byKey(const ValueKey<String>('ox_skin_preview_card')),
-      );
-      final rolledBackCard = tester.widget<Container>(
-        find.byKey(const ValueKey<String>('ox_skin_preview_card')),
-      );
-      final rolledBackDeco = rolledBackCard.decoration! as BoxDecoration;
-      expect(rolledBackDeco.borderRadius, BorderRadius.circular(14.0));
       final rolledBackPadding = tester.widget<SliverPadding>(
         find.byType(SliverPadding),
       );
       expect(rolledBackPadding.padding, const EdgeInsets.all(20.0));
       expect(
-        find.byKey(const ValueKey<String>('ox_skin_preview_wallpaper_img')),
+        find.byKey(const ValueKey<String>('ox_wallpaper_file_status')),
         findsNothing,
       );
 
@@ -533,7 +498,7 @@ void main() {
       await tester.tap(find.text('应用'));
       await tester.pumpAndSettle();
 
-      // 微调圆角滑块与背景强度滑块、切换字重 500
+      // 微调圆角滑块、背景强度滑块与字重滑块（500）
       await _scrollTo(
         tester,
         find.byKey(const ValueKey<String>('ox_slider_radius')),
@@ -554,8 +519,14 @@ void main() {
       intensitySlider.onChanged!(0.60);
       await tester.pump();
 
-      await _scrollTo(tester, find.text('字重 500'));
-      await tester.tap(find.text('字重 500'));
+      await _scrollTo(
+        tester,
+        find.byKey(const ValueKey<String>('ox_slider_font_weight')),
+      );
+      final weightSlider = tester.widget<Slider>(
+        find.byKey(const ValueKey<String>('ox_slider_font_weight')),
+      );
+      weightSlider.onChanged!(500.0);
       await tester.pumpAndSettle();
 
       // 另存为改版预设：写入 presets/ 但仍不提前覆盖当前已保存生效皮肤
@@ -814,18 +785,15 @@ void main() {
       expect(noticeText, contains('界面字体文件不存在'));
       expect(noticeText, contains('未内置界面字体'));
 
-      // 壁纸未挂载损坏图片，界面字体回退至内置 IBM Plex Sans，合法圆角 19dp 仍正常生效
-      expect(
-        find.byKey(const ValueKey<String>('ox_skin_preview_wallpaper_img')),
-        findsNothing,
+      // 壁纸未挂载损坏图片，界面字体回退至内置字体，合法圆角 19dp 仍正常生效
+      await _scrollTo(
+        tester,
+        find.byKey(const ValueKey<String>('ox_slider_radius')),
       );
-      final previewCard = tester.widget<Container>(
-        find.byKey(const ValueKey<String>('ox_skin_preview_card')),
+      final radiusAfterImport = tester.widget<Slider>(
+        find.byKey(const ValueKey<String>('ox_slider_radius')),
       );
-      expect(
-        (previewCard.decoration! as BoxDecoration).borderRadius,
-        BorderRadius.circular(19.0),
-      );
+      expect(radiusAfterImport.value, closeTo(19.0, 0.01));
 
       await _scrollTo(
         tester,

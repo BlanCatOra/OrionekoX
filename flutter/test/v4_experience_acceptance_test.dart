@@ -46,7 +46,8 @@ void main() {
       await tester.tap(find.text('OrionekoX'));
       await tester.pumpAndSettle();
       expect(find.byType(OxV4DrawerPanel), findsOneWidget);
-      expect(find.text('近期对话'), findsOneWidget);
+      expect(find.text('智能体'), findsOneWidget);
+      expect(find.text('Ox 助手 · 对话'), findsOneWidget);
 
       // 点击新建对话自动关闭抽屉并将焦点交给胶囊输入框
       await tester.tap(find.text('新建对话'));
@@ -180,18 +181,10 @@ void main() {
 
       expect(find.text('本地快照'), findsOneWidget);
       expect(find.text('复制'), findsOneWidget);
-      expect(find.text('对话'), findsOneWidget);
-
-      // 切换胶囊内联模式：对话 -> 命令 -> 审阅
-      await tester.tap(find.bySemanticsLabel(RegExp(r'^切换输入模式')));
-      await tester.pumpAndSettle();
-      expect(find.text('命令'), findsOneWidget);
-
-      // 点击 + 展开玻璃工具托盘
-      await tester.tap(find.bySemanticsLabel(RegExp(r'^展开输入工具')));
-      await tester.pumpAndSettle();
-      expect(find.text('添加附件'), findsOneWidget);
-      expect(find.text('模型与智能体'), findsOneWidget);
+      // 精简胶囊输入栏：直连附件入口，不再包含对话/命令/审阅切换与弹窗托盘
+      expect(find.bySemanticsLabel(RegExp(r'^添加附件')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'^切换输入模式')), findsNothing);
+      expect(find.bySemanticsLabel(RegExp(r'^展开输入工具')), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
       runtime.dispose();
@@ -212,7 +205,7 @@ void main() {
       }
     });
 
-    testWidgets('添加预设、编辑态左置添加、取消回滚、保存持久化与奶牛猫交互', (tester) async {
+    testWidgets('添加预设、取消回滚、保存持久化与空白自定义桌宠交互', (tester) async {
       final persistence = OxPersistenceService(
         filePath: '${tempDir.path}/state.json',
       );
@@ -235,7 +228,7 @@ void main() {
 
       expect(find.text('尚未添加桌面应用'), findsOneWidget);
 
-      // 点击右上 + 打开添加面板并添加倒数日、待办与奶牛猫桌宠
+      // 点击右上 + 打开添加面板并添加倒数日、待办与空白自定义桌宠
       await tester.tap(find.bySemanticsLabel(RegExp(r'^添加桌面应用')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('+ 倒数日'));
@@ -248,17 +241,17 @@ void main() {
 
       await tester.tap(find.bySemanticsLabel(RegExp(r'^添加桌面应用')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('+ 奶牛猫桌宠'));
+      await tester.tap(find.text('+ 自定义桌宠'));
       await tester.pumpAndSettle();
 
       expect(providers.homeAppsStore.apps.length, 3);
 
-      // 进入编辑态：验证「+ 添加」位于「保存」左侧
+      // 进入编辑态：只保留「取消」与「保存」，不重复出现「+ 添加」
       await tester.tap(find.text('编辑'));
       await tester.pumpAndSettle();
-      final addLeft = tester.getTopLeft(find.text('+ 添加')).dx;
-      final saveLeft = tester.getTopLeft(find.text('保存')).dx;
-      expect(addLeft, lessThan(saveLeft));
+      expect(find.text('取消'), findsOneWidget);
+      expect(find.text('保存'), findsOneWidget);
+      expect(find.text('+ 添加'), findsNothing);
 
       // 编辑态碰撞换位后点击取消，顺序应完整回滚
       final firstIdBefore = providers.homeAppsStore.apps.first.id;
@@ -278,17 +271,16 @@ void main() {
       await tester.pumpAndSettle();
       final savedOrder = providers.homeAppsStore.apps.map((a) => a.id).toList();
 
-      // 触发奶牛猫点按交互，验证结构化桌宠事件记录
-      final cowCatFinder = find.byWidgetPredicate(
-        (w) =>
-            w is CustomPaint &&
-            w.painter?.runtimeType.toString() == '_CowCatPainter',
+      // 空白自定义桌宠槽位可见，不再内置写死的奶牛猫画师
+      expect(find.textContaining('空白桌宠画布'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is CustomPaint &&
+              w.painter?.runtimeType.toString() == '_CowCatPainter',
+        ),
+        findsNothing,
       );
-      await tester.ensureVisible(cowCatFinder);
-      await tester.pumpAndSettle();
-      await tester.tap(cowCatFinder);
-      await tester.pumpAndSettle();
-      expect(providers.homeAppsStore.petEvents, isNotEmpty);
 
       await tester.pumpWidget(const SizedBox.shrink());
       providers.dispose();

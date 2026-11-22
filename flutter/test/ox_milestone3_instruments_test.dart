@@ -11,7 +11,6 @@ import 'package:orionekox/features/chat/session_list_page.dart';
 import 'package:orionekox/features/chat/widgets/ox_cassette_archive_deck.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/memory/widgets/ox_memory_contour_map.dart';
-import 'package:orionekox/features/memory/widgets/ox_orrery_memory_canvas.dart';
 
 Widget _host(
   Widget child, {
@@ -87,21 +86,18 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('MemoryWorkbenchPage 可在星仪投影与记忆海图之间自由切换', (tester) async {
+    testWidgets('MemoryWorkbenchPage 可在记忆库、召回测试与向量模型之间自由切换', (tester) async {
       await tester.pumpWidget(_host(const MemoryWorkbenchPage()));
       await tester.pump(const Duration(milliseconds: 150));
 
-      await tester.tap(find.text('星仪'));
+      expect(find.text('记忆库'), findsOneWidget);
+      await tester.tap(find.text('召回测试'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(OxOrreryProjectorCanvas), findsOneWidget);
+      expect(find.text('检索'), findsOneWidget);
 
-      await tester.tap(find.text('记忆海图'));
+      await tester.tap(find.text('向量模型'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(OxMemoryContourMap), findsOneWidget);
-
-      await tester.tap(find.text('星仪投影'));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(OxOrreryProjectorCanvas), findsOneWidget);
+      expect(find.text('重建索引'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -164,18 +160,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('SessionListPage 可切换磁带归档并保留列表批量模式', (tester) async {
-      await tester.pumpWidget(_host(const SessionListPage()));
+    testWidgets('SessionListPage 渲染纯净会话历史且支持多选管理', (tester) async {
+      final providers = OxAppProviders();
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        seedInitialDemo: false,
+      );
+      runtime.createSession('测试会话 A');
+      await tester.pumpWidget(
+        _host(SessionListPage(runtime: runtime)),
+      );
       await tester.pump(const Duration(milliseconds: 120));
 
-      await tester.tap(find.text('磁带归档'));
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(find.byType(OxCassetteArchiveDeck), findsOneWidget);
-
-      await tester.tap(find.text('批量'));
-      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('会话历史'), findsOneWidget);
       expect(find.byType(OxCassetteArchiveDeck), findsNothing);
+      await tester.tap(find.text('多选'));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('完成'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      runtime.dispose();
+      providers.dispose();
     });
 
     testWidgets('ThemePresetsPage 滚动聚焦标本画廊在 360dp 1.3x 下正常切换主题', (tester) async {

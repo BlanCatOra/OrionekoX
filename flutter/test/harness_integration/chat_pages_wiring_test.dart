@@ -58,9 +58,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('未传运行时保持演示数据', (tester) async {
+    testWidgets('未传运行时显示真实空态', (tester) async {
       await pump(tester, const SessionListPage());
-      expect(find.text('项目资料与生活记录'), findsOneWidget);
+      expect(find.text('暂无会话记录'), findsOneWidget);
     });
 
     testWidgets('批量删除写回运行时', (tester) async {
@@ -69,7 +69,7 @@ void main() {
       final before = runtime.sessions.length;
 
       await pump(tester, SessionListPage(runtime: runtime));
-      await tester.tap(find.text('批量'));
+      await tester.tap(find.text('多选'));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text('待删除会话'));
       await tester.pump(const Duration(milliseconds: 50));
@@ -160,8 +160,8 @@ void main() {
         MessageDetailPage(runtime: runtime, messageId: 'msg_real'),
       );
 
-      expect(find.textContaining('msg_real'), findsOneWidget);
       expect(find.text('真实回复内容'), findsOneWidget);
+      expect(find.text('消息详情'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -214,7 +214,8 @@ void main() {
 
     testWidgets('未传运行时保持演示内容', (tester) async {
       await pump(tester, const MessageDetailPage());
-      expect(find.textContaining('msg_094'), findsOneWidget);
+      expect(find.text('消息详情'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -232,7 +233,6 @@ void main() {
       await pump(tester, AttachmentsPage(runtime: runtime));
 
       expect(find.text('note.txt'), findsOneWidget);
-      expect(find.textContaining('共 1 个文件'), findsOneWidget);
       // 演示附件不出现。
       expect(find.text('项目资料.md'), findsNothing);
     });

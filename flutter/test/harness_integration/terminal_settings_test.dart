@@ -94,33 +94,33 @@ void main() {
       providers.updateTerminalScrollback(10000);
       await pump(tester, TerminalSettingsPage(providers: providers));
       expect(find.text('16sp'), findsOneWidget);
-      expect(find.textContaining('10000 行'), findsOneWidget);
+      expect(find.text('10K 行'), findsOneWidget);
     });
 
     testWidgets('只有两种光标样式', (tester) async {
       await pump(tester, TerminalSettingsPage(providers: providers));
-      expect(find.text('光标: 方块'), findsOneWidget);
-      expect(find.text('光标: 竖线'), findsOneWidget);
+      expect(find.text('方块'), findsOneWidget);
+      expect(find.text('竖线'), findsOneWidget);
       expect(find.textContaining('下划线'), findsNothing);
     });
 
     testWidgets('切换光标写回真实状态', (tester) async {
       await pump(tester, TerminalSettingsPage(providers: providers));
-      await tester.tap(find.text('光标: 竖线'));
+      await tester.tap(find.text('竖线'));
       await tester.pump(const Duration(milliseconds: 200));
       expect(providers.terminalCursor, 'bar');
     });
 
-    testWidgets('缓冲切换写回真实状态', (tester) async {
+    testWidgets('缓冲步进器写回真实状态', (tester) async {
       await pump(tester, TerminalSettingsPage(providers: providers));
-      await tester.tap(find.text('扩至 10000'));
+      await tester.tap(find.bySemanticsLabel('增加'));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(providers.terminalScrollback, 10000);
+      expect(providers.terminalScrollback, 6000);
     });
 
     testWidgets('未传 providers 时保留本地演示行为', (tester) async {
       await pump(tester, const TerminalSettingsPage());
-      await tester.tap(find.text('光标: 竖线'));
+      await tester.tap(find.text('竖线'));
       await tester.pump(const Duration(milliseconds: 200));
       expect(tester.takeException(), isNull);
     });

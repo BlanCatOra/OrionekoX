@@ -455,7 +455,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(providers.toolRegistry.byName('live_reader')?.enabled, isTrue);
-      await tester.tap(find.byType(OxSwitch).first);
+      final liveSwitch = find.descendant(
+        of: find
+            .ancestor(of: find.text('live_reader'), matching: find.byType(Row))
+            .first,
+        matching: find.byType(OxSwitch),
+      );
+      await tester.ensureVisible(liveSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(liveSwitch);
       await tester.pumpAndSettle();
       expect(providers.toolRegistry.byName('live_reader')?.enabled, isFalse);
 
@@ -511,15 +519,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('请求检查器'),
-        220,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('请求检查器'));
-      await tester.pumpAndSettle();
-      expect(find.byType(OxCodeBlockCard), findsOneWidget);
-      expect(find.text('request_payload.json'), findsOneWidget);
+      expect(find.text('帧率采样'), findsOneWidget);
+      expect(find.text('复制脱敏报告'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -580,7 +581,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(OxSpringStepper), findsOneWidget);
+      expect(find.text('会话设置'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

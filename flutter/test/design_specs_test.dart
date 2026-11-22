@@ -44,7 +44,7 @@ Widget _wrapWithTheme(
 }
 
 void main() {
-  testWidgets('OxPageScaffold 展示页面标题、副标题与内容', (tester) async {
+  testWidgets('OxPageScaffold 展示页面标题与内容，默认不渲染冗余副标题', (tester) async {
     await tester.pumpWidget(
       _wrapWithTheme(
         const OxPageScaffold(
@@ -55,7 +55,7 @@ void main() {
       ),
     );
     expect(find.text('记忆工作台'), findsOneWidget);
-    expect(find.text('当前对象：Orion'), findsOneWidget);
+    expect(find.text('当前对象：Orion'), findsNothing);
     expect(find.text('核心内容区'), findsOneWidget);
   });
 
