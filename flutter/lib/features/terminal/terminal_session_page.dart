@@ -736,7 +736,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     return Center(
       child: OxEmptyState(
         title: '暂无终端会话',
-        actionHint: '点击「+ 新会话」创建真实本地 /system/bin/sh PTY 会话，点击终端屏幕直接唤起输入法。',
+        actionHint: '点击「+ 新会话」创建真实本地终端会话，点击终端屏幕直接唤起输入法。',
         actionLabel: '创建本地 Shell',
         onAction: () => _controller.createNewSession(),
       ),

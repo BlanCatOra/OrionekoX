@@ -1,8 +1,10 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 
 class MessageDetailPage extends StatefulWidget {
   const MessageDetailPage({super.key, this.runtime, this.messageId});
@@ -45,30 +47,69 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     return idx == -1 ? null : runtime.messages[idx];
   }
 
-  /// 副标题：有真实消息时显示它的标识与后端。
-  String get _subtitle {
-    final msg = _message;
-    if (msg == null) return 'msg_094 · gemini-4-neon · 1.84s';
-    final backend = msg.backend.isEmpty ? '本地' : msg.backend;
-    return '${msg.id} · $backend · ${msg.deliveryState}';
+  String _localizedDeliveryState(String raw) {
+    final s = raw.trim().toLowerCase();
+    if (s.isEmpty || s == 'sent' || s == 'done' || s == 'completed') {
+      return '已完成';
+    }
+    if (s == 'streaming' || s == 'pending' || s == 'sending') {
+      return '生成中';
+    }
+    if (s == 'error' || s == 'failed') {
+      return '生成失败';
+    }
+    if (s == 'stopped' || s == 'cancelled') {
+      return '已中止';
+    }
+    return raw;
   }
 
-  /// 正文：真实消息优先，其次演示文本。
+  String _formatLatency(int ms) {
+    if (ms <= 0) return '';
+    if (ms >= 1000) return '${(ms / 1000.0).toStringAsFixed(2)}s';
+    return '${ms}ms';
+  }
+
+  /// 副标题：有真实消息时显示真实后端与状态。
+  String get _subtitle {
+    final msg = _message;
+    if (msg == null) return '未指定消息 · 可从任意对话卡片点击「详情」进入';
+    final backend = msg.backend.isEmpty ? '本地' : msg.backend;
+    final latency = _formatLatency(msg.latencyMs);
+    final state = _localizedDeliveryState(msg.deliveryState);
+    return latency.isEmpty ? '$backend · $state' : '$backend · $latency · $state';
+  }
+
+  /// 正文：真实消息优先，无消息时显示简洁提示。
   String get _body {
     final msg = _message;
     if (msg == null) {
       return _showRawMarkdown
-          ? '## 校验结果\n- 已迁移至 `material_ui`\n- 360dp 窄屏无溢出'
-          : '校验结果：已迁移至 material_ui，360dp 窄屏无溢出。';
+          ? '## 暂无选定消息\n在对话中点击任意回复底部的「详情」即可查看完整源码、耗时与工具轨迹。'
+          : '在对话中点击任意回复底部的「详情」即可查看完整源码、思考轨迹与工具执行明细。';
     }
-    return _showRawMarkdown ? msg.rawMarkdown : msg.text;
+    if (_showRawMarkdown) {
+      return msg.rawMarkdown.isEmpty ? msg.text : msg.rawMarkdown;
+    }
+    return msg.text;
+  }
+
+  Future<void> _copyText(String content, String toastLabel) async {
+    await Clipboard.setData(ClipboardData(text: content));
+    if (!mounted) return;
+    OxToast.show(context, toastLabel, tone: OxToastTone.success);
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final msg = _message;
+    final latencyLabel = msg == null ? '' : _formatLatency(msg.latencyMs);
+    final senderLabel = msg == null
+        ? '消息检查器'
+        : (msg.isUser ? '用户消息' : (msg.backend.isEmpty ? '助手回复' : msg.backend));
 
     return OxPageScaffold(
       title: '消息详情',
@@ -79,57 +120,165 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Agent 当时做了什么与花了多少', style: t.typography.sectionTitle),
+              Row(
+                children: [
+                  OxAvatar(
+                    name: senderLabel,
+                    size: 34,
+                    isAssistant: !(msg?.isUser ?? false),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          senderLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.sectionTitle,
+                        ),
+                        if (msg != null)
+                          Text(
+                            '${msg.timestampLabel.isEmpty ? '刚刚' : msg.timestampLabel} · ${msg.id}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.mono.copyWith(
+                              color: c.inkMuted,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
               SizedBox(height: sp.sm),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   OxBadge(
-                    label: msg != null && msg.inputTokens > 0
-                        ? '输入 ${msg.inputTokens} tok'
-                        : '输入 1,420 tok',
-                    tone: OxBadgeTone.neutral,
+                    label: msg == null
+                        ? '状态 待选择'
+                        : _localizedDeliveryState(msg.deliveryState),
+                    tone: msg?.deliveryState.toLowerCase() == 'error'
+                        ? OxBadgeTone.danger
+                        : OxBadgeTone.success,
                   ),
-                  OxBadge(
-                    label: msg != null && msg.outputTokens > 0
-                        ? '输出 ${msg.outputTokens} tok'
-                        : '输出 386 tok',
-                    tone: OxBadgeTone.accent,
-                  ),
-                  OxBadge(
-                    label: msg != null
-                        ? (msg.deliveryState.isEmpty ? '已完成' : msg.deliveryState)
-                        : '耗时 1.84s',
-                    tone: OxBadgeTone.success,
-                  ),
+                  if (msg != null && msg.inputTokens > 0)
+                    OxBadge(
+                      label: '输入 ${msg.inputTokens} 词元',
+                      tone: OxBadgeTone.neutral,
+                    ),
+                  if (msg != null && msg.outputTokens > 0)
+                    OxBadge(
+                      label: '输出 ${msg.outputTokens} 词元',
+                      tone: OxBadgeTone.accent,
+                    ),
+                  if (latencyLabel.isNotEmpty)
+                    OxBadge(
+                      label: '耗时 $latencyLabel',
+                      tone: OxBadgeTone.neutral,
+                    ),
+                  if (msg != null && msg.toolChain.isNotEmpty)
+                    OxBadge(
+                      label: '工具 ${msg.toolChain.length} 次',
+                      tone: OxBadgeTone.accent,
+                    ),
+                  if (msg != null &&
+                      msg.inputTokens == 0 &&
+                      msg.outputTokens == 0)
+                    const OxBadge(
+                      label: '字数统计由上游按需上报',
+                      tone: OxBadgeTone.neutral,
+                    ),
                 ],
-              ),
-              SizedBox(height: sp.sm),
-              Text(
-                msg != null && msg.toolChain.isNotEmpty
-                    ? '1. 接收系统指令与会话上下文\n'
-                        '2. 执行 ${msg.toolChain.length} 次工具调用\n'
-                        '3. 生成最终结构化回复'
-                    : '1. 接收系统指令与 3 条置顶记忆\n2. 调用 workspace_reader 读取 ox_tokens.dart\n3. 生成最终结构化回复',
-                style: t.typography.bodyMuted,
               ),
             ],
           ),
         ),
+        if (msg != null && msg.thinkingText.trim().isNotEmpty) ...[
+          SizedBox(height: sp.md),
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.auto_awesome_outlined,
+                      size: 16,
+                      color: c.accentInk,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '思考过程（${msg.thinkingText.trim().length} 字）',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.sectionTitle,
+                      ),
+                    ),
+                    OxButton(
+                      label: '复制',
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: () =>
+                          _copyText(msg.thinkingText.trim(), '已复制思考过程'),
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.xs),
+                Container(
+                  width: double.infinity,
+                  padding: EdgeInsets.all(sp.sm),
+                  decoration: BoxDecoration(
+                    color: c.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(t.radius.sm),
+                    border: Border(
+                      left: BorderSide(color: c.accent, width: 2.5),
+                    ),
+                  ),
+                  child: SelectableText(
+                    msg.thinkingText.trim(),
+                    style: t.typography.bodyMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         SizedBox(height: sp.md),
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
                 children: [
-                  Expanded(child: Text('正文内容', style: t.typography.sectionTitle)),
-                  OxButton(
-                    label: _showRawMarkdown ? '渲染视图' : '原始 Markdown',
-                    tone: OxButtonTone.ghost,
-                    onPressed: () =>
-                        setState(() => _showRawMarkdown = !_showRawMarkdown),
+                  Text('正文内容', style: t.typography.sectionTitle),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OxButton(
+                        label: '复制',
+                        tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
+                        onPressed: () => _copyText(_body, '已复制消息正文'),
+                      ),
+                      const SizedBox(width: 4),
+                      OxButton(
+                        label: _showRawMarkdown ? '渲染视图' : '原始 Markdown',
+                        tone: OxButtonTone.secondary,
+                        size: OxButtonSize.compact,
+                        onPressed: () => setState(
+                          () => _showRawMarkdown = !_showRawMarkdown,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -141,12 +290,12 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                     : EdgeInsets.zero,
                 decoration: _showRawMarkdown
                     ? BoxDecoration(
-                        color: t.colors.surfaceSubtle,
+                        color: c.surfaceSubtle,
                         borderRadius: BorderRadius.circular(t.radius.sm),
-                        border: Border.all(color: t.colors.borderSubtle),
+                        border: Border.all(color: c.borderSubtle),
                       )
                     : null,
-                child: Text(
+                child: SelectableText(
                   _body,
                   style:
                       _showRawMarkdown ? t.typography.mono : t.typography.body,
@@ -155,66 +304,82 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             ],
           ),
         ),
-        SizedBox(height: sp.md),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              if (msg != null && msg.toolChain.isNotEmpty)
-                for (final trace in msg.toolChain)
-                  OxListTile(
-                    leading: Icon(
-                      Icons.handyman_outlined,
-                      size: 18,
-                      color: t.colors.inkMuted,
-                    ),
-                    title: '工具调用：${trace.toolName}',
-                    subtitle: trace.outputSummary.isEmpty
-                        ? '尚无结果'
-                        : trace.outputSummary,
-                    trailing: OxBadge(
-                      label: trace.success ? '成功' : '失败',
-                      tone: trace.success
-                          ? OxBadgeTone.success
-                          : OxBadgeTone.warning,
-                    ),
-                  )
-              else
-                OxListTile(
-                  leading: Icon(
-                    Icons.handyman_outlined,
-                    size: 18,
-                    color: t.colors.inkMuted,
+        if (msg != null &&
+            (msg.toolChain.isNotEmpty || msg.attachments.isNotEmpty)) ...[
+          SizedBox(height: sp.md),
+          OxSectionHeader(
+            title: '执行轨迹与附件',
+            trailing: Text(
+              msg.toolChain.isEmpty
+                  ? '${msg.attachments.length} 项附件'
+                  : '${msg.toolChain.length} 次调用',
+              style: t.typography.label.copyWith(color: c.inkMuted),
+            ),
+          ),
+          SizedBox(height: sp.xs),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < msg.toolChain.length; i++)
+                  Builder(
+                    builder: (_) {
+                      final trace = msg.toolChain[i];
+                      final pres = OxToolPresentation.resolve(trace.toolName);
+                      final dur = trace.durationMs > 0
+                          ? ' · ${trace.durationMs}ms'
+                          : '';
+                      return OxListTile(
+                        leading: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: c.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(color: c.borderSubtle),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            pres.icon,
+                            size: 16,
+                            color: trace.success
+                                ? c.statusSuccess
+                                : c.statusWarning,
+                          ),
+                        ),
+                        title: '${pres.title}（${trace.toolName}）$dur',
+                        subtitle: trace.outputSummary.isEmpty
+                            ? (trace.argsSummary.isEmpty
+                                ? '尚无输出摘要'
+                                : '参数：${trace.argsSummary}')
+                            : trace.outputSummary,
+                        trailing: OxBadge(
+                          label: trace.success ? '成功' : '失败',
+                          tone: trace.success
+                              ? OxBadgeTone.success
+                              : OxBadgeTone.warning,
+                        ),
+                        showDivider: i < msg.toolChain.length - 1 ||
+                            msg.attachments.isNotEmpty,
+                      );
+                    },
                   ),
-                  title: '工具调用：workspace_reader',
-                  subtitle: '读取 lib/core/design_tokens/ox_tokens.dart · 42ms',
-                  trailing:
-                      const OxBadge(label: '成功', tone: OxBadgeTone.success),
-                ),
-              if (msg != null && msg.attachments.isNotEmpty)
-                for (final a in msg.attachments)
+                for (var i = 0; i < msg.attachments.length; i++)
                   OxListTile(
                     leading: Icon(
                       Icons.attach_file_rounded,
                       size: 18,
-                      color: t.colors.inkMuted,
+                      color: c.inkMuted,
                     ),
-                    title: '附件：${a.name}',
-                    subtitle: '${a.kind.name} · ${a.sizeLabel}',
+                    title: '附件：${msg.attachments[i].name}',
+                    subtitle:
+                        '${msg.attachments[i].kind.name} · ${msg.attachments[i].sizeLabel}',
+                    showDivider: i < msg.attachments.length - 1,
                   ),
-              OxListTile(
-                leading: Icon(
-                  Icons.tune_rounded,
-                  size: 18,
-                  color: t.colors.inkMuted,
-                ),
-                title: '采样参数',
-                subtitle: 'temperature=0.3 · thinking=medium',
-                showDivider: false,
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+        ],
       ],
     );
   }

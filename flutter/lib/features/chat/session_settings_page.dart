@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -77,6 +78,16 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     );
   }
 
+  void _applyAgentBinding(OxAgentSummary nextAgent) {
+    setState(() => _agentId = nextAgent.id);
+    widget.runtime?.updateActiveSessionBinding(agentId: nextAgent.id);
+    OxToast.show(
+      context,
+      '已切换助手为 ${nextAgent.name}',
+      tone: OxToastTone.info,
+    );
+  }
+
   bool _isToolEnabled(String toolName) {
     final reg = widget.providers?.toolRegistry;
     if (reg == null) return false;
@@ -103,6 +114,22 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     setState(() {});
   }
 
+  Future<void> _exportConversationMarkdown() async {
+    final rt = widget.runtime;
+    if (rt == null || rt.messages.isEmpty) {
+      OxToast.show(context, '当前会话暂无可导出的消息', tone: OxToastTone.info);
+      return;
+    }
+    final md = rt.exportMessages(OxExportFormat.markdown);
+    await Clipboard.setData(ClipboardData(text: md));
+    if (!mounted) return;
+    OxToast.show(
+      context,
+      '已复制 ${rt.messages.length} 条消息（Markdown）',
+      tone: OxToastTone.success,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -110,13 +137,16 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     final pv = widget.providers;
     final rt = widget.runtime;
     final agent = pv?.resolveAgent(_agentId);
+    final activeAgents = pv == null
+        ? const <OxAgentSummary>[]
+        : pv.agents.where((a) => !a.archived).toList();
     final providerModels = _resolveAvailableModels();
     final modelChoices = <String>['', ...providerModels];
     final builtinKeys = const <({String id, String label})>[
       (id: 'memory_add', label: '写入记忆'),
       (id: 'desk_note_add', label: '创建应用便签'),
       (id: 'workspace_write', label: '写入工作区文件'),
-      (id: 'shell_exec', label: '执行本地 Shell'),
+      (id: 'shell_exec', label: '执行本地终端命令'),
     ];
 
     return OxPageScaffold(
@@ -155,30 +185,59 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                 Divider(height: 1, color: t.colors.borderSubtle),
                 SizedBox(height: sp.sm),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Flexible(
-                      child: Text(
-                        '所属智能体',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.bodyMuted,
-                      ),
+                    OxAvatar(
+                      name: agent.name,
+                      avatarSpec: agent.avatar,
+                      size: 28,
+                      isAssistant: true,
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        agent.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
-                        style: t.typography.body.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '所属智能体',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.label.copyWith(
+                              color: t.colors.inkMuted,
+                            ),
+                          ),
+                          Text(
+                            agent.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.body.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
+                if (activeAgents.length > 1) ...[
+                  SizedBox(height: sp.sm),
+                  OxChoiceChipGroup<String>(
+                    scrollable: false,
+                    compact: true,
+                    items: activeAgents
+                        .map(
+                          (a) => OxSegmentItem<String>(
+                            value: a.id,
+                            label: a.name,
+                          ),
+                        )
+                        .toList(),
+                    selectedValue: _agentId,
+                    onChanged: (id) {
+                      final picked = pv!.resolveAgent(id);
+                      _applyAgentBinding(picked);
+                    },
+                  ),
+                ],
               ],
             ],
           ),
@@ -251,6 +310,8 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
         ),
         if (pv != null) ...[
           SizedBox(height: sp.md),
+          const OxSectionHeader(title: '工具权限'),
+          SizedBox(height: sp.xs),
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
@@ -272,22 +333,43 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
         if (rt != null) ...[
           SizedBox(height: sp.md),
           OxCard(
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    '当前会话 ${rt.messages.length} 条消息',
-                    style: t.typography.body,
-                  ),
+                Text(
+                  '当前会话 ${rt.messages.length} 条消息',
+                  style: t.typography.sectionTitle,
                 ),
-                OxButton(
-                  label: '压缩上下文',
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: () {
-                    final res = rt.compactLocalSessionHistory(keepRecent: 4);
-                    OxToast.show(context, res.message);
-                  },
+                SizedBox(height: sp.xs),
+                Text(
+                  '支持一键复制整段 Markdown 或保留最近 4 条压缩上下文。',
+                  style: t.typography.bodyMuted,
+                ),
+                SizedBox(height: sp.sm),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OxButton(
+                      label: '导出 Markdown',
+                      icon: Icons.ios_share_rounded,
+                      tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
+                      onPressed: _exportConversationMarkdown,
+                    ),
+                    OxButton(
+                      label: '压缩上下文',
+                      icon: Icons.compress_rounded,
+                      tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
+                      onPressed: () {
+                        final res = rt.compactLocalSessionHistory(
+                          keepRecent: 4,
+                        );
+                        OxToast.show(context, res.message);
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),

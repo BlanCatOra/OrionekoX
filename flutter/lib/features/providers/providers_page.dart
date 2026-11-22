@@ -94,7 +94,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   OxProviderConfig get _current {
     final list = _store.providers;
     if (list.isEmpty) {
-      throw StateError('没有可用的 Provider');
+      throw StateError('尚未配置可用的模型服务商');
     }
     final idx = _selectedProviderIndex.clamp(0, list.length - 1);
     return list[idx];

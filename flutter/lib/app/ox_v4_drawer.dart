@@ -581,22 +581,32 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               ),
             ),
             if (canCreate)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onCreateNewTerminal,
-                child: Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: c.surface,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: c.borderDefault, width: 0.9),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.add_rounded,
-                    size: 16,
-                    color: c.contentPrimary,
+              Semantics(
+                button: true,
+                label: '新建终端会话',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onCreateNewTerminal,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Center(
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: c.borderDefault, width: 0.9),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: 16,
+                          color: c.contentPrimary,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),

@@ -1526,16 +1526,64 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final items = <Widget>[];
     if (dest == OxV4NavDestination.chat) {
       items.addAll([
-        _popoverMenuItem(t, '新对话', '+', itemFg, _createNewChat),
-        _popoverMenuItem(t, '会话设置', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
-        }),
-        _popoverMenuItem(t, '上下文压缩', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.contextGovernance);
-        }),
-        _popoverMenuItem(t, '会话历史', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.chatSessions);
-        }),
+        _popoverMenuItem(
+          t,
+          '新对话',
+          '+',
+          itemFg,
+          _createNewChat,
+          icon: Icons.add_comment_outlined,
+        ),
+        _popoverMenuItem(
+          t,
+          '会话设置',
+          '',
+          itemFg,
+          () {
+            widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
+          },
+          icon: Icons.tune_rounded,
+        ),
+        _popoverMenuItem(
+          t,
+          '导出对话',
+          '',
+          itemFg,
+          () {
+            if (_chatRuntime.messages.isEmpty) {
+              OxToast.show(context, '当前会话暂无可导出的消息', tone: OxToastTone.info);
+              return;
+            }
+            final md = _chatRuntime.exportMessages(OxExportFormat.markdown);
+            unawaited(Clipboard.setData(ClipboardData(text: md)));
+            OxToast.show(
+              context,
+              '已复制 ${_chatRuntime.messages.length} 条消息（Markdown）',
+              tone: OxToastTone.success,
+            );
+          },
+          icon: Icons.ios_share_rounded,
+        ),
+        _popoverMenuItem(
+          t,
+          '上下文压缩',
+          '',
+          itemFg,
+          () {
+            widget.router.pushSubRoute(OxSubRouteId.contextGovernance);
+          },
+          icon: Icons.compress_rounded,
+        ),
+        _popoverMenuItem(
+          t,
+          '会话历史',
+          '',
+          itemFg,
+          () {
+            widget.router.pushSubRoute(OxSubRouteId.chatSessions);
+          },
+          icon: Icons.history_rounded,
+        ),
         Divider(height: 8, color: menuBorder),
         _popoverMenuItem(
           t,
@@ -1543,31 +1591,81 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           '',
           itemFg,
           () => widget.router.pushSubRoute(OxSubRouteId.search),
+          icon: Icons.search_rounded,
         ),
       ]);
     } else if (dest == OxV4NavDestination.terminal) {
       items.addAll([
         if (_terminalController.isPlatformSupported)
-          _popoverMenuItem(t, '新终端会话', '+', itemFg, _createNewTerminal),
-        _popoverMenuItem(t, '终端设置', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.terminalSettings);
-        }),
-        _popoverMenuItem(t, '终端历史', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.terminalHistory);
-        }),
-        _popoverMenuItem(t, '文件传输', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.fileTransfer);
-        }),
+          _popoverMenuItem(
+            t,
+            '新终端会话',
+            '+',
+            itemFg,
+            _createNewTerminal,
+            icon: Icons.add_rounded,
+          ),
+        _popoverMenuItem(
+          t,
+          '终端设置',
+          '',
+          itemFg,
+          () {
+            widget.router.pushSubRoute(OxSubRouteId.terminalSettings);
+          },
+          icon: Icons.tune_rounded,
+        ),
+        _popoverMenuItem(
+          t,
+          '终端历史',
+          '',
+          itemFg,
+          () {
+            widget.router.pushSubRoute(OxSubRouteId.terminalHistory);
+          },
+          icon: Icons.history_rounded,
+        ),
+        _popoverMenuItem(
+          t,
+          '文件传输',
+          '',
+          itemFg,
+          () {
+            widget.router.pushSubRoute(OxSubRouteId.fileTransfer);
+          },
+          icon: Icons.swap_horiz_rounded,
+        ),
       ]);
     } else if (dest == OxV4NavDestination.devices) {
       items.addAll([
-        _popoverMenuItem(t, '输入 6 位码配对', '', itemFg, _openDevicePairing),
-        _popoverMenuItem(t, '跨端与导出', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.crossPlatform);
-        }),
-        _popoverMenuItem(t, '连接状态', '', itemFg, () {
-          _openConnectionInspector(context);
-        }),
+        _popoverMenuItem(
+          t,
+          '输入 6 位码配对',
+          '',
+          itemFg,
+          _openDevicePairing,
+          icon: Icons.phonelink_setup_rounded,
+        ),
+        _popoverMenuItem(
+          t,
+          '跨端与导出',
+          '',
+          itemFg,
+          () {
+            widget.router.pushSubRoute(OxSubRouteId.crossPlatform);
+          },
+          icon: Icons.devices_rounded,
+        ),
+        _popoverMenuItem(
+          t,
+          '连接状态',
+          '',
+          itemFg,
+          () {
+            _openConnectionInspector(context);
+          },
+          icon: Icons.wifi_tethering_rounded,
+        ),
       ]);
     } else {
       items.addAll([
@@ -1577,6 +1675,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           '',
           itemFg,
           () => widget.router.pushSubRoute(OxSubRouteId.search),
+          icon: Icons.search_rounded,
         ),
       ]);
     }
@@ -1660,8 +1759,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     String label,
     String trailing,
     Color fg,
-    VoidCallback onTap,
-  ) {
+    VoidCallback onTap, {
+    IconData? icon,
+  }) {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -1674,11 +1774,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10.5),
           child: Row(
             children: [
+              if (icon != null) ...[
+                Icon(icon, size: 16, color: fg.withValues(alpha: 0.78)),
+                const SizedBox(width: 9),
+              ],
               Expanded(
                 child: Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: t.typography.body.copyWith(
-                    fontSize: 13.5,
                     color: fg,
                   ),
                 ),
@@ -1687,7 +1792,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 Text(
                   trailing,
                   style: t.typography.bodyMuted.copyWith(
-                    fontSize: 13.5,
                     color: fg,
                   ),
                 ),
@@ -2301,6 +2405,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.chatSessions:
         return SessionListPage(
           runtime: _chatRuntime,
+          providers: widget.providers,
           onOpenSession: (id) {
             _chatRuntime.switchSession(id);
             widget.router.switchTab(OxMainTab.chat);
@@ -2467,6 +2572,31 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return SearchPage(
           providers: widget.providers,
           runtime: _chatRuntime,
+          onNavigateHit: (hit) {
+            switch (hit.scope) {
+              case SearchScope.session:
+                if (hit.sessionId.isNotEmpty) {
+                  _chatRuntime.switchSession(hit.sessionId);
+                  if (hit.messageId.isNotEmpty) {
+                    _chatRuntime.highlightMessage(hit.messageId);
+                  }
+                }
+                widget.router.switchTab(OxMainTab.chat);
+                widget.router.popToRootOfTab();
+              case SearchScope.agent:
+                if (hit.agentId.isNotEmpty) {
+                  widget.providers.setAgent(hit.agentId);
+                }
+                widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
+              case SearchScope.memory:
+                widget.router.pushSubRoute(OxSubRouteId.memoryWorkbench);
+              case SearchScope.file:
+                widget.router.switchTab(OxMainTab.life);
+                widget.router.popToRootOfTab();
+              case SearchScope.all:
+                widget.router.pop();
+            }
+          },
         );
       case OxSubRouteId.lifeHub:
         return LifeHubPage(providers: widget.providers);

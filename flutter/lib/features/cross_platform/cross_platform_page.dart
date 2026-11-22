@@ -358,7 +358,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
         if (widget.discovery != null && _discovered.isEmpty && !_scanning)
           OxCard(
             child: Text(
-              '没有发现可连接的主机。确认桌面端已启动 Harness 并开启局域网发现。',
+              '未发现可连接的桌面端。请确认桌面端已启动并开启局域网发现。',
               style: t.typography.bodyMuted,
             ),
           ),

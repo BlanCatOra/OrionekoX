@@ -1088,8 +1088,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
         ),
         if (editing) ...[
           Positioned(
-            top: -7,
-            right: -7,
+            top: -14,
+            right: -14,
             child: Semantics(
               button: true,
               label: '移除${app.title}',
@@ -1099,25 +1099,31 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   _store.remove(app.id);
                   setState(() {});
                 },
-                child: Container(
-                  width: 26,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: c.accent,
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x28000000),
-                        blurRadius: 6,
-                        offset: Offset(0, 2),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Center(
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: c.accent,
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x28000000),
+                            blurRadius: 6,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.close,
-                    size: 14,
-                    color: c.accentOn,
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.close,
+                        size: 14,
+                        color: c.accentOn,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1409,33 +1415,39 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   ),
                 ),
                 if (!_store.isEditing) ...[
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 2),
                   Semantics(
                     button: true,
                     label: '新增待办',
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => _addTodoPrompt(context),
-                      child: Container(
-                        width: 24,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: dark
-                              ? const Color(0x30FFFFFF)
-                              : c.contentPrimary.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(7),
-                          border: Border.all(
-                            color: dark
-                                ? const Color(0x52FFFFFF)
-                                : c.borderStrong.withValues(alpha: 0.25),
-                            width: 0.9,
+                      child: SizedBox(
+                        width: 36,
+                        height: 26,
+                        child: Center(
+                          child: Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: dark
+                                  ? const Color(0x30FFFFFF)
+                                  : c.contentPrimary.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: dark
+                                    ? const Color(0x52FFFFFF)
+                                    : c.borderStrong.withValues(alpha: 0.25),
+                                width: 0.9,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.add_rounded,
+                              size: 16,
+                              color: dark ? const Color(0xFFFFFFFF) : fg,
+                            ),
                           ),
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          Icons.add_rounded,
-                          size: 16,
-                          color: dark ? const Color(0xFFFFFFFF) : fg,
                         ),
                       ),
                     ),

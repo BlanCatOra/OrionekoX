@@ -1035,6 +1035,16 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void renameSession(String sessionId, String title) {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) return;
+    final idx = sessions.indexWhere((s) => s.id == sessionId);
+    if (idx == -1) return;
+    sessions[idx].title = trimmed;
+    _persistNow();
+    notifyListeners();
+  }
+
   static final RegExp _defaultSessionTitlePattern = RegExp(
     r'^新(对话|会话)(\s*\d+)?$',
   );
@@ -1884,7 +1894,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (_activeCompactToken != null) return '正在压缩上下文，请等待完成';
     final agent = providersState.resolveAgent(activeSession.agentId);
     if (!providersState.agentUsesHarness(agent)) {
-      return '当前 Agent 使用本地模型，没有 Harness 压缩';
+      return '当前助手使用本地模型，无需远端上下文压缩';
     }
     final config = providersState.resolveHarnessConfig(agent);
     if (!config.isConfigured) {

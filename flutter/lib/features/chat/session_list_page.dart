@@ -1,14 +1,21 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class SessionListPage extends StatefulWidget {
-  const SessionListPage({super.key, this.onOpenSession, this.runtime});
+  const SessionListPage({
+    super.key,
+    this.onOpenSession,
+    this.runtime,
+    this.providers,
+  });
 
   final void Function(String sessionId)? onOpenSession;
   final OxChatRuntimeController? runtime;
+  final OxAppProviders? providers;
 
   @override
   State<SessionListPage> createState() => _SessionListPageState();
@@ -36,20 +43,40 @@ class _SessionListPageState extends State<SessionListPage> {
     if (mounted) setState(() {});
   }
 
-  List<Map<String, String>> get _sessions {
+  List<
+      ({
+        String id,
+        String title,
+        String agentId,
+        String agentName,
+        String avatarSpec,
+        String time,
+        int count,
+        String preview,
+        bool isActive,
+      })> get _sessions {
     final runtime = widget.runtime;
-    if (runtime == null) return const <Map<String, String>>[];
-    return runtime.sessions
-        .map(
-          (s) => <String, String>{
-            'id': s.id,
-            'title': s.title,
-            'agent': runtime.agentLabelOf(s.agentId),
-            'time': s.updatedAt,
-            'count': '${runtime.messagesOf(s.id).length}',
-          },
-        )
-        .toList();
+    if (runtime == null) return const [];
+    final pv = widget.providers;
+    return runtime.sessions.map((s) {
+      final msgs = runtime.messagesOf(s.id);
+      final lastMsg = msgs.isEmpty ? null : msgs.last;
+      final preview = lastMsg == null
+          ? ''
+          : lastMsg.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final resolved = pv?.resolveAgent(s.agentId);
+      return (
+        id: s.id,
+        title: s.title,
+        agentId: s.agentId,
+        agentName: resolved?.name ?? runtime.agentLabelOf(s.agentId),
+        avatarSpec: resolved?.avatar ?? '',
+        time: s.updatedAt,
+        count: msgs.length,
+        preview: preview,
+        isActive: s.id == runtime.activeSessionId,
+      );
+    }).toList();
   }
 
   void _deleteSelected() {
@@ -65,6 +92,21 @@ class _SessionListPageState extends State<SessionListPage> {
     });
   }
 
+  Future<void> _renameSession(String sessionId, String currentTitle) async {
+    final rt = widget.runtime;
+    if (rt == null) return;
+    final next = await OxDialog.prompt(
+      context,
+      title: '重命名对话',
+      label: '会话标题',
+      initialValue: currentTitle,
+      confirmLabel: '保存',
+    );
+    if (next == null || next.trim().isEmpty || !mounted) return;
+    rt.renameSession(sessionId, next.trim());
+    OxToast.show(context, '已更新对话标题', tone: OxToastTone.success);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -74,13 +116,14 @@ class _SessionListPageState extends State<SessionListPage> {
         .where(
           (s) =>
               q.isEmpty ||
-              s['title']!.toLowerCase().contains(q) ||
-              s['agent']!.toLowerCase().contains(q),
+              s.title.toLowerCase().contains(q) ||
+              s.agentName.toLowerCase().contains(q) ||
+              s.preview.toLowerCase().contains(q),
         )
         .toList();
 
     if (_groupBy == '智能体') {
-      filtered.sort((a, b) => a['agent']!.compareTo(b['agent']!));
+      filtered.sort((a, b) => a.agentName.compareTo(b.agentName));
     }
 
     return OxPageScaffold(
@@ -110,8 +153,9 @@ class _SessionListPageState extends State<SessionListPage> {
       ),
       children: [
         OxTextField(
-          hint: '搜索会话标题或智能体',
+          hint: '搜索会话标题、助手或内容摘要',
           prefixIcon: Icons.search_rounded,
+          showClearButton: true,
           onChanged: (v) => setState(() => _query = v),
         ),
         SizedBox(height: sp.sm),
@@ -144,35 +188,55 @@ class _SessionListPageState extends State<SessionListPage> {
             child: Column(
               children: [
                 for (var i = 0; i < filtered.length; i++)
-                  OxListTile(
-                    title: filtered[i]['title']!,
-                    subtitle:
-                        '${filtered[i]['agent']} · ${filtered[i]['count']} 条消息 · ${filtered[i]['time']}',
-                    showDivider: i < filtered.length - 1,
-                    trailing: _batchMode
-                        ? Icon(
-                            _selected.contains(filtered[i]['id'])
-                                ? Icons.check_box_rounded
-                                : Icons.check_box_outline_blank_rounded,
-                            size: 20,
-                            color: _selected.contains(filtered[i]['id'])
-                                ? t.colors.brandPrimary
-                                : t.colors.inkMuted,
-                          )
-                        : null,
-                    showChevron: !_batchMode,
-                    onTap: () {
-                      final id = filtered[i]['id']!;
-                      if (_batchMode) {
-                        setState(() {
-                          _selected.contains(id)
-                              ? _selected.remove(id)
-                              : _selected.add(id);
-                        });
-                      } else {
-                        widget.onOpenSession?.call(id);
-                      }
-                    },
+                  GestureDetector(
+                    onLongPress: _batchMode
+                        ? null
+                        : () => _renameSession(
+                              filtered[i].id,
+                              filtered[i].title,
+                            ),
+                    child: OxListTile(
+                      leading: OxAvatar(
+                        name: filtered[i].agentName,
+                        avatarSpec: filtered[i].avatarSpec,
+                        size: 34,
+                        isAssistant: true,
+                      ),
+                      title: filtered[i].title,
+                      subtitle: filtered[i].preview.isEmpty
+                          ? '${filtered[i].agentName} · ${filtered[i].count} 条消息 · ${filtered[i].time}'
+                          : '${filtered[i].agentName} · ${filtered[i].count} 条 · ${filtered[i].time}\n${filtered[i].preview}',
+                      showDivider: i < filtered.length - 1,
+                      trailing: _batchMode
+                          ? Icon(
+                              _selected.contains(filtered[i].id)
+                                  ? Icons.check_box_rounded
+                                  : Icons.check_box_outline_blank_rounded,
+                              size: 20,
+                              color: _selected.contains(filtered[i].id)
+                                  ? t.colors.brandPrimary
+                                  : t.colors.inkMuted,
+                            )
+                          : (filtered[i].isActive
+                              ? const OxBadge(
+                                  label: '当前',
+                                  tone: OxBadgeTone.accent,
+                                )
+                              : null),
+                      showChevron: !_batchMode && !filtered[i].isActive,
+                      onTap: () {
+                        final id = filtered[i].id;
+                        if (_batchMode) {
+                          setState(() {
+                            _selected.contains(id)
+                                ? _selected.remove(id)
+                                : _selected.add(id);
+                          });
+                        } else {
+                          widget.onOpenSession?.call(id);
+                        }
+                      },
+                    ),
                   ),
               ],
             ),

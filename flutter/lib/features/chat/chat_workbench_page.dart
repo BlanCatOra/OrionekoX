@@ -1,7 +1,9 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -269,7 +271,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
     final effectiveBottom =
         keyboardBottom > bottomInset ? keyboardBottom : bottomInset;
-    final composerReserve = 82.0 + effectiveBottom;
+    final composerReserve = 96.0 + effectiveBottom;
 
     final sp = t.spacing;
     return AnimatedBuilder(
@@ -1938,9 +1940,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           end: Alignment.bottomCenter,
           colors: [
             c.canvas.withValues(alpha: 0.0),
-            c.canvas.withValues(alpha: 0.88),
+            c.canvas.withValues(alpha: isLight ? 0.80 : 0.84),
+            c.canvas.withValues(alpha: isLight ? 0.96 : 0.96),
           ],
-          stops: const [0.0, 0.72],
+          stops: const [0.0, 0.38, 0.78],
         ),
       ),
       child: Column(
@@ -2182,8 +2185,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               behavior: HitTestBehavior.opaque,
               onTap: () => _runtime.removePendingAttachment(att.id),
               child: SizedBox(
-                width: 32,
-                height: 32,
+                width: 40,
+                height: 44,
                 child: Center(
                   child: Icon(
                     Icons.close_rounded,
@@ -2806,40 +2809,194 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Future<void> _openMessageDetailSheet(OxChatMessage m) async {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final activeAgent = widget.providers.resolveAgent(
+      _runtime.activeSession.agentId,
+    );
+    final senderName = m.isUser
+        ? widget.providers.userNickname
+        : activeAgent.name;
+    final avatarSpec = m.isUser
+        ? widget.providers.userAvatar
+        : activeAgent.avatar;
+    final latencyLabel = m.latencyMs <= 0
+        ? ''
+        : (m.latencyMs >= 1000
+            ? '${(m.latencyMs / 1000.0).toStringAsFixed(2)}s'
+            : '${m.latencyMs}ms');
+    final sourceText = m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown;
     await OxSheet.show<void>(
       context,
-      title: '消息详情 · ${m.id}',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+      title: '消息详情',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 480),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              OxBadge(label: '输入 ${m.inputTokens} tok'),
-              OxBadge(label: '输出 ${m.outputTokens} tok', tone: OxBadgeTone.accent),
-              OxBadge(label: '耗时 ${m.latencyMs}ms', tone: OxBadgeTone.success),
+              Row(
+                children: [
+                  OxAvatar(
+                    name: senderName,
+                    avatarSpec: avatarSpec,
+                    size: 32,
+                    isAssistant: !m.isUser,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          senderName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.body.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          [
+                            if (m.backend.isNotEmpty) m.backend,
+                            if (m.timestampLabel.isNotEmpty) m.timestampLabel,
+                            m.id,
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.mono.copyWith(
+                            color: c.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (m.inputTokens > 0)
+                    OxBadge(label: '输入 ${m.inputTokens} tok'),
+                  if (m.outputTokens > 0)
+                    OxBadge(
+                      label: '输出 ${m.outputTokens} tok',
+                      tone: OxBadgeTone.accent,
+                    ),
+                  if (latencyLabel.isNotEmpty)
+                    OxBadge(
+                      label: '耗时 $latencyLabel',
+                      tone: OxBadgeTone.success,
+                    ),
+                  if (m.thinkingText.trim().isNotEmpty)
+                    OxBadge(
+                      label: '思考 ${m.thinkingText.trim().length} 字',
+                      tone: OxBadgeTone.neutral,
+                    ),
+                  if (m.inputTokens == 0 &&
+                      m.outputTokens == 0 &&
+                      latencyLabel.isEmpty)
+                    OxBadge(label: '字数 ${m.text.length}'),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('原始 Markdown', style: t.typography.label),
+                  ),
+                  OxButton(
+                    label: '复制源码',
+                    tone: OxButtonTone.ghost,
+                    size: OxButtonSize.compact,
+                    onPressed: () {
+                      unawaited(Clipboard.setData(ClipboardData(text: sourceText)));
+                      OxToast.show(context, '已复制原始 Markdown', tone: OxToastTone.success);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: c.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(t.radius.sm),
+                  border: Border.all(color: c.borderSubtle),
+                ),
+                child: SelectableText(
+                  sourceText,
+                  style: t.typography.mono,
+                ),
+              ),
+              if (m.toolChain.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  '工具调用链（${m.toolChain.length} 次）',
+                  style: t.typography.label,
+                ),
+                const SizedBox(height: 6),
+                for (final tc in m.toolChain)
+                  Builder(
+                    builder: (_) {
+                      final pres = OxToolPresentation.resolve(tc.toolName);
+                      return Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(t.radius.sm),
+                          border: Border.all(color: c.borderSubtle),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              pres.icon,
+                              size: 16,
+                              color: tc.success
+                                  ? c.statusSuccess
+                                  : c.statusWarning,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${pres.title}（${tc.toolName}）${tc.durationMs > 0 ? ' · ${tc.durationMs}ms' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.typography.body.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (tc.outputSummary.isNotEmpty)
+                                    Text(
+                                      tc.outputSummary,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.typography.bodyMuted,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+              ],
             ],
           ),
-          const SizedBox(height: 12),
-          Text('原始 Markdown', style: t.typography.label),
-          const SizedBox(height: 4),
-          Text(
-            m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown,
-            style: t.typography.mono,
-          ),
-          if (m.toolChain.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text('工具调用链 (${m.toolChain.length})', style: t.typography.label),
-            ...m.toolChain.map(
-              (tc) => Text(
-                '• ${tc.toolName}: ${tc.argsSummary} -> ${tc.outputSummary}',
-                style: t.typography.bodyMuted,
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
