@@ -1852,13 +1852,62 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           ),
           children: [
             Padding(
-              padding: const EdgeInsets.only(bottom: 18),
+              padding: const EdgeInsets.only(bottom: 16),
               child: Text(
                 '设置',
                 style: t.typography.resolvedPageTitle.copyWith(
                   fontSize: 27,
                   fontWeight: FontWeight.w600,
                   height: 1.2,
+                ),
+              ),
+            ),
+            OxFadeSlideIn(
+              key: const ValueKey<String>('settings_profile_card'),
+              delay: Duration.zero,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 20),
+                child: OxCard(
+                  onTap: () => _openUserProfileSheet(context),
+                  semanticLabel: '个人资料：${widget.providers.userNickname}，点击编辑头像与昵称',
+                  child: Row(
+                    children: [
+                      OxAvatar(
+                        name: widget.providers.userNickname,
+                        avatarSpec: widget.providers.userAvatar,
+                        size: 50,
+                        circular: true,
+                        showActiveRing: true,
+                      ),
+                      SizedBox(width: sp.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              widget.providers.userNickname,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.cardTitle,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '点击编辑我的头像、昵称与对话形象',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.topBarSubtitle,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                        color: t.colors.contentSecondary,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2117,6 +2166,98 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
+  Future<void> _openUserProfileSheet(BuildContext context) async {
+    await OxSheet.show<void>(
+      context,
+      title: '个人资料与对话形象',
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: widget.providers.userNickname),
+        ],
+        builder: (_, ctrls) {
+          final nickCtrl = ctrls.first;
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              final t = OxThemeScope.of(ctx);
+              final sp = t.spacing;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Column(
+                      children: [
+                        OxAvatar(
+                          name: nickCtrl.text.trim().isEmpty
+                              ? '我'
+                              : nickCtrl.text.trim(),
+                          avatarSpec: widget.providers.userAvatar,
+                          size: 68,
+                          circular: true,
+                          showActiveRing: true,
+                          onTap: () async {
+                            final picked = await OxAvatarPickerSheet.show(
+                              ctx,
+                              title: '更换我的头像',
+                              displayName: nickCtrl.text.trim().isEmpty
+                                  ? '我'
+                                  : nickCtrl.text.trim(),
+                              currentSpec: widget.providers.userAvatar,
+                            );
+                            if (picked != null && mounted) {
+                              widget.providers.updateUserAvatar(picked);
+                              setSheetState(() {});
+                            }
+                          },
+                        ),
+                        SizedBox(height: sp.xs + 2),
+                        Text(
+                          '点击头像更换相册照片、表情符号或首字色卡',
+                          style: t.typography.topBarSubtitle,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: sp.md),
+                  OxTextField(
+                    label: '显示昵称',
+                    hint: '输入你在对话中展示的昵称',
+                    controller: nickCtrl,
+                    onChanged: (_) => setSheetState(() {}),
+                  ),
+                  SizedBox(height: sp.md),
+                  OxListTile(
+                    title: '对话中显示头像与昵称',
+                    horizontalPadding: 0,
+                    showDivider: false,
+                    trailing: OxSwitch(
+                      value: widget.providers.showChatAvatars,
+                      semanticLabel: '对话中显示头像与昵称',
+                      onChanged: (v) {
+                        widget.providers.updateShowChatAvatars(v);
+                        setSheetState(() {});
+                      },
+                    ),
+                  ),
+                  SizedBox(height: sp.md),
+                  OxButton(
+                    label: '保存资料',
+                    expanded: true,
+                    onPressed: () {
+                      widget.providers.updateUserNickname(nickCtrl.text);
+                      Navigator.of(ctx).pop();
+                      OxToast.show(context, '个人资料已保存', tone: OxToastTone.success);
+                    },
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildSubRoutePage(BuildContext context, OxRouteEntry entry) {
     switch (entry.subRoute!) {
       case OxSubRouteId.providers:
@@ -2209,6 +2350,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.appearanceCenter:
         return AppearanceCenterPage(
           themeController: widget.providers.themeController,
+          providers: widget.providers,
           initialFontScale: widget.providers.fontScale,
           preferredRefreshRate: widget.providers.preferredRefreshRate,
           onMotionChanged: widget.providers.updateMotion,

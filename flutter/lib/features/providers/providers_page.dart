@@ -41,8 +41,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
   double? _temperature;
   double? _topP;
   int? _topK;
+  double _presencePenalty = 0.0;
+  double _frequencyPenalty = 0.0;
   int? _detectedMaxOutput;
   List<String> _fetchedModels = const <String>[];
+  String _modelFilter = '';
   late int _timeoutSec;
   late int _maxRetries;
   bool _advancedOpen = false;
@@ -52,6 +55,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   final TextEditingController _endpointCtrl = TextEditingController();
   final TextEditingController _apiKeyCtrl = TextEditingController();
   final TextEditingController _modelCtrl = TextEditingController();
+  final TextEditingController _modelFilterCtrl = TextEditingController();
   final TextEditingController _maxTokensCtrl = TextEditingController();
   final TextEditingController _topKCtrl = TextEditingController();
 
@@ -74,6 +78,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _endpointCtrl.dispose();
     _apiKeyCtrl.dispose();
     _modelCtrl.dispose();
+    _modelFilterCtrl.dispose();
     _maxTokensCtrl.dispose();
     _topKCtrl.dispose();
     if (_ownsStore) {
@@ -107,6 +112,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _temperature != p.temperature ||
         _topP != p.topP ||
         (_topK ?? 0) != p.topK ||
+        (_presencePenalty - p.presencePenalty).abs() > 0.005 ||
+        (_frequencyPenalty - p.frequencyPenalty).abs() > 0.005 ||
         _timeoutSec != p.timeoutSec ||
         _maxRetries != p.maxRetries;
   }
@@ -122,8 +129,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _temperature = p.temperature;
     _topP = p.topP;
     _topK = p.topK > 0 ? p.topK : null;
+    _presencePenalty = p.presencePenalty;
+    _frequencyPenalty = p.frequencyPenalty;
     _detectedMaxOutput = null;
     _fetchedModels = const <String>[];
+    _modelFilter = '';
+    _modelFilterCtrl.clear();
     _timeoutSec = p.timeoutSec;
     _maxRetries = p.maxRetries;
     _endpointCtrl.text = _draftEndpoint;
@@ -154,6 +165,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
       clearTopP: _topP == null,
       topK: _topK,
       clearTopK: _topK == null,
+      presencePenalty: _presencePenalty,
+      frequencyPenalty: _frequencyPenalty,
       timeoutSec: _timeoutSec,
       maxRetries: _maxRetries,
     );
@@ -884,49 +897,65 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 ),
               ),
               const SizedBox(width: 8),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: (_testingProviderId != null || _saving)
+              OxButton(
+                label: _testing ? '拉取中…' : '拉取上游模型',
+                icon: Icons.cloud_download_outlined,
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: (_testingProviderId != null || _saving)
                     ? null
                     : _runTest,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 2,
-                  ),
-                  child: Text(
-                    _testing ? '拉取中…' : '拉取上游模型',
-                    style: t.typography.label.copyWith(
-                      fontSize: 12.0,
-                      fontWeight: FontWeight.w600,
-                      color: t.colors.brandPrimary,
-                    ),
-                  ),
-                ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Builder(
             builder: (_) {
               final allModels = <String>{
                 ..._fetchedModels,
                 ..._current.models,
               }.toList();
-              final shown = allModels.take(12).toList();
-              return OxChoiceChipGroup<String>(
-                compact: true,
-                items: shown
-                    .map((m) => OxSegmentItem<String>(value: m, label: m))
-                    .toList(),
-                selectedValue: _draftModel,
-                onChanged: (m) {
-                  setState(() {
-                    _draftModel = m;
-                    _modelCtrl.text = m;
-                  });
-                  _saveCurrentProvider();
-                },
+              final q = _modelFilter.trim().toLowerCase();
+              final filtered = q.isEmpty
+                  ? allModels
+                  : allModels
+                        .where((m) => m.toLowerCase().contains(q))
+                        .toList();
+              final shown = filtered.take(24).toList();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (allModels.length > 6) ...[
+                    OxTextField(
+                      hint: '筛选模型（共 ${allModels.length} 个）',
+                      controller: _modelFilterCtrl,
+                      prefixIcon: Icons.search_rounded,
+                      showClearButton: true,
+                      onChanged: (v) => setState(() => _modelFilter = v),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (shown.isEmpty)
+                    Text(
+                      '未找到匹配「$_modelFilter」的模型，可直接在上方输入框填写任意模型 ID',
+                      style: t.typography.topBarSubtitle,
+                    )
+                  else
+                    OxChoiceChipGroup<String>(
+                      compact: true,
+                      items: shown
+                          .map((m) => OxSegmentItem<String>(value: m, label: m))
+                          .toList(),
+                      selectedValue: _draftModel,
+                      onChanged: (m) {
+                        setState(() {
+                          _draftModel = m;
+                          _modelCtrl.text = m;
+                        });
+                        _saveCurrentProvider();
+                      },
+                    ),
+                ],
               );
             },
           ),
@@ -1176,24 +1205,82 @@ class _ProvidersPageState extends State<ProvidersPage> {
             SizedBox(height: sp.md),
             Divider(height: 1, color: c.borderSubtle),
             const SizedBox(height: 12),
+            Text('采样参数预设', style: t.typography.label),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OxButton(
+                  label: '均衡自动',
+                  tone: (_temperature == null && _topP == null)
+                      ? OxButtonTone.tintedCapsule
+                      : OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () {
+                    setState(() {
+                      _temperature = null;
+                      _topP = null;
+                      _presencePenalty = 0.0;
+                      _frequencyPenalty = 0.0;
+                    });
+                    _saveCurrentProvider();
+                  },
+                ),
+                OxButton(
+                  label: '精准严谨',
+                  tone: (_temperature != null && (_temperature! - 0.2).abs() < 0.05)
+                      ? OxButtonTone.tintedCapsule
+                      : OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () {
+                    setState(() {
+                      _temperature = 0.2;
+                      _topP = 0.85;
+                    });
+                    _saveCurrentProvider();
+                  },
+                ),
+                OxButton(
+                  label: '创意发散',
+                  tone: (_temperature != null && (_temperature! - 1.1).abs() < 0.05)
+                      ? OxButtonTone.tintedCapsule
+                      : OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () {
+                    setState(() {
+                      _temperature = 1.1;
+                      _topP = 0.95;
+                    });
+                    _saveCurrentProvider();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    'Temperature',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.cardTitle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  _temperature == null
-                      ? '自动'
-                      : _temperature!.toStringAsFixed(2),
-                  style: t.typography.mono.copyWith(
-                    fontSize: 12.0,
-                    color: c.contentSecondary,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '采样温度 (Temperature)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.cardTitle,
+                      ),
+                      Text(
+                        _temperature == null
+                            ? '跟随模型上游默认值'
+                            : (_temperature! <= 0.35
+                                  ? '低随机性 · 适合代码与事实分析'
+                                  : (_temperature! >= 1.0
+                                        ? '高随机性 · 适合写作与创意发散'
+                                        : '均衡自然 · 适合日常通用对话')),
+                        style: t.typography.topBarSubtitle,
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1207,32 +1294,42 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 ),
               ],
             ),
-            if (_temperature != null)
-              Slider(
+            if (_temperature != null) ...[
+              const SizedBox(height: 6),
+              OxParameterSlider(
+                label: 'Temperature',
                 value: _temperature!.clamp(0.0, 2.0),
                 min: 0.0,
                 max: 2.0,
                 divisions: 40,
+                defaultValue: 0.7,
+                valueLabel: _temperature!.toStringAsFixed(2),
+                lowHint: '0.0 确定保守',
+                highHint: '2.0 高度发散',
                 onChanged: (v) => setState(() => _temperature = v),
                 onChangeEnd: (_) => _saveCurrentProvider(),
               ),
-            const SizedBox(height: 8),
+            ],
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    'Top P',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.cardTitle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  _topP == null ? '自动' : _topP!.toStringAsFixed(2),
-                  style: t.typography.mono.copyWith(
-                    fontSize: 12.0,
-                    color: c.contentSecondary,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '核采样 (Top P)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.cardTitle,
+                      ),
+                      Text(
+                        _topP == null
+                            ? '跟随模型上游默认值'
+                            : '仅从累计概率前 ${(_topP! * 100).round()}% 的词元中采样',
+                        style: t.typography.topBarSubtitle,
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1246,16 +1343,57 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 ),
               ],
             ),
-            if (_topP != null)
-              Slider(
+            if (_topP != null) ...[
+              const SizedBox(height: 6),
+              OxParameterSlider(
+                label: 'Top P',
                 value: _topP!.clamp(0.05, 1.0),
                 min: 0.05,
                 max: 1.0,
                 divisions: 19,
+                defaultValue: 0.95,
+                valueLabel: _topP!.toStringAsFixed(2),
+                lowHint: '0.05 极窄集中',
+                highHint: '1.00 全量候选',
                 onChanged: (v) => setState(() => _topP = v),
                 onChangeEnd: (_) => _saveCurrentProvider(),
               ),
-            const SizedBox(height: 8),
+            ],
+            const SizedBox(height: 10),
+            OxParameterSlider(
+              label: '话题新颖度 (Presence Penalty)',
+              value: _presencePenalty.clamp(-2.0, 2.0),
+              min: -2.0,
+              max: 2.0,
+              divisions: 40,
+              defaultValue: 0.0,
+              valueLabel: _presencePenalty == 0
+                  ? '0.00 (默认)'
+                  : _presencePenalty.toStringAsFixed(2),
+              description: '正值鼓励切入新话题，0 表示不干预上游默认行为',
+              lowHint: '-2.0 聚焦当前',
+              highHint: '+2.0 鼓励新意',
+              onChanged: (v) => setState(() => _presencePenalty = v),
+              onChangeEnd: (_) => _saveCurrentProvider(),
+            ),
+            const SizedBox(height: 10),
+            OxParameterSlider(
+              label: '复读抑制 (Frequency Penalty)',
+              value: _frequencyPenalty.clamp(-2.0, 2.0),
+              min: -2.0,
+              max: 2.0,
+              divisions: 40,
+              defaultValue: 0.0,
+              valueLabel: _frequencyPenalty == 0
+                  ? '0.00 (默认)'
+                  : _frequencyPenalty.toStringAsFixed(2),
+              description: '正值降低高频词重复出现的概率，改善长文复读',
+              lowHint: '-2.0 允许重复',
+              highHint: '+2.0 抑制复读',
+              onChanged: (v) => setState(() => _frequencyPenalty = v),
+              onChangeEnd: (_) => _saveCurrentProvider(),
+            ),
+            const SizedBox(height: 10),
             OxTextField(
               label: 'Top K',
               hint: '留空为自动（OpenAI/Claude 思考模式自动省略）',

@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
@@ -10,6 +11,7 @@ import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
+import 'package:orionekox/features/appearance/widgets/chat_style_panel.dart';
 import 'package:orionekox/features/appearance/widgets/preset_manager_panel.dart';
 import 'package:orionekox/features/appearance/widgets/shader_backdrop_panel.dart';
 import 'package:orionekox/features/appearance/widgets/theme_editor_panel.dart';
@@ -20,6 +22,7 @@ class AppearanceCenterPage extends StatefulWidget {
   const AppearanceCenterPage({
     super.key,
     required this.themeController,
+    this.providers,
     this.skinService,
     this.filePicker,
     this.initialFontScale = 1.0,
@@ -31,6 +34,7 @@ class AppearanceCenterPage extends StatefulWidget {
   });
 
   final OxThemeController themeController;
+  final OxAppProviders? providers;
   final OxThemeSkinService? skinService;
   final OxFilePickerService? filePicker;
   final double initialFontScale;
@@ -575,6 +579,12 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                             config: _draftConfig,
                                             onChanged: _updateDraft,
                                           ),
+                                          if (widget.providers != null) ...[
+                                            const SizedBox(height: 16),
+                                            ChatStylePanel(
+                                              providers: widget.providers!,
+                                            ),
+                                          ],
                                           const SizedBox(height: 16),
                                           ShaderBackdropPanel(
                                             config: _draftConfig,

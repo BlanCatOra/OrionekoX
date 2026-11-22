@@ -109,86 +109,61 @@ class ThemeEditorPanel extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 48,
-                        child: Text('色相', style: sheetTokens.typography.label),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: hsl.hue.clamp(0.0, 360.0),
-                          min: 0,
-                          max: 360,
-                          onChanged: (v) => updateHsl(hsl.withHue(v)),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 42,
-                        child: Text(
-                          '${hsl.hue.round()}°',
-                          textAlign: TextAlign.right,
-                          style: sheetTokens.typography.mono.copyWith(
-                            fontSize: 11.5,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 48,
-                        child: Text('饱和度', style: sheetTokens.typography.label),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: hsl.saturation.clamp(0.0, 1.0),
-                          min: 0,
-                          max: 1,
-                          onChanged: (v) => updateHsl(hsl.withSaturation(v)),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 42,
-                        child: Text(
-                          '${(hsl.saturation * 100).round()}%',
-                          textAlign: TextAlign.right,
-                          style: sheetTokens.typography.mono.copyWith(
-                            fontSize: 11.5,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 48,
-                        child: Text('亮度', style: sheetTokens.typography.label),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: hsl.lightness.clamp(0.0, 1.0),
-                          min: 0,
-                          max: 1,
-                          onChanged: (v) => updateHsl(hsl.withLightness(v)),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 42,
-                        child: Text(
-                          '${(hsl.lightness * 100).round()}%',
-                          textAlign: TextAlign.right,
-                          style: sheetTokens.typography.mono.copyWith(
-                            fontSize: 11.5,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 14),
+                  OxParameterSlider(
+                    label: '色相',
+                    value: hsl.hue.clamp(0.0, 360.0),
+                    min: 0,
+                    max: 360,
+                    valueLabel: '${hsl.hue.round()}°',
+                    activeColor: HSLColor.fromAHSL(1.0, hsl.hue, 0.82, 0.52).toColor(),
+                    trackGradient: const LinearGradient(
+                      colors: <Color>[
+                        Color(0xFFFF3B30),
+                        Color(0xFFFFCC00),
+                        Color(0xFF34C759),
+                        Color(0xFF00C7BE),
+                        Color(0xFF007AFF),
+                        Color(0xFFAF52DE),
+                        Color(0xFFFF3B30),
+                      ],
+                    ),
+                    onChanged: (v) => updateHsl(hsl.withHue(v)),
                   ),
                   const SizedBox(height: 8),
+                  OxParameterSlider(
+                    label: '饱和度',
+                    value: hsl.saturation.clamp(0.0, 1.0),
+                    min: 0,
+                    max: 1,
+                    valueLabel: '${(hsl.saturation * 100).round()}%',
+                    activeColor: previewColor,
+                    trackGradient: LinearGradient(
+                      colors: <Color>[
+                        hsl.withSaturation(0.0).toColor(),
+                        hsl.withSaturation(1.0).toColor(),
+                      ],
+                    ),
+                    onChanged: (v) => updateHsl(hsl.withSaturation(v)),
+                  ),
+                  const SizedBox(height: 8),
+                  OxParameterSlider(
+                    label: '亮度',
+                    value: hsl.lightness.clamp(0.0, 1.0),
+                    min: 0,
+                    max: 1,
+                    valueLabel: '${(hsl.lightness * 100).round()}%',
+                    activeColor: previewColor,
+                    trackGradient: LinearGradient(
+                      colors: <Color>[
+                        hsl.withLightness(0.05).toColor(),
+                        hsl.withLightness(0.50).toColor(),
+                        hsl.withLightness(0.95).toColor(),
+                      ],
+                    ),
+                    onChanged: (v) => updateHsl(hsl.withLightness(v)),
+                  ),
+                  const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
