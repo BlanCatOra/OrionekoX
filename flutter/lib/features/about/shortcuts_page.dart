@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 /// 键盘快捷键。
 ///
@@ -15,11 +16,11 @@ class ShortcutsPage extends StatelessWidget {
   /// 终端画布直接处理的物理按键。
   static const List<(String, String, IconData)> _terminalKeys =
       <(String, String, IconData)>[
-    ('Enter / 小键盘 Enter', '提交当前行', Icons.keyboard_return_rounded),
+    ('Enter / Num', '提交当前行', Icons.keyboard_return_rounded),
     ('Backspace', '删除前一个字符', Icons.backspace_outlined),
     ('Tab', '补全或插入制表符', Icons.keyboard_tab_rounded),
     ('Esc', '发送转义序列', Icons.exit_to_app_rounded),
-    ('↑ / ↓ / ← / →', '方向键与历史浏览', Icons.open_with_rounded),
+    ('↑ ↓ ← →', '方向键与历史浏览', Icons.open_with_rounded),
   ];
 
   /// 终端快捷键盘上的按键。
@@ -144,26 +145,26 @@ class _KeycapBadge extends StatelessWidget {
     final OxThemeTokens t = OxThemeScope.of(context);
     final c = t.colors;
     final isDark = t.brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3.5),
-      decoration: BoxDecoration(
-        color: isDark
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 148),
+      child: OxMaterialBevelFrame(
+        backgroundColor: isDark
             ? c.surfaceMuted.withValues(alpha: 0.92)
-            : Color.lerp(c.surfaceElevated, c.canvas, 0.42),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: c.borderStrong.withValues(alpha: isDark ? 0.46 : 0.36),
-          width: 0.9,
-        ),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        style: t.typography.mono.copyWith(
-          fontSize: 11.5,
-          height: 1.2,
-          fontWeight: FontWeight.w600,
-          color: c.contentPrimary,
+            : Color.lerp(c.surfaceElevated, c.canvas, 0.36)!,
+        borderRadius: 8,
+        isDark: isDark,
+        bottomRimColor: c.borderStrong.withValues(alpha: isDark ? 0.56 : 0.42),
+        padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 4.0),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: t.typography.mono.copyWith(
+            fontSize: 11.5,
+            height: 1.2,
+            fontWeight: FontWeight.w600,
+            color: c.contentPrimary,
+          ),
         ),
       ),
     );

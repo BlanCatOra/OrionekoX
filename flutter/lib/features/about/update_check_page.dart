@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 /// 检查更新。
 ///
@@ -80,46 +82,47 @@ class _UpdateCheckPageState extends State<UpdateCheckPage> {
                 '需要更新时请从发布渠道获取新构建。',
                 style: t.typography.bodyMuted,
               ),
-              if (_checked) ...[
-                SizedBox(height: sp.sm),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: c.surfaceMuted.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: c.borderDefault.withValues(alpha: 0.7),
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 1),
-                        child: Icon(
-                          Icons.info_outline_rounded,
-                          size: 16,
-                          color: c.contentSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '已检查：没有可用的更新源，未做任何网络请求。',
-                          style: t.typography.bodyMuted.copyWith(
-                            color: c.contentPrimary,
-                            fontSize: 12.5,
+              OxAnimatedSize(
+                duration: OxMotionScope.of(context)
+                    .scale(OxMotionSpec.expandCollapseDuration),
+                child: _checked
+                    ? Padding(
+                        padding: EdgeInsets.only(top: sp.sm),
+                        child: OxMaterialBevelFrame(
+                          backgroundColor: c.surfaceSubtle,
+                          borderRadius: 10,
+                          isDark: t.brightness == Brightness.dark,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: Icon(
+                                  Icons.info_outline_rounded,
+                                  size: 16,
+                                  color: c.contentSecondary,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '已检查：没有可用的更新源，未做任何网络请求。',
+                                  style: t.typography.bodyMuted.copyWith(
+                                    color: c.contentPrimary,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
               SizedBox(height: sp.md),
               OxButton(
                 label: '立即检查',

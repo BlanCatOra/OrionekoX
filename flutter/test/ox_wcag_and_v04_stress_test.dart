@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/about/shortcuts_page.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/agent_template_page.dart';
@@ -580,6 +581,54 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(OxSpringStepper), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('BackupPage 导出快照展示高亮 OxCodeBlockCard，ShortcutsPage 倒角键帽零溢出', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final providers = OxAppProviders();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.paperInk),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: MediaQuery(
+                data: const MediaQueryData(textScaler: TextScaler.linear(1.35)),
+                child: BackupPage(providers: providers),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('导出为 .oxbak'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OxCodeBlockCard), findsOneWidget);
+      expect(find.text('snapshot.oxbak'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.obsidianGlass),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: MediaQuery(
+                data: const MediaQueryData(textScaler: TextScaler.linear(1.35)),
+                child: const ShortcutsPage(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Ctrl+C'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

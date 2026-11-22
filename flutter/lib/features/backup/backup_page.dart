@@ -1,9 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 enum ExportScope { all, selectedAgent, settingsOnly }
 
@@ -27,8 +29,9 @@ class _BackupPageState extends State<BackupPage> {
   /// 最近一次预检结果；没有 providers 时为 null。
   OxBackupPreflight? _preflight;
 
-  /// 最近一次导出结果文本。
+  /// 最近一次导出结果文本与真实快照内容。
   String? _exportMessage;
+  String? _lastExportJson;
 
   /// 备份输入框：真实预检与导入都读它。
   final TextEditingController _backupCtrl = TextEditingController();
@@ -43,7 +46,10 @@ class _BackupPageState extends State<BackupPage> {
   void _export() {
     final providers = widget.providers;
     if (providers == null) {
-      setState(() => _exportMessage = '预览模式：未连接真实数据');
+      setState(() {
+        _exportMessage = '预览模式：未连接真实数据';
+        _lastExportJson = null;
+      });
       return;
     }
     final scope = switch (_scope) {
@@ -57,7 +63,19 @@ class _BackupPageState extends State<BackupPage> {
     );
     setState(() {
       _exportMessage = '已生成快照 ${json.length} 字节';
+      _lastExportJson = json;
     });
+  }
+
+  Future<void> _pasteBackupFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text ?? '';
+    if (raw.trim().isEmpty) {
+      if (mounted) OxToast.show(context, '剪贴板为空');
+      return;
+    }
+    _backupCtrl.text = raw;
+    _runPreflight();
   }
 
   /// 执行预检：只读核对，不写入。
@@ -197,6 +215,36 @@ class _BackupPageState extends State<BackupPage> {
                             style: t.typography.bodyMuted,
                           ),
                         ],
+                        if (_lastExportJson != null) ...[
+                          SizedBox(height: sp.sm),
+                          OxCodeBlockCard(
+                            code: _lastExportJson!.length > 640
+                                ? '${_lastExportJson!.substring(0, 640)}\n…'
+                                : _lastExportJson!,
+                            language: 'json',
+                            title: 'snapshot.oxbak',
+                            showLineNumbers: false,
+                            surfaceColor: c.surfaceSubtle,
+                            headerColor: c.surfaceMuted,
+                            borderColor: c.borderDefault,
+                            mutedColor: c.contentSecondary,
+                            copyBadgeBg: c.contentPrimary,
+                            copyBadgeFg: c.surface,
+                            successColor: c.statusSuccess,
+                            monoStyle: t.typography.mono,
+                            labelStyle: t.typography.label,
+                            palette: OxSyntaxPalette.resolve(
+                              brightness: t.brightness,
+                              themeId: t.id,
+                            ),
+                            onCopied: () {
+                              // 复制完整未截断 JSON 快照至剪贴板
+                              Clipboard.setData(
+                                ClipboardData(text: _lastExportJson!),
+                              );
+                            },
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -205,7 +253,24 @@ class _BackupPageState extends State<BackupPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('导入前预检报告', style: t.typography.sectionTitle),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '导入前预检报告',
+                                style: t.typography.sectionTitle,
+                              ),
+                            ),
+                            if (widget.providers != null)
+                              OxButton(
+                                label: '粘贴快照',
+                                icon: Icons.content_paste_rounded,
+                                tone: OxButtonTone.ghost,
+                                size: OxButtonSize.compact,
+                                onPressed: _pasteBackupFromClipboard,
+                              ),
+                          ],
+                        ),
                         SizedBox(height: sp.sm),
                         if (widget.providers == null)
                           const Wrap(
@@ -330,7 +395,7 @@ class _BackupPageState extends State<BackupPage> {
                             ),
                             title: '没有历史备份记录',
                             subtitle: '当前版本不扫描本地备份文件；'
-                                '需要恢复时请用上方「选择备份文件」手动指定。',
+                                '需要恢复时请点上方「粘贴快照」或直接粘贴备份内容预检。',
                             showDivider: false,
                           ),
                   ),

@@ -6,6 +6,7 @@ import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
 import 'package:orionekox/core/services/settings/ox_secret_mask.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 /// 反馈与日志。
 ///
@@ -204,21 +205,19 @@ class _FeedbackLogsPageState extends State<FeedbackLogsPage> {
                   style: t.typography.bodyMuted,
                 ),
                 SizedBox(height: sp.sm),
-                Container(
-                  width: double.infinity,
+                OxMaterialBevelFrame(
+                  backgroundColor: c.surfaceSubtle,
+                  borderRadius: 10,
+                  isDark: t.brightness == Brightness.dark,
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: c.surfaceMuted.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: c.borderDefault.withValues(alpha: 0.7),
-                    ),
-                  ),
-                  child: SelectableText(
-                    report,
-                    style: t.typography.mono.copyWith(
-                      fontSize: 12.0,
-                      height: 1.5,
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: SelectableText(
+                      report,
+                      style: t.typography.mono.copyWith(
+                        fontSize: 12.0,
+                        height: 1.5,
+                      ),
                     ),
                   ),
                 ),
