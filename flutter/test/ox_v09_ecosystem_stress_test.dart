@@ -10,8 +10,10 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/memory/memory_page.dart';
 import 'package:orionekox/features/tools/tools_page.dart';
 
 /// ox_* v0.9.0 三库联调与四主题窄屏大字压力测试。
@@ -247,5 +249,57 @@ void main() {
     expect(find.text('gpt-4.1'), findsOneWidget);
     expect(find.text('1 个会话'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ToolsPage 与 MemoryPage 入栈后提供统一 OxTopBarBackAction 并可正常返回', (
+    tester,
+  ) async {
+    final controller = OxThemeController(OxThemeVariant.paperInk);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: controller,
+          child: Builder(
+            builder: (context) => Scaffold(
+              body: Column(
+                children: <Widget>[
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ToolsPage(providers: providers),
+                      ),
+                    ),
+                    child: const Text('打开工具'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => MemoryPage(providers: providers),
+                      ),
+                    ),
+                    child: const Text('打开记忆'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开工具'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OxTopBarBackAction), findsOneWidget);
+    await tester.tap(find.byType(OxTopBarBackAction));
+    await tester.pumpAndSettle();
+    expect(find.text('打开记忆'), findsOneWidget);
+
+    await tester.tap(find.text('打开记忆'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OxTopBarBackAction), findsOneWidget);
+    await tester.tap(find.byType(OxTopBarBackAction));
+    await tester.pumpAndSettle();
+    expect(find.text('打开工具'), findsOneWidget);
   });
 }

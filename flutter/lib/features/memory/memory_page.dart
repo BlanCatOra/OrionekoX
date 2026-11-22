@@ -262,6 +262,7 @@ class _MemoryPageState extends State<MemoryPage> {
       height: sp.topBarHeight,
       child: Row(
         children: [
+          const OxTopBarBackAction(),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,

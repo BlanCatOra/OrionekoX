@@ -437,31 +437,11 @@ class _ToolsPageState extends State<ToolsPage> {
   Widget _buildTopBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
-    final canPop = Navigator.of(context).canPop();
     final inner = SizedBox(
       height: sp.topBarHeight,
       child: Row(
         children: [
-          if (canPop) ...[
-            Semantics(
-              button: true,
-              label: '返回',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => Navigator.of(context).maybePop(),
-                child: SizedBox(
-                  width: 38,
-                  height: 38,
-                  child: Icon(
-                    Icons.arrow_back_rounded,
-                    size: 21,
-                    color: c.contentPrimary,
-                  ),
-                ),
-              ),
-            ),
-            SizedBox(width: sp.xs),
-          ],
+          const OxTopBarBackAction(),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
