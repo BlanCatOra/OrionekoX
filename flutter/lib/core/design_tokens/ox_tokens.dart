@@ -350,6 +350,26 @@ class OxTypographyTokens {
   }) {
     final factor = fontScale.clamp(0.75, 1.6);
 
+    FontWeight? shiftWeight(FontWeight? baseWeight) {
+      if (bodyFontWeight == null) return baseWeight;
+      final delta = bodyFontWeight.value - FontWeight.w400.value;
+      if (delta == 0) return baseWeight;
+      final baseVal = (baseWeight ?? FontWeight.w400).value;
+      final target = (baseVal + delta).clamp(300, 800);
+      if (target >= 800) return FontWeight.w800;
+      if (target >= 700) return FontWeight.w700;
+      if (target >= 600) return FontWeight.w600;
+      if (target >= 500) return FontWeight.w500;
+      if (target >= 400) return FontWeight.w400;
+      return FontWeight.w300;
+    }
+
+    double? scaleHeight(double? baseHeight) {
+      if (bodyLineHeight == null) return baseHeight;
+      final ratio = (bodyLineHeight / 1.6).clamp(0.75, 1.5);
+      return ((baseHeight ?? 1.45) * ratio).clamp(1.05, 2.2);
+    }
+
     TextStyle applyUi(
       TextStyle s, {
       required bool scaleSize,
@@ -362,8 +382,8 @@ class OxTypographyTokens {
         fontFamily: uiFamily ?? s.fontFamily,
         fontFamilyFallback: uiFallback ?? s.fontFamilyFallback,
         fontSize: scaleSize ? baseSize * factor : baseSize,
-        height: heightOverride ?? s.height,
-        fontWeight: weightOverride ?? s.fontWeight,
+        height: heightOverride ?? scaleHeight(s.height),
+        fontWeight: weightOverride ?? shiftWeight(s.fontWeight),
         color: colorOverride ?? s.color,
       );
     }
@@ -378,10 +398,13 @@ class OxTypographyTokens {
         fontFamily: monoFamily ?? s.fontFamily,
         fontFamilyFallback: monoFallback ?? s.fontFamilyFallback,
         fontSize: scaleSize ? baseSize * factor : baseSize,
+        height: scaleHeight(s.height),
+        fontWeight: shiftWeight(s.fontWeight),
         color: colorOverride ?? s.color,
       );
     }
 
+    final barFactor = factor.clamp(0.9, 1.2);
     return OxTypographyTokens(
       display: applyUi(display, scaleSize: true, colorOverride: inkPrimary),
       pageTitle: applyUi(
@@ -398,12 +421,12 @@ class OxTypographyTokens {
         topBarTitle,
         scaleSize: false,
         colorOverride: inkPrimary,
-      ),
+      ).copyWith(fontSize: (topBarTitle.fontSize ?? 18.0) * barFactor),
       topBarSubtitle: applyUi(
         topBarSubtitle,
         scaleSize: false,
         colorOverride: inkMuted,
-      ),
+      ).copyWith(fontSize: (topBarSubtitle.fontSize ?? 12.0) * barFactor),
       cardTitle: applyUi(cardTitle, scaleSize: true, colorOverride: inkPrimary),
       body: applyUi(
         body,

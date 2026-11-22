@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
 
@@ -14,6 +15,39 @@ class TypographyMotionPanel extends StatelessWidget {
   final OxAppearanceConfig config;
   final void Function(OxAppearanceConfig next) onChanged;
 
+  static const List<({String id, String label, String sample, String? family, List<String> fallback})>
+  _uiFonts = <({String id, String label, String sample, String? family, List<String> fallback})>[
+    (
+      id: 'System',
+      label: '系统无衬线',
+      sample: 'Aa 简洁清晰',
+      family: uiFontFamily,
+      fallback: cjkFontFallback,
+    ),
+    (
+      id: 'Noto Sans SC',
+      label: 'Noto Sans SC',
+      sample: 'Aa 现代黑体',
+      family: 'Noto Sans SC',
+      fallback: cjkFontFallback,
+    ),
+    (
+      id: 'Noto Serif SC',
+      label: 'Noto Serif SC',
+      sample: 'Aa 典雅衬线',
+      family: 'Noto Serif SC',
+      fallback: serifCjkFallback,
+    ),
+  ];
+
+  static const List<({String id, String label, String sample})> _monoFonts =
+      <({String id, String label, String sample})>[
+        (id: 'IBM Plex Mono', label: 'IBM Plex Mono', sample: '0x2A -> fn()'),
+        (id: 'JetBrains Mono', label: 'JetBrains Mono', sample: '0x2A -> fn()'),
+        (id: 'Fira Code', label: 'Fira Code', sample: '0x2A -> fn()'),
+        (id: 'monospace', label: '系统等宽', sample: '0x2A -> fn()'),
+      ];
+
   String? _buildFontAvailabilityNote() {
     final notes = <String>[];
     if (config.customFontPath != null && config.customFontPath!.isNotEmpty) {
@@ -24,11 +58,11 @@ class TypographyMotionPanel extends StatelessWidget {
       notes.add(n.message);
     } else if (config.extensions['unavailableFontPath'] != null) {
       notes.add(
-        '导入界面字体文件不可用（${config.extensions['unavailableFontPath']}），已回退至 IBM Plex Sans',
+        '导入界面字体不可用（${config.extensions['unavailableFontPath']}），已回退默认字体',
       );
     } else if (config.extensions['unavailableUiFont'] != null) {
       notes.add(
-        '未内置界面字体「${config.extensions['unavailableUiFont']}」，已回退至 IBM Plex Sans',
+        '未内置字体「${config.extensions['unavailableUiFont']}」，已回退默认字体',
       );
     }
 
@@ -41,16 +75,173 @@ class TypographyMotionPanel extends StatelessWidget {
       notes.add(n.message);
     } else if (config.extensions['unavailableCodeFontPath'] != null) {
       notes.add(
-        '导入代码字体文件不可用（${config.extensions['unavailableCodeFontPath']}），已回退至等宽回退链',
+        '导入代码字体不可用（${config.extensions['unavailableCodeFontPath']}），已回退等宽字体',
       );
     } else if (config.extensions['unavailableMonoFont'] != null) {
       notes.add(
-        '未内置代码字体「${config.extensions['unavailableMonoFont']}」，已回退至等宽回退链',
+        '未内置代码字体「${config.extensions['unavailableMonoFont']}」，已回退等宽字体',
       );
     }
 
     if (notes.isEmpty) return null;
     return notes.join('；');
+  }
+
+  String _weightLabel(int weight) {
+    if (weight <= 300) return '300 纤细';
+    if (weight <= 400) return '400 常规';
+    if (weight <= 500) return '500 中等';
+    if (weight <= 600) return '600 半粗';
+    return '700 粗体';
+  }
+
+  Future<void> _openUiFontPicker(BuildContext context) async {
+    await OxSheet.show<void>(
+      context,
+      title: '界面字体',
+      child: Builder(
+        builder: (sheetCtx) {
+          final t = OxThemeScope.of(sheetCtx);
+          final c = t.colors;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: _uiFonts.map((f) {
+              final selected = config.uiFontFamily == f.id;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  onChanged(
+                    config.copyWith(
+                      uiFontFamily: f.id,
+                      clearCustomFontPath: true,
+                      extensions: <String, dynamic>{
+                        ...config.extensions,
+                        'unavailableUiFont': null,
+                        'unavailableFontPath': null,
+                      },
+                    ),
+                  );
+                  Navigator.of(sheetCtx).pop();
+                },
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected ? c.accentSoft : c.surfaceSubtle,
+                    borderRadius: t.radius.controlBorderRadius,
+                    border: Border.all(
+                      color: selected ? c.brandPrimary : c.borderDefault,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          f.sample,
+                          style: t.typography.body.copyWith(
+                            fontFamily: f.family,
+                            fontFamilyFallback: f.fallback,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        f.label,
+                        style: t.typography.label.copyWith(
+                          color: selected
+                              ? c.brandPrimary
+                              : c.contentSecondary,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openMonoFontPicker(BuildContext context) async {
+    await OxSheet.show<void>(
+      context,
+      title: '代码字体',
+      child: Builder(
+        builder: (sheetCtx) {
+          final t = OxThemeScope.of(sheetCtx);
+          final c = t.colors;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: _monoFonts.map((f) {
+              final selected = config.monoFontFamily == f.id;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  onChanged(
+                    config.copyWith(
+                      monoFontFamily: f.id,
+                      clearCustomCodeFontPath: true,
+                      extensions: <String, dynamic>{
+                        ...config.extensions,
+                        'unavailableMonoFont': null,
+                        'unavailableCodeFontPath': null,
+                      },
+                    ),
+                  );
+                  Navigator.of(sheetCtx).pop();
+                },
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected ? c.accentSoft : c.surfaceSubtle,
+                    borderRadius: t.radius.controlBorderRadius,
+                    border: Border.all(
+                      color: selected ? c.brandPrimary : c.borderDefault,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          f.sample,
+                          style: t.typography.mono.copyWith(
+                            fontFamily: f.id,
+                            fontFamilyFallback: monoFallback,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        f.label,
+                        style: t.typography.label.copyWith(
+                          color: selected
+                              ? c.brandPrimary
+                              : c.contentSecondary,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -101,55 +292,47 @@ class TypographyMotionPanel extends StatelessWidget {
                   ),
                 ),
               ],
-              SizedBox(height: sp.sm),
-              OxChoiceChipGroup<String>(
-                items: <String>['System', 'Noto Sans SC', 'Noto Serif SC']
-                    .map((f) => OxSegmentItem<String>(value: f, label: '界面: $f'))
-                    .toList(),
-                selectedValue: config.uiFontFamily,
-                onChanged: (f) => onChanged(
-                  config.copyWith(
-                    uiFontFamily: f,
-                    clearCustomFontPath: true,
-                    extensions: <String, dynamic>{
-                      ...config.extensions,
-                      'unavailableUiFont': null,
-                      'unavailableFontPath': null,
-                    },
+              SizedBox(height: sp.xs),
+              OxListTile(
+                title: '界面字体',
+                horizontalPadding: 0,
+                trailing: Text(
+                  config.uiFontFamily,
+                  style: t.typography.bodyMuted,
+                ),
+                showChevron: true,
+                onTap: () => _openUiFontPicker(context),
+              ),
+              OxListTile(
+                title: '代码字体',
+                horizontalPadding: 0,
+                trailing: Text(
+                  config.monoFontFamily,
+                  style: t.typography.mono.copyWith(
+                    color: t.colors.contentSecondary,
                   ),
                 ),
+                showChevron: true,
+                showDivider: false,
+                onTap: () => _openMonoFontPicker(context),
               ),
               SizedBox(height: sp.sm),
-              OxChoiceChipGroup<String>(
-                items: <String>[
-                  'IBM Plex Mono',
-                  'JetBrains Mono',
-                  'Fira Code',
-                  'monospace',
-                ].map((m) => OxSegmentItem<String>(value: m, label: '代码: $m')).toList(),
-                selectedValue: config.monoFontFamily,
-                onChanged: (m) => onChanged(
-                  config.copyWith(
-                    monoFontFamily: m,
-                    clearCustomCodeFontPath: true,
-                    extensions: <String, dynamic>{
-                      ...config.extensions,
-                      'unavailableMonoFont': null,
-                      'unavailableCodeFontPath': null,
-                    },
-                  ),
+              OxParameterSlider(
+                sliderKey: const ValueKey<String>('ox_slider_font_weight'),
+                label: '字重',
+                value: config.fontWeightValue.clamp(300, 700).toDouble(),
+                min: 300,
+                max: 700,
+                divisions: 4,
+                defaultValue: 400,
+                valueLabel: _weightLabel(config.fontWeightValue),
+                lowHint: '300',
+                highHint: '700',
+                onChanged: (v) => onChanged(
+                  config.copyWith(fontWeightValue: ((v / 100).round() * 100)),
                 ),
               ),
-              SizedBox(height: sp.sm),
-              OxSegmentedControl<int>(
-                items: <int>[400, 500, 600]
-                    .map((w) => OxSegmentItem<int>(value: w, label: '字重 $w'))
-                    .toList(),
-                selectedValue: config.fontWeightValue,
-                onChanged: (w) =>
-                    onChanged(config.copyWith(fontWeightValue: w)),
-              ),
-              SizedBox(height: sp.sm),
+              SizedBox(height: sp.xs),
               OxParameterSlider(
                 sliderKey: const ValueKey<String>('ox_slider_font_scale'),
                 label: '字号缩放',
@@ -158,9 +341,8 @@ class TypographyMotionPanel extends StatelessWidget {
                 max: 1.5,
                 defaultValue: 1.0,
                 valueLabel: '${config.fontScale.toStringAsFixed(2)}x',
-                description: '全局调整正文、标题与代码块文字大小（实时预览）',
-                lowHint: '偏小 0.8x',
-                highHint: '大字 1.5×',
+                lowHint: '0.8x',
+                highHint: '1.5x',
                 onChanged: (v) => onChanged(config.copyWith(fontScale: v)),
               ),
               SizedBox(height: sp.xs),
@@ -172,15 +354,14 @@ class TypographyMotionPanel extends StatelessWidget {
                 max: 2.2,
                 defaultValue: 1.6,
                 valueLabel: config.lineHeight.toStringAsFixed(2),
-                description: '控制正文行间距，中文长文建议保持在 1.50–1.75',
-                lowHint: '紧凑 0.8',
-                highHint: '舒展 2.2',
+                lowHint: '0.8',
+                highHint: '2.2',
                 onChanged: (v) => onChanged(config.copyWith(lineHeight: v)),
               ),
             ],
           ),
         ),
-        SizedBox(height: sp.md),
+        const SizedBox(height: 16),
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -188,7 +369,7 @@ class TypographyMotionPanel extends StatelessWidget {
               Text('动效控制', style: t.typography.sectionTitle),
               OxListTile(
                 title: '启用交互动效',
-                subtitle: '页面切换、展开折叠与弹层过渡',
+                horizontalPadding: 0,
                 trailing: OxSwitch(
                   value: config.motionEnabled,
                   semanticLabel: '启用交互动效',
@@ -198,7 +379,7 @@ class TypographyMotionPanel extends StatelessWidget {
               ),
               OxListTile(
                 title: '减弱动态效果',
-                subtitle: '保留状态反馈，移除位移与缩放',
+                horizontalPadding: 0,
                 showDivider: false,
                 trailing: OxSwitch(
                   value: config.reduceMotion,
@@ -216,9 +397,8 @@ class TypographyMotionPanel extends StatelessWidget {
                 divisions: 6,
                 defaultValue: 1.0,
                 valueLabel: '${config.motionScale.toStringAsFixed(1)}x',
-                description: '调节全局过渡节奏，1.0x 为标准时长（转场 280ms / 微交互 150ms）',
-                lowHint: '轻快 0.5x',
-                highHint: '舒缓 2.0x',
+                lowHint: '0.5x',
+                highHint: '2.0x',
                 onChanged: (v) => onChanged(config.copyWith(motionScale: v)),
               ),
             ],

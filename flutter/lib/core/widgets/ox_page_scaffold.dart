@@ -124,6 +124,7 @@ class OxPageScaffold extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.showSubtitle = false,
     this.trailing,
     this.showBack = true,
     this.onBack,
@@ -133,6 +134,7 @@ class OxPageScaffold extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+  final bool showSubtitle;
   final Widget? trailing;
   final bool showBack;
   final VoidCallback? onBack;
@@ -241,18 +243,18 @@ class OxPageScaffold extends StatelessWidget {
     final topPad = MediaQuery.paddingOf(context).top;
 
     final inner = Container(
-      constraints: BoxConstraints(minHeight: 56 + topPad),
+      constraints: BoxConstraints(minHeight: 54 + topPad),
       padding: EdgeInsets.fromLTRB(
         sp.pageHorizontal,
-        topPad + 8,
+        topPad + 6,
         sp.pageHorizontal,
-        8,
+        6,
       ),
       decoration: BoxDecoration(
-        color: c.actionSurface,
+        color: c.canvas,
         border: Border(
           bottom: BorderSide(
-            color: c.borderDefault.withValues(alpha: 0.78),
+            color: c.borderDefault.withValues(alpha: 0.65),
             width: t.components.borderThin,
           ),
         ),
@@ -273,21 +275,15 @@ class OxPageScaffold extends StatelessWidget {
               children: <Widget>[
                 Text(
                   title,
-                  style: t.typography.topBarTitle.copyWith(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    height: 1.25,
-                  ),
+                  style: t.typography.topBarTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 4),
+                if (showSubtitle && subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 2),
                   Text(
                     subtitle!,
                     style: t.typography.topBarSubtitle.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
                       color: c.contentSecondary,
                     ),
                     maxLines: 1,

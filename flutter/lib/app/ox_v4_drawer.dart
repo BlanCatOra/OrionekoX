@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
@@ -28,6 +29,9 @@ class OxV4DrawerPanel extends StatefulWidget {
     required this.onSelectTerminalSession,
     required this.onCreateNewTerminal,
     required this.onClose,
+    this.providers,
+    this.onSelectAgent,
+    this.onManageAgents,
     this.isAnimating = false,
   });
 
@@ -40,6 +44,9 @@ class OxV4DrawerPanel extends StatefulWidget {
   final ValueChanged<int> onSelectTerminalSession;
   final VoidCallback onCreateNewTerminal;
   final VoidCallback onClose;
+  final OxAppProviders? providers;
+  final ValueChanged<String>? onSelectAgent;
+  final VoidCallback? onManageAgents;
   final bool isAnimating;
 
   @override
@@ -158,8 +165,13 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         math.max(media.padding.bottom, media.viewInsets.bottom) + 20.0;
 
     final q = _query.trim().toLowerCase();
+    final activeAgentId =
+        widget.providers?.currentAgentId ??
+        widget.chatRuntime.activeSession.agentId;
     final filteredChats = widget.chatRuntime.sessions.where((s) {
-      if (q.isEmpty) return true;
+      if (q.isEmpty) {
+        return widget.providers == null || s.agentId == activeAgentId;
+      }
       if (s.title.toLowerCase().contains(q)) return true;
       return widget.chatRuntime
           .messagesOf(s.id)
@@ -181,7 +193,16 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final terminalFirst =
         widget.activeDestination == OxV4NavDestination.terminal;
 
-    final chatGroup = _buildChatGroup(t, filteredChats);
+    final agentGroup = widget.providers == null
+        ? null
+        : _buildAgentGroup(t, widget.providers!, activeAgentId);
+    final chatGroup = _buildChatGroup(
+      t,
+      filteredChats,
+      headerTitle: widget.providers == null || q.isNotEmpty
+          ? '近期对话'
+          : '${widget.providers!.resolveAgent(activeAgentId).name} · 对话',
+    );
     final ttyGroup = _buildTerminalGroup(t, filteredTtys);
 
     return Padding(
@@ -287,6 +308,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               animation: Listenable.merge(<Listenable>[
                 widget.chatRuntime,
                 widget.terminalController,
+                if (widget.providers != null) widget.providers!,
               ]),
               builder: (context, _) {
                 final quickLinks = _buildQuickLinksGroup(t);
@@ -295,16 +317,24 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   children: terminalFirst
                       ? [
                           ttyGroup,
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 18),
+                          if (agentGroup != null) ...[
+                            agentGroup,
+                            const SizedBox(height: 16),
+                          ],
                           chatGroup,
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 18),
                           quickLinks,
                         ]
                       : [
+                          if (agentGroup != null) ...[
+                            agentGroup,
+                            const SizedBox(height: 16),
+                          ],
                           chatGroup,
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 18),
                           ttyGroup,
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 18),
                           quickLinks,
                         ],
                 );
@@ -357,13 +387,101 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     );
   }
 
-  Widget _buildChatGroup(OxThemeTokens t, List<OxChatSessionMeta> sessions) {
+  Widget _buildAgentGroup(
+    OxThemeTokens t,
+    OxAppProviders providers,
+    String activeAgentId,
+  ) {
+    final c = t.colors;
+    final agents = providers.agents;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _groupHeader(t, '智能体', '${agents.length}'),
+            ),
+            if (widget.onManageAgents != null)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onManageAgents,
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: c.surface,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: c.borderDefault, width: 0.9),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.add_rounded,
+                    size: 16,
+                    color: c.contentPrimary,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final ag in agents)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.onSelectAgent?.call(ag.id),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ag.id == activeAgentId
+                        ? c.surfaceTinted
+                        : c.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: ag.id == activeAgentId
+                          ? c.brandPrimary.withValues(alpha: 0.45)
+                          : c.borderDefault,
+                    ),
+                  ),
+                  child: Text(
+                    ag.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.label.copyWith(
+                      fontWeight: ag.id == activeAgentId
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: ag.id == activeAgentId
+                          ? c.accentInk
+                          : c.contentPrimary,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildChatGroup(
+    OxThemeTokens t,
+    List<OxChatSessionMeta> sessions, {
+    String headerTitle = '近期对话',
+  }) {
     final c = t.colors;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _groupHeader(t, '近期对话', '${sessions.length}'),
+        _groupHeader(t, headerTitle, '${sessions.length}'),
         const SizedBox(height: 8),
         if (sessions.isEmpty)
           Padding(
@@ -580,22 +698,19 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   Widget _buildQuickLinksGroup(OxThemeTokens t) {
     final c = t.colors;
     const links =
-        <({String label, String hint, IconData icon, OxV4NavDestination dest})>[
+        <({String label, IconData icon, OxV4NavDestination dest})>[
       (
         label: '应用桌面',
-        hint: '日历、待办与轻组件',
         icon: Icons.grid_view_outlined,
         dest: OxV4NavDestination.apps,
       ),
       (
-        label: '设备与跨端',
-        hint: '无线调试与局域网节点',
+        label: '设备管理',
         icon: Icons.devices_rounded,
         dest: OxV4NavDestination.devices,
       ),
       (
-        label: '偏好与设置',
-        hint: '外观、模型与数据隐私',
+        label: '系统设置',
         icon: Icons.settings_outlined,
         dest: OxV4NavDestination.settings,
       ),
@@ -607,6 +722,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         _groupHeader(t, '快捷入口', ''),
         const SizedBox(height: 8),
         Container(
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: c.surface,
             borderRadius: t.radius.controlBorderRadius,
@@ -616,53 +732,26 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             children: [
               for (var i = 0; i < links.length; i++) ...[
                 InkWell(
-                  borderRadius: t.radius.controlBorderRadius,
                   onTap: () => widget.onSelectDestination(links[i].dest),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 11,
+                      vertical: 10,
                     ),
                     child: Row(
                       children: [
-                        Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: c.surfaceMuted,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            links[i].icon,
-                            size: 17,
-                            color: c.contentSecondary,
-                          ),
+                        Icon(
+                          links[i].icon,
+                          size: 18,
+                          color: c.contentSecondary,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                links[i].label,
-                                style: t.typography.body.copyWith(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: c.contentPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 1),
-                              Text(
-                                links[i].hint,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.typography.bodyMuted.copyWith(
-                                  fontSize: 12.0,
-                                  color: c.contentSecondary,
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            links[i].label,
+                            style: t.typography.body.copyWith(
+                              color: c.contentPrimary,
+                            ),
                           ),
                         ),
                         Icon(
@@ -676,21 +765,21 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 ),
                 if (i < links.length - 1)
                   Padding(
-                    padding: const EdgeInsets.only(left: 54, right: 12),
+                    padding: const EdgeInsets.only(left: 40, right: 12),
                     child: SizedBox(
                       height: 1.0,
                       child: ColoredBox(
-                        color: c.borderDefault.withValues(alpha: 0.72),
+                        color: c.borderSubtle,
                       ),
                     ),
                   ),
-                ],
               ],
-            ),
+            ],
           ),
-        ],
-      );
-    }
+        ),
+      ],
+    );
+  }
 
   Widget _buildWorkspaceStatusFooter(OxThemeTokens t) {
     final c = t.colors;

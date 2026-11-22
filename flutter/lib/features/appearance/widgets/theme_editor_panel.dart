@@ -53,6 +53,7 @@ class ThemeEditorPanel extends StatelessWidget {
     required void Function(int hex) onPick,
   }) async {
     String? parseError;
+    HSLColor hsl = HSLColor.fromColor(Color(currentHex));
     await OxSheet.show<void>(
       context,
       title: title,
@@ -64,109 +65,220 @@ class ThemeEditorPanel extends StatelessWidget {
           final hexCtrl = ctrls.first;
           return StatefulBuilder(
             builder: (sheetCtx, setSheetState) {
-          final sheetTokens = OxThemeScope.of(sheetCtx);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: choices.map((c) {
-                  final hex = c['hex']! as int;
-                  final active =
-                      (hex & 0x00FFFFFF) == (currentHex & 0x00FFFFFF);
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      onPick(hex);
-                      Navigator.of(sheetCtx).pop();
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Color(hex),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: active
-                              ? sheetTokens.colors.accent
-                              : const Color(0x44000000),
-                          width: active ? 2 : 1,
+              final sheetTokens = OxThemeScope.of(sheetCtx);
+              final previewColor = hsl.toColor();
+              final previewHex = OxColorParser.toHexRgb(
+                previewColor.toARGB32(),
+              );
+
+              void updateHsl(HSLColor next) {
+                setSheetState(() {
+                  hsl = next;
+                  parseError = null;
+                  hexCtrl.text = OxColorParser.toHexRgb(
+                    next.toColor().toARGB32(),
+                  );
+                });
+              }
+
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    height: 48,
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: previewColor,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: sheetTokens.colors.borderStrong.withValues(
+                          alpha: 0.4,
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (active) ...[
-                            Icon(
-                              Icons.check_rounded,
-                              size: 13,
-                              color: Color(hex).computeLuminance() > 0.36
-                                  ? const Color(0xFF181714)
-                                  : const Color(0xFFF7F9FC),
+                    ),
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      previewHex,
+                      style: sheetTokens.typography.mono.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: previewColor.computeLuminance() > 0.42
+                            ? const Color(0xFF181714)
+                            : const Color(0xFFF7F9FC),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 48,
+                        child: Text('色相', style: sheetTokens.typography.label),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: hsl.hue.clamp(0.0, 360.0),
+                          min: 0,
+                          max: 360,
+                          onChanged: (v) => updateHsl(hsl.withHue(v)),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 42,
+                        child: Text(
+                          '${hsl.hue.round()}°',
+                          textAlign: TextAlign.right,
+                          style: sheetTokens.typography.mono.copyWith(
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 48,
+                        child: Text('饱和度', style: sheetTokens.typography.label),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: hsl.saturation.clamp(0.0, 1.0),
+                          min: 0,
+                          max: 1,
+                          onChanged: (v) => updateHsl(hsl.withSaturation(v)),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 42,
+                        child: Text(
+                          '${(hsl.saturation * 100).round()}%',
+                          textAlign: TextAlign.right,
+                          style: sheetTokens.typography.mono.copyWith(
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 48,
+                        child: Text('亮度', style: sheetTokens.typography.label),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: hsl.lightness.clamp(0.0, 1.0),
+                          min: 0,
+                          max: 1,
+                          onChanged: (v) => updateHsl(hsl.withLightness(v)),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 42,
+                        child: Text(
+                          '${(hsl.lightness * 100).round()}%',
+                          textAlign: TextAlign.right,
+                          style: sheetTokens.typography.mono.copyWith(
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: choices.map((c) {
+                      final hex = c['hex']! as int;
+                      final active =
+                          (hex & 0x00FFFFFF) ==
+                          (previewColor.toARGB32() & 0x00FFFFFF);
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => updateHsl(HSLColor.fromColor(Color(hex))),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Color(hex),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: active
+                                  ? sheetTokens.colors.accent
+                                  : const Color(0x44000000),
+                              width: active ? 2 : 1,
                             ),
-                            const SizedBox(width: 4),
-                          ],
-                          Text(
+                          ),
+                          child: Text(
                             c['name']! as String,
                             style: TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 12.0,
                               fontWeight: FontWeight.w600,
                               color: Color(hex).computeLuminance() > 0.36
                                   ? const Color(0xFF181714)
                                   : const Color(0xFFF7F9FC),
                             ),
                           ),
-                        ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  SizedBox(height: sheetTokens.spacing.md),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: OxTextField(
+                          label: 'HEX 颜色',
+                          hint: '#RRGGBB',
+                          controller: hexCtrl,
+                          mono: true,
+                          onChanged: (raw) {
+                            final parsed = OxColorParser.tryParse(raw);
+                            if (parsed != null) {
+                              setSheetState(() {
+                                hsl = HSLColor.fromColor(parsed);
+                                parseError = null;
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                      SizedBox(width: sheetTokens.spacing.sm),
+                      OxButton(
+                        label: '应用',
+                        tone: OxButtonTone.primary,
+                        onPressed: () {
+                          final parsed = OxColorParser.tryParse(hexCtrl.text);
+                          if (parsed == null) {
+                            setSheetState(() {
+                              parseError = '请输入合法 HEX（如 #9E3B24）';
+                            });
+                            return;
+                          }
+                          onPick(parsed.toARGB32());
+                          Navigator.of(sheetCtx).pop();
+                        },
+                      ),
+                    ],
+                  ),
+                  if (parseError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      parseError!,
+                      style: sheetTokens.typography.bodyMuted.copyWith(
+                        color: sheetTokens.colors.danger,
                       ),
                     ),
-                  );
-                }).toList(),
-              ),
-              SizedBox(height: sheetTokens.spacing.md),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: OxTextField(
-                      label: 'HEX 颜色',
-                      hint: '#RRGGBB 或 #AARRGGBB',
-                      controller: hexCtrl,
-                      mono: true,
-                    ),
-                  ),
-                  SizedBox(width: sheetTokens.spacing.sm),
-                  OxButton(
-                    label: '应用',
-                    tone: OxButtonTone.primary,
-                    onPressed: () {
-                      final parsed = OxColorParser.tryParse(hexCtrl.text);
-                      if (parsed == null) {
-                        setSheetState(() {
-                          parseError = '请输入合法 HEX（如 #9E3B24）';
-                        });
-                        return;
-                      }
-                      onPick(parsed.toARGB32());
-                      Navigator.of(sheetCtx).pop();
-                    },
-                  ),
+                  ],
                 ],
-              ),
-              if (parseError != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  parseError!,
-                  style: sheetTokens.typography.bodyMuted.copyWith(
-                    color: sheetTokens.colors.danger,
-                  ),
-                ),
-              ],
-            ],
-          );
+              );
             },
           );
         },
@@ -369,13 +481,8 @@ class ThemeEditorPanel extends StatelessWidget {
             max: 32,
             defaultValue: 14.0,
             valueLabel: '${config.customRadius.round()}dp',
-            description: config.customRadius <= 6
-                ? '直角利落，适合紧凑信息与终端风格'
-                : (config.customRadius <= 18
-                    ? '温润均衡，适合卡片与表单日常阅读'
-                    : '柔和圆润，强化浮层与胶囊质感'),
-            lowHint: '直角 0dp',
-            highHint: '圆润 32dp',
+            lowHint: '0dp',
+            highHint: '32dp',
             activeColor: sliderColor,
             onChanged: (v) => onChanged(config.copyWith(customRadius: v)),
           ),
@@ -390,13 +497,8 @@ class ThemeEditorPanel extends StatelessWidget {
             max: 1.5,
             defaultValue: 1.0,
             valueLabel: '${config.customSpacingScale.toStringAsFixed(2)}x',
-            description: config.customSpacingScale < 0.9
-                ? '紧凑排版，同屏显示更多内容'
-                : (config.customSpacingScale <= 1.12
-                    ? '标准留白，平衡密度与舒适度'
-                    : '宽松留白，减少长文阅读压迫感'),
-            lowHint: '紧凑 0.7×',
-            highHint: '宽松 1.5×',
+            lowHint: '0.7×',
+            highHint: '1.5×',
             activeColor: sliderColor,
             onChanged: (v) => onChanged(config.copyWith(customSpacingScale: v)),
           ),

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -12,28 +13,29 @@ class SessionSettingsPage extends StatefulWidget {
     super.key,
     this.providers,
     this.runtime,
+    this.onOpenProviders,
   });
 
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
+  final VoidCallback? onOpenProviders;
 
   @override
   State<SessionSettingsPage> createState() => _SessionSettingsPageState();
 }
 
 class _SessionSettingsPageState extends State<SessionSettingsPage> {
+  late final TextEditingController _titleCtrl;
   String _model = '';
   String _agentId = 'ox';
-  double _temp = 0.3;
-  int _maxOutputTokens = 4096;
-  String _memoryScope = '全局 + 本会话';
-  bool _allowShell = false;
+  String _memoryScope = '全局';
 
   @override
   void initState() {
     super.initState();
     final rt = widget.runtime;
     final pv = widget.providers;
+    _titleCtrl = TextEditingController(text: rt?.activeSession.title ?? '新对话');
     if (rt != null) {
       _model = rt.activeSession.modelOverride;
       _agentId = rt.activeSession.agentId;
@@ -42,17 +44,27 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     }
   }
 
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
   List<String> _resolveAvailableModels() {
     final pv = widget.providers;
     if (pv == null) return const <String>[];
     final agent = pv.resolveAgent(_agentId);
-    final boundProvider = pv.resolveProviderForAgent(agent);
+    final configuredProviders = pv.providers.where(
+      (p) =>
+          p.isConfigured &&
+          (p.id != 'ollama_local' || pv.activeProviderId == 'ollama_local'),
+    );
     final models = <String>{
       if (agent.model.trim().isNotEmpty) agent.model.trim(),
-      ...(boundProvider?.models ?? const <String>[]),
+      for (final p in configuredProviders) ...p.models,
       if (_model.trim().isNotEmpty) _model.trim(),
     };
-    return models.toList();
+    return models.where((m) => m.trim().isNotEmpty).toList();
   }
 
   void _applyModelOverride(String nextModel) {
@@ -60,156 +72,114 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     widget.runtime?.updateActiveSessionBinding(modelOverride: nextModel);
     OxToast.show(
       context,
-      nextModel.isEmpty
-          ? '已恢复跟随智能体默认模型，下一条消息起生效'
-          : '已切换为 $nextModel，下一条消息起生效',
+      nextModel.isEmpty ? '已恢复跟随默认模型' : '已切换为 $nextModel',
       tone: OxToastTone.info,
     );
   }
 
-  String _temperatureHint(double temp) {
-    if (temp <= 0.25) {
-      return '低随机性：输出更严谨一致，适合代码排查与事实检索';
-    }
-    if (temp <= 0.65) {
-      return '均衡模式：兼顾准确性与自然表达，适合日常对话';
-    }
-    return '高随机性：回答更发散多变，适合创意构思';
+  bool _isToolEnabled(String toolName) {
+    final reg = widget.providers?.toolRegistry;
+    if (reg == null) return false;
+    final tool = reg.byName(toolName);
+    if (tool == null) return false;
+    return tool.enabled && tool.policy != OxToolPolicy.deny;
   }
 
-  void _applyAgentBinding(String nextAgentId) {
-    setState(() {
-      _agentId = nextAgentId;
-      final available = _resolveAvailableModels();
-      if (_model.isNotEmpty && !available.contains(_model)) {
-        _model = '';
-      }
-    });
-    widget.providers?.setAgent(nextAgentId);
-    widget.runtime?.updateActiveSessionBinding(
-      agentId: nextAgentId,
-      modelOverride: _model,
+  void _toggleTool(String toolName, bool enabled) {
+    final reg = widget.providers?.toolRegistry;
+    if (reg == null) return;
+    final existing = reg.byName(toolName);
+    if (existing == null) return;
+    reg.upsert(
+      existing.copyWith(
+        enabled: enabled,
+        policy: enabled
+            ? (existing.policy == OxToolPolicy.deny
+                ? OxToolPolicy.ask
+                : existing.policy)
+            : OxToolPolicy.deny,
+      ),
     );
+    setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final agents = widget.providers?.agents ?? const <OxAgentSummary>[];
+    final pv = widget.providers;
+    final rt = widget.runtime;
+    final agent = pv?.resolveAgent(_agentId);
     final providerModels = _resolveAvailableModels();
     final modelChoices = <String>['', ...providerModels];
+    final builtinKeys = const <({String id, String label})>[
+      (id: 'memory_add', label: '写入记忆'),
+      (id: 'desk_note_add', label: '创建应用便签'),
+      (id: 'workspace_write', label: '写入工作区文件'),
+      (id: 'shell_exec', label: '执行本地 Shell'),
+    ];
 
     return OxPageScaffold(
       title: '会话设置',
-      subtitle: '仅覆盖当前会话参数',
       children: [
-        if (agents.isNotEmpty) ...[
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('绑定智能体 (Agent)', style: t.typography.sectionTitle),
-                SizedBox(height: sp.sm),
-                OxChoiceChipGroup<String>(
-                  items: agents
-                      .map(
-                        (ag) => OxSegmentItem<String>(
-                          value: ag.id,
-                          label: ag.name,
-                        ),
-                      )
-                      .toList(),
-                  selectedValue: _agentId,
-                  onChanged: _applyAgentBinding,
-                ),
-              ],
-            ),
-          ),
-          SizedBox(height: sp.md),
-        ],
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('模型覆盖', style: t.typography.sectionTitle),
-              const SizedBox(height: 2),
-              Text(
-                '切换后仅对当前会话的下一条消息生效',
-                style: t.typography.topBarSubtitle,
-              ),
+              Text('会话名称', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
-              OxChoiceChipGroup<String>(
-                items: modelChoices
-                    .map(
-                      (m) => OxSegmentItem<String>(
-                        value: m,
-                        label: m.isEmpty ? '跟随 Agent 默认' : m,
-                      ),
-                    )
-                    .toList(),
-                selectedValue: _model,
-                onChanged: _applyModelOverride,
-              ),
-              SizedBox(height: sp.md),
-              OxParameterSlider(
-                label: '温度参数',
-                value: _temp,
-                min: 0.0,
-                max: 1.0,
-                divisions: 20,
-                defaultValue: 0.30,
-                valueLabel: _temp.toStringAsFixed(2),
-                description: _temperatureHint(_temp),
-                lowHint: '严谨 0.0',
-                highHint: '创意 1.0',
-                onChanged: (v) => setState(() => _temp = v),
-              ),
-              const SizedBox(height: 12),
-              Divider(height: 1, color: t.colors.borderSubtle),
-              const SizedBox(height: 12),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('单次输出上限', style: t.typography.cardTitle),
-                        const SizedBox(height: 2),
-                        Text(
-                          '限制单条回复的最大 Token 预算',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.bodyMuted.copyWith(fontSize: 12.0),
-                        ),
-                      ],
+                    child: OxTextField(
+                      controller: _titleCtrl,
+                      hint: '输入会话标题',
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  OxSpringStepper(
-                    value: _maxOutputTokens,
-                    min: 1024,
-                    max: 16384,
-                    step: 1024,
-                    formatValue: (v) => '${v ~/ 1024}K',
-                    surfaceColor: t.colors.surfaceSubtle,
-                    buttonColor: t.colors.surface,
-                    borderColor: t.colors.borderDefault,
-                    foregroundColor: t.colors.contentPrimary,
-                    accentColor: t.colors.brandPrimary,
-                    disabledColor:
-                        t.colors.contentSecondary.withValues(alpha: 0.35),
-                    valueStyle: t.typography.mono.copyWith(
-                      fontSize: 12.2,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    minValueWidth: 52,
-                    semanticLabel: '单次输出 Token 上限',
-                    onChanged: (next) =>
-                        setState(() => _maxOutputTokens = next),
+                  SizedBox(width: sp.sm),
+                  OxButton(
+                    label: '保存',
+                    tone: OxButtonTone.primary,
+                    onPressed: () {
+                      final trimmed = _titleCtrl.text.trim();
+                      if (trimmed.isEmpty) return;
+                      rt?.renameActiveSession(trimmed);
+                      OxToast.show(context, '已保存会话名称');
+                    },
                   ),
                 ],
               ),
+              if (agent != null) ...[
+                SizedBox(height: sp.md),
+                Divider(height: 1, color: t.colors.borderSubtle),
+                SizedBox(height: sp.sm),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '所属智能体',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.bodyMuted,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        agent.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: t.typography.body.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -220,21 +190,46 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Icons.psychology_outlined,
-                    size: 18,
-                    color: t.colors.contentSecondary,
-                  ),
-                  const SizedBox(width: 8),
                   Expanded(
-                    child: Text('记忆检索范围', style: t.typography.cardTitle),
+                    child: Text('会话模型', style: t.typography.sectionTitle),
                   ),
+                  if (widget.onOpenProviders != null)
+                    OxButton(
+                      label: '推理参数',
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: widget.onOpenProviders,
+                    ),
                 ],
               ),
               SizedBox(height: sp.sm),
+              OxChoiceChipGroup<String>(
+                scrollable: false,
+                compact: true,
+                items: modelChoices
+                    .map(
+                      (m) => OxSegmentItem<String>(
+                        value: m,
+                        label: m.isEmpty ? '跟随默认' : m,
+                      ),
+                    )
+                    .toList(),
+                selectedValue: _model,
+                onChanged: _applyModelOverride,
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('记忆范围', style: t.typography.sectionTitle),
+              SizedBox(height: sp.sm),
               OxGlassSegmentedTrack<String>(
                 options: const <OxGlassSegmentOption<String>>[
-                  OxGlassSegmentOption(value: '全局 + 本会话', label: '全局 + 本会话'),
+                  OxGlassSegmentOption(value: '全局', label: '全局'),
                   OxGlassSegmentOption(value: '仅本会话', label: '仅本会话'),
                 ],
                 selectedValue: _memoryScope,
@@ -254,25 +249,50 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
             ],
           ),
         ),
-        SizedBox(height: sp.md),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: OxListTile(
-            leading: Icon(
-              Icons.terminal_rounded,
-              size: 20,
-              color: t.colors.contentSecondary,
-            ),
-            title: '工具白名单：shell_runner',
-            subtitle: _allowShell ? '允许本会话执行终端命令' : '已禁止',
-            showDivider: false,
-            trailing: OxSwitch(
-              value: _allowShell,
-              semanticLabel: '允许终端命令工具',
-              onChanged: (v) => setState(() => _allowShell = v),
+        if (pv != null) ...[
+          SizedBox(height: sp.md),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < builtinKeys.length; i++)
+                  OxListTile(
+                    title: builtinKeys[i].label,
+                    showDivider: i < builtinKeys.length - 1,
+                    trailing: OxSwitch(
+                      value: _isToolEnabled(builtinKeys[i].id),
+                      semanticLabel: builtinKeys[i].label,
+                      onChanged: (v) => _toggleTool(builtinKeys[i].id, v),
+                    ),
+                  ),
+              ],
             ),
           ),
-        ),
+        ],
+        if (rt != null) ...[
+          SizedBox(height: sp.md),
+          OxCard(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '当前会话 ${rt.messages.length} 条消息',
+                    style: t.typography.body,
+                  ),
+                ),
+                OxButton(
+                  label: '压缩上下文',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () {
+                    final res = rt.compactLocalSessionHistory(keepRecent: 4);
+                    OxToast.show(context, res.message);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

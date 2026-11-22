@@ -87,7 +87,7 @@ class WallpaperPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text('壁纸与裁切', style: t.typography.sectionTitle)),
+              Expanded(child: Text('背景与壁纸', style: t.typography.sectionTitle)),
               OxButton(
                 label: '从相册选图',
                 tone: OxButtonTone.ghost,
@@ -142,33 +142,22 @@ class WallpaperPanel extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ],
-          SizedBox(height: sp.sm),
-          Text('裁切区域', style: t.typography.label),
-          SizedBox(height: sp.xs),
-          OxSegmentedControl<OxWallpaperCropMode>(
-            items: const <OxSegmentItem<OxWallpaperCropMode>>[
-              OxSegmentItem(value: OxWallpaperCropMode.center, label: '居中裁切'),
-              OxSegmentItem(value: OxWallpaperCropMode.topFocus, label: '顶部对齐'),
-              OxSegmentItem(value: OxWallpaperCropMode.fullFit, label: '完整适应'),
-            ],
-            selectedValue: config.wallpaperCrop,
-            onChanged: (mode) =>
-                onChanged(config.copyWith(wallpaperCrop: mode)),
-          ),
-          SizedBox(height: sp.sm),
-          Text('按页面覆盖', style: t.typography.label),
+          SizedBox(height: sp.md),
+          Text('作用范围', style: t.typography.label),
           SizedBox(height: sp.xs),
           OxSegmentedControl<String>(
             items: const <OxSegmentItem<String>>[
               OxSegmentItem(value: '全局生效', label: '全局生效'),
-              OxSegmentItem(value: '仅首页与对话', label: '仅首页与对话'),
-              OxSegmentItem(value: '按页面独立', label: '按页面独立'),
+              OxSegmentItem(value: '仅对话页', label: '仅对话页'),
             ],
-            selectedValue: config.wallpaperPageOverride,
+            selectedValue: config.wallpaperPageOverride == '仅对话页' ||
+                    config.wallpaperPageOverride == '仅首页与对话'
+                ? '仅对话页'
+                : '全局生效',
             onChanged: (scope) =>
                 onChanged(config.copyWith(wallpaperPageOverride: scope)),
           ),
-          SizedBox(height: sp.sm),
+          SizedBox(height: sp.md),
           OxParameterSlider(
             sliderKey: const ValueKey<String>('ox_slider_bg_intensity'),
             label: '背景强度',
@@ -177,9 +166,8 @@ class WallpaperPanel extends StatelessWidget {
             max: 1.0,
             defaultValue: 1.0,
             valueLabel: '${(config.backgroundIntensity * 100).round()}%',
-            description: '控制底纹或自定义壁纸的显影浓度，调低可获得更纯粹的阅读画布',
-            lowHint: '纯底 0%',
-            highHint: '完整 100%',
+            lowHint: '0%',
+            highHint: '100%',
             onChanged: (v) =>
                 onChanged(config.copyWith(backgroundIntensity: v)),
           ),
@@ -192,9 +180,8 @@ class WallpaperPanel extends StatelessWidget {
             max: 40,
             defaultValue: 0.0,
             valueLabel: '${config.wallpaperBlur.round()}',
-            description: '柔化背景图片纹理，避免复杂背景干扰前景文字阅读',
-            lowHint: '清晰 0',
-            highHint: '柔和 40',
+            lowHint: '0',
+            highHint: '40',
             onChanged: (v) => onChanged(config.copyWith(wallpaperBlur: v)),
           ),
           SizedBox(height: sp.xs),
@@ -206,9 +193,8 @@ class WallpaperPanel extends StatelessWidget {
             max: 1.0,
             defaultValue: 0.0,
             valueLabel: '${(config.wallpaperDim * 100).round()}%',
-            description: '在背景层之上叠加压暗遮罩，提升浅色文字在亮图上的对比度',
-            lowHint: '无遮罩 0%',
-            highHint: '深压暗 100%',
+            lowHint: '0%',
+            highHint: '100%',
             onChanged: (v) => onChanged(config.copyWith(wallpaperDim: v)),
           ),
         ],

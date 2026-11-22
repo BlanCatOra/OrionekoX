@@ -15,7 +15,7 @@ class OxParameterSlider extends StatelessWidget {
     required this.max,
     required this.onChanged,
     required this.valueLabel,
-    required this.description,
+    this.description = '',
     this.divisions,
     this.defaultValue,
     this.sliderKey,
@@ -128,15 +128,15 @@ class OxParameterSlider extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 4),
-        Text(
-          description,
-          style: t.typography.bodyMuted.copyWith(
-            fontSize: 12.5,
-            color: c.contentSecondary,
-            height: 1.42,
+        if (description.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 4),
+          Text(
+            description,
+            style: t.typography.bodyMuted.copyWith(
+              color: c.contentSecondary,
+            ),
           ),
-        ),
+        ],
         const SizedBox(height: 2),
         SliderTheme(
           data: SliderTheme.of(context).copyWith(

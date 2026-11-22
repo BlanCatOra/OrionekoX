@@ -21,6 +21,7 @@ class OxTextField extends StatefulWidget {
     this.mono = false,
     this.showClearButton = false,
     this.prefixIcon,
+    this.keyboardType,
   });
 
   final String? label;
@@ -37,6 +38,7 @@ class OxTextField extends StatefulWidget {
   final bool mono;
   final bool showClearButton;
   final IconData? prefixIcon;
+  final TextInputType? keyboardType;
 
   @override
   State<OxTextField> createState() => _OxTextFieldState();
@@ -162,6 +164,7 @@ class _OxTextFieldState extends State<OxTextField> {
             child: TextFormField(
               controller: widget.controller,
               initialValue: controllerOrInitial(),
+              keyboardType: widget.keyboardType,
               onChanged: (v) {
                 widget.onChanged?.call(v);
                 if (widget.showClearButton) setState(() {});

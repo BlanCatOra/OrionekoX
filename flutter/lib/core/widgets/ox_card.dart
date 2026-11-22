@@ -170,7 +170,6 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
           duration: motion.microDuration,
           curve: OxMotionSpec.microCurve,
           width: double.infinity,
-          padding: effectivePadding,
           decoration: BoxDecoration(
             color: cardBg,
             borderRadius: t.radius.cardBorderRadius,
@@ -180,7 +179,13 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
             ),
             boxShadow: t.resolvedCardShadows,
           ),
-          child: widget.child,
+          child: ClipRRect(
+            borderRadius: t.radius.cardBorderRadius,
+            child: Padding(
+              padding: effectivePadding,
+              child: widget.child,
+            ),
+          ),
         ),
       );
     }

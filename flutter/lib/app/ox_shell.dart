@@ -15,6 +15,7 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
+import 'package:orionekox/core/services/settings/ox_display_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -39,7 +40,6 @@ import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/attachments_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
-import 'package:orionekox/features/chat/widgets/ox_acoustic_call_sheet.dart';
 import 'package:orionekox/features/chat/message_branches_page.dart';
 import 'package:orionekox/features/chat/message_detail_page.dart';
 import 'package:orionekox/features/chat/quote_forward_page.dart';
@@ -125,6 +125,12 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    widget.providers.ensureBuiltinTools();
+    unawaited(
+      OxDisplayService.setPreferredRefreshRate(
+        widget.providers.preferredRefreshRate,
+      ),
+    );
     _chatRuntime = OxChatRuntimeController(
       appProviders: widget.providers,
       persistence: widget.providers.persistence,
@@ -501,11 +507,29 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _selectChatSession(String id) {
     _chatRuntime.switchSession(id);
+    final sessionAgent = _chatRuntime.activeSession.agentId;
+    if (sessionAgent.isNotEmpty) {
+      widget.providers.setAgent(sessionAgent);
+    }
+    _selectDestination(OxV4NavDestination.chat);
+  }
+
+  void _selectAgent(String agentId) {
+    widget.providers.setAgent(agentId);
+    final matching = _chatRuntime.sessions.where((s) => s.agentId == agentId);
+    if (matching.isNotEmpty) {
+      _chatRuntime.switchSession(matching.first.id);
+    } else {
+      _chatRuntime.createSession('新对话', agentId: agentId);
+    }
     _selectDestination(OxV4NavDestination.chat);
   }
 
   void _createNewChat() {
-    _chatRuntime.createSession('新对话');
+    _chatRuntime.createSession(
+      '新对话',
+      agentId: widget.providers.currentAgentId,
+    );
     _selectDestination(OxV4NavDestination.chat);
     setState(() => _focusChatEpoch += 1);
   }
@@ -647,15 +671,53 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                 ? Brightness.light
                                 : Brightness.dark,
                       ),
-                      child: OxPaperBackdrop(
-                        intensity: widget.providers.effectiveBackgroundIntensity(
-                          _currentPageWallpaperKey,
-                        ),
-                        preset: widget.providers.wallpaperPreset,
-                        customImagePath: widget.providers.customWallpaperPath,
-                        blurRadius: widget.providers.wallpaperBlurRadius,
-                        showBotanical: !isDarkTerminal,
-                        child: Scaffold(
+                      child: Builder(
+                        builder: (backdropCtx) {
+                          final committedCfg =
+                              widget.providers.themeController.committedConfig;
+                          final wpScope =
+                              committedCfg?.wallpaperPageOverride ??
+                                  widget.providers.wallpaperScope;
+                          final chatOnly =
+                              wpScope == '仅对话页' ||
+                              wpScope == '仅首页与对话' ||
+                              wpScope == 'chat';
+                          final wpAllowed =
+                              !chatOnly ||
+                              (_activeDestination == OxV4NavDestination.chat &&
+                                  !overlaySecondary);
+                          final wpPath = wpAllowed
+                              ? ((committedCfg?.customWallpaperPath != null &&
+                                      committedCfg!
+                                          .customWallpaperPath!.isNotEmpty)
+                                  ? committedCfg.customWallpaperPath!
+                                  : widget.providers.customWallpaperPath)
+                              : '';
+                          final wpPreset = wpAllowed
+                              ? (committedCfg?.wallpaperPreset ??
+                                  widget.providers.wallpaperPreset)
+                              : '纯色无图';
+                          final wpIntensity = wpAllowed
+                              ? (committedCfg?.backgroundIntensity ??
+                                  widget.providers.effectiveBackgroundIntensity(
+                                    _currentPageWallpaperKey,
+                                  ))
+                              : 0.0;
+                          final wpBlur = wpAllowed
+                              ? (committedCfg?.wallpaperBlur ??
+                                  widget.providers.wallpaperBlurRadius)
+                              : 0.0;
+                          final wpDim = wpAllowed
+                              ? (committedCfg?.wallpaperDim ?? 0.0)
+                              : 0.0;
+                          return OxPaperBackdrop(
+                            intensity: wpIntensity,
+                            preset: wpPreset,
+                            customImagePath: wpPath,
+                            blurRadius: wpBlur,
+                            dimOpacity: wpDim,
+                            showBotanical: !isDarkTerminal,
+                            child: Scaffold(
                           backgroundColor: const Color(0x00000000),
                           resizeToAvoidBottomInset: false,
                           extendBodyBehindAppBar: true,
@@ -1179,6 +1241,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                   chatRuntime: _chatRuntime,
                                                   terminalController:
                                                       _terminalController,
+                                                  providers: widget.providers,
+                                                  onSelectAgent: _selectAgent,
+                                                  onManageAgents: () {
+                                                    _closeDrawer();
+                                                    widget.router.pushSubRoute(
+                                                      OxSubRouteId
+                                                          .agentWorkspace,
+                                                    );
+                                                  },
                                                   isAnimating:
                                                       _drawerCtrl.isAnimating ||
                                                           _draggingDrawer,
@@ -1206,6 +1277,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             ],
                           ),
                         ),
+                      );
+                        },
                       ),
                     ),
                   ),
@@ -1383,30 +1456,51 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             children: [
               leftControl,
               const Spacer(),
-              Semantics(
-                button: true,
-                label: '更多操作',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(22),
-                  onTap: _moreMenuOpen ? _closeMoreMenu : _openMoreMenu,
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(
-                      child: Transform.translate(
-                        offset: const Offset(0, 1),
+              if (_activeDestination == OxV4NavDestination.settings)
+                Semantics(
+                  button: true,
+                  label: '全局搜索',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: () => widget.router.pushSubRoute(OxSubRouteId.search),
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Center(
                         child: Icon(
-                          Icons.more_horiz_rounded,
-                          size: 22,
-                          color: isDarkTerminal
-                              ? fgColor
-                              : c.contentPrimary.withValues(alpha: 0.78),
+                          Icons.search_rounded,
+                          size: 21,
+                          color: c.contentPrimary.withValues(alpha: 0.78),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else if (_activeDestination != OxV4NavDestination.apps)
+                Semantics(
+                  button: true,
+                  label: '更多操作',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: _moreMenuOpen ? _closeMoreMenu : _openMoreMenu,
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Center(
+                        child: Transform.translate(
+                          offset: const Offset(0, 1),
+                          child: Icon(
+                            Icons.more_horiz_rounded,
+                            size: 22,
+                            color: isDarkTerminal
+                                ? fgColor
+                                : c.contentPrimary.withValues(alpha: 0.78),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
             ],
           ),
         ],
@@ -1436,17 +1530,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }),
-        _popoverMenuItem(t, '上下文治理', '', itemFg, () {
+        _popoverMenuItem(t, '上下文压缩', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.contextGovernance);
         }),
-        _popoverMenuItem(t, '语音通话视图', '', itemFg, () {
-          OxAcousticCallSheet.show(
-            context,
-            agentName: _chatRuntime.activeAgentLabel,
-            callSequence: _chatRuntime.sessions.length,
-          );
-        }),
-        _popoverMenuItem(t, '全部会话与磁带', '', itemFg, () {
+        _popoverMenuItem(t, '会话历史', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessions);
         }),
         Divider(height: 8, color: menuBorder),
@@ -1472,18 +1559,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           widget.router.pushSubRoute(OxSubRouteId.fileTransfer);
         }),
       ]);
-    } else if (dest == OxV4NavDestination.apps) {
-      items.addAll([
-        _popoverMenuItem(t, '生活记录库', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.lifeHub);
-        }),
-        _popoverMenuItem(t, '资料与收藏', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.lifeCollection);
-        }),
-        _popoverMenuItem(t, '记忆系统', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.memoryWorkbench);
-        }),
-      ]);
     } else if (dest == OxV4NavDestination.devices) {
       items.addAll([
         _popoverMenuItem(t, '输入 6 位码配对', '', itemFg, _openDevicePairing),
@@ -1496,13 +1571,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       ]);
     } else {
       items.addAll([
-        _popoverMenuItem(t, '外观中心', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.appearanceHub);
-        }),
-        _popoverMenuItem(t, '开发者诊断', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.diagnostics);
-        }),
-        Divider(height: 8, color: menuBorder),
         _popoverMenuItem(
           t,
           '全局搜索',
@@ -1664,8 +1732,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                   child: Text(
                     'Ox',
                     style: t.typography.topBarTitle.copyWith(
-                      fontFamily: displayFontFamily,
-                      fontFamilyFallback: serifCjkFallback,
                       fontSize: 22,
                       fontWeight: FontWeight.w700,
                       color: c.inkPrimary,
@@ -1772,7 +1838,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final motion = widget.providers.motion;
     final reduceMotion = !motion.enabled || motion.reduceMotion;
     final activeProvider = widget.providers.activeProvider;
-    final providerReady = activeProvider?.isConfigured ?? false;
+    final providerReady = widget.providers.hasConfiguredProvider;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Stack(
@@ -1875,10 +1941,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     children: [
                       OxListTile(
                         leading: _settingsIcon(t, Icons.key_outlined),
-                        title: '模型与 API 密钥',
-                        subtitle: activeProvider == null
-                            ? null
-                            : '${activeProvider.name} · ${activeProvider.selectedModel}',
+                        title: '模型与服务商',
+                        subtitle: providerReady && activeProvider != null
+                            ? '${activeProvider.name} · ${activeProvider.selectedModel}'
+                            : null,
                         trailing: OxBadge(
                           label: providerReady ? '已就绪' : '待配置',
                           tone: providerReady
@@ -1902,14 +1968,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.extension_outlined),
-                        title: '工具、MCP 与执行链',
+                        title: '工具与 MCP',
                         showChevron: true,
                         onTap: () =>
                             widget.router.pushSubRoute(OxSubRouteId.toolChain),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.tune_rounded),
-                        title: '上下文治理',
+                        title: '上下文压缩',
                         showChevron: true,
                         showDivider: false,
                         onTap: () => widget.router
@@ -1950,14 +2016,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.terminal_rounded),
-                        title: '终端与容器',
+                        title: '终端设置',
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.terminalSettings),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.bolt_outlined),
-                        title: '自动化与外部连接',
+                        title: '自动化规则',
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.automationRules),
@@ -2088,6 +2154,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return SessionSettingsPage(
           providers: widget.providers,
           runtime: _chatRuntime,
+          onOpenProviders: () =>
+              widget.router.pushSubRoute(OxSubRouteId.providers),
         );
       case OxSubRouteId.chatSessions:
         return SessionListPage(
@@ -2116,7 +2184,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           runtime: _chatRuntime,
         );
       case OxSubRouteId.agentWorkspace:
-        return AgentWorkspacePage(providers: widget.providers);
+        return AgentWorkspacePage(
+          providers: widget.providers,
+          runtime: _chatRuntime,
+        );
       case OxSubRouteId.agentDetail:
         return AgentDetailPage(
           providers: widget.providers,
@@ -2139,8 +2210,26 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return AppearanceCenterPage(
           themeController: widget.providers.themeController,
           initialFontScale: widget.providers.fontScale,
+          preferredRefreshRate: widget.providers.preferredRefreshRate,
           onMotionChanged: widget.providers.updateMotion,
           onFontScaleChanged: widget.providers.updateFontScale,
+          onRefreshRateChanged: (hz) {
+            widget.providers.setPreferredRefreshRate(hz);
+            unawaited(OxDisplayService.setPreferredRefreshRate(hz));
+          },
+          onConfigCommitted: (cfg) {
+            widget.providers.updateWallpaperPreset(cfg.wallpaperPreset);
+            widget.providers.updateCustomWallpaperPath(
+              cfg.customWallpaperPath ?? '',
+            );
+            widget.providers.updateWallpaperBlurRadius(cfg.wallpaperBlur);
+            widget.providers.updateBackgroundIntensity(
+              cfg.backgroundIntensity,
+            );
+            widget.providers.setWallpaperScope(
+              cfg.wallpaperPageOverride == '仅对话页' ? 'chat' : 'global',
+            );
+          },
         );
       case OxSubRouteId.dataSecurityHub:
         return DataSecurityHubPage(

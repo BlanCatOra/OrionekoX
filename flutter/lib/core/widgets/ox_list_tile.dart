@@ -16,6 +16,7 @@ class OxListTile extends StatefulWidget {
     this.destructive = false,
     this.showDivider = true,
     this.showChevron = false,
+    this.horizontalPadding = 16.0,
   });
 
   final String title;
@@ -28,6 +29,7 @@ class OxListTile extends StatefulWidget {
   final bool destructive;
   final bool showDivider;
   final bool showChevron;
+  final double horizontalPadding;
 
   @override
   State<OxListTile> createState() => _OxListTileState();
@@ -50,9 +52,9 @@ class _OxListTileState extends State<OxListTile> {
 
     final rowContent = ConstrainedBox(
       constraints: BoxConstraints(
-        minHeight: t.components.rowMinHeight > 54.0
+        minHeight: t.components.rowMinHeight > 46.0
             ? t.components.rowMinHeight
-            : 54.0,
+            : 46.0,
       ),
       child: AnimatedContainer(
         duration: motion.microDuration,
@@ -60,7 +62,7 @@ class _OxListTileState extends State<OxListTile> {
         color: _pressed && hasTap
             ? c.contentPrimary.withValues(alpha: 0.048)
             : (widget.selected
-                ? c.brandSecondary.withValues(alpha: 0.55)
+                ? c.brandPrimary.withValues(alpha: 0.08)
                 : const Color(0x00000000)),
         child: AnimatedScale(
           scale: (_pressed && hasTap && motion.physicsEnabled) ? 0.992 : 1.0,
@@ -71,21 +73,23 @@ class _OxListTileState extends State<OxListTile> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.horizontalPadding,
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
                     if (widget.leading != null) ...<Widget>[
                       SizedBox(
-                        width: 24,
-                        height: 24,
+                        width: 22,
+                        height: 22,
                         child: Center(child: widget.leading!),
                       ),
-                      const SizedBox(width: 14.0),
+                      const SizedBox(width: 12.0),
                     ],
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 13.0),
+                        padding: const EdgeInsets.symmetric(vertical: 10.0),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -93,9 +97,6 @@ class _OxListTileState extends State<OxListTile> {
                             Text(
                               widget.title,
                               style: t.typography.body.copyWith(
-                                fontSize: 15.0,
-                                fontWeight: FontWeight.w500,
-                                height: 1.34,
                                 color: titleColor,
                               ),
                               maxLines: 1,
@@ -103,15 +104,13 @@ class _OxListTileState extends State<OxListTile> {
                             ),
                             if (widget.subtitle != null &&
                                 widget.subtitle!.isNotEmpty) ...<Widget>[
-                              const SizedBox(height: 3.0),
+                              const SizedBox(height: 2.0),
                               Text(
                                 widget.subtitle!,
                                 style: t.typography.bodyMuted.copyWith(
-                                  fontSize: 13.0,
-                                  height: 1.38,
                                   color: c.contentSecondary,
                                 ),
-                                maxLines: 4,
+                                maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ],
@@ -137,8 +136,10 @@ class _OxListTileState extends State<OxListTile> {
               if (widget.showDivider)
                 Padding(
                   padding: EdgeInsets.only(
-                    left: widget.leading != null ? 54.0 : 16.0,
-                    right: 16.0,
+                    left: widget.leading != null
+                        ? widget.horizontalPadding + 34.0
+                        : widget.horizontalPadding,
+                    right: widget.horizontalPadding,
                   ),
                   child: SizedBox(
                     height: 1.0,

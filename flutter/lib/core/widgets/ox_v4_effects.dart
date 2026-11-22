@@ -20,6 +20,7 @@ class OxPaperBackdrop extends StatelessWidget {
     this.preset = 'warmPaper',
     this.customImagePath = '',
     this.blurRadius = 0.0,
+    this.dimOpacity = 0.0,
     this.showBotanical = true,
   });
 
@@ -28,6 +29,7 @@ class OxPaperBackdrop extends StatelessWidget {
   final String preset;
   final String customImagePath;
   final double blurRadius;
+  final double dimOpacity;
   final bool showBotanical;
 
   @override
@@ -51,15 +53,29 @@ class OxPaperBackdrop extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (hasCustomFile && effective > 0.01)
+          if (hasCustomFile && effective > 0.01) ...[
             Positioned.fill(
               child: IgnorePointer(
                 child: Opacity(
-                  opacity: (0.85 * effective).clamp(0.0, 0.92),
+                  opacity: (0.95 * effective).clamp(0.0, 1.0),
                   child: _buildCustomImageLayer(),
                 ),
               ),
-            )
+            ),
+            if (dimOpacity > 0.005)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: Color.fromRGBO(
+                      0,
+                      0,
+                      0,
+                      (dimOpacity * 0.72).clamp(0.0, 0.8),
+                    ),
+                  ),
+                ),
+              ),
+          ]
           else if (!isSolidNone &&
               (normalizedPreset == '深色渐变' || normalizedPreset == '深空极光'))
             Positioned.fill(
@@ -96,6 +112,28 @@ class OxPaperBackdrop extends StatelessWidget {
                             .withValues(alpha: 0.08 * effective),
                         const Color(0x00000000),
                       ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else if (!isSolidNone &&
+              (normalizedPreset == '浅灰纹理' || normalizedPreset == '墨韵云雾'))
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Opacity(
+                  opacity: (0.48 * effective).clamp(0.0, 0.72),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[
+                          t.colors.contentPrimary.withValues(alpha: 0.06),
+                          const Color(0x00000000),
+                          t.colors.contentPrimary.withValues(alpha: 0.09),
+                        ],
+                      ),
                     ),
                   ),
                 ),

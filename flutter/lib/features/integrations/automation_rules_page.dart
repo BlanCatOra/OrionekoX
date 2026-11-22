@@ -3,12 +3,25 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:orionekox/features/integrations/external_connections_page.dart';
+
+class _CustomRule {
+  _CustomRule({
+    required this.id,
+    required this.name,
+    required this.trigger,
+    required this.action,
+  });
+
+  final String id;
+  final String name;
+  final String trigger;
+  final String action;
+  bool enabled = true;
+}
 
 class AutomationRulesPage extends StatefulWidget {
   const AutomationRulesPage({super.key, this.providers});
 
-  /// 全局状态容器；传入后透传至外部连接子页。
   final OxAppProviders? providers;
 
   @override
@@ -16,122 +29,140 @@ class AutomationRulesPage extends StatefulWidget {
 }
 
 class _AutomationRulesPageState extends State<AutomationRulesPage> {
-  bool _morningDigest = true;
-  bool _workspaceAudit = false;
-  bool _memoryArchive = false;
+  final List<_CustomRule> _rules = <_CustomRule>[];
+
+  Future<void> _openCreateRuleSheet() async {
+    var trigger = '每日 09:00';
+    await OxSheet.show<void>(
+      context,
+      title: '新建自动化规则',
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(),
+          TextEditingController(),
+        ],
+        builder: (_, ctrls) {
+          final nameCtrl = ctrls[0];
+          final actionCtrl = ctrls[1];
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              final t = OxThemeScope.of(ctx);
+              final sp = t.spacing;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OxTextField(
+                    label: '规则名称',
+                    hint: '输入规则名称',
+                    controller: nameCtrl,
+                  ),
+                  SizedBox(height: sp.md),
+                  Text('触发时机', style: t.typography.label),
+                  SizedBox(height: sp.xs),
+                  OxChoiceChipGroup<String>(
+                    scrollable: false,
+                    compact: true,
+                    items: const <OxSegmentItem<String>>[
+                      OxSegmentItem(value: '每日 09:00', label: '每日 09:00'),
+                      OxSegmentItem(value: '每日 21:00', label: '每日 21:00'),
+                      OxSegmentItem(value: '启动应用时', label: '启动应用时'),
+                      OxSegmentItem(value: '手动触发', label: '手动触发'),
+                    ],
+                    selectedValue: trigger,
+                    onChanged: (v) => setSheetState(() => trigger = v),
+                  ),
+                  SizedBox(height: sp.md),
+                  OxTextField(
+                    label: '执行指令',
+                    hint: '输入交由智能体执行的任务提示词',
+                    controller: actionCtrl,
+                    maxLines: 3,
+                  ),
+                  SizedBox(height: sp.md),
+                  OxButton(
+                    label: '保存规则',
+                    expanded: true,
+                    onPressed: () {
+                      final name = nameCtrl.text.trim();
+                      final action = actionCtrl.text.trim();
+                      if (name.isEmpty && action.isEmpty) {
+                        Navigator.of(ctx).pop();
+                        return;
+                      }
+                      setState(() {
+                        _rules.add(
+                          _CustomRule(
+                            id: 'rule_${DateTime.now().microsecondsSinceEpoch}',
+                            name: name.isEmpty ? '自定义规则' : name,
+                            trigger: trigger,
+                            action: action,
+                          ),
+                        );
+                      });
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final sp = t.spacing;
-    final activeCount = (_morningDigest ? 1 : 0) +
-        (_workspaceAudit ? 1 : 0) +
-        (_memoryArchive ? 1 : 0);
-
     return OxPageScaffold(
       title: '自动化规则',
-      subtitle: '定时与事件触发动作链 · 已启用 $activeCount 项',
+      trailing: OxButton(
+        label: '新建',
+        icon: Icons.add_rounded,
+        tone: OxButtonTone.primary,
+        size: OxButtonSize.compact,
+        onPressed: _openCreateRuleSheet,
+      ),
       children: [
-        Text(
-          '本机定时规则',
-          style: t.typography.label.copyWith(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: c.contentSecondary,
-            letterSpacing: 0.35,
-          ),
-        ),
-        const SizedBox(height: 8),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              OxListTile(
-                leading: Icon(
-                  Icons.wb_sunny_outlined,
-                  size: 20,
-                  color: c.contentSecondary,
-                ),
-                title: '每日 08:30 晨间摘要',
-                subtitle: '定时触发 → 读取待办与日程 → 本地通知',
-                trailing: OxSwitch(
-                  value: _morningDigest,
-                  semanticLabel: '每日 08:30 晨间摘要',
-                  onChanged: (v) => setState(() => _morningDigest = v),
-                ),
-              ),
-              OxListTile(
-                leading: Icon(
-                  Icons.fact_check_outlined,
-                  size: 20,
-                  color: c.contentSecondary,
-                ),
-                title: '工作区每日健康巡检',
-                subtitle: '每日 21:00 → 校验附件完整性与索引状态',
-                trailing: OxSwitch(
-                  value: _workspaceAudit,
-                  semanticLabel: '工作区每日健康巡检',
-                  onChanged: (v) => setState(() => _workspaceAudit = v),
-                ),
-              ),
-              OxListTile(
-                leading: Icon(
-                  Icons.auto_stories_outlined,
-                  size: 20,
-                  color: c.contentSecondary,
-                ),
-                title: '每周记忆归档校准',
-                subtitle: '每周日 22:00 → 归档过期切片并重建索引',
-                showDivider: false,
-                trailing: OxSwitch(
-                  value: _memoryArchive,
-                  semanticLabel: '每周记忆归档校准',
-                  onChanged: (v) => setState(() => _memoryArchive = v),
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: sp.md),
-        Text(
-          '外部通道与集成',
-          style: t.typography.label.copyWith(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: c.contentSecondary,
-            letterSpacing: 0.35,
-          ),
-        ),
-        const SizedBox(height: 8),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: OxListTile(
-            leading: Icon(
-              Icons.cable_rounded,
-              size: 20,
-              color: c.contentSecondary,
-            ),
-            title: '外部连接与 Webhook',
-            subtitle: '管理自定义回调端点与外部消息桥接',
-            showChevron: true,
-            showDivider: false,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) =>
-                    ExternalConnectionsPage(providers: widget.providers),
-              ),
+        if (_rules.isEmpty)
+          OxEmptyState(
+            title: '暂无自动化规则',
+            actionHint: '按需创建自定义的定时或事件触发规则',
+            icon: Icons.bolt_outlined,
+            actionLabel: '新建规则',
+            onAction: _openCreateRuleSheet,
+          )
+        else
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < _rules.length; i++)
+                  OxListTile(
+                    title: _rules[i].name,
+                    subtitle: '${_rules[i].trigger} · ${_rules[i].action}',
+                    showDivider: i < _rules.length - 1,
+                    trailing: OxSwitch(
+                      value: _rules[i].enabled,
+                      semanticLabel: _rules[i].name,
+                      onChanged: (v) => setState(() => _rules[i].enabled = v),
+                    ),
+                    onLongPress: () async {
+                      final ok = await OxDialog.confirm(
+                        context,
+                        title: '删除规则',
+                        message: '确认删除「${_rules[i].name}」？',
+                        confirmLabel: '删除',
+                        destructive: true,
+                      );
+                      if (ok && mounted) {
+                        setState(() => _rules.removeAt(i));
+                      }
+                    },
+                  ),
+              ],
             ),
           ),
-        ),
-        SizedBox(height: sp.md),
-        const OxStatusBanner(
-          title: '本地调度与静默边界',
-          message:
-              '执行位置：全部定时规则仅在设备本机按计划唤醒，不依赖云端中继。\n'
-              '权限继承：自动化动作严格遵守你在「权限管理」中授予的最小能力范围。',
-          tone: OxStatusTone.info,
-        ),
       ],
     );
   }

@@ -5,7 +5,6 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
-import 'package:orionekox/features/appearance/theme_presets_page.dart';
 
 class PresetManagerPanel extends StatelessWidget {
   const PresetManagerPanel({
@@ -57,180 +56,152 @@ class PresetManagerPanel extends StatelessWidget {
     final sp = t.spacing;
     final selectedVariant = activeVariant ?? themeController.value;
 
-    return OxCard(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OxCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text('预设主题', style: t.typography.sectionTitle),
-              ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          ThemePresetsPage(controller: themeController),
-                    ),
-                  );
+              Text('预设主题', style: t.typography.sectionTitle),
+              SizedBox(height: sp.sm),
+              OxSegmentedControl<OxThemeVariant>(
+                items: OxThemeVariant.values
+                    .map(
+                      (variant) => OxSegmentItem<OxThemeVariant>(
+                        value: variant,
+                        label: _variantLabel(variant),
+                      ),
+                    )
+                    .toList(),
+                selectedValue: selectedVariant,
+                onChanged: (variant) {
+                  if (onSelectVariant != null) {
+                    onSelectVariant!(variant);
+                  } else {
+                    themeController.select(variant);
+                  }
                 },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 2,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '标本画廊',
-                        style: t.typography.label.copyWith(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                          color: t.colors.accentInk,
-                        ),
-                      ),
-                      const SizedBox(width: 1),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 16,
-                        color: t.colors.accentInk,
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ],
           ),
-          SizedBox(height: sp.sm),
-          OxSegmentedControl<OxThemeVariant>(
-            items: OxThemeVariant.values
-                .map(
-                  (variant) => OxSegmentItem<OxThemeVariant>(
-                    value: variant,
-                    label: _variantLabel(variant),
-                  ),
-                )
-                .toList(),
-            selectedValue: selectedVariant,
-            onChanged: (variant) {
-              if (onSelectVariant != null) {
-                onSelectVariant!(variant);
-              } else {
-                themeController.select(variant);
-              }
-            },
-          ),
-          if (customPresets.isNotEmpty) ...[
-            SizedBox(height: sp.md),
-            Text('用户自定义预设', style: t.typography.label),
-            SizedBox(height: sp.xs),
-            ...customPresets.map(
-              (preset) => OxListTile(
-                title: preset.name,
-                subtitle:
-                    '圆角 ${preset.config.customRadius.round()}dp · ${preset.config.uiFontFamily}',
-                trailing: Wrap(
-                  spacing: 4,
-                  children: [
-                    OxButton(
-                      label: '应用',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () => onApplyCustomPreset(preset),
-                    ),
-                    OxButton(
-                      label: '删',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () async {
-                        final ok = await OxDialog.confirm(
-                          context,
-                          title: '删除自定义预设',
-                          message: '将永久删除预设「${preset.name}」，不影响当前已生效外观。',
-                          confirmLabel: '确认删除',
-                          destructive: true,
-                        );
-                        if (!ok) return;
-                        onDeleteCustomPreset(preset.id);
-                        if (context.mounted) {
-                          OxToast.show(
-                            context,
-                            '已删除预设「${preset.name}」',
-                            tone: OxToastTone.success,
-                          );
-                        }
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-          if (importNotice != null && importNotice!.trim().isNotEmpty) ...[
-            SizedBox(height: sp.sm),
-            Container(
-              width: double.infinity,
-              padding: EdgeInsets.all(sp.sm),
-              decoration: BoxDecoration(
-                color: importNoticeIsWarning
-                    ? t.colors.warning.withValues(alpha: 0.14)
-                    : t.colors.accentSoft,
-                borderRadius: t.radius.controlBorderRadius,
-                border: Border.all(
-                  color: importNoticeIsWarning
-                      ? t.colors.warning
-                      : t.colors.border,
-                ),
-              ),
-              child: Text(
-                importNotice!,
-                key: const ValueKey<String>('ox_skin_import_notice'),
-                style: t.typography.bodyMuted.copyWith(
-                  color: t.colors.inkPrimary,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Row(
+        ),
+        const SizedBox(height: 16),
+        OxCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: OxButton(
-                  label: '存为新预设',
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  expanded: true,
-                  onPressed: () => _openSavePresetSheet(context),
+              Text('外观方案管理', style: t.typography.sectionTitle),
+              if (customPresets.isNotEmpty) ...[
+                SizedBox(height: sp.sm),
+                ...customPresets.map(
+                  (preset) => OxListTile(
+                    title: preset.name,
+                    subtitle:
+                        '圆角 ${preset.config.customRadius.round()}dp · ${preset.config.uiFontFamily}',
+                    trailing: Wrap(
+                      spacing: 4,
+                      children: [
+                        OxButton(
+                          label: '应用',
+                          tone: OxButtonTone.ghost,
+                          size: OxButtonSize.compact,
+                          onPressed: () => onApplyCustomPreset(preset),
+                        ),
+                        OxButton(
+                          label: '删',
+                          tone: OxButtonTone.ghost,
+                          size: OxButtonSize.compact,
+                          onPressed: () async {
+                            final ok = await OxDialog.confirm(
+                              context,
+                              title: '删除自定义预设',
+                              message:
+                                  '将永久删除预设「${preset.name}」，不影响当前已生效外观。',
+                              confirmLabel: '确认删除',
+                              destructive: true,
+                            );
+                            if (!ok) return;
+                            onDeleteCustomPreset(preset.id);
+                            if (context.mounted) {
+                              OxToast.show(
+                                context,
+                                '已删除预设「${preset.name}」',
+                                tone: OxToastTone.success,
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-              SizedBox(width: sp.sm),
-              Expanded(
-                child: OxButton(
-                  label: '导入 JSON',
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  expanded: true,
-                  onPressed: () => _openImportSheet(context),
+              ],
+              if (importNotice != null && importNotice!.trim().isNotEmpty) ...[
+                SizedBox(height: sp.sm),
+                Container(
+                  width: double.infinity,
+                  padding: EdgeInsets.all(sp.sm),
+                  decoration: BoxDecoration(
+                    color: importNoticeIsWarning
+                        ? t.colors.warning.withValues(alpha: 0.14)
+                        : t.colors.accentSoft,
+                    borderRadius: t.radius.controlBorderRadius,
+                    border: Border.all(
+                      color: importNoticeIsWarning
+                          ? t.colors.warning
+                          : t.colors.border,
+                    ),
+                  ),
+                  child: Text(
+                    importNotice!,
+                    key: const ValueKey<String>('ox_skin_import_notice'),
+                    style: t.typography.bodyMuted.copyWith(
+                      color: t.colors.inkPrimary,
+                    ),
+                  ),
                 ),
-              ),
-              SizedBox(width: sp.sm),
-              Expanded(
-                child: OxButton(
-                  label: '导出 JSON',
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  expanded: true,
-                  onPressed: () => _openExportSheet(context),
-                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OxButton(
+                      label: '存为新预设',
+                      tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
+                      expanded: true,
+                      onPressed: () => _openSavePresetSheet(context),
+                    ),
+                  ),
+                  SizedBox(width: sp.sm),
+                  Expanded(
+                    child: OxButton(
+                      label: '导入 JSON',
+                      tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
+                      expanded: true,
+                      onPressed: () => _openImportSheet(context),
+                    ),
+                  ),
+                  SizedBox(width: sp.sm),
+                  Expanded(
+                    child: OxButton(
+                      label: '导出 JSON',
+                      tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
+                      expanded: true,
+                      onPressed: () => _openExportSheet(context),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 

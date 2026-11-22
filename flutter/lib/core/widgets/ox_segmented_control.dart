@@ -305,6 +305,7 @@ class OxChoiceChipGroup<T> extends StatefulWidget {
 
 class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
   final ScrollController _scrollCtrl = ScrollController();
+  bool _canScrollLeft = false;
   bool _canScrollRight = false;
 
   @override
@@ -333,10 +334,14 @@ class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
   void _syncFade() {
     if (!mounted || !_scrollCtrl.hasClients) return;
     final pos = _scrollCtrl.position;
-    final next = pos.maxScrollExtent > 2.0 &&
+    final nextLeft = pos.pixels > 2.0;
+    final nextRight = pos.maxScrollExtent > 2.0 &&
         pos.pixels < pos.maxScrollExtent - 2.0;
-    if (next != _canScrollRight) {
-      setState(() => _canScrollRight = next);
+    if (nextLeft != _canScrollLeft || nextRight != _canScrollRight) {
+      setState(() {
+        _canScrollLeft = nextLeft;
+        _canScrollRight = nextRight;
+      });
     }
   }
 
@@ -362,7 +367,7 @@ class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
       final scrollView = SingleChildScrollView(
         controller: _scrollCtrl,
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(right: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Row(
           children: <Widget>[
             for (var i = 0; i < chips.length; i++) ...<Widget>[
@@ -372,34 +377,58 @@ class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
           ],
         ),
       );
-      if (!widget.fadeRightEdge || !_canScrollRight) {
+      if (!widget.fadeRightEdge || (!_canScrollLeft && !_canScrollRight)) {
         return scrollView;
       }
       return Stack(
         children: <Widget>[
           scrollView,
-          Positioned(
-            top: 0,
-            bottom: 0,
-            right: 0,
-            width: 44,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: <Color>[
-                      c.canvas.withValues(alpha: 0.0),
-                      c.canvas.withValues(alpha: 0.85),
-                      c.canvas,
-                    ],
-                    stops: const <double>[0.0, 0.58, 1.0],
+          if (_canScrollLeft)
+            Positioned(
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width: 36,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerRight,
+                      end: Alignment.centerLeft,
+                      colors: <Color>[
+                        c.canvas.withValues(alpha: 0.0),
+                        c.canvas.withValues(alpha: 0.85),
+                        c.canvas,
+                      ],
+                      stops: const <double>[0.0, 0.58, 1.0],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          if (_canScrollRight)
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: 0,
+              width: 44,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: <Color>[
+                        c.canvas.withValues(alpha: 0.0),
+                        c.canvas.withValues(alpha: 0.85),
+                        c.canvas,
+                      ],
+                      stops: const <double>[0.0, 0.58, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       );
     }

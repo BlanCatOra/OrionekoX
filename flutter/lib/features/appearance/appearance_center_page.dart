@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
@@ -7,10 +5,8 @@ import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
-import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
-import 'package:orionekox/core/widgets/ox_cached_image.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
@@ -19,7 +15,6 @@ import 'package:orionekox/features/appearance/widgets/shader_backdrop_panel.dart
 import 'package:orionekox/features/appearance/widgets/theme_editor_panel.dart';
 import 'package:orionekox/features/appearance/widgets/typography_motion_panel.dart';
 import 'package:orionekox/features/appearance/widgets/wallpaper_panel.dart';
-import 'package:ox_glass/ox_glass.dart';
 
 class AppearanceCenterPage extends StatefulWidget {
   const AppearanceCenterPage({
@@ -28,16 +23,22 @@ class AppearanceCenterPage extends StatefulWidget {
     this.skinService,
     this.filePicker,
     this.initialFontScale = 1.0,
+    this.preferredRefreshRate = 0,
     this.onMotionChanged,
     this.onFontScaleChanged,
+    this.onRefreshRateChanged,
+    this.onConfigCommitted,
   });
 
   final OxThemeController themeController;
   final OxThemeSkinService? skinService;
   final OxFilePickerService? filePicker;
   final double initialFontScale;
+  final int preferredRefreshRate;
   final void Function(OxMotionConfig next)? onMotionChanged;
   final void Function(double fontScale)? onFontScaleChanged;
+  final ValueChanged<int>? onRefreshRateChanged;
+  final ValueChanged<OxAppearanceConfig>? onConfigCommitted;
 
   @override
   State<AppearanceCenterPage> createState() => _AppearanceCenterPageState();
@@ -267,6 +268,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       _hasUnsavedDraft = false;
     });
     widget.onFontScaleChanged?.call(committed.config.fontScale);
+    widget.onConfigCommitted?.call(committed.config);
     widget.onMotionChanged?.call(
       OxMotionConfig(
         enabled: committed.config.motionEnabled,
@@ -274,10 +276,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
         reduceMotion: committed.config.reduceMotion,
       ),
     );
-    OxToast.show(
-      toastContext,
-      '已保存外观方案与字号设置（${(committed.config.fontScale * 15).round()}sp 基准）',
-    );
+    OxToast.show(toastContext, '外观方案已生效');
   }
 
   void _cancelDraft() {
@@ -325,243 +324,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       _importNoticeIsWarning = false;
     });
     widget.onFontScaleChanged?.call(fresh.config.fontScale);
+    widget.onConfigCommitted?.call(fresh.config);
     widget.onMotionChanged?.call(const OxMotionConfig());
-  }
-
-  String _themeIdLabel(String id) {
-    return switch (id) {
-      'paper_ink' => '浅色纸墨',
-      'obsidian_glass' => '深色玻璃',
-      'terminal_mono' => '深色终端',
-      'orrery_astral' => '星仪素纸',
-      _ => id,
-    };
-  }
-
-  Widget _buildLivePreviewBanner(OxThemeTokens t) {
-    final wallpaperPath = _draftConfig.customWallpaperPath;
-    final hasValidWallpaperFile =
-        wallpaperPath != null &&
-        wallpaperPath.isNotEmpty &&
-        OxSkinAssetAuditor.checkWallpaperFile(wallpaperPath).available;
-
-    final (boxFit, alignment) = switch (_draftConfig.wallpaperCrop) {
-      OxWallpaperCropMode.center => (BoxFit.cover, Alignment.center),
-      OxWallpaperCropMode.topFocus => (BoxFit.cover, Alignment.topCenter),
-      OxWallpaperCropMode.fullFit => (BoxFit.contain, Alignment.center),
-    };
-
-    final isDark = t.brightness == Brightness.dark;
-    final insetRadius = BorderRadius.circular(
-      (t.radius.lg - 6.0).clamp(4.0, 20.0),
-    );
-
-    Widget backdropContent = Container(
-      key: const ValueKey<String>('ox_skin_preview_card'),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: hasValidWallpaperFile
-            ? t.colors.surface.withValues(alpha: 0.88)
-            : t.colors.surface,
-        borderRadius: t.radius.cardBorderRadius,
-        gradient: (!hasValidWallpaperFile && isDark)
-            ? const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[
-                  Color(0x14FFFFFF),
-                  Color(0x04FFFFFF),
-                  Color(0x00000000),
-                ],
-                stops: <double>[0.0, 0.35, 1.0],
-              )
-            : null,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _hasUnsavedDraft
-                      ? '草稿预览 · ${_themeIdLabel(t.id)}'
-                      : '当前主题 · ${_themeIdLabel(t.id)}',
-                  key: const ValueKey<String>('ox_skin_preview_title'),
-                  style: t.typography.cardTitle.copyWith(
-                    fontSize: 16.0,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: t.colors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '背景 ${(_draftConfig.backgroundIntensity * 100).round()}%',
-                  style: t.typography.mono.copyWith(
-                    fontSize: 11.0,
-                    fontWeight: FontWeight.w500,
-                    color: t.colors.contentSecondary,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // 真实局部渲染样例（四边等距内边距，强调示例采用内联色点避免误读为按钮）
-          Container(
-            key: const ValueKey<String>('ox_skin_preview_reading_surface'),
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: t.colors.readingSurface,
-              borderRadius: insetRadius,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '正文与色彩令牌实时预览 · ${_draftConfig.wallpaperPreset}',
-                  key: const ValueKey<String>('ox_skin_preview_body'),
-                  style: t.typography.body.copyWith(
-                    fontSize: 14.5,
-                    height: 1.45,
-                    color: t.colors.contentPrimary,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '字号 ${_draftConfig.fontScale.toStringAsFixed(2)}x · 行高 ${_draftConfig.lineHeight.toStringAsFixed(2)} · 圆角 ${_draftConfig.customRadius.round()}dp',
-                        key: const ValueKey<String>('ox_skin_preview_mono'),
-                        style: t.typography.mono.copyWith(
-                          fontSize: 11.5,
-                          color: t.colors.contentSecondary,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: t.colors.brandPrimary,
-                        borderRadius: BorderRadius.circular(
-                          (_draftConfig.customRadius * 0.45).clamp(4.0, 999.0),
-                        ),
-                      ),
-                      child: Text(
-                        '示例 · 强调',
-                        style: t.typography.label.copyWith(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: t.colors.accentOn,
-                          height: 1.15,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-
-    if (_draftConfig.wallpaperBlur > 0.5 && hasValidWallpaperFile) {
-      backdropContent = ClipRRect(
-        borderRadius: t.radius.cardBorderRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: _draftConfig.wallpaperBlur * 0.35,
-            sigmaY: _draftConfig.wallpaperBlur * 0.35,
-          ),
-          child: backdropContent,
-        ),
-      );
-    }
-
-    return OxTiltSpecularCard(
-      borderRadius: t.radius.cardBorderRadius,
-      maxTiltDegrees: 4.5,
-      specularColor: isDark
-          ? const Color(0x1CFFFFFF)
-          : const Color(0x24FFFFFF),
-      enabled: OxMotionScope.of(context).physicsEnabled,
-      child: ClipRRect(
-        borderRadius: t.radius.cardBorderRadius,
-        child: DecoratedBox(
-          key: const ValueKey<String>('ox_skin_preview_backdrop'),
-          decoration: BoxDecoration(
-            gradient: t.resolvedCanvasGradient,
-            borderRadius: t.radius.cardBorderRadius,
-            border: Border.all(color: t.colors.border),
-          ),
-          child: Stack(
-            children: [
-              if (hasValidWallpaperFile)
-                Positioned.fill(
-                  child: Opacity(
-                    opacity: _draftConfig.backgroundIntensity.clamp(0.0, 1.0),
-                    child: Image(
-                      image: oxLocalImageProvider(wallpaperPath),
-                      key: const ValueKey<String>(
-                        'ox_skin_preview_wallpaper_img',
-                      ),
-                      fit: boxFit,
-                      alignment: alignment,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                    ),
-                  ),
-                ),
-              if (_draftConfig.wallpaperDim > 0.005)
-                Positioned.fill(
-                  child: ColoredBox(
-                    key: const ValueKey<String>('ox_skin_preview_dim_scrim'),
-                    color: Color.fromRGBO(
-                      0,
-                      0,
-                      0,
-                      (_draftConfig.wallpaperDim * 0.65).clamp(0.0, 0.75),
-                    ),
-                  ),
-                ),
-              backdropContent,
-              Positioned.fill(
-                child: OxPaperNoiseOverlay(
-                  opacity: isDark ? 0.024 : 0.032,
-                  grainColor: t.colors.contentPrimary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   @override
@@ -608,60 +372,50 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                   decoration: BoxDecoration(
                     gradient: t.resolvedCanvasGradient,
                   ),
-                  child: SafeArea(
-                    bottom: false,
-                    child: Column(
-                      children: [
-                        Expanded(
-                          child: Stack(
-                            children: [
-                              CustomScrollView(
-                                controller: _scrollCtrl,
-                                slivers: [
-                                  SliverAppBar(
-                                    pinned: true,
-                                    leadingWidth: sp.pageHorizontal + 28,
-                                    titleSpacing: 4,
-                                    leading: Padding(
-                                      padding: EdgeInsets.only(
-                                        left: sp.pageHorizontal - 12,
-                                      ),
-                                      child: OxTopBarBackAction.maybeLeading(
-                                        previewContext,
-                                      ),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: Stack(
+                          children: [
+                            CustomScrollView(
+                              controller: _scrollCtrl,
+                              slivers: [
+                                SliverAppBar(
+                                  pinned: true,
+                                  primary: true,
+                                  leadingWidth: sp.pageHorizontal + 28,
+                                  titleSpacing: 4,
+                                  leading: Padding(
+                                    padding: EdgeInsets.only(
+                                      left: sp.pageHorizontal - 12,
                                     ),
-                                    backgroundColor: Color.alphaBlend(
-                                      t.colors.surface.withValues(
-                                        alpha: (0.85 * _scrollProgress)
+                                    child: OxTopBarBackAction.maybeLeading(
+                                      previewContext,
+                                    ),
+                                  ),
+                                  backgroundColor: t.colors.canvas,
+                                  surfaceTintColor: Colors.transparent,
+                                  elevation: 0,
+                                  scrolledUnderElevation: 0,
+                                  bottom: PreferredSize(
+                                    preferredSize: const Size.fromHeight(1.0),
+                                    child: ColoredBox(
+                                      color: t.colors.border.withValues(
+                                        alpha: (0.45 + 0.45 * _scrollProgress)
                                             .clamp(0.0, 1.0),
                                       ),
-                                      t.colors.canvas,
-                                    ),
-                                    surfaceTintColor: Colors.transparent,
-                                    elevation: 0,
-                                    scrolledUnderElevation: 0,
-                                    bottom: PreferredSize(
-                                      preferredSize: const Size.fromHeight(1.0),
-                                      child: ColoredBox(
-                                        color: t.colors.border.withValues(
-                                          alpha: (0.45 + 0.45 * _scrollProgress)
-                                              .clamp(0.0, 1.0),
-                                        ),
-                                        child: const SizedBox(
-                                          height: 1.0,
-                                          width: double.infinity,
-                                        ),
+                                      child: const SizedBox(
+                                        height: 1.0,
+                                        width: double.infinity,
                                       ),
                                     ),
-                                    title: Text(
-                                      '外观中心',
-                                      style: t.typography.topBarTitle.copyWith(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                                  ),
+                                  title: Text(
+                                    '外观中心',
+                                    style: t.typography.topBarTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                     actions: [
                                       Padding(
                                         padding: EdgeInsets.only(
@@ -779,8 +533,6 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                     sliver: SliverList(
                                       delegate: SliverChildListDelegate(
                                         <Widget>[
-                                          _buildLivePreviewBanner(t),
-                                          const SizedBox(height: 16),
                                           Listener(
                                             onPointerDown: (e) {
                                               _lastPresetTapGlobal = e.position;
@@ -826,6 +578,10 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                           const SizedBox(height: 16),
                                           ShaderBackdropPanel(
                                             config: _draftConfig,
+                                            preferredRefreshRate:
+                                                widget.preferredRefreshRate,
+                                            onRefreshRateChanged:
+                                                widget.onRefreshRateChanged,
                                             onChanged: _updateDraft,
                                           ),
                                           const SizedBox(height: 56),
@@ -959,7 +715,6 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                     ),
                   ),
                 ),
-              ),
               );
             },
           ),

@@ -343,76 +343,39 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final isEmpty = _source.isEmpty;
     return Scaffold(
       backgroundColor: c.canvas,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildTopBar(t),
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.all(sp.pageHorizontal),
-                children: isEmpty
-                    ? <Widget>[
-                        OxCard(
-                          padding: const EdgeInsets.all(22),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Container(
-                                width: 42,
-                                height: 42,
-                                decoration: BoxDecoration(
-                                  color: c.surfaceMuted,
-                                  borderRadius: BorderRadius.circular(11),
-                                  border: Border.all(
-                                    color: c.borderDefault,
-                                    width: 0.85,
-                                  ),
-                                ),
-                                alignment: Alignment.center,
-                                child: Icon(
-                                  Icons.folder_open_outlined,
-                                  size: 21,
-                                  color: c.contentPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              Text(
-                                '当前工作区暂无附加资料',
-                                style: t.typography.cardTitle.copyWith(
-                                  fontSize: 16.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.contentPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '在对话中附加代码、Markdown 或 PDF 后，即可统一查阅摘录、原件状态与变更差异。',
-                                style: t.typography.bodyMuted.copyWith(
-                                  fontSize: 13.5,
-                                  height: 1.55,
-                                  color: c.contentSecondary,
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              OxButton(
-                                label: '返回对话附加文件',
-                                icon: Icons.attach_file_rounded,
-                                tone: OxButtonTone.primary,
-                                size: OxButtonSize.compact,
-                                onPressed: () => Navigator.of(context).maybePop(),
-                              ),
-                            ],
-                          ),
+      body: Column(
+        children: [
+          _buildTopBar(t),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.all(sp.pageHorizontal),
+              children: isEmpty
+                  ? <Widget>[
+                      OxCard(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '暂无工作区资料',
+                              style: t.typography.cardTitle,
+                            ),
+                            SizedBox(height: sp.xs),
+                            Text(
+                              '在对话中附加代码、文档或图片后，可在此统一查阅。',
+                              style: t.typography.bodyMuted,
+                            ),
+                            SizedBox(height: sp.md),
+                            OxButton(
+                              label: '返回对话',
+                              tone: OxButtonTone.primary,
+                              size: OxButtonSize.compact,
+                              onPressed: () => Navigator.of(context).maybePop(),
+                            ),
+                          ],
                         ),
-                        SizedBox(height: sp.md),
-                        const OxStatusBanner(
-                          title: '本机工作区与引用边界',
-                          message:
-                              '原件隔离：附加文件仅保留在本机沙箱或显式授权目录中。\n'
-                              '按需摘录：发送对话时仅携带已勾选摘要或选区内容，不整库扫描上传。',
-                          tone: OxStatusTone.info,
-                        ),
-                        SizedBox(height: sp.xl),
+                      ),
+                      SizedBox(height: sp.xl),
                       ]
                     : <Widget>[
                         Text('文件与附件状态', style: t.typography.sectionTitle),
@@ -465,7 +428,6 @@ class _WorkspacePageState extends State<WorkspacePage> {
               ),
             ),
           ],
-        ),
       ),
     );
   }
@@ -474,58 +436,50 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final c = t.colors;
     final sp = t.spacing;
     final isEmpty = _source.isEmpty;
-    final inner = SizedBox(
-      height: sp.topBarHeight,
-      child: Row(
-        children: [
-          const OxTopBarBackAction(),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '工作区与资料',
-                  style: t.typography.topBarTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  isEmpty ? '本机资料目录 · 仅留存本机' : _current.path,
-                  style: t.typography.topBarSubtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          if (isEmpty)
-            Text(
-              '0 文件',
-              style: t.typography.mono.copyWith(
-                fontSize: 12.0,
-                fontWeight: FontWeight.w500,
-                color: c.contentSecondary,
-              ),
-            )
-          else
-            OxBadge(
-              label: _statusLabel(_current.status),
-              tone: _statusTone(_current.status),
-            ),
-        ],
-      ),
-    );
+    final topPad = MediaQuery.paddingOf(context).top;
 
-    final borderColor = c.border.withValues(alpha: 0.78);
     return RepaintBoundary(
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-        decoration: BoxDecoration(
-          color: c.actionSurface,
-          border: Border(bottom: BorderSide(color: borderColor)),
+        constraints: BoxConstraints(minHeight: 54 + topPad),
+        padding: EdgeInsets.fromLTRB(
+          sp.pageHorizontal,
+          topPad + 6,
+          sp.pageHorizontal,
+          6,
         ),
-        child: inner,
+        decoration: BoxDecoration(
+          color: c.canvas,
+          border: Border(
+            bottom: BorderSide(color: c.borderDefault.withValues(alpha: 0.65)),
+          ),
+        ),
+        child: Row(
+          children: [
+            const OxTopBarBackAction(),
+            Expanded(
+              child: Text(
+                '工作区与资料',
+                style: t.typography.topBarTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (isEmpty)
+              Text(
+                '0 文件',
+                style: t.typography.mono.copyWith(
+                  fontSize: 12.0,
+                  fontWeight: FontWeight.w500,
+                  color: c.contentSecondary,
+                ),
+              )
+            else
+              OxBadge(
+                label: _statusLabel(_current.status),
+                tone: _statusTone(_current.status),
+              ),
+          ],
+        ),
       ),
     );
   }
