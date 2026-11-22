@@ -68,10 +68,49 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final stats = _stats;
+    final pv = widget.providers;
+    final agent = pv?.resolveAgent(pv.currentAgentId);
 
     return OxPageScaffold(
       title: '使用统计',
       children: [
+        if (agent != null) ...[
+          OxCard(
+            child: Row(
+              children: [
+                OxAvatar(
+                  name: agent.name,
+                  avatarSpec: agent.avatar,
+                  size: 38,
+                  isAssistant: true,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        agent.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.cardTitle,
+                      ),
+                      Text(
+                        agent.model.isEmpty ? '跟随当前默认模型' : agent.model,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.mono.copyWith(
+                          color: t.colors.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: sp.md),
+        ],
         Row(
           children: [
             Expanded(

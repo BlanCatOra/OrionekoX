@@ -187,7 +187,7 @@ class _ToolsPageState extends State<ToolsPage> {
                     children: [
                       Expanded(
                         child: OxGlassMetricTile(
-                          eyebrow: 'TOOLS ACTIVE',
+                          eyebrow: '已启用工具',
                           value: '$enabledToolCount/$totalToolCount',
                           caption: '已启用工具边界',
                           leadingIcon: Icons.build_circle_outlined,
@@ -201,7 +201,7 @@ class _ToolsPageState extends State<ToolsPage> {
                       SizedBox(width: sp.sm),
                       Expanded(
                         child: OxGlassMetricTile(
-                          eyebrow: 'GUARDED',
+                          eyebrow: '高危守护',
                           value: '$guardedToolCount',
                           caption: '需确认或受限策略',
                           leadingIcon: Icons.shield_outlined,

@@ -4,6 +4,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/about/update_check_page.dart';
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
@@ -16,7 +17,7 @@ class AboutPage extends StatelessWidget {
       'Time: ${DateTime.now().toIso8601String()}',
     ].join('\n');
     Clipboard.setData(ClipboardData(text: report));
-    OxToast.show(context, '已复制脱敏诊断摘要到剪贴板');
+    OxToast.show(context, '已复制脱敏诊断摘要到剪贴板', tone: OxToastTone.success);
   }
 
   @override
@@ -24,35 +25,30 @@ class AboutPage extends StatelessWidget {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
-    final sectionStyle = t.typography.label.copyWith(
-      fontSize: 12.5,
-      fontWeight: FontWeight.w600,
-      color: c.contentSecondary,
-    );
 
     return OxPageScaffold(
       title: '关于',
       children: [
         OxCard(
+          highlighted: true,
           child: Row(
             children: [
               Container(
-                width: 44,
-                height: 44,
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
                   color: c.accentSoft,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: c.accent.withValues(alpha: 0.25),
+                    color: c.accent.withValues(alpha: 0.28),
                   ),
                 ),
                 alignment: Alignment.center,
                 child: Text(
                   'OX',
                   style: t.typography.mono.copyWith(
-                    fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: c.accent,
+                    color: c.accentInk,
                   ),
                 ),
               ),
@@ -61,14 +57,29 @@ class AboutPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('OrionekoX', style: t.typography.cardTitle),
-                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'OrionekoX',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.cardTitle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OxBadge(
+                          label: oxAppVersionLabel,
+                          tone: OxBadgeTone.accent,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
                     Text(
-                      oxAppVersionLabel,
-                      style: t.typography.mono.copyWith(
-                        fontSize: 12.5,
-                        color: c.contentSecondary,
-                      ),
+                      '本机优先 · 多模型 · 多主题智能工作台',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.bodyMuted,
                     ),
                   ],
                 ),
@@ -82,30 +93,45 @@ class AboutPage extends StatelessWidget {
           child: Column(
             children: [
               OxListTile(
+                leading: Icon(
+                  Icons.system_update_outlined,
+                  size: 18,
+                  color: c.inkMuted,
+                ),
                 title: '检查更新',
                 trailing: Text(
                   oxAppVersionLabel,
                   style: t.typography.mono.copyWith(
-                    fontSize: 12.5,
                     color: c.contentSecondary,
                   ),
                 ),
-                onTap: () => OxToast.show(
-                  context,
-                  '当前已是最新版本 $oxAppVersionLabel',
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  OxPageRoute<void>(
+                    builder: (_) => const UpdateCheckPage(),
+                  ),
                 ),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.copy_all_rounded,
+                  size: 18,
+                  color: c.inkMuted,
+                ),
                 title: '复制脱敏诊断信息',
                 onTap: () => _copyDiagnosticSummary(context),
               ),
               OxListTile(
+                leading: Icon(
+                  Icons.verified_user_outlined,
+                  size: 18,
+                  color: c.inkMuted,
+                ),
                 title: '开源协议',
                 showDivider: false,
                 trailing: Text(
                   'AGPL-3.0-or-later',
                   style: t.typography.mono.copyWith(
-                    fontSize: 12.5,
                     color: c.contentSecondary,
                   ),
                 ),
@@ -114,8 +140,7 @@ class AboutPage extends StatelessWidget {
           ),
         ),
         SizedBox(height: sp.lg),
-        Text('第三方组件与致谢', style: sectionStyle),
-        SizedBox(height: sp.xs),
+        const OxSectionHeader(title: '第三方组件与致谢'),
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -123,7 +148,6 @@ class AboutPage extends StatelessWidget {
               Text(
                 'material_ui · sqlite3 · cached_network_image',
                 style: t.typography.mono.copyWith(
-                  fontSize: 12.0,
                   height: 1.5,
                   color: c.contentPrimary,
                 ),

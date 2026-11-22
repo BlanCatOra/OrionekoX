@@ -97,7 +97,7 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
       title: '数据概览',
       subtitle: hasLive
           ? (usage.hasData ? '本地真实占用' : '暂无可读数据')
-          : '演示数据',
+          : '未接入实时状态',
       children: [
         if (hasLive && !usage.hasData)
           OxCard(
@@ -120,12 +120,10 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'LOCAL ARCHIVE FOOTPRINT',
+                          '本机数据总占用',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: t.typography.mono.copyWith(
-                            fontSize: 10.2,
-                            letterSpacing: 1.0,
+                          style: t.typography.label.copyWith(
                             fontWeight: FontWeight.w600,
                             color: t.colors.contentSecondary,
                           ),
@@ -136,7 +134,6 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.display.copyWith(
-                            fontSize: 26,
                             fontFeatures: const <FontFeature>[
                               FontFeature.tabularFigures(),
                             ],
@@ -153,7 +150,6 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
                     foregroundColor: t.colors.contentPrimary,
                     borderColor: t.colors.borderDefault,
                     textStyle: t.typography.label.copyWith(
-                      fontSize: 11.2,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
