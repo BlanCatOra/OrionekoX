@@ -64,7 +64,7 @@ class _OxSpringRevealState extends State<OxSpringReveal>
   void _runSpring() {
     _ctrl.animateWith(
       SpringSimulation(
-        const SpringDescription(mass: 1.0, stiffness: 320, damping: 28),
+        OxMotionSpec.settleSpring,
         0.0,
         1.0,
         0.0,
@@ -89,7 +89,8 @@ class _OxSpringRevealState extends State<OxSpringReveal>
       animation: _ctrl,
       builder: (context, child) {
         final t = _ctrl.value;
-        final opacity = t.clamp(0.0, 1.0);
+        // 透明度比位移稍早落定，避免文本在尾段减速时呈半透明虚影。
+        final opacity = (t * 1.45).clamp(0.0, 1.0);
         final dy = (1.0 - t) * widget.offsetY;
         final scale = widget.initialScale + (1.0 - widget.initialScale) * t;
         return Opacity(

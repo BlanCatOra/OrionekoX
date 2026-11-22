@@ -65,7 +65,7 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
       return;
     }
     _scaleCtrl.animateWith(
-      SpringSimulation(OxMotionSpec.snappySpring, _scaleCtrl.value, 1.0, 0.5),
+      SpringSimulation(OxMotionSpec.settleSpring, _scaleCtrl.value, 1.0, 0.35),
     );
   }
 

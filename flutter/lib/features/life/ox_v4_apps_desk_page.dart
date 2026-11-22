@@ -664,13 +664,16 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           ),
         ),
         const SizedBox(height: 24),
-        Text(
-          '可添加组件预览',
-          style: t.typography.label.copyWith(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: c.contentSecondary,
-            letterSpacing: 0.35,
+        Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: Text(
+            '可添加组件预览',
+            style: t.typography.label.copyWith(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: c.contentSecondary,
+              letterSpacing: 0.35,
+            ),
           ),
         ),
         const SizedBox(height: 10),

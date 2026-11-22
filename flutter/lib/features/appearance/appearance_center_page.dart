@@ -609,6 +609,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                     gradient: t.resolvedCanvasGradient,
                   ),
                   child: SafeArea(
+                    bottom: false,
                     child: Column(
                       children: [
                         Expanded(
@@ -722,7 +723,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                                   padding: const EdgeInsets
                                                       .symmetric(
                                                     horizontal: 10,
-                                                    vertical: 5,
+                                                    vertical: 4,
                                                   ),
                                                   decoration: BoxDecoration(
                                                     color: isDark
@@ -730,7 +731,12 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                                         : t.colors.surfaceMuted,
                                                     borderRadius:
                                                         BorderRadius.circular(
-                                                            7),
+                                                            999),
+                                                    border: Border.all(
+                                                      color: t
+                                                          .colors.borderDefault,
+                                                      width: 0.8,
+                                                    ),
                                                   ),
                                                   child: Row(
                                                     mainAxisSize:
@@ -774,7 +780,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                       delegate: SliverChildListDelegate(
                                         <Widget>[
                                           _buildLivePreviewBanner(t),
-                                          const SizedBox(height: 10),
+                                          const SizedBox(height: 16),
                                           Listener(
                                             onPointerDown: (e) {
                                               _lastPresetTapGlobal = e.position;
@@ -801,12 +807,12 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                               onImportJson: _handleImportJson,
                                             ),
                                           ),
-                                          const SizedBox(height: 10),
+                                          const SizedBox(height: 16),
                                           ThemeEditorPanel(
                                             config: _draftConfig,
                                             onChanged: _updateDraft,
                                           ),
-                                          const SizedBox(height: 12),
+                                          const SizedBox(height: 16),
                                           WallpaperPanel(
                                             config: _draftConfig,
                                             filePicker: widget.filePicker,
@@ -853,9 +859,11 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                           ),
                         ),
                         Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: sp.pageHorizontal,
-                            vertical: 10,
+                          padding: EdgeInsets.fromLTRB(
+                            sp.pageHorizontal,
+                            10,
+                            sp.pageHorizontal,
+                            10 + MediaQuery.viewPaddingOf(previewContext).bottom,
                           ),
                           decoration: BoxDecoration(
                             color: t.colors.surface,

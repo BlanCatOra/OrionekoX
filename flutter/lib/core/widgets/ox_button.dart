@@ -98,7 +98,7 @@ class _OxButtonState extends State<OxButton>
       return;
     }
     _scaleCtrl.animateWith(
-      SpringSimulation(OxMotionSpec.snappySpring, _scaleCtrl.value, 1.0, 0.8),
+      SpringSimulation(OxMotionSpec.tactileSpring, _scaleCtrl.value, 1.0, 0.4),
     );
   }
 

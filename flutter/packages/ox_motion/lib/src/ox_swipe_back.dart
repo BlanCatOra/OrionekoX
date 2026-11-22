@@ -44,33 +44,69 @@ class OxUnifiedPageTransitionsBuilder extends PageTransitionsBuilder {
       );
     }
 
-    // 交互手势拖动期间保持严格 1:1 线性响应；程序驱动时采用标准 easeInOut。
+    // 交互手势拖动期间保持严格 1:1 线性响应；程序驱动时采用快启长尾曲线（零启动迟滞）。
     final bool userGesture = route.navigator?.userGestureInProgress ?? false;
     final Animation<double> primary = userGesture
         ? animation
         : CurvedAnimation(
             parent: animation,
             curve: OxMotionSpec.pageTransitionCurve,
-            reverseCurve: OxMotionSpec.pageTransitionCurve,
+            reverseCurve: OxMotionSpec.pageTransitionCurve.flipped,
           );
     final Animation<double> secondary = userGesture
         ? secondaryAnimation
         : CurvedAnimation(
             parent: secondaryAnimation,
             curve: OxMotionSpec.pageTransitionCurve,
-            reverseCurve: OxMotionSpec.pageTransitionCurve,
+            reverseCurve: OxMotionSpec.pageTransitionCurve.flipped,
           );
 
     return SlideTransition(
       position: Tween<Offset>(
         begin: Offset.zero,
-        end: const Offset(-0.22, 0.0),
+        end: const Offset(-0.24, 0.0),
       ).animate(secondary),
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(1.0, 0.0),
-          end: Offset.zero,
-        ).animate(primary),
+      child: AnimatedBuilder(
+        animation: Listenable.merge(<Listenable>[primary, secondary]),
+        builder: (context, innerChild) {
+          final enterV = primary.value.clamp(0.0, 1.0);
+          final exitCover = secondary.value.clamp(0.0, 1.0);
+          final showEdgeShadow = enterV > 0.002 && enterV < 0.998;
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(1.0, 0.0),
+              end: Offset.zero,
+            ).animate(primary),
+            child: DecoratedBox(
+              decoration: showEdgeShadow
+                  ? const BoxDecoration(
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: Color(0x24000000),
+                          blurRadius: 24,
+                          offset: Offset(-6, 0),
+                        ),
+                      ],
+                    )
+                  : const BoxDecoration(),
+              child: exitCover > 0.002
+                  ? Stack(
+                      fit: StackFit.passthrough,
+                      children: <Widget>[
+                        innerChild!,
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: ColoredBox(
+                              color: Color.fromRGBO(0, 0, 0, 0.12 * exitCover),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : innerChild!,
+            ),
+          );
+        },
         child: child,
       ),
     );

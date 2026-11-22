@@ -463,7 +463,7 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
       return;
     }
     _scaleCtrl.animateWith(
-      SpringSimulation(OxMotionSpec.snappySpring, _scaleCtrl.value, 1.0, 0.7),
+      SpringSimulation(OxMotionSpec.tactileSpring, _scaleCtrl.value, 1.0, 0.5),
     );
   }
 

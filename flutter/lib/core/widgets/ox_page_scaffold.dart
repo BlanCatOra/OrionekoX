@@ -149,7 +149,7 @@ class OxPageScaffold extends StatelessWidget {
       physics: onRefresh != null ? const AlwaysScrollableScrollPhysics() : null,
       padding: EdgeInsets.fromLTRB(
         sp.pageHorizontal,
-        sp.md,
+        sp.pageHorizontal,
         sp.pageHorizontal,
         sp.pageHorizontal,
       ),
@@ -241,12 +241,12 @@ class OxPageScaffold extends StatelessWidget {
     final topPad = MediaQuery.paddingOf(context).top;
 
     final inner = Container(
-      constraints: BoxConstraints(minHeight: 54 + topPad),
+      constraints: BoxConstraints(minHeight: 56 + topPad),
       padding: EdgeInsets.fromLTRB(
         sp.pageHorizontal,
-        topPad + 6,
+        topPad + 8,
         sp.pageHorizontal,
-        6,
+        8,
       ),
       decoration: BoxDecoration(
         color: c.actionSurface,

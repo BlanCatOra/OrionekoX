@@ -113,7 +113,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   Widget _buildNarrowRail(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
     final media = MediaQuery.of(context);
-    final topPad = media.padding.top + 14.0;
+    final topPad = media.padding.top + 16.0;
     final bottomPad =
         math.max(media.padding.bottom, media.viewInsets.bottom) + 20.0;
 
@@ -153,7 +153,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   Widget _buildSessionColumn(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
     final media = MediaQuery.of(context);
-    final topPad = media.padding.top + 18.0;
+    final topPad = media.padding.top + 16.0;
     final bottomPad =
         math.max(media.padding.bottom, media.viewInsets.bottom) + 20.0;
 
@@ -281,7 +281,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               ],
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
           Expanded(
             child: AnimatedBuilder(
               animation: Listenable.merge(<Listenable>[
@@ -295,16 +295,16 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   children: terminalFirst
                       ? [
                           ttyGroup,
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 20),
                           chatGroup,
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 20),
                           quickLinks,
                         ]
                       : [
                           chatGroup,
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 20),
                           ttyGroup,
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 20),
                           quickLinks,
                         ],
                 );
@@ -364,7 +364,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _groupHeader(t, '近期对话', '${sessions.length}'),
-        const SizedBox(height: 4),
+        const SizedBox(height: 8),
         if (sessions.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -484,13 +484,12 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         if (ttys.isEmpty)
           OxPressScale(
             pressedScale: 0.985,
             onTap: canCreate ? widget.onCreateNewTerminal : null,
             child: Container(
-              margin: const EdgeInsets.only(top: 2),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               decoration: BoxDecoration(
                 color: c.surface,
@@ -606,7 +605,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _groupHeader(t, '快捷入口', ''),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
             color: c.surface,
@@ -727,37 +726,41 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   Widget _groupHeader(OxThemeTokens t, String label, String count) {
     final c = t.colors;
     final tsBase = t.typography.timestamp ?? t.typography.mono;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: t.typography.label.copyWith(
-                fontSize: 12.0,
-                fontWeight: FontWeight.w600,
-                color: c.contentSecondary,
-                letterSpacing: 0.35,
-              ),
-            ),
-          ),
-          if (count.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+    return SizedBox(
+      height: 28,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
               child: Text(
-                count,
-                style: tsBase.copyWith(
+                label,
+                style: t.typography.label.copyWith(
                   fontSize: 12.0,
                   fontWeight: FontWeight.w600,
                   color: c.contentSecondary,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
+                  letterSpacing: 0.35,
                 ),
               ),
             ),
-        ],
+            if (count.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  count,
+                  style: tsBase.copyWith(
+                    fontSize: 12.0,
+                    fontWeight: FontWeight.w600,
+                    color: c.contentSecondary,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

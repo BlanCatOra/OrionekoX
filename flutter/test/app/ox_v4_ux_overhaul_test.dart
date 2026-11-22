@@ -157,6 +157,8 @@ void main() {
         220.0,
         scrollable: settingsScroll,
       );
+      await tester.ensureVisible(find.text('开发者诊断'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('开发者诊断'));
       await tester.pumpAndSettle();
       expect(find.byType(DiagnosticsPage), findsOneWidget);

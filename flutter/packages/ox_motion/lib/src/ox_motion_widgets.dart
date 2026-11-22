@@ -43,12 +43,12 @@ class _OxCollapsibleState extends State<OxCollapsible>
     _sizeCurve = CurvedAnimation(
       parent: _ctrl,
       curve: OxMotionSpec.expandCollapseCurve,
-      reverseCurve: Curves.easeIn,
+      reverseCurve: OxMotionSpec.exitCurve,
     );
     _opacityCurve = CurvedAnimation(
       parent: _ctrl,
-      curve: const Interval(0.15, 1.0, curve: OxMotionSpec.expandCollapseCurve),
-      reverseCurve: Curves.easeIn,
+      curve: const Interval(0.10, 0.85, curve: OxMotionSpec.standardCurve),
+      reverseCurve: OxMotionSpec.exitCurve,
     );
   }
 
@@ -125,7 +125,7 @@ class OxAnimatedTabBody extends StatelessWidget {
       duration: duration,
       reverseDuration: motion.microDuration,
       switchInCurve: OxMotionSpec.expandCollapseCurve,
-      switchOutCurve: Curves.easeIn,
+      switchOutCurve: OxMotionSpec.exitCurve,
       layoutBuilder: (currentChild, previousChildren) {
         return Stack(
           alignment: Alignment.topCenter,
@@ -329,8 +329,10 @@ class _OxFadeSlideInState extends State<OxFadeSlideIn>
       animation: _curve,
       builder: (context, child) {
         final t = _curve.value;
+        // 透明度先于位移落定，避免尾段出现淡灰拖影。
+        final opacity = (t * 1.45).clamp(0.0, 1.0);
         return Opacity(
-          opacity: t,
+          opacity: opacity,
           child: Transform.translate(
             offset: Offset(0, widget.offsetY * (1.0 - t)),
             child: child,

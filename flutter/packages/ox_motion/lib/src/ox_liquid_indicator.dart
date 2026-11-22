@@ -50,10 +50,11 @@ class OxLiquidSpan {
     final forward = delta > 0;
     final travel = delta.abs();
 
-    // 连续的液态前沿/后沿曲线：前半段拉伸至 +40%，后半段收缩并在 0.72..1.0 形成约 8% 回弹过冲。
-    final double leadT = Curves.easeOutCubic.transform((p * 1.25).clamp(0.0, 1.0));
-    final double trailT = Curves.easeInOutCubic.transform(
-      ((p - 0.14) / 0.86).clamp(0.0, 1.0),
+    // 连续的液态前沿/后沿曲线：采用快启缓落曲线，起步干脆、中段平滑展宽、尾段精准回弹。
+    final double leadT =
+        OxMotionSpec.microCurve.transform((p * 1.24).clamp(0.0, 1.0));
+    final double trailT = OxMotionSpec.pageTransitionCurve.transform(
+      ((p - 0.12) / 0.88).clamp(0.0, 1.0),
     );
 
     // 阻尼正弦尾段过冲（峰值 ~0.08 * baseExtent，零跳变收于 p=1.0）。

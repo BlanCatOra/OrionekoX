@@ -28,20 +28,37 @@ abstract final class OxHaptics {
 ///
 /// 覆盖五类标准节奏：微交互、页面转场、展开/收起、加载循环与阻尼弹簧回弹。
 abstract final class OxMotionSpec {
-  /// 微交互（按钮按压、开关切换）：150ms easeOut。
+  /// 微交互（按钮按压、开关切换）：150ms 非对称快启缓落曲线（起步干脆，尾段柔和收敛）。
   static const Duration microDuration = Duration(milliseconds: 150);
-  static const Curve microCurve = Curves.easeOut;
+  static const Curve microCurve = Cubic(0.22, 1.0, 0.36, 1.0);
 
-  /// 页面转场（水平滑动）：280ms easeInOut。
+  /// 短程位移（开关、分段滑块、轻弹层与标签切入）：220ms。
+  static const Duration moveDuration = Duration(milliseconds: 220);
+  static const Curve moveCurve = Cubic(0.22, 1.0, 0.36, 1.0);
+
+  /// 页面转场与抽屉/底栏滑移：280ms，起步干脆、尾段拖长减速（零启动迟滞）。
   static const Duration pageTransitionDuration = Duration(milliseconds: 280);
-  static const Curve pageTransitionCurve = Curves.easeInOut;
+  static const Curve pageTransitionCurve = Cubic(0.32, 0.72, 0.0, 1.0);
+
+  /// 色彩与透明度对称过渡曲线。
+  static const Curve standardCurve = Cubic(0.4, 0.0, 0.2, 1.0);
+
+  /// 退场收起曲线（快速离开不拖沓）。
+  static const Curve exitCurve = Cubic(0.4, 0.0, 1.0, 1.0);
 
   /// 减弱动态效果下的页面淡入淡出时长：100ms。
   static const Duration reducedPageFadeDuration = Duration(milliseconds: 100);
 
-  /// 展开/收起（列表折叠、面板滑出）：220ms easeOut。
+  /// 展开/收起（列表折叠、面板滑出）：220ms 快启缓落。
   static const Duration expandCollapseDuration = Duration(milliseconds: 220);
-  static const Curve expandCollapseCurve = Curves.easeOut;
+  static const Curve expandCollapseCurve = Cubic(0.22, 1.0, 0.36, 1.0);
+
+  /// 完整折叠区展开参考时长：300ms。
+  static const Duration unfoldDuration = Duration(milliseconds: 300);
+
+  /// 列表阶梯入场默认步长（34ms）与最大阶梯数（9），避免长列表尾项等待过久。
+  static const Duration staggerStep = Duration(milliseconds: 34);
+  static const int maxStaggerSteps = 9;
 
   /// 加载占位循环（骨架屏、脉动加载）：800ms linear。
   static const Duration loadingCycleDuration = Duration(milliseconds: 800);
@@ -59,31 +76,52 @@ abstract final class OxMotionSpec {
   /// 跟手转场默认提交速度阈值（500 dp/s）。
   static const double swipeCommitVelocity = 500.0;
 
-  /// 默认弹簧阻尼比：0.7（适度过冲后自然收敛）。
+  /// 默认弹簧阻尼比：0.7（保留兼容性；新交互优先使用 [settleSpring] / [softSpring]）。
   static const double defaultDampingRatio = 0.7;
+
+  /// 精密落位弹簧（stiffness=320, damping=31, ζ≈0.866）：约 300ms 干脆落位，仅带极轻微过冲。
+  static const SpringDescription settleSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 320.0,
+    damping: 31.0,
+  );
+
+  /// 大尺寸面板/抽屉/整页平滑弹簧（stiffness=210, damping=27, ζ≈0.932）：有分量感、零果冻晃动。
+  static const SpringDescription softSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 210.0,
+    damping: 27.0,
+  );
+
+  /// 紧致触感弹簧（stiffness=420, damping=34, ζ≈0.83）：用于按钮释放、开关与胶囊吸附。
+  static const SpringDescription tactileSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 420.0,
+    damping: 34.0,
+  );
 
   /// 标准物理弹簧（阻尼比 0.7，用于跟手退回、卡片复位与磁吸归位）。
   static final SpringDescription standardSpring =
       SpringDescription.withDampingRatio(
         mass: 1.0,
-        stiffness: 240.0,
+        stiffness: 280.0,
         ratio: defaultDampingRatio,
       );
 
-  /// 轻快物理弹簧（阻尼比 0.72，用于按钮按压释放与液态指示器回弹）。
+  /// 轻快物理弹簧（用于按钮按压释放与液态指示器回弹）。
   static final SpringDescription snappySpring =
       SpringDescription.withDampingRatio(
         mass: 1.0,
-        stiffness: 380.0,
-        ratio: 0.72,
+        stiffness: 420.0,
+        ratio: 0.83,
       );
 
-  /// 舒缓物理弹簧（阻尼比 0.78，用于原位全屏展开与视差回正）。
+  /// 舒缓物理弹簧（用于原位全屏展开、抽屉与视差回正）。
   static final SpringDescription gentleSpring =
       SpringDescription.withDampingRatio(
         mass: 1.0,
-        stiffness: 200.0,
-        ratio: 0.78,
+        stiffness: 210.0,
+        ratio: 0.92,
       );
 
   /// 构造自定义阻尼比与刚度的弹簧描述。

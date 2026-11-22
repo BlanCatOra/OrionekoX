@@ -135,27 +135,24 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     widget.providers.addListener(_syncTerminalSettings);
     widget.router.addListener(_handleRouterChanged);
 
-    _drawerCtrl = AnimationController(
+    _drawerCtrl = AnimationController.unbounded(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
       value: 0.0,
     );
     _wasOverlaySecondary = _isOverlaySecondaryView;
-    _subRouteCtrl = AnimationController(
+    _subRouteCtrl = AnimationController.unbounded(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
-      reverseDuration: const Duration(milliseconds: 230),
       value: _wasOverlaySecondary ? 1.0 : 0.0,
     );
     _destFadeCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 190),
+      duration: OxMotionSpec.moveDuration,
       value: 1.0,
     );
     _moreMenuCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 200),
-      reverseDuration: const Duration(milliseconds: 150),
+      duration: OxMotionSpec.moveDuration,
+      reverseDuration: const Duration(milliseconds: 130),
       value: 0.0,
     );
     _lastDest = _activeDestination;
@@ -194,9 +191,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       if (reduce) {
         _destFadeCtrl.value = 1.0;
       } else {
-        _destFadeCtrl.duration = motion.scale(
-          const Duration(milliseconds: 190),
-        );
+        _destFadeCtrl.duration = motion.scale(OxMotionSpec.moveDuration);
         _destFadeCtrl.forward(from: 0.0);
       }
     }
@@ -207,13 +202,19 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         if (!motion.enabled) {
           _subRouteCtrl.value = 1.0;
         } else if (motion.reduceMotion) {
-          _subRouteCtrl.duration = OxMotionSpec.reducedPageFadeDuration;
-          _subRouteCtrl.animateTo(1.0, curve: Curves.linear);
-        } else {
-          _subRouteCtrl.duration = motion.pageTransitionDuration;
           _subRouteCtrl.animateTo(
             1.0,
-            curve: OxMotionSpec.pageTransitionCurve,
+            duration: OxMotionSpec.reducedPageFadeDuration,
+            curve: Curves.linear,
+          );
+        } else {
+          _subRouteCtrl.animateWith(
+            SpringSimulation(
+              OxMotionSpec.softSpring,
+              _subRouteCtrl.value.clamp(0.0, 1.0),
+              1.0,
+              0.0,
+            ),
           );
         }
       } else {
@@ -221,9 +222,12 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           _subRouteCtrl.value = 0.0;
           _cachedOverlayWidget = null;
         } else if (motion.reduceMotion) {
-          _subRouteCtrl.reverseDuration = OxMotionSpec.reducedPageFadeDuration;
           _subRouteCtrl
-              .animateTo(0.0, curve: Curves.linear)
+              .animateTo(
+            0.0,
+            duration: OxMotionSpec.reducedPageFadeDuration,
+            curve: Curves.linear,
+          )
               .whenCompleteOrCancel(() {
             if (mounted &&
                 !_isOverlaySecondaryView &&
@@ -234,9 +238,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             }
           });
         } else {
-          _subRouteCtrl.reverseDuration = motion.pageTransitionDuration;
           _subRouteCtrl
-              .animateTo(0.0, curve: OxMotionSpec.pageTransitionCurve)
+              .animateWith(
+            SpringSimulation(
+              OxMotionSpec.softSpring,
+              _subRouteCtrl.value.clamp(0.0, 1.0),
+              0.0,
+              0.0,
+            ),
+          )
               .whenCompleteOrCancel(() {
             if (mounted &&
                 !_isOverlaySecondaryView &&
@@ -276,8 +286,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (!motion.enabled || motion.reduceMotion) {
       _moreMenuCtrl.value = 1.0;
     } else {
-      _moreMenuCtrl.duration = motion.scale(const Duration(milliseconds: 200));
-      _moreMenuCtrl.animateTo(1.0, curve: Curves.easeOutBack);
+      _moreMenuCtrl.duration = motion.scale(OxMotionSpec.moveDuration);
+      _moreMenuCtrl.animateTo(1.0, curve: OxMotionSpec.moveCurve);
     }
   }
 
@@ -289,31 +299,43 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       _moreMenuCtrl.value = 0.0;
     } else {
       _moreMenuCtrl.reverseDuration = motion.scale(
-        const Duration(milliseconds: 150),
+        const Duration(milliseconds: 130),
       );
-      _moreMenuCtrl.animateTo(0.0, curve: Curves.easeInCubic);
+      _moreMenuCtrl.animateTo(0.0, curve: OxMotionSpec.exitCurve);
     }
   }
 
-  void _openDrawer() {
+  void _openDrawer({double normalizedVelocity = 0.0}) {
     FocusManager.instance.primaryFocus?.unfocus();
     _closeMoreMenu();
     final motion = widget.providers.motion;
     if (!motion.enabled || motion.reduceMotion) {
       _drawerCtrl.value = 1.0;
     } else {
-      _drawerCtrl.duration = motion.scale(const Duration(milliseconds: 280));
-      _drawerCtrl.animateTo(1.0, curve: Curves.easeOutCubic);
+      _drawerCtrl.animateWith(
+        SpringSimulation(
+          OxMotionSpec.softSpring,
+          _drawerCtrl.value.clamp(0.0, 1.0),
+          1.0,
+          normalizedVelocity.clamp(-6.0, 6.0),
+        ),
+      );
     }
   }
 
-  void _closeDrawer() {
+  void _closeDrawer({double normalizedVelocity = 0.0}) {
     final motion = widget.providers.motion;
     if (!motion.enabled || motion.reduceMotion) {
       _drawerCtrl.value = 0.0;
     } else {
-      _drawerCtrl.duration = motion.scale(const Duration(milliseconds: 240));
-      _drawerCtrl.animateTo(0.0, curve: Curves.easeOutCubic);
+      _drawerCtrl.animateWith(
+        SpringSimulation(
+          OxMotionSpec.softSpring,
+          _drawerCtrl.value.clamp(0.0, 1.0),
+          0.0,
+          normalizedVelocity.clamp(-6.0, 6.0),
+        ),
+      );
     }
   }
 
@@ -381,7 +403,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     _subRouteCtrl.animateWith(
       SpringSimulation(
-        OxMotionSpec.standardSpring,
+        OxMotionSpec.softSpring,
         _subRouteCtrl.value.clamp(0.0, 1.0),
         1.0,
         normalizedVelocity.clamp(-4.0, 4.0),
@@ -650,20 +672,32 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                       _isDrawerVisible || _isMoreMenuVisible;
                                   final motion = OxMotionScope.of(context);
                                   final p = _subRouteCtrl.value.clamp(0.0, 1.0);
-                                  // 跟手拖动期间严格保持 1:1 线性位移，禁止叠加缓动。
-                                  final double visualP = _draggingBack
-                                      ? p
-                                      : OxMotionSpec.pageTransitionCurve
-                                          .transform(p);
+                                  // _subRouteCtrl 已由物理弹簧或 1:1 跟手拖动直接驱动，禁止再叠加二次缓动。
+                                  final double visualP = p;
+                                  final double drawerP =
+                                      _drawerCtrl.value.clamp(0.0, 1.0);
                                   final bool fadeOnly =
                                       motion.reduceMotion && !_draggingBack;
                                   final overlaySettled =
                                       overlaySecondary && p >= 0.999;
                                   final showOverlay =
                                       overlaySecondary || p > 0.001;
+                                  final double drawerShiftX =
+                                      (!motion.reduceMotion && !isWide)
+                                          ? drawerMaxW * 0.055 * drawerP
+                                          : 0.0;
+                                  final double drawerScale =
+                                      (!motion.reduceMotion && !isWide)
+                                          ? (1.0 - 0.012 * drawerP)
+                                          : 1.0;
                                   return ExcludeSemantics(
                                     excluding: modalOpen,
-                                    child: Row(
+                                    child: Transform.translate(
+                                      offset: Offset(drawerShiftX, 0),
+                                      child: Transform.scale(
+                                        scale: drawerScale,
+                                        alignment: Alignment.centerRight,
+                                        child: Row(
                                       children: [
                                         if (isWide)
                                           _buildWideSideRail(themedContext, t),
@@ -810,6 +844,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                           ),
                                         ),
                                       ],
+                                    ),
+                                      ),
                                     ),
                                   );
                                 },
@@ -1068,11 +1104,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                       if (_draggingDrawer) {
                                         _draggingDrawer = false;
                                         final v = d.primaryVelocity ?? 0;
+                                        final nv =
+                                            drawerMaxW > 0 ? v / drawerMaxW : 0.0;
                                         if (v > 280 ||
                                             _drawerCtrl.value > 0.35) {
-                                          _openDrawer();
+                                          _openDrawer(normalizedVelocity: nv);
                                         } else {
-                                          _closeDrawer();
+                                          _closeDrawer(normalizedVelocity: nv);
                                         }
                                       }
                                     },
@@ -1084,7 +1122,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   if (_drawerCtrl.value <= 0.001) {
                                     return const SizedBox.shrink();
                                   }
-                                  final progress = _drawerCtrl.value;
+                                  final progress =
+                                      _drawerCtrl.value.clamp(0.0, 1.0);
                                   return Positioned.fill(
                                     child: GestureDetector(
                                       onHorizontalDragUpdate: (d) {
@@ -1095,11 +1134,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                       },
                                       onHorizontalDragEnd: (d) {
                                         final v = d.primaryVelocity ?? 0;
+                                        final nv =
+                                            drawerMaxW > 0 ? v / drawerMaxW : 0.0;
                                         if (v < -280 ||
                                             _drawerCtrl.value < 0.65) {
-                                          _closeDrawer();
+                                          _closeDrawer(normalizedVelocity: nv);
                                         } else {
-                                          _openDrawer();
+                                          _openDrawer(normalizedVelocity: nv);
                                         }
                                       },
                                       child: Stack(
@@ -1473,11 +1514,11 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
 
     final card = Container(
-      width: 174,
+      width: 186,
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: menuBg,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: menuBorder),
       ),
       child: Column(
@@ -1489,7 +1530,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
     final elevatedPopover = DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         boxShadow: <BoxShadow>[
           BoxShadow(
             color: c.shadowColor,
@@ -1500,7 +1541,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       ),
       child: oxGlassEnabled
           ? ClipRRect(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               child: BackdropFilter(
                 filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                 child: card,
@@ -1509,8 +1550,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           : card,
     );
 
-    final menuAlpha = _moreMenuCtrl.value.clamp(0.0, 1.0);
-    final menuScale = 0.88 + 0.12 * _moreMenuCtrl.value;
+    final menuAlpha = (_moreMenuCtrl.value * 1.25).clamp(0.0, 1.0);
+    final menuScale = 0.95 + 0.05 * _moreMenuCtrl.value.clamp(0.0, 1.0);
+    final menuShiftY = -6.0 * (1.0 - _moreMenuCtrl.value.clamp(0.0, 1.0));
 
     return Positioned.fill(
       child: IgnorePointer(
@@ -1525,14 +1567,17 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ),
             ),
             Positioned(
-              top: topInset + 50,
-              right: 12,
+              top: topInset + 52,
+              right: t.spacing.pageHorizontal,
               child: Opacity(
                 opacity: menuAlpha,
-                child: Transform.scale(
-                  alignment: Alignment.topRight,
-                  scale: menuScale,
-                  child: elevatedPopover,
+                child: Transform.translate(
+                  offset: Offset(0, menuShiftY),
+                  child: Transform.scale(
+                    alignment: Alignment.topRight,
+                    scale: menuScale,
+                    child: elevatedPopover,
+                  ),
                 ),
               ),
             ),
@@ -1558,7 +1603,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onTap();
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10.5),
           child: Row(
             children: [
               Expanded(
@@ -1689,7 +1734,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   Widget _settingsSectionHeader(OxThemeTokens t, String label) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
       child: Text(
         label,
         style: t.typography.label.copyWith(
@@ -1735,13 +1780,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ListView(
           padding: EdgeInsets.fromLTRB(
             sp.pageHorizontal,
-            8,
+            14,
             sp.pageHorizontal,
             bottomInset + 40,
           ),
           children: [
             Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.only(bottom: 18),
               child: Text(
                 '设置',
                 style: t.typography.resolvedPageTitle.copyWith(
@@ -1815,10 +1860,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 22),
           OxFadeSlideIn(
             key: const ValueKey<String>('settings_group_1'),
-            delay: const Duration(milliseconds: 24),
+            delay: OxMotionSpec.staggerStep,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1876,10 +1921,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 22),
           OxFadeSlideIn(
             key: const ValueKey<String>('settings_group_2'),
-            delay: const Duration(milliseconds: 48),
+            delay: OxMotionSpec.staggerStep * 2,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1931,10 +1976,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 22),
           OxFadeSlideIn(
             key: const ValueKey<String>('settings_group_3'),
-            delay: const Duration(milliseconds: 72),
+            delay: OxMotionSpec.staggerStep * 3,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

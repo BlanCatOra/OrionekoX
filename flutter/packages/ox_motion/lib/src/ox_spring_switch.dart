@@ -75,7 +75,7 @@ class _OxSpringSwitchState extends State<OxSpringSwitch>
     }
     _posCtrl.animateWith(
       SpringSimulation(
-        OxMotionSpec.snappySpring,
+        OxMotionSpec.tactileSpring,
         _posCtrl.value,
         target,
         velocity,

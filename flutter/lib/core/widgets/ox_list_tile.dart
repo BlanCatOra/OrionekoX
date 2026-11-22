@@ -49,99 +49,106 @@ class _OxListTileState extends State<OxListTile> {
         : (widget.selected ? c.brandPrimary : c.contentPrimary);
 
     final rowContent = ConstrainedBox(
-      constraints: BoxConstraints(minHeight: t.components.rowMinHeight),
+      constraints: BoxConstraints(
+        minHeight: t.components.rowMinHeight > 54.0
+            ? t.components.rowMinHeight
+            : 54.0,
+      ),
       child: AnimatedContainer(
         duration: motion.microDuration,
-        curve: OxMotionSpec.microCurve,
+        curve: OxMotionSpec.standardCurve,
         color: _pressed && hasTap
-            ? c.contentPrimary.withValues(alpha: 0.045)
+            ? c.contentPrimary.withValues(alpha: 0.048)
             : (widget.selected
                 ? c.brandSecondary.withValues(alpha: 0.55)
                 : const Color(0x00000000)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16.0,
-                vertical: 10.0,
-              ),
-              child: Row(
-                children: <Widget>[
-                  if (widget.leading != null) ...<Widget>[
-                    SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: Center(child: widget.leading!),
-                    ),
-                    const SizedBox(width: 12.0),
-                  ],
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          widget.title,
-                          style: t.typography.body.copyWith(
-                            fontSize: 15.0,
-                            fontWeight: FontWeight.w500,
-                            height: 1.34,
-                            color: titleColor,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (widget.subtitle != null &&
-                            widget.subtitle!.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 2.0),
-                          Text(
-                            widget.subtitle!,
-                            style: t.typography.bodyMuted.copyWith(
-                              fontSize: 13.0,
-                              height: 1.38,
-                              color: c.contentSecondary,
+        child: AnimatedScale(
+          scale: (_pressed && hasTap && motion.physicsEnabled) ? 0.992 : 1.0,
+          duration: motion.microDuration,
+          curve: OxMotionSpec.microCurve,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    if (widget.leading != null) ...<Widget>[
+                      SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Center(child: widget.leading!),
+                      ),
+                      const SizedBox(width: 14.0),
+                    ],
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 13.0),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              widget.title,
+                              style: t.typography.body.copyWith(
+                                fontSize: 15.0,
+                                fontWeight: FontWeight.w500,
+                                height: 1.34,
+                                color: titleColor,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 4,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ],
+                            if (widget.subtitle != null &&
+                                widget.subtitle!.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 3.0),
+                              Text(
+                                widget.subtitle!,
+                                style: t.typography.bodyMuted.copyWith(
+                                  fontSize: 13.0,
+                                  height: 1.38,
+                                  color: c.contentSecondary,
+                                ),
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                  if (widget.trailing != null) ...<Widget>[
-                    SizedBox(width: sp.sm),
-                    widget.trailing!,
-                  ],
-                  if (widget.showChevron) ...<Widget>[
-                    SizedBox(width: widget.trailing != null ? 4.0 : sp.sm),
-                    Transform.translate(
-                      offset: const Offset(4.0, 0),
-                      child: Icon(
+                    if (widget.trailing != null) ...<Widget>[
+                      SizedBox(width: sp.sm),
+                      widget.trailing!,
+                    ],
+                    if (widget.showChevron) ...<Widget>[
+                      SizedBox(width: widget.trailing != null ? 6.0 : sp.sm),
+                      Icon(
                         Icons.chevron_right_rounded,
                         size: 18,
                         color: c.contentSecondary,
                       ),
-                    ),
+                    ],
                   ],
-                ],
-              ),
-            ),
-            if (widget.showDivider)
-              Padding(
-                padding: EdgeInsets.only(
-                  left: widget.leading != null ? 52.0 : 16.0,
-                  right: 16.0,
                 ),
-                child: SizedBox(
-                  height: 1.0,
-                  child: ColoredBox(
-                    color: c.borderSubtle,
+              ),
+              if (widget.showDivider)
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: widget.leading != null ? 54.0 : 16.0,
+                    right: 16.0,
+                  ),
+                  child: SizedBox(
+                    height: 1.0,
+                    child: ColoredBox(
+                      color: c.borderSubtle,
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

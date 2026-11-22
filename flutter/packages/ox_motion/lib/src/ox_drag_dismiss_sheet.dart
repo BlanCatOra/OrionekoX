@@ -97,7 +97,7 @@ class _OxDragDismissSheetState extends State<OxDragDismissSheet>
     }
     _offsetCtrl.animateWith(
       SpringSimulation(
-        OxMotionSpec.gentleSpring,
+        OxMotionSpec.settleSpring,
         _offsetCtrl.value,
         0.0,
         velocity / 1000.0,

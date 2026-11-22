@@ -121,13 +121,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (!motion.enabled || motion.reduceMotion) {
       _trayCtrl.value = open ? 1.0 : 0.0;
     } else if (open) {
-      _trayCtrl.duration = motion.scale(const Duration(milliseconds: 210));
-      _trayCtrl.animateTo(1.0, curve: Curves.easeOutBack);
+      _trayCtrl.duration = motion.scale(OxMotionSpec.moveDuration);
+      _trayCtrl.animateTo(1.0, curve: OxMotionSpec.moveCurve);
     } else {
       _trayCtrl.reverseDuration = motion.scale(
-        const Duration(milliseconds: 150),
+        const Duration(milliseconds: 130),
       );
-      _trayCtrl.animateTo(0.0, curve: Curves.easeInCubic);
+      _trayCtrl.animateTo(0.0, curve: OxMotionSpec.exitCurve);
     }
   }
 
@@ -298,7 +298,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
     final effectiveBottom =
         keyboardBottom > bottomInset ? keyboardBottom : bottomInset;
-    final composerReserve = 90.0 + effectiveBottom;
+    final composerReserve = 82.0 + effectiveBottom;
 
     final sp = t.spacing;
     return AnimatedBuilder(
@@ -389,12 +389,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                           ),
                                           child: _buildEmptyHeroBlock(t),
                                         ),
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            bottom: 12,
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 6,
+                                            ),
+                                            child: _buildEmptyQuickActions(t),
                                           ),
-                                          child: _buildEmptyQuickActions(t),
-                                        ),
                                       ],
                                     ),
                                   ),
@@ -526,11 +526,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           child: Container(
             padding: EdgeInsets.fromLTRB(
               0,
-              hasMessages ? 14 : 10,
+              hasMessages ? 16 : 14,
               0,
-              hasMessages ? 12 : 6,
+              hasMessages ? 12 : 8,
             ),
-            margin: EdgeInsets.only(bottom: hasMessages ? 12 : 4),
+            margin: EdgeInsets.only(bottom: hasMessages ? 14 : 6),
             decoration: hasMessages
                 ? BoxDecoration(
                     border: Border(
@@ -1981,9 +1981,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     return Container(
       padding: EdgeInsets.fromLTRB(
         t.spacing.pageHorizontal,
-        14,
+        10,
         t.spacing.pageHorizontal,
-        effectiveBottomPad + 10,
+        effectiveBottomPad + 14,
       ),
       decoration: BoxDecoration(
         gradient: LinearGradient(

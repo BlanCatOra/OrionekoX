@@ -95,7 +95,7 @@ Future<T?> _showStyledDialog<T>({
   required OxMotionConfig motion,
   required WidgetBuilder builder,
 }) {
-  final enterDuration = motion.expandDuration;
+  final enterDuration = motion.scale(OxMotionSpec.moveDuration);
   final scrim = t.colors.surfaceOverlay.withValues(
     alpha: (t.glass.overlayScrimOpacity * 0.56).clamp(0.20, 0.72),
   );
@@ -118,15 +118,25 @@ Future<T?> _showStyledDialog<T>({
       }
       final curved = CurvedAnimation(
         parent: animation,
-        curve: OxMotionSpec.expandCollapseCurve,
-        reverseCurve: Curves.easeIn,
+        curve: OxMotionSpec.moveCurve,
+        reverseCurve: OxMotionSpec.exitCurve,
       );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-          child: child,
-        ),
+      return AnimatedBuilder(
+        animation: curved,
+        child: child,
+        builder: (_, modalChild) {
+          final p = curved.value.clamp(0.0, 1.0);
+          final alpha = (p * 1.4).clamp(0.0, 1.0);
+          final scale = 0.96 + 0.04 * p;
+          final dy = 8.0 * (1.0 - p);
+          return Opacity(
+            opacity: alpha,
+            child: Transform.translate(
+              offset: Offset(0, dy),
+              child: Transform.scale(scale: scale, child: modalChild),
+            ),
+          );
+        },
       );
     },
   );
@@ -160,7 +170,7 @@ abstract final class OxDialog {
             backgroundColor: const Color(0x00000000),
             elevation: 0,
             insetPadding: const EdgeInsets.symmetric(
-              horizontal: 22,
+              horizontal: 20,
               vertical: 24,
             ),
             child: ConstrainedBox(
@@ -235,7 +245,7 @@ abstract final class OxDialog {
           backgroundColor: const Color(0x00000000),
           elevation: 0,
           insetPadding: const EdgeInsets.symmetric(
-            horizontal: 22,
+            horizontal: 20,
             vertical: 24,
           ),
           child: ConstrainedBox(
@@ -299,7 +309,7 @@ abstract final class OxDialog {
               backgroundColor: const Color(0x00000000),
               elevation: 0,
               insetPadding: const EdgeInsets.symmetric(
-                horizontal: 22,
+                horizontal: 20,
                 vertical: 24,
               ),
               child: ConstrainedBox(
@@ -372,10 +382,10 @@ abstract final class OxSheet {
       isScrollControlled: true,
       enableDrag: false,
       sheetAnimationStyle: AnimationStyle(
-        duration: motion.expandDuration,
-        reverseDuration: motion.expandDuration,
-        curve: OxMotionSpec.expandCollapseCurve,
-        reverseCurve: Curves.easeIn,
+        duration: motion.scale(OxMotionSpec.unfoldDuration),
+        reverseDuration: motion.scale(OxMotionSpec.moveDuration),
+        curve: OxMotionSpec.pageTransitionCurve,
+        reverseCurve: OxMotionSpec.exitCurve,
       ),
       builder: (sheetContext) {
         final kbHeight = OxKeyboardGeometry.of(sheetContext).keyboardHeight;
@@ -400,9 +410,9 @@ abstract final class OxSheet {
                 topOnlyBorder: true,
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
-                    sp.lg,
-                    10,
-                    sp.lg,
+                    sp.pageHorizontal,
+                    12,
+                    sp.pageHorizontal,
                     sp.lg + 8 + effectiveBottom,
                   ),
                   child: ConstrainedBox(

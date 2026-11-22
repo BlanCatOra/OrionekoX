@@ -44,7 +44,7 @@ class OxElasticAccordion extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final motion = OxMotionScope.of(context);
-    final duration = motion.scale(OxMotionSpec.expandCollapseDuration);
+    final duration = motion.scale(OxMotionSpec.unfoldDuration);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -112,7 +112,7 @@ class OxElasticAccordion extends StatelessWidget {
                   AnimatedRotation(
                     turns: expanded ? 0.5 : 0.0,
                     duration: duration,
-                    curve: Curves.easeOutCubic,
+                    curve: OxMotionSpec.expandCollapseCurve,
                     child: Icon(
                       Icons.expand_more_rounded,
                       size: 20,
