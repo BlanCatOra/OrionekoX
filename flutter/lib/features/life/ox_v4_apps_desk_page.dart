@@ -65,6 +65,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
   int? _hoverIndex;
   Offset _dragVelocity = Offset.zero;
   Offset? _petDragStart;
+  String? _bouncingPetId;
 
   OxHomeAppsStore get _store => widget.providers.homeAppsStore;
   OxLifeStore get _lifeStore => widget.providers.lifeStore;
@@ -360,11 +361,13 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
         color: isPaper ? const Color(0xEBFCF9F2) : c.surfaceElevated,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: c.border),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x121C1712),
+            color: t.brightness == Brightness.dark
+                ? const Color(0x2E000000)
+                : const Color(0x121C1712),
             blurRadius: 20,
-            offset: Offset(0, 6),
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -388,12 +391,24 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 onTap: () => _openOxmdProtocolSheet(context),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text(
-                    'OXMD 说明 ›',
-                    style: t.typography.label.copyWith(
-                      fontSize: 12,
-                      color: c.accent,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'OXMD 说明',
+                        style: t.typography.label.copyWith(
+                          fontSize: 12,
+                          color: c.accent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 15,
+                        color: c.accent,
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -509,8 +524,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                       icon: switch (primaryCatalog[4 + r * 2 + col].type) {
                         OxHomeAppType.desktopPet => Icons.pets_outlined,
                         OxHomeAppType.weather => Icons.wb_sunny_outlined,
-                        OxHomeAppType.terminalPortal => Icons.code_rounded,
-                        _ => Icons.hub_outlined,
+                        OxHomeAppType.terminalPortal => Icons.terminal_rounded,
+                        _ => Icons.auto_stories_outlined,
                       },
                       label: '+ ${primaryCatalog[4 + r * 2 + col].label}',
                       expanded: true,
@@ -523,6 +538,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             ),
           ],
           const SizedBox(height: 10),
+          Container(height: 0.7, color: c.borderSubtle),
+          const SizedBox(height: 6),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
@@ -535,12 +552,23 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Text(
-                '全部生活模块（日记 / 信件 / 纪念日）›',
-                style: t.typography.bodyMuted.copyWith(
-                  fontSize: 12,
-                  color: c.inkSecondary,
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '全部生活模块（日记 / 信件 / 纪念日）',
+                      style: t.typography.bodyMuted.copyWith(
+                        fontSize: 12,
+                        color: c.inkSecondary,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: c.inkMuted,
+                  ),
+                ],
               ),
             ),
           ),
@@ -1085,7 +1113,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       case OxHomeAppType.todo:
         isDarkCard = isPaper;
         bg = isPaper ? const Color(0xFF29271F) : c.surfaceElevated;
-        borderColor = isPaper ? const Color(0xFF3D392E) : c.borderStrong;
+        borderColor = isPaper ? const Color(0xFF3D392E) : c.border;
       case OxHomeAppType.note:
         isLinedNote = isPaper;
         bg = isPaper ? const Color(0xFFFBF6E9) : c.surface;
@@ -1102,6 +1130,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
         ? c.accent
         : (editing ? c.accent.withValues(alpha: 0.58) : borderColor);
 
+    final termCount = widget.providers.terminalHistory.entries.length;
+    final memCount = widget.providers.memoryStore.allRecords.length;
+    final agentCount = widget.providers.agents.length;
+
     final innerContent = switch (app.type) {
       OxHomeAppType.calendar => _buildCalendarBody(t, app),
       OxHomeAppType.countdown => _buildCountdownBody(context, t, app),
@@ -1111,18 +1143,24 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       OxHomeAppType.weather => _buildWeatherBody(context, t, app),
       OxHomeAppType.terminalPortal => _buildPortalBody(
           t,
+          icon: Icons.terminal_rounded,
+          badgeText: termCount > 0 ? '$termCount 条命令' : 'PTY',
           title: app.title,
           subtitle: '打开本地 PTY 终端会话',
           onTap: widget.onOpenTerminal,
         ),
       OxHomeAppType.sessionPortal => _buildPortalBody(
           t,
+          icon: Icons.chat_bubble_outline_rounded,
+          badgeText: agentCount > 0 ? '$agentCount 智能体' : 'CHAT',
           title: app.title,
           subtitle: '返回当前 Agent 对话工作台',
           onTap: widget.onOpenChat,
         ),
       OxHomeAppType.memoryPortal => _buildPortalBody(
           t,
+          icon: Icons.auto_stories_outlined,
+          badgeText: memCount > 0 ? '$memCount 条记忆' : 'MD',
           title: app.title,
           subtitle: '查看 Markdown 记忆源与检索索引',
           onTap: widget.onOpenMemory,
@@ -1176,11 +1214,13 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                             color: effectiveBorder,
                             width: hovered ? 1.8 : 1.0,
                           ),
-                    boxShadow: const [
+                    boxShadow: [
                       BoxShadow(
-                        color: Color(0x0A2A2118),
+                        color: t.brightness == Brightness.dark
+                            ? const Color(0x28000000)
+                            : const Color(0x0A2A2118),
                         blurRadius: 16,
-                        offset: Offset(0, 4),
+                        offset: const Offset(0, 4),
                       ),
                     ],
                   ),
@@ -1194,7 +1234,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                               child: CustomPaint(
                                 painter: _LinedNotePainter(
                                   lineColor: t.brightness == Brightness.dark
-                                      ? c.borderSubtle.withValues(alpha: 0.72)
+                                      ? c.borderSubtle
                                       : const Color(0xB8E6DBC6),
                                 ),
                               ),
@@ -1724,46 +1764,75 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     );
   }
 
+  void _triggerPetBounce(BuildContext context, String appId) {
+    if (!mounted || OxMotionScope.of(context).reduceMotion) return;
+    setState(() => _bouncingPetId = appId);
+  }
+
   Widget _buildCowCatPetBody(
     BuildContext context,
     OxThemeTokens t,
     OxHomeApp app,
   ) {
     final c = t.colors;
+    final isDark = t.brightness == Brightness.dark;
     final boundAgent = app.linkedAgentId.isEmpty
         ? null
         : widget.providers.resolveAgent(app.linkedAgentId);
+    final bouncing = _bouncingPetId == app.id;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                app.title.isEmpty ? '奶牛猫桌宠' : app.title,
-                style: t.typography.cardTitle.copyWith(fontSize: 14),
+        Padding(
+          padding: EdgeInsets.only(right: _store.isEditing ? 20 : 0),
+          child: Row(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: c.accent.withValues(alpha: isDark ? 0.16 : 0.10),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.pets_outlined,
+                  size: 13.5,
+                  color: c.accent,
+                ),
               ),
-            ),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _store.isEditing ? null : () => _configurePetSheet(context, app),
-              child: OxBadge(
-                label: boundAgent != null && app.deliverToAgent
-                    ? '已绑 ${boundAgent.name}'
-                    : '配置绑定 ›',
-                tone: boundAgent != null && app.deliverToAgent
-                    ? OxBadgeTone.accent
-                    : OxBadgeTone.neutral,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  app.title.isEmpty ? '奶牛猫桌宠' : app.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.cardTitle.copyWith(fontSize: 14),
+                ),
               ),
-            ),
-          ],
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _store.isEditing
+                    ? null
+                    : () => _configurePetSheet(context, app),
+                child: OxBadge(
+                  label: boundAgent != null && app.deliverToAgent
+                      ? '已绑 ${boundAgent.name}'
+                      : '配置绑定',
+                  tone: boundAgent != null && app.deliverToAgent
+                      ? OxBadgeTone.accent
+                      : OxBadgeTone.neutral,
+                ),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         LayoutBuilder(
           builder: (context, constraints) {
             final stageW = constraints.maxWidth;
-            const stageH = 78.0;
+            const stageH = 84.0;
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapUp: _store.isEditing
@@ -1775,6 +1844,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         type: OxPetEventType.tap,
                         part: part,
                       );
+                      _triggerPetBounce(context, app.id);
                       _persistAndRefresh();
                     },
               onPanStart: _store.isEditing
@@ -1797,32 +1867,84 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         toX: end.dx.round(),
                         toY: end.dy.round(),
                       );
+                      _triggerPetBounce(context, app.id);
                       _persistAndRefresh();
                     },
               child: Container(
                 width: double.infinity,
                 height: stageH,
                 decoration: BoxDecoration(
-                  color: c.surfaceSubtle.withValues(alpha: 0.7),
+                  color: c.surfaceSubtle.withValues(alpha: isDark ? 0.72 : 0.85),
                   borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: c.borderSubtle,
+                    width: 0.8,
+                  ),
                 ),
                 alignment: Alignment.center,
-                child: const SizedBox(
-                  width: 96,
-                  height: 68,
-                  child: CustomPaint(painter: _CowCatPainter()),
+                child: AnimatedScale(
+                  scale: bouncing ? 1.07 : 1.0,
+                  duration: OxMotionScope.of(context)
+                      .scale(const Duration(milliseconds: 140)),
+                  curve: Curves.easeOutBack,
+                  onEnd: () {
+                    if (mounted && _bouncingPetId == app.id) {
+                      setState(() => _bouncingPetId = null);
+                    }
+                  },
+                  child: RepaintBoundary(
+                    child: SizedBox(
+                      width: 104,
+                      height: 74,
+                      child: CustomPaint(
+                        painter: _CowCatPainter(
+                          furLight: isDark
+                              ? const Color(0xFFF2EFE7)
+                              : const Color(0xFFFCF9F2),
+                          furDark: isDark
+                              ? const Color(0xFF1A1E26)
+                              : const Color(0xFF23201C),
+                          outlineColor: isDark
+                              ? const Color(0xFFB4BDCB)
+                              : const Color(0xFF3A332C),
+                          blushColor: isDark
+                              ? const Color(0x88E89A7E)
+                              : const Color(0x66D98A6C),
+                          shadowColor: isDark
+                              ? const Color(0x40000000)
+                              : const Color(0x18231C14),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             );
           },
         ),
-        const SizedBox(height: 6),
-        Text(
-          app.mood.isEmpty ? '轻点头部、左右爪或拖动互动' : app.mood,
-          style: t.typography.label.copyWith(
-            fontSize: 11.5,
-            color: c.inkSecondary,
-          ),
+        const SizedBox(height: 7),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                app.mood.isEmpty ? '轻点头部、左右爪或拖动互动' : app.mood,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.label.copyWith(
+                  fontSize: 11.5,
+                  color: c.inkSecondary,
+                ),
+              ),
+            ),
+            if (!_store.isEditing && _store.petEvents.isNotEmpty)
+              Text(
+                '${_store.petEvents.length} 次互动',
+                style: t.typography.mono.copyWith(
+                  fontSize: 10.5,
+                  color: c.inkMuted,
+                ),
+              ),
+          ],
         ),
       ],
     );
@@ -1843,73 +1965,202 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     OxHomeApp app,
   ) {
     final c = t.colors;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _store.isEditing
-          ? null
-          : () async {
-              final val = await OxDialog.prompt(
-                context,
-                title: '设置城市与天气备注',
-                label: '天气或地点说明（留空保持未获取状态）',
-                initialValue: app.content,
-              );
-              if (val == null || !mounted) return;
-              _store.updateApp(app.copyWith(content: val));
-              _persistAndRefresh();
-            },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    final isDark = t.brightness == Brightness.dark;
+    final hasContent = app.content.trim().isNotEmpty;
+
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(right: _store.isEditing ? 20 : 0),
+          child: Row(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: c.accent.withValues(alpha: isDark ? 0.16 : 0.10),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.wb_sunny_outlined,
+                  size: 14,
+                  color: c.accent,
+                ),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  app.title.isEmpty ? '天气' : app.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.cardTitle.copyWith(fontSize: 13.5),
+                ),
+              ),
+              if (!_store.isEditing)
+                Icon(
+                  Icons.edit_outlined,
+                  size: 12.5,
+                  color: c.inkMuted,
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (!hasContent) ...[
           Text(
-            app.title.isEmpty ? '天气' : app.title,
-            style: t.typography.label.copyWith(color: c.inkMuted),
+            '--°',
+            style: t.typography.mono.copyWith(
+              fontSize: 25,
+              height: 1.05,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 1.5,
+              color: c.inkMuted.withValues(alpha: 0.78),
+              fontFeatures: const <ui.FontFeature>[
+                ui.FontFeature.tabularFigures(),
+              ],
+            ),
           ),
           const SizedBox(height: 6),
           Text(
-            app.content.isEmpty ? '尚未配置天气源（点按记录地点）' : app.content,
-            style: t.typography.body.copyWith(
-              fontSize: 13.5,
-              color: app.content.isEmpty ? c.inkMuted : c.inkPrimary,
+            '尚未配置天气源（点按记录地点）',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: t.typography.bodyMuted.copyWith(
+              fontSize: 11.8,
+              height: 1.4,
+              color: c.inkMuted,
+            ),
+          ),
+        ] else ...[
+          Text(
+            app.content.trim(),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: t.typography.resolvedBodyReading.copyWith(
+              fontSize: 14.0,
+              fontWeight: FontWeight.w500,
+              height: 1.45,
+              color: c.inkPrimary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '本机城市与天气备注',
+            style: t.typography.label.copyWith(
+              fontSize: 11.0,
+              color: c.inkMuted,
             ),
           ),
         ],
-      ),
+      ],
+    );
+
+    if (_store.isEditing) return body;
+    return OxPressScale(
+      onTap: () async {
+        final val = await OxDialog.prompt(
+          context,
+          title: '设置城市与天气备注',
+          label: '天气或地点说明（留空保持未获取状态）',
+          initialValue: app.content,
+        );
+        if (val == null || !mounted) return;
+        _store.updateApp(app.copyWith(content: val));
+        _persistAndRefresh();
+      },
+      child: body,
     );
   }
 
   Widget _buildPortalBody(
     OxThemeTokens t, {
+    required IconData icon,
+    required String badgeText,
     required String title,
     required String subtitle,
     VoidCallback? onTap,
   }) {
     final c = t.colors;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _store.isEditing ? null : onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final isDark = t.brightness == Brightness.dark;
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(right: _store.isEditing ? 20 : 0),
+          child: Row(
             children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: c.accent.withValues(alpha: isDark ? 0.16 : 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: c.accent.withValues(alpha: isDark ? 0.28 : 0.18),
+                    width: 0.7,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 15.5, color: c.accent),
+              ),
+              const SizedBox(width: 7),
               Expanded(
-                child: Text(
-                  title,
-                  style: t.typography.cardTitle.copyWith(fontSize: 14),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: c.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      badgeText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.mono.copyWith(
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w600,
+                        color: c.inkSecondary,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              Text('↗', style: t.typography.body.copyWith(color: c.accent)),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.north_east_rounded,
+                size: 15.5,
+                color: c.accent,
+              ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: t.typography.cardTitle.copyWith(fontSize: 14.2),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          subtitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: t.typography.bodyMuted.copyWith(
+            fontSize: 12.0,
+            height: 1.4,
+            color: c.inkSecondary,
           ),
-        ],
-      ),
+        ),
+      ],
     );
+
+    if (_store.isEditing || onTap == null) return body;
+    return OxPressScale(onTap: onTap, child: body);
   }
 
   Future<void> _editCountdownSheet(BuildContext context, OxHomeApp app) async {
@@ -2333,21 +2584,62 @@ class _LinedNotePainter extends CustomPainter {
 
 /// 极简奶牛猫矢量绘制：仅用于用户主动添加的可选桌宠小组件。
 class _CowCatPainter extends CustomPainter {
-  const _CowCatPainter();
+  const _CowCatPainter({
+    this.furLight = const Color(0xFFFCF9F2),
+    this.furDark = const Color(0xFF23201C),
+    this.outlineColor = const Color(0xFF3A332C),
+    this.blushColor = const Color(0x66D98A6C),
+    this.shadowColor = const Color(0x18231C14),
+  });
+
+  final Color furLight;
+  final Color furDark;
+  final Color outlineColor;
+  final Color blushColor;
+  final Color shadowColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final cx = size.width / 2;
     final cy = size.height / 2 + 4;
 
-    final whiteFill = Paint()..color = const Color(0xFFFCF9F2);
-    final inkSpot = Paint()..color = const Color(0xFF23201C);
+    final whiteFill = Paint()..color = furLight;
+    final inkSpot = Paint()..color = furDark;
     final outline = Paint()
-      ..color = const Color(0xFF3A332C)
+      ..color = outlineColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
+      ..strokeWidth = 1.45
+      ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    final blush = Paint()..color = const Color(0x66D98A6C);
+    final blush = Paint()..color = blushColor;
+    final groundShadow = Paint()..color = shadowColor;
+
+    // 底部轻投影
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, cy + 27), width: 62, height: 8),
+      groundShadow,
+    );
+
+    // 右侧微翘尾巴
+    final tail = Path()
+      ..moveTo(cx + 22, cy + 16)
+      ..cubicTo(cx + 36, cy + 15, cx + 38, cy + 3, cx + 31, cy - 1);
+    canvas.drawPath(
+      tail,
+      Paint()
+        ..color = furDark
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.6
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawPath(
+      tail,
+      Paint()
+        ..color = outlineColor.withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..strokeCap = StrokeCap.round,
+    );
 
     // 身体圆角底座
     final bodyRect = RRect.fromRectAndRadius(
@@ -2384,11 +2676,13 @@ class _CowCatPainter extends CustomPainter {
     canvas.restore();
     canvas.drawPath(headPath, outline);
 
-    // 双眼与小鼻
-    canvas.drawCircle(Offset(cx - 7, cy - 2), 2.1, inkSpot);
-    canvas.drawCircle(Offset(cx + 7, cy - 2), 2.1, inkSpot);
-    canvas.drawCircle(Offset(cx - 11, cy + 2), 2.8, blush);
-    canvas.drawCircle(Offset(cx + 11, cy + 2), 2.8, blush);
+    // 双眼高光与腮红
+    canvas.drawCircle(Offset(cx - 7, cy - 2), 2.15, inkSpot);
+    canvas.drawCircle(Offset(cx + 7, cy - 2), 2.15, inkSpot);
+    canvas.drawCircle(Offset(cx - 6.3, cy - 2.7), 0.7, whiteFill);
+    canvas.drawCircle(Offset(cx + 7.7, cy - 2.7), 0.7, whiteFill);
+    canvas.drawCircle(Offset(cx - 11.5, cy + 2), 2.8, blush);
+    canvas.drawCircle(Offset(cx + 11.5, cy + 2), 2.8, blush);
 
     final mouth = Path()
       ..moveTo(cx - 2.5, cy + 2.5)
@@ -2411,5 +2705,10 @@ class _CowCatPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_CowCatPainter oldDelegate) => false;
+  bool shouldRepaint(_CowCatPainter oldDelegate) =>
+      oldDelegate.furLight != furLight ||
+      oldDelegate.furDark != furDark ||
+      oldDelegate.outlineColor != outlineColor ||
+      oldDelegate.blushColor != blushColor ||
+      oldDelegate.shadowColor != shadowColor;
 }
