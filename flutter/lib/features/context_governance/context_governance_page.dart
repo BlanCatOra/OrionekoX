@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:ox_motion/ox_motion.dart';
 
 class ContextGovernancePage extends StatefulWidget {
   const ContextGovernancePage({super.key, this.runtime});
@@ -87,6 +88,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final rt = widget.runtime;
     final messages = rt?.messages ?? const [];
@@ -103,9 +105,17 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         : null;
     final tokenSummary = liveTokens != null && liveBudget != null
         ? '$liveTokens / $liveBudget tok'
-        : (liveTokens != null
-            ? '$liveTokens tok'
-            : '~$historyTokens tok');
+        : (liveTokens != null ? '$liveTokens tok' : '~$historyTokens tok');
+    final effectiveBudget =
+        (liveBudget != null && liveBudget > 0) ? liveBudget : 32000;
+    final effectiveUsed = liveTokens ?? historyTokens;
+    final usageRatio =
+        (effectiveUsed / effectiveBudget).clamp(0.0, 1.0);
+    final usageColor = usageRatio >= 0.85
+        ? c.statusError
+        : (usageRatio >= 0.65 ? c.statusWarning : c.brandPrimary);
+    final keepFromIndex =
+        messages.length > _keepRecent ? messages.length - _keepRecent : 0;
 
     return OxPageScaffold(
       title: '上下文压缩',
@@ -128,14 +138,35 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                   Expanded(
                     child: Text('当前会话占用', style: t.typography.sectionTitle),
                   ),
-                  Text(
-                    tokenSummary,
-                    style: t.typography.mono.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: t.colors.accentInk,
+                  Flexible(
+                    child: Text(
+                      tokenSummary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.mono.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: c.accentInk,
+                      ),
                     ),
                   ),
                 ],
+              ),
+              SizedBox(height: sp.sm),
+              OxSpringProgressBar(
+                value: usageRatio,
+                trackColor: c.surfaceMuted,
+                fillColor: usageColor,
+                height: 7,
+                segments: 4,
+                segmentDividerColor: c.surface,
+                minVisibleFraction: effectiveUsed > 0 ? 0.04 : 0.0,
+              ),
+              SizedBox(height: sp.xs),
+              Text(
+                liveBudget != null
+                    ? '已用 ${(usageRatio * 100).toStringAsFixed(1)}%（参考窗口 $effectiveBudget tok）'
+                    : '按 32k 窗口估算约 ${(usageRatio * 100).toStringAsFixed(1)}%',
+                style: t.typography.label.copyWith(color: c.inkMuted),
               ),
               SizedBox(height: sp.sm),
               Wrap(
@@ -223,32 +254,55 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         ],
         if (messages.isNotEmpty) ...[
           SizedBox(height: sp.md),
+          OxSectionHeader(
+            title: '会话消息明细',
+            trailing: Text(
+              '共 ${messages.length} 条',
+              style: t.typography.label.copyWith(color: c.inkMuted),
+            ),
+          ),
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    sp.cardPadding,
-                    sp.cardPadding,
-                    sp.cardPadding,
-                    sp.xs,
-                  ),
-                  child: Text('会话消息明细', style: t.typography.sectionTitle),
-                ),
                 for (var i = 0; i < messages.length; i++)
-                  OxListTile(
-                    title: messages[i].isUser ? '用户' : '助手',
-                    subtitle: messages[i].text.replaceAll('\n', ' '),
-                    showDivider: i < messages.length - 1,
-                    trailing: Text(
-                      '~${_estimateTokens(messages[i].text)} tok',
-                      style: t.typography.mono.copyWith(
-                        fontSize: 11.5,
-                        color: t.colors.contentSecondary,
-                      ),
-                    ),
+                  Builder(
+                    builder: (_) {
+                      final m = messages[i];
+                      final willKeep = _usesHarness || i >= keepFromIndex;
+                      return OxListTile(
+                        leading: OxAvatar(
+                          name: m.isUser ? '用户' : '助手',
+                          size: 30,
+                          isAssistant: !m.isUser,
+                        ),
+                        title: m.isUser ? '用户' : '助手',
+                        subtitle: m.text.replaceAll('\n', ' '),
+                        showDivider: i < messages.length - 1,
+                        trailing: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '~${_estimateTokens(m.text)} tok',
+                              style: t.typography.mono.copyWith(
+                                color: c.contentSecondary,
+                              ),
+                            ),
+                            if (!_usesHarness) ...[
+                              const SizedBox(height: 3),
+                              OxBadge(
+                                label: willKeep ? '保留' : '待压缩',
+                                tone: willKeep
+                                    ? OxBadgeTone.success
+                                    : OxBadgeTone.neutral,
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
                   ),
               ],
             ),

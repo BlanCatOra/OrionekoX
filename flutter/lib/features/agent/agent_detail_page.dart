@@ -1,15 +1,15 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:ox_glass/ox_glass.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
-import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 class AgentDetailPage extends StatefulWidget {
   const AgentDetailPage({
@@ -70,7 +70,11 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
   }
 
   /// 写回采样参数，其余字段保持不变。
-  void _updateSampling({double? temperature, int? maxTokens, String? toolPolicy}) {
+  void _updateSampling({
+    double? temperature,
+    int? maxTokens,
+    String? toolPolicy,
+  }) {
     final p = providers;
     final agent = p?.resolveAgent(agentId ?? p.currentAgentId);
     if (p == null || agent == null) return;
@@ -83,21 +87,33 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
     );
   }
 
+  Future<void> _pickAvatar(OxAgentSummary agent) async {
+    final p = providers;
+    if (p == null) return;
+    final picked = await OxAvatarPickerSheet.show(
+      context,
+      title: '选择助手头像',
+      displayName: agent.name,
+      currentSpec: agent.avatar,
+      isAssistant: true,
+    );
+    if (picked == null || !mounted) return;
+    p.upsertAgent(agent.copyWith(avatar: picked));
+    OxToast.show(context, '已更新助手头像', tone: OxToastTone.success);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    // 目标 Agent 以传入 ID 为准；未传时用当前 Agent。这样从实际入口
-    // 进入时编辑的始终是用户正在使用的那个 Agent。
-    final targetAgentId =
-        agentId ?? providers?.currentAgentId ?? '';
+    final targetAgentId = agentId ?? providers?.currentAgentId ?? '';
     final targetAgent = providers?.resolveAgent(targetAgentId);
 
     final isDark = t.brightness == Brightness.dark;
     return OxPageScaffold(
       title: 'Agent 详情',
       subtitle: targetAgent == null
-          ? '未选择 Agent'
+          ? '未选择助手'
           : '${targetAgent.name} · ${targetAgent.usesHarness ? oxHarnessLabel(targetAgent.harness) : '本地模型'}',
       children: [
         OxMaterialBevelFrame(
@@ -109,45 +125,69 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
+                  OxAvatar(
+                    name: targetAgent?.name ?? '文献与综述助手',
+                    avatarSpec: targetAgent?.avatar ?? '',
+                    size: 44,
+                    isAssistant: true,
+                    onTap: targetAgent == null
+                        ? null
+                        : () => _pickAvatar(targetAgent),
+                  ),
+                  SizedBox(width: sp.sm),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          targetAgent?.name ?? '文献与综述助手',
-                          style: t.typography.cardTitle,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                targetAgent?.name ?? '文献与综述助手',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.typography.cardTitle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              flex: 0,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 140),
+                                child: OxBadge(
+                                  label: targetAgent?.model.isNotEmpty == true
+                                      ? targetAgent!.model
+                                      : '未指定模型',
+                                  tone: OxBadgeTone.accent,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        SizedBox(height: sp.xs),
+                        SizedBox(height: sp.xxs),
                         Text(
                           targetAgent == null
-                              ? '未选择 Agent'
+                              ? '未选择助手'
                               : (targetAgent.systemPrompt.isEmpty
-                                  ? '未设置系统提示'
+                                  ? '未设置系统提示词 · 点击头像可自定义形象'
                                   : _firstLine(targetAgent.systemPrompt)),
                           style: t.typography.bodyMuted,
-                          maxLines: 2,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ],
                     ),
                   ),
-                  SizedBox(width: sp.sm),
-                  OxBadge(
-                    label: targetAgent?.model.isNotEmpty == true
-                        ? targetAgent!.model
-                        : '未指定模型',
-                    tone: OxBadgeTone.accent,
-                  ),
                 ],
               ),
-              SizedBox(height: sp.md),
+              SizedBox(height: sp.sm),
               Row(
                 children: [
                   Expanded(
                     child: OxGlassMetricTile(
-                      eyebrow: 'SESSIONS',
+                      eyebrow: '对话会话',
                       value: _sessionCount < 0 ? '—' : '$_sessionCount',
                       caption: _sessionCount < 0
                           ? '会话数未知'
@@ -163,7 +203,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   SizedBox(width: sp.sm),
                   Expanded(
                     child: OxGlassMetricTile(
-                      eyebrow: 'MEMORIES',
+                      eyebrow: '长期记忆',
                       value: _memoryCount < 0 ? '—' : '$_memoryCount',
                       caption: _memoryCount < 0
                           ? '记忆数未知'
@@ -187,15 +227,64 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('采样参数', style: t.typography.cardTitle),
-                SizedBox(height: sp.xs),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('采样参数', style: t.typography.cardTitle),
+                    ),
+                    Wrap(
+                      spacing: 4,
+                      children: [
+                        for (final preset in const <({String label, double temp, bool Function(double) active})>[
+                          (label: '精准严谨', temp: 0.25, active: _isPreciseTemp),
+                          (label: '均衡', temp: 0.70, active: _isBalancedTemp),
+                          (label: '创意', temp: 1.15, active: _isCreativeTemp),
+                        ])
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _updateSampling(temperature: preset.temp),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: preset.active(targetAgent.temperature)
+                                    ? t.colors.accentSoft
+                                    : t.colors.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: preset.active(targetAgent.temperature)
+                                      ? t.colors.accent.withValues(alpha: 0.45)
+                                      : t.colors.borderDefault,
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Text(
+                                preset.label,
+                                style: t.typography.label.copyWith(
+                                  color: preset.active(targetAgent.temperature)
+                                      ? t.colors.accentInk
+                                      : t.colors.contentSecondary,
+                                  fontWeight: preset.active(targetAgent.temperature)
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.xxs),
                 Text(
                   '温度 ${targetAgent.temperature.toStringAsFixed(2)} · '
                   '最大 ${targetAgent.maxTokens} token · '
                   '工具 ${_toolPolicyLabel(targetAgent.toolPolicy)}',
                   style: t.typography.bodyMuted,
                 ),
-                SizedBox(height: sp.sm),
+                SizedBox(height: sp.xs),
                 OxParameterSlider(
                   label: '采样温度（Temperature）',
                   description: targetAgent.temperature <= 0.3
@@ -256,7 +345,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   color: t.colors.inkMuted,
                 ),
                 title: '编辑 Agent',
-                subtitle: '名称、模型与系统提示词',
+                subtitle: '头像、名称、模型与系统提示词',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   OxPageRoute<void>(
@@ -329,6 +418,10 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
 }
 
 /// 工具策略的可读名；未知值按自动处理。
+bool _isPreciseTemp(double t) => t <= 0.35;
+bool _isBalancedTemp(double t) => t > 0.35 && t <= 0.90;
+bool _isCreativeTemp(double t) => t > 0.90;
+
 String _toolPolicyLabel(String policy) {
   switch (policy) {
     case 'always':

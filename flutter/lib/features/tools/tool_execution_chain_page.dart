@@ -7,6 +7,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
 
@@ -148,50 +149,102 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < tools.length; i++) ...[
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          Builder(
+            builder: (_) {
+              final spec = tools[i];
+              final pres = OxToolPresentation.resolve(spec.name);
+              final isOn = spec.enabled && spec.policy != OxToolPolicy.deny;
+              final c = t.colors;
+              return OxCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        tools[i].name,
-                        style: t.typography.mono.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: t.colors.contentPrimary,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: (isOn ? c.accent : c.inkMuted).withValues(
+                              alpha: t.brightness == Brightness.dark
+                                  ? 0.16
+                                  : 0.10,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: (isOn ? c.accent : c.borderDefault)
+                                  .withValues(alpha: 0.28),
+                              width: 0.8,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            pres.icon,
+                            size: 17,
+                            color: isOn ? c.accentInk : c.inkMuted,
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                pres.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: pres.title == spec.name
+                                    ? t.typography.mono.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: c.contentPrimary,
+                                      )
+                                    : t.typography.cardTitle,
+                              ),
+                              if (pres.title != spec.name) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  spec.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.mono.copyWith(
+                                    color: c.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OxSwitch(
+                          value: isOn,
+                          semanticLabel: spec.name,
+                          onChanged: (v) => _toggleTool(spec, v),
+                        ),
+                      ],
                     ),
-                    OxSwitch(
-                      value: tools[i].enabled &&
-                          tools[i].policy != OxToolPolicy.deny,
-                      semanticLabel: tools[i].name,
-                      onChanged: (v) => _toggleTool(tools[i], v),
+                    SizedBox(height: sp.xs),
+                    Text(
+                      spec.description,
+                      style: t.typography.bodyMuted,
+                    ),
+                    SizedBox(height: sp.sm),
+                    OxChoiceChipGroup<OxToolPolicy>(
+                      scrollable: false,
+                      compact: true,
+                      items: const <OxSegmentItem<OxToolPolicy>>[
+                        OxSegmentItem(value: OxToolPolicy.auto, label: '自动允许'),
+                        OxSegmentItem(value: OxToolPolicy.ask, label: '执行前询问'),
+                        OxSegmentItem(value: OxToolPolicy.deny, label: '禁止'),
+                      ],
+                      selectedValue:
+                          spec.enabled ? spec.policy : OxToolPolicy.deny,
+                      onChanged: (p) => _setToolPolicy(spec, p),
                     ),
                   ],
                 ),
-                SizedBox(height: sp.xs),
-                Text(
-                  tools[i].description,
-                  style: t.typography.bodyMuted,
-                ),
-                SizedBox(height: sp.sm),
-                OxChoiceChipGroup<OxToolPolicy>(
-                  scrollable: false,
-                  compact: true,
-                  items: const <OxSegmentItem<OxToolPolicy>>[
-                    OxSegmentItem(value: OxToolPolicy.auto, label: '自动允许'),
-                    OxSegmentItem(value: OxToolPolicy.ask, label: '执行前询问'),
-                    OxSegmentItem(value: OxToolPolicy.deny, label: '禁止'),
-                  ],
-                  selectedValue: tools[i].enabled
-                      ? tools[i].policy
-                      : OxToolPolicy.deny,
-                  onChanged: (p) => _setToolPolicy(tools[i], p),
-                ),
-              ],
-            ),
+              );
+            },
           ),
           if (i < tools.length - 1) SizedBox(height: sp.sm),
         ],
@@ -317,59 +370,121 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < logs.length; i++) ...[
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          Builder(
+            builder: (_) {
+              final log = logs[i];
+              final pres = OxToolPresentation.resolve(log.toolName);
+              final c = t.colors;
+              return OxCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        logs[i].toolName,
-                        style: t.typography.mono.copyWith(
-                          fontWeight: FontWeight.w600,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: (log.ok ? c.statusSuccess : c.statusError)
+                                .withValues(
+                                  alpha: t.brightness == Brightness.dark
+                                      ? 0.16
+                                      : 0.10,
+                                ),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            pres.icon,
+                            size: 15,
+                            color: log.ok ? c.statusSuccess : c.statusError,
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                pres.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: pres.title == log.toolName
+                                    ? t.typography.mono.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      )
+                                    : t.typography.body.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                              ),
+                              if (pres.title != log.toolName)
+                                Text(
+                                  log.toolName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.mono.copyWith(
+                                    color: c.inkMuted,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        OxBadge(
+                          label: log.ok ? '成功' : '失败',
+                          tone: log.ok
+                              ? OxBadgeTone.success
+                              : OxBadgeTone.danger,
+                        ),
+                        SizedBox(width: sp.xs),
+                        Text(
+                          '${log.durationMs}ms',
+                          style: t.typography.mono.copyWith(
+                            color: c.contentSecondary,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (log.args.isNotEmpty) ...[
+                      SizedBox(height: sp.xs),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(t.radius.sm),
+                          border: Border.all(color: c.borderSubtle),
+                        ),
+                        child: Text(
+                          log.args,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.mono.copyWith(
+                            color: c.contentSecondary,
+                          ),
                         ),
                       ),
-                    ),
-                    OxBadge(
-                      label: logs[i].ok ? '成功' : '失败',
-                      tone: logs[i].ok
-                          ? OxBadgeTone.success
-                          : OxBadgeTone.danger,
-                    ),
-                    SizedBox(width: sp.xs),
-                    Text(
-                      '${logs[i].durationMs}ms',
-                      style: t.typography.mono.copyWith(
-                        fontSize: 11.5,
-                        color: t.colors.contentSecondary,
+                    ],
+                    if (log.output.isNotEmpty) ...[
+                      SizedBox(height: sp.xs),
+                      Text(
+                        log.output,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.bodyMuted,
                       ),
-                    ),
+                    ],
                   ],
                 ),
-                if (logs[i].args.isNotEmpty) ...[
-                  SizedBox(height: sp.xs),
-                  Text(
-                    logs[i].args,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.mono.copyWith(
-                      fontSize: 12.0,
-                      color: t.colors.contentSecondary,
-                    ),
-                  ),
-                ],
-                if (logs[i].output.isNotEmpty) ...[
-                  SizedBox(height: sp.xs),
-                  Text(
-                    logs[i].output,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.bodyMuted,
-                  ),
-                ],
-              ],
-            ),
+              );
+            },
           ),
           if (i < logs.length - 1) SizedBox(height: sp.sm),
         ],

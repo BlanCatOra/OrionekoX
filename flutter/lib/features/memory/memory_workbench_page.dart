@@ -123,7 +123,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                   SizedBox(height: sp.xs),
                   OxSegmentedControl<OxMemoryLayer>(
                     items: const <OxSegmentItem<OxMemoryLayer>>[
-                      OxSegmentItem(value: OxMemoryLayer.l1, label: '原文'),
+                      OxSegmentItem(value: OxMemoryLayer.l1, label: '短期'),
                       OxSegmentItem(value: OxMemoryLayer.l2, label: '摘要'),
                       OxSegmentItem(value: OxMemoryLayer.l3, label: '结构化'),
                     ],
