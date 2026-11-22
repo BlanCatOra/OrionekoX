@@ -128,13 +128,8 @@ class AboutPage extends StatelessWidget {
                   color: c.inkMuted,
                 ),
                 title: '开源协议',
+                subtitle: 'AGPL-3.0-or-later',
                 showDivider: false,
-                trailing: Text(
-                  'AGPL-3.0-or-later',
-                  style: t.typography.mono.copyWith(
-                    color: c.contentSecondary,
-                  ),
-                ),
               ),
             ],
           ),

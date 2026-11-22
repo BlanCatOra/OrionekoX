@@ -327,24 +327,20 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                         children: <Widget>[
                           Expanded(
                             child: Text(
-                              'LOCAL VOICE CHANNEL · REAL-TIME',
+                              '本地实时语音通道',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: t.typography.mono.copyWith(
-                                fontSize: 10.5,
+                              style: t.typography.label.copyWith(
                                 fontWeight: FontWeight.w500,
-                                letterSpacing: 1.0,
                                 color: c.contentSecondary,
                               ),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            'OX → YOU',
-                            style: t.typography.mono.copyWith(
-                              fontSize: 10.5,
+                            '助手 → 你',
+                            style: t.typography.label.copyWith(
                               fontWeight: FontWeight.w600,
-                              letterSpacing: 1.0,
                               color: c.contentSecondary,
                             ),
                           ),
@@ -511,12 +507,10 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                               ),
                                               const SizedBox(width: 4),
                                               Text(
-                                                'LIVE',
-                                                style: t.typography.mono
+                                                '实时',
+                                                style: t.typography.label
                                                     .copyWith(
-                                                  fontSize: 9.8,
                                                   fontWeight: FontWeight.w700,
-                                                  letterSpacing: 0.9,
                                                   color: c.contentPrimary,
                                                 ),
                                               ),
@@ -528,7 +522,6 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                           line.primaryText,
                                           style: t.typography.resolvedBodyReading
                                               .copyWith(
-                                            fontSize: 16.0,
                                             height: 1.42,
                                             fontWeight: isLatest
                                                 ? FontWeight.w600
@@ -541,7 +534,6 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                         Text(
                                           line.secondaryText,
                                           style: t.typography.bodyMuted.copyWith(
-                                            fontSize: 13.0,
                                             height: 1.4,
                                             fontWeight: FontWeight.w400,
                                             color: c.contentSecondary,
@@ -564,25 +556,21 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                     children: <Widget>[
                       Expanded(
                         child: Text(
-                          'THIS CALL · TURN BY TURN',
+                          '本次通话 · 逐轮波形',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: t.typography.mono.copyWith(
-                            fontSize: 10.5,
+                          style: t.typography.label.copyWith(
                             fontWeight: FontWeight.w600,
-                            letterSpacing: 1.1,
                             color: c.contentSecondary,
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        '${_lines.length} TURNS',
+                        '共 ${_lines.length} 轮',
                         maxLines: 1,
-                        style: t.typography.mono.copyWith(
-                          fontSize: 10.5,
+                        style: t.typography.label.copyWith(
                           fontWeight: FontWeight.w600,
-                          letterSpacing: 1.0,
                           color: c.contentPrimary.withValues(alpha: 0.80),
                         ),
                       ),

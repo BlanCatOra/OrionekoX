@@ -257,28 +257,21 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                 spacing: 8,
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
-                alignment: WrapAlignment.spaceBetween,
                 children: [
                   Text('正文内容', style: t.typography.sectionTitle),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OxButton(
-                        label: '复制',
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        onPressed: () => _copyText(_body, '已复制消息正文'),
-                      ),
-                      const SizedBox(width: 4),
-                      OxButton(
-                        label: _showRawMarkdown ? '渲染视图' : '原始 Markdown',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        onPressed: () => setState(
-                          () => _showRawMarkdown = !_showRawMarkdown,
-                        ),
-                      ),
-                    ],
+                  OxButton(
+                    label: '复制',
+                    tone: OxButtonTone.ghost,
+                    size: OxButtonSize.compact,
+                    onPressed: () => _copyText(_body, '已复制消息正文'),
+                  ),
+                  OxButton(
+                    label: _showRawMarkdown ? '渲染视图' : '原始 Markdown',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
+                    onPressed: () => setState(
+                      () => _showRawMarkdown = !_showRawMarkdown,
+                    ),
                   ),
                 ],
               ),
