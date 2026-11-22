@@ -11,6 +11,8 @@ import 'package:orionekox/features/about/update_check_page.dart';
 import 'package:orionekox/features/dev_gallery/component_gallery_page.dart';
 import 'package:orionekox/features/dev_gallery/state_gallery_page.dart';
 import 'package:orionekox/features/onboarding/onboarding_variants_page.dart';
+import 'package:ox_chat/ox_chat.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 class DiagnosticsPage extends StatefulWidget {
   const DiagnosticsPage({
@@ -183,26 +185,23 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                                       ],
                                     ),
                                     const SizedBox(height: 6),
-                                    Container(
-                                      width: double.infinity,
+                                    OxMaterialBevelFrame(
+                                      backgroundColor: c.surfaceSubtle,
+                                      borderRadius: 8,
+                                      isDark: t.brightness == Brightness.dark,
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
                                         vertical: 7,
                                       ),
-                                      decoration: BoxDecoration(
-                                        color: c.surfaceSubtle,
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
-                                          color: c.borderDefault,
-                                          width: 0.75,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        frameSnap.summaryLine,
-                                        style: t.typography.mono.copyWith(
-                                          fontSize: 11.2,
-                                          height: 1.5,
-                                          color: c.contentPrimary,
+                                      child: SizedBox(
+                                        width: double.infinity,
+                                        child: Text(
+                                          frameSnap.summaryLine,
+                                          style: t.typography.mono.copyWith(
+                                            fontSize: 11.2,
+                                            height: 1.5,
+                                            color: c.contentPrimary,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -380,111 +379,110 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                   SizedBox(height: sp.xs),
                   OxCard(
                     padding: EdgeInsets.zero,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        OxListTile(
-                          leading: Icon(
-                            Icons.data_object_rounded,
-                            size: 20,
-                            color: c.contentSecondary,
-                          ),
-                          title: '请求检查器',
-                          subtitle: '默认折叠，按需查看模型请求负载',
-                          showDivider: _showPayload,
-                          trailing: OxBadge(
-                            label: _showPayload ? '收起' : '展开',
-                            tone: OxBadgeTone.accent,
-                          ),
-                          onTap: () =>
-                              setState(() => _showPayload = !_showPayload),
+                    child: OxElasticAccordion(
+                      leading: Icon(
+                        Icons.data_object_rounded,
+                        size: 20,
+                        color: c.contentSecondary,
+                      ),
+                      title: '请求检查器',
+                      subtitle: '默认折叠，按需查看模型请求负载',
+                      expanded: _showPayload,
+                      titleStyle: t.typography.cardTitle,
+                      subtitleStyle: t.typography.bodyMuted.copyWith(
+                        fontSize: 12.2,
+                      ),
+                      chevronColor: c.contentSecondary,
+                      dividerColor: c.borderSubtle,
+                      trailing: OxBadge(
+                        label: _showPayload ? '收起' : '展开',
+                        tone: OxBadgeTone.accent,
+                      ),
+                      onToggle: () =>
+                          setState(() => _showPayload = !_showPayload),
+                      headerPadding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+                      bodyPadding: EdgeInsets.all(sp.cardPadding),
+                      body: OxCodeBlockCard(
+                        code:
+                            '{\n  "model": "gemini-2.5-pro",\n  "temperature": 0.3,\n  "tools": ["web_search"]\n}',
+                        language: 'json',
+                        title: 'request_payload.json',
+                        surfaceColor: c.surfaceSubtle,
+                        headerColor: c.surfaceMuted,
+                        borderColor: c.borderDefault,
+                        mutedColor: c.contentSecondary,
+                        copyBadgeBg: c.contentPrimary,
+                        copyBadgeFg: c.surface,
+                        successColor: c.statusSuccess,
+                        monoStyle: t.typography.mono,
+                        labelStyle: t.typography.label,
+                        palette: OxSyntaxPalette.resolve(
+                          brightness: t.brightness,
+                          themeId: t.id,
                         ),
-                        OxCollapsible(
-                          expanded: _showPayload,
-                          child: Padding(
-                            padding: EdgeInsets.all(sp.cardPadding),
-                            child: Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: c.surfaceMuted.withValues(alpha: 0.72),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: c.borderDefault.withValues(alpha: 0.65),
-                                ),
-                              ),
-                              child: Text(
-                                '{"model":"gemini-2.5-pro","temperature":0.3,"tools":["web_search"]}',
-                                style: t.typography.mono.copyWith(fontSize: 12.0),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                   SizedBox(height: sp.sm),
                   OxCard(
                     padding: EdgeInsets.zero,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        OxListTile(
-                          leading: Icon(
-                            Icons.receipt_long_outlined,
-                            size: 20,
-                            color: c.contentSecondary,
-                          ),
-                          title: '脱敏日志查看与导出',
-                          subtitle: 'API Key 与本机路径自动打码',
-                          showDivider: _showLogs,
-                          trailing: OxBadge(
-                            label: _showLogs ? '收起' : '展开',
-                            tone: OxBadgeTone.accent,
-                          ),
-                          onTap: () => setState(() => _showLogs = !_showLogs),
-                        ),
-                        OxCollapsible(
-                          expanded: _showLogs,
-                          child: Padding(
-                            padding: EdgeInsets.all(sp.cardPadding),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color:
-                                        c.surfaceMuted.withValues(alpha: 0.72),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: c.borderDefault
-                                          .withValues(alpha: 0.65),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    '[19:12:04] POST /v1beta/models/gemini-2.5-pro -> 200 (184ms)\n[19:12:09] auth_header=Bearer sk-***REDACTED***',
-                                    style: t.typography.mono
-                                        .copyWith(fontSize: 11.5, height: 1.5),
-                                  ),
-                                ),
-                                SizedBox(height: sp.sm),
-                                OxButton(
-                                  label: '导出脱敏日志',
-                                  icon: Icons.download_outlined,
-                                  tone: OxButtonTone.secondary,
-                                  size: OxButtonSize.compact,
-                                  onPressed: () => OxToast.show(
-                                    context,
-                                    '脱敏日志导出就绪',
-                                  ),
-                                ),
-                              ],
+                    child: OxElasticAccordion(
+                      leading: Icon(
+                        Icons.receipt_long_outlined,
+                        size: 20,
+                        color: c.contentSecondary,
+                      ),
+                      title: '脱敏日志查看与导出',
+                      subtitle: 'API Key 与本机路径自动打码',
+                      expanded: _showLogs,
+                      titleStyle: t.typography.cardTitle,
+                      subtitleStyle: t.typography.bodyMuted.copyWith(
+                        fontSize: 12.2,
+                      ),
+                      chevronColor: c.contentSecondary,
+                      dividerColor: c.borderSubtle,
+                      trailing: OxBadge(
+                        label: _showLogs ? '收起' : '展开',
+                        tone: OxBadgeTone.accent,
+                      ),
+                      onToggle: () => setState(() => _showLogs = !_showLogs),
+                      headerPadding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+                      bodyPadding: EdgeInsets.all(sp.cardPadding),
+                      body: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          OxCodeBlockCard(
+                            code:
+                                '[19:12:04] POST /v1beta/models/gemini-2.5-pro -> 200 (184ms)\n[19:12:09] auth_header=Bearer sk-***REDACTED***',
+                            language: 'bash',
+                            title: 'redacted_trace.log',
+                            surfaceColor: c.surfaceSubtle,
+                            headerColor: c.surfaceMuted,
+                            borderColor: c.borderDefault,
+                            mutedColor: c.contentSecondary,
+                            copyBadgeBg: c.contentPrimary,
+                            copyBadgeFg: c.surface,
+                            successColor: c.statusSuccess,
+                            monoStyle: t.typography.mono,
+                            labelStyle: t.typography.label,
+                            palette: OxSyntaxPalette.resolve(
+                              brightness: t.brightness,
+                              themeId: t.id,
                             ),
                           ),
-                        ),
-                      ],
+                          SizedBox(height: sp.sm),
+                          OxButton(
+                            label: '导出脱敏日志',
+                            icon: Icons.download_outlined,
+                            tone: OxButtonTone.secondary,
+                            size: OxButtonSize.compact,
+                            onPressed: () => OxToast.show(
+                              context,
+                              '脱敏日志导出就绪',
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   SizedBox(height: sp.md),
@@ -492,105 +490,103 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                   SizedBox(height: sp.xs),
                   OxCard(
                     padding: EdgeInsets.zero,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        OxListTile(
-                          leading: Icon(
-                            Icons.developer_mode_rounded,
-                            size: 20,
-                            color: c.contentSecondary,
-                          ),
-                          title: '开发者调试与视觉画廊',
-                          subtitle:
-                              _showDevTools ? '点击收起' : '深链跳转、首用引导与状态画廊',
-                          showDivider: _showDevTools,
-                          trailing: OxBadge(
-                            label: _showDevTools ? '收起' : '展开',
-                            tone: OxBadgeTone.neutral,
-                          ),
-                          onTap: () =>
-                              setState(() => _showDevTools = !_showDevTools),
-                        ),
-                        OxCollapsible(
-                          expanded: _showDevTools,
-                          child: Column(
-                            children: [
-                              if (widget.onOpenDeepLink != null)
-                                Padding(
-                                  padding: EdgeInsets.all(sp.md),
-                                  child: Row(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Expanded(
-                                        child: OxTextField(
-                                          controller: _deepLinkCtrl,
-                                          hint: 'ox://memory/recall',
-                                          mono: true,
-                                        ),
-                                      ),
-                                      SizedBox(width: sp.sm),
-                                      OxButton(
-                                        label: '跳转',
-                                        size: OxButtonSize.compact,
-                                        onPressed: () =>
-                                            widget.onOpenDeepLink!(
-                                          _deepLinkCtrl.text,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              OxListTile(
-                                leading: Icon(
-                                  Icons.flag_outlined,
-                                  size: 19,
-                                  color: c.contentSecondary,
-                                ),
-                                title: '首用引导方案预览',
-                                showChevron: true,
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => OnboardingVariantsPage(
-                                      providers: widget.providers,
+                    child: OxElasticAccordion(
+                      leading: Icon(
+                        Icons.developer_mode_rounded,
+                        size: 20,
+                        color: c.contentSecondary,
+                      ),
+                      title: '开发者调试与视觉画廊',
+                      subtitle:
+                          _showDevTools ? '点击收起' : '深链跳转、首用引导与状态画廊',
+                      expanded: _showDevTools,
+                      titleStyle: t.typography.cardTitle,
+                      subtitleStyle: t.typography.bodyMuted.copyWith(
+                        fontSize: 12.2,
+                      ),
+                      chevronColor: c.contentSecondary,
+                      dividerColor: c.borderSubtle,
+                      trailing: OxBadge(
+                        label: _showDevTools ? '收起' : '展开',
+                        tone: OxBadgeTone.neutral,
+                      ),
+                      onToggle: () =>
+                          setState(() => _showDevTools = !_showDevTools),
+                      headerPadding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+                      bodyPadding: EdgeInsets.zero,
+                      body: Column(
+                        children: [
+                          if (widget.onOpenDeepLink != null)
+                            Padding(
+                              padding: EdgeInsets.all(sp.md),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: OxTextField(
+                                      controller: _deepLinkCtrl,
+                                      hint: 'ox://memory/recall',
+                                      mono: true,
                                     ),
                                   ),
-                                ),
-                              ),
-                              OxListTile(
-                                leading: Icon(
-                                  Icons.widgets_outlined,
-                                  size: 19,
-                                  color: c.contentSecondary,
-                                ),
-                                title: '组件画廊',
-                                showChevron: true,
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        const OxComponentGalleryPage(),
+                                  SizedBox(width: sp.sm),
+                                  OxButton(
+                                    label: '跳转',
+                                    size: OxButtonSize.compact,
+                                    onPressed: () => widget.onOpenDeepLink!(
+                                      _deepLinkCtrl.text,
+                                    ),
                                   ),
+                                ],
+                              ),
+                            ),
+                          OxListTile(
+                            leading: Icon(
+                              Icons.flag_outlined,
+                              size: 19,
+                              color: c.contentSecondary,
+                            ),
+                            title: '首用引导方案预览',
+                            showChevron: true,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => OnboardingVariantsPage(
+                                  providers: widget.providers,
                                 ),
                               ),
-                              OxListTile(
-                                leading: Icon(
-                                  Icons.layers_outlined,
-                                  size: 19,
-                                  color: c.contentSecondary,
-                                ),
-                                title: '状态画廊',
-                                showChevron: true,
-                                showDivider: false,
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => const OxStateGalleryPage(),
-                                  ),
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ],
+                          OxListTile(
+                            leading: Icon(
+                              Icons.widgets_outlined,
+                              size: 19,
+                              color: c.contentSecondary,
+                            ),
+                            title: '组件画廊',
+                            showChevron: true,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const OxComponentGalleryPage(),
+                              ),
+                            ),
+                          ),
+                          OxListTile(
+                            leading: Icon(
+                              Icons.layers_outlined,
+                              size: 19,
+                              color: c.contentSecondary,
+                            ),
+                            title: '状态画廊',
+                            showChevron: true,
+                            showDivider: false,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const OxStateGalleryPage(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   SizedBox(height: sp.xl),

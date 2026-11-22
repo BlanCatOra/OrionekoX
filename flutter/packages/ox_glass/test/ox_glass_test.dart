@@ -314,5 +314,35 @@ void main() {
       expect(barActionTapped, isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxMaterialBevelFrame 在深浅主题下正确绘制双色倒角外框', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: <Widget>[
+                OxMaterialBevelFrame(
+                  backgroundColor: Color(0xFFF4F1EA),
+                  isDark: false,
+                  padding: EdgeInsets.all(12),
+                  child: Text('light-bevel'),
+                ),
+                OxMaterialBevelFrame(
+                  backgroundColor: Color(0xFF141821),
+                  isDark: true,
+                  padding: EdgeInsets.all(12),
+                  child: Text('dark-bevel'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(OxMaterialBevelFrame), findsNWidgets(2));
+      expect(find.text('light-bevel'), findsOneWidget);
+      expect(find.text('dark-bevel'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

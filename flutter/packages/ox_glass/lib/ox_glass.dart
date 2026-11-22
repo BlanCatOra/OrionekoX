@@ -10,5 +10,6 @@ export 'src/ox_glass_header_bar.dart';
 export 'src/ox_glass_pill.dart';
 export 'src/ox_glass_segmented_track.dart';
 export 'src/ox_glass_surface.dart';
+export 'src/ox_material_bevel_frame.dart';
 export 'src/ox_material_craft.dart';
 export 'src/ox_spotlight_surface.dart';

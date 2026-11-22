@@ -1,9 +1,10 @@
-# ox_chat (`v0.7.0`)
+# ox_chat (`v0.8.0`)
 
 OrionekoX 对话阅读排版、语法高亮、GFM 提示框、内联代码差异、思考轨迹与消息微交互 Flutter 组件库。
 
 ## 导出组件
 
+- `OxCodeBlockCard`：独立可复用的书刊级语法高亮代码/日志卡片，内置语言徽章、行数统计、一键复制反馈、可选等宽行号边栏与窄屏横向安全滚动。
 - `OxEditorialMarkdown` & `OxEditorialMarkdownTheme`：书刊级 Markdown 渲染引擎，支持多级标题、引用块、GFM 提示框（`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`）、任务列表、全宽自适应管道表、双栏摘要表、未闭合流式代码围栏、行号代码块、`diff` 围栏自动切换 `OxCodeDiffView` 以及 `onTapLink` 链接回调。
 - `OxSyntaxHighlighter` & `OxSyntaxPalette`：零外部依赖词法语法高亮器，支持 Dart / JSON / Python / TypeScript / JavaScript / Shell / SQL / YAML 等语言，内置四套 WCAG AA 主题配色板（`paperInk` / `obsidianGlass` / `terminalMono` / `orreryAstral`）。
 - `OxCodeDiffView` & `OxCodeDiffPalette`：标准 Unified Diff 解析与双列行号差异视图，提供 `+N / -M` 变更统计胶囊、全宽整行背景填充与一键复制。

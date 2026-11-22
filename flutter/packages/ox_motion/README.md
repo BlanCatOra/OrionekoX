@@ -1,4 +1,4 @@
-# ox_motion (`v0.7.0`)
+# ox_motion (`v0.8.0`)
 
 OrionekoX 物理动效与触感微交互 Flutter 组件库。全部原语统一遵循 `OxMotionScope`（支持全局开关、时长倍率与无障碍「减弱动态」自动降级）。
 
@@ -17,6 +17,7 @@ OrionekoX 物理动效与触感微交互 Flutter 组件库。全部原语统一�
 
 ## 扩展微交互与安全容器
 
+- `OxSpringStepper`：精密弹簧步进器（`− / 数值 / +`），支持等宽表格数字、边界自动柔化禁用、触觉反馈与阻尼弹簧脉冲。
 - `OxTactileDetentBar`：精密刻度棘轮调节条，支持跟手滑动、离散刻度弹簧吸附与跨档触觉点击。
 - `OxElasticAccordion`：物理弹性折叠容器，结合旋转箭头与 `OxAnimatedSize` 安全高度过渡。
 - `OxSpringSwitch`：物理弹簧胶囊开关，支持按压横向拉伸、1:1 手指拖拽拨动、甩速提交与无障碍语义。

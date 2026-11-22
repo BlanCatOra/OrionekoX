@@ -8,6 +8,8 @@ import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
+import 'package:ox_glass/ox_glass.dart';
+import 'package:ox_motion/ox_motion.dart';
 
 /// 终端设置。
 ///
@@ -116,94 +118,96 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 实时等宽终端与光标预览窗
-              Container(
-                width: double.infinity,
+              // 实时等宽终端与光标预览窗（双色 1px 倒角光学外框）
+              OxMaterialBevelFrame(
+                backgroundColor: OxPalette.ptyBarSurface,
+                borderRadius: t.radius.controlBorderRadius.topLeft.x,
+                isDark: true,
+                topRimColor: const Color(0x30FFFFFF),
+                bottomRimColor: OxPalette.ptyBorder,
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                decoration: BoxDecoration(
-                  color: OxPalette.ptyBarSurface,
-                  borderRadius: t.radius.controlBorderRadius,
-                  border: Border.all(color: OxPalette.ptyBorder, width: 0.9),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF4ADE80),
-                            shape: BoxShape.circle,
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF4ADE80),
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            'LOCAL PTY · PREVIEW',
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'LOCAL PTY · PREVIEW',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.mono.copyWith(
+                                fontSize: 11.0,
+                                letterSpacing: 1.0,
+                                color: const Color(0xFFB5B0A6),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${fontSize.round()}sp · ${cursor == 'bar' ? 'BAR' : 'BLOCK'}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(
                               fontSize: 11.0,
-                              letterSpacing: 1.0,
                               color: const Color(0xFFB5B0A6),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${fontSize.round()}sp · ${cursor == 'bar' ? 'BAR' : 'BLOCK'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.mono.copyWith(
-                            fontSize: 11.0,
-                            color: const Color(0xFFB5B0A6),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            r'$ ox status --local',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.typography.mono.copyWith(
-                              fontSize: fontSize.clamp(11.0, 18.0),
-                              height: 1.35,
-                              color: OxPalette.ptyInkPrimary,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Container(
-                          width: cursor == 'bar' ? 2.2 : 8.5,
-                          height: (fontSize * 1.15).clamp(12.0, 20.0),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF59E0B),
-                            borderRadius: BorderRadius.circular(
-                              cursor == 'bar' ? 1.0 : 2.0,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      'workspace: ~/orionekox · ready (0 warnings)',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.mono.copyWith(
-                        fontSize: (fontSize - 1.5).clamp(10.0, 16.0),
-                        height: 1.35,
-                        color: OxPalette.ptyInkMuted,
+                        ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              r'$ ox status --local',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.mono.copyWith(
+                                fontSize: fontSize.clamp(11.0, 18.0),
+                                height: 1.35,
+                                color: OxPalette.ptyInkPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Container(
+                            width: cursor == 'bar' ? 2.2 : 8.5,
+                            height: (fontSize * 1.15).clamp(12.0, 20.0),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF59E0B),
+                              borderRadius: BorderRadius.circular(
+                                cursor == 'bar' ? 1.0 : 2.0,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'workspace: ~/orionekox · ready (0 warnings)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.mono.copyWith(
+                          fontSize: (fontSize - 1.5).clamp(10.0, 16.0),
+                          height: 1.35,
+                          color: OxPalette.ptyInkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 14),
@@ -261,22 +265,64 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
         const SizedBox(height: 8),
         OxCard(
           padding: EdgeInsets.zero,
-          child: OxListTile(
-            leading: Icon(
-              Icons.format_list_numbered_rounded,
-              size: 20,
-              color: c.contentSecondary,
-            ),
-            title: '滚动缓冲区',
-            subtitle: '$scrollback 行历史输出保留',
-            showDivider: false,
-            trailing: OxButton(
-              label: scrollback == 5000 ? '扩至 10000' : '恢复 5000',
-              tone: OxButtonTone.secondary,
-              size: OxButtonSize.compact,
-              onPressed: () =>
-                  _setScrollback(scrollback == 5000 ? 10000 : 5000),
-            ),
+          child: Column(
+            children: <Widget>[
+              OxListTile(
+                leading: Icon(
+                  Icons.format_list_numbered_rounded,
+                  size: 20,
+                  color: c.contentSecondary,
+                ),
+                title: '滚动缓冲区',
+                subtitle: '$scrollback 行历史输出保留',
+                showDivider: true,
+                trailing: OxButton(
+                  label: scrollback == 5000 ? '扩至 10000' : '恢复 5000',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () =>
+                      _setScrollback(scrollback == 5000 ? 10000 : 5000),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        '精细步进（每次 ±1000 行）',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.bodyMuted.copyWith(fontSize: 12.2),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    OxSpringStepper(
+                      value: scrollback.clamp(1000, 20000),
+                      min: 1000,
+                      max: 20000,
+                      step: 1000,
+                      formatValue: (v) => v % 1000 == 0
+                          ? '${v ~/ 1000}K'
+                          : '${(v / 1000).toStringAsFixed(1)}K',
+                      surfaceColor: c.surfaceSubtle,
+                      buttonColor: c.surface,
+                      borderColor: c.borderDefault,
+                      foregroundColor: c.contentPrimary,
+                      accentColor: c.brandPrimary,
+                      disabledColor: c.contentSecondary.withValues(alpha: 0.35),
+                      valueStyle: t.typography.mono.copyWith(
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      minValueWidth: 58,
+                      semanticLabel: '终端滚动缓冲区行数',
+                      onChanged: _setScrollback,
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
         SizedBox(height: t.spacing.md),

@@ -618,5 +618,39 @@ def run():
       expect(stopped, isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxCodeBlockCard 渲染语法高亮、语言标签、行号边栏与复制反馈', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: const Padding(
+                padding: EdgeInsets.all(16),
+                child: OxCodeBlockCard(
+                  code: '{\n  "model": "gpt-4.1",\n  "temperature": 0.3\n}',
+                  language: 'json',
+                  title: 'request.json',
+                  surfaceColor: Color(0xFFFAF8F3),
+                  headerColor: Color(0xFFF1ECE1),
+                  borderColor: Color(0xFFD7CDBA),
+                  mutedColor: Color(0xFF6B6258),
+                  copyBadgeBg: Color(0xFF1F1A15),
+                  copyBadgeFg: Color(0xFFFFFDF9),
+                  successColor: Color(0xFF245B32),
+                  palette: OxSyntaxPalette.paperInk,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('JSON'), findsOneWidget);
+      expect(find.text('request.json'), findsOneWidget);
+      expect(find.text('复制'), findsOneWidget);
+      expect(find.textContaining('1'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -18,6 +18,7 @@ export 'src/ox_skeleton_shimmer.dart';
 export 'src/ox_spring_badge.dart';
 export 'src/ox_spring_counter.dart';
 export 'src/ox_spring_progress_bar.dart';
+export 'src/ox_spring_stepper.dart';
 export 'src/ox_spring_switch.dart';
 export 'src/ox_staggered_reveal.dart';
 export 'src/ox_swipe_back.dart';

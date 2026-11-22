@@ -509,5 +509,48 @@ void main() {
       expect(detentIdx, equals(3));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxSpringStepper 支持步进增减、边界钳制与自定义格式化', (tester) async {
+      var val = 5000;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  return Center(
+                    child: OxSpringStepper(
+                      value: val,
+                      min: 4000,
+                      max: 6000,
+                      step: 1000,
+                      formatValue: (v) => '$v 行',
+                      onChanged: (next) => setState(() => val = next),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('5000 行'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('增加'));
+      await tester.pumpAndSettle();
+      expect(val, equals(6000));
+      expect(find.text('6000 行'), findsOneWidget);
+
+      // 已触达上限后点击增加不越界
+      await tester.tap(find.bySemanticsLabel('增加'));
+      await tester.pumpAndSettle();
+      expect(val, equals(6000));
+
+      await tester.tap(find.bySemanticsLabel('减少'));
+      await tester.pumpAndSettle();
+      expect(val, equals(5000));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

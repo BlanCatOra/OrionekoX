@@ -30,9 +30,11 @@ import 'package:orionekox/features/data_security/data_overview_page.dart';
 import 'package:orionekox/features/data_security/privacy_settings_page.dart';
 import 'package:orionekox/features/dev_gallery/component_gallery_page.dart';
 import 'package:orionekox/features/dev_gallery/state_gallery_page.dart';
+import 'package:orionekox/features/diagnostics/diagnostics_page.dart';
 import 'package:orionekox/features/memory/memory_diff_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_timeline_page.dart';
+import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
@@ -470,6 +472,52 @@ void main() {
       await tester.tap(find.text('1.5x'));
       await tester.pumpAndSettle();
       expect(providers.motion.durationScale, closeTo(1.5, 0.01));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('TerminalSettingsPage 弹簧步进器写回缓冲区，DiagnosticsPage 弹性展开高亮代码卡', (
+      tester,
+    ) async {
+      final providers = OxAppProviders();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.paperInk),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: TerminalSettingsPage(providers: providers),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(providers.terminalScrollback, equals(5000));
+      await tester.tap(find.bySemanticsLabel('增加'));
+      await tester.pumpAndSettle();
+      expect(providers.terminalScrollback, equals(6000));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: OxThemeController(OxThemeVariant.obsidianGlass),
+            child: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: DiagnosticsPage(providers: providers),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('请求检查器'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('请求检查器'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OxCodeBlockCard), findsOneWidget);
+      expect(find.text('request_payload.json'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

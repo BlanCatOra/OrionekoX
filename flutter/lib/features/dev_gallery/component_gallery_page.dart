@@ -35,6 +35,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
   String _glassTrackMode = 'static';
   int _detentDemo = 2;
   bool _accordionDemoExpanded = false;
+  int _stepperDemo = 4096;
 
   @override
   void dispose() {
@@ -861,6 +862,66 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                   semanticLabel: '棘轮动效倍率演示',
                   onChanged: (idx) => setState(() => _detentDemo = idx),
                 ),
+                SizedBox(height: sp.sm),
+                OxMaterialBevelFrame(
+                  backgroundColor: c.surfaceSubtle,
+                  borderRadius: 11,
+                  isDark: t.brightness == Brightness.dark,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '弹簧步进器',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.label.copyWith(
+                                fontSize: 12.8,
+                                fontWeight: FontWeight.w600,
+                                color: c.contentPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '倒角光学框 · ±1024',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.bodyMuted.copyWith(
+                                fontSize: 11.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      OxSpringStepper(
+                        value: _stepperDemo,
+                        min: 1024,
+                        max: 8192,
+                        step: 1024,
+                        formatValue: (v) => '$v tok',
+                        surfaceColor: c.surfaceMuted,
+                        buttonColor: c.surfaceElevated,
+                        borderColor: c.borderDefault,
+                        foregroundColor: c.contentPrimary,
+                        accentColor: c.brandPrimary,
+                        disabledColor: c.contentSecondary.withValues(alpha: 0.35),
+                        valueStyle: t.typography.mono.copyWith(
+                          fontSize: 11.8,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        minValueWidth: 70,
+                        onChanged: (v) => setState(() => _stepperDemo = v),
+                      ),
+                    ],
+                  ),
+                ),
                 SizedBox(height: sp.xs),
                 Container(
                   decoration: BoxDecoration(
@@ -1028,8 +1089,28 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                 ),
               ),
               SizedBox(height: sp.sm),
+              OxCodeBlockCard(
+                code:
+                    '{\n  "library": "ox_v0.8.0",\n  "bevelRim": true,\n  "step": $_stepperDemo\n}',
+                language: 'json',
+                title: 'instrument_config.json',
+                surfaceColor: c.surfaceSubtle,
+                headerColor: c.surfaceMuted,
+                borderColor: c.borderDefault,
+                mutedColor: c.contentSecondary,
+                copyBadgeBg: c.contentPrimary,
+                copyBadgeFg: c.surface,
+                successColor: c.statusSuccess,
+                monoStyle: t.typography.mono,
+                labelStyle: t.typography.label,
+                palette: OxSyntaxPalette.resolve(
+                  brightness: t.brightness,
+                  themeId: t.id,
+                ),
+              ),
+              SizedBox(height: sp.sm),
               OxMessageActionBar(
-                textToCopy: 'ox_chat v0.7.0 组件验证通过。',
+                textToCopy: 'ox_chat v0.8.0 组件验证通过。',
                 timestampLabel: '07:45',
                 metaLabel: 'gpt-4.1',
                 foregroundColor: c.contentSecondary,
@@ -1055,9 +1136,9 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
 
 | 组件库 | 版本 | 状态 |
 | --- | --- | --- |
-| ox_motion | 0.7.0 | 已验证 |
-| ox_glass | 0.7.0 | 已验证 |
-| ox_chat | 0.7.0 | 已验证 |
+| ox_motion | 0.8.0 | 已验证 |
+| ox_glass | 0.8.0 | 已验证 |
+| ox_chat | 0.8.0 | 已验证 |
 
 ```dart
 final tier = OxGlassBlurTier.staticBlur;

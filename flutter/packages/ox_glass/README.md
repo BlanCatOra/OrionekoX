@@ -1,9 +1,10 @@
-# ox_glass (`v0.7.0`)
+# ox_glass (`v0.8.0`)
 
 OrionekoX 光学玻璃材质、棉纸纹理、浮空停靠坞与弹层表面 Flutter 组件库。
 
 ## 导出组件
 
+- `OxMaterialBevelFrame`：建筑级双色 1px 倒角光学外框，单层绘制顶部受光沿与底部接触影沿，适配深浅仪器面板。
 - `OxAmbientHaloBackdrop`：三段指数衰减 `RadialGradient` 氛围光晕层，自动隔离重绘边界且不拦截手势。
 - `OxGlassBottomBar`：底部光学毛玻璃操作栏，内置安全区留白、顶部细描边与安全回退渲染。
 - `OxGlassSegmentedTrack` & `OxGlassSegmentOption`：光学毛玻璃同心分段滑轨，基于 `OxConcentricRadius.compute` 自动推导内胶囊圆角并平滑滑移。
