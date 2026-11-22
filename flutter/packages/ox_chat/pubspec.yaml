@@ -1,6 +1,6 @@
 name: ox_chat
-description: Ox 对话阅读、悬浮输入胶囊、快捷建议栏、引用溯源、代码差异与思考轨迹组件库。
-version: 0.5.0
+description: Ox 对话阅读、GFM 提示框、内联代码差异、悬浮输入胶囊与引用溯源组件库。
+version: 0.6.0
 publish_to: none
 
 environment:

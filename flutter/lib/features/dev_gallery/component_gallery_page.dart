@@ -921,12 +921,13 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
               OxEditorialMarkdown(
                 text: '''### 书刊排版与语法高亮
 
+> [!TIP]
 > 本地优先存储，四套主题自动切换配色板。
 
 | 组件库 | 版本 | 状态 |
 | --- | --- | --- |
 | ox_motion | 0.5.0 | 已验证 |
-| ox_chat | 0.5.0 | 已验证 |
+| ox_chat | 0.6.0 | 已验证 |
 
 ```dart
 final tier = OxGlassBlurTier.staticBlur;

@@ -501,5 +501,48 @@ def run():
       expect(picked, equals('cmd'));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxEditorialMarkdown 支持 GFM 提示框、diff 围栏自动差异视图与可点击链接', (
+      tester,
+    ) async {
+      String? tappedUrl;
+      const sample = '''
+> [!TIP]
+> 查看 [设计规范](https://orionekox.local/spec) 了解令牌边界。
+
+```diff
+@@ -1,2 +1,2 @@
+-final alpha = 0.2;
++final alpha = 0.8;
+```''';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: OxEditorialMarkdown(
+                  text: sample,
+                  theme: _testTheme(),
+                  onTapLink: (url) => tappedUrl = url,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('提示'), findsOneWidget);
+      expect(find.byType(OxCodeDiffView), findsOneWidget);
+      expect(find.text('+1'), findsOneWidget);
+      expect(find.text('-1'), findsOneWidget);
+
+      await tester.tap(find.text('设计规范'));
+      await tester.pump();
+      expect(tappedUrl, equals('https://orionekox.local/spec'));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

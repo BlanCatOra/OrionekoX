@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_motion/ox_motion.dart';
 
+import 'ox_code_diff_view.dart';
 import 'ox_streaming_caret.dart';
 import 'ox_syntax_highlighter.dart';
 
@@ -44,10 +45,11 @@ class OxEditorialMarkdownTheme {
 ///
 /// 支持：
 /// - 标题（H1–H4）、段落、水平分割线（`---`）
-/// - 围栏代码块（含流式未闭合围栏容错）、多语言语法高亮、行号槽与一键复制动效
-/// - 引用块（`> ...`）、无序/有序列表、任务复选框（`- [x]` / `- [ ]`）
-/// - 多列管道表（`| A | B | C |`）与双栏中文摘要表（`指标｜数值`）
-/// - 行内代码、粗体、斜体、删除线与链接文案
+/// - 围栏代码块（含流式未闭合围栏容错、多语言语法高亮、行号槽、一键复制动效与 `diff` 自动差异视图）
+/// - 引用块（`> ...`）与 GFM 提示框（`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`）
+/// - 无序/有序列表、任务复选框（`- [x]` / `- [ ]`）
+/// - 全宽自适应管道表（`| A | B | C |`）与双栏中文摘要表（`指标｜数值`）
+/// - 行内代码、粗体、斜体、删除线与可点击链接（[onTapLink]）
 /// - 流式输出态末尾呼吸光标（[OxStreamingCaret]）
 class OxEditorialMarkdown extends StatelessWidget {
   const OxEditorialMarkdown({
@@ -55,11 +57,13 @@ class OxEditorialMarkdown extends StatelessWidget {
     required this.text,
     required this.theme,
     this.streaming = false,
+    this.onTapLink,
   });
 
   final String text;
   final OxEditorialMarkdownTheme theme;
   final bool streaming;
+  final ValueChanged<String>? onTapLink;
 
   @override
   Widget build(BuildContext context) {
@@ -347,6 +351,10 @@ class OxEditorialMarkdown extends StatelessWidget {
       return _richText(block.text, style, attachCaret: attachCaret);
     }
     if (block is _MdQuoteBlock) {
+      final callout = _tryParseCallout(block.lines);
+      if (callout != null) {
+        return _buildCalloutCard(callout, attachCaret: attachCaret);
+      }
       final quoteStyle = theme.bodyStyle.copyWith(
         fontSize: (theme.bodyStyle.fontSize ?? 15.5) - 0.5,
         height: 1.6,
@@ -547,65 +555,192 @@ class OxEditorialMarkdown extends StatelessWidget {
         ? table.headers.length
         : (table.rows.isNotEmpty ? table.rows.first.length : 0);
 
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: theme.borderColor),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 260),
-          child: Table(
-            defaultColumnWidth: const IntrinsicColumnWidth(),
-            border: TableBorder.symmetric(
-              inside: BorderSide(
-                color: theme.borderColor.withValues(alpha: 0.6),
-                width: 0.7,
+    Table buildTableWidget(TableColumnWidth colWidth) {
+      return Table(
+        defaultColumnWidth: colWidth,
+        border: TableBorder.symmetric(
+          inside: BorderSide(
+            color: theme.borderColor.withValues(alpha: 0.6),
+            width: 0.7,
+          ),
+        ),
+        children: <TableRow>[
+          if (table.headers.isNotEmpty)
+            TableRow(
+              decoration: BoxDecoration(
+                color: theme.codeHeaderBg ?? theme.codeBg,
               ),
-            ),
-            children: <TableRow>[
-              if (table.headers.isNotEmpty)
-                TableRow(
-                  decoration: BoxDecoration(
-                    color: theme.codeHeaderBg ?? theme.codeBg,
+              children: <Widget>[
+                for (var cIdx = 0; cIdx < colCount; cIdx++)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7.5,
+                    ),
+                    child: Text(
+                      cIdx < table.headers.length ? table.headers[cIdx] : '',
+                      style: cellStyle.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12.5,
+                      ),
+                    ),
                   ),
-                  children: <Widget>[
-                    for (var cIdx = 0; cIdx < colCount; cIdx++)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        child: Text(
-                          cIdx < table.headers.length
-                              ? table.headers[cIdx]
-                              : '',
-                          style: cellStyle.copyWith(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12.5,
+              ],
+            ),
+          for (final row in table.rows)
+            TableRow(
+              children: <Widget>[
+                for (var cIdx = 0; cIdx < colCount; cIdx++)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    child: _richText(
+                      cIdx < row.length ? row[cIdx] : '',
+                      cellStyle,
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final hasWidth = constraints.maxWidth.isFinite && constraints.maxWidth > 0;
+        final fullWidth = hasWidth ? constraints.maxWidth : 280.0;
+        return Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: theme.borderColor),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: colCount <= 4 && hasWidth
+              ? SizedBox(
+                  width: fullWidth,
+                  child: buildTableWidget(const IntrinsicColumnWidth(flex: 1.0)),
+                )
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: fullWidth),
+                    child: buildTableWidget(const IntrinsicColumnWidth()),
+                  ),
+                ),
+        );
+      },
+    );
+  }
+
+  _MdCallout? _tryParseCallout(List<String> lines) {
+    if (lines.isEmpty) return null;
+    final match = RegExp(
+      r'^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$',
+      caseSensitive: false,
+    ).firstMatch(lines.first.trim());
+    if (match == null) return null;
+    final kind = match.group(1)!.toUpperCase();
+    final firstBody = (match.group(2) ?? '').trim();
+    final body = <String>[
+      if (firstBody.isNotEmpty) firstBody,
+      ...lines.skip(1),
+    ];
+    return _MdCallout(kind: kind, lines: body);
+  }
+
+  Widget _buildCalloutCard(_MdCallout callout, {required bool attachCaret}) {
+    final isDarkSurface =
+        (theme.bodyStyle.color ?? const Color(0xFF14181F)).computeLuminance() >
+            0.45;
+    final (IconData icon, String label, Color tone) = switch (callout.kind) {
+      'TIP' => (
+          Icons.lightbulb_outline_rounded,
+          '提示',
+          theme.successColor,
+        ),
+      'IMPORTANT' => (
+          Icons.priority_high_rounded,
+          '重要',
+          theme.accentColor,
+        ),
+      'WARNING' => (
+          Icons.warning_amber_rounded,
+          '注意',
+          isDarkSurface ? const Color(0xFFF59E0B) : const Color(0xFFB45309),
+        ),
+      'CAUTION' => (
+          Icons.error_outline_rounded,
+          '警示',
+          isDarkSurface ? const Color(0xFFF87171) : const Color(0xFFB91C1C),
+        ),
+      _ => (
+          Icons.info_outline_rounded,
+          '说明',
+          theme.accentColor,
+        ),
+    };
+    final bodyStyle = theme.bodyStyle.copyWith(
+      fontSize: (theme.bodyStyle.fontSize ?? 15.5) - 0.5,
+      height: 1.56,
+    );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: tone.withValues(alpha: isDarkSurface ? 0.11 : 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: tone.withValues(alpha: isDarkSurface ? 0.30 : 0.24),
+            width: 0.8,
+          ),
+        ),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Container(width: 3.0, color: tone),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(11, 9, 12, 9),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Icon(icon, size: 15, color: tone),
+                          const SizedBox(width: 6),
+                          Text(
+                            label,
+                            style: theme.bodyStyle.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: tone,
+                              height: 1.2,
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                  ],
+                      if (callout.lines.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 5),
+                        for (var i = 0; i < callout.lines.length; i++) ...<Widget>[
+                          if (i > 0) const SizedBox(height: 3),
+                          _richText(
+                            callout.lines[i],
+                            bodyStyle,
+                            attachCaret:
+                                attachCaret && i == callout.lines.length - 1,
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
                 ),
-              for (final row in table.rows)
-                TableRow(
-                  children: <Widget>[
-                    for (var cIdx = 0; cIdx < colCount; cIdx++)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        child: _richText(
-                          cIdx < row.length ? row[cIdx] : '',
-                          cellStyle,
-                        ),
-                      ),
-                  ],
-                ),
+              ),
             ],
           ),
         ),
@@ -613,11 +748,41 @@ class OxEditorialMarkdown extends StatelessWidget {
     );
   }
 
+  OxCodeDiffPalette _resolveDiffPalette() {
+    if (identical(theme.syntaxPalette, OxSyntaxPalette.terminalMono)) {
+      return OxCodeDiffPalette.terminalMono;
+    }
+    if (identical(theme.syntaxPalette, OxSyntaxPalette.obsidianGlass)) {
+      return OxCodeDiffPalette.obsidianGlass;
+    }
+    if (identical(theme.syntaxPalette, OxSyntaxPalette.orreryAstral)) {
+      return OxCodeDiffPalette.orreryAstral;
+    }
+    return OxCodeDiffPalette.paperInk;
+  }
+
   Widget _buildCodeFence(
     String lang,
     String code, {
     bool attachCaret = false,
   }) {
+    if (lang.trim().toLowerCase() == 'diff' && code.trim().isNotEmpty) {
+      final diffView = OxCodeDiffView.fromUnified(
+        code,
+        fileLabel: 'DIFF',
+        palette: _resolveDiffPalette(),
+      );
+      if (!attachCaret) return diffView;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          diffView,
+          const SizedBox(height: 6),
+          OxStreamingCaret(color: theme.accentColor),
+        ],
+      );
+    }
+
     final lines = code.isEmpty ? const <String>[''] : code.split('\n');
     final showLineNumbers = lines.length >= theme.showLineNumbersThreshold;
     final codeStyle = theme.monoStyle.copyWith(
@@ -872,17 +1037,27 @@ class OxEditorialMarkdown extends StatelessWidget {
       } else if (token.startsWith('[') && token.contains('](')) {
         final closeBracket = token.indexOf('](');
         final label = token.substring(1, closeBracket);
-        spans.add(
-          TextSpan(
-            text: label,
-            style: style.copyWith(
-              color: theme.accentColor,
-              fontWeight: FontWeight.w500,
-              decoration: TextDecoration.underline,
-              decorationColor: theme.accentColor.withValues(alpha: 0.45),
-            ),
-          ),
+        final url = token.substring(closeBracket + 2, token.length - 1).trim();
+        final linkStyle = style.copyWith(
+          color: theme.accentColor,
+          fontWeight: FontWeight.w500,
+          decoration: TextDecoration.underline,
+          decorationColor: theme.accentColor.withValues(alpha: 0.45),
         );
+        if (onTapLink != null && url.isNotEmpty) {
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.baseline,
+              baseline: TextBaseline.alphabetic,
+              child: GestureDetector(
+                onTap: () => onTapLink!(url),
+                child: Text(label, style: linkStyle),
+              ),
+            ),
+          );
+        } else {
+          spans.add(TextSpan(text: label, style: linkStyle));
+        }
       } else if (token.startsWith('*') &&
           token.endsWith('*') &&
           token.length >= 3) {
@@ -936,6 +1111,12 @@ class _MdCodeBlock extends _MdBlock {
 
 class _MdQuoteBlock extends _MdBlock {
   const _MdQuoteBlock(this.lines);
+  final List<String> lines;
+}
+
+class _MdCallout {
+  const _MdCallout({required this.kind, required this.lines});
+  final String kind;
   final List<String> lines;
 }
 
