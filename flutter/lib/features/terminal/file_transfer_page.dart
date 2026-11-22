@@ -82,7 +82,7 @@ class _FileTransferPageState extends State<FileTransferPage> {
           Text(
             '近期完成',
             style: t.typography.label.copyWith(
-              fontSize: 12.5,
+              fontSize: t.typography.sp(12.5, max: 17.2),
               fontWeight: FontWeight.w600,
               color: c.contentSecondary,
             ),
@@ -119,7 +119,7 @@ class _FileTransferPageState extends State<FileTransferPage> {
           Text(
             '传输队列与历史',
             style: t.typography.label.copyWith(
-              fontSize: 12.5,
+              fontSize: t.typography.sp(12.5, max: 17.2),
               fontWeight: FontWeight.w600,
               color: c.contentSecondary,
             ),

@@ -334,7 +334,7 @@ class _ToolsPageState extends State<ToolsPage> {
                                 Text(
                                   '尚未配置 MCP 服务器',
                                   style: t.typography.cardTitle.copyWith(
-                                    fontSize: 14,
+                                    fontSize: t.typography.sp(14, max: 19.3),
                                   ),
                                 ),
                                 SizedBox(height: sp.xs / 2),

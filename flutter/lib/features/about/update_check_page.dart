@@ -62,7 +62,7 @@ class _UpdateCheckPageState extends State<UpdateCheckPage> {
                         const SizedBox(height: 2),
                         Text(
                           '本地离线构建 · 无后台静默拉取',
-                          style: t.typography.bodyMuted.copyWith(fontSize: 12.0),
+                          style: t.typography.bodyMuted.copyWith(fontSize: t.typography.sp(12.0, max: 16.6)),
                         ),
                       ],
                     ),
@@ -113,7 +113,7 @@ class _UpdateCheckPageState extends State<UpdateCheckPage> {
                                   '已检查：没有可用的更新源，未做任何网络请求。',
                                   style: t.typography.bodyMuted.copyWith(
                                     color: c.contentPrimary,
-                                    fontSize: 12.5,
+                                    fontSize: t.typography.sp(12.5, max: 17.2),
                                   ),
                                 ),
                               ),

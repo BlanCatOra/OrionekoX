@@ -100,7 +100,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               Text(
                 frameSnap.summaryLine,
                 style: t.typography.mono.copyWith(
-                  fontSize: 12.0,
+                  fontSize: t.typography.sp(12.0, max: 16.6),
                   color: c.contentSecondary,
                 ),
               ),

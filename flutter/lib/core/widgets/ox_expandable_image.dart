@@ -109,7 +109,7 @@ class OxExpandableImage extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: fullTokens.typography.body.copyWith(
-                                fontSize: 13.5,
+                                fontSize: fullTokens.typography.sp(13.5, max: 18.6),
                                 fontWeight: FontWeight.w600,
                                 color: fc.contentPrimary,
                               ),

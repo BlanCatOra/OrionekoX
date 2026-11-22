@@ -457,7 +457,7 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
                     child: Text(
                       widget.label,
                       style: t.typography.body.copyWith(
-                        fontSize: 13.5,
+                        fontSize: t.typography.sp(13.5, max: 18.6),
                         color: labelColor,
                       ),
                     ),
@@ -674,7 +674,7 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
                             ? TextInputAction.done
                             : TextInputAction.next,
                         style: t.typography.mono.copyWith(
-                          fontSize: 20,
+                          fontSize: t.typography.sp(20, max: 26.4),
                           fontWeight:
                               focused ? FontWeight.w700 : FontWeight.w600,
                           color: focused ? c.accent : c.inkPrimary,
@@ -747,7 +747,7 @@ class OxFluidTooltip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       textStyle: base.copyWith(
         color: t.colors.accentOn,
-        fontSize: 12,
+        fontSize: t.typography.sp(12, max: 16.6),
       ),
       waitDuration: const Duration(milliseconds: 360),
       child: child,

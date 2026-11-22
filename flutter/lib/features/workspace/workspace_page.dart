@@ -468,7 +468,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
               Text(
                 '0 文件',
                 style: t.typography.mono.copyWith(
-                  fontSize: 12.0,
+                  fontSize: t.typography.sp(12.0, max: 16.6),
                   fontWeight: FontWeight.w500,
                   color: c.contentSecondary,
                 ),
@@ -650,7 +650,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(
-                              fontSize: 11.5,
+                              fontSize: t.typography.sp(11.5, max: 15.9),
                               fontWeight: FontWeight.w600,
                               color: c.contentSecondary,
                             ),
@@ -685,7 +685,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                               _current.content,
                               language: lang,
                               baseStyle: t.typography.mono.copyWith(
-                                fontSize: 13.0,
+                                fontSize: t.typography.sp(13.0, max: 17.9),
                                 height: 1.55,
                               ),
                               palette: OxSyntaxPalette.resolve(

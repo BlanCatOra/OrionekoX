@@ -363,7 +363,7 @@ class _LifeHubPageState extends State<LifeHubPage> {
                           ? '协作者 $_coAgent · 时区 UTC+8'
                           : '未开启 · 本地协作伴随 · UTC+8',
                       style: t.typography.bodyMuted.copyWith(
-                        fontSize: 12.0,
+                        fontSize: t.typography.sp(12.0, max: 16.6),
                         color: c.contentSecondary,
                       ),
                     ),
@@ -388,7 +388,7 @@ class _LifeHubPageState extends State<LifeHubPage> {
                     Text(
                       statusLabel,
                       style: t.typography.label.copyWith(
-                        fontSize: 12.0,
+                        fontSize: t.typography.sp(12.0, max: 16.6),
                         fontWeight: FontWeight.w600,
                         color: _coActive ? c.contentPrimary : c.contentSecondary,
                       ),

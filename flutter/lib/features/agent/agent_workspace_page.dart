@@ -420,7 +420,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.mono.copyWith(
-                        fontSize: 12.0,
+                        fontSize: t.typography.sp(12.0, max: 16.6),
                         color: t.colors.contentSecondary,
                       ),
                     ),

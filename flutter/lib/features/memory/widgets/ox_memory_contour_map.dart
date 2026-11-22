@@ -138,7 +138,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.5,
+                                fontSize: t.typography.sp(10.5, max: 14.5),
                                 letterSpacing: 1.4,
                                 fontWeight: FontWeight.w600,
                                 color: c.contentSecondary,
@@ -148,7 +148,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                             Text(
                               '记忆等高海图',
                               style: t.typography.resolvedPageTitle.copyWith(
-                                fontSize: 21,
+                                fontSize: t.typography.sp(21, max: 27.7),
                                 fontWeight: FontWeight.w600,
                                 color: c.contentPrimary,
                                 height: 1.15,
@@ -173,7 +173,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                               ? '${widget.totalCount} 条记忆'
                               : '结构拓扑预演 · ${peaks.length} 锚点',
                           style: t.typography.mono.copyWith(
-                            fontSize: 11.0,
+                            fontSize: t.typography.sp(11.0, max: 15.2),
                             fontWeight: FontWeight.w600,
                             color: c.contentPrimary,
                           ),
@@ -264,7 +264,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(
-                              fontSize: 11.5,
+                              fontSize: t.typography.sp(11.5, max: 15.9),
                               letterSpacing: 0.6,
                               color: c.contentPrimary.withValues(
                                 alpha: isDark ? 0.72 : 0.68,
@@ -278,7 +278,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                               ? 'ELEV +${activePeak.elevationMeters}m'
                               : 'PRE-INDEX · W ${(activePeak.elevationMeters / 128.0).toStringAsFixed(2)}',
                           style: t.typography.mono.copyWith(
-                            fontSize: 11.5,
+                            fontSize: t.typography.sp(11.5, max: 15.9),
                             fontWeight: FontWeight.w600,
                             color: c.contentPrimary,
                           ),
@@ -302,7 +302,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                           child: Text(
                             activePeak.label,
                             style: t.typography.cardTitle.copyWith(
-                              fontSize: 17.5,
+                              fontSize: t.typography.sp(17.5, max: 24.1),
                               fontWeight: FontWeight.w600,
                               color: c.contentPrimary,
                             ),
@@ -325,7 +325,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                           child: Text(
                             '当前峰点',
                             style: t.typography.label.copyWith(
-                              fontSize: 10.5,
+                              fontSize: t.typography.sp(10.5, max: 14.5),
                               fontWeight: FontWeight.w600,
                               color: c.contentPrimary,
                             ),
@@ -341,7 +341,7 @@ class _OxMemoryContourMapState extends State<OxMemoryContourMap>
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.bodyMuted.copyWith(
-                        fontSize: 13.0,
+                        fontSize: t.typography.sp(13.0, max: 17.9),
                         height: 1.5,
                         color: c.contentSecondary,
                       ),

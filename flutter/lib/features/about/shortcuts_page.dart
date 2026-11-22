@@ -39,7 +39,7 @@ class ShortcutsPage extends StatelessWidget {
     final c = t.colors;
     final sp = t.spacing;
     final sectionStyle = t.typography.label.copyWith(
-      fontSize: 12.5,
+      fontSize: t.typography.sp(12.5, max: 17.2),
       fontWeight: FontWeight.w600,
       color: c.contentSecondary,
     );
@@ -100,7 +100,7 @@ class _KeycapBadge extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: t.typography.mono.copyWith(
-          fontSize: 11.5,
+          fontSize: t.typography.sp(11.5, max: 15.9),
           height: 1.2,
           fontWeight: FontWeight.w600,
           color: c.contentPrimary,

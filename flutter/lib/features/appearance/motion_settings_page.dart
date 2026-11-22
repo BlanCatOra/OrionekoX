@@ -188,7 +188,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                 Text(
                   '常用档位棘轮',
                   style: t.typography.label.copyWith(
-                    fontSize: 12.0,
+                    fontSize: t.typography.sp(12.0, max: 16.6),
                     fontWeight: FontWeight.w600,
                     color: c.contentSecondary,
                   ),
@@ -246,7 +246,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                     Expanded(
                       child: Text(
                         _modeHint(_demoMode),
-                        style: t.typography.bodyMuted.copyWith(fontSize: 12.0),
+                        style: t.typography.bodyMuted.copyWith(fontSize: t.typography.sp(12.0, max: 16.6)),
                       ),
                     ),
                     if (_demoMode == _PhysicsDemoMode.collision) ...[
@@ -281,7 +281,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           child: Text(
             title,
             style: t.typography.label.copyWith(
-              fontSize: 13.0,
+              fontSize: t.typography.sp(13.0, max: 17.9),
               fontWeight: FontWeight.w600,
               letterSpacing: 0.2,
               color: c.contentPrimary.withValues(
@@ -294,7 +294,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
           Text(
             trailingText,
             style: t.typography.mono.copyWith(
-              fontSize: 11.5,
+              fontSize: t.typography.sp(11.5, max: 15.9),
               fontWeight: FontWeight.w600,
               color: c.contentSecondary,
             ),
@@ -372,7 +372,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: t.typography.mono.copyWith(
-                          fontSize: 10.5,
+                          fontSize: t.typography.sp(10.5, max: 14.5),
                           color: c.inkMuted,
                         ),
                       ),
@@ -386,7 +386,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: t.typography.mono.copyWith(
-                          fontSize: 11.0,
+                          fontSize: t.typography.sp(11.0, max: 15.2),
                           fontWeight: FontWeight.w600,
                           color: _snappedAnchor != null
                               ? c.accent
@@ -506,7 +506,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.mono.copyWith(
-                      fontSize: 10.5,
+                      fontSize: t.typography.sp(10.5, max: 14.5),
                       color: c.inkMuted,
                     ),
                   ),
@@ -515,7 +515,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                 Text(
                   '弹性回正',
                   style: t.typography.mono.copyWith(
-                    fontSize: 11.0,
+                    fontSize: t.typography.sp(11.0, max: 15.2),
                     color: c.contentSecondary,
                   ),
                 ),
@@ -547,7 +547,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                   const SizedBox(width: 8),
                   Text(
                     '按住快速划动',
-                    style: t.typography.cardTitle.copyWith(fontSize: 14.0),
+                    style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(14.0, max: 19.3)),
                   ),
                 ],
               ),
@@ -622,12 +622,12 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                 children: [
                   Text(
                     '分层深度 · 0.3x / 0.6x / 1.0x',
-                    style: t.typography.cardTitle.copyWith(fontSize: 13.0),
+                    style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(13.0, max: 17.9)),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '在卡片上拖曳感受景深位移差',
-                    style: t.typography.bodyMuted.copyWith(fontSize: 11.5),
+                    style: t.typography.bodyMuted.copyWith(fontSize: t.typography.sp(11.5, max: 15.9)),
                   ),
                 ],
               ),

@@ -183,7 +183,7 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.5,
+                                fontSize: t.typography.sp(10.5, max: 14.5),
                                 fontWeight: FontWeight.w600,
                                 letterSpacing: 1.1,
                                 color: c.contentSecondary,
@@ -195,7 +195,7 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.cardTitle.copyWith(
-                                fontSize: 15.0,
+                                fontSize: t.typography.sp(15.0, max: 20.7),
                                 fontWeight: FontWeight.w600,
                                 color: c.contentPrimary,
                               ),
@@ -204,8 +204,11 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                         ),
                       ),
                       const SizedBox(width: 12),
-                      SizedBox(
-                        width: 118,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minWidth: 118,
+                          maxWidth: 146,
+                        ),
                         child: OxGlassSegmentedTrack<bool>(
                           options: const <OxGlassSegmentOption<bool>>[
                             OxGlassSegmentOption<bool>(
@@ -298,7 +301,7 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                         _sideB ? 'B 面暂无更早归档会话' : '当前暂无已录制会话',
                         textAlign: TextAlign.center,
                         style: t.typography.bodyMuted.copyWith(
-                          fontSize: 13.0,
+                          fontSize: t.typography.sp(13.0, max: 17.9),
                           color: c.contentSecondary,
                         ),
                       ),
@@ -333,7 +336,7 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                               Text(
                                 (i + 1).toString().padLeft(2, '0'),
                                 style: t.typography.mono.copyWith(
-                                  fontSize: 11.5,
+                                  fontSize: t.typography.sp(11.5, max: 15.9),
                                   fontWeight: FontWeight.w600,
                                   color: i == safeIdx
                                       ? c.brandPrimary
@@ -350,7 +353,7 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: t.typography.body.copyWith(
-                                        fontSize: 13.5,
+                                        fontSize: t.typography.sp(13.5, max: 18.6),
                                         fontWeight: i == safeIdx
                                             ? FontWeight.w600
                                             : FontWeight.w500,
@@ -362,7 +365,7 @@ class _OxCassetteArchiveDeckState extends State<OxCassetteArchiveDeck>
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: t.typography.bodyMuted.copyWith(
-                                        fontSize: 11.5,
+                                        fontSize: t.typography.sp(11.5, max: 15.9),
                                         color: c.contentSecondary,
                                       ),
                                     ),

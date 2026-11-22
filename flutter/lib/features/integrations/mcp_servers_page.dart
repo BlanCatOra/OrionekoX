@@ -142,7 +142,7 @@ class _McpServersPageState extends State<McpServersPage> {
       return svc?.status == OxMcpProcessStatus.running;
     }).length;
     final sectionStyle = t.typography.label.copyWith(
-      fontSize: 12.5,
+      fontSize: t.typography.sp(12.5, max: 17.2),
       fontWeight: FontWeight.w600,
       color: c.contentSecondary,
     );
@@ -304,7 +304,7 @@ class _McpServersPageState extends State<McpServersPage> {
                             child: Text(
                               '\$ $cmdLine',
                               style: t.typography.mono.copyWith(
-                                fontSize: 11.5,
+                                fontSize: t.typography.sp(11.5, max: 15.9),
                                 color: c.contentPrimary,
                               ),
                               maxLines: 2,

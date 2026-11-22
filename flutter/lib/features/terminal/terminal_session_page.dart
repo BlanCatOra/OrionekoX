@@ -258,7 +258,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.mono.copyWith(
-                            fontSize: 10.5,
+                            fontSize: t.typography.sp(10.5, max: 14.5),
                             letterSpacing: 0.9,
                             fontWeight: FontWeight.w600,
                             color: const Color(0xFFA6A39B),
@@ -269,7 +269,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                       Text(
                         'UTF-8',
                         style: t.typography.mono.copyWith(
-                          fontSize: 10.5,
+                          fontSize: t.typography.sp(10.5, max: 14.5),
                           color: const Color(0xFF7D7B74),
                         ),
                       ),
@@ -285,7 +285,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                       Text(
                         supported ? '暂无活动终端会话' : '当前环境无原生 PTY 桥接',
                         style: t.typography.mono.copyWith(
-                          fontSize: 15.5,
+                          fontSize: t.typography.sp(15.5, max: 21.4),
                           fontWeight: FontWeight.w600,
                           color: const Color(0xFFEEECE4),
                         ),
@@ -296,7 +296,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                             ? '点击下方创建真实本地 Shell 会话；进入后轻点终端画布即可唤起系统输入法。'
                             : _controller.unsupportedReason,
                         style: t.typography.mono.copyWith(
-                          fontSize: 12.5,
+                          fontSize: t.typography.sp(12.5, max: 17.2),
                           height: 1.58,
                           color: const Color(0xFFA8A49B),
                         ),
@@ -322,7 +322,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                               child: Text(
                                 keyLabel,
                                 style: t.typography.mono.copyWith(
-                                  fontSize: 11,
+                                  fontSize: t.typography.sp(11, max: 15.2),
                                   color: const Color(0xFFC8C5BC),
                                 ),
                               ),
@@ -351,7 +351,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                               child: Text(
                                 '+ 创建本地 Shell 会话',
                                 style: t.typography.body.copyWith(
-                                  fontSize: 13.5,
+                                  fontSize: t.typography.sp(13.5, max: 18.6),
                                   fontWeight: FontWeight.w600,
                                   color: t.colors.accentOn,
                                 ),
@@ -384,7 +384,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       child: Text(
         '‹ 回到工具卡',
         style: t.typography.resolvedBodyReading.copyWith(
-          fontSize: 13.5,
+          fontSize: t.typography.sp(13.5, max: 18.6),
           height: 1.2,
           color: const Color(0xFFF2DFCC),
         ),
@@ -955,7 +955,7 @@ class _V4DarkKeyButton extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: t.typography.mono.copyWith(
-                fontSize: 12.5,
+                fontSize: t.typography.sp(12.5, max: 17.2),
                 height: 1.15,
                 color: fg,
               ),
@@ -1001,7 +1001,7 @@ class _V4SessionTabChip extends StatelessWidget {
             child: Text(
               label,
               style: t.typography.mono.copyWith(
-                fontSize: 11.5,
+                fontSize: t.typography.sp(11.5, max: 15.9),
                 color: selected
                     ? const Color(0xFFF2E5D5)
                     : const Color(0xFFB4AEA3),

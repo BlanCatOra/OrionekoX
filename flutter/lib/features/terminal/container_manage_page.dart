@@ -184,7 +184,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: t.typography.mono.copyWith(
-                          fontSize: 11.5,
+                          fontSize: t.typography.sp(11.5, max: 15.9),
                           height: 1.52,
                           color: c.contentPrimary,
                         ),

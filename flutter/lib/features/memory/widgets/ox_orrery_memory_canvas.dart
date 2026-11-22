@@ -203,7 +203,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                             Text(
                               'KEPT IN MIND',
                               style: t.typography.mono.copyWith(
-                                fontSize: 11.5,
+                                fontSize: t.typography.sp(11.5, max: 15.9),
                                 letterSpacing: 1.6,
                                 fontWeight: FontWeight.w700,
                                 color: c.contentPrimary.withValues(alpha: 0.80),
@@ -225,7 +225,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                             Text(
                               widget.sinceLabel,
                               style: t.typography.mono.copyWith(
-                                fontSize: 11.0,
+                                fontSize: t.typography.sp(11.0, max: 15.2),
                                 letterSpacing: 0.9,
                                 fontWeight: FontWeight.w500,
                                 color: c.contentSecondary,
@@ -238,26 +238,28 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                         behavior: HitTestBehavior.opaque,
                         onTap: () =>
                             setState(() => _inspectingMoon = !_inspectingMoon),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: c.borderStrong.withValues(alpha: 0.56),
-                              width: 0.95,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 36),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
                             ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                _inspectingMoon
-                                    ? Icons.track_changes_outlined
-                                    : Icons.dark_mode_rounded,
+                            decoration: BoxDecoration(
+                              color: c.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: c.borderStrong.withValues(alpha: 0.56),
+                                width: 0.95,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  _inspectingMoon
+                                      ? Icons.track_changes_outlined
+                                      : Icons.dark_mode_rounded,
                                 size: 14,
                                 color: c.contentPrimary,
                               ),
@@ -265,7 +267,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                               Text(
                                 _inspectingMoon ? '返回星仪' : '月球检视',
                                 style: t.typography.label.copyWith(
-                                  fontSize: 11.5,
+                                  fontSize: t.typography.sp(11.5, max: 15.9),
                                   fontWeight: FontWeight.w600,
                                   color: c.contentPrimary,
                                 ),
@@ -274,6 +276,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                           ),
                         ),
                       ),
+                    ),
                     ],
                   ),
                   const SizedBox(height: 4),
@@ -301,7 +304,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(
-                              fontSize: 11.0,
+                              fontSize: t.typography.sp(11.0, max: 15.2),
                               letterSpacing: 1.0,
                               fontWeight: FontWeight.w600,
                               color: c.contentSecondary,
@@ -315,7 +318,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                               : '${activeCluster.count} 条记忆',
                           maxLines: 1,
                           style: t.typography.mono.copyWith(
-                            fontSize: 12.0,
+                            fontSize: t.typography.sp(12.0, max: 16.6),
                             fontWeight: FontWeight.w600,
                             color: c.contentPrimary.withValues(alpha: 0.80),
                           ),
@@ -326,7 +329,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                     Text(
                       activeCluster.label,
                       style: t.typography.sectionTitle.copyWith(
-                        fontSize: 18.0,
+                        fontSize: t.typography.sp(18.0, max: 23.8),
                         fontWeight: FontWeight.w600,
                         color: c.contentPrimary,
                       ),
@@ -340,7 +343,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.bodyMuted.copyWith(
-                            fontSize: 12.5,
+                            fontSize: t.typography.sp(12.5, max: 17.2),
                             height: 1.45,
                             color: c.contentSecondary,
                           ),
@@ -358,7 +361,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
                     'Every moment, a world.',
                     textAlign: TextAlign.center,
                     style: t.typography.resolvedBodyReading.copyWith(
-                      fontSize: 12.0,
+                      fontSize: t.typography.sp(12.0, max: 16.6),
                       fontStyle: FontStyle.italic,
                       color: c.contentSecondary,
                       height: 1.35,
@@ -537,7 +540,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
           Text(
             'DRAG TO TURN · 360°',
             style: t.typography.mono.copyWith(
-              fontSize: 10.5,
+              fontSize: t.typography.sp(10.5, max: 14.5),
               fontWeight: FontWeight.w600,
               letterSpacing: 1.2,
               color: c.contentPrimary.withValues(
@@ -568,7 +571,7 @@ class _OxOrreryProjectorCanvasState extends State<OxOrreryProjectorCanvas>
           Text(
             '左右轻拨旋转球面 · 再次点击顶部可切回星仪全览',
             style: t.typography.bodyMuted.copyWith(
-              fontSize: 11.5,
+              fontSize: t.typography.sp(11.5, max: 15.9),
               color: c.contentSecondary,
             ),
           ),
@@ -1217,7 +1220,7 @@ class _OxConstellationTimelineViewState
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.mono.copyWith(
-                        fontSize: 10.5,
+                        fontSize: t.typography.sp(10.5, max: 14.5),
                         fontWeight: FontWeight.w600,
                         letterSpacing: 1.3,
                         color: c.contentPrimary.withValues(
@@ -1229,7 +1232,7 @@ class _OxConstellationTimelineViewState
                     Text(
                       '星图时间线',
                       style: t.typography.cardTitle.copyWith(
-                        fontSize: 17.5,
+                        fontSize: t.typography.sp(17.5, max: 24.1),
                         fontWeight: FontWeight.w600,
                         color: c.contentPrimary,
                       ),
@@ -1252,7 +1255,7 @@ class _OxConstellationTimelineViewState
                   '${widget.entries.length} 组星图',
                   maxLines: 1,
                   style: t.typography.mono.copyWith(
-                    fontSize: 10.5,
+                    fontSize: t.typography.sp(10.5, max: 14.5),
                     fontWeight: FontWeight.w600,
                     color: c.contentPrimary,
                   ),
@@ -1313,7 +1316,7 @@ class _OxConstellationTimelineViewState
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.mono.copyWith(
-                    fontSize: 11.2,
+                    fontSize: t.typography.sp(11.2, max: 15.5),
                     fontWeight: FontWeight.w600,
                     letterSpacing: 0.6,
                     color: isExpired ? c.statusWarning : c.contentSecondary,
@@ -1339,7 +1342,7 @@ class _OxConstellationTimelineViewState
                   child: Text(
                     '已过期',
                     style: t.typography.label.copyWith(
-                      fontSize: 9.8,
+                      fontSize: t.typography.sp(9.8, max: 13.5),
                       fontWeight: FontWeight.w600,
                       color: isDark
                           ? Color.lerp(
@@ -1364,7 +1367,7 @@ class _OxConstellationTimelineViewState
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: t.typography.cardTitle.copyWith(
-              fontSize: 15.5,
+              fontSize: t.typography.sp(15.5, max: 21.4),
               fontWeight: isExpired ? FontWeight.w500 : FontWeight.w600,
               color: isExpired
                   ? c.contentSecondary
@@ -1377,7 +1380,7 @@ class _OxConstellationTimelineViewState
           Text(
             cleanDesc,
             style: t.typography.bodyMuted.copyWith(
-              fontSize: 13.0,
+              fontSize: t.typography.sp(13.0, max: 17.9),
               height: 1.48,
               color: c.contentSecondary,
             ),

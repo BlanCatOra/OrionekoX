@@ -107,7 +107,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
         const <OxProviderConfig>[];
 
     final sectionStyle = t.typography.label.copyWith(
-      fontSize: 12.5,
+      fontSize: t.typography.sp(12.5, max: 17.2),
       fontWeight: FontWeight.w600,
       color: c.contentSecondary,
     );
@@ -126,7 +126,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 trailing: Text(
                   '$sessionsCount 会话 · $messagesCount 条',
                   style: t.typography.mono.copyWith(
-                    fontSize: 12.5,
+                    fontSize: t.typography.sp(12.5, max: 17.2),
                     color: c.contentSecondary,
                   ),
                 ),
@@ -136,7 +136,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 trailing: Text(
                   '$memoriesCount 条',
                   style: t.typography.mono.copyWith(
-                    fontSize: 12.5,
+                    fontSize: t.typography.sp(12.5, max: 17.2),
                     color: c.contentSecondary,
                   ),
                 ),
@@ -147,7 +147,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 trailing: Text(
                   '$attachmentsCount 个',
                   style: t.typography.mono.copyWith(
-                    fontSize: 12.5,
+                    fontSize: t.typography.sp(12.5, max: 17.2),
                     color: c.contentSecondary,
                   ),
                 ),

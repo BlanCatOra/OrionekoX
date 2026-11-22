@@ -64,7 +64,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           Text(
             '历史执行归档',
             style: t.typography.label.copyWith(
-              fontSize: 12.5,
+              fontSize: t.typography.sp(12.5, max: 17.2),
               fontWeight: FontWeight.w600,
               color: c.contentSecondary,
             ),
@@ -135,7 +135,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           Text(
             '历史执行归档',
             style: t.typography.label.copyWith(
-              fontSize: 12.5,
+              fontSize: t.typography.sp(12.5, max: 17.2),
               fontWeight: FontWeight.w600,
               color: c.contentSecondary,
             ),

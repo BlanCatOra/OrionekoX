@@ -68,7 +68,7 @@ class _ExternalConnectionsPageState extends State<ExternalConnectionsPage> {
         Text(
           '无线调试与局域网连接',
           style: t.typography.label.copyWith(
-            fontSize: 12.5,
+            fontSize: t.typography.sp(12.5, max: 17.2),
             fontWeight: FontWeight.w600,
             color: c.contentSecondary,
           ),

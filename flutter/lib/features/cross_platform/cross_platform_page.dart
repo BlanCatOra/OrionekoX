@@ -395,7 +395,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
                         Text(
                           '${host.address} · ${host.platform}',
                           style: t.typography.mono.copyWith(
-                            fontSize: 12.0,
+                            fontSize: t.typography.sp(12.0, max: 16.6),
                             color: t.colors.contentSecondary,
                           ),
                         ),
@@ -450,7 +450,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
                     Text(
                       '跨子网或无 mDNS 广播时填写 IP 与端口',
                       style: t.typography.bodyMuted.copyWith(
-                        fontSize: 12.5,
+                        fontSize: t.typography.sp(12.5, max: 17.2),
                         color: t.colors.contentSecondary,
                       ),
                     ),
@@ -483,7 +483,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
               child: Text(
                 '同网段通过 mDNS 局域网发现；配对码与密钥直连协商，不经公网中继。',
                 style: t.typography.bodyMuted.copyWith(
-                  fontSize: 12.5,
+                  fontSize: t.typography.sp(12.5, max: 17.2),
                   height: 1.55,
                   color: t.colors.contentSecondary,
                 ),

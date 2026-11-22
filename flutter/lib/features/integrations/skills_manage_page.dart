@@ -113,7 +113,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
               child: Text(
                 '已安装技能包',
                 style: t.typography.label.copyWith(
-                  fontSize: 12.5,
+                  fontSize: t.typography.sp(12.5, max: 17.2),
                   fontWeight: FontWeight.w600,
                   color: c.contentSecondary,
                 ),
@@ -122,7 +122,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
             Text(
               '已启用 $enabledCount / $totalCount',
               style: t.typography.mono.copyWith(
-                fontSize: 11.5,
+                fontSize: t.typography.sp(11.5, max: 15.9),
                 fontWeight: FontWeight.w600,
                 color: c.contentSecondary,
               ),

@@ -229,7 +229,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           widget.agentName,
                           textAlign: TextAlign.center,
                           style: t.typography.topBarTitle.copyWith(
-                            fontSize: 19.0,
+                            fontSize: t.typography.sp(19.0, max: 25.1),
                             fontWeight: FontWeight.w600,
                             color: c.contentPrimary,
                           ),
@@ -262,7 +262,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             child: Text(
                               'ON THE LINE · N° ${widget.callSequence.toString().padLeft(2, '0')}',
                               style: t.typography.mono.copyWith(
-                                fontSize: 11.0,
+                                fontSize: t.typography.sp(11.0, max: 15.2),
                                 fontWeight: FontWeight.w600,
                                 letterSpacing: 1.2,
                                 color: c.contentSecondary,
@@ -272,7 +272,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                           Text(
                             'LEVEL',
                             style: t.typography.mono.copyWith(
-                              fontSize: 11.0,
+                              fontSize: t.typography.sp(11.0, max: 15.2),
                               fontWeight: FontWeight.w600,
                               letterSpacing: 1.2,
                               color: c.contentSecondary,
@@ -289,7 +289,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             child: Text(
                               _formatTimer(_elapsedSec),
                               style: t.typography.display.copyWith(
-                                fontSize: 44.0,
+                                fontSize: t.typography.sp(44.0, max: 55.0),
                                 height: 1.04,
                                 fontWeight: FontWeight.w700,
                                 color: c.contentPrimary,
@@ -308,7 +308,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                               return Text(
                                 db,
                                 style: t.typography.mono.copyWith(
-                                  fontSize: 18.0,
+                                  fontSize: t.typography.sp(18.0, max: 23.8),
                                   fontWeight: FontWeight.w600,
                                   color: c.contentPrimary,
                                   fontFeatures: const <FontFeature>[
@@ -383,7 +383,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                       Text(
                         widget.agentName.toUpperCase(),
                         style: t.typography.mono.copyWith(
-                          fontSize: 10.5,
+                          fontSize: t.typography.sp(10.5, max: 14.5),
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1.1,
                           color: c.contentPrimary.withValues(alpha: 0.86),
@@ -420,7 +420,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                             Text(
                               _muted ? 'MUTED · STANDBY' : '3 SEC IN FLIGHT',
                               style: t.typography.mono.copyWith(
-                                fontSize: 10.0,
+                                fontSize: t.typography.sp(10.0, max: 13.8),
                                 fontWeight: FontWeight.w600,
                                 letterSpacing: 1.0,
                                 color: c.contentSecondary,
@@ -433,7 +433,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                       Text(
                         'YOU',
                         style: t.typography.mono.copyWith(
-                          fontSize: 10.5,
+                          fontSize: t.typography.sp(10.5, max: 14.5),
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1.1,
                           color: c.contentPrimary.withValues(alpha: 0.82),
@@ -489,7 +489,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
                                             Text(
                                               '${line.timestamp} · ${line.speaker}',
                                               style: t.typography.mono.copyWith(
-                                                fontSize: 10.8,
+                                                fontSize: t.typography.sp(10.8, max: 14.9),
                                                 fontWeight: FontWeight.w600,
                                                 letterSpacing: 0.85,
                                                 color: c.contentSecondary,

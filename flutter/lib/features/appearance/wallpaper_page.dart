@@ -172,7 +172,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
     final sp = t.spacing;
     final hasCustom = _customPath.isNotEmpty;
     final sectionStyle = t.typography.label.copyWith(
-      fontSize: 12.5,
+      fontSize: t.typography.sp(12.5, max: 17.2),
       fontWeight: FontWeight.w600,
       color: c.contentSecondary,
     );
@@ -396,14 +396,14 @@ class _WallpaperPageState extends State<WallpaperPage> {
                       const SizedBox(height: 8),
                       Text(
                         preset.name,
-                        style: t.typography.cardTitle.copyWith(fontSize: 13.5),
+                        style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(13.5, max: 18.6)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 2),
                       Text(
                         preset.hint,
-                        style: t.typography.bodyMuted.copyWith(fontSize: 11.5),
+                        style: t.typography.bodyMuted.copyWith(fontSize: t.typography.sp(11.5, max: 15.9)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),

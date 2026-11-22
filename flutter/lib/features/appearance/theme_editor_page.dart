@@ -170,7 +170,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
                           Text(
                             sw.label,
                             style: t.typography.label.copyWith(
-                              fontSize: 11.0,
+                              fontSize: t.typography.sp(11.0, max: 15.2),
                               color: c.contentSecondary,
                             ),
                           ),

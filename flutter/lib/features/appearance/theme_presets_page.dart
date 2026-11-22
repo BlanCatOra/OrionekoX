@@ -77,10 +77,12 @@ class ThemePresetsPage extends StatelessWidget {
             padEnds: false,
             minScale: 0.94,
             minOpacity: 0.80,
-            height: 186 +
-                (MediaQuery.textScalerOf(context).scale(1.0) - 1.0)
-                        .clamp(0.0, 0.5) *
-                    72.0,
+            height: 188 +
+                ((MediaQuery.textScalerOf(context).scale(1.0) *
+                                t.typography.scaleFactor) -
+                            1.0)
+                        .clamp(0.0, 0.8) *
+                    78.0,
             itemBuilder: (ctx, index, focus) {
             final v = variants[index];
             final preview = OxThemes.of(v);
@@ -141,7 +143,7 @@ class ThemePresetsPage extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis,
                                       style: preview.typography.cardTitle
                                           .copyWith(
-                                        fontSize: 17.5,
+                                        fontSize: t.typography.sp(17.5, max: 24.1),
                                         fontWeight: FontWeight.w700,
                                         color: pc.contentPrimary,
                                       ),
@@ -168,7 +170,7 @@ class ThemePresetsPage extends StatelessWidget {
                                     child: Text(
                                       active ? '当前使用' : meta.contrastTag,
                                       style: preview.typography.mono.copyWith(
-                                        fontSize: 10.0,
+                                        fontSize: t.typography.sp(10.0, max: 13.8),
                                         fontWeight: FontWeight.w600,
                                         color: active
                                             ? pc.accentOn
@@ -184,7 +186,7 @@ class ThemePresetsPage extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: preview.typography.bodyMuted.copyWith(
-                                  fontSize: 12.0,
+                                  fontSize: t.typography.sp(12.0, max: 16.6),
                                   color: pc.contentSecondary,
                                 ),
                               ),
@@ -257,7 +259,7 @@ class ThemePresetsPage extends StatelessWidget {
                                               overflow: TextOverflow.ellipsis,
                                               style: preview.typography.mono
                                                   .copyWith(
-                                                fontSize: 10.0,
+                                                fontSize: t.typography.sp(10.0, max: 13.8),
                                                 fontWeight: FontWeight.w500,
                                                 color: pc.contentSecondary,
                                               ),
@@ -283,7 +285,7 @@ class ThemePresetsPage extends StatelessWidget {
         Text(
           '全部内置预设',
           style: t.typography.label.copyWith(
-            fontSize: 12.5,
+            fontSize: t.typography.sp(12.5, max: 17.2),
             fontWeight: FontWeight.w600,
             letterSpacing: 0.35,
             color: c.contentSecondary,
@@ -362,7 +364,7 @@ class ThemePresetsPage extends StatelessWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: t.typography.mono.copyWith(
-                                    fontSize: 11.0,
+                                    fontSize: t.typography.sp(11.0, max: 15.2),
                                     color: c.contentPrimary.withValues(
                                       alpha: t.brightness == Brightness.dark
                                           ? 0.78
@@ -376,26 +378,31 @@ class ThemePresetsPage extends StatelessWidget {
                           const SizedBox(height: 4),
                           Row(
                             children: <Widget>[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5.0,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: c.surfaceMuted,
-                                  borderRadius: BorderRadius.circular(5),
-                                  border: Border.all(
-                                    color: c.borderStrong.withValues(alpha: 0.34),
-                                    width: 0.75,
+                              Flexible(
+                                flex: 0,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5.0,
+                                    vertical: 1.5,
                                   ),
-                                ),
-                                child: Text(
-                                  meta.contrastTag,
-                                  maxLines: 1,
-                                  style: t.typography.mono.copyWith(
-                                    fontSize: 10.2,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.contentPrimary,
+                                  decoration: BoxDecoration(
+                                    color: c.surfaceMuted,
+                                    borderRadius: BorderRadius.circular(5),
+                                    border: Border.all(
+                                      color: c.borderStrong
+                                          .withValues(alpha: 0.34),
+                                      width: 0.75,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    meta.contrastTag,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.typography.mono.copyWith(
+                                      fontSize: t.typography.sp(10.2, max: 13.5),
+                                      fontWeight: FontWeight.w600,
+                                      color: c.contentPrimary,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -406,7 +413,7 @@ class ThemePresetsPage extends StatelessWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: t.typography.bodyMuted.copyWith(
-                                    fontSize: 12.0,
+                                    fontSize: t.typography.sp(12.0, max: 15.5),
                                     color: c.contentPrimary.withValues(
                                       alpha: t.brightness == Brightness.dark
                                           ? 0.78
@@ -422,12 +429,14 @@ class ThemePresetsPage extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 68),
+                      constraints: const BoxConstraints(minWidth: 64),
                       child: active
                           ? Container(
-                              height: 28,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
+                              constraints: const BoxConstraints(minHeight: 28),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
                               decoration: BoxDecoration(
                                 color: c.surfaceTinted,
                                 borderRadius: BorderRadius.circular(999),
@@ -449,7 +458,7 @@ class ThemePresetsPage extends StatelessWidget {
                                   Text(
                                     '当前',
                                     style: t.typography.label.copyWith(
-                                      fontSize: 11.5,
+                                      fontSize: t.typography.sp(11.5, max: 15.9),
                                       fontWeight: FontWeight.w600,
                                       color: c.accentInk,
                                     ),
@@ -473,7 +482,7 @@ class ThemePresetsPage extends StatelessWidget {
                               child: Text(
                                 '应用',
                                 style: t.typography.label.copyWith(
-                                  fontSize: 12.0,
+                                  fontSize: t.typography.sp(12.0, max: 16.6),
                                   fontWeight: FontWeight.w600,
                                   color: c.contentPrimary,
                                 ),
@@ -501,7 +510,7 @@ class ThemePresetsPage extends StatelessWidget {
                 child: Text(
                   '共 ${variants.length} 套内置主题预设 · 返回外观中心可调整圆角、间距密度与 JSON 导入导出。',
                   style: t.typography.bodyMuted.copyWith(
-                    fontSize: 12.5,
+                    fontSize: t.typography.sp(12.5, max: 17.2),
                     height: 1.5,
                     color: c.contentSecondary,
                   ),

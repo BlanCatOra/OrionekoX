@@ -325,7 +325,7 @@ class ThemeEditorPanel extends StatelessWidget {
                     Text(
                       label,
                       style: tokens.typography.label.copyWith(
-                        fontSize: 12.5,
+                        fontSize: tokens.typography.sp(12.5, max: 17.2),
                         fontWeight: FontWeight.w500,
                         color: tokens.colors.contentPrimary,
                       ),
@@ -335,7 +335,7 @@ class ThemeEditorPanel extends StatelessWidget {
                     Text(
                       hexLabel,
                       style: tokens.typography.mono.copyWith(
-                        fontSize: 12.0,
+                        fontSize: tokens.typography.sp(12.0, max: 16.6),
                         letterSpacing: 0.25,
                         color: tokens.colors.contentPrimary.withValues(
                           alpha: isDark ? 0.72 : 0.68,

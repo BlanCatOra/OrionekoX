@@ -166,7 +166,7 @@ class _FeedbackLogsPageState extends State<FeedbackLogsPage> {
                     Expanded(
                       child: Text(
                         '未接入诊断服务，无法生成报告。',
-                        style: t.typography.bodyMuted.copyWith(fontSize: 12.5),
+                        style: t.typography.bodyMuted.copyWith(fontSize: t.typography.sp(12.5, max: 17.2)),
                       ),
                     ),
                   ],
@@ -215,7 +215,7 @@ class _FeedbackLogsPageState extends State<FeedbackLogsPage> {
                     child: SelectableText(
                       report,
                       style: t.typography.mono.copyWith(
-                        fontSize: 12.0,
+                        fontSize: t.typography.sp(12.0, max: 16.6),
                         height: 1.5,
                       ),
                     ),

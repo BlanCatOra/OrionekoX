@@ -135,7 +135,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
-                                fontSize: 11.0,
+                                fontSize: t.typography.sp(11.0, max: 15.2),
                                 letterSpacing: 1.0,
                                 color: const Color(0xFFB5B0A6),
                               ),
@@ -144,7 +144,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                           Text(
                             '${fontSize.round()}sp · ${cursor == 'bar' ? 'BAR' : 'BLOCK'}',
                             style: t.typography.mono.copyWith(
-                              fontSize: 11.0,
+                              fontSize: t.typography.sp(11.0, max: 15.2),
                               color: const Color(0xFFB5B0A6),
                             ),
                           ),
@@ -230,7 +230,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                     accentColor: c.brandPrimary,
                     disabledColor: c.contentSecondary.withValues(alpha: 0.35),
                     valueStyle: t.typography.mono.copyWith(
-                      fontSize: 12.2,
+                      fontSize: t.typography.sp(12.2, max: 16.8),
                       fontWeight: FontWeight.w600,
                     ),
                     minValueWidth: 64,

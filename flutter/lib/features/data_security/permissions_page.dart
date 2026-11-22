@@ -92,7 +92,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
         Text(
           '全局能力开关',
           style: t.typography.label.copyWith(
-            fontSize: 13.0,
+            fontSize: t.typography.sp(13.0, max: 17.9),
             fontWeight: FontWeight.w600,
             color: c.contentPrimary.withValues(alpha: 0.86),
             letterSpacing: 0.35,
@@ -166,7 +166,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
               child: Text(
                 '系统级 Shizuku 授权需在 Android 开发者选项内单独完成；权限变更立即对全部活跃会话生效。',
                 style: t.typography.bodyMuted.copyWith(
-                  fontSize: 12.5,
+                  fontSize: t.typography.sp(12.5, max: 17.2),
                   height: 1.55,
                   color: c.contentSecondary,
                 ),
