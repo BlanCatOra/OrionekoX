@@ -64,3 +64,6 @@ flutter/android/app/.cxx/
 flutter/android/local.properties
 flutter/linux/flutter/ephemeral/
 flutter/shots/
+
+# Flutter golden test failure diff artifacts
+flutter/test/**/failures/
