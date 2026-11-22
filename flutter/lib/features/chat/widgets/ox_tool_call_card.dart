@@ -513,24 +513,16 @@ class OxToolCallCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  for (var i = 0; i < steps.length; i++) ...<Widget>[
-                    if (i > 0)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: SizedBox(
-                          height: 0.8,
-                          child: ColoredBox(color: c.borderSubtle),
-                        ),
-                      ),
+                  for (var i = 0; i < steps.length; i++)
                     _buildStepBlock(
                       context,
                       steps[i],
                       index: i + 1,
                       total: steps.length,
+                      isLast: i == steps.length - 1,
                       codeFontSize: codeFontSize,
                       subFontSize: subFontSize,
                     ),
-                  ],
                   if (onOpenToolChain != null) ...<Widget>[
                     const SizedBox(height: 8),
                     Align(
@@ -557,6 +549,7 @@ class OxToolCallCard extends StatelessWidget {
     OxToolCallTrace tc, {
     required int index,
     required int total,
+    required bool isLast,
     required double codeFontSize,
     required double subFontSize,
   }) {
@@ -573,30 +566,32 @@ class OxToolCallCard extends StatelessWidget {
     final prettyArgs = _prettyPayload(tc.argsSummary);
     final prettyOut = _prettyPayload(tc.outputSummary);
 
-    return Column(
+    final stepContent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Row(
           children: <Widget>[
-            Container(
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: stepColor.withValues(alpha: 0.14),
+            if (total == 1) ...<Widget>[
+              Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: stepColor.withValues(alpha: 0.14),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  outcome.isFailure
+                      ? Icons.close_rounded
+                      : (outcome == OxToolCallOutcome.pending
+                            ? Icons.more_horiz_rounded
+                            : Icons.check_rounded),
+                  size: 11.5,
+                  color: stepColor,
+                ),
               ),
-              alignment: Alignment.center,
-              child: Icon(
-                outcome.isFailure
-                    ? Icons.close_rounded
-                    : (outcome == OxToolCallOutcome.pending
-                          ? Icons.more_horiz_rounded
-                          : Icons.check_rounded),
-                size: 11.5,
-                color: stepColor,
-              ),
-            ),
-            const SizedBox(width: 8),
+              const SizedBox(width: 8),
+            ],
             Expanded(
               child: Text(
                 total > 1 ? '$index. ${pres.title}' : pres.title,
@@ -608,6 +603,7 @@ class OxToolCallCard extends StatelessWidget {
                 ),
               ),
             ),
+            const SizedBox(width: 6),
             OxBadge(
               label: outcome.label,
               tone: outcome.isFailure
@@ -618,14 +614,19 @@ class OxToolCallCard extends StatelessWidget {
             ),
             if (tc.durationMs > 0) ...<Widget>[
               const SizedBox(width: 6),
-              Text(
-                '${tc.durationMs}ms',
-                style: t.typography.mono.copyWith(
-                  fontSize: subFontSize,
-                  color: c.inkMuted,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
+              Flexible(
+                flex: 0,
+                child: Text(
+                  '${tc.durationMs}ms',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.mono.copyWith(
+                    fontSize: subFontSize,
+                    color: c.inkMuted,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -650,10 +651,67 @@ class OxToolCallCard extends StatelessWidget {
         ],
       ],
     );
+
+    if (total <= 1) return stepContent;
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(
+            width: 22,
+            child: Column(
+              children: <Widget>[
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: stepColor.withValues(alpha: 0.14),
+                    border: Border.all(
+                      color: stepColor.withValues(alpha: 0.36),
+                      width: 0.9,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    outcome.isFailure
+                        ? Icons.close_rounded
+                        : (outcome == OxToolCallOutcome.pending
+                              ? Icons.more_horiz_rounded
+                              : Icons.check_rounded),
+                    size: 11.5,
+                    color: stepColor,
+                  ),
+                ),
+                if (!isLast)
+                  Expanded(
+                    child: Container(
+                      width: 1.4,
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      decoration: BoxDecoration(
+                        color: c.borderDefault.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(1),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
+              child: stepContent,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
-class _PayloadWell extends StatelessWidget {
+class _PayloadWell extends StatefulWidget {
   const _PayloadWell({
     required this.label,
     required this.content,
@@ -667,18 +725,28 @@ class _PayloadWell extends StatelessWidget {
   final bool isError;
 
   @override
+  State<_PayloadWell> createState() => _PayloadWellState();
+}
+
+class _PayloadWellState extends State<_PayloadWell> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
+    final lineCount = '\n'.allMatches(widget.content).length + 1;
+    final canExpand = lineCount > 6 || widget.content.length > 260;
+
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 7, 8, 8),
       decoration: BoxDecoration(
-        color: isError
+        color: widget.isError
             ? c.statusError.withValues(alpha: 0.06)
             : c.surfaceMuted.withValues(alpha: 0.72),
         borderRadius: t.radius.chipBorderRadius,
         border: Border.all(
-          color: isError
+          color: widget.isError
               ? c.statusError.withValues(alpha: 0.30)
               : c.borderSubtle,
           width: 0.8,
@@ -691,17 +759,21 @@ class _PayloadWell extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  label,
+                  canExpand
+                      ? '${widget.label}（$lineCount 行）'
+                      : widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: t.typography.label.copyWith(
-                    fontSize: (fontSize * 0.92).clamp(10.0, 14.5),
+                    fontSize: (widget.fontSize * 0.92).clamp(10.0, 14.5),
                     fontWeight: FontWeight.w600,
-                    color: isError ? c.statusError : c.contentSecondary,
+                    color: widget.isError ? c.statusError : c.contentSecondary,
                   ),
                 ),
               ),
               OxCopyFeedbackButton.clipboard(
-                textToCopy: content,
-                semanticLabel: '复制$label',
+                textToCopy: widget.content,
+                semanticLabel: '复制${widget.label}',
                 copiedLabel: '已复制',
                 badgeBackgroundColor: c.contentPrimary,
                 badgeTextColor: c.surface,
@@ -731,16 +803,50 @@ class _PayloadWell extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 3),
-          Text(
-            content,
-            maxLines: 6,
-            overflow: TextOverflow.ellipsis,
-            style: t.typography.mono.copyWith(
-              fontSize: fontSize,
-              height: 1.48,
-              color: isError ? c.statusError : c.contentPrimary,
-            ),
+          OxAnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            alignment: Alignment.topLeft,
+            child: _expanded
+                ? SelectableText(
+                    widget.content,
+                    style: t.typography.mono.copyWith(
+                      fontSize: widget.fontSize,
+                      height: 1.48,
+                      color: widget.isError ? c.statusError : c.contentPrimary,
+                    ),
+                  )
+                : Text(
+                    widget.content,
+                    maxLines: 6,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.mono.copyWith(
+                      fontSize: widget.fontSize,
+                      height: 1.48,
+                      color: widget.isError ? c.statusError : c.contentPrimary,
+                    ),
+                  ),
           ),
+          if (canExpand) ...<Widget>[
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    _expanded ? '收起内容' : '展开全部（共 $lineCount 行）',
+                    style: t.typography.label.copyWith(
+                      fontSize: (widget.fontSize * 0.92).clamp(10.5, 14.5),
+                      fontWeight: FontWeight.w600,
+                      color: c.accentInk,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

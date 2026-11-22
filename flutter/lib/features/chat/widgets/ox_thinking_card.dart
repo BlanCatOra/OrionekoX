@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 /// 旗舰级深度思考过程卡片。
 ///
@@ -121,8 +123,14 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final durationLabel = _elapsedSeconds >= 0.1
         ? '${_elapsedSeconds.toStringAsFixed(1)}s'
         : '';
+    final speedLabel = (widget.isStreamingThinking &&
+            _elapsedSeconds >= 0.5 &&
+            charCount >= 10)
+        ? '${(charCount / _elapsedSeconds).round()} 字/秒'
+        : '';
     final metaParts = <String>[
       if (durationLabel.isNotEmpty) durationLabel,
+      if (speedLabel.isNotEmpty) speedLabel,
       if (charCount > 0) '$charCount 字',
     ];
     final metaSummary = metaParts.join(' · ');
@@ -274,58 +282,98 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: <Widget>[
+                      if (charCount > 180) ...<Widget>[
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _openFullReadingSheet(context, charCount),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 36),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.open_in_full_rounded,
+                                    size: 13.5,
+                                    color: c.contentSecondary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '全屏阅读',
+                                    style: t.typography.label.copyWith(
+                                      fontSize: metaFontSize,
+                                      color: c.contentSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                       OxCopyFeedbackButton.clipboard(
                         textToCopy: widget.thinkingText,
                         semanticLabel: '复制思考过程',
                         copiedLabel: '已复制思考',
                         badgeBackgroundColor: c.contentPrimary,
                         badgeTextColor: c.surface,
-                        idleIcon: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 5,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                Icons.content_copy_rounded,
-                                size: 13.5,
-                                color: c.contentSecondary,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '复制思考',
-                                style: t.typography.label.copyWith(
-                                  fontSize: metaFontSize,
+                        idleIcon: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 36),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  Icons.content_copy_rounded,
+                                  size: 13.5,
                                   color: c.contentSecondary,
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 4),
+                                Text(
+                                  '复制思考',
+                                  style: t.typography.label.copyWith(
+                                    fontSize: metaFontSize,
+                                    color: c.contentSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        copiedIcon: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 5,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                Icons.check_rounded,
-                                size: 13.5,
-                                color: c.statusSuccess,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '已复制',
-                                style: t.typography.label.copyWith(
-                                  fontSize: metaFontSize,
+                        copiedIcon: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 36),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  Icons.check_rounded,
+                                  size: 13.5,
                                   color: c.statusSuccess,
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 4),
+                                Text(
+                                  '已复制',
+                                  style: t.typography.label.copyWith(
+                                    fontSize: metaFontSize,
+                                    color: c.statusSuccess,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -336,6 +384,56 @@ class _OxThinkingCardState extends State<OxThinkingCard>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  void _openFullReadingSheet(BuildContext context, int charCount) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    OxSheet.show<void>(
+      context,
+      title: '完整思考过程（$charCount 字）',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 500),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: c.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(t.radius.sm),
+                  border: Border(
+                    left: BorderSide(color: c.brandPrimary, width: 2.5),
+                  ),
+                ),
+                child: SelectableText(
+                  widget.thinkingText,
+                  style: t.typography.body.copyWith(
+                    height: 1.65,
+                    color: c.contentPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              OxButton(
+                label: '复制完整思考过程',
+                icon: Icons.copy_rounded,
+                tone: OxButtonTone.secondary,
+                expanded: true,
+                onPressed: () {
+                  unawaited(
+                    Clipboard.setData(ClipboardData(text: widget.thinkingText)),
+                  );
+                  OxToast.show(context, '已复制完整思考过程', tone: OxToastTone.success);
+                },
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
