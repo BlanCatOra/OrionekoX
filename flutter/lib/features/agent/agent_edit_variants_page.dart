@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -86,6 +87,8 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
         _VariantTile(
           title: '浅色纸墨',
           subtitle: '暖白底色与衬线标题',
+          swatchBg: OxPalette.paperCanvas,
+          swatchDot: OxPalette.paperAccent,
           onTap: () => _open(
             PaperInkAgentEditPage(
               initialName: name,
@@ -100,6 +103,8 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
         _VariantTile(
           title: '深色玻璃',
           subtitle: '深色半透明毛玻璃面板',
+          swatchBg: OxPalette.obsidianCanvas,
+          swatchDot: OxPalette.obsidianAccent,
           onTap: () => _open(
             ObsidianGlassAgentEditPage(
               initialName: name,
@@ -114,6 +119,8 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
         _VariantTile(
           title: '深色终端',
           subtitle: '纯黑底色与等宽字体',
+          swatchBg: OxPalette.terminalCanvas,
+          swatchDot: OxPalette.terminalAccent,
           onTap: () => _open(
             TerminalMonoAgentEditPage(
               initialName: name,
@@ -138,11 +145,15 @@ class _VariantTile extends StatelessWidget {
   const _VariantTile({
     required this.title,
     required this.subtitle,
+    required this.swatchBg,
+    required this.swatchDot,
     required this.onTap,
   });
 
   final String title;
   final String subtitle;
+  final Color swatchBg;
+  final Color swatchDot;
   final VoidCallback onTap;
 
   @override
@@ -151,13 +162,28 @@ class _VariantTile extends StatelessWidget {
     return OxCard(
       padding: EdgeInsets.zero,
       child: OxListTile(
+        leading: Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            color: swatchBg,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: t.colors.borderStrong.withValues(alpha: 0.45)),
+          ),
+          alignment: Alignment.center,
+          child: Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: swatchDot,
+            ),
+          ),
+        ),
         title: title,
         subtitle: subtitle,
-        trailing: Icon(
-          Icons.chevron_right,
-          size: 18,
-          color: t.colors.inkMuted,
-        ),
+        showChevron: true,
+        showDivider: false,
         onTap: onTap,
       ),
     );

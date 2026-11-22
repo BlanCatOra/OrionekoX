@@ -918,6 +918,39 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                 ],
               ),
               SizedBox(height: sp.md),
+              OxEditorialMarkdown(
+                text: '''### 书刊排版与语法高亮
+
+> 本地优先存储，四套主题自动切换配色板。
+
+| 组件库 | 版本 | 状态 |
+| --- | --- | --- |
+| ox_motion | 0.5.0 | 已验证 |
+| ox_chat | 0.5.0 | 已验证 |
+
+```dart
+final tier = OxGlassBlurTier.staticBlur;
+final ratio = 16.4; // WCAG AAA
+```''',
+                theme: OxEditorialMarkdownTheme(
+                  bodyStyle: (t.typography.bodyReading ?? t.typography.body)
+                      .copyWith(fontSize: 14.5),
+                  monoStyle: t.typography.mono,
+                  codeBg: c.surfaceSubtle,
+                  codeFg: c.contentPrimary,
+                  borderColor: c.borderDefault,
+                  mutedColor: c.contentSecondary,
+                  accentColor: c.brandPrimary,
+                  copyBadgeBg: c.contentPrimary,
+                  copyBadgeFg: c.surface,
+                  successColor: c.statusSuccess,
+                  syntaxPalette: OxSyntaxPalette.resolve(
+                    brightness: t.brightness,
+                    themeId: t.id,
+                  ),
+                ),
+              ),
+              SizedBox(height: sp.md),
               OxComposerCapsule(
                 tier: OxGlassBlurTier.staticBlur,
                 tintColor: c.glassTint,

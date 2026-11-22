@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 
 enum OxFieldErrorKind { localFormat, networkAuth, protocol, modelError }
 
@@ -43,11 +44,22 @@ class OxTextField extends StatefulWidget {
 
 class _OxTextFieldState extends State<OxTextField> {
   late bool _obscured;
+  int _errorShakeEpoch = 0;
 
   @override
   void initState() {
     super.initState();
     _obscured = widget.obscureText;
+  }
+
+  @override
+  void didUpdateWidget(covariant OxTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldErr = oldWidget.errorText?.trim() ?? '';
+    final newErr = widget.errorText?.trim() ?? '';
+    if (newErr.isNotEmpty && newErr != oldErr) {
+      _errorShakeEpoch += 1;
+    }
   }
 
   String _errorKindPrefix(OxFieldErrorKind kind) {
@@ -145,75 +157,78 @@ class _OxTextFieldState extends State<OxTextField> {
             ),
             SizedBox(height: sp.xs + 1),
           ],
-          TextFormField(
-            controller: widget.controller,
-            initialValue: controllerOrInitial(),
-            onChanged: (v) {
-              widget.onChanged?.call(v);
-              if (widget.showClearButton) setState(() {});
-            },
-            obscureText: _obscured,
-            maxLines: widget.obscureText ? 1 : widget.maxLines,
-            style: widget.mono || widget.maxLines > 1
-                ? t.typography.mono
-                : t.typography.body,
-            decoration: InputDecoration(
-              hintText: widget.hint,
-              hintStyle: t.typography.bodyMuted.copyWith(
-                color: c.contentSecondary,
-                fontSize: 14.0,
-              ),
-              prefixIcon: widget.prefixIcon == null
-                  ? null
-                  : Icon(
-                      widget.prefixIcon,
-                      size: 18,
-                      color: c.contentSecondary,
-                    ),
-              prefixIconConstraints: widget.prefixIcon == null
-                  ? null
-                  : const BoxConstraints(minWidth: 40, minHeight: 40),
-              errorText: formattedError,
-              errorMaxLines: 3,
-              errorStyle: t.typography.topBarSubtitle.copyWith(color: c.danger),
-              isDense: true,
-              filled: true,
-              fillColor: t.brightness == Brightness.light
-                  ? c.surfaceSubtle
-                  : c.surfaceMuted,
-              contentPadding: EdgeInsets.symmetric(
-                horizontal: sp.md,
-                vertical: 12.5,
-              ),
-              suffixIcon: suffix,
-              enabledBorder: OutlineInputBorder(
-                borderRadius: t.radius.controlBorderRadius,
-                borderSide: BorderSide(
-                  color: hasError
-                      ? c.statusError
-                      : c.borderStrong.withValues(alpha: 0.45),
-                  width: t.components.borderThin,
+          OxErrorShake(
+            shakeEpoch: _errorShakeEpoch,
+            child: TextFormField(
+              controller: widget.controller,
+              initialValue: controllerOrInitial(),
+              onChanged: (v) {
+                widget.onChanged?.call(v);
+                if (widget.showClearButton) setState(() {});
+              },
+              obscureText: _obscured,
+              maxLines: widget.obscureText ? 1 : widget.maxLines,
+              style: widget.mono || widget.maxLines > 1
+                  ? t.typography.mono
+                  : t.typography.body,
+              decoration: InputDecoration(
+                hintText: widget.hint,
+                hintStyle: t.typography.bodyMuted.copyWith(
+                  color: c.contentSecondary,
+                  fontSize: 14.0,
                 ),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: t.radius.controlBorderRadius,
-                borderSide: BorderSide(
-                  color: hasError ? c.statusError : c.brandPrimary,
-                  width: t.components.borderFocus,
+                prefixIcon: widget.prefixIcon == null
+                    ? null
+                    : Icon(
+                        widget.prefixIcon,
+                        size: 18,
+                        color: c.contentSecondary,
+                      ),
+                prefixIconConstraints: widget.prefixIcon == null
+                    ? null
+                    : const BoxConstraints(minWidth: 40, minHeight: 40),
+                errorText: formattedError,
+                errorMaxLines: 3,
+                errorStyle: t.typography.topBarSubtitle.copyWith(color: c.danger),
+                isDense: true,
+                filled: true,
+                fillColor: t.brightness == Brightness.light
+                    ? c.surfaceSubtle
+                    : c.surfaceMuted,
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: sp.md,
+                  vertical: 12.5,
                 ),
-              ),
-              errorBorder: OutlineInputBorder(
-                borderRadius: t.radius.controlBorderRadius,
-                borderSide: BorderSide(
-                  color: c.statusError,
-                  width: t.components.borderThin,
+                suffixIcon: suffix,
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: t.radius.controlBorderRadius,
+                  borderSide: BorderSide(
+                    color: hasError
+                        ? c.statusError
+                        : c.borderStrong.withValues(alpha: 0.45),
+                    width: t.components.borderThin,
+                  ),
                 ),
-              ),
-              focusedErrorBorder: OutlineInputBorder(
-                borderRadius: t.radius.controlBorderRadius,
-                borderSide: BorderSide(
-                  color: c.statusError,
-                  width: t.components.borderFocus,
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: t.radius.controlBorderRadius,
+                  borderSide: BorderSide(
+                    color: hasError ? c.statusError : c.brandPrimary,
+                    width: t.components.borderFocus,
+                  ),
+                ),
+                errorBorder: OutlineInputBorder(
+                  borderRadius: t.radius.controlBorderRadius,
+                  borderSide: BorderSide(
+                    color: c.statusError,
+                    width: t.components.borderThin,
+                  ),
+                ),
+                focusedErrorBorder: OutlineInputBorder(
+                  borderRadius: t.radius.controlBorderRadius,
+                  borderSide: BorderSide(
+                    color: c.statusError,
+                    width: t.components.borderFocus,
+                  ),
                 ),
               ),
             ),

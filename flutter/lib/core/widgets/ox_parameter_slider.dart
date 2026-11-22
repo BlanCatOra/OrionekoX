@@ -140,7 +140,7 @@ class OxParameterSlider extends StatelessWidget {
         const SizedBox(height: 2),
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
-            padding: EdgeInsets.zero,
+            padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.0),
             trackHeight: 4.5,
             thumbShape: _OxRingSliderThumbShape(
               radius: 8.5,
