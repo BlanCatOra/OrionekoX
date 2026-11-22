@@ -204,12 +204,24 @@ class OxGeminiProtocol extends OxProviderProtocol {
         continue;
       }
 
-      contents.add(<String, dynamic>{
-        'role': 'user',
-        'parts': <Map<String, dynamic>>[
-          <String, dynamic>{'text': m['content']?.toString() ?? ''},
-        ],
-      });
+      final rawImages = m['images'];
+      final userParts = <Map<String, dynamic>>[];
+      if (rawImages is List && rawImages.isNotEmpty) {
+        for (final item in rawImages) {
+          if (item is! Map) continue;
+          final mime = item['mime']?.toString().trim() ?? 'image/png';
+          final data = item['data']?.toString().trim() ?? '';
+          if (data.isEmpty) continue;
+          userParts.add(<String, dynamic>{
+            'inlineData': <String, dynamic>{'mimeType': mime, 'data': data},
+          });
+        }
+      }
+      final userText = m['content']?.toString() ?? '';
+      if (userText.isNotEmpty || userParts.isEmpty) {
+        userParts.add(<String, dynamic>{'text': userText});
+      }
+      contents.add(<String, dynamic>{'role': 'user', 'parts': userParts});
       idx += 1;
     }
 

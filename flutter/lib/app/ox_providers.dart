@@ -24,6 +24,7 @@ import 'package:orionekox/core/services/terminal_features/ox_terminal_history_st
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
+import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
@@ -222,6 +223,7 @@ class OxProviderConfig {
     double? topP,
     bool clearTopP = false,
     int? topK,
+    bool clearTopK = false,
     int? maxTokens,
     double? presencePenalty,
     double? frequencyPenalty,
@@ -254,7 +256,7 @@ class OxProviderConfig {
       reasoningBudget: reasoningBudget ?? this.reasoningBudget,
       temperature: clearTemperature ? null : (temperature ?? this.temperature),
       topP: clearTopP ? null : (topP ?? this.topP),
-      topK: topK ?? this.topK,
+      topK: clearTopK ? 0 : (topK ?? this.topK),
       maxTokens: maxTokens ?? this.maxTokens,
       presencePenalty: presencePenalty ?? this.presencePenalty,
       frequencyPenalty: frequencyPenalty ?? this.frequencyPenalty,
@@ -710,6 +712,28 @@ class OxAppProviders extends ChangeNotifier {
   /// 工具注册表：保存工具清单、授权策略与启用状态。
   final OxToolRegistry toolRegistry = OxToolRegistry();
 
+  bool _builtinToolsEnabled = false;
+
+  /// 是否已在运行态挂载内置本机工具与 `OX.md` 上下文清单。
+  bool get builtinToolsEnabled => _builtinToolsEnabled;
+
+  /// 登记内置本机工具并绑定真实 Store 执行器（不覆盖用户已自定义的策略与开关）。
+  void ensureBuiltinTools() {
+    OxBuiltinTools.registerMissingSpecs(toolRegistry);
+    OxBuiltinTools.bindHandlers(
+      executor: toolExecutor,
+      memoryStore: memoryStore,
+      homeAppsStore: homeAppsStore,
+      workspaceStore: workspaceStore,
+      activeAgentId: () => _currentAgentId,
+      onMutated: () {
+        persistNow();
+        if (!_disposed) notifyListeners();
+      },
+    );
+    _builtinToolsEnabled = true;
+  }
+
   /// 工具执行链：把模型给出的工具调用接到真实执行上。
   ///
   /// 策略判定用 [toolRegistry]，MCP 工具走 [mcpProcessService]。
@@ -835,6 +859,9 @@ class OxAppProviders extends ChangeNotifier {
   String _wallpaperPreset = 'warmPaper';
   String _customWallpaperPath = '';
   double _wallpaperBlurRadius = 0.0;
+  String _wallpaperScope = 'global';
+  int _preferredRefreshRate = 0;
+  String _embeddingModel = 'bge-small-zh-v1.5';
   final Map<String, double> _pageBackgroundIntensities = <String, double>{
     'chat': 1.0,
     'apps': 1.0,
@@ -883,6 +910,41 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 壁纸模糊半径，单位像素。
   double get wallpaperBlurRadius => _wallpaperBlurRadius;
+
+  /// 壁纸作用范围：`global`（全局生效）或 `chat`（仅对话页）。
+  String get wallpaperScope => _wallpaperScope;
+
+  /// 目标屏幕刷新率（Hz），`0` 表示跟随系统自动。
+  int get preferredRefreshRate => _preferredRefreshRate;
+
+  /// 本地向量检索模型标识。
+  String get embeddingModel => _embeddingModel;
+
+  void setWallpaperScope(String scope) {
+    final normalized = scope == 'chat' ? 'chat' : 'global';
+    if (_wallpaperScope == normalized) return;
+    _wallpaperScope = normalized;
+    persistNow();
+    notifyListeners();
+  }
+
+  void setPreferredRefreshRate(int hz) {
+    final normalized = const <int>{0, 60, 90, 120, 144, 165}.contains(hz)
+        ? hz
+        : 0;
+    if (_preferredRefreshRate == normalized) return;
+    _preferredRefreshRate = normalized;
+    persistNow();
+    notifyListeners();
+  }
+
+  void setEmbeddingModel(String model) {
+    final trimmed = model.trim();
+    if (trimmed.isEmpty || _embeddingModel == trimmed) return;
+    _embeddingModel = trimmed;
+    persistNow();
+    notifyListeners();
+  }
 
   /// 各页面独立背景强度快照（键：chat / apps / terminal / devices / settings，默认均 1.0）。
   Map<String, double> get pageBackgroundIntensities =>
@@ -1092,12 +1154,30 @@ class OxAppProviders extends ChangeNotifier {
   List<OxAgentSummary> get agents =>
       List<OxAgentSummary>.unmodifiable(_agents.where((a) => !a.archived));
 
+  /// 当前是否存在用户实际配置完成的服务商（排除默认未主动选中的本地 Ollama 占位项）。
+  bool get hasConfiguredProvider {
+    if (_providers.isEmpty) return false;
+    final current = activeProvider;
+    if (current != null &&
+        current.isConfigured &&
+        (current.id != 'ollama_local' || _activeProviderId == 'ollama_local')) {
+      return true;
+    }
+    return _providers.any((p) => p.id != 'ollama_local' && p.isConfigured);
+  }
+
   OxProviderConfig? get activeProvider {
     if (_providers.isEmpty) return null;
-    return _providers.firstWhere(
+    final selected = _providers.firstWhere(
       (p) => p.id == _activeProviderId,
       orElse: () => _providers.first,
     );
+    if (selected.isConfigured) return selected;
+    final configured = _providers.where(
+      (p) => p.id != 'ollama_local' && p.isConfigured,
+    );
+    if (configured.isNotEmpty) return configured.first;
+    return selected;
   }
 
   OxAgentSummary get currentAgent => resolveAgent(_currentAgentId);
@@ -1563,6 +1643,21 @@ class OxAppProviders extends ChangeNotifier {
           .toDouble()
           .clamp(0.0, 40.0);
     }
+    if (data['wallpaperScope'] is String) {
+      _wallpaperScope = (data['wallpaperScope'] as String) == 'chat'
+          ? 'chat'
+          : 'global';
+    }
+    if (data['preferredRefreshRate'] is num) {
+      final hz = (data['preferredRefreshRate'] as num).toInt();
+      if (const <int>{0, 60, 90, 120, 144, 165}.contains(hz)) {
+        _preferredRefreshRate = hz;
+      }
+    }
+    if (data['embeddingModel'] is String &&
+        (data['embeddingModel'] as String).trim().isNotEmpty) {
+      _embeddingModel = (data['embeddingModel'] as String).trim();
+    }
     final rawPageBg = data['pageBackgroundIntensities'];
     if (rawPageBg is Map) {
       for (final entry in rawPageBg.entries) {
@@ -1652,6 +1747,9 @@ class OxAppProviders extends ChangeNotifier {
       'wallpaperPreset': _wallpaperPreset,
       'customWallpaperPath': _customWallpaperPath,
       'wallpaperBlurRadius': _wallpaperBlurRadius,
+      'wallpaperScope': _wallpaperScope,
+      'preferredRefreshRate': _preferredRefreshRate,
+      'embeddingModel': _embeddingModel,
       'pageBackgroundIntensities': Map<String, double>.from(
         _pageBackgroundIntensities,
       ),

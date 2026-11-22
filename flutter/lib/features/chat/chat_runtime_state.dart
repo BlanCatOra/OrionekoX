@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -8,6 +9,7 @@ import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
+import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
@@ -937,6 +939,13 @@ class OxChatRuntimeController extends ChangeNotifier {
         activeSession.modelOverride;
   }
 
+  /// 当前会话绑定的智能体是否使用外部 Harness 桥接。
+  bool get activeAgentUsesHarness {
+    final pv = _appProviders;
+    if (pv == null) return false;
+    return pv.agentUsesHarness(pv.resolveAgent(activeSession.agentId));
+  }
+
   /// 对齐 Java OxDrafts.save：上限 8000 字符，空内容直接移除记录，300ms 节流写盘。
   void saveDraft(String text) {
     if (text.trim().isEmpty) {
@@ -1175,7 +1184,12 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 由后端自己决定；未配置桥接地址时按配置错误处理并保留输入。
   Future<bool> sendMessageWithActiveConfig(String prompt) async {
     final trimmed = prompt.trim();
-    if (trimmed.isEmpty) return false;
+    final session = activeSession;
+    final pendingNow = List<OxChatAttachment>.of(
+      _pendingAttachments[session.id] ?? const <OxChatAttachment>[],
+    );
+    if (trimmed.isEmpty && pendingNow.isEmpty) return false;
+    final effectivePrompt = trimmed.isNotEmpty ? trimmed : '请查看我发送的附件。';
 
     final providersState = _appProviders;
     if (providersState == null) {
@@ -1184,7 +1198,6 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
-    final session = activeSession;
     final agent = providersState.resolveAgent(session.agentId);
 
     // 并发语义必须在后端分流之前统一校验：API 与 Harness 走同一套
@@ -1204,7 +1217,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     // Provider，也不需要本地 model。
     if (providersState.agentUsesHarness(agent)) {
       return _sendHarnessTurn(
-        prompt: trimmed,
+        prompt: effectivePrompt,
         agent: agent,
         providersState: providersState,
       );
@@ -1248,36 +1261,125 @@ class OxChatRuntimeController extends ChangeNotifier {
       agentToolPolicy: agent.toolPolicy,
     );
 
+    final systemParts = <String>[
+      if (agent.systemPrompt.trim().isNotEmpty) agent.systemPrompt.trim(),
+      if (providersState.builtinToolsEnabled)
+        OxBuiltinTools.buildOxMdContext(
+          registry: providersState.toolRegistry,
+          memoryCount: providersState.memoryStore.recordsOf(agent.id).length,
+          deskAppCount: providersState.homeAppsStore.apps.length,
+        ),
+    ].where((s) => s.isNotEmpty).toList();
+
     final history = <Map<String, Object?>>[
-      if (agent.systemPrompt.trim().isNotEmpty)
+      if (systemParts.isNotEmpty)
         <String, Object?>{
           'role': 'system',
-          'content': agent.systemPrompt.trim(),
+          'content': systemParts.join('\n\n'),
         },
-      for (final m in (_sessionMessages[session.id] ?? const <OxChatMessage>[]))
-        if (m.text.trim().isNotEmpty)
-          <String, Object?>{
-            'role': m.isUser ? 'user' : 'assistant',
-            'content': m.text,
-            if (!m.isUser && m.replayContentBlocks.isNotEmpty)
-              'content_blocks': List<Map<String, dynamic>>.of(
-                m.replayContentBlocks,
-              ),
-          },
-      <String, Object?>{'role': 'user', 'content': trimmed},
     ];
+
+    for (final m in (_sessionMessages[session.id] ?? const <OxChatMessage>[])) {
+      if (m.text.trim().isEmpty && m.attachments.isEmpty) continue;
+      if (m.isUser) {
+        history.add(<String, Object?>{
+          'role': 'user',
+          'content': m.text,
+          if (m.attachments.isNotEmpty)
+            '_attachments': List<OxChatAttachment>.of(m.attachments),
+        });
+      } else {
+        history.add(<String, Object?>{
+          'role': 'assistant',
+          'content': m.text,
+          if (m.replayContentBlocks.isNotEmpty)
+            'content_blocks': List<Map<String, dynamic>>.of(
+              m.replayContentBlocks,
+            ),
+        });
+      }
+    }
+
+    history.add(<String, Object?>{
+      'role': 'user',
+      'content': effectivePrompt,
+      if (pendingNow.isNotEmpty) '_attachments': pendingNow,
+    });
+    if (pendingNow.isNotEmpty) {
+      _pendingAttachments.remove(session.id);
+    }
 
     await sendLiveSse(
       endpoint: endpoint,
       headers: headers,
-      prompt: trimmed,
+      prompt: effectivePrompt,
       model: model,
       historyMessages: history,
       protocol: protocol,
       requestOptions: requestOptions,
       timeoutSec: provider.timeoutSec,
+      userAttachments: pendingNow,
     );
     return true;
+  }
+
+  static Future<({List<Map<String, String>> images, String textAppendix})>
+  _encodeAttachmentsForModel(List<OxChatAttachment> attachments) async {
+    if (attachments.isEmpty) {
+      return (images: const <Map<String, String>>[], textAppendix: '');
+    }
+    final images = <Map<String, String>>[];
+    final textParts = <String>[];
+    for (final att in attachments) {
+      final path = att.path.trim();
+      if (path.isEmpty) continue;
+      final file = File(path);
+      if (!await file.exists()) continue;
+      final lower = '${att.name} $path'.toLowerCase();
+      final isImage = att.kind == OxAttachmentKind.image ||
+          att.mime.startsWith('image/') ||
+          lower.endsWith('.png') ||
+          lower.endsWith('.jpg') ||
+          lower.endsWith('.jpeg') ||
+          lower.endsWith('.webp') ||
+          lower.endsWith('.gif');
+      if (isImage) {
+        try {
+          final bytes = await file.readAsBytes();
+          if (bytes.isEmpty || bytes.length > 12 * 1024 * 1024) continue;
+          final mime = _resolveImageMime(att.mime, lower);
+          images.add(<String, String>{
+            'mime': mime,
+            'data': base64Encode(bytes),
+          });
+        } catch (_) {
+          // 读取异常时跳过坏文件，不中断整轮请求。
+        }
+      } else {
+        try {
+          final len = await file.length();
+          if (len > 0 && len <= 64 * 1024) {
+            final bytes = await file.readAsBytes();
+            final text = utf8.decode(bytes, allowMalformed: false).trim();
+            if (text.isNotEmpty) {
+              textParts.add('[附件: ${att.name}]\n$text');
+            }
+          }
+        } catch (_) {
+          // 非 UTF-8 二进制文件跳过文本内联。
+        }
+      }
+    }
+    return (images: images, textAppendix: textParts.join('\n\n'));
+  }
+
+  static String _resolveImageMime(String explicitMime, String lowerName) {
+    final trimmed = explicitMime.trim().toLowerCase();
+    if (trimmed.startsWith('image/')) return trimmed;
+    if (lowerName.endsWith('.png')) return 'image/png';
+    if (lowerName.endsWith('.webp')) return 'image/webp';
+    if (lowerName.endsWith('.gif')) return 'image/gif';
+    return 'image/jpeg';
   }
 
   /// 发起一轮 Harness 请求。
@@ -1644,6 +1746,50 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 最近一次后端状态。
   String? get lastHarnessStatus => _lastHarnessStatus;
 
+  /// 对当前会话的早期历史执行本地摘要压缩，保留最近 [keepRecent] 条完整消息。
+  ({bool ok, String message, int removedCount}) compactLocalSessionHistory({
+    int keepRecent = 4,
+  }) {
+    if (_activeOperationToken != null) {
+      return (ok: false, message: '当前有生成任务进行中，请稍后再压缩。', removedCount: 0);
+    }
+    final sid = activeSessionId;
+    final list = _sessionMessages[sid];
+    if (list == null || list.length <= keepRecent) {
+      return (
+        ok: false,
+        message: '当前会话消息不超过 $keepRecent 条，无需压缩。',
+        removedCount: 0,
+      );
+    }
+    final cut = list.length - keepRecent;
+    final older = list.sublist(0, cut);
+    final recent = list.sublist(cut);
+    final buf = StringBuffer('【已压缩历史上下文摘要（共 $cut 条）】\n');
+    for (final m in older) {
+      final role = m.isUser ? '用户' : '助手';
+      final clean = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (clean.isEmpty) continue;
+      final preview = clean.length > 90 ? '${clean.substring(0, 90)}…' : clean;
+      buf.writeln('- $role：$preview');
+    }
+    final summaryMsg = OxChatMessage(
+      id: 'compact_${DateTime.now().millisecondsSinceEpoch}',
+      isUser: false,
+      text: buf.toString().trim(),
+      rawMarkdown: buf.toString().trim(),
+      deliveryState: 'sent',
+    );
+    _sessionMessages[sid] = <OxChatMessage>[summaryMsg, ...recent];
+    _persistSafely();
+    notifyListeners();
+    return (
+      ok: true,
+      message: '已将较早的 $cut 条消息压缩为 1 条摘要，保留最近 $keepRecent 条完整上下文。',
+      removedCount: cut,
+    );
+  }
+
   /// 查询当前会话的 Harness 上下文。
   ///
   /// 使用该会话绑定的 Agent 的有效配置与精确归属查询，结果与当前真实
@@ -1657,7 +1803,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (!providersState.agentUsesHarness(agent)) {
       return const OxHarnessContextResult(
         ok: false,
-        message: '当前 Agent 使用本地模型，没有 Harness 上下文',
+        message: '当前会话通过 API 直连模型，上下文由本机直接管理与压缩',
       );
     }
     final config = providersState.resolveHarnessConfig(agent);
@@ -1919,9 +2065,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxProviderProtocol protocol = OxProviderRegistry.openAi,
     OxProviderRequestOptions? requestOptions,
     int? timeoutSec,
+    List<OxChatAttachment> userAttachments = const <OxChatAttachment>[],
   }) async {
     final trimmed = prompt.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty && userAttachments.isEmpty) return;
     // 直接调用本入口时同样遵守并发语义：与上层分流前的校验一致。
     if (_activeOperationToken != null) {
       lastErrorMessage = '上一轮仍在进行，请等待结束或先停止。';
@@ -1949,6 +2096,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       isUser: true,
       text: trimmed,
       rawMarkdown: trimmed,
+      attachments: userAttachments,
     );
     list.add(userMsg);
     final reply = OxChatMessage(
@@ -1977,24 +2125,53 @@ class OxChatRuntimeController extends ChangeNotifier {
         reply: reply,
         message: '本地存储暂时不可写，本轮未发送。存储恢复后可直接重发。',
         sessionId: originSessionId,
+        restoreAttachments: userAttachments,
       );
       return;
     }
     _expirePendingApprovalsForSession(originSessionId);
     _notifySafely();
 
-    final initialMessages = <Map<String, dynamic>>[
-      if (historyMessages != null)
-        for (final m in historyMessages)
-          <String, dynamic>{
-            'role': m['role']?.toString() ?? 'user',
-            'content': m['content']?.toString() ?? '',
-            if (m['content_blocks'] is List)
-              'content_blocks': m['content_blocks'],
+    final initialMessages = <Map<String, dynamic>>[];
+    if (historyMessages != null) {
+      for (final m in historyMessages) {
+        final rawAtts = m['_attachments'];
+        var content = m['content']?.toString() ?? '';
+        List<Map<String, String>>? encodedImages;
+        if (rawAtts is List<OxChatAttachment> && rawAtts.isNotEmpty) {
+          final encoded = await _encodeAttachmentsForModel(rawAtts);
+          if (!_ownsSseOperation(
+            operation: operation,
+            reqToken: reqToken,
+            sessionId: originSessionId,
+            reply: reply,
+          )) {
+            _cancelledOperations.remove(operation);
+            return;
           }
-      else
-        <String, dynamic>{'role': 'user', 'content': trimmed},
-    ];
+          if (encoded.textAppendix.isNotEmpty) {
+            content = content.trim().isEmpty
+                ? encoded.textAppendix
+                : '$content\n\n${encoded.textAppendix}';
+          }
+          if (encoded.images.isNotEmpty) {
+            encodedImages = encoded.images;
+          }
+        }
+        initialMessages.add(<String, dynamic>{
+          'role': m['role']?.toString() ?? 'user',
+          'content': content,
+          if (m['content_blocks'] is List)
+            'content_blocks': m['content_blocks'],
+          if (encodedImages != null)
+            'images': encodedImages
+          else if (m['images'] is List)
+            'images': m['images'],
+        });
+      }
+    } else {
+      initialMessages.add(<String, dynamic>{'role': 'user', 'content': trimmed});
+    }
 
     await _runSseLoopWithLifecycle(
       reply: reply,

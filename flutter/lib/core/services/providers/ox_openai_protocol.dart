@@ -154,6 +154,27 @@ class OxOpenAiProtocol extends OxProviderProtocol {
       }
       return out;
     }
+    final rawImages = m['images'];
+    if (role == 'user' && rawImages is List && rawImages.isNotEmpty) {
+      final parts = <Map<String, dynamic>>[];
+      final text = m['content']?.toString() ?? '';
+      if (text.isNotEmpty) {
+        parts.add(<String, dynamic>{'type': 'text', 'text': text});
+      }
+      for (final item in rawImages) {
+        if (item is! Map) continue;
+        final mime = item['mime']?.toString().trim() ?? 'image/png';
+        final data = item['data']?.toString().trim() ?? '';
+        if (data.isEmpty) continue;
+        parts.add(<String, dynamic>{
+          'type': 'image_url',
+          'image_url': <String, dynamic>{'url': 'data:$mime;base64,$data'},
+        });
+      }
+      if (parts.isNotEmpty) {
+        return <String, dynamic>{'role': 'user', 'content': parts};
+      }
+    }
     return <String, dynamic>{'role': role, 'content': m['content'] ?? ''};
   }
 

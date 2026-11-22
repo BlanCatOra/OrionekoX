@@ -155,6 +155,36 @@ class OxAnthropicProtocol extends OxProviderProtocol {
         continue;
       }
 
+      final rawImages = m['images'];
+      if (rawImages is List && rawImages.isNotEmpty) {
+        final blocks = <Map<String, dynamic>>[];
+        for (final item in rawImages) {
+          if (item is! Map) continue;
+          final mime = item['mime']?.toString().trim() ?? 'image/png';
+          final data = item['data']?.toString().trim() ?? '';
+          if (data.isEmpty) continue;
+          blocks.add(<String, dynamic>{
+            'type': 'image',
+            'source': <String, dynamic>{
+              'type': 'base64',
+              'media_type': mime,
+              'data': data,
+            },
+          });
+        }
+        final text = m['content']?.toString() ?? '';
+        if (text.isNotEmpty) {
+          blocks.add(<String, dynamic>{'type': 'text', 'text': text});
+        }
+        if (blocks.isNotEmpty) {
+          convertedMessages.add(<String, dynamic>{
+            'role': 'user',
+            'content': blocks,
+          });
+          idx += 1;
+          continue;
+        }
+      }
       convertedMessages.add(<String, dynamic>{
         'role': 'user',
         'content': m['content']?.toString() ?? '',

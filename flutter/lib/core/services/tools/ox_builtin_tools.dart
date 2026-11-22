@@ -1,0 +1,488 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+
+/// OrionekoX 内置本机工具集合与 `OX.md` 能力清单生成器。
+///
+/// 所有注册的工具均绑定到真实本地存储（记忆库、应用桌面、工作区、本机 Shell），
+/// 模型发起工具调用后将直接产生真实的读写结果与持久化变更。
+abstract final class OxBuiltinTools {
+  static const List<OxToolSpec> specs = <OxToolSpec>[
+    OxToolSpec(
+      name: 'memory_search',
+      description: '检索当前 Agent 的本地记忆库（支持关键词与 FTS 召回）。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.auto,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'query': <String, dynamic>{
+            'type': 'string',
+            'description': '检索关键词；留空则返回最近记录',
+          },
+          'limit': <String, dynamic>{
+            'type': 'integer',
+            'description': '最多返回条数，默认 10',
+          },
+        },
+      },
+    ),
+    OxToolSpec(
+      name: 'memory_add',
+      description: '主动向本地记忆库写入一条长期或短期记忆（L1 短期事实 / L2 稳定偏好 / L3 长期画像）。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.auto,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'content': <String, dynamic>{
+            'type': 'string',
+            'description': '需要记住的事实或偏好内容',
+          },
+          'layer': <String, dynamic>{
+            'type': 'string',
+            'enum': <String>['L1', 'L2', 'L3'],
+            'description': '记忆层级，默认 L1',
+          },
+        },
+        'required': <String>['content'],
+      },
+    ),
+    OxToolSpec(
+      name: 'desk_list',
+      description: '读取应用桌面上的全部组件卡片（便签、待办、日历、倒数日、桌宠等）。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.auto,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{},
+      },
+    ),
+    OxToolSpec(
+      name: 'desk_note_add',
+      description: '在应用桌面创建一张便签卡片。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.auto,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'title': <String, dynamic>{
+            'type': 'string',
+            'description': '便签标题',
+          },
+          'content': <String, dynamic>{
+            'type': 'string',
+            'description': '便签正文内容',
+          },
+        },
+        'required': <String>['title', 'content'],
+      },
+    ),
+    OxToolSpec(
+      name: 'desk_todo_add',
+      description: '在应用桌面创建一张待办清单卡片或追加待办条目。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.auto,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'title': <String, dynamic>{
+            'type': 'string',
+            'description': '待办标题',
+          },
+          'item': <String, dynamic>{
+            'type': 'string',
+            'description': '待办具体事项',
+          },
+        },
+        'required': <String>['item'],
+      },
+    ),
+    OxToolSpec(
+      name: 'desk_pet_set_svg',
+      description: '使用自定义 SVG 矢量代码绘制或更新应用桌面上的空白桌宠外观与心情状态。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.auto,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'svg': <String, dynamic>{
+            'type': 'string',
+            'description': '完整的 <svg ...>...</svg> 矢量图形代码',
+          },
+          'name': <String, dynamic>{
+            'type': 'string',
+            'description': '桌宠名称（可选）',
+          },
+          'mood': <String, dynamic>{
+            'type': 'string',
+            'description': '当前心情或状态（可选）',
+          },
+        },
+        'required': <String>['svg'],
+      },
+    ),
+    OxToolSpec(
+      name: 'workspace_list',
+      description: '列出当前本地工作区内的全部文档路径与状态。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.auto,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{},
+      },
+    ),
+    OxToolSpec(
+      name: 'workspace_read',
+      description: '按路径读取本地工作区内的指定文件内容。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.auto,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'path': <String, dynamic>{
+            'type': 'string',
+            'description': '工作区文件相对路径',
+          },
+        },
+        'required': <String>['path'],
+      },
+    ),
+    OxToolSpec(
+      name: 'workspace_write',
+      description: '在本地工作区新建或更新指定路径的文本文件内容。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.ask,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'path': <String, dynamic>{
+            'type': 'string',
+            'description': '目标文件路径',
+          },
+          'content': <String, dynamic>{
+            'type': 'string',
+            'description': '写入的完整文本内容',
+          },
+        },
+        'required': <String>['path', 'content'],
+      },
+    ),
+    OxToolSpec(
+      name: 'shell_exec',
+      description: '在本机沙箱环境执行单条 Shell 命令并返回退出码与输出（默认需用户审批）。',
+      source: OxToolSource.builtin,
+      policy: OxToolPolicy.ask,
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'command': <String, dynamic>{
+            'type': 'string',
+            'description': '要执行的 Shell 命令',
+          },
+        },
+        'required': <String>['command'],
+      },
+    ),
+  ];
+
+  /// 补齐未登记的内置工具（不覆盖用户已自定义的策略或停用状态）。
+  static void registerMissingSpecs(OxToolRegistry registry) {
+    for (final spec in specs) {
+      if (registry.byName(spec.name) == null) {
+        registry.upsert(spec);
+      }
+    }
+  }
+
+  /// 绑定真实本地执行处理器，让工具调用真实读写各 Store 与本机环境。
+  static void bindHandlers({
+    required OxToolExecutor executor,
+    required OxMemoryStore memoryStore,
+    required OxHomeAppsStore homeAppsStore,
+    required OxWorkspaceStore workspaceStore,
+    required String Function() activeAgentId,
+    required void Function() onMutated,
+  }) {
+    executor.registerHandler('memory_search', (args) async {
+      final query = (args['query']?.toString() ?? '').trim();
+      final limit = ((args['limit'] as num?)?.toInt() ?? 10).clamp(1, 50);
+      final agentId = activeAgentId();
+      if (query.isEmpty) {
+        final list = memoryStore.recordsOf(agentId).take(limit).toList();
+        if (list.isEmpty) return '当前记忆库为空。';
+        return jsonEncode(
+          list
+              .map(
+                (r) => <String, dynamic>{
+                  'id': r.id,
+                  'layer': r.layer.key,
+                  'content': r.content,
+                  'updatedAt': r.updatedAt,
+                },
+              )
+              .toList(),
+        );
+      }
+      final hits = memoryStore.search(agentId, query, limit: limit);
+      if (hits.isEmpty) {
+        final fallback = memoryStore
+            .recordsOf(agentId)
+            .where((r) => r.content.toLowerCase().contains(query.toLowerCase()))
+            .take(limit)
+            .toList();
+        if (fallback.isEmpty) return '未检索到匹配「$query」的记忆。';
+        return jsonEncode(
+          fallback
+              .map(
+                (r) => <String, dynamic>{
+                  'id': r.id,
+                  'layer': r.layer.key,
+                  'content': r.content,
+                },
+              )
+              .toList(),
+        );
+      }
+      return jsonEncode(
+        hits
+            .map(
+              (h) => <String, dynamic>{
+                'id': h.id,
+                'layer': h.layer,
+                'snippet': h.snippet,
+              },
+            )
+            .toList(),
+      );
+    });
+
+    executor.registerHandler('memory_add', (args) async {
+      final content = (args['content']?.toString() ?? '').trim();
+      if (content.isEmpty) return '错误：content 不能为空。';
+      final layerKey = (args['layer']?.toString() ?? 'L1').trim().toUpperCase();
+      final layer = OxMemoryLayer.fromKey(layerKey);
+      final agentId = activeAgentId();
+      final now = DateTime.now();
+      final id = 'mem_${now.millisecondsSinceEpoch}';
+      final stamp =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} '
+          '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+      memoryStore.upsert(
+        OxMemoryRecord(
+          id: id,
+          layer: layer,
+          content: content,
+          agentId: agentId,
+          updatedAt: stamp,
+        ),
+      );
+      onMutated();
+      return '已写入记忆 $id（${layer.key}）：$content';
+    });
+
+    executor.registerHandler('desk_list', (_) async {
+      final apps = homeAppsStore.apps;
+      if (apps.isEmpty) return '当前应用桌面为空。';
+      return jsonEncode(
+        apps
+            .map(
+              (a) => <String, dynamic>{
+                'id': a.id,
+                'type': a.type.name,
+                'title': a.title,
+                if (a.content.isNotEmpty)
+                  'content': a.content.length > 240
+                      ? '${a.content.substring(0, 240)}…'
+                      : a.content,
+                if (a.mood.isNotEmpty) 'mood': a.mood,
+              },
+            )
+            .toList(),
+      );
+    });
+
+    executor.registerHandler('desk_note_add', (args) async {
+      final title = (args['title']?.toString() ?? '便签').trim();
+      final content = (args['content']?.toString() ?? '').trim();
+      if (content.isEmpty) return '错误：便签正文不能为空。';
+      final app = OxHomeApp.create(
+        type: OxHomeAppType.note,
+        title: title.isEmpty ? '便签' : title,
+        content: content,
+        span: 1,
+      );
+      homeAppsStore.add(app);
+      onMutated();
+      return '已在应用桌面添加便签「${app.title}」（id=${app.id}）。';
+    });
+
+    executor.registerHandler('desk_todo_add', (args) async {
+      final title = (args['title']?.toString() ?? '待办清单').trim();
+      final item = (args['item']?.toString() ?? '').trim();
+      if (item.isEmpty) return '错误：待办事项不能为空。';
+      final existingIdx = homeAppsStore.apps.indexWhere(
+        (a) => a.type == OxHomeAppType.todo,
+      );
+      if (existingIdx >= 0) {
+        final existing = homeAppsStore.apps[existingIdx];
+        final nextContent = existing.content.trim().isEmpty
+            ? '[ ] $item'
+            : '${existing.content.trimRight()}\n[ ] $item';
+        homeAppsStore.updateApp(existing.copyWith(content: nextContent));
+        onMutated();
+        return '已向待办「${existing.title}」追加：$item';
+      }
+      final app = OxHomeApp.create(
+        type: OxHomeAppType.todo,
+        title: title.isEmpty ? '待办清单' : title,
+        content: '[ ] $item',
+        span: 1,
+      );
+      homeAppsStore.add(app);
+      onMutated();
+      return '已创建待办清单「${app.title}」并加入：$item';
+    });
+
+    executor.registerHandler('desk_pet_set_svg', (args) async {
+      final svg = (args['svg']?.toString() ?? '').trim();
+      if (svg.isEmpty || !svg.toLowerCase().contains('<svg')) {
+        return '错误：请提供有效的 <svg ...>...</svg> 代码。';
+      }
+      final name = (args['name']?.toString() ?? '').trim();
+      final mood = (args['mood']?.toString() ?? '').trim();
+      final existingIdx = homeAppsStore.apps.indexWhere(
+        (a) => a.type == OxHomeAppType.desktopPet,
+      );
+      if (existingIdx >= 0) {
+        final existing = homeAppsStore.apps[existingIdx];
+        homeAppsStore.updateApp(
+          existing.copyWith(
+            title: name.isNotEmpty ? name : existing.title,
+            content: svg,
+            mood: mood.isNotEmpty ? mood : existing.mood,
+          ),
+        );
+        onMutated();
+        return '已更新桌面宠物外观（SVG ${svg.length} 字符）。';
+      }
+      final app = OxHomeApp.create(
+        type: OxHomeAppType.desktopPet,
+        title: name.isNotEmpty ? name : '桌宠',
+        content: svg,
+        mood: mood,
+        span: 2,
+      );
+      homeAppsStore.add(app);
+      onMutated();
+      return '已在应用桌面创建并绘制桌宠「${app.title}」（SVG ${svg.length} 字符）。';
+    });
+
+    executor.registerHandler('workspace_list', (_) async {
+      final files = workspaceStore.files;
+      if (files.isEmpty) return '当前工作区暂无文件。';
+      return jsonEncode(
+        files
+            .map(
+              (f) => <String, dynamic>{
+                'path': f.path,
+                'kind': f.kind.name,
+                'status': f.status.name,
+                'chars': f.content.length,
+              },
+            )
+            .toList(),
+      );
+    });
+
+    executor.registerHandler('workspace_read', (args) async {
+      final path = (args['path']?.toString() ?? '').trim();
+      if (path.isEmpty) return '错误：path 不能为空。';
+      final match = workspaceStore.files.where((f) => f.path == path);
+      if (match.isEmpty) return '未找到文件：$path';
+      return match.first.content;
+    });
+
+    executor.registerHandler('workspace_write', (args) async {
+      final path = (args['path']?.toString() ?? '').trim();
+      final content = args['content']?.toString() ?? '';
+      if (path.isEmpty) return '错误：path 不能为空。';
+      final existing = workspaceStore.files.where((f) => f.path == path);
+      if (existing.isNotEmpty) {
+        workspaceStore.updateContent(path, content);
+      } else {
+        workspaceStore.upsert(
+          OxWorkspaceFile(
+            path: path,
+            origin: OxWorkspaceOrigin.agentModified,
+            content: content,
+          ),
+        );
+      }
+      onMutated();
+      return '已写入工作区文件 $path（${content.length} 字符）。';
+    });
+
+    executor.registerHandler('shell_exec', (args) async {
+      final cmd = (args['command']?.toString() ?? '').trim();
+      if (cmd.isEmpty) return '错误：command 不能为空。';
+      final shell = File('/system/bin/sh').existsSync()
+          ? '/system/bin/sh'
+          : '/bin/sh';
+      try {
+        final proc = await Process.run(
+          shell,
+          <String>['-c', cmd],
+        ).timeout(const Duration(seconds: 10));
+        final out = proc.stdout.toString().trim();
+        final err = proc.stderr.toString().trim();
+        return jsonEncode(<String, dynamic>{
+          'exitCode': proc.exitCode,
+          if (out.isNotEmpty) 'stdout': out,
+          if (err.isNotEmpty) 'stderr': err,
+        });
+      } on TimeoutException {
+        return '命令执行超时（10 秒）。';
+      } on Exception catch (e) {
+        return '命令执行失败：$e';
+      }
+    });
+  }
+
+  /// 生成实时注入模型上下文的 `OX.md` 能力说明文档。
+  ///
+  /// 清晰告知模型当前运行在 OrionekoX 本地客户端内，以及当下已启用的真实工具清单。
+  static String buildOxMdContext({
+    required OxToolRegistry registry,
+    int memoryCount = 0,
+    int deskAppCount = 0,
+  }) {
+    final enabled = registry.enabledTools
+        .where((t) => t.policy != OxToolPolicy.deny)
+        .toList();
+    if (enabled.isEmpty) return '';
+    final buf = StringBuffer()
+      ..writeln('# OX.md — OrionekoX 运行环境与可用工具')
+      ..writeln(
+        '你当前运行在 OrionekoX 本地客户端中，可通过原生工具调用读写本机记忆、应用桌面组件（便签/待办/自定义 SVG 桌宠）及工作区文档。',
+      )
+      ..writeln('当前状态：记忆库 $memoryCount 条，应用桌面 $deskAppCount 张卡片。')
+      ..writeln('')
+      ..writeln('## 已启用工具');
+    for (final t in enabled) {
+      final tag = t.policy == OxToolPolicy.ask ? ' [需确认]' : '';
+      buf.writeln('- `${t.name}`$tag：${t.description}');
+    }
+    buf.writeln('');
+    buf.writeln(
+      '如需存取记忆、管理应用桌面卡片、更新桌宠矢量图或访问工作区文档，请直接发起对应工具调用。',
+    );
+    return buf.toString().trim();
+  }
+}

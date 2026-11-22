@@ -135,6 +135,52 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             vault.handle(call, result)
         }
+
+        // 显示刷新率调节通道（支持 60 / 90 / 120 / 144 / 165 Hz 或自动）。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/display")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "setPreferredRefreshRate") {
+                    val hz = (call.argument<Int>("hz") ?: 0).coerceAtLeast(0)
+                    mainHandler.post {
+                        val applied = applyPreferredRefreshRate(hz)
+                        result.success(applied)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
+    }
+
+    private fun applyPreferredRefreshRate(hz: Int): Boolean {
+        return runCatching {
+            val lp = window.attributes
+            if (hz <= 0) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    lp.preferredDisplayModeId = 0
+                }
+                lp.preferredRefreshRate = 0f
+                window.attributes = lp
+                return@runCatching true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    display
+                } else {
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay
+                }
+                val modes = activeDisplay?.supportedModes
+                if (modes != null && modes.isNotEmpty()) {
+                    val best = modes.minByOrNull { kotlin.math.abs(it.refreshRate - hz.toFloat()) }
+                    if (best != null) {
+                        lp.preferredDisplayModeId = best.modeId
+                    }
+                }
+            }
+            lp.preferredRefreshRate = hz.toFloat()
+            window.attributes = lp
+            true
+        }.getOrDefault(false)
     }
 
     /// 把选择器结果转给文件选择通道；其它请求码交回父类。
@@ -237,7 +283,8 @@ class MainActivity : FlutterActivity() {
                     runCatching {
                         rcFile.writeText(
                             "[ -r /system/etc/mkshrc ] && . /system/etc/mkshrc\n" +
-                                "PS1=\$'\u0001\\r\u0001\\e[32m\u0001''ox@local:'\$'\u0001\\e[0m\u0001''\${PWD/#\$HOME/\\~}\$ '\n"
+                                "PS1=\$'\u0001\\r\u0001\\e[32m\u0001''ox@local:'\$'\u0001\\e[0m\u0001''\${PWD/#\$HOME/\\~}\$ '\n" +
+                                "echo \"[OrionekoX Local Shell] cwd: \$PWD\"\n"
                         )
                     }
                     if (rcFile.exists()) {
