@@ -275,5 +275,44 @@ void main() {
       expect(scrimTapped, isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxAmbientHaloBackdrop 与 OxGlassBottomBar 零异常渲染且不拦截手势', (
+      tester,
+    ) async {
+      var barActionTapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: <Widget>[
+                const OxAmbientHaloBackdrop(
+                  color: Color(0xFF3E68D8),
+                  diameter: 280,
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: OxGlassBottomBar(
+                    tintColor: const Color(0xCC121722),
+                    fallbackColor: const Color(0xFF121722),
+                    borderColor: const Color(0x33FFFFFF),
+                    child: GestureDetector(
+                      onTap: () => barActionTapped = true,
+                      child: const Center(child: Text('继续操作')),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(OxAmbientHaloBackdrop), findsOneWidget);
+      expect(find.text('继续操作'), findsOneWidget);
+      await tester.tap(find.text('继续操作'));
+      await tester.pump();
+      expect(barActionTapped, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

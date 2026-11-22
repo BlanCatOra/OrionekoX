@@ -1,4 +1,4 @@
-# ox_chat (`v0.6.0`)
+# ox_chat (`v0.7.0`)
 
 OrionekoX 对话阅读排版、语法高亮、GFM 提示框、内联代码差异、思考轨迹与消息微交互 Flutter 组件库。
 
@@ -13,6 +13,8 @@ OrionekoX 对话阅读排版、语法高亮、GFM 提示框、内联代码差异
 - `OxMessageActionBar` & `OxMessageQuickAction`：助手消息底部微交互栏，集成弹簧复制反馈、快捷动作与等宽时间戳。
 - `OxPromptSuggestionBar` & `OxPromptSuggestion`：开场快捷指令栏，支持等宽平铺或带右侧柔化边缘的横向滚动。
 - `OxComposerCapsule`：悬浮毛玻璃输入胶囊容器，统一前置动作、模式槽、垂线分隔与尾部操作位。
+- `OxToolTimeline` & `OxToolTimelineStep`：纵向多步工具执行链时间轴，集成状态节点、耗时统计与可展开参数输出明细。
+- `OxStreamingStatusPill`：克制静谧的流式生成状态胶囊，支持低幅呼吸圆点（减弱动效静默）、等宽数字遥测与停止按钮。
 - `OxStreamingCaret`：流式输出等宽光标。
 
 ## 测试

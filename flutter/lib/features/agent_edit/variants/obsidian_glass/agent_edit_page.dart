@@ -80,26 +80,11 @@ class _ObsidianGlassAgentEditPageState
       backgroundColor: c.canvas,
       body: Stack(
         children: [
-          Positioned(
-            top: -100,
-            right: -70,
-            child: IgnorePointer(
-              child: Container(
-                width: 300,
-                height: 300,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: <Color>[
-                      c.accent.withValues(alpha: 0.22),
-                      c.accent.withValues(alpha: 0.06),
-                      const Color(0x00000000),
-                    ],
-                    stops: const <double>[0.0, 0.52, 1.0],
-                  ),
-                ),
-              ),
-            ),
+          OxAmbientHaloBackdrop(
+            color: c.accent,
+            diameter: 300,
+            alignment: Alignment.topRight,
+            offset: const Offset(70, -100),
           ),
           SafeArea(
             child: Column(

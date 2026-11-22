@@ -456,5 +456,58 @@ void main() {
       expect(find.text('2 次'), findsNothing);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxElasticAccordion 安全展开收起，OxTactileDetentBar 支持离散刻度点击吸附', (
+      tester,
+    ) async {
+      var expanded = false;
+      var detentIdx = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: <Widget>[
+                        OxElasticAccordion(
+                          title: '高级物理参数',
+                          subtitle: '阻尼与刚度设定',
+                          expanded: expanded,
+                          onToggle: () => setState(() => expanded = !expanded),
+                          body: const Text('accordion-detail'),
+                        ),
+                        const SizedBox(height: 16),
+                        OxTactileDetentBar(
+                          steps: const <String>['0.0', '0.3', '0.7', '1.0'],
+                          selectedIndex: detentIdx,
+                          activeColor: const Color(0xFF9E3B24),
+                          trackColor: const Color(0xFFE0D7C8),
+                          tickColor: const Color(0xFF7B7266),
+                          onChanged: (idx) => setState(() => detentIdx = idx),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('accordion-detail'), findsNothing);
+      await tester.tap(find.text('高级物理参数'));
+      await tester.pumpAndSettle();
+      expect(find.text('accordion-detail'), findsOneWidget);
+
+      await tester.tap(find.text('1.0'));
+      await tester.pumpAndSettle();
+      expect(detentIdx, equals(3));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

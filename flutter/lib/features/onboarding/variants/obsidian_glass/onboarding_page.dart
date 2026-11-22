@@ -77,26 +77,11 @@ class _ObsidianGlassOnboardingPageState
           backgroundColor: c.canvas,
           body: Stack(
             children: [
-              Positioned(
-                top: -90,
-                left: -70,
-                child: IgnorePointer(
-                  child: Container(
-                    width: 300,
-                    height: 300,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: <Color>[
-                          c.accent.withValues(alpha: 0.22),
-                          c.accent.withValues(alpha: 0.06),
-                          const Color(0x00000000),
-                        ],
-                        stops: const <double>[0.0, 0.52, 1.0],
-                      ),
-                    ),
-                  ),
-                ),
+              OxAmbientHaloBackdrop(
+                color: c.accent,
+                diameter: 300,
+                alignment: Alignment.topLeft,
+                offset: const Offset(-70, -90),
               ),
               SafeArea(
                 child: Column(
@@ -512,25 +497,17 @@ class _ObsidianGlassOnboardingPageState
     final isLast = draft.currentStep == OnboardingStep.ready;
     final enabled = _controller.canProceed;
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: c.glassBorder, width: 0.8)),
+    return OxGlassBottomBar(
+      tier: OxGlassBlurTier.live,
+      tintColor: c.glassTint,
+      fallbackColor: c.glassFallback,
+      borderColor: c.glassBorder,
+      includeSafeAreaBottom: false,
+      padding: EdgeInsets.symmetric(
+        horizontal: sp.pageHorizontal,
+        vertical: sp.md,
       ),
-      child: OxGlassSurface(
-        blurSigma: t.glass.blurSigma,
-        saturation: t.glass.saturation,
-        borderRadius: BorderRadius.zero,
-        tintColor: c.glassTint,
-        fallbackColor: c.glassFallback,
-        borderColor: const Color(0x00000000),
-        borderWidth: 0,
-        innerHighlightColor: const Color(0x00000000),
-        tier: OxGlassBlurTier.live,
-        padding: EdgeInsets.symmetric(
-          horizontal: sp.pageHorizontal,
-          vertical: sp.md,
-        ),
-        child: Row(
+      child: Row(
         children: [
           if (_controller.canGoBack)
             GestureDetector(
@@ -581,7 +558,6 @@ class _ObsidianGlassOnboardingPageState
             ),
           ),
         ],
-      ),
       ),
     );
   }

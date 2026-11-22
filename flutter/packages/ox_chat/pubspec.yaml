@@ -1,6 +1,6 @@
 name: ox_chat
-description: Ox 对话阅读、GFM 提示框、内联代码差异、悬浮输入胶囊与引用溯源组件库。
-version: 0.6.0
+description: Ox 对话阅读、工具执行时间轴、流式状态胶囊、GFM 提示框、内联差异与悬浮输入组件库。
+version: 0.7.0
 publish_to: none
 
 environment:

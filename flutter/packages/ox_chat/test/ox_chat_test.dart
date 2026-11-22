@@ -544,5 +544,79 @@ def run():
       expect(tappedUrl, equals('https://orionekox.local/spec'));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('OxToolTimeline 展开明细与 OxStreamingStatusPill 停止回调均零异常', (
+      tester,
+    ) async {
+      var stopped = false;
+      String? tappedStepId;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxMotionScope(
+              config: const OxMotionConfig(reduceMotion: true),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    OxStreamingStatusPill(
+                      statusLabel: '正在调用工具',
+                      metricLabel: '1.4s · 42 tok/s',
+                      backgroundColor: const Color(0xFFF3EFE6),
+                      borderColor: const Color(0xFFD7CDBA),
+                      accentColor: const Color(0xFF9E3B24),
+                      textColor: const Color(0xFF1F1A15),
+                      onStop: () => stopped = true,
+                    ),
+                    const SizedBox(height: 12),
+                    OxToolTimeline(
+                      steps: const <OxToolTimelineStep>[
+                        OxToolTimelineStep(
+                          id: 'st1',
+                          toolName: 'sqlite_fts_query',
+                          status: OxToolTimelineStatus.success,
+                          summary: '检索本地记忆索引',
+                          detail: 'hits=4, elapsed=18ms',
+                          durationMs: 18,
+                        ),
+                        OxToolTimelineStep(
+                          id: 'st2',
+                          toolName: 'workspace_reader',
+                          status: OxToolTimelineStatus.running,
+                          summary: '读取主题令牌定义',
+                        ),
+                      ],
+                      surfaceColor: const Color(0xFFFFFDF9),
+                      borderColor: const Color(0xFFD7CDBA),
+                      textColor: const Color(0xFF1F1A15),
+                      mutedColor: const Color(0xFF6B6258),
+                      accentColor: const Color(0xFF9E3B24),
+                      successColor: const Color(0xFF245B32),
+                      errorColor: const Color(0xFFB91C1C),
+                      warningColor: const Color(0xFFB45309),
+                      onTapStep: (step) => tappedStepId = step.id,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('正在调用工具'), findsOneWidget);
+      expect(find.text('hits=4, elapsed=18ms'), findsNothing);
+
+      await tester.tap(find.text('sqlite_fts_query'));
+      await tester.pumpAndSettle();
+      expect(tappedStepId, equals('st1'));
+      expect(find.text('hits=4, elapsed=18ms'), findsOneWidget);
+
+      await tester.tap(find.text('停止'));
+      await tester.pump();
+      expect(stopped, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

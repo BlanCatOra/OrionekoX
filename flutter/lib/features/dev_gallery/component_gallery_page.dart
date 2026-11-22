@@ -33,6 +33,8 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
   double _waveDemo = 0.48;
   bool _thinkingExpanded = false;
   String _glassTrackMode = 'static';
+  int _detentDemo = 2;
+  bool _accordionDemoExpanded = false;
 
   @override
   void dispose() {
@@ -266,7 +268,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                         SizedBox(height: sp.sm),
                         _buildPhysicsShowcase(themedContext, t),
                         SizedBox(height: sp.sectionGap),
-                        Text('ox_* v0.6 扩展组件库',
+                        Text('ox_* v0.7 扩展组件库',
                             style: t.typography.sectionTitle),
                         SizedBox(height: sp.sm),
                         _buildLibraryV04Showcase(themedContext, t),
@@ -714,7 +716,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                     borderColor: c.borderDefault,
                     titleStyle: t.typography.cardTitle.copyWith(fontSize: 14),
                     subtitleStyle: t.typography.topBarSubtitle,
-                    trailing: const OxBadge(label: 'v0.6', tone: OxBadgeTone.accent),
+                    trailing: const OxBadge(label: 'v0.7', tone: OxBadgeTone.accent),
                   ),
                 ),
                 SizedBox(height: sp.sm),
@@ -848,6 +850,46 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                   groupCount: 3,
                   onChanged: (v) => setState(() => _waveDemo = v),
                 ),
+                SizedBox(height: sp.md),
+                OxTactileDetentBar(
+                  steps: const <String>['0.5x', '0.8x', '1.0x', '1.2x', '1.5x'],
+                  selectedIndex: _detentDemo,
+                  activeColor: c.brandPrimary,
+                  trackColor: c.surfaceMuted,
+                  tickColor: c.contentSecondary.withValues(alpha: 0.65),
+                  thumbColor: c.brandPrimary,
+                  semanticLabel: '棘轮动效倍率演示',
+                  onChanged: (idx) => setState(() => _detentDemo = idx),
+                ),
+                SizedBox(height: sp.xs),
+                Container(
+                  decoration: BoxDecoration(
+                    color: c.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: c.borderDefault, width: 0.8),
+                  ),
+                  child: OxElasticAccordion(
+                    title: '弹性折叠面板 OxElasticAccordion',
+                    expanded: _accordionDemoExpanded,
+                    onToggle: () => setState(
+                      () => _accordionDemoExpanded = !_accordionDemoExpanded,
+                    ),
+                    titleStyle: t.typography.label.copyWith(
+                      fontSize: 13.0,
+                      fontWeight: FontWeight.w600,
+                      color: c.contentPrimary,
+                    ),
+                    chevronColor: c.contentSecondary,
+                    dividerColor: c.borderSubtle,
+                    body: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        '基于 OxAnimatedSize 安全过渡与旋转箭头，减弱动效模式零异常。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -859,8 +901,50 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text('ox_chat · 思考轨迹、引用溯源、代码差异与操作栏',
+              Text('ox_chat · 工具时间轴、差异与排版',
                   style: t.typography.cardTitle),
+              SizedBox(height: sp.sm),
+              OxStreamingStatusPill(
+                statusLabel: '正在推理与检索',
+                metricLabel: '1.2s · 46 tok/s',
+                backgroundColor: c.surfaceSubtle,
+                borderColor: c.borderDefault,
+                accentColor: c.brandPrimary,
+                textColor: c.contentPrimary,
+                mutedColor: c.contentSecondary,
+                labelStyle: t.typography.label,
+                monoStyle: t.typography.mono,
+                onStop: () => OxToast.show(context, '已请求暂停流式输出'),
+              ),
+              SizedBox(height: sp.sm),
+              OxToolTimeline(
+                steps: const <OxToolTimelineStep>[
+                  OxToolTimelineStep(
+                    id: 'demo_1',
+                    toolName: 'sqlite_fts_query',
+                    status: OxToolTimelineStatus.success,
+                    summary: '检索本地 FTS5 记忆索引',
+                    detail: 'hits=4 · rank=0.94 · local-only',
+                    durationMs: 18,
+                  ),
+                  OxToolTimelineStep(
+                    id: 'demo_2',
+                    toolName: 'workspace_reader',
+                    status: OxToolTimelineStatus.running,
+                    summary: '核对四套主题对比度令牌',
+                  ),
+                ],
+                surfaceColor: c.surfaceSubtle,
+                borderColor: c.borderDefault,
+                textColor: c.contentPrimary,
+                mutedColor: c.contentSecondary,
+                accentColor: c.brandPrimary,
+                successColor: c.statusSuccess,
+                errorColor: c.statusError,
+                warningColor: c.statusWarning,
+                titleStyle: t.typography.label,
+                monoStyle: t.typography.mono,
+              ),
               SizedBox(height: sp.sm),
               OxThinkingAccordion(
                 content: '1. 检索本地 SQLite FTS5 记忆索引\n2. 核对 4 套主题 WCAG AA 对比度令牌',
@@ -945,7 +1029,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
               ),
               SizedBox(height: sp.sm),
               OxMessageActionBar(
-                textToCopy: 'ox_chat v0.6.0 组件验证通过。',
+                textToCopy: 'ox_chat v0.7.0 组件验证通过。',
                 timestampLabel: '07:45',
                 metaLabel: 'gpt-4.1',
                 foregroundColor: c.contentSecondary,
@@ -971,9 +1055,9 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
 
 | 组件库 | 版本 | 状态 |
 | --- | --- | --- |
-| ox_motion | 0.6.0 | 已验证 |
-| ox_glass | 0.6.0 | 已验证 |
-| ox_chat | 0.6.0 | 已验证 |
+| ox_motion | 0.7.0 | 已验证 |
+| ox_glass | 0.7.0 | 已验证 |
+| ox_chat | 0.7.0 | 已验证 |
 
 ```dart
 final tier = OxGlassBlurTier.staticBlur;
