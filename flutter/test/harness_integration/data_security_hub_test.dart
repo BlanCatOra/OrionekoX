@@ -44,31 +44,35 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
-  testWidgets('未传依赖时显示诚实零态无假数字', (tester) async {
+  testWidgets('未传依赖时显示诚实零态无本地数据冗余卡', (tester) async {
     await pump(tester, const DataSecurityHubPage());
-    expect(find.text('0 会话 · 0 条'), findsOneWidget);
-    expect(find.text('尚未保存任何 API 密钥'), findsOneWidget);
+    expect(find.text('本地数据'), findsNothing);
+    expect(find.text('尚未保存任何密钥或凭据'), findsOneWidget);
     expect(find.textContaining('4.8 MB'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('本地数据卡片用真实会话与消息计数', (tester) async {
-    runtime.createSession('A');
-    final sessions = runtime.sessions.length;
-    var messages = 0;
-    for (final s in runtime.sessions) {
-      messages += runtime.messagesOf(s.id).length;
-    }
+  testWidgets('支持在凭据保险箱中展示手动添加的自定义凭据并脱敏', (tester) async {
+    providers.addCustomVaultEntry(
+      const OxCustomVaultEntry(
+        id: 'v1',
+        name: '生产服务器密码',
+        scope: '终端密码',
+        secret: 'SuperSecretPass9988',
+        updatedAt: '2026-11-23 20:00',
+      ),
+    );
     await pump(
       tester,
       DataSecurityHubPage(providers: providers, runtime: runtime),
     );
-    expect(find.text('$sessions 会话 · $messages 条'), findsOneWidget);
-    expect(find.textContaining('28 个会话'), findsNothing);
-    expect(find.textContaining('640 条消息'), findsNothing);
+    expect(find.text('生产服务器密码'), findsOneWidget);
+    expect(find.textContaining('Supe••••9988'), findsOneWidget);
+    expect(find.textContaining('SuperSecretPass9988'), findsNothing);
+    expect(find.text('+ 添加凭据'), findsOneWidget);
   });
 
-  testWidgets('记忆条数来自真实存储', (tester) async {
+  testWidgets('移除本地数据冗余统计卡且保留真实脱敏快照导出', (tester) async {
     providers.memoryStore.upsert(
       OxMemoryRecord(
         id: 'm1',
@@ -82,8 +86,8 @@ void main() {
       tester,
       DataSecurityHubPage(providers: providers, runtime: runtime),
     );
-    expect(find.text('1 条'), findsOneWidget);
-    expect(find.textContaining('64 条 L0'), findsNothing);
+    expect(find.text('本地数据'), findsNothing);
+    expect(find.text('导出脱敏配置快照'), findsOneWidget);
   });
 
   testWidgets('凭据来自真实 Provider 并脱敏', (tester) async {

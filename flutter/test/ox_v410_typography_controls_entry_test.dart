@@ -110,7 +110,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.menu_rounded), findsNothing);
       expect(find.text('OrionekoX'), findsOneWidget);
       expect(find.bySemanticsLabel('全局搜索'), findsOneWidget);
       expect(find.bySemanticsLabel('更多操作'), findsOneWidget);

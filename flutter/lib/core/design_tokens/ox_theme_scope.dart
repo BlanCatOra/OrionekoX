@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -5,6 +7,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'ox_appearance_types.dart';
 import 'ox_skin_document.dart';
 import 'ox_skin_projection.dart';
+import 'ox_sun_schedule.dart';
 import 'ox_themes.dart';
 import 'ox_tokens.dart';
 
@@ -36,6 +39,10 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
 
   OxAppearanceConfig? _committedConfig;
   OxSkinDocument? _committedDocument;
+  OxBrightnessMode _brightnessMode = OxBrightnessMode.system;
+  double _sunLatitude = 39.9042;
+  double _sunLongitude = 116.4074;
+  String _sunLocationLabel = '北京';
 
   bool get hasCommittedSkin => _committedConfig != null;
 
@@ -43,34 +50,76 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
 
   OxSkinDocument? get committedDocument => _committedDocument;
 
-  OxThemeTokens get tokens {
-    final cfg = _committedConfig;
-    if (cfg == null) return OxThemes.of(value);
-    return OxSkinProjection.project(
-      cfg,
-      baseVariant: value,
-      document: _committedDocument,
-    );
+  OxBrightnessMode get brightnessMode => _brightnessMode;
+  double get sunLatitude => _sunLatitude;
+  double get sunLongitude => _sunLongitude;
+  String get sunLocationLabel => _sunLocationLabel;
+
+  void setBrightnessMode(OxBrightnessMode mode) {
+    if (_brightnessMode == mode) return;
+    _brightnessMode = mode;
+    notifyListeners();
   }
+
+  void setSunLocation({
+    required double latitude,
+    required double longitude,
+    String? label,
+  }) {
+    _sunLatitude = latitude.clamp(-89.9, 89.9);
+    _sunLongitude = longitude.clamp(-180.0, 180.0);
+    if (label != null && label.trim().isNotEmpty) {
+      _sunLocationLabel = label.trim();
+    }
+    notifyListeners();
+  }
+
+  bool isDarkActive({Brightness? platformBrightness, DateTime? now}) {
+    switch (_brightnessMode) {
+      case OxBrightnessMode.light:
+        return false;
+      case OxBrightnessMode.dark:
+        return true;
+      case OxBrightnessMode.sunSchedule:
+        return OxSunSchedule.isNightNow(
+          now: now,
+          latitude: _sunLatitude,
+          longitude: _sunLongitude,
+        );
+      case OxBrightnessMode.system:
+        final b = platformBrightness ??
+            ui.PlatformDispatcher.instance.platformBrightness;
+        return b == Brightness.dark;
+    }
+  }
+
+  OxThemeTokens get tokens => resolveTokens();
 
   OxThemeTokens resolveTokens({
     double fontScale = 1.0,
     bool highContrast = false,
+    Brightness? platformBrightness,
   }) {
+    final dark = isDarkActive(platformBrightness: platformBrightness);
     final cfg = _committedConfig;
     if (cfg == null) {
-      return OxThemes.of(value)
+      return OxThemes.of(value, dark: dark)
           .withAccessibility(fontScale: fontScale, highContrast: highContrast);
     }
     final effectiveScale = (fontScale - 1.0).abs() > 0.005
         ? fontScale
         : cfg.fontScale;
-    return OxSkinProjection.project(
+    final projected = OxSkinProjection.project(
       cfg.copyWith(fontScale: effectiveScale),
       baseVariant: value,
       document: _committedDocument,
       highContrast: highContrast,
     );
+    if (value == OxThemeVariant.paperInk && dark && projected.brightness == Brightness.light) {
+      return OxThemes.paperInkDark
+          .withAccessibility(fontScale: effectiveScale, highContrast: highContrast);
+    }
+    return projected;
   }
 
   void select(OxThemeVariant variant) {
@@ -135,9 +184,11 @@ class OxThemeHost extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final platformBrightness = MediaQuery.maybePlatformBrightnessOf(context);
         final tokens = controller.resolveTokens(
           fontScale: fontScale,
           highContrast: highContrast,
+          platformBrightness: platformBrightness,
         );
         final motion = OxMotionScope.of(context);
         return AnimatedTheme(

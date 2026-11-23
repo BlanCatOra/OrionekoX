@@ -93,25 +93,29 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     }
 
-    testWidgets('传入 providers 时正常显示语音与通知开关', (tester) async {
+    testWidgets('传入 providers 时正常显示语言与通知开关', (tester) async {
       await pump(tester, NotificationsPage(providers: providers));
-      expect(find.text('语音与音频'), findsOneWidget);
-      expect(find.text('麦克风权限'), findsOneWidget);
+      expect(find.text('通知与语言'), findsOneWidget);
+      expect(find.text('界面语言'), findsOneWidget);
       expect(find.text('通知策略'), findsOneWidget);
-      expect(find.text('推进语音阶段'), findsNothing);
+      expect(find.text('启用通知提醒'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('未传 providers 时同样保持精简布局', (tester) async {
+    testWidgets('未传 providers 时同样保持完整布局', (tester) async {
       await pump(tester, const NotificationsPage());
-      expect(find.text('通知与语音'), findsOneWidget);
-      expect(find.text('允许后台任务'), findsOneWidget);
+      expect(find.text('通知与语言'), findsOneWidget);
+      expect(find.text('界面语言'), findsOneWidget);
+      expect(find.text('长任务完成提醒'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('切换通知策略开关正常工作', (tester) async {
+    testWidgets('切换通知策略与语言写回持久化状态', (tester) async {
       await pump(tester, NotificationsPage(providers: providers));
-      await tester.tap(find.text('麦克风权限'));
+      await tester.tap(find.text('English'));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(providers.appLanguage, 'en');
+      await tester.tap(find.text('安静时段（23:00–07:00）'));
       await tester.pump(const Duration(milliseconds: 150));
       expect(tester.takeException(), isNull);
     });

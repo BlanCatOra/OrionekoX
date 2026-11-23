@@ -19,7 +19,7 @@ class ThemeEditorPage extends StatefulWidget {
 class _ThemeEditorPageState extends State<ThemeEditorPage> {
   /// 卡片圆角与预设的本地演示值；有 providers 时以全局状态为准。
   double _radius = 12.0;
-  String _localMood = '浅色纸墨';
+  String _localMood = '纸墨';
 
   @override
   void initState() {
@@ -42,7 +42,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
   /// 预设名与主题变体的对应关系。
   static const Map<String, OxThemeVariant> _moodToVariant =
       <String, OxThemeVariant>{
-        '浅色纸墨': OxThemeVariant.paperInk,
+        '纸墨': OxThemeVariant.paperInk,
         '深色玻璃': OxThemeVariant.obsidianGlass,
         '深色终端': OxThemeVariant.terminalMono,
         '星仪素纸': OxThemeVariant.orreryAstral,
@@ -55,7 +55,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
     for (final entry in _moodToVariant.entries) {
       if (entry.value == controller.value) return entry.key;
     }
-    return '浅色纸墨';
+    return '纸墨';
   }
 
   /// 切换预设主题：有 providers 时写回真实主题。
@@ -185,7 +185,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
         SizedBox(height: sp.md),
         OxSegmentedControl<String>(
           items: const <OxSegmentItem<String>>[
-            OxSegmentItem(value: '浅色纸墨', label: '浅色纸墨'),
+            OxSegmentItem(value: '纸墨', label: '纸墨'),
             OxSegmentItem(value: '深色玻璃', label: '深色玻璃'),
             OxSegmentItem(value: '深色终端', label: '深色终端'),
             OxSegmentItem(value: '星仪素纸', label: '星仪素纸'),

@@ -32,6 +32,7 @@ void main() {
         models: <String>['gw-model'],
         selectedModel: 'gw-model',
         isCustom: true,
+        userAdded: true,
       ),
     );
     expect(store.activeProvider!.protocol, 'openai');
@@ -51,14 +52,14 @@ void main() {
     await tester.tap(advancedToggle);
     await tester.pumpAndSettle();
 
-    final anthropicChip = find.text('Anthropic Messages');
+    final anthropicChip = find.text('Anthropic');
     await tester.ensureVisible(anthropicChip);
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('OpenAI Chat Completions'), findsOneWidget);
+    expect(find.text('OpenAI Chat'), findsOneWidget);
     expect(find.text('OpenAI Responses'), findsWidgets);
     expect(anthropicChip, findsOneWidget);
-    expect(find.text('Gemini GenerateContent'), findsOneWidget);
+    expect(find.text('Gemini'), findsOneWidget);
 
     await tester.tap(anthropicChip);
     await tester.pump(const Duration(milliseconds: 100));

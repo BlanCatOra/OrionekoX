@@ -372,7 +372,11 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.text('保存'));
+      await tester.tap(find.text(providers.promptModules.first.title));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('保存模块'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存模块'));
       await tester.pumpAndSettle();
 
       final afterPersona = providers.resolveAgent(providers.currentAgentId);
@@ -455,6 +459,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(providers.toolRegistry.byName('live_reader')?.enabled, isTrue);
+      await tester.tap(find.text('自定义'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('live_reader'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       final liveSwitch = find.descendant(
         of: find
             .ancestor(of: find.text('live_reader'), matching: find.byType(Row))
@@ -532,6 +543,17 @@ void main() {
       addTearDown(tester.view.reset);
 
       final providers = OxAppProviders();
+      providers.upsertProvider(
+        const OxProviderConfig(
+          id: 'openai',
+          name: 'OpenAI',
+          endpoint: 'https://api.openai.com/v1',
+          models: <String>['gpt-5.4'],
+          selectedModel: 'gpt-5.4',
+          apiKey: 'sk-test-wcag',
+        ),
+      );
+      providers.setActiveProvider('openai');
       await tester.pumpWidget(
         MaterialApp(
           home: OxThemeHost(
@@ -564,7 +586,7 @@ void main() {
       );
       await tester.tap(find.bySemanticsLabel('增加超时时间'));
       await tester.pumpAndSettle();
-      expect(providers.activeProvider!.timeoutSec, equals(initialTimeout + 15));
+      expect(providers.activeProvider!.timeoutSec, equals(initialTimeout + 5));
 
       await tester.pumpWidget(
         MaterialApp(

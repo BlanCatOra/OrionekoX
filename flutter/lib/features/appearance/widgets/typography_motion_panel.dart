@@ -304,42 +304,6 @@ class TypographyMotionPanel extends StatelessWidget {
                   ],
                 ),
               ),
-              SizedBox(height: sp.sm),
-              OxChoiceChipGroup<String>(
-                scrollable: false,
-                compact: true,
-                items: const <OxSegmentItem<String>>[
-                  OxSegmentItem(value: 'compact', label: '紧凑信息'),
-                  OxSegmentItem(value: 'standard', label: '标准均衡'),
-                  OxSegmentItem(value: 'reading', label: '舒朗阅读'),
-                  OxSegmentItem(value: 'large', label: '长辈大字'),
-                ],
-                selectedValue: config.fontScale <= 0.93
-                    ? 'compact'
-                    : (config.fontScale >= 1.28
-                        ? 'large'
-                        : (config.fontScale >= 1.10 ? 'reading' : 'standard')),
-                onChanged: (preset) {
-                  switch (preset) {
-                    case 'compact':
-                      onChanged(
-                        config.copyWith(fontScale: 0.90, lineHeight: 1.45),
-                      );
-                    case 'reading':
-                      onChanged(
-                        config.copyWith(fontScale: 1.15, lineHeight: 1.75),
-                      );
-                    case 'large':
-                      onChanged(
-                        config.copyWith(fontScale: 1.35, lineHeight: 1.80),
-                      );
-                    default:
-                      onChanged(
-                        config.copyWith(fontScale: 1.00, lineHeight: 1.60),
-                      );
-                  }
-                },
-              ),
               if (fontNote != null) ...[
                 SizedBox(height: sp.xs),
                 Text(
@@ -452,9 +416,9 @@ class TypographyMotionPanel extends StatelessWidget {
                 value: config.motionScale.clamp(0.5, 2.0),
                 min: 0.5,
                 max: 2.0,
-                divisions: 6,
+                divisions: 30,
                 defaultValue: 1.0,
-                valueLabel: '${config.motionScale.toStringAsFixed(1)}x',
+                valueLabel: '${config.motionScale.toStringAsFixed(2)}x',
                 lowHint: '0.5x',
                 highHint: '2.0x',
                 onChanged: (v) => onChanged(config.copyWith(motionScale: v)),

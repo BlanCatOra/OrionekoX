@@ -96,34 +96,46 @@ class OxParameterSlider extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (canReset) ...[
-              Semantics(
-                button: true,
-                label: '重置$label为默认值',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    OxHaptics.trigger(
-                      OxHapticKind.select,
-                      enabled: motion.hapticsEnabled,
-                    );
-                    final resetVal = defaultValue!.clamp(min, max).toDouble();
-                    onChanged(resetVal);
-                    onChangeEnd?.call(resetVal);
-                  },
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 36.0),
-                    child: Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: sp.sm,
-                          vertical: sp.xs,
-                        ),
-                        child: Text(
-                          '重置默认',
-                          style: t.typography.topBarSubtitle.copyWith(
-                            color: c.accentInk,
-                            fontWeight: FontWeight.w500,
+            if (defaultValue != null) ...[
+              IgnorePointer(
+                ignoring: !canReset,
+                child: AnimatedOpacity(
+                  opacity: canReset ? 1.0 : 0.0,
+                  duration: motion.microDuration,
+                  curve: OxMotionSpec.enterCurve,
+                  child: Semantics(
+                    button: canReset,
+                    hidden: !canReset,
+                    label: '重置$label为默认值',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: canReset
+                          ? () {
+                              OxHaptics.trigger(
+                                OxHapticKind.select,
+                                enabled: motion.hapticsEnabled,
+                              );
+                              final resetVal =
+                                  defaultValue!.clamp(min, max).toDouble();
+                              onChanged(resetVal);
+                              onChangeEnd?.call(resetVal);
+                            }
+                          : null,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 36.0),
+                        child: Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: sp.sm,
+                              vertical: sp.xs,
+                            ),
+                            child: Text(
+                              '重置默认',
+                              style: t.typography.topBarSubtitle.copyWith(
+                                color: c.accentInk,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -133,19 +145,25 @@ class OxParameterSlider extends StatelessWidget {
               ),
               SizedBox(width: sp.xs),
             ],
-            // 只读数值改用无容器等宽数字呈现，避免与页面真实可点按钮产生交互暗示混淆
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: Text(
-                valueLabel,
-                style: t.typography.mono.copyWith(
-                  fontSize: valueFontSize,
-                  fontWeight: FontWeight.w600,
-                  color: c.contentPrimary,
-                  height: 1.2,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
+            // 固定右侧数值占位宽度，确保纵向排布的所有滑块「重置默认」与数值基线绝对齐平
+            SizedBox(
+              width: 64.0,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  valueLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: t.typography.mono.copyWith(
+                    fontSize: valueFontSize,
+                    fontWeight: FontWeight.w600,
+                    color: c.contentPrimary,
+                    height: 1.2,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
                 ),
               ),
             ),

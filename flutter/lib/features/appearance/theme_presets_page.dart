@@ -19,8 +19,8 @@ class ThemePresetsPage extends StatelessWidget {
       _metaOf(OxThemeVariant v) {
     return switch (v) {
       OxThemeVariant.paperInk => (
-        title: '浅色纸墨',
-        tagline: '暖米棉纸 × 陶红印章 × 衬线长文阅读',
+        title: '纸墨',
+        tagline: '暖米棉纸 / 墨纸夜读 × 陶红印章 × 清晰阅读',
         sampleLine: '纸页留白间，保持克制清晰的阅读秩序。',
         contrastTag: 'AAA 14.2:1',
       ),

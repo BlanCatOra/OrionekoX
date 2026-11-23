@@ -141,12 +141,16 @@ extern "C" JNIEXPORT jint JNICALL Java_org_telegram_ox_terminalnative_TerminalPt
 extern "C" JNIEXPORT jboolean JNICALL Java_org_telegram_ox_terminalnative_TerminalPty_echoNative(JNIEnv* env,jclass,jint fd){termios s{};if(tcgetattr(fd,&s)<0){fail(env,"read terminal echo mode");return true;}return (s.c_lflag&ECHO)!=0;}
 
 struct Terminal {
+    struct HistoryRow {
+        std::vector<VTermScreenCell> cells;
+        bool continuation = false;
+    };
     VTerm* vt;
     VTermScreen* screen;
     VTermPos cursor{};
     bool visible=true,alternate=false;
     int historyLimit,scrollTotal=0;
-    std::deque<std::vector<VTermScreenCell>> history;
+    std::deque<HistoryRow> history;
     std::string output;
     Terminal(int rows,int cols,int limit):historyLimit(limit){
         vt=vterm_new(rows,cols);screen=vterm_obtain_screen(vt);vterm_set_utf8(vt,1);
@@ -156,11 +160,12 @@ struct Terminal {
             [](VTermPos p,VTermPos,int visible,void* u){auto t=static_cast<Terminal*>(u);t->cursor=p;t->visible=visible;return 1;},
             [](VTermProp prop,VTermValue* value,void* u){auto t=static_cast<Terminal*>(u);if(prop==VTERM_PROP_CURSORVISIBLE)t->visible=value->boolean;if(prop==VTERM_PROP_ALTSCREEN)t->alternate=value->boolean;return 1;},
             nullptr,nullptr,
-            [](int cols,const VTermScreenCell* cells,void* u){auto t=static_cast<Terminal*>(u);if(!t->alternate){t->history.emplace_back(cells,cells+cols);t->scrollTotal++;int cap=std::min(t->historyLimit,std::max(1,250000/std::max(cols,1)));while(static_cast<int>(t->history.size())>cap)t->history.pop_front();}return 1;},
-            [](int cols,VTermScreenCell* cells,void* u){auto t=static_cast<Terminal*>(u);if(t->history.empty())return 0;auto line=t->history.back();t->history.pop_back();memset(cells,0,cols*sizeof(*cells));for(int i=0;i<cols;i++){cells[i].width=1;vterm_state_get_default_colors(vterm_obtain_state(t->vt),&cells[i].fg,&cells[i].bg);}std::copy_n(line.begin(),std::min(cols,static_cast<int>(line.size())),cells);return 1;},
-            [](void* u){static_cast<Terminal*>(u)->history.clear();return 1;},nullptr
+            [](int cols,const VTermScreenCell* cells,void* u){auto t=static_cast<Terminal*>(u);if(!t->alternate){t->history.push_back(HistoryRow{std::vector<VTermScreenCell>(cells,cells+cols),false});t->scrollTotal++;int cap=std::min(t->historyLimit,std::max(1,250000/std::max(cols,1)));while(static_cast<int>(t->history.size())>cap)t->history.pop_front();}return 1;},
+            [](int cols,VTermScreenCell* cells,void* u){auto t=static_cast<Terminal*>(u);if(t->history.empty())return 0;auto row=std::move(t->history.back());t->history.pop_back();memset(cells,0,cols*sizeof(*cells));for(int i=0;i<cols;i++){cells[i].width=1;vterm_state_get_default_colors(vterm_obtain_state(t->vt),&cells[i].fg,&cells[i].bg);}std::copy_n(row.cells.begin(),std::min(cols,static_cast<int>(row.cells.size())),cells);return 1;},
+            [](void* u){static_cast<Terminal*>(u)->history.clear();return 1;},
+            [](int cols,const VTermScreenCell* cells,bool continuation,void* u){auto t=static_cast<Terminal*>(u);if(!t->alternate){t->history.push_back(HistoryRow{std::vector<VTermScreenCell>(cells,cells+cols),continuation});t->scrollTotal++;int cap=std::min(t->historyLimit,std::max(1,250000/std::max(cols,1)));while(static_cast<int>(t->history.size())>cap)t->history.pop_front();}return 1;}
         };
-        vterm_screen_set_callbacks(screen,&callbacks,this);vterm_screen_enable_altscreen(screen,1);vterm_screen_enable_reflow(screen,true);
+        vterm_screen_set_callbacks(screen,&callbacks,this);vterm_screen_callbacks_has_pushline4(screen);vterm_screen_enable_altscreen(screen,1);vterm_screen_enable_reflow(screen,true);
         VTermColor fg,bg;vterm_color_rgb(&fg,245,245,247);vterm_color_rgb(&bg,28,30,34);vterm_screen_set_default_colors(screen,&fg,&bg);vterm_screen_reset(screen,1);
     }
     ~Terminal(){vterm_free(vt);}
@@ -172,19 +177,29 @@ struct Terminal {
         if(cols<1)cols=1;if(cols>1000)cols=1000;
         int oldRows,oldCols;vterm_get_size(vt,&oldRows,&oldCols);
         if(oldCols!=cols){
-            std::deque<std::vector<VTermScreenCell>> reflowed;
+            std::deque<HistoryRow> reflowed;
             VTermScreenCell blank{};blank.width=1;vterm_state_get_default_colors(vterm_obtain_state(vt),&blank.fg,&blank.bg);
-            for(const auto& line:history){
-                size_t end=line.size();while(end&&line[end-1].chars[0]==0)end--;
-                std::vector<VTermScreenCell> current(cols,blank);int col=0;
-                for(size_t i=0;i<end;i++){
-                    if(line[i].chars[0]==0xffffffff)continue;
-                    int width=line[i].width==2?2:1;
-                    if(col+width>cols){reflowed.push_back(current);current.assign(cols,blank);col=0;}
-                    current[col]=line[i];col++;
-                    if(width==2){current[col]=i+1<line.size()?line[i+1]:blank;current[col].chars[0]=0xffffffff;current[col].width=0;col++;}
+            size_t idx=0;
+            while(idx<history.size()){
+                std::vector<VTermScreenCell> logical;
+                bool startCont=history[idx].continuation;
+                do {
+                    const auto& seg=history[idx].cells;
+                    bool nextContinues=(idx+1<history.size()&&history[idx+1].continuation);
+                    size_t end=seg.size();
+                    if(!nextContinues){while(end&&seg[end-1].chars[0]==0)end--;}
+                    for(size_t i=0;i<end;i++)logical.push_back(seg[i]);
+                    idx++;
+                } while(idx<history.size()&&history[idx].continuation);
+                std::vector<VTermScreenCell> current(cols,blank);int col=0;bool cont=startCont;
+                for(size_t i=0;i<logical.size();i++){
+                    if(logical[i].chars[0]==0xffffffff)continue;
+                    int width=logical[i].width==2?2:1;
+                    if(col+width>cols){reflowed.push_back(HistoryRow{std::move(current),cont});current.assign(cols,blank);col=0;cont=true;}
+                    current[col]=logical[i];col++;
+                    if(width==2){current[col]=i+1<logical.size()?logical[i+1]:blank;current[col].chars[0]=0xffffffff;current[col].width=0;col++;}
                 }
-                reflowed.push_back(current);
+                reflowed.push_back(HistoryRow{std::move(current),cont});
             }
             history.swap(reflowed);
             int cap=std::min(historyLimit,std::max(1,250000/cols));while(static_cast<int>(history.size())>cap)history.pop_front();
@@ -194,7 +209,7 @@ struct Terminal {
     std::string transcript(){
         int rows,cols;vterm_get_size(vt,&rows,&cols);std::string out;
         for(int r=0;r<static_cast<int>(history.size())+rows;r++){
-            std::string line;int width=r<static_cast<int>(history.size())?history[r].size():cols;
+            std::string line;int width=r<static_cast<int>(history.size())?static_cast<int>(history[r].cells.size()):cols;
             for(int c=0;c<width;c++){auto value=cell(r,c);if(value.chars[0]==0xffffffff)continue;if(value.chars[0]==0)line+=' ';else for(uint32_t cp:value.chars){if(!cp||cp==0xffffffff)break;utf8(line,cp);}}
             while(!line.empty()&&line.back()==' ')line.pop_back();out+=line;out+='\n';
         }
@@ -203,7 +218,7 @@ struct Terminal {
     VTermScreenCell cell(int line,int col) {
         VTermScreenCell value{};
         value.width=1;vterm_state_get_default_colors(vterm_obtain_state(vt),&value.fg,&value.bg);
-        if(line<static_cast<int>(history.size())){auto& row=history[line];if(col<static_cast<int>(row.size()))value=row[col];}
+        if(line<static_cast<int>(history.size())){auto& row=history[line].cells;if(col<static_cast<int>(row.size()))value=row[col];}
         else vterm_screen_get_cell(screen,{line-static_cast<int>(history.size()),col},&value);
         // libvterm accepts historical 5/6-byte UTF-8 as well. JNI and Android
         // accept Unicode scalar values only; retain the wide-cell sentinel.

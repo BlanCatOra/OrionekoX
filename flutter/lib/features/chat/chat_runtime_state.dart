@@ -586,6 +586,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   static const int _maxToolRounds = 6;
 
   final OxAppProviders? _appProviders;
+  OxAppProviders? get appProviders => _appProviders;
   final OxPersistenceService? _persistence;
   final OxChatStreamService _streamService;
   final OxHarnessService _harnessService;
@@ -982,11 +983,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     } while (sessions.any((s) => s.id == candidate));
     final id = candidate;
     final targetAgentId = agentId ?? _appProviders?.currentAgentId ?? 'ox';
+    final baseTitle = title.trim().isEmpty ? '新会话' : title.trim();
+    final uniqueTitle = _deduplicateSessionTitle(baseTitle);
     sessions.insert(
       0,
       OxChatSessionMeta(
         id: id,
-        title: title.trim().isEmpty ? '新会话' : title.trim(),
+        title: uniqueTitle,
         agentId: targetAgentId,
         updatedAt: '刚刚',
         modelOverride: modelOverride,
@@ -1788,37 +1791,131 @@ class OxChatRuntimeController extends ChangeNotifier {
   String? get lastHarnessStatus => _lastHarnessStatus;
 
   /// 对当前会话的早期历史执行本地摘要压缩，保留最近 [keepRecent] 条完整消息。
+  /// 为重复会话名称自动追加递增编号（如「新会话」→「新会话 (2)」→「新会话 (3)」）。
+  String _deduplicateSessionTitle(String base) {
+    final existing = sessions.map((s) => s.title.trim()).toSet();
+    if (!existing.contains(base)) return base;
+    var n = 2;
+    while (existing.contains('$base ($n)')) {
+      n++;
+    }
+    return '$base ($n)';
+  }
+
+  /// 参考 Pi / OpenCode 的结构化上下文压缩提示词（用于调用上游模型提炼历史交接摘要）。
+  static const String structuredCompactionSystemPrompt = '''
+你正在执行长对话的结构化上下文压缩（Context Compaction）。请将较早的对话提炼为高信噪比的续接摘要，严格按以下六个章节输出，保留关键路径、参数、错误码与用户决策，不要编造未发生的信息：
+### 1. 目标（Goal）
+### 2. 约束与偏好（Constraints & Preferences）
+### 3. 已完成进展（Progress）
+### 4. 关键决策与上下文（Key Decisions & Critical Context）
+### 5. 涉及工具与文件（Tool & File Operations）
+### 6. 下一步（Next Steps）
+''';
+
+  /// 构造结构化交接摘要文本（离线/确定性提取，严格遵循 Goal / Constraints / Progress / Decisions / Tools / Next Steps 结构）。
+  String _buildStructuredCompactionSummary(List<OxChatMessage> older) {
+    final userTurns = <String>[];
+    final assistantTurns = <String>[];
+    final toolOps = <String>[];
+    final filePaths = <String>{};
+    final pathRx = RegExp(r'(?:/[\w.\-]+){2,}|[\w.\-/]+\.(?:dart|kt|java|md|json|yaml|yml|ts|js|py|sh)');
+
+    for (final m in older) {
+      final clean = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (clean.isNotEmpty) {
+        final preview = clean.length > 140 ? '${clean.substring(0, 140)}…' : clean;
+        if (m.isUser) {
+          userTurns.add(preview);
+        } else {
+          assistantTurns.add(preview);
+        }
+        for (final match in pathRx.allMatches(m.text)) {
+          final p = match.group(0);
+          if (p != null && p.length <= 80) filePaths.add(p);
+        }
+      }
+      for (final tc in m.toolChain) {
+        final status = tc.isError || !tc.success ? '失败' : '完成';
+        toolOps.add('${tc.toolName}（$status）');
+      }
+    }
+
+    final buf = StringBuffer('【结构化上下文压缩摘要 · 共收拢 ${older.length} 条历史消息】\n\n');
+    buf.writeln('### 1. 目标（Goal）');
+    if (userTurns.isNotEmpty) {
+      buf.writeln('- ${userTurns.first}');
+    } else {
+      buf.writeln('- 继续当前会话任务');
+    }
+    buf.writeln();
+    buf.writeln('### 2. 约束与偏好（Constraints & Preferences）');
+    if (userTurns.length > 1) {
+      for (final t in userTurns.skip(1).take(3)) {
+        buf.writeln('- $t');
+      }
+    } else {
+      buf.writeln('- 沿用既定会话要求');
+    }
+    buf.writeln();
+    buf.writeln('### 3. 已完成进展（Progress）');
+    if (assistantTurns.isNotEmpty) {
+      for (final a in assistantTurns.take(3)) {
+        buf.writeln('- $a');
+      }
+    } else {
+      buf.writeln('- 暂无已记录回复');
+    }
+    buf.writeln();
+    buf.writeln('### 4. 关键决策与上下文（Key Decisions & Critical Context）');
+    if (assistantTurns.length > 1) {
+      buf.writeln('- 最新阶段结论：${assistantTurns.last}');
+    } else {
+      buf.writeln('- 保留后续最近原文以维持精确上下文');
+    }
+    if (toolOps.isNotEmpty || filePaths.isNotEmpty) {
+      buf.writeln();
+      buf.writeln('### 5. 涉及工具与文件（Tool & File Operations）');
+      if (toolOps.isNotEmpty) {
+        buf.writeln('- 工具调用：${toolOps.take(8).join('、')}');
+      }
+      if (filePaths.isNotEmpty) {
+        buf.writeln('- 关联路径：${filePaths.take(8).join('、')}');
+      }
+    }
+    buf.writeln();
+    buf.writeln('### 6. 下一步（Next Steps）');
+    buf.writeln('- 基于以上摘要与下方保留的最近原文继续推进当前工作。');
+    return buf.toString().trim();
+  }
+
+  /// 参考 Pi / OpenCode 的结构化上下文压缩：将早于最近 [keepRecent] 条的历史归档为结构化交接摘要块。
   ({bool ok, String message, int removedCount}) compactLocalSessionHistory({
-    int keepRecent = 4,
+    int? keepRecent,
   }) {
+    final effectiveKeep =
+        (keepRecent ?? _appProviders?.compactKeepRecent ?? 6).clamp(2, 30);
     if (_activeOperationToken != null) {
       return (ok: false, message: '当前有生成任务进行中，请稍后再压缩。', removedCount: 0);
     }
     final sid = activeSessionId;
     final list = _sessionMessages[sid];
-    if (list == null || list.length <= keepRecent) {
+    if (list == null || list.length <= effectiveKeep) {
       return (
         ok: false,
-        message: '当前会话消息不超过 $keepRecent 条，无需压缩。',
+        message: '当前会话消息不超过 $effectiveKeep 条，无需压缩。',
         removedCount: 0,
       );
     }
-    final cut = list.length - keepRecent;
+    final cut = list.length - effectiveKeep;
     final older = list.sublist(0, cut);
     final recent = list.sublist(cut);
-    final buf = StringBuffer('【已压缩历史上下文摘要（共 $cut 条）】\n');
-    for (final m in older) {
-      final role = m.isUser ? '用户' : '助手';
-      final clean = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-      if (clean.isEmpty) continue;
-      final preview = clean.length > 90 ? '${clean.substring(0, 90)}…' : clean;
-      buf.writeln('- $role：$preview');
-    }
+    final summaryText = _buildStructuredCompactionSummary(older);
     final summaryMsg = OxChatMessage(
       id: 'compact_${DateTime.now().millisecondsSinceEpoch}',
       isUser: false,
-      text: buf.toString().trim(),
-      rawMarkdown: buf.toString().trim(),
+      text: summaryText,
+      rawMarkdown: summaryText,
       deliveryState: 'sent',
     );
     _sessionMessages[sid] = <OxChatMessage>[summaryMsg, ...recent];
@@ -1826,7 +1923,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
     return (
       ok: true,
-      message: '已将较早的 $cut 条消息压缩为 1 条摘要，保留最近 $keepRecent 条完整上下文。',
+      message: '已按结构化交接格式收拢 $cut 条历史，保留最近 $effectiveKeep 条原文。',
       removedCount: cut,
     );
   }

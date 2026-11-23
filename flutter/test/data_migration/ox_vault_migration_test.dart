@@ -563,6 +563,9 @@ void main() {
           vaultClient: vault,
         );
         final providers = OxAppProviders(persistence: persistence);
+        providers.upsertProvider(
+          providers.providers.first.copyWith(userAdded: true),
+        );
         addTearDown(providers.dispose);
 
         await pumpThemed(
@@ -681,6 +684,9 @@ void main() {
           vaultClient: vault,
         );
         final providers = OxAppProviders(persistence: persistence);
+        providers.upsertProvider(
+          providers.providers.first.copyWith(userAdded: true),
+        );
         addTearDown(providers.dispose);
 
         Future<void> scrollDown() async {
@@ -957,6 +963,9 @@ void main() {
           ),
         ))!;
         final providers = OxAppProviders(persistence: persistence);
+        providers.upsertProvider(
+          providers.providers.first.copyWith(userAdded: true),
+        );
         addTearDown(providers.dispose);
 
         await pumpThemed(tester, providers, BackupPage(providers: providers));

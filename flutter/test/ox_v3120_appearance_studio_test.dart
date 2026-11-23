@@ -64,10 +64,13 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('TypographyMotionPanel 一键切换「舒朗阅读」并显示「恢复默认」', (
+    testWidgets('TypographyMotionPanel 无多余排版预设且支持刷新率切换与恢复默认', (
       tester,
     ) async {
-      var cfg = const OxAppearanceConfig();
+      var cfg = const OxAppearanceConfig(
+        fontScale: 1.15,
+        lineHeight: 1.75,
+      );
       await tester.pumpWidget(
         StatefulBuilder(
           builder: (ctx, setState) {
@@ -93,15 +96,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('舒朗阅读'));
-      await tester.pumpAndSettle();
-      expect(cfg.fontScale, closeTo(1.15, 0.001));
-      expect(cfg.lineHeight, closeTo(1.75, 0.001));
+      // 已移除多余预设标签，改用纯滑块微调与恢复默认
+      expect(find.text('舒朗阅读'), findsNothing);
+      expect(find.text('紧凑工作'), findsNothing);
+      expect(find.text('字号缩放'), findsOneWidget);
       expect(find.text('恢复默认'), findsOneWidget);
 
       await tester.tap(find.text('恢复默认'));
       await tester.pumpAndSettle();
       expect(cfg.fontScale, closeTo(1.0, 0.001));
+      expect(cfg.lineHeight, closeTo(1.6, 0.001));
       expect(tester.takeException(), isNull);
     });
 

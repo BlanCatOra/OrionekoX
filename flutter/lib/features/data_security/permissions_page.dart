@@ -1,13 +1,16 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:orionekox/app/ox_providers.dart';
 
 class PermissionsPage extends StatefulWidget {
   const PermissionsPage({super.key, this.providers});
 
-  /// 共享状态；传入后读写真实权限开关。
+  /// 共享状态；传入后读写真实权限开关与系统通道状态。
   final OxAppProviders? providers;
 
   @override
@@ -15,7 +18,6 @@ class PermissionsPage extends StatefulWidget {
 }
 
 class _PermissionsPageState extends State<PermissionsPage> {
-  /// 本地演示值；有 providers 时以全局状态为准。
   bool _fsWrite = false;
   bool _netAccess = true;
   bool _execCmd = false;
@@ -36,13 +38,8 @@ class _PermissionsPageState extends State<PermissionsPage> {
     if (mounted) setState(() {});
   }
 
-  /// 写入工作区文件：有 providers 时读真实状态。
   bool get _fsWriteValue => widget.providers?.permFsWrite ?? _fsWrite;
-
-  /// 访问外部网络：有 providers 时读真实状态。
   bool get _netAccessValue => widget.providers?.permNetAccess ?? _netAccess;
-
-  /// 执行终端命令：有 providers 时读真实状态。
   bool get _execCmdValue => widget.providers?.permExecCmd ?? _execCmd;
 
   void _setFsWrite(bool v) {
@@ -72,33 +69,190 @@ class _PermissionsPageState extends State<PermissionsPage> {
     setState(() => _execCmd = v);
   }
 
+  Future<void> _openWirelessAdbSheet() async {
+    final p = widget.providers;
+    final initial = p?.wirelessPairing.hasTarget == true
+        ? p!.wirelessPairing.target
+        : '';
+    await OxSheet.show<void>(
+      context,
+      title: '无线调试配对',
+      child: OxModalControllers(
+        create: () => [
+          TextEditingController(text: initial),
+          TextEditingController(),
+        ],
+        builder: (ctx, ctrls) {
+          final endpointCtrl = ctrls[0];
+          final codeCtrl = ctrls[1];
+          var busy = false;
+          String feedback = '';
+          bool isErr = false;
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              final t = OxThemeScope.of(ctx);
+              final sp = t.spacing;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '在系统「开发者选项 → 无线调试 → 使用配对码配对设备」中查看本机 IP:端口 与 6 位配对码。',
+                    style: t.typography.bodyMuted,
+                  ),
+                  SizedBox(height: sp.sm),
+                  OxTextField(
+                    label: 'IP 地址与端口',
+                    hint: '例如 127.0.0.1:37123 或本机局域网 IP:端口',
+                    controller: endpointCtrl,
+                    mono: true,
+                  ),
+                  SizedBox(height: sp.sm),
+                  OxTextField(
+                    label: '6 位无线调试配对码',
+                    hint: '6 位数字',
+                    controller: codeCtrl,
+                    mono: true,
+                    keyboardType: TextInputType.number,
+                  ),
+                  if (feedback.isNotEmpty) ...[
+                    SizedBox(height: sp.xs),
+                    Text(
+                      feedback,
+                      style: t.typography.bodyMuted.copyWith(
+                        color: isErr ? t.colors.danger : t.colors.success,
+                      ),
+                    ),
+                  ],
+                  SizedBox(height: sp.md),
+                  OxButton(
+                    label: busy ? '正在校验…' : '验证并保存配对',
+                    expanded: true,
+                    busy: busy,
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            final raw = endpointCtrl.text.trim();
+                            final colon = raw.lastIndexOf(':');
+                            final host = colon > 0 ? raw.substring(0, colon).trim() : '';
+                            final port = colon > 0
+                                ? int.tryParse(raw.substring(colon + 1).trim())
+                                : null;
+                            final code = codeCtrl.text.trim();
+                            if (host.isEmpty ||
+                                port == null ||
+                                port <= 0 ||
+                                port > 65535) {
+                              setSheetState(() {
+                                isErr = true;
+                                feedback = '请按 IP:端口 格式输入有效地址';
+                              });
+                              return;
+                            }
+                            if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+                              setSheetState(() {
+                                isErr = true;
+                                feedback = '请输入完整的 6 位数字配对码';
+                              });
+                              return;
+                            }
+                            setSheetState(() {
+                              busy = true;
+                              isErr = false;
+                              feedback = '正在连接 $host:$port…';
+                            });
+                            Socket? sock;
+                            try {
+                              sock = await Socket.connect(
+                                host,
+                                port,
+                                timeout: const Duration(seconds: 3),
+                              );
+                              await sock.close();
+                              p?.markWirelessPaired(host, port);
+                              p?.markWirelessConnected();
+                              if (ctx.mounted) {
+                                Navigator.of(ctx).pop();
+                              }
+                            } catch (e) {
+                              setSheetState(() {
+                                busy = false;
+                                isErr = true;
+                                feedback = '无法连通 $host:$port，请确认无线调试窗口处于打开状态。';
+                              });
+                            } finally {
+                              sock?.destroy();
+                            }
+                          },
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
+    final p = widget.providers;
+    final pairing = p?.wirelessPairing;
+    final permMode = p?.toolPermissionMode ?? OxToolPermissionMode.readOnly;
+
     return OxPageScaffold(
-      title: 'Agent 权限管理',
-      subtitle: '按能力粒度授权 · 最小权限隔离',
+      title: '权限与系统通道',
+      subtitle: 'Agent 能力授权 · 无线调试与 Shizuku',
       children: [
         const OxStatusBanner(
-          title: '能力隔离与审批边界',
+          title: '最小权限与安全边界',
           message:
-              '默认只读：未显式开启的能力一律拦截，改动即时持久化至本机。\n'
-              '高危防护：即使开启终端命令，涉及写盘与删除的高危调用仍会要求二次确认。',
+              '默认只读：未显式开启的能力一律拦截；涉及写盘与删除的高危调用会要求确认。',
           tone: OxStatusTone.info,
         ),
         SizedBox(height: sp.md),
-        Text(
-          '全局能力开关',
-          style: t.typography.label.copyWith(
-            fontSize: t.typography.sp(13.0, max: 17.9),
-            fontWeight: FontWeight.w600,
-            color: c.contentPrimary.withValues(alpha: 0.86),
-            letterSpacing: 0.35,
+        if (p != null) ...[
+          const OxSectionHeader(title: '工具权限等级'),
+          OxCard(
+            padding: EdgeInsets.all(sp.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OxChoiceChipGroup<OxToolPermissionMode>(
+                  scrollable: false,
+                  compact: true,
+                  items: const [
+                    OxSegmentItem(
+                      value: OxToolPermissionMode.readOnly,
+                      label: '只读',
+                    ),
+                    OxSegmentItem(
+                      value: OxToolPermissionMode.workspaceFull,
+                      label: '工作区内完全',
+                    ),
+                    OxSegmentItem(
+                      value: OxToolPermissionMode.full,
+                      label: '完全',
+                    ),
+                    OxSegmentItem(
+                      value: OxToolPermissionMode.custom,
+                      label: '自定义',
+                    ),
+                  ],
+                  selectedValue: permMode,
+                  onChanged: (mode) {
+                    p.setToolPermissionMode(mode);
+                  },
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
+          SizedBox(height: sp.md),
+        ],
+        const OxSectionHeader(title: '全局能力开关'),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
@@ -150,30 +304,55 @@ class _PermissionsPageState extends State<PermissionsPage> {
           ),
         ),
         SizedBox(height: sp.md),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Icon(
-                Icons.shield_outlined,
-                size: 15,
-                color: c.contentSecondary,
+        const OxSectionHeader(title: '系统调试与提权通道'),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
+                leading: Icon(
+                  Icons.wifi_tethering_rounded,
+                  size: 20,
+                  color: pairing?.state == OxWirelessState.connected
+                      ? c.statusSuccess
+                      : c.contentSecondary,
+                ),
+                title: '无线调试配对',
+                subtitle: pairing?.hasTarget == true
+                    ? '${pairing!.target} · ${pairing.state.label}'
+                    : '通过系统无线调试配对码建立本机调试通道',
+                showChevron: true,
+                onTap: _openWirelessAdbSheet,
               ),
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                '系统级 Shizuku 授权需在 Android 开发者选项内单独完成；权限变更立即对全部活跃会话生效。',
-                style: t.typography.bodyMuted.copyWith(
-                  fontSize: t.typography.sp(12.5, max: 17.2),
-                  height: 1.55,
+              OxListTile(
+                leading: Icon(
+                  Icons.admin_panel_settings_outlined,
+                  size: 20,
                   color: c.contentSecondary,
                 ),
+                title: 'Shizuku 系统权限通道',
+                subtitle: '用于无需 Root 的系统级能力授权，需在 Shizuku 应用中批准',
+                showDivider: false,
+                trailing: const OxBadge(
+                  label: '按需授权',
+                  tone: OxBadgeTone.neutral,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
+        if (pairing?.hasTarget == true) ...[
+          SizedBox(height: sp.xs),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OxButton(
+              label: '清除无线调试记录',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () => p?.clearWirelessPairing(),
+            ),
+          ),
+        ],
       ],
     );
   }

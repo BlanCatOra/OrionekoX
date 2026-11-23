@@ -94,4 +94,20 @@ class OxProviderRegistry {
   static String displayNameOf(String? protocolId) {
     return resolve(protocolId).displayName;
   }
+
+  /// 返回无截断、无省略号的紧凑标准协议标签（供移动端双列按钮完整展示）。
+  static String shortDisplayNameOf(String? protocolId) {
+    switch (resolve(protocolId).id) {
+      case 'openai':
+        return 'OpenAI Chat';
+      case 'openai-responses':
+        return 'OpenAI Responses';
+      case 'anthropic':
+        return 'Anthropic';
+      case 'gemini':
+        return 'Gemini';
+      default:
+        return 'OpenAI Chat';
+    }
+  }
 }

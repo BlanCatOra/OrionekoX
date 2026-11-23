@@ -140,7 +140,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('偏好'), findsOneWidget);
-      expect(find.text('模型与智能体'), findsOneWidget);
+      expect(find.text('模型与 Agent'), findsOneWidget);
       expect(find.text('工作空间与数据'), findsOneWidget);
 
       final settingsScroll = find.byType(Scrollable).first;
@@ -167,7 +167,7 @@ void main() {
       await tester.tap(find.byType(OxTopBarBackAction).last);
       await tester.pumpAndSettle();
       expect(find.byType(DiagnosticsPage), findsNothing);
-      expect(find.text('模型与智能体'), findsOneWidget);
+      expect(find.text('模型与 Agent'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();
@@ -364,7 +364,7 @@ void main() {
         find.byType(OxSegmentedControl<OxThemeVariant>),
         findsOneWidget,
       );
-      expect(find.text('浅色纸墨'), findsWidgets);
+      expect(find.text('纸墨'), findsWidgets);
       expect(find.text('深色玻璃'), findsWidgets);
       expect(find.text('深色终端'), findsWidgets);
       expect(tester.takeException(), isNull);
@@ -376,6 +376,9 @@ void main() {
 
     testWidgets('模型接入页默认收起协议与高级参数，点击后展开协议选项与请求超时', (tester) async {
       final providers = OxAppProviders();
+      providers.upsertProvider(
+        providers.providers.first.copyWith(userAdded: true),
+      );
       await tester.pumpWidget(
         MaterialApp(
           theme: OxThemes.toMaterialTheme(OxThemes.paperInk),
@@ -391,14 +394,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('协议与高级参数'), findsOneWidget);
-      expect(find.text('Anthropic Messages'), findsNothing);
+      expect(find.text('Anthropic'), findsNothing);
 
       final toggle = find.text('协议与高级参数');
       await tester.ensureVisible(toggle);
       await tester.tap(toggle);
       await tester.pumpAndSettle();
 
-      expect(find.text('Anthropic Messages'), findsWidgets);
+      expect(find.text('Anthropic'), findsWidgets);
       expect(find.text('请求超时'), findsWidgets);
       expect(tester.takeException(), isNull);
 

@@ -8,6 +8,7 @@ import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_unsaved_guard.dart';
+import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 
 /// 供 OxShell 向下传递二级路由返回回调，使 OxPageScaffold 及自建顶栏页在壳内也能显示返回箭头。
 class OxShellPopScope extends InheritedWidget {
@@ -292,9 +293,13 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
             ),
     );
 
+    final hasGlobalWallpaper = OxGlobalWallpaperScope.isActive(context);
+
     return SizedBox.expand(
       child: DecoratedBox(
-        decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+        decoration: hasGlobalWallpaper
+            ? const BoxDecoration(color: Color(0x00000000))
+            : BoxDecoration(gradient: t.resolvedCanvasGradient),
         child: Scaffold(
           backgroundColor: const Color(0x00000000),
           resizeToAvoidBottomInset: false,
@@ -432,7 +437,9 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
               5,
             ),
             decoration: BoxDecoration(
-              color: c.canvas,
+              color: OxGlobalWallpaperScope.isActive(context)
+                  ? c.canvas.withValues(alpha: isScrolled ? 0.88 : 0.72)
+                  : c.canvas,
               border: Border(
                 bottom: BorderSide(
                   color: c.borderDefault.withValues(alpha: borderAlpha),

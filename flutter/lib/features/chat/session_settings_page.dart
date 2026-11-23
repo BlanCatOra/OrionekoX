@@ -2,7 +2,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -31,12 +30,63 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
   String _agentId = 'ox';
   String _memoryScope = '全局';
 
+  static const List<({String id, String group, String label, String desc})>
+      _permissionCatalog = <({
+        String id,
+        String group,
+        String label,
+        String desc,
+      })>[
+    (
+      id: 'fs_read',
+      group: '文件与工作区',
+      label: '读取工作区文件',
+      desc: '允许查看工作区目录与文本内容',
+    ),
+    (
+      id: 'fs_write_workspace',
+      group: '文件与工作区',
+      label: '写入工作区文件',
+      desc: '允许在当前工作区创建或修改文件',
+    ),
+    (
+      id: 'fs_write_all',
+      group: '文件与工作区',
+      label: '全盘文件写入',
+      desc: '允许修改工作区之外的授权路径',
+    ),
+    (
+      id: 'memory_write',
+      group: '记忆与应用',
+      label: '读写长期记忆（L0–L3）',
+      desc: '允许 Agent 写入或更新长期记忆与偏好',
+    ),
+    (
+      id: 'apps_control',
+      group: '记忆与应用',
+      label: '操控桌面应用',
+      desc: '允许读写日历、待办、倒数日与便笺',
+    ),
+    (
+      id: 'net_access',
+      group: '网络与终端',
+      label: '联网请求',
+      desc: '允许发起外部网络检索与接口请求',
+    ),
+    (
+      id: 'exec_cmd',
+      group: '网络与终端',
+      label: '执行本地终端命令',
+      desc: '允许在本地终端运行 Shell 命令',
+    ),
+  ];
+
   @override
   void initState() {
     super.initState();
     final rt = widget.runtime;
     final pv = widget.providers;
-    _titleCtrl = TextEditingController(text: rt?.activeSession.title ?? '新对话');
+    _titleCtrl = TextEditingController(text: rt?.activeSession.title ?? '新会话');
     if (rt != null) {
       _model = rt.activeSession.modelOverride;
       _agentId = rt.activeSession.agentId;
@@ -78,40 +128,143 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     );
   }
 
-  void _applyAgentBinding(OxAgentSummary nextAgent) {
-    setState(() => _agentId = nextAgent.id);
-    widget.runtime?.updateActiveSessionBinding(agentId: nextAgent.id);
-    OxToast.show(
+  Future<void> _openCustomPermissionSheet(
+    OxAppProviders pv, {
+    OxCustomPermissionProfile? editing,
+  }) async {
+    final selected = <String>{
+      ...(editing?.allowedPermissions ?? const <String>['fs_read', 'memory_write']),
+    };
+    await OxSheet.show<void>(
       context,
-      '已切换助手为 ${nextAgent.name}',
-      tone: OxToastTone.info,
-    );
-  }
-
-  bool _isToolEnabled(String toolName) {
-    final reg = widget.providers?.toolRegistry;
-    if (reg == null) return false;
-    final tool = reg.byName(toolName);
-    if (tool == null) return false;
-    return tool.enabled && tool.policy != OxToolPolicy.deny;
-  }
-
-  void _toggleTool(String toolName, bool enabled) {
-    final reg = widget.providers?.toolRegistry;
-    if (reg == null) return;
-    final existing = reg.byName(toolName);
-    if (existing == null) return;
-    reg.upsert(
-      existing.copyWith(
-        enabled: enabled,
-        policy: enabled
-            ? (existing.policy == OxToolPolicy.deny
-                ? OxToolPolicy.ask
-                : existing.policy)
-            : OxToolPolicy.deny,
+      title: editing == null ? '自定义权限方案' : '编辑权限方案',
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(text: editing?.name ?? ''),
+        ],
+        builder: (sheetCtx, ctrls) {
+          final nameCtrl = ctrls.first;
+          final t = OxThemeScope.of(sheetCtx);
+          final sp = t.spacing;
+          return StatefulBuilder(
+            builder: (innerCtx, setLocal) {
+              final groups = <String, List<({String id, String group, String label, String desc})>>{};
+              for (final item in _permissionCatalog) {
+                groups.putIfAbsent(item.group, () => []).add(item);
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OxTextField(
+                    label: '方案名称',
+                    hint: '输入自定义权限名称（如：研发审校）',
+                    controller: nameCtrl,
+                  ),
+                  SizedBox(height: sp.md),
+                  for (final entry in groups.entries) ...[
+                    Text(
+                      entry.key,
+                      style: t.typography.label.copyWith(
+                        color: t.colors.contentSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    OxCard(
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < entry.value.length; i++)
+                            OxListTile(
+                              title: entry.value[i].label,
+                              subtitle: entry.value[i].desc,
+                              showDivider: i < entry.value.length - 1,
+                              trailing: OxSwitch(
+                                value: selected.contains(entry.value[i].id),
+                                semanticLabel: entry.value[i].label,
+                                onChanged: (on) {
+                                  setLocal(() {
+                                    if (on) {
+                                      selected.add(entry.value[i].id);
+                                    } else {
+                                      selected.remove(entry.value[i].id);
+                                    }
+                                  });
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(height: sp.sm),
+                  ],
+                  SizedBox(height: sp.sm),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (editing != null) ...[
+                        OxButton(
+                          label: '删除',
+                          tone: OxButtonTone.danger,
+                          size: OxButtonSize.compact,
+                          onPressed: () {
+                            pv.deleteCustomPermissionProfile(editing.id);
+                            Navigator.of(sheetCtx).pop();
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        const Spacer(),
+                      ],
+                      OxButton(
+                        label: '取消',
+                        tone: OxButtonTone.secondary,
+                        size: OxButtonSize.compact,
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                      const SizedBox(width: 8),
+                      OxButton(
+                        label: '保存并启用',
+                        tone: OxButtonTone.primary,
+                        size: OxButtonSize.compact,
+                        onPressed: () {
+                          final name = nameCtrl.text.trim();
+                          if (name.isEmpty) {
+                            OxToast.show(
+                              sheetCtx,
+                              '请先为自定义权限命名',
+                              tone: OxToastTone.warning,
+                            );
+                            return;
+                          }
+                          pv.upsertCustomPermissionProfile(
+                            OxCustomPermissionProfile(
+                              id: editing?.id ??
+                                  'perm_${DateTime.now().millisecondsSinceEpoch}',
+                              name: name,
+                              allowedPermissions: selected.toList(),
+                            ),
+                          );
+                          Navigator.of(sheetCtx).pop();
+                          if (mounted) {
+                            setState(() {});
+                            OxToast.show(
+                              context,
+                              '已启用自定义权限「$name」',
+                              tone: OxToastTone.success,
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          );
+        },
       ),
     );
-    setState(() {});
   }
 
   Future<void> _exportConversationMarkdown() async {
@@ -130,24 +283,34 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     );
   }
 
+  String _modeDesc(OxToolPermissionMode mode, OxAppProviders pv) {
+    switch (mode) {
+      case OxToolPermissionMode.readOnly:
+        return '仅允许读取文件与检索，禁止写入与命令执行';
+      case OxToolPermissionMode.workspaceFull:
+        return '工作区内允许读写与记忆更新，外部路径与终端受限';
+      case OxToolPermissionMode.full:
+        return '允许文件读写、联网与本地终端命令完整执行';
+      case OxToolPermissionMode.custom:
+        final active = pv.customPermissionProfiles
+            .where((p) => p.id == pv.activeCustomPermissionProfileId)
+            .firstOrNull;
+        return active == null
+            ? '按需勾选具体权限并自定义命名保存'
+            : '当前方案「${active.name}」· 已授权 ${active.allowedPermissions.length} 项权限';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final c = t.colors;
     final sp = t.spacing;
     final pv = widget.providers;
     final rt = widget.runtime;
-    final agent = pv?.resolveAgent(_agentId);
-    final activeAgents = pv == null
-        ? const <OxAgentSummary>[]
-        : pv.agents.where((a) => !a.archived).toList();
     final providerModels = _resolveAvailableModels();
     final modelChoices = <String>['', ...providerModels];
-    final builtinKeys = const <({String id, String label})>[
-      (id: 'memory_add', label: '写入记忆'),
-      (id: 'desk_note_add', label: '创建应用便签'),
-      (id: 'workspace_write', label: '写入工作区文件'),
-      (id: 'shell_exec', label: '执行本地终端命令'),
-    ];
+    final keepRecent = pv?.compactKeepRecent ?? 6;
 
     return OxPageScaffold(
       title: '会话设置',
@@ -174,71 +337,13 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                     onPressed: () {
                       final trimmed = _titleCtrl.text.trim();
                       if (trimmed.isEmpty) return;
+                      FocusScope.of(context).unfocus();
                       rt?.renameActiveSession(trimmed);
                       OxToast.show(context, '已保存会话名称');
                     },
                   ),
                 ],
               ),
-              if (agent != null) ...[
-                SizedBox(height: sp.md),
-                Divider(height: 1, color: t.colors.borderSubtle),
-                SizedBox(height: sp.sm),
-                Row(
-                  children: [
-                    OxAvatar(
-                      name: agent.name,
-                      avatarSpec: agent.avatar,
-                      size: 28,
-                      isAssistant: true,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '所属智能体',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.typography.label.copyWith(
-                              color: t.colors.inkMuted,
-                            ),
-                          ),
-                          Text(
-                            agent.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.typography.body.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                if (activeAgents.length > 1) ...[
-                  SizedBox(height: sp.sm),
-                  OxChoiceChipGroup<String>(
-                    scrollable: false,
-                    compact: true,
-                    items: activeAgents
-                        .map(
-                          (a) => OxSegmentItem<String>(
-                            value: a.id,
-                            label: a.name,
-                          ),
-                        )
-                        .toList(),
-                    selectedValue: _agentId,
-                    onChanged: (id) {
-                      final picked = pv!.resolveAgent(id);
-                      _applyAgentBinding(picked);
-                    },
-                  ),
-                ],
-              ],
             ],
           ),
         ),
@@ -292,13 +397,13 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                   OxGlassSegmentOption(value: '仅本会话', label: '仅本会话'),
                 ],
                 selectedValue: _memoryScope,
-                trackTint: t.colors.surfaceSubtle,
-                trackFallbackColor: t.colors.surfaceSubtle,
-                trackBorderColor: t.colors.borderDefault,
-                activePillColor: t.colors.surfaceElevated,
-                activePillBorderColor: t.colors.borderDefault,
-                activeTextColor: t.colors.contentPrimary,
-                inactiveTextColor: t.colors.contentSecondary,
+                trackTint: c.surfaceSubtle,
+                trackFallbackColor: c.surfaceSubtle,
+                trackBorderColor: c.borderDefault,
+                activePillColor: c.surfaceElevated,
+                activePillBorderColor: c.borderDefault,
+                activeTextColor: c.contentPrimary,
+                inactiveTextColor: c.contentSecondary,
                 blurTier: t.id == 'obsidian_glass'
                     ? OxGlassBlurTier.staticBlur
                     : OxGlassBlurTier.none,
@@ -310,22 +415,88 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
         ),
         if (pv != null) ...[
           SizedBox(height: sp.md),
-          const OxSectionHeader(title: '工具权限'),
-          SizedBox(height: sp.xs),
           OxCard(
-            padding: EdgeInsets.zero,
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (var i = 0; i < builtinKeys.length; i++)
-                  OxListTile(
-                    title: builtinKeys[i].label,
-                    showDivider: i < builtinKeys.length - 1,
-                    trailing: OxSwitch(
-                      value: _isToolEnabled(builtinKeys[i].id),
-                      semanticLabel: builtinKeys[i].label,
-                      onChanged: (v) => _toggleTool(builtinKeys[i].id, v),
+                Text('工具权限', style: t.typography.sectionTitle),
+                SizedBox(height: sp.xs),
+                Text(
+                  _modeDesc(pv.toolPermissionMode, pv),
+                  style: t.typography.bodyMuted,
+                ),
+                SizedBox(height: sp.sm),
+                OxChoiceChipGroup<OxToolPermissionMode>(
+                  scrollable: false,
+                  compact: true,
+                  items: const <OxSegmentItem<OxToolPermissionMode>>[
+                    OxSegmentItem(
+                      value: OxToolPermissionMode.readOnly,
+                      label: '只读',
                     ),
+                    OxSegmentItem(
+                      value: OxToolPermissionMode.workspaceFull,
+                      label: '工作区内完全',
+                    ),
+                    OxSegmentItem(
+                      value: OxToolPermissionMode.full,
+                      label: '完全',
+                    ),
+                    OxSegmentItem(
+                      value: OxToolPermissionMode.custom,
+                      label: '自定义',
+                    ),
+                  ],
+                  selectedValue: pv.toolPermissionMode,
+                  onChanged: (mode) {
+                    if (mode == OxToolPermissionMode.custom) {
+                      if (pv.customPermissionProfiles.isEmpty) {
+                        _openCustomPermissionSheet(pv);
+                      } else {
+                        pv.setToolPermissionMode(
+                          OxToolPermissionMode.custom,
+                          customProfileId: pv.activeCustomPermissionProfileId
+                                  .isNotEmpty
+                              ? pv.activeCustomPermissionProfileId
+                              : pv.customPermissionProfiles.first.id,
+                        );
+                        setState(() {});
+                      }
+                    } else {
+                      pv.setToolPermissionMode(mode);
+                      setState(() {});
+                    }
+                  },
+                ),
+                if (pv.toolPermissionMode == OxToolPermissionMode.custom ||
+                    pv.customPermissionProfiles.isNotEmpty) ...[
+                  SizedBox(height: sp.sm),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final prof in pv.customPermissionProfiles)
+                        OxButton(
+                          label: prof.name,
+                          tone: (pv.toolPermissionMode ==
+                                      OxToolPermissionMode.custom &&
+                                  pv.activeCustomPermissionProfileId == prof.id)
+                              ? OxButtonTone.tintedCapsule
+                              : OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
+                          onPressed: () =>
+                              _openCustomPermissionSheet(pv, editing: prof),
+                        ),
+                      OxButton(
+                        label: '新建自定义权限',
+                        icon: Icons.add_rounded,
+                        tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
+                        onPressed: () => _openCustomPermissionSheet(pv),
+                      ),
+                    ],
                   ),
+                ],
               ],
             ),
           ),
@@ -342,9 +513,58 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                 ),
                 SizedBox(height: sp.xs),
                 Text(
-                  '支持一键复制整段 Markdown 或保留最近 4 条压缩上下文。',
+                  '一键导出或保留最近 $keepRecent 条压缩上下文',
                   style: t.typography.bodyMuted,
                 ),
+                if (pv != null) ...[
+                  SizedBox(height: sp.sm),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '压缩保留原文条数',
+                          style: t.typography.body,
+                        ),
+                      ),
+                      OxSpringStepper(
+                        value: keepRecent,
+                        min: 2,
+                        max: 30,
+                        step: 1,
+                        formatValue: (v) => '$v 条',
+                        surfaceColor: c.surfaceSubtle,
+                        buttonColor: c.surface,
+                        borderColor: c.borderDefault,
+                        foregroundColor: c.contentPrimary,
+                        accentColor: c.brandPrimary,
+                        disabledColor: c.contentSecondary.withValues(alpha: 0.35),
+                        valueStyle: t.typography.mono.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                        minValueWidth: 58,
+                        semanticLabel: '压缩保留原文条数',
+                        onValueTap: () async {
+                          final edited = await OxDialog.promptInt(
+                            context,
+                            title: '压缩保留原文条数',
+                            initialValue: keepRecent,
+                            min: 2,
+                            max: 30,
+                            unit: '条',
+                          );
+                          if (edited != null && mounted) {
+                            pv.updateCompactKeepRecent(edited);
+                            setState(() {});
+                          }
+                        },
+                        onChanged: (next) {
+                          pv.updateCompactKeepRecent(next);
+                          setState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ],
                 SizedBox(height: sp.sm),
                 Wrap(
                   spacing: 8,
@@ -364,9 +584,10 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                       size: OxButtonSize.compact,
                       onPressed: () {
                         final res = rt.compactLocalSessionHistory(
-                          keepRecent: 4,
+                          keepRecent: keepRecent,
                         );
                         OxToast.show(context, res.message);
+                        setState(() {});
                       },
                     ),
                   ],

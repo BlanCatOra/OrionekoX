@@ -1,3 +1,6 @@
+import 'dart:async' show unawaited;
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -5,14 +8,10 @@ import 'package:orionekox/core/services/settings/ox_secret_mask.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
-/// 凭据管理。
-///
-/// 列出真实 Provider 配置里已设置的密钥，只显示脱敏后的首尾字符。
-/// 未传 providers 时退回两条演示条目，不暴露任何真实值。
+/// 凭据管理：支持查看 Provider 脱敏密钥与手动添加/管理自定义安全凭据。
 class CredentialsPage extends StatefulWidget {
   const CredentialsPage({super.key, this.providers});
 
-  /// 共享状态；传入后读真实 Provider 凭据。
   final OxAppProviders? providers;
 
   @override
@@ -36,11 +35,76 @@ class _CredentialsPageState extends State<CredentialsPage> {
     if (mounted) setState(() {});
   }
 
-  /// 演示条目：仅在没有 providers 时使用。
-  static const List<(String, String)> _demo = <(String, String)>[
-    ('Google Gemini Key', 'AIza••••7F2A'),
-    ('Anthropic Key', 'sk-ant••••91C0'),
-  ];
+  Future<void> _openAddSheet() async {
+    final pv = widget.providers;
+    if (pv == null) return;
+    await OxSheet.show<void>(
+      context,
+      title: '添加凭据',
+      child: OxModalControllers(
+        create: () => <TextEditingController>[
+          TextEditingController(),
+          TextEditingController(text: '通用令牌'),
+          TextEditingController(),
+        ],
+        builder: (ctx, ctrls) {
+          final nameCtrl = ctrls[0];
+          final scopeCtrl = ctrls[1];
+          final secretCtrl = ctrls[2];
+          final sp = OxThemeScope.of(ctx).spacing;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OxTextField(
+                label: '凭据名称',
+                hint: '例如：SSH 密码 / 仓库令牌',
+                controller: nameCtrl,
+              ),
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: '用途分类',
+                controller: scopeCtrl,
+              ),
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: '密钥或密码',
+                controller: secretCtrl,
+                mono: true,
+                obscureText: true,
+              ),
+              SizedBox(height: sp.md),
+              OxButton(
+                label: '保存凭据',
+                expanded: true,
+                onPressed: () {
+                  final name = nameCtrl.text.trim();
+                  final secret = secretCtrl.text.trim();
+                  if (name.isEmpty || secret.isEmpty) return;
+                  pv.addCustomVaultEntry(
+                    OxCustomVaultEntry(
+                      id: 'vault_${DateTime.now().millisecondsSinceEpoch}',
+                      name: name,
+                      scope: scopeCtrl.text.trim().isEmpty
+                          ? '通用令牌'
+                          : scopeCtrl.text.trim(),
+                      secret: secret,
+                      updatedAt: DateTime.now()
+                          .toIso8601String()
+                          .substring(0, 16)
+                          .replaceFirst('T', ' '),
+                    ),
+                  );
+                  Navigator.of(ctx).pop();
+                  OxToast.show(context, '已保存「$name」', tone: OxToastTone.success);
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -61,85 +125,45 @@ class _CredentialsPageState extends State<CredentialsPage> {
             )
             .toList() ??
         const <OxAgentSummary>[];
-    final totalCount = configured.length + agentCreds.length;
+    final customEntries =
+        providers?.customVaultEntries ?? const <OxCustomVaultEntry>[];
+    final totalCount =
+        configured.length + agentCreds.length + customEntries.length;
     final vaultError = providers?.lastCredentialError;
 
-    final entries = providers == null
-        ? _demo
-            .map((e) => (title: e.$1, subtitle: '${e.$2} · 演示数据', tag: '演示'))
-            .toList()
-        : <({String title, String subtitle, String tag})>[
-            ...configured.map(
-              (p) => (
-                title: p.name,
-                subtitle: '${maskSecret(p.apiKey)} · ${p.selectedModel}',
-                tag: '模型服务商',
-              ),
-            ),
-            ...agentCreds.map((a) {
-              final secret = hasSecret(a.harnessToken)
-                  ? a.harnessToken
-                  : (hasSecret(a.harnessKeyPool)
-                      ? a.harnessKeyPool
-                      : a.harnessCustomHeaders);
-              return (
-                title: '${a.name} (${a.harness})',
-                subtitle: '${maskSecret(secret)} · 桥接凭据',
-                tag: '桥接服务',
-              );
-            }),
-          ];
-
     return OxPageScaffold(
-      title: '凭据管理',
-      subtitle: providers == null
+      title: '凭据保险箱',
+      subtitle: totalCount == 0
           ? '仅存留于本机安全存储'
-          : (totalCount == 0
-              ? '尚未配置任何密钥'
-              : '已配置 $totalCount 项 · 仅显示脱敏值'),
+          : '已保存 $totalCount 项 · 默认脱敏展示',
+      trailing: providers != null
+          ? OxButton(
+              label: '添加',
+              icon: Icons.add_rounded,
+              size: OxButtonSize.compact,
+              onPressed: _openAddSheet,
+            )
+          : null,
       children: [
         if (vaultError != null && vaultError.trim().isNotEmpty) ...[
           OxErrorState(
             whatHappened: vaultError,
-            howToFix: '前往对应服务商或连接配置重新填写密钥，或清理异常条目。',
+            howToFix: '前往对应 Provider 重新填写密钥，或清理异常条目。',
           ),
           SizedBox(height: sp.md),
         ],
-        if (providers != null && totalCount == 0)
+        if (totalCount == 0)
           OxCard(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: c.surfaceMuted,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.vpn_key_outlined,
-                    size: 19,
-                    color: c.contentPrimary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('暂无已保存的凭据', style: t.typography.cardTitle),
-                      SizedBox(height: sp.xxs),
-                      Text(
-                        '还没有设置任何服务商密钥。到「模型与服务商」里填写后，'
-                        '这里会显示脱敏后的值。',
-                        style: t.typography.bodyMuted,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+            child: OxEmptyState(
+              title: '暂无已保存凭据',
+              actionHint: '可手动添加终端密码/令牌，或在 Provider 配置 API Key。',
+              icon: Icons.vpn_key_outlined,
+              actionLabel: '添加凭据',
+              onAction: () {
+                if (providers != null) {
+                  _openAddSheet();
+                }
+              },
             ),
           )
         else
@@ -147,19 +171,74 @@ class _CredentialsPageState extends State<CredentialsPage> {
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (var i = 0; i < entries.length; i++)
+                for (var i = 0; i < configured.length; i++)
                   OxListTile(
                     leading: Icon(
                       Icons.vpn_key_outlined,
                       size: 19,
                       color: c.contentSecondary,
                     ),
-                    title: entries[i].title,
-                    subtitle: entries[i].subtitle,
-                    showDivider: i < entries.length - 1,
-                    trailing: OxBadge(
-                      label: entries[i].tag,
+                    title: configured[i].name,
+                    subtitle:
+                        '${maskSecret(configured[i].apiKey)} · ${configured[i].selectedModel}',
+                    showDivider: i < configured.length - 1 ||
+                        agentCreds.isNotEmpty ||
+                        customEntries.isNotEmpty,
+                    trailing: const OxBadge(
+                      label: 'Provider',
                       tone: OxBadgeTone.neutral,
+                    ),
+                  ),
+                for (var i = 0; i < agentCreds.length; i++)
+                  OxListTile(
+                    leading: Icon(
+                      Icons.vpn_key_outlined,
+                      size: 19,
+                      color: c.contentSecondary,
+                    ),
+                    title: '${agentCreds[i].name} (${agentCreds[i].harness})',
+                    subtitle:
+                        '${maskSecret(hasSecret(agentCreds[i].harnessToken) ? agentCreds[i].harnessToken : agentCreds[i].harnessKeyPool)} · 桥接凭据',
+                    showDivider:
+                        i < agentCreds.length - 1 || customEntries.isNotEmpty,
+                    trailing: const OxBadge(
+                      label: '桥接',
+                      tone: OxBadgeTone.neutral,
+                    ),
+                  ),
+                for (var i = 0; i < customEntries.length; i++)
+                  OxListTile(
+                    leading: Icon(
+                      Icons.lock_outline_rounded,
+                      size: 19,
+                      color: c.contentSecondary,
+                    ),
+                    title: customEntries[i].name,
+                    subtitle:
+                        '${maskSecret(customEntries[i].secret)} · ${customEntries[i].scope}',
+                    showDivider: i < customEntries.length - 1,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OxIconButton(
+                          icon: Icons.copy_rounded,
+                          semanticLabel: '复制 ${customEntries[i].name}',
+                          onPressed: () {
+                            unawaited(
+                              Clipboard.setData(
+                                ClipboardData(text: customEntries[i].secret),
+                              ),
+                            );
+                            OxToast.show(context, '已复制凭据');
+                          },
+                        ),
+                        OxIconButton(
+                          icon: Icons.delete_outline_rounded,
+                          semanticLabel: '删除 ${customEntries[i].name}',
+                          onPressed: () => providers
+                              ?.removeCustomVaultEntry(customEntries[i].id),
+                        ),
+                      ],
                     ),
                   ),
               ],

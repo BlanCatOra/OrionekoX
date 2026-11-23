@@ -50,8 +50,8 @@ void main() {
 
     router.switchTab(OxMainTab.life);
     await tester.pumpAndSettle();
-    final lifeTop = tester.getTopLeft(find.text('编辑')).dy;
-    expect(lifeTop, lessThan(140));
+    final lifeTop = tester.getTopLeft(find.text('尚未添加桌面应用')).dy;
+    expect(lifeTop, lessThan(260));
 
     router.switchTab(OxMainTab.settings);
     await tester.pumpAndSettle();

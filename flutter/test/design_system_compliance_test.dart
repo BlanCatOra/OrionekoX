@@ -241,6 +241,9 @@ void main() {
 
     testWidgets('ProvidersPage 编辑 API Key 未保存时拦截返回', (tester) async {
       final providers = OxAppProviders();
+      providers.upsertProvider(
+        providers.providers.first.copyWith(userAdded: true),
+      );
       final guard = OxPopGuardController();
 
       await tester.pumpWidget(
@@ -260,9 +263,9 @@ void main() {
 
       final popFuture = guard.confirmCanPop();
       await tester.pumpAndSettle();
-      expect(find.text('放弃未保存的服务商配置？'), findsOneWidget);
+      expect(find.text('放弃未保存的修改？'), findsOneWidget);
 
-      await tester.tap(find.text('放弃并离开'));
+      await tester.tap(find.text('放弃更改'));
       await tester.pumpAndSettle();
       expect(await popFuture, isTrue);
     });

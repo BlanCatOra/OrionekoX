@@ -28,30 +28,46 @@ abstract final class OxHaptics {
 ///
 /// 覆盖五类标准节奏：微交互、页面转场、展开/收起、加载循环与阻尼弹簧回弹。
 abstract final class OxMotionSpec {
+  /// 进场统一曲线与时长（弹窗出现、抽屉滑入、卡片与菜单入场）：250ms ease-out。
+  static const Duration enterDuration = Duration(milliseconds: 250);
+  static const Curve enterCurve = Cubic(0.16, 1.0, 0.30, 1.0);
+
+  /// 退场统一曲线与时长（弹窗关闭、菜单收起、抽屉退出）：200ms ease-in，干脆利落不拖沓。
+  static const Duration exitDuration = Duration(milliseconds: 200);
+  static const Curve exitCurve = Cubic(0.40, 0.0, 1.0, 1.0);
+
+  /// 页面内移动、模块展开收起与页面切换统一曲线与时长：300ms ease-in-out。
+  static const Duration inPageMoveDuration = Duration(milliseconds: 300);
+  static const Curve inPageMoveCurve = Cubic(0.42, 0.0, 0.58, 1.0);
+
+  /// 底部弹簧面板（含背景缩放回退）物理弹簧参数：约 400ms 平滑落位。
+  static const SpringDescription sheetSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 300.0,
+    damping: 29.0,
+  );
+
   /// 微交互（按钮按压、开关切换）：150ms 非对称快启缓落曲线（起步干脆，尾段柔和收敛）。
   static const Duration microDuration = Duration(milliseconds: 150);
-  static const Curve microCurve = Cubic(0.22, 1.0, 0.36, 1.0);
+  static const Curve microCurve = enterCurve;
 
-  /// 短程位移（开关、分段滑块、轻弹层与标签切入）：220ms。
-  static const Duration moveDuration = Duration(milliseconds: 220);
-  static const Curve moveCurve = Cubic(0.22, 1.0, 0.36, 1.0);
+  /// 短程位移（开关、分段滑块、轻弹层与标签切入）：250ms。
+  static const Duration moveDuration = enterDuration;
+  static const Curve moveCurve = enterCurve;
 
-  /// 页面转场与抽屉/底栏滑移：280ms，起步干脆、尾段拖长减速（零启动迟滞）。
-  static const Duration pageTransitionDuration = Duration(milliseconds: 280);
-  static const Curve pageTransitionCurve = Cubic(0.32, 0.72, 0.0, 1.0);
+  /// 页面转场与抽屉/底栏滑移：300ms ease-in-out。
+  static const Duration pageTransitionDuration = inPageMoveDuration;
+  static const Curve pageTransitionCurve = inPageMoveCurve;
 
   /// 色彩与透明度对称过渡曲线。
-  static const Curve standardCurve = Cubic(0.4, 0.0, 0.2, 1.0);
-
-  /// 退场收起曲线（快速离开不拖沓）。
-  static const Curve exitCurve = Cubic(0.4, 0.0, 1.0, 1.0);
+  static const Curve standardCurve = inPageMoveCurve;
 
   /// 减弱动态效果下的页面淡入淡出时长：100ms。
   static const Duration reducedPageFadeDuration = Duration(milliseconds: 100);
 
-  /// 展开/收起（列表折叠、面板滑出）：220ms 快启缓落。
-  static const Duration expandCollapseDuration = Duration(milliseconds: 220);
-  static const Curve expandCollapseCurve = Cubic(0.22, 1.0, 0.36, 1.0);
+  /// 展开/收起（列表折叠、面板滑出）：300ms ease-in-out。
+  static const Duration expandCollapseDuration = inPageMoveDuration;
+  static const Curve expandCollapseCurve = inPageMoveCurve;
 
   /// 完整折叠区展开参考时长：300ms。
   static const Duration unfoldDuration = Duration(milliseconds: 300);

@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -43,7 +44,7 @@ class PresetManagerPanel extends StatelessWidget {
 
   String _variantLabel(OxThemeVariant variant) {
     return switch (variant) {
-      OxThemeVariant.paperInk => '浅色纸墨',
+      OxThemeVariant.paperInk => '纸墨',
       OxThemeVariant.obsidianGlass => '深色玻璃',
       OxThemeVariant.terminalMono => '深色终端',
       OxThemeVariant.orreryAstral => '星仪素纸',
@@ -52,8 +53,9 @@ class PresetManagerPanel extends StatelessWidget {
 
   ({Color canvas, Color card, Color accent, Color ink}) _variantSwatch(
     OxThemeVariant variant,
+    bool dark,
   ) {
-    final tokens = OxThemes.of(variant);
+    final tokens = OxThemes.of(variant, dark: dark);
     return (
       canvas: tokens.colors.canvas,
       card: tokens.colors.surfaceElevated,
@@ -76,6 +78,8 @@ class PresetManagerPanel extends StatelessWidget {
     final sp = t.spacing;
     final selectedVariant = activeVariant ?? themeController.value;
 
+    final isDarkActive = t.brightness == Brightness.dark;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -84,6 +88,140 @@ class PresetManagerPanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text('日夜模式', style: t.typography.sectionTitle),
+              SizedBox(height: sp.sm),
+              AnimatedBuilder(
+                animation: themeController,
+                builder: (ctx, _) {
+                  final mode = themeController.brightnessMode;
+                  final sunTimes = OxSunSchedule.computeSunTimes(
+                    date: DateTime.now(),
+                    latitude: themeController.sunLatitude,
+                    longitude: themeController.sunLongitude,
+                  );
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      OxSegmentedControl<OxBrightnessMode>(
+                        items: const <OxSegmentItem<OxBrightnessMode>>[
+                          OxSegmentItem(
+                            value: OxBrightnessMode.system,
+                            label: '跟随系统',
+                          ),
+                          OxSegmentItem(
+                            value: OxBrightnessMode.light,
+                            label: '浅色',
+                          ),
+                          OxSegmentItem(
+                            value: OxBrightnessMode.dark,
+                            label: '深色',
+                          ),
+                          OxSegmentItem(
+                            value: OxBrightnessMode.sunSchedule,
+                            label: '日出日落',
+                          ),
+                        ],
+                        selectedValue: mode,
+                        onChanged: themeController.setBrightnessMode,
+                      ),
+                      OxAnimatedSize(
+                        duration: OxMotionScope.of(ctx)
+                            .scale(OxMotionSpec.inPageMoveDuration),
+                        curve: OxMotionSpec.inPageMoveCurve,
+                        alignment: Alignment.topCenter,
+                        child: mode == OxBrightnessMode.sunSchedule
+                            ? Padding(
+                                padding: EdgeInsets.only(top: sp.sm),
+                                child: Container(
+                                  padding: EdgeInsets.all(sp.sm),
+                                  decoration: BoxDecoration(
+                                    color: t.colors.surfaceSubtle,
+                                    borderRadius: t.radius.controlBorderRadius,
+                                    border: Border.all(
+                                      color: t.colors.borderSubtle,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              '${themeController.sunLocationLabel} · 日出 ${OxSunSchedule.formatHm(sunTimes.sunrise)} · 日落 ${OxSunSchedule.formatHm(sunTimes.sunset)}',
+                                              style: t.typography.bodyMuted,
+                                            ),
+                                          ),
+                                          OxButton(
+                                            label: '获取定位',
+                                            icon: Icons.my_location_rounded,
+                                            tone: OxButtonTone.secondary,
+                                            size: OxButtonSize.compact,
+                                            onPressed: () async {
+                                              final loc = await OxSunSchedule
+                                                  .fetchDeviceLocation();
+                                              if (!ctx.mounted) return;
+                                              if (loc != null) {
+                                                themeController.setSunLocation(
+                                                  latitude: loc.lat,
+                                                  longitude: loc.lon,
+                                                  label:
+                                                      '当前位置 (${loc.lat.toStringAsFixed(1)}°, ${loc.lon.toStringAsFixed(1)}°)',
+                                                );
+                                                OxToast.show(
+                                                  ctx,
+                                                  '已同步本机定位并更新日出日落时刻',
+                                                  tone: OxToastTone.success,
+                                                );
+                                              } else {
+                                                OxToast.show(
+                                                  ctx,
+                                                  '未获取到系统定位，请先授予位置权限或直接点选下方城市',
+                                                  tone: OxToastTone.warning,
+                                                );
+                                              }
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                      SizedBox(height: sp.xs),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          for (final city
+                                              in OxSunSchedule.cityPresets)
+                                            OxButton(
+                                              label: city.name,
+                                              tone: themeController
+                                                          .sunLocationLabel ==
+                                                      city.name
+                                                  ? OxButtonTone.primary
+                                                  : OxButtonTone.ghost,
+                                              size: OxButtonSize.compact,
+                                              onPressed: () =>
+                                                  themeController.setSunLocation(
+                                                latitude: city.lat,
+                                                longitude: city.lon,
+                                                label: city.name,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              SizedBox(height: sp.md),
+              Divider(height: 1, color: t.colors.borderSubtle),
+              SizedBox(height: sp.md),
               Text('预设主题', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
               Row(
@@ -95,7 +233,7 @@ class PresetManagerPanel extends StatelessWidget {
                         builder: (_) {
                           final variant = OxThemeVariant.values[i];
                           final active = variant == selectedVariant;
-                          final sw = _variantSwatch(variant);
+                          final sw = _variantSwatch(variant, isDarkActive);
                           return Semantics(
                             button: true,
                             selected: active,

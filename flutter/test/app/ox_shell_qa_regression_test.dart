@@ -32,7 +32,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ProvidersPage), findsOneWidget);
-      expect(find.text('模型与服务商'), findsOneWidget);
+      expect(find.text('Provider'), findsOneWidget);
       expect(find.byType(OxTopBarBackAction), findsOneWidget);
 
       await tester.tap(find.byType(OxTopBarBackAction));

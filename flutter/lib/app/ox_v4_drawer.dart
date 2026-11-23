@@ -284,7 +284,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 if (widget.providers != null) widget.providers!,
               ]),
               builder: (context, _) {
-                final quickLinks = _buildQuickLinksGroup(t);
                 return ListView(
                   padding: EdgeInsets.zero,
                   children: terminalFirst
@@ -296,8 +295,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                             const SizedBox(height: 16),
                           ],
                           chatGroup,
-                          const SizedBox(height: 18),
-                          quickLinks,
                         ]
                       : [
                           if (agentGroup != null) ...[
@@ -307,24 +304,12 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                           chatGroup,
                           const SizedBox(height: 18),
                           ttyGroup,
-                          const SizedBox(height: 18),
-                          quickLinks,
                         ],
                 );
               },
             ),
           ),
-          const SizedBox(height: 8),
-          Divider(height: 1, color: c.borderSubtle),
-          const SizedBox(height: 8),
-          AnimatedBuilder(
-            animation: Listenable.merge(<Listenable>[
-              widget.chatRuntime,
-              widget.terminalController,
-            ]),
-            builder: (context, _) => _buildWorkspaceStatusFooter(t),
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           OxPressScale(
             onTap: widget.onCreateNewChat,
             child: Semantics(
@@ -379,12 +364,12 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         Row(
           children: [
             Expanded(
-              child: _groupHeader(t, '智能体', '${agents.length}'),
+              child: _groupHeader(t, 'Agent', '${agents.length}'),
             ),
             if (widget.onManageAgents != null)
               OxIconButton(
                 icon: Icons.add_rounded,
-                semanticLabel: '管理或新建智能体',
+                semanticLabel: '管理或新建 Agent',
                 tone: OxIconButtonTone.bordered,
                 visualSize: 32,
                 iconSize: 17,
@@ -702,122 +687,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final filesMarker = RegExp(r'^/data/(?:data|user/\d+)/[^/]+/files(?=/|$)');
     final shortened = raw.replaceFirst(filesMarker, '~');
     return shellShort.isEmpty ? shortened : '$shortened · $shellShort';
-  }
-
-  Widget _buildQuickLinksGroup(OxThemeTokens t) {
-    final c = t.colors;
-    const links =
-        <({String label, IconData icon, OxV4NavDestination dest})>[
-      (
-        label: '应用桌面',
-        icon: Icons.grid_view_outlined,
-        dest: OxV4NavDestination.apps,
-      ),
-      (
-        label: '设备管理',
-        icon: Icons.devices_rounded,
-        dest: OxV4NavDestination.devices,
-      ),
-      (
-        label: '系统设置',
-        icon: Icons.settings_outlined,
-        dest: OxV4NavDestination.settings,
-      ),
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _groupHeader(t, '快捷入口', ''),
-        const SizedBox(height: 8),
-        Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: c.surface,
-            borderRadius: t.radius.controlBorderRadius,
-            border: Border.all(color: c.borderDefault),
-          ),
-          child: Column(
-            children: [
-              for (var i = 0; i < links.length; i++) ...[
-                InkWell(
-                  onTap: () => widget.onSelectDestination(links[i].dest),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          links[i].icon,
-                          size: 18,
-                          color: c.contentSecondary,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            links[i].label,
-                            style: t.typography.body.copyWith(
-                              color: c.contentPrimary,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                          color: c.contentSecondary,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (i < links.length - 1)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 40, right: 12),
-                    child: SizedBox(
-                      height: 1.0,
-                      child: ColoredBox(
-                        color: c.borderSubtle,
-                      ),
-                    ),
-                  ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildWorkspaceStatusFooter(OxThemeTokens t) {
-    final c = t.colors;
-    final footerFg = c.contentPrimary.withValues(
-      alpha: t.brightness == Brightness.dark ? 0.72 : 0.68,
-    );
-    final chatCount = widget.chatRuntime.sessions.length;
-    final ttyCount = widget.terminalController.sessions.length;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.shield_outlined, size: 14, color: footerFg),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              '本地工作区 · $chatCount 对话 · $ttyCount 终端',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.typography.label.copyWith(
-                fontWeight: FontWeight.w500,
-                color: footerFg,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   Widget _groupHeader(OxThemeTokens t, String label, String count) {

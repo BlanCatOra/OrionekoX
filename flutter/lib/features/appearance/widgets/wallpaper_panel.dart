@@ -35,7 +35,7 @@ class WallpaperPanel extends StatelessWidget {
 
   Future<void> _pickWallpaperImage(BuildContext context) async {
     final picker = filePicker ?? OxFilePickerService(useDesktopPicker: false);
-    final result = await picker.pickFiles(allowMultiple: false);
+    final result = await picker.pickImages(allowMultiple: false);
     if (!context.mounted) return;
 
     switch (result.outcome) {
@@ -133,40 +133,70 @@ class WallpaperPanel extends StatelessWidget {
                           ),
                         _ => null,
                       };
-                      return GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => onChanged(
-                          config.copyWith(
-                            wallpaperPreset: p,
-                            clearCustomWallpaperPath: true,
-                            extensions: <String, dynamic>{
-                              ...config.extensions,
-                              'unavailableWallpaperImage': null,
-                            },
-                          ),
-                        ),
-                        child: Container(
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: gradient == null ? t.colors.canvas : null,
-                            gradient: gradient,
-                            borderRadius: BorderRadius.circular(9),
-                            border: Border.all(
-                              color: selected
-                                  ? t.colors.brandPrimary
-                                  : t.colors.borderDefault,
-                              width: selected ? 2.0 : 0.9,
+                      final labelColor = switch (p) {
+                        '深色渐变' => const Color(0xFFF3F6FB),
+                        '纸张纹理' || '浅灰纹理' => const Color(0xFF1F2329),
+                        _ => t.colors.contentPrimary,
+                      };
+                      return Semantics(
+                        button: true,
+                        selected: selected,
+                        label: p,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onChanged(
+                            config.copyWith(
+                              wallpaperPreset: p,
+                              clearCustomWallpaperPath: true,
+                              extensions: <String, dynamic>{
+                                ...config.extensions,
+                                'unavailableWallpaperImage': null,
+                              },
                             ),
                           ),
-                          alignment: Alignment.bottomRight,
-                          padding: const EdgeInsets.all(4),
-                          child: selected
-                              ? Icon(
-                                  Icons.check_circle_rounded,
-                                  size: 13,
-                                  color: t.colors.brandPrimary,
-                                )
-                              : null,
+                          child: Container(
+                            height: 54,
+                            decoration: BoxDecoration(
+                              color: gradient == null ? t.colors.canvas : null,
+                              gradient: gradient,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: selected
+                                    ? t.colors.brandPrimary
+                                    : t.colors.borderDefault,
+                                width: selected ? 2.0 : 0.9,
+                              ),
+                            ),
+                            padding: const EdgeInsets.all(6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Align(
+                                  alignment: Alignment.topRight,
+                                  child: selected
+                                      ? Icon(
+                                          Icons.check_circle_rounded,
+                                          size: 14,
+                                          color: t.colors.brandPrimary,
+                                        )
+                                      : const SizedBox(height: 14),
+                                ),
+                                Text(
+                                  p,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.label.copyWith(
+                                    fontSize: t.typography.sp(11.0, max: 13.5),
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: labelColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       );
                     },
@@ -174,25 +204,6 @@ class WallpaperPanel extends StatelessWidget {
                 ),
               ],
             ],
-          ),
-          SizedBox(height: sp.sm),
-          OxChoiceChipGroup<String>(
-            items: _presets
-                .map((p) => OxSegmentItem<String>(value: p, label: p))
-                .toList(),
-            selectedValue: customPath == null
-                ? _normalizePresetLabel(config.wallpaperPreset)
-                : '',
-            onChanged: (p) => onChanged(
-              config.copyWith(
-                wallpaperPreset: p,
-                clearCustomWallpaperPath: true,
-                extensions: <String, dynamic>{
-                  ...config.extensions,
-                  'unavailableWallpaperImage': null,
-                },
-              ),
-            ),
           ),
           if (customNotice != null) ...[
             SizedBox(height: sp.xs),

@@ -74,32 +74,8 @@ void main() {
       expect(find.byType(OxQuoteBanner), findsOneWidget);
       expect(find.textContaining('引用 '), findsOneWidget);
 
-      // 2. 点击顶栏模型胶囊呼出快捷模型与推理参数控制中心
-      await tester.tap(find.textContaining('deepseek-reasoner').first);
-      await tester.pumpAndSettle();
-
-      expect(find.text('快速切换模型与推理参数'), findsOneWidget);
-      expect(find.text('采样风格'), findsOneWidget);
-      expect(find.text('思考强度'), findsOneWidget);
-      expect(find.text('思考 · 视觉 · 工具'), findsOneWidget);
-
-      // 切换采样风格为「精准严谨」
-      await tester.tap(find.text('精准严谨'));
-      await tester.pumpAndSettle();
-      expect(
-        providers.providers.firstWhere((p) => p.id == 'deepseek').temperature,
-        closeTo(0.25, 0.001),
-      );
-
-      // 切换思考强度为「高」
-      await tester.tap(find.text('高'));
-      await tester.pumpAndSettle();
-      expect(
-        providers.providers
-            .firstWhere((p) => p.id == 'deepseek')
-            .reasoningEffort,
-        'high',
-      );
+      // 2. v4.5.0 对话页已按实测反馈移除冗余快捷模型胶囊，保持输入栏极简聚焦
+      expect(find.text('快速切换模型与推理参数'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

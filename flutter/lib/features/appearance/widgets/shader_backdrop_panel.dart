@@ -123,17 +123,18 @@ class ShaderBackdropPanel extends StatelessWidget {
             SizedBox(height: sp.md),
             Text('屏幕刷新率', style: t.typography.label),
             SizedBox(height: sp.xs),
-            OxChoiceChipGroup<int>(
-              compact: true,
+            OxSegmentedControl<int>(
               items: const <OxSegmentItem<int>>[
                 OxSegmentItem(value: 0, label: '自动'),
                 OxSegmentItem(value: 60, label: '60Hz'),
                 OxSegmentItem(value: 90, label: '90Hz'),
                 OxSegmentItem(value: 120, label: '120Hz'),
                 OxSegmentItem(value: 144, label: '144Hz'),
-                OxSegmentItem(value: 165, label: '165Hz'),
               ],
-              selectedValue: preferredRefreshRate,
+              selectedValue: const <int>[0, 60, 90, 120, 144]
+                      .contains(preferredRefreshRate)
+                  ? preferredRefreshRate
+                  : 0,
               onChanged: onRefreshRateChanged!,
             ),
           ],

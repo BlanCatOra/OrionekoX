@@ -257,7 +257,8 @@ void main() {
       expect(res.ok, isTrue);
       expect(res.removedCount, 4);
       expect(runtime.messages, hasLength(5));
-      expect(runtime.messages.first.text, contains('已压缩历史上下文摘要'));
+      expect(runtime.messages.first.text, contains('结构化上下文压缩摘要'));
+      expect(runtime.messages.first.text, contains('Goal'));
       expect(runtime.messages.last.text, '第 8 条真实对话记录内容');
     });
   });

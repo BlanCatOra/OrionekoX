@@ -5,6 +5,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
@@ -55,6 +56,93 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     super.dispose();
   }
 
+  List<OxTerminalShortcutItem> get _configuredShortcuts =>
+      widget.providers?.terminalShortcuts ?? OxTerminalShortcutItem.defaults();
+
+  Future<void> _renameSessionDialog(int index, String currentName) async {
+    final next = await OxDialog.prompt(
+      context,
+      title: '重命名终端',
+      label: '输入终端会话名称',
+      initialValue: currentName,
+      confirmLabel: '保存',
+    );
+    if (!mounted || next == null) return;
+    _controller.renameSession(index, next);
+  }
+
+  Future<void> _handlePasswordShortcut() async {
+    if (_controller.isPasswordActionAvailable) {
+      await _controller.fillConfiguredSecret();
+      return;
+    }
+    final vaultEntries = widget.providers?.customVaultEntries ?? const [];
+    if (vaultEntries.isEmpty) {
+      final manual = await OxDialog.prompt(
+        context,
+        title: '输入终端密码',
+        label: '仅直接发送给当前终端，不经剪贴板',
+        confirmLabel: '发送',
+      );
+      if (!mounted || manual == null || manual.isEmpty) return;
+      await _controller.fillSecretText(manual);
+      return;
+    }
+    if (!mounted) return;
+    final picked = await OxSheet.show<OxCustomVaultEntry>(
+      context,
+      title: '选择凭据填充',
+      child: Builder(
+        builder: (ctx) {
+          final t = OxThemeScope.of(ctx);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final e in vaultEntries)
+                OxListTile(
+                  title: e.name,
+                  subtitle: e.scope,
+                  onTap: () => Navigator.of(ctx).pop(e),
+                ),
+              SizedBox(height: t.spacing.xs),
+              OxButton(
+                label: '临时输入一次密码',
+                tone: OxButtonTone.secondary,
+                expanded: true,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted) return;
+    if (picked != null && picked.secret.isNotEmpty) {
+      await _controller.fillSecretText(picked.secret);
+    }
+  }
+
+  Future<void> _triggerShortcutItem(OxTerminalShortcutItem item) async {
+    if (item.sequence == '__CTRL__') {
+      _controller.tapModifier('Ctrl');
+      return;
+    }
+    if (item.sequence == '__ALT__') {
+      _controller.tapModifier('Alt');
+      return;
+    }
+    if (item.sequence == '__PASTE__') {
+      await _controller.pasteFromClipboard();
+      return;
+    }
+    if (item.sequence == '__SECRET__') {
+      await _handlePasswordShortcut();
+      return;
+    }
+    await _controller.sendCustomSequence(item.sequence);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.v4ShellMode) {
@@ -63,9 +151,13 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final merged = Listenable.merge(<Listenable?>[
+      _controller,
+      widget.providers,
+    ]);
 
     return AnimatedBuilder(
-      animation: _controller,
+      animation: merged,
       builder: (context, _) {
         final sessions = _controller.sessions;
         final current = _controller.activeSession;
@@ -115,13 +207,18 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     final effectiveBottom =
         keyboardBottom > safeBottom ? keyboardBottom : safeBottom;
     final floatingBarClearance =
-        (_v4ExtraKeysExpanded ? 106.0 : 62.0) + effectiveBottom;
+        (_v4ExtraKeysExpanded ? 114.0 : 64.0) + effectiveBottom;
+    final merged = Listenable.merge(<Listenable?>[
+      _controller,
+      widget.providers,
+    ]);
 
     return AnimatedBuilder(
-      animation: _controller,
+      animation: merged,
       builder: (context, _) {
         final sessions = _controller.sessions;
         final current = _controller.activeSession;
+        final occupiedBy = current?.occupiedByAgentName;
 
         return ColoredBox(
           color: const Color(0xFF0B0C0B),
@@ -133,6 +230,8 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (occupiedBy != null && occupiedBy.isNotEmpty)
+                      _buildV4OccupancyBanner(t, occupiedBy),
                     if (sessions.length > 1)
                       _buildV4DarkSessionStrip(t, sessions),
                     Expanded(
@@ -154,19 +253,69 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
               if (widget.onReturnToOriginCard != null)
                 Positioned(
                   left: 13,
-                  bottom: (_v4ExtraKeysExpanded ? 120.0 : 75.0) + effectiveBottom,
+                  bottom: (_v4ExtraKeysExpanded ? 124.0 : 76.0) + effectiveBottom,
                   child: _buildV4ReturnOriginPill(t),
                 ),
               Positioned(
                 left: 10,
                 right: 10,
-                bottom: 16 + effectiveBottom,
+                bottom: 14 + effectiveBottom,
                 child: _buildV4FloatingGlassKeys(t, current),
               ),
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildV4OccupancyBanner(OxThemeTokens t, String agentName) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: const BoxDecoration(
+        color: Color(0xFF17221B),
+        border: Border(bottom: BorderSide(color: Color(0x334ADE80))),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: const BoxDecoration(
+              color: Color(0xFF4ADE80),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '当前由 $agentName 占用中',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.mono.copyWith(
+                fontSize: t.typography.sp(11.5, max: 15.5),
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFFBBF7D0),
+              ),
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _controller.setActiveOccupiedBy(null),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: Text(
+                '释放',
+                style: t.typography.mono.copyWith(
+                  fontSize: t.typography.sp(11.5, max: 15.5),
+                  color: const Color(0xFF86EFAC),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -188,9 +337,10 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
               if (i > 0) const SizedBox(width: 6),
               _V4SessionTabChip(
                 label:
-                    '${sessions[i].name}${sessions[i].alive ? '' : ' · 已退出'}',
+                    '${sessions[i].name}${sessions[i].occupiedByAgentName != null ? ' · ${sessions[i].occupiedByAgentName}' : ''}${sessions[i].alive ? '' : ' · 已退出'}',
                 selected: i == _controller.activeIndex,
                 onTap: () => _controller.switchSession(i),
+                onLongPress: () => _renameSessionDialog(i, sessions[i].name),
                 onClose: () => _controller.closeSession(i),
               ),
             ],
@@ -427,6 +577,28 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   ) {
     final ctrlActive = _controller.ctrlState != OxModifierState.off;
     final ctrlLocked = _controller.ctrlState == OxModifierState.locked;
+    final altActive = _controller.altState != OxModifierState.off;
+    final altLocked = _controller.altState == OxModifierState.locked;
+    final motion = OxMotionScope.of(context);
+    final configured = _configuredShortcuts.where((k) => k.enabled).toList();
+    final primaryKeys = configured.where((k) => k.primary).toList();
+    final expandedKeys = configured.where((k) => !k.primary).toList();
+
+    Widget buildKey(OxTerminalShortcutItem item) {
+      final isCtrl = item.sequence == '__CTRL__';
+      final isAlt = item.sequence == '__ALT__';
+      final label = isCtrl
+          ? (ctrlLocked ? 'Ctrl·锁' : item.label)
+          : isAlt
+              ? (altLocked ? 'Alt·锁' : item.label)
+              : item.label;
+      return _V4DarkKeyButton(
+        label: label,
+        tooltip: item.label,
+        latched: (isCtrl && ctrlActive) || (isAlt && altActive),
+        onTap: () => _triggerShortcutItem(item),
+      );
+    }
 
     return OxFloatingDock(
       padding: const EdgeInsets.all(4),
@@ -438,122 +610,58 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_v4ExtraKeysExpanded) ...[
-            Row(
-              children: [
-                Expanded(
+          OxAnimatedSize(
+            duration: motion.scale(OxMotionSpec.inPageMoveDuration),
+            curve: OxMotionSpec.inPageMoveCurve,
+            alignment: Alignment.bottomCenter,
+            child: (_v4ExtraKeysExpanded && expandedKeys.isNotEmpty)
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var start = 0;
+                            start < expandedKeys.length;
+                            start += 6) ...[
+                          if (start > 0) const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              for (var i = start;
+                                  i < expandedKeys.length && i < start + 6;
+                                  i++) ...[
+                                if (i > start) const SizedBox(width: 4),
+                                Expanded(child: buildKey(expandedKeys[i])),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          Row(
+            children: [
+              for (var i = 0; i < primaryKeys.length; i++) ...[
+                if (i > 0) const SizedBox(width: 4),
+                Expanded(child: buildKey(primaryKeys[i])),
+              ],
+              if (expandedKeys.isNotEmpty) ...[
+                if (primaryKeys.isNotEmpty) const SizedBox(width: 4),
+                SizedBox(
+                  width: 48,
                   child: _V4DarkKeyButton(
-                    label: '←',
-                    tooltip: '左移光标',
-                    onTap: () => _dispatchShortcut('←'),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: _V4DarkKeyButton(
-                    label: '→',
-                    tooltip: '右移光标',
-                    onTap: () => _dispatchShortcut('→'),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: _V4DarkKeyButton(
-                    label: 'Ctrl+C',
-                    tooltip: '发送中断信号',
-                    onTap: () => _dispatchShortcut('Ctrl+C'),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: _V4DarkKeyButton(
-                    label: 'Paste',
-                    semanticLabel: '粘贴',
-                    tooltip: '粘贴剪贴板文本',
-                    onTap: () => _dispatchShortcut('粘贴'),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: _V4DarkKeyButton(
-                    label: 'A-',
-                    tooltip: '缩小字号',
-                    onTap: () => _controller.adjustFontSize(-1),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: _V4DarkKeyButton(
-                    label: 'A+',
-                    tooltip: '放大字号',
-                    onTap: () => _controller.adjustFontSize(1),
+                    label: _v4ExtraKeysExpanded ? '收起' : '···',
+                    semanticLabel:
+                        _v4ExtraKeysExpanded ? '收起扩展快捷键' : '展开扩展快捷键',
+                    tooltip: '展开或收起扩展快捷键栏',
+                    subtleActive: _v4ExtraKeysExpanded,
+                    onTap: () => setState(
+                      () => _v4ExtraKeysExpanded = !_v4ExtraKeysExpanded,
+                    ),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 4),
-          ],
-          Row(
-            children: [
-              Expanded(
-                child: _V4DarkKeyButton(
-                  label: 'Esc',
-                  tooltip: '发送 Escape',
-                  onTap: () => _dispatchShortcut('Esc'),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: _V4DarkKeyButton(
-                  label: ctrlLocked ? 'Ctrl·锁' : 'Ctrl',
-                  tooltip: '轻点单次组合，再点锁定 Ctrl',
-                  latched: ctrlActive,
-                  onTap: () => _controller.tapModifier('Ctrl'),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: _V4DarkKeyButton(
-                  label: 'Tab',
-                  tooltip: '补全或缩进',
-                  onTap: () => _dispatchShortcut('Tab'),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: _V4DarkKeyButton(
-                  label: '↑',
-                  semanticLabel: '上一条命令',
-                  tooltip: '历史上一条命令',
-                  onTap: () => _dispatchShortcut('↑'),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: GestureDetector(
-                  onLongPress: () => setState(
-                    () => _v4ExtraKeysExpanded = !_v4ExtraKeysExpanded,
-                  ),
-                  child: _V4DarkKeyButton(
-                    label: '↓',
-                    semanticLabel: '下一条命令',
-                    tooltip: '历史下一条命令（长按展开扩展键）',
-                    onTap: () => _dispatchShortcut('↓'),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: _V4DarkKeyButton(
-                  label: _v4ExtraKeysExpanded ? '收起' : '···',
-                  semanticLabel: _v4ExtraKeysExpanded ? '收起扩展快捷键' : '展开扩展快捷键',
-                  tooltip: '展开或收起扩展快捷键栏',
-                  subtleActive: _v4ExtraKeysExpanded,
-                  onTap: () => setState(
-                    () => _v4ExtraKeysExpanded = !_v4ExtraKeysExpanded,
-                  ),
-                ),
-              ),
             ],
           ),
         ],
@@ -691,6 +799,12 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                 : '已退出 (${current.exitCode ?? '-'})',
             tone: current.alive ? OxBadgeTone.success : OxBadgeTone.warning,
           ),
+          if (current.occupiedByAgentName != null &&
+              current.occupiedByAgentName!.isNotEmpty)
+            OxBadge(
+              label: '${current.occupiedByAgentName} 占用中',
+              tone: OxBadgeTone.accent,
+            ),
           if (_controller.displayPaused)
             const OxBadge(label: '显示已暂停', tone: OxBadgeTone.warning),
           if (_controller.ctrlState != OxModifierState.off)
@@ -746,7 +860,9 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   Widget _buildShortcutDock(OxThemeTokens t, OxPtySessionEntry current) {
     final sp = t.spacing;
     final c = t.colors;
-    final keys = _controller.shortcutKeys;
+    final configured = _configuredShortcuts.where((k) => k.enabled).toList();
+    final primaryKeys = configured.where((k) => k.primary).toList();
+    final expandedKeys = configured.where((k) => !k.primary).toList();
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -769,14 +885,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      ...keys
-                          .take(8)
-                          .map(
-                            (k) => Padding(
-                              padding: EdgeInsets.only(right: sp.xs),
-                              child: _buildKeyCap(k),
-                            ),
-                          ),
+                      for (final item in primaryKeys)
+                        Padding(
+                          padding: EdgeInsets.only(right: sp.xs),
+                          child: _buildShortcutItemCap(item),
+                        ),
                     ],
                   ),
                 ),
@@ -794,33 +907,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  ...keys
-                      .skip(8)
-                      .map(
-                        (k) => Padding(
-                          padding: EdgeInsets.only(right: sp.xs),
-                          child: _buildKeyCap(k),
-                        ),
-                      ),
-                  if (_controller.isPasswordActionAvailable)
+                  for (final item in expandedKeys)
                     Padding(
                       padding: EdgeInsets.only(right: sp.xs),
-                      child: OxButton(
-                        label: '密码',
-                        tone: OxButtonTone.tintedCapsule,
-                        onPressed: _controller.fillConfiguredSecret,
-                      ),
+                      child: _buildShortcutItemCap(item),
                     ),
-                  OxButton(
-                    label: 'A-',
-                    tone: OxButtonTone.ghost,
-                    onPressed: () => _controller.adjustFontSize(-1),
-                  ),
-                  OxButton(
-                    label: 'A+',
-                    tone: OxButtonTone.ghost,
-                    onPressed: () => _controller.adjustFontSize(1),
-                  ),
                   OxButton(
                     label: _controller.displayPaused ? '恢复' : '暂停',
                     tone: OxButtonTone.ghost,
@@ -847,63 +938,32 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     );
   }
 
-  Widget _buildKeyCap(String label) {
-    if (label == 'Ctrl') {
+  Widget _buildShortcutItemCap(OxTerminalShortcutItem item) {
+    if (item.sequence == '__CTRL__') {
       final active = _controller.ctrlState != OxModifierState.off;
       return OxButton(
         label: _controller.ctrlState == OxModifierState.locked
-            ? 'Ctrl🔒'
-            : 'Ctrl',
+            ? 'Ctrl·锁'
+            : item.label,
         tone: active ? OxButtonTone.primary : OxButtonTone.secondary,
-        onPressed: () => _controller.tapModifier('Ctrl'),
+        onPressed: () => _triggerShortcutItem(item),
       );
     }
-    if (label == 'Alt') {
+    if (item.sequence == '__ALT__') {
       final active = _controller.altState != OxModifierState.off;
       return OxButton(
-        label: _controller.altState == OxModifierState.locked ? 'Alt🔒' : 'Alt',
+        label: _controller.altState == OxModifierState.locked
+            ? 'Alt·锁'
+            : item.label,
         tone: active ? OxButtonTone.primary : OxButtonTone.secondary,
-        onPressed: () => _controller.tapModifier('Alt'),
+        onPressed: () => _triggerShortcutItem(item),
       );
     }
     return OxButton(
-      label: label,
+      label: item.label,
       tone: OxButtonTone.secondary,
-      onPressed: () => _dispatchShortcut(label),
+      onPressed: () => _triggerShortcutItem(item),
     );
-  }
-
-  void _dispatchShortcut(String label) {
-    switch (label) {
-      case 'Esc':
-        _controller.sendSpecialKey(OxPtyKeyCode.escape);
-      case 'Tab':
-        _controller.sendSpecialKey(OxPtyKeyCode.tab);
-      case '←':
-        _controller.sendSpecialKey(OxPtyKeyCode.arrowLeft);
-      case '↓':
-        _controller.sendSpecialKey(OxPtyKeyCode.arrowDown);
-      case '↑':
-        _controller.sendSpecialKey(OxPtyKeyCode.arrowUp);
-      case '→':
-        _controller.sendSpecialKey(OxPtyKeyCode.arrowRight);
-      case 'Ctrl+C':
-        _controller.sendSpecialKey(
-          0x63,
-          extraModifiers: OxPtyKeyCode.modCtrl,
-          unicode: true,
-        );
-      case '粘贴':
-        _controller.pasteFromClipboard();
-      case 'Home':
-        _controller.sendSpecialKey(OxPtyKeyCode.home);
-      case 'End':
-        _controller.sendSpecialKey(OxPtyKeyCode.end);
-      case 'PgUp':
-        _controller.sendSpecialKey(OxPtyKeyCode.pageUp);
-      case 'PgDn':
-        _controller.sendSpecialKey(OxPtyKeyCode.pageDown);
-    }
   }
 }
 
@@ -973,12 +1033,14 @@ class _V4SessionTabChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     required this.onClose,
+    this.onLongPress,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onClose;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -998,6 +1060,7 @@ class _V4SessionTabChip extends StatelessWidget {
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
+            onLongPress: onLongPress,
             child: Text(
               label,
               style: t.typography.mono.copyWith(

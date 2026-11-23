@@ -4,7 +4,6 @@ import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:orionekox/features/about/shortcuts_page.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
@@ -218,11 +217,12 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                     child: Text('滚动缓冲区', style: t.typography.body),
                   ),
                   OxSpringStepper(
-                    value: scrollback.clamp(1000, 20000),
+                    value: scrollback.clamp(1000, 50000),
                     min: 1000,
-                    max: 20000,
+                    max: 50000,
                     step: 1000,
-                    formatValue: (v) => '${v ~/ 1000}K 行',
+                    formatValue: (v) =>
+                        v % 1000 == 0 ? '${v ~/ 1000}K 行' : '$v 行',
                     surfaceColor: c.surfaceSubtle,
                     buttonColor: c.surface,
                     borderColor: c.borderDefault,
@@ -233,9 +233,22 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                       fontSize: t.typography.sp(12.2, max: 16.8),
                       fontWeight: FontWeight.w600,
                     ),
-                    minValueWidth: 64,
+                    minValueWidth: 74,
                     semanticLabel: '终端滚动缓冲区行数',
                     onChanged: _setScrollback,
+                    onValueTap: () async {
+                      final entered = await OxDialog.promptInt(
+                        context,
+                        title: '自定义滚动缓冲区行数',
+                        initialValue: scrollback.clamp(1000, 50000),
+                        min: 1000,
+                        max: 50000,
+                        unit: '行',
+                      );
+                      if (mounted && entered != null) {
+                        _setScrollback(entered);
+                      }
+                    },
                   ),
                 ],
               ),
@@ -283,15 +296,342 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                   size: 20,
                   color: c.contentSecondary,
                 ),
-                title: '键盘快捷键',
+                title: '终端快捷键',
+                subtitle: '排序、主栏/展开栏切换与自定义键位',
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(
                   OxPageRoute<void>(
-                    builder: (_) => const ShortcutsPage(),
+                    builder: (_) => TerminalShortcutsEditorPage(
+                      providers: widget.providers,
+                    ),
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 终端快捷键自定义编辑器：支持排序、主栏/展开分组、启用开关、编辑与新增自定义键位。
+class TerminalShortcutsEditorPage extends StatefulWidget {
+  const TerminalShortcutsEditorPage({super.key, this.providers});
+
+  final OxAppProviders? providers;
+
+  @override
+  State<TerminalShortcutsEditorPage> createState() =>
+      _TerminalShortcutsEditorPageState();
+}
+
+class _TerminalShortcutsEditorPageState
+    extends State<TerminalShortcutsEditorPage> {
+  late List<OxTerminalShortcutItem> _items;
+
+  @override
+  void initState() {
+    super.initState();
+    _items = List<OxTerminalShortcutItem>.of(
+      widget.providers?.terminalShortcuts ?? OxTerminalShortcutItem.defaults(),
+    );
+  }
+
+  void _commit() {
+    widget.providers?.updateTerminalShortcuts(_items);
+    setState(() {});
+  }
+
+  void _move(int index, int delta) {
+    final target = index + delta;
+    if (target < 0 || target >= _items.length) return;
+    final item = _items.removeAt(index);
+    _items.insert(target, item);
+    _commit();
+  }
+
+  void _togglePrimary(int index) {
+    final cur = _items[index];
+    _items[index] = cur.copyWith(primary: !cur.primary);
+    _commit();
+  }
+
+  void _toggleEnabled(int index, bool enabled) {
+    final cur = _items[index];
+    _items[index] = cur.copyWith(enabled: enabled);
+    _commit();
+  }
+
+  void _remove(int index) {
+    if (_items.length <= 1) return;
+    _items.removeAt(index);
+    _commit();
+  }
+
+  Future<void> _openEditorSheet({int? editIndex}) async {
+    final editing = editIndex != null ? _items[editIndex] : null;
+    final result = await OxSheet.show<OxTerminalShortcutItem>(
+      context,
+      title: editing == null ? '添加终端快捷键' : '编辑快捷键',
+      child: Builder(
+        builder: (ctx) {
+          var primary = editing?.primary ?? false;
+          return OxModalControllers(
+          create: () => [
+            TextEditingController(text: editing?.label ?? ''),
+            TextEditingController(
+              text: _formatSequenceForEdit(editing?.sequence ?? ''),
+            ),
+          ],
+          builder: (ctx, ctrls) {
+            final labelCtrl = ctrls[0];
+            final seqCtrl = ctrls[1];
+            return StatefulBuilder(
+              builder: (ctx, setSheetState) {
+                final t = OxThemeScope.of(ctx);
+                final sp = t.spacing;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OxTextField(
+                      label: '按键名称',
+                      hint: '例如：Ctrl+D 或 ls',
+                      controller: labelCtrl,
+                    ),
+                    SizedBox(height: sp.sm),
+                    OxTextField(
+                      label: '发送内容 / 序列',
+                      hint: r'支持文本、\n（回车）、\t、\e 或 Ctrl+D',
+                      controller: seqCtrl,
+                      mono: true,
+                    ),
+                    SizedBox(height: sp.sm),
+                    OxSegmentedControl<bool>(
+                      items: const [
+                        OxSegmentItem(value: true, label: '常驻主栏'),
+                        OxSegmentItem(value: false, label: '展开栏'),
+                      ],
+                      selectedValue: primary,
+                      onChanged: (v) => setSheetState(() => primary = v),
+                    ),
+                    SizedBox(height: sp.md),
+                    OxButton(
+                      label: editing == null ? '添加快捷键' : '保存修改',
+                      tone: OxButtonTone.primary,
+                      expanded: true,
+                      onPressed: () {
+                        final label = labelCtrl.text.trim();
+                        final rawSeq = seqCtrl.text;
+                        if (label.isEmpty || rawSeq.isEmpty) return;
+                        final parsedSeq = _parseSequenceFromEdit(rawSeq);
+                        Navigator.of(ctx).pop(
+                          OxTerminalShortcutItem(
+                            id: editing?.id ??
+                                'custom_key_${DateTime.now().millisecondsSinceEpoch}',
+                            label: label,
+                            sequence: parsedSeq,
+                            primary: primary,
+                            enabled: editing?.enabled ?? true,
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+        },
+      ),
+    );
+    if (!mounted || result == null) return;
+    if (editIndex != null) {
+      _items[editIndex] = result;
+    } else {
+      _items.add(result);
+    }
+    _commit();
+  }
+
+  static String _formatSequenceForEdit(String seq) {
+    switch (seq) {
+      case '\x1b':
+        return 'ESC';
+      case '\t':
+        return 'TAB';
+      case '\x03':
+        return 'CTRL+C';
+      case '\x0c':
+        return 'CTRL+L';
+      case '\x04':
+        return 'CTRL+D';
+      case '\x1a':
+        return 'CTRL+Z';
+      case '\x1b[A':
+        return 'UP';
+      case '\x1b[B':
+        return 'DOWN';
+      case '\x1b[C':
+        return 'RIGHT';
+      case '\x1b[D':
+        return 'LEFT';
+      default:
+        return seq;
+    }
+  }
+
+  static String _parseSequenceFromEdit(String raw) {
+    switch (raw.trim().toUpperCase()) {
+      case 'ESC':
+        return '\x1b';
+      case 'TAB':
+        return '\t';
+      case 'CTRL+C':
+        return '\x03';
+      case 'CTRL+L':
+        return '\x0c';
+      case 'CTRL+D':
+        return '\x04';
+      case 'CTRL+Z':
+        return '\x1a';
+      case 'UP':
+        return '\x1b[A';
+      case 'DOWN':
+        return '\x1b[B';
+      case 'RIGHT':
+        return '\x1b[C';
+      case 'LEFT':
+        return '\x1b[D';
+      default:
+        return raw;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
+    return OxPageScaffold(
+      title: '终端快捷键',
+      trailing: OxButton(
+        label: '重置默认',
+        tone: OxButtonTone.ghost,
+        size: OxButtonSize.compact,
+        onPressed: () {
+          _items = List<OxTerminalShortcutItem>.of(
+            OxTerminalShortcutItem.defaults(),
+          );
+          _commit();
+        },
+      ),
+      children: [
+        OxCard(
+          padding: EdgeInsets.all(sp.md),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '主栏默认显示 5 个高频键，点击展开后显示扩展键。点击箭头可调整顺序，点击分组标签可切换主栏/展开栏。',
+                  style: t.typography.bodyMuted,
+                ),
+              ),
+              SizedBox(width: sp.sm),
+              OxButton(
+                label: '+ 添加',
+                tone: OxButtonTone.primary,
+                size: OxButtonSize.compact,
+                onPressed: () => _openEditorSheet(),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (var i = 0; i < _items.length; i++) ...[
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: sp.md,
+                    vertical: sp.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _openEditorSheet(editIndex: i),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    _items[i].label,
+                                    style: t.typography.body.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  SizedBox(width: sp.xs),
+                                  GestureDetector(
+                                    onTap: () => _togglePrimary(i),
+                                    child: OxBadge(
+                                      label: _items[i].primary ? '主栏' : '展开栏',
+                                      tone: _items[i].primary
+                                          ? OxBadgeTone.accent
+                                          : OxBadgeTone.neutral,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                _formatSequenceForEdit(_items[i].sequence),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.typography.mono.copyWith(
+                                  fontSize: t.typography.sp(11, max: 14),
+                                  color: c.contentSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      OxIconButton(
+                        icon: Icons.keyboard_arrow_up_rounded,
+                        semanticLabel: '上移 ${_items[i].label}',
+                        onPressed: i > 0 ? () => _move(i, -1) : null,
+                      ),
+                      OxIconButton(
+                        icon: Icons.keyboard_arrow_down_rounded,
+                        semanticLabel: '下移 ${_items[i].label}',
+                        onPressed:
+                            i < _items.length - 1 ? () => _move(i, 1) : null,
+                      ),
+                      OxSwitch(
+                        value: _items[i].enabled,
+                        semanticLabel: '启用 ${_items[i].label}',
+                        onChanged: (v) => _toggleEnabled(i, v),
+                      ),
+                      if (_items[i].id.startsWith('custom_'))
+                        OxIconButton(
+                          icon: Icons.delete_outline_rounded,
+                          semanticLabel: '删除 ${_items[i].label}',
+                          onPressed: () => _remove(i),
+                        ),
+                    ],
+                  ),
+                ),
+                if (i < _items.length - 1)
+                  Divider(height: 1, color: c.borderSubtle),
+              ],
             ],
           ),
         ),

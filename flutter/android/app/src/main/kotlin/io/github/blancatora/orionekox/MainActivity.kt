@@ -1,6 +1,11 @@
 package io.github.blancatora.orionekox
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.location.Location
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -149,6 +154,58 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+
+        // 粗略定位通道（仅用于日出日落自动日夜主题切换）。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/location")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "getLastKnownLocation") {
+                    val loc = readLastKnownLocation()
+                    if (loc != null) {
+                        result.success(
+                            mapOf(
+                                "latitude" to loc.latitude,
+                                "longitude" to loc.longitude,
+                            ),
+                        )
+                    } else {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) !=
+                                PackageManager.PERMISSION_GRANTED
+                        ) {
+                            requestPermissions(
+                                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
+                                0x0F22,
+                            )
+                        }
+                        result.success(null)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
+    }
+
+    private fun readLastKnownLocation(): Location? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) !=
+                    PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                return@runCatching null
+            }
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return@runCatching null
+            val providers = listOf(
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER,
+                LocationManager.GPS_PROVIDER,
+            )
+            providers.mapNotNull { p ->
+                runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+            }.maxByOrNull { it.time }
+        }.getOrNull()
     }
 
     private fun applyPreferredRefreshRate(hz: Int): Boolean {
@@ -283,8 +340,9 @@ class MainActivity : FlutterActivity() {
                     runCatching {
                         rcFile.writeText(
                             "[ -r /system/etc/mkshrc ] && . /system/etc/mkshrc\n" +
-                                "PS1=\$'\u0001\\r\u0001\\e[32m\u0001''ox@local:'\$'\u0001\\e[0m\u0001''\${PWD/#\$HOME/\\~}\$ '\n" +
-                                "echo \"[OrionekoX Local Shell] cwd: \$PWD\"\n"
+                                "_ox_user=\$(id -un 2>/dev/null || echo shell)\n" +
+                                "_ox_host=\$(getprop ro.product.device 2>/dev/null || hostname 2>/dev/null || echo android)\n" +
+                                "PS1=\$'\u0001\\r\u0001\\e[32m\u0001'\"\${_ox_user}@\${_ox_host}:\"\$'\u0001\\e[0m\u0001''\${PWD/#\$HOME/\\~}\$ '\n"
                         )
                     }
                     if (rcFile.exists()) {

@@ -91,10 +91,10 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   String _layerLabel(OxMemoryLayer layer) {
     return switch (layer) {
-      OxMemoryLayer.l0 => '原文 (L0)',
-      OxMemoryLayer.l1 => '短期 (L1)',
-      OxMemoryLayer.l2 => '摘要 (L2)',
-      OxMemoryLayer.l3 => '结构化 (L3)',
+      OxMemoryLayer.l0 => 'L0 · 即时上下文',
+      OxMemoryLayer.l1 => 'L1 · 会话短期',
+      OxMemoryLayer.l2 => 'L2 · 跨会话长期',
+      OxMemoryLayer.l3 => 'L3 · 偏好与规则',
     };
   }
 
@@ -119,13 +119,14 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('记忆层级', style: t.typography.label),
+                  Text('记忆层级（L0–L3）', style: t.typography.label),
                   SizedBox(height: sp.xs),
                   OxSegmentedControl<OxMemoryLayer>(
                     items: const <OxSegmentItem<OxMemoryLayer>>[
-                      OxSegmentItem(value: OxMemoryLayer.l1, label: '短期'),
-                      OxSegmentItem(value: OxMemoryLayer.l2, label: '摘要'),
-                      OxSegmentItem(value: OxMemoryLayer.l3, label: '结构化'),
+                      OxSegmentItem(value: OxMemoryLayer.l0, label: 'L0'),
+                      OxSegmentItem(value: OxMemoryLayer.l1, label: 'L1'),
+                      OxSegmentItem(value: OxMemoryLayer.l2, label: 'L2'),
+                      OxSegmentItem(value: OxMemoryLayer.l3, label: 'L3'),
                     ],
                     selectedValue: layer,
                     onChanged: (next) => setSheetState(() => layer = next),
@@ -270,6 +271,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     final sp = t.spacing;
     final records = _filteredRecords;
     final all = _allRecords;
+    final l0Count = all.where((r) => r.layer == OxMemoryLayer.l0).length;
     final l1Count = all.where((r) => r.layer == OxMemoryLayer.l1).length;
     final l2Count = all.where((r) => r.layer == OxMemoryLayer.l2).length;
     final l3Count = all.where((r) => r.layer == OxMemoryLayer.l3).length;
@@ -282,9 +284,10 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           compact: true,
           items: <OxSegmentItem<String>>[
             OxSegmentItem(value: 'all', label: '全部 (${all.length})'),
-            OxSegmentItem(value: 'l1', label: '原文 ($l1Count)'),
-            OxSegmentItem(value: 'l2', label: '摘要 ($l2Count)'),
-            OxSegmentItem(value: 'l3', label: '结构化 ($l3Count)'),
+            OxSegmentItem(value: 'l0', label: 'L0 ($l0Count)'),
+            OxSegmentItem(value: 'l1', label: 'L1 ($l1Count)'),
+            OxSegmentItem(value: 'l2', label: 'L2 ($l2Count)'),
+            OxSegmentItem(value: 'l3', label: 'L3 ($l3Count)'),
           ],
           selectedValue: _layerFilter,
           onChanged: (v) => setState(() => _layerFilter = v),
@@ -355,7 +358,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               child: Center(
                 child: Text(
                   _recallCtrl.text.trim().isEmpty
-                      ? '输入查询词以验证当前智能体的记忆召回结果'
+                      ? '输入查询词以验证当前 Agent 的 L0–L3 记忆召回结果'
                       : '未命中相关记忆',
                   style: t.typography.bodyMuted,
                 ),

@@ -239,7 +239,7 @@ class OxAvatar extends StatelessWidget {
   }
 }
 
-/// 统一头像选择器面板：支持相册照片、表情符号、首字主题色与恢复默认。
+/// 统一头像选择器面板：直接调用系统相册选择器并保持圆形预览。
 abstract final class OxAvatarPickerSheet {
   static Future<String?> show(
     BuildContext context, {
@@ -255,11 +255,10 @@ abstract final class OxAvatarPickerSheet {
       child: StatefulBuilder(
         builder: (ctx, setSheetState) {
           final t = OxThemeScope.of(ctx);
-          final c = t.colors;
           final sp = t.spacing;
 
           Future<void> pickImage() async {
-            final res = await OxFilePickerService().pickFiles(
+            final res = await OxFilePickerService().pickImages(
               allowMultiple: false,
             );
             if (!ctx.mounted) return;
@@ -283,14 +282,16 @@ abstract final class OxAvatarPickerSheet {
                     OxAvatar(
                       name: displayName,
                       avatarSpec: draft,
-                      size: 68,
+                      size: 76,
+                      circular: true,
                       isAssistant: isAssistant,
                       showActiveRing: true,
+                      onTap: pickImage,
                     ),
                     SizedBox(height: sp.sm),
                     Text(
                       displayName.trim().isEmpty
-                          ? (isAssistant ? '智能体' : '我')
+                          ? (isAssistant ? 'Agent' : '我')
                           : displayName.trim(),
                       style: t.typography.cardTitle,
                     ),
@@ -312,59 +313,10 @@ abstract final class OxAvatarPickerSheet {
                   ),
                   if (draft.isNotEmpty)
                     OxButton(
-                      label: '恢复默认首字',
+                      label: '恢复默认',
                       tone: OxButtonTone.ghost,
                       size: OxButtonSize.compact,
                       onPressed: () => setSheetState(() => draft = ''),
-                    ),
-                ],
-              ),
-              SizedBox(height: sp.md),
-              Text(
-                '表情头像',
-                style: t.typography.label.copyWith(color: c.contentSecondary),
-              ),
-              SizedBox(height: sp.xs + 2),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: <Widget>[
-                  for (final emoji in oxAvatarEmojiPresets)
-                    _AvatarPresetCell(
-                      selected: draft == 'emoji:$emoji',
-                      semanticLabel: '选择表情 $emoji',
-                      onTap: () => setSheetState(() => draft = 'emoji:$emoji'),
-                      child: Text(emoji, style: const TextStyle(fontSize: 20)),
-                    ),
-                ],
-              ),
-              SizedBox(height: sp.md),
-              Text(
-                '首字色卡',
-                style: t.typography.label.copyWith(color: c.contentSecondary),
-              ),
-              SizedBox(height: sp.xs + 2),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: <Widget>[
-                  for (final color in oxAvatarPalette)
-                    _AvatarPresetCell(
-                      selected:
-                          draft.toLowerCase() ==
-                          'color:${OxAvatar.formatHexColor(color)}'.toLowerCase(),
-                      semanticLabel: '选择头像色 ${OxAvatar.formatHexColor(color)}',
-                      onTap: () => setSheetState(
-                        () => draft = 'color:${OxAvatar.formatHexColor(color)}',
-                      ),
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        decoration: BoxDecoration(
-                          color: color,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
                     ),
                 ],
               ),
@@ -377,50 +329,6 @@ abstract final class OxAvatarPickerSheet {
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _AvatarPresetCell extends StatelessWidget {
-  const _AvatarPresetCell({
-    required this.selected,
-    required this.semanticLabel,
-    required this.onTap,
-    required this.child,
-  });
-
-  final bool selected;
-  final String semanticLabel;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: semanticLabel,
-      child: OxSpringPress(
-        pressedScale: 0.90,
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: OxMotionScope.of(context).microDuration,
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: selected ? c.surfaceTinted : c.surfaceElevated,
-            borderRadius: t.radius.controlBorderRadius,
-            border: Border.all(
-              color: selected ? c.brandPrimary : c.borderDefault,
-              width: selected ? 1.6 : 0.9,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: child,
-        ),
       ),
     );
   }

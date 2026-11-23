@@ -73,7 +73,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('ProvidersPage 高级参数支持一键采样预设与模型搜索过滤', (tester) async {
+    testWidgets('ProvidersPage 高级参数展示英文采样滑块与模型搜索过滤', (tester) async {
       final providers = OxAppProviders();
       addTearDown(providers.dispose);
       providers.upsertProvider(
@@ -92,6 +92,7 @@ void main() {
           ],
           selectedModel: 'openai/gpt-5',
           apiKey: 'sk-or-demo',
+          userAdded: true,
         ),
       );
       providers.setActiveProvider('openrouter_demo');
@@ -115,7 +116,7 @@ void main() {
       expect(filterFinder, findsWidgets);
       expect(find.text('x-ai/grok-4'), findsOneWidget);
 
-      // 展开高级参数并点击「精准严谨」预设
+      // 展开高级参数验证统一英文专业术语
       final advFinder = find.text('协议与高级参数');
       await tester.scrollUntilVisible(
         advFinder,
@@ -125,18 +126,16 @@ void main() {
       await tester.tap(advFinder);
       await tester.pumpAndSettle();
 
-      final preciseFinder = find.text('精准严谨');
+      final tempFinder = find.text('Temperature');
       await tester.scrollUntilVisible(
-        preciseFinder,
+        tempFinder,
         220,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(preciseFinder);
-      await tester.pumpAndSettle();
-
-      final saved = providers.providers.firstWhere((p) => p.id == 'openrouter_demo');
-      expect(saved.temperature, closeTo(0.2, 0.01));
-      expect(saved.topP, closeTo(0.85, 0.01));
+      expect(tempFinder, findsOneWidget);
+      expect(find.text('Top P'), findsOneWidget);
+      expect(find.text('Top K'), findsOneWidget);
+      expect(find.text('核采样'), findsNothing);
     });
   });
 }

@@ -66,9 +66,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 空查询下显示最近会话直达区
-      expect(find.text('最近会话'), findsOneWidget);
-      expect(find.text('架构优化讨论'), findsWidgets);
+      // 空查询下保持极简搜索态，不堆叠冗余「最近会话」
+      expect(find.text('最近会话'), findsNothing);
 
       // 输入关键词检索消息，验证命中计数与精确跳转元数据
       await tester.enterText(find.byType(TextField).first, 'RepaintBoundary');
@@ -167,7 +166,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(OxAvatar), findsWidgets);
+      expect(find.text('会话设置'), findsOneWidget);
+      expect(find.text('工具权限'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('导出 Markdown'),
         240,

@@ -206,12 +206,15 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   }
 
   void _measureCellMetrics(TextStyle monoStyle) {
+    const sample = 'MMMMMMMMMM';
     final painter = TextPainter(
-      text: TextSpan(text: 'M', style: monoStyle),
+      text: TextSpan(text: sample, style: monoStyle),
       textDirection: TextDirection.ltr,
     )..layout();
-    _cellWidth = painter.width > 0 ? painter.width : 8.0;
-    _lineHeight = (painter.height * 1.22).ceilToDouble();
+    final measuredW = painter.width / sample.length;
+    _cellWidth = measuredW > 1.0 ? measuredW : 8.0;
+    final h = painter.height;
+    _lineHeight = h > 4.0 ? h.ceilToDouble() : 18.0;
   }
 
   void _focusAndShowIme() {
@@ -228,16 +231,16 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     final fgColor = isV4 ? const Color(0xFFE8E5DC) : t.colors.inkPrimary;
     final bgColor = isV4 ? const Color(0xFF0B0C0B) : t.colors.readingSurface;
     final cursorColor = isV4 ? const Color(0xFFE8D9B5) : t.colors.accent;
-    final monoStyle = t.typography.mono.copyWith(
-      fontSize: widget.controller.fontSize,
-      height: isV4 ? 1.45 : 1.22,
-      color: fgColor,
-    );
-    _measureCellMetrics(monoStyle);
 
     return AnimatedBuilder(
       animation: widget.controller,
       builder: (context, _) {
+        final monoStyle = t.typography.mono.copyWith(
+          fontSize: widget.controller.fontSize,
+          height: isV4 ? 1.40 : 1.24,
+          color: fgColor,
+        );
+        _measureCellMetrics(monoStyle);
         final session = widget.controller.activeSession;
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -595,6 +598,7 @@ class _OxTerminalCellsPainter extends CustomPainter {
         oldDelegate.cursorStyle != cursorStyle ||
         oldDelegate.cellWidth != cellWidth ||
         oldDelegate.lineHeight != lineHeight ||
+        oldDelegate.baseTextStyle != baseTextStyle ||
         oldDelegate.composingText != composingText ||
         oldDelegate.focused != focused;
   }

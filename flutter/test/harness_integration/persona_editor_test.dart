@@ -36,49 +36,46 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
-  group('人设编辑器', () {
-    testWidgets('未传 providers 时用演示文本', (tester) async {
+  group('人设与资料（插件化系统提示词）', () {
+    testWidgets('未传 providers 时展示默认内置模块与 OX.md 入口', (tester) async {
       await pump(tester, const PersonaEditorPage());
-      expect(find.textContaining('严谨的工程与文献协作者'), findsOneWidget);
+      expect(find.text('人设与资料'), findsOneWidget);
+      expect(find.text('OX.md 实时协议文档'), findsOneWidget);
+      expect(find.text('基础人设'), findsOneWidget);
+      expect(find.text('工具调用规范'), findsOneWidget);
+      expect(find.text('记忆系统协议（L0–L3）'), findsOneWidget);
+      expect(find.text('应用操控协议（OX.md）'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('传入 providers 时用当前 Agent 的系统提示', (tester) async {
+    testWidgets('传入 providers 时合成当前 Agent 名称与启用模块', (tester) async {
       providers.upsertAgent(
         const OxAgentSummary(
           id: 'a1',
           name: '测试 Agent',
-          systemPrompt: '第一段身份\n\n第二段约束\n\n第三段风格',
+          systemPrompt: '附加测试规则',
         ),
       );
       providers.setAgent('a1');
       await pump(tester, PersonaEditorPage(providers: providers));
 
-      expect(find.textContaining('第一段身份'), findsOneWidget);
-      expect(find.textContaining('第二段约束'), findsOneWidget);
-      expect(find.textContaining('第三段风格'), findsOneWidget);
-    });
-
-    testWidgets('保存写回当前 Agent', (tester) async {
-      providers.upsertAgent(
-        const OxAgentSummary(id: 'a1', name: '测试 Agent'),
+      final composed = providers.composeModularSystemPrompt(
+        providers.resolveAgent('a1'),
       );
-      providers.setAgent('a1');
-      await pump(tester, PersonaEditorPage(providers: providers));
-
-      // 修改身份定位字段。
-      final roleField = find.byType(TextField).first;
-      await tester.enterText(roleField, '新的身份定位');
-      await tester.pump(const Duration(milliseconds: 100));
-
-      await tester.tap(find.text('保存'));
-      await tester.pump(const Duration(milliseconds: 300));
-
-      final agent = providers.resolveAgent('a1');
-      expect(agent.systemPrompt, contains('新的身份定位'));
+      expect(composed, contains('测试 Agent'));
+      expect(composed, contains('基础人设'));
+      expect(composed, contains('附加测试规则'));
     });
 
-    testWidgets('保存保留 Agent 其他字段', (tester) async {
+    testWidgets('开关模块实时写回 providers', (tester) async {
+      await pump(tester, PersonaEditorPage(providers: providers));
+      final before = providers.promptModules.first.enabled;
+      await tester.tap(find.bySemanticsLabel('启用 基础人设'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(providers.promptModules.first.enabled, !before);
+    });
+
+    testWidgets('新增模块写回 providers 且保留 Agent 其他字段', (tester) async {
       providers.upsertAgent(
         const OxAgentSummary(
           id: 'a1',
@@ -91,21 +88,24 @@ void main() {
       providers.setAgent('a1');
       await pump(tester, PersonaEditorPage(providers: providers));
 
-      await tester.tap(find.text('保存'));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('新增'));
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), '代码风格资料');
+      await tester.enterText(fields.at(1), '优先返回极简可编译实现');
+      await tester.ensureVisible(find.text('保存模块'));
+      await tester.tap(find.text('保存模块'));
+      await tester.pumpAndSettle();
 
+      expect(
+        providers.promptModules.any((m) => m.title == '代码风格资料'),
+        isTrue,
+      );
       final agent = providers.resolveAgent('a1');
       expect(agent.name, '保留名');
       expect(agent.model, 'm1');
       expect(agent.harness, 'claude');
       expect(agent.harnessEndpoint, 'http://127.0.0.1:9000');
-    });
-
-    testWidgets('变量插入追加到行为约束', (tester) async {
-      await pump(tester, const PersonaEditorPage());
-      await tester.tap(find.textContaining('{{user_locale}}'));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.takeException(), isNull);
     });
 
     testWidgets('窄屏与 2 倍字号不溢出', (tester) async {

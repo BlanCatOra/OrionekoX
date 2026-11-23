@@ -25,9 +25,12 @@ void main() {
   group('OxMotionSpec 与 OxMotionScope 动效节奏契约', () {
     test('节奏常量严格符合统一动效参数', () {
       expect(OxMotionSpec.microDuration, const Duration(milliseconds: 150));
+      expect(OxMotionSpec.enterDuration, const Duration(milliseconds: 250));
+      expect(OxMotionSpec.exitDuration, const Duration(milliseconds: 200));
+      expect(OxMotionSpec.inPageMoveDuration, const Duration(milliseconds: 300));
       expect(
         OxMotionSpec.pageTransitionDuration,
-        const Duration(milliseconds: 280),
+        const Duration(milliseconds: 300),
       );
       expect(
         OxMotionSpec.reducedPageFadeDuration,
@@ -35,7 +38,7 @@ void main() {
       );
       expect(
         OxMotionSpec.expandCollapseDuration,
-        const Duration(milliseconds: 220),
+        const Duration(milliseconds: 300),
       );
       expect(
         OxMotionSpec.loadingCycleDuration,

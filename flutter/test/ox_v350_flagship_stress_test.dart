@@ -137,13 +137,13 @@ void main() {
         );
         expect(find.text('对话样式与布局'), findsOneWidget);
 
-        // 3. 模型服务商与高级参数页
+        // 3. Provider 与高级参数页
         await pumpScene(ProvidersPage(providersState: providers));
-        expect(find.text('模型与服务商'), findsOneWidget);
+        expect(find.text('Provider'), findsWidgets);
 
-        // 4. 智能体工作台 & 应用桌面
+        // 4. Agent 工作台 & 应用桌面
         await pumpScene(AgentWorkspacePage(providers: providers, runtime: runtime));
-        expect(find.text('智能体'), findsOneWidget);
+        expect(find.text('Agent'), findsOneWidget);
 
         await pumpScene(
           Scaffold(
@@ -155,7 +155,7 @@ void main() {
             ),
           ),
         );
-        expect(find.text('OX.md'), findsOneWidget);
+        expect(find.text('尚未添加桌面应用'), findsOneWidget);
 
         await tester.pumpWidget(const SizedBox.shrink());
         expect(tester.takeException(), isNull);

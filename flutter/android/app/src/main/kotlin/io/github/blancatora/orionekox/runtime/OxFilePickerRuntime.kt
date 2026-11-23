@@ -3,6 +3,8 @@ package io.github.blancatora.orionekox.runtime
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -34,7 +36,54 @@ class OxFilePickerRuntime(private val activity: Activity) {
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "pickFiles" -> pickFiles(call, result)
+            "pickImages" -> pickImages(call, result)
             else -> result.notImplemented()
+        }
+    }
+
+    private fun pickImages(call: MethodCall, result: MethodChannel.Result) {
+        if (pending != null) {
+            result.error("ALREADY_PICKING", "已有选择器在进行中", null)
+            return
+        }
+        val allowMultiple = call.argument<Boolean>("allowMultiple") ?: false
+        pending = result
+        // Android 13+ 优先唤起原生系统相册 Photo Picker，旧版回退至系统图库 ACTION_PICK
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = "image/*"
+                if (allowMultiple) {
+                    putExtra(
+                        MediaStore.EXTRA_PICK_IMAGES_MAX,
+                        MediaStore.getPickImagesMaxLimit(),
+                    )
+                }
+            }
+        } else {
+            Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+                type = "image/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+            }
+        }
+        try {
+            activity.startActivityForResult(intent, requestCode)
+        } catch (_: Throwable) {
+            // 极少数定制系统缺失图库组件时，优雅降级至图片过滤 SAF
+            val fallback = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+            }
+            try {
+                activity.startActivityForResult(fallback, requestCode)
+            } catch (t: Throwable) {
+                pending = null
+                result.error(
+                    "PICKER_UNAVAILABLE",
+                    t.message ?: t.javaClass.simpleName,
+                    null,
+                )
+            }
         }
     }
 

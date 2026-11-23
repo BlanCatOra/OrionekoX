@@ -42,6 +42,7 @@ class OxPtySessionEntry {
     this.errorMessage,
     this.frame,
     this.scrollOffset = 0,
+    this.occupiedByAgentName,
   });
 
   final String id;
@@ -56,6 +57,7 @@ class OxPtySessionEntry {
   int scrollOffset;
   int lastScrollTotal = 0;
   int frameEpoch = 0;
+  String? occupiedByAgentName;
 }
 
 class OxTerminalController extends ChangeNotifier {
@@ -121,6 +123,42 @@ class OxTerminalController extends ChangeNotifier {
       (_activeIndex >= 0 && _activeIndex < _sessions.length)
       ? _sessions[_activeIndex]
       : null;
+
+  String? get activeOccupiedByAgentName => activeSession?.occupiedByAgentName;
+
+  /// 重命名指定终端会话。
+  void renameSession(int index, String newName) {
+    if (_disposed || index < 0 || index >= _sessions.length) return;
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty || _sessions[index].name == trimmed) return;
+    _sessions[index].name = trimmed;
+    notifyListeners();
+  }
+
+  /// 重命名当前活动终端会话。
+  void renameActiveSession(String newName) {
+    if (_activeIndex < 0) return;
+    renameSession(_activeIndex, newName);
+  }
+
+  /// 标记或释放正在占用终端会话的 Agent 名称（传入 null 表示释放）。
+  void setSessionOccupiedBy(String sessionId, String? agentName) {
+    if (_disposed) return;
+    final idx = _sessions.indexWhere((s) => s.id == sessionId);
+    if (idx < 0) return;
+    final normalized = agentName?.trim();
+    final next = (normalized == null || normalized.isEmpty) ? null : normalized;
+    if (_sessions[idx].occupiedByAgentName == next) return;
+    _sessions[idx].occupiedByAgentName = next;
+    notifyListeners();
+  }
+
+  /// 标记或释放当前活动终端的 Agent 占用状态。
+  void setActiveOccupiedBy(String? agentName) {
+    final s = activeSession;
+    if (s == null) return;
+    setSessionOccupiedBy(s.id, agentName);
+  }
 
   /// 判断当前终端屏幕是否出现密码提示且用户已配置凭据。
   bool get isPasswordActionAvailable {
@@ -477,6 +515,72 @@ class OxTerminalController extends ChangeNotifier {
     if (s == null) return;
     await scrollToBottom();
     await _bridge.writeText(s.id, '$configuredSecret\r');
+  }
+
+  /// 将指定密文安全写入当前活动终端（不经剪贴板）。
+  Future<void> fillSecretText(String secret, {bool appendEnter = true}) async {
+    final s = activeSession;
+    if (s == null || !s.alive || secret.isEmpty) return;
+    await scrollToBottom();
+    await _bridge.writeText(s.id, appendEnter ? '$secret\r' : secret);
+  }
+
+  /// 执行自定义或内置终端快捷键序列。
+  Future<void> sendCustomSequence(String sequence) async {
+    switch (sequence) {
+      case '\x1b':
+        await sendSpecialKey(OxPtyKeyCode.escape);
+      case '\t':
+        await sendSpecialKey(OxPtyKeyCode.tab);
+      case '\x1b[A':
+        await sendSpecialKey(OxPtyKeyCode.arrowUp);
+      case '\x1b[B':
+        await sendSpecialKey(OxPtyKeyCode.arrowDown);
+      case '\x1b[C':
+        await sendSpecialKey(OxPtyKeyCode.arrowRight);
+      case '\x1b[D':
+        await sendSpecialKey(OxPtyKeyCode.arrowLeft);
+      case '\x03':
+        await sendSpecialKey(
+          0x63,
+          extraModifiers: OxPtyKeyCode.modCtrl,
+          unicode: true,
+        );
+      case '\x0c':
+        await sendSpecialKey(
+          0x6c,
+          extraModifiers: OxPtyKeyCode.modCtrl,
+          unicode: true,
+        );
+      case '\x04':
+        await sendSpecialKey(
+          0x64,
+          extraModifiers: OxPtyKeyCode.modCtrl,
+          unicode: true,
+        );
+      case '\x1a':
+        await sendSpecialKey(
+          0x7a,
+          extraModifiers: OxPtyKeyCode.modCtrl,
+          unicode: true,
+        );
+      case '__PASTE__':
+        await pasteFromClipboard();
+      case '__CTRL__':
+        tapModifier('Ctrl');
+      case '__ALT__':
+        tapModifier('Alt');
+      case '__SECRET__':
+        await fillConfiguredSecret();
+      default:
+        if (sequence.isNotEmpty) {
+          final resolved = sequence
+              .replaceAll(r'\n', '\r')
+              .replaceAll(r'\t', '\t')
+              .replaceAll(r'\e', '\x1b');
+          await commitTextInput(resolved);
+        }
+    }
   }
 
   void toggleDisplayPaused() {

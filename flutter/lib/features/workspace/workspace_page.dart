@@ -357,7 +357,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(
-                              '暂无工作区资料',
+                              '暂无工作区文件',
                               style: t.typography.cardTitle,
                             ),
                             SizedBox(height: sp.xs),
@@ -458,7 +458,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
             const OxTopBarBackAction(),
             Expanded(
               child: Text(
-                '工作区与资料',
+                '工作区',
                 style: t.typography.topBarTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

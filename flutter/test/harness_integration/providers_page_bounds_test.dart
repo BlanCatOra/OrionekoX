@@ -34,44 +34,40 @@ void main() {
   }
 
   group('空列表', () {
-    // 说明：removeProvider 有 `if (_providers.length <= 1) return;` 保护，
-    // 正常路径下删不到零个。页面的空态分支是防御性的，
-    // 这里只验证「删到只剩一个」这个真实可达的边界。
-    testWidgets('删到只剩一个 Provider 不崩', (tester) async {
-      while (store.providers.length > 1) {
+    testWidgets('删除全部 Provider 后展示干净空态且不崩', (tester) async {
+      while (store.providers.isNotEmpty) {
         store.removeProvider(store.providers.last.id);
       }
-      expect(store.providers.length, 1);
+      expect(store.providers, isEmpty);
 
       await pump(tester);
 
-      expect(tester.takeException(), isNull, reason: '只剩一个不应抛异常');
+      expect(tester.takeException(), isNull, reason: '空列表不应抛异常');
       expect(find.byType(ProvidersPage), findsOneWidget);
+      expect(find.textContaining('添加 Provider'), findsWidgets);
     });
 
-    testWidgets('最后一个 Provider 删不掉（既有保护）', (tester) async {
+    testWidgets('支持逐个删除直至空列表', (tester) async {
       while (store.providers.length > 1) {
         store.removeProvider(store.providers.last.id);
       }
       final last = store.providers.first;
       store.removeProvider(last.id);
 
-      expect(store.providers.length, 1, reason: '最后一个 Provider 应被保留');
-      expect(store.providers.first.id, last.id);
+      expect(store.providers, isEmpty);
     });
   });
 
   group('索引越界', () {
     testWidgets('删掉当前选中的 Provider 后页面不崩', (tester) async {
-      expect(store.providers, isNotEmpty);
+      store.upsertProvider(store.providers.first.copyWith(userAdded: true));
       await pump(tester);
       expect(tester.takeException(), isNull);
 
-      // 外部删除第一个 Provider（页面不监听，索引仍指向 0）
-      final first = store.providers.first;
+      // 外部删除当前 Provider
+      final first = store.visibleProviders.first;
       store.removeProvider(first.id);
 
-      // 重建页面触发读取
       await tester.pumpWidget(
         MaterialApp(
           home: OxThemeHost(
@@ -86,6 +82,7 @@ void main() {
     });
 
     testWidgets('删到只剩一个 Provider 仍可用', (tester) async {
+      store.upsertProvider(store.providers.first.copyWith(userAdded: true));
       await pump(tester);
 
       while (store.providers.length > 1) {
@@ -110,12 +107,12 @@ void main() {
 
   group('正常路径', () {
     testWidgets('有 Provider 时正常渲染', (tester) async {
-      expect(store.providers, isNotEmpty);
+      store.upsertProvider(store.providers.first.copyWith(userAdded: true));
       await pump(tester);
 
       expect(tester.takeException(), isNull);
       expect(find.byType(ProvidersPage), findsOneWidget);
-      expect(find.textContaining('服务商'), findsWidgets);
+      expect(find.textContaining('Provider'), findsWidgets);
     });
 
     testWidgets('切换 Provider 不抛异常', (tester) async {

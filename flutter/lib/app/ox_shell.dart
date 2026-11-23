@@ -13,6 +13,7 @@ import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/services/settings/ox_display_service.dart';
@@ -113,7 +114,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   bool _moreMenuOpen = false;
   bool _devicesInPairMode = false;
-  int _focusChatEpoch = 0;
+  final int _focusChatEpoch = 0;
   double _dragStartX = 0.0;
   bool _draggingDrawer = false;
   bool _draggingBack = false;
@@ -155,10 +156,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       duration: OxMotionSpec.moveDuration,
       value: 1.0,
     );
-    _moreMenuCtrl = AnimationController(
+    _moreMenuCtrl = AnimationController.unbounded(
       vsync: this,
-      duration: OxMotionSpec.moveDuration,
-      reverseDuration: const Duration(milliseconds: 130),
       value: 0.0,
     );
     _lastDest = _activeDestination;
@@ -292,8 +291,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (!motion.enabled || motion.reduceMotion) {
       _moreMenuCtrl.value = 1.0;
     } else {
-      _moreMenuCtrl.duration = motion.scale(OxMotionSpec.moveDuration);
-      _moreMenuCtrl.animateTo(1.0, curve: OxMotionSpec.moveCurve);
+      OxHaptics.trigger(OxHapticKind.tap, enabled: motion.hapticsEnabled);
+      _moreMenuCtrl.animateWith(
+        SpringSimulation(
+          const SpringDescription(mass: 1.0, stiffness: 460.0, damping: 28.0),
+          _moreMenuCtrl.value.clamp(0.0, 1.0),
+          1.0,
+          0.0,
+        ),
+      );
     }
   }
 
@@ -304,10 +310,11 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (!motion.enabled || motion.reduceMotion) {
       _moreMenuCtrl.value = 0.0;
     } else {
-      _moreMenuCtrl.reverseDuration = motion.scale(
-        const Duration(milliseconds: 130),
+      _moreMenuCtrl.animateTo(
+        0.0,
+        duration: motion.scale(const Duration(milliseconds: 180)),
+        curve: OxMotionSpec.exitCurve,
       );
-      _moreMenuCtrl.animateTo(0.0, curve: OxMotionSpec.exitCurve);
     }
   }
 
@@ -527,11 +534,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _createNewChat() {
     _chatRuntime.createSession(
-      '新对话',
+      '新会话',
       agentId: widget.providers.currentAgentId,
     );
     _selectDestination(OxV4NavDestination.chat);
-    setState(() => _focusChatEpoch += 1);
   }
 
   void _selectTerminalSession(int index) {
@@ -546,10 +552,33 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
+  Future<void> _renameActiveTerminalSession() async {
+    final active = _terminalController.activeSession;
+    if (active == null) return;
+    final next = await OxDialog.prompt(
+      context,
+      title: '重命名终端',
+      label: '输入终端会话名称',
+      initialValue: active.name,
+      confirmLabel: '保存',
+    );
+    if (!mounted || next == null) return;
+    _terminalController.renameActiveSession(next);
+  }
+
   void _openTerminalFromToolCard(String messageId, String sessionId) {
+    final activeAgentName = widget.providers.currentAgent.name;
     if (_terminalController.sessions.isEmpty &&
         _terminalController.isPlatformSupported) {
-      unawaited(_terminalController.createNewSession());
+      unawaited(
+        _terminalController.createNewSession().then((entry) {
+          if (entry != null) {
+            _terminalController.setSessionOccupiedBy(entry.id, activeAgentName);
+          }
+        }),
+      );
+    } else {
+      _terminalController.setActiveOccupiedBy(activeAgentName);
     }
     widget.router.pushSubRoute(
       OxSubRouteId.terminal,
@@ -710,7 +739,37 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           final wpDim = wpAllowed
                               ? (committedCfg?.wallpaperDim ?? 0.0)
                               : 0.0;
-                          return OxPaperBackdrop(
+                          return AnimatedBuilder(
+                            animation: oxSheetBackdropProgress,
+                            builder: (ctx, shellStage) {
+                              final sp =
+                                  oxSheetBackdropProgress.value.clamp(0.0, 1.0);
+                              final motion = OxMotionScope.of(ctx);
+                              if (!motion.physicsEnabled || sp <= 0.001) {
+                                return shellStage!;
+                              }
+                              final scale = 1.0 - 0.08 * sp;
+                              final cornerR = 18.0 * sp;
+                              return ColoredBox(
+                                color: const Color(0xFF000000),
+                                child: Transform.scale(
+                                  scale: scale,
+                                  alignment: Alignment.center,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(cornerR),
+                                    child: ColorFiltered(
+                                      colorFilter: ColorFilter.mode(
+                                        Colors.black
+                                            .withValues(alpha: 0.14 * sp),
+                                        BlendMode.darken,
+                                      ),
+                                      child: shellStage,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                            child: OxPaperBackdrop(
                             intensity: wpIntensity,
                             preset: wpPreset,
                             customImagePath: wpPath,
@@ -996,9 +1055,17 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                           onOpenTerminalFromToolCard:
                                                               _openTerminalFromToolCard,
                                                           onOpenDevices: () =>
-                                                              _selectDestination(
-                                                            OxV4NavDestination
-                                                                .devices,
+                                                              widget.router
+                                                                  .pushSubRoute(
+                                                            OxSubRouteId
+                                                                .crossPlatform,
+                                                            onTab:
+                                                                OxMainTab.chat,
+                                                            params: const <
+                                                                String, String>{
+                                                              'v4': 'devices',
+                                                              'origin': 'chat',
+                                                            },
                                                           ),
                                                           onOpenContextGov: () =>
                                                               widget.router
@@ -1277,6 +1344,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             ],
                           ),
                         ),
+                      ),
                       );
                         },
                       ),
@@ -1355,7 +1423,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ),
       );
     } else if (!isWide) {
-      final brandColor = isDarkTerminal ? fgColor : c.contentSecondary;
+      final brandColor = isDarkTerminal ? fgColor : c.contentPrimary;
       leftControl = Semantics(
         button: true,
         onTap: _openDrawer,
@@ -1365,29 +1433,18 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onTap: _openDrawer,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.only(right: 10),
+            padding: const EdgeInsets.only(right: 12),
             alignment: Alignment.centerLeft,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  Icons.menu_rounded,
-                  size: 19,
-                  color: brandColor,
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  'OrionekoX',
-                  style: t.typography.topBarTitle.copyWith(
-                    fontFamily: uiFontFamily,
-                    fontFamilyFallback: cjkFontFallback,
-                    fontSize: t.typography.sp(15.5, max: 18.5),
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.25,
-                    color: brandColor,
-                  ),
-                ),
-              ],
+            child: Text(
+              'OrionekoX',
+              style: t.typography.topBarTitle.copyWith(
+                fontFamily: uiFontFamily,
+                fontFamilyFallback: cjkFontFallback,
+                fontSize: t.typography.sp(18.0, max: 21.5),
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.35,
+                color: brandColor,
+              ),
             ),
           ),
         ),
@@ -1441,33 +1498,88 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          if (isDarkTerminal)
-            IgnorePointer(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 108),
-                child: ListenableBuilder(
-                  listenable: _terminalController,
-                  builder: (context, _) {
-                    final activeTtyTitle =
-                        _terminalController.activeSession?.name ?? '终端';
-                    return Text(
-                      activeTtyTitle,
-                      maxLines: 1,
-                      textAlign: TextAlign.center,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.topBarSubtitle.copyWith(
-                        fontSize: t.typography.sp(12.5, max: 15.5),
-                        color: mutedFg,
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
           Row(
             children: [
               leftControl,
-              const Spacer(),
+              if (isDarkTerminal)
+                Expanded(
+                  child: Center(
+                    child: ListenableBuilder(
+                      listenable: _terminalController,
+                      builder: (context, _) {
+                        final active = _terminalController.activeSession;
+                        final activeTtyTitle = active?.name ?? '终端';
+                        final occupied = active?.occupiedByAgentName;
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: active == null
+                              ? null
+                              : _renameActiveTerminalSession,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    activeTtyTitle,
+                                    maxLines: 1,
+                                    textAlign: TextAlign.center,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.typography.topBarSubtitle.copyWith(
+                                      fontSize: t.typography.sp(13.0, max: 16.0),
+                                      color: fgColor.withValues(alpha: 0.90),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                if (active != null) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.edit_outlined,
+                                    size: 13,
+                                    color: mutedFg.withValues(alpha: 0.8),
+                                  ),
+                                ],
+                                if (occupied != null && occupied.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x2E4ADE80),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: const Color(0x554ADE80),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '$occupied 占用',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.typography.mono.copyWith(
+                                        fontSize: 10,
+                                        color: const Color(0xFFBBF7D0),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                )
+              else
+                const Spacer(),
               if (_activeDestination == OxV4NavDestination.settings ||
                   _activeDestination == OxV4NavDestination.chat)
                 Semantics(
@@ -1619,6 +1731,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             _createNewTerminal,
             icon: Icons.add_rounded,
           ),
+        if (_terminalController.activeSession != null)
+          _popoverMenuItem(
+            t,
+            '重命名终端',
+            '',
+            itemFg,
+            _renameActiveTerminalSession,
+            icon: Icons.edit_outlined,
+          ),
         _popoverMenuItem(
           t,
           '终端设置',
@@ -1731,9 +1852,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           : card,
     );
 
-    final menuAlpha = (_moreMenuCtrl.value * 1.25).clamp(0.0, 1.0);
-    final menuScale = 0.95 + 0.05 * _moreMenuCtrl.value.clamp(0.0, 1.0);
-    final menuShiftY = -6.0 * (1.0 - _moreMenuCtrl.value.clamp(0.0, 1.0));
+    final rawP = _moreMenuCtrl.value;
+    final clampedP = rawP.clamp(0.0, 1.0);
+    final menuAlpha = (clampedP * 1.35).clamp(0.0, 1.0);
+    // 弹簧过冲自然传递至缩放（0.72 → 1.02 → 1.0），从右上角锚点弹出清晰利落
+    final menuScale = (0.72 + 0.28 * rawP).clamp(0.68, 1.06);
+    final menuShiftY = -16.0 * (1.0 - clampedP);
+    final menuShiftX = 8.0 * (1.0 - clampedP);
 
     return Positioned.fill(
       child: IgnorePointer(
@@ -1744,7 +1869,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _closeMoreMenu,
-                child: const SizedBox.expand(),
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.14 * clampedP),
+                ),
               ),
             ),
             Positioned(
@@ -1753,7 +1880,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               child: Opacity(
                 opacity: menuAlpha,
                 child: Transform.translate(
-                  offset: Offset(0, menuShiftY),
+                  offset: Offset(menuShiftX, menuShiftY),
                   child: Transform.scale(
                     alignment: Alignment.topRight,
                     scale: menuScale,
@@ -1999,24 +2126,11 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       SizedBox(width: sp.md),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              widget.providers.userNickname,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.typography.cardTitle,
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '点击编辑我的头像、昵称与对话形象',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.typography.topBarSubtitle,
-                            ),
-                          ],
+                        child: Text(
+                          widget.providers.userNickname,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.cardTitle,
                         ),
                       ),
                       Icon(
@@ -2100,7 +2214,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _settingsSectionHeader(t, '模型与智能体'),
+                _settingsSectionHeader(t, '模型与 Agent'),
                 OxCard(
                   chamfered: false,
                   padding: EdgeInsets.zero,
@@ -2108,7 +2222,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     children: [
                       OxListTile(
                         leading: _settingsIcon(t, Icons.key_outlined),
-                        title: '模型与服务商',
+                        title: 'Provider',
                         subtitle: providerReady && activeProvider != null
                             ? '${activeProvider.name} · ${activeProvider.selectedModel}'
                             : null,
@@ -2124,7 +2238,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.smart_toy_outlined),
-                        title: '智能体与人设',
+                        title: 'Agent',
                         trailing: _trailingValueText(
                           t,
                           widget.providers.currentAgent.name,
@@ -2132,6 +2246,17 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.agentWorkspace),
+                      ),
+                      OxListTile(
+                        leading: _settingsIcon(t, Icons.description_outlined),
+                        title: '人设与资料',
+                        trailing: _trailingValueText(
+                          t,
+                          '${widget.providers.promptModules.where((m) => m.enabled).length} 模块',
+                        ),
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.agentPersona),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.extension_outlined),
@@ -2176,7 +2301,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.folder_outlined),
-                        title: '工作区与资料',
+                        title: '工作区',
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.workspaceFiles),
@@ -2194,6 +2319,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.automationRules),
+                      ),
+                      OxListTile(
+                        leading:
+                            _settingsIcon(t, Icons.admin_panel_settings_outlined),
+                        title: '权限与系统通道',
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.permissions),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.storage_outlined),
@@ -2224,7 +2357,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     children: [
                       OxListTile(
                         leading: _settingsIcon(t, Icons.notifications_none_rounded),
-                        title: '通知与语音',
+                        title: '通知与语言',
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.notifications),
@@ -2287,7 +2420,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   Future<void> _openUserProfileSheet(BuildContext context) async {
     await OxSheet.show<void>(
       context,
-      title: '个人资料与对话形象',
+      title: '个人资料',
       child: OxModalControllers(
         create: () => <TextEditingController>[
           TextEditingController(text: widget.providers.userNickname),
@@ -2298,6 +2431,23 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             builder: (ctx, setSheetState) {
               final t = OxThemeScope.of(ctx);
               final sp = t.spacing;
+              Future<void> pickFromGallery() async {
+                final res = await OxFilePickerService().pickImages(
+                  allowMultiple: false,
+                );
+                if (!ctx.mounted) return;
+                if (res.outcome == OxPickOutcome.selected &&
+                    res.files.isNotEmpty) {
+                  final path = res.files.first.path.trim();
+                  if (path.isNotEmpty) {
+                    widget.providers.updateUserAvatar('image:$path');
+                    setSheetState(() {});
+                  }
+                } else if (res.message != null) {
+                  OxToast.show(ctx, res.message!);
+                }
+              }
+
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2310,56 +2460,48 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                               ? '我'
                               : nickCtrl.text.trim(),
                           avatarSpec: widget.providers.userAvatar,
-                          size: 68,
+                          size: 74,
                           circular: true,
                           showActiveRing: true,
-                          onTap: () async {
-                            final picked = await OxAvatarPickerSheet.show(
-                              ctx,
-                              title: '更换我的头像',
-                              displayName: nickCtrl.text.trim().isEmpty
-                                  ? '我'
-                                  : nickCtrl.text.trim(),
-                              currentSpec: widget.providers.userAvatar,
-                            );
-                            if (picked != null && mounted) {
-                              widget.providers.updateUserAvatar(picked);
-                              setSheetState(() {});
-                            }
-                          },
+                          onTap: pickFromGallery,
                         ),
-                        SizedBox(height: sp.xs + 2),
-                        Text(
-                          '点击头像更换相册照片、表情符号或首字色卡',
-                          style: t.typography.topBarSubtitle,
+                        SizedBox(height: sp.sm),
+                        Wrap(
+                          spacing: sp.sm,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            OxButton(
+                              label: '从相册选择图片',
+                              icon: Icons.photo_library_outlined,
+                              tone: OxButtonTone.secondary,
+                              size: OxButtonSize.compact,
+                              onPressed: pickFromGallery,
+                            ),
+                            if (widget.providers.userAvatar.isNotEmpty)
+                              OxButton(
+                                label: '恢复默认',
+                                tone: OxButtonTone.ghost,
+                                size: OxButtonSize.compact,
+                                onPressed: () {
+                                  widget.providers.updateUserAvatar('');
+                                  setSheetState(() {});
+                                },
+                              ),
+                          ],
                         ),
                       ],
                     ),
                   ),
                   SizedBox(height: sp.md),
                   OxTextField(
-                    label: '显示昵称',
-                    hint: '输入你在对话中展示的昵称',
+                    label: '昵称',
+                    hint: '输入昵称',
                     controller: nickCtrl,
                     onChanged: (_) => setSheetState(() {}),
                   ),
                   SizedBox(height: sp.md),
-                  OxListTile(
-                    title: '对话中显示头像与昵称',
-                    horizontalPadding: 0,
-                    showDivider: false,
-                    trailing: OxSwitch(
-                      value: widget.providers.showChatAvatars,
-                      semanticLabel: '对话中显示头像与昵称',
-                      onChanged: (v) {
-                        widget.providers.updateShowChatAvatars(v);
-                        setSheetState(() {});
-                      },
-                    ),
-                  ),
-                  SizedBox(height: sp.md),
                   OxButton(
-                    label: '保存资料',
+                    label: '保存',
                     expanded: true,
                     onPressed: () {
                       widget.providers.updateUserNickname(nickCtrl.text);
@@ -2652,12 +2794,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   Future<void> _openStartupRootSheet(BuildContext context) async {
-    const options = <({String key, String label, String subtitle})>[
-      (key: 'chat', label: '对话', subtitle: '打开应用时直接进入主对话页'),
-      (key: 'life', label: '应用', subtitle: '打开应用时进入小组件桌面'),
-      (key: 'terminal', label: '终端', subtitle: '打开应用时进入本机终端会话'),
-      (key: 'devices', label: '设备', subtitle: '打开应用时进入设备与局域网管理'),
-      (key: 'settings', label: '设置', subtitle: '打开应用时进入系统设置'),
+    const options = <({String key, String label})>[
+      (key: 'life', label: '应用'),
+      (key: 'chat', label: '对话'),
+      (key: 'terminal', label: '终端'),
     ];
     await OxSheet.show<void>(
       context,
@@ -2668,7 +2808,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           for (var i = 0; i < options.length; i++)
             OxListTile(
               title: options[i].label,
-              subtitle: options[i].subtitle,
               showDivider: i < options.length - 1,
               trailing: widget.providers.defaultStartupRoot == options[i].key
                   ? const OxBadge(label: '当前', tone: OxBadgeTone.accent)
@@ -2689,10 +2828,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return '应用';
       case 'terminal':
         return '终端';
-      case 'devices':
-        return '设备';
-      case 'settings':
-        return '设置';
       case 'chat':
       default:
         return '对话';
@@ -2702,7 +2837,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   String _themeLabel(OxThemeVariant v) {
     switch (v) {
       case OxThemeVariant.paperInk:
-        return '浅色纸墨';
+        return '纸墨';
       case OxThemeVariant.obsidianGlass:
         return '深色玻璃';
       case OxThemeVariant.terminalMono:

@@ -196,7 +196,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
 
     await OxSheet.show<void>(
       context,
-      title: '新建智能体',
+      title: '新建 Agent',
       child: OxModalControllers(
         create: () => <TextEditingController>[
           TextEditingController(),
@@ -217,18 +217,19 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     children: [
                       OxAvatar(
                         name: nameCtrl.text.trim().isEmpty
-                            ? '新'
+                            ? 'A'
                             : nameCtrl.text.trim(),
                         avatarSpec: selectedAvatar,
                         size: 48,
+                        circular: true,
                         isAssistant: true,
                         showActiveRing: true,
                         onTap: () async {
                           final picked = await OxAvatarPickerSheet.show(
                             ctx,
-                            title: '选择智能体头像',
+                            title: '选择 Agent 头像',
                             displayName: nameCtrl.text.trim().isEmpty
-                                ? '新建智能体'
+                                ? '新建 Agent'
                                 : nameCtrl.text.trim(),
                             currentSpec: selectedAvatar,
                             isAssistant: true,
@@ -242,7 +243,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                       Expanded(
                         child: OxTextField(
                           label: '名称',
-                          hint: '输入智能体名称',
+                          hint: '输入 Agent 名称',
                           controller: nameCtrl,
                           onChanged: (_) => setSheetState(() {}),
                         ),
@@ -275,13 +276,13 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                   ),
                   SizedBox(height: sp.md),
                   OxButton(
-                    label: '创建智能体',
+                    label: '创建 Agent',
                     expanded: true,
                     onPressed: () {
                       final newId =
                           'ag_${DateTime.now().millisecondsSinceEpoch}';
                       final newName = nameCtrl.text.trim().isEmpty
-                          ? '新建智能体'
+                          ? '新建 Agent'
                           : nameCtrl.text.trim();
                       final created = OxAgentSummary(
                         id: newId,
@@ -318,7 +319,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     final current = _current;
 
     return OxPageScaffold(
-      title: '智能体',
+      title: 'Agent',
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -367,10 +368,10 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     if (agents.isEmpty) {
       return OxCard(
         child: OxEmptyState(
-          title: '暂无智能体',
+          title: '暂无 Agent',
           actionHint: '点击新建开始配置',
           icon: Icons.smart_toy_outlined,
-          actionLabel: '新建智能体',
+          actionLabel: '新建 Agent',
           onAction: _openCreateSheet,
         ),
       );

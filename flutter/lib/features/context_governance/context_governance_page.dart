@@ -23,6 +23,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   @override
   void initState() {
     super.initState();
+    _keepRecent = widget.runtime?.appProviders?.compactKeepRecent ?? 4;
     widget.runtime?.addListener(_onChanged);
   }
 
@@ -226,19 +227,56 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('压缩后保留最近消息', style: t.typography.sectionTitle),
-                SizedBox(height: sp.sm),
-                OxChoiceChipGroup<int>(
-                  scrollable: false,
-                  compact: true,
-                  items: const <OxSegmentItem<int>>[
-                    OxSegmentItem(value: 2, label: '最近 2 条'),
-                    OxSegmentItem(value: 4, label: '最近 4 条'),
-                    OxSegmentItem(value: 6, label: '最近 6 条'),
-                    OxSegmentItem(value: 8, label: '最近 8 条'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('压缩后保留最近消息', style: t.typography.sectionTitle),
+                          const SizedBox(height: 2),
+                          Text(
+                            '更早消息将按结构化交接摘要收拢，保留最近 $_keepRecent 条原文',
+                            style: t.typography.bodyMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(width: sp.sm),
+                    OxSpringStepper(
+                      value: _keepRecent.clamp(2, 30),
+                      min: 2,
+                      max: 30,
+                      step: 1,
+                      formatValue: (v) => '$v 条',
+                      surfaceColor: c.surfaceSubtle,
+                      buttonColor: c.surface,
+                      borderColor: c.borderDefault,
+                      foregroundColor: c.contentPrimary,
+                      accentColor: c.brandPrimary,
+                      disabledColor: c.contentSecondary.withValues(alpha: 0.35),
+                      minValueWidth: 60,
+                      semanticLabel: '压缩后保留最近消息条数',
+                      onChanged: (v) {
+                        setState(() => _keepRecent = v);
+                        widget.runtime?.appProviders?.updateCompactKeepRecent(v);
+                      },
+                      onValueTap: () async {
+                        final entered = await OxDialog.promptInt(
+                          context,
+                          title: '自定义保留条数',
+                          initialValue: _keepRecent,
+                          min: 2,
+                          max: 30,
+                          unit: '条',
+                        );
+                        if (!mounted || entered == null) return;
+                        setState(() => _keepRecent = entered);
+                        widget.runtime?.appProviders
+                            ?.updateCompactKeepRecent(entered);
+                      },
+                    ),
                   ],
-                  selectedValue: _keepRecent,
-                  onChanged: (v) => setState(() => _keepRecent = v),
                 ),
                 SizedBox(height: sp.md),
                 OxButton(

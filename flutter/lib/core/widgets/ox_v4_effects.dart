@@ -8,6 +8,30 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
 
+/// 向下通知当前路由下方是否激活了可见的全局壁纸/纹理层。
+///
+/// 子页面脚手架（如 `OxPageScaffold`）据此透明透出底层壁纸，确保「全局生效」在每个页面真实可见。
+class OxGlobalWallpaperScope extends InheritedWidget {
+  const OxGlobalWallpaperScope({
+    super.key,
+    required this.active,
+    required super.child,
+  });
+
+  final bool active;
+
+  static bool isActive(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<OxGlobalWallpaperScope>()
+            ?.active ??
+        false;
+  }
+
+  @override
+  bool updateShouldNotify(OxGlobalWallpaperScope oldWidget) =>
+      active != oldWidget.active;
+}
+
 /// 全局纸墨纹理、植物细线与自定义壁纸背景层。
 ///
 /// 位于整套外壳与页面底层，使顶栏、抽屉、悬浮输入胶囊及弹层的实时模糊
@@ -44,25 +68,131 @@ class OxPaperBackdrop extends StatelessWidget {
         effective <= 0.01;
     final hasCustomFile =
         customImagePath.isNotEmpty && File(customImagePath).existsSync();
+    final hasVisibleWallpaper =
+        hasCustomFile ||
+        (!isSolidNone &&
+            (normalizedPreset == '深色渐变' ||
+                normalizedPreset == '深空极光' ||
+                normalizedPreset == '浅灰纹理' ||
+                normalizedPreset == '墨韵云雾' ||
+                normalizedPreset == '纸张纹理' ||
+                normalizedPreset == '蓝色棱纹'));
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: t.colors.canvas,
-        gradient: isSolidNone ? null : t.resolvedCanvasGradient,
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (hasCustomFile && effective > 0.01) ...[
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Opacity(
-                  opacity: (0.95 * effective).clamp(0.0, 1.0),
-                  child: _buildCustomImageLayer(),
+    return OxGlobalWallpaperScope(
+      active: hasVisibleWallpaper,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: t.colors.canvas,
+          gradient: isSolidNone ? null : t.resolvedCanvasGradient,
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (hasCustomFile && effective > 0.01)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: (0.95 * effective).clamp(0.0, 1.0),
+                    child: _buildCustomImageLayer(),
+                  ),
+                ),
+              )
+            else if (!isSolidNone &&
+                (normalizedPreset == '深色渐变' || normalizedPreset == '深空极光'))
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: (0.78 * effective).clamp(0.0, 0.90),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: t.brightness == Brightness.dark
+                              ? <Color>[
+                                  const Color(0xFF1A2540),
+                                  const Color(0xFF0E1424),
+                                  const Color(0xFF090C14),
+                                ]
+                              : <Color>[
+                                  t.colors.brandPrimary.withValues(alpha: 0.16),
+                                  t.colors.info.withValues(alpha: 0.10),
+                                  t.colors.canvas.withValues(alpha: 0.0),
+                                ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else if (!isSolidNone && t.id == 'obsidian_glass')
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(-0.45, -0.78),
+                        radius: 1.25,
+                        colors: <Color>[
+                          t.colors.accentInk.withValues(alpha: 0.16 * effective),
+                          t.colors.brandPrimary
+                              .withValues(alpha: 0.10 * effective),
+                          const Color(0x00000000),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else if (!isSolidNone &&
+                (normalizedPreset == '浅灰纹理' || normalizedPreset == '墨韵云雾'))
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: (0.68 * effective).clamp(0.0, 0.85),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: <Color>[
+                            t.colors.contentPrimary.withValues(alpha: 0.10),
+                            t.colors.contentPrimary.withValues(alpha: 0.03),
+                            t.colors.contentPrimary.withValues(alpha: 0.14),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else if (!isSolidNone && normalizedPreset == '蓝色棱纹')
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: (0.36 * effective).clamp(0.0, 0.55),
+                    child: const CustomPaint(painter: _FlutedRibsPainter()),
+                  ),
+                ),
+              )
+            else if (!isSolidNone &&
+                (isPaper ||
+                    normalizedPreset == '纸张纹理' ||
+                    normalizedPreset == 'warmPaper'))
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      isComplex: true,
+                      willChange: false,
+                      painter: _PaperGrainPainter(
+                        opacity: (0.042 * effective).clamp(0.0, 0.065),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-            if (dimOpacity > 0.005)
+            if (!isSolidNone && dimOpacity > 0.005)
               Positioned.fill(
                 child: IgnorePointer(
                   child: ColoredBox(
@@ -75,96 +205,9 @@ class OxPaperBackdrop extends StatelessWidget {
                   ),
                 ),
               ),
-          ]
-          else if (!isSolidNone &&
-              (normalizedPreset == '深色渐变' || normalizedPreset == '深空极光'))
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Opacity(
-                  opacity: (0.55 * effective).clamp(0.0, 0.75),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        center: const Alignment(-0.55, -0.65),
-                        radius: 1.35,
-                        colors: <Color>[
-                          t.colors.accent.withValues(alpha: 0.16),
-                          t.colors.info.withValues(alpha: 0.12),
-                          const Color(0x00000000),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            )
-          else if (!isSolidNone && t.id == 'obsidian_glass')
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(-0.45, -0.78),
-                      radius: 1.25,
-                      colors: <Color>[
-                        t.colors.accentInk.withValues(alpha: 0.14 * effective),
-                        t.colors.brandPrimary
-                            .withValues(alpha: 0.08 * effective),
-                        const Color(0x00000000),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            )
-          else if (!isSolidNone &&
-              (normalizedPreset == '浅灰纹理' || normalizedPreset == '墨韵云雾'))
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Opacity(
-                  opacity: (0.48 * effective).clamp(0.0, 0.72),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[
-                          t.colors.contentPrimary.withValues(alpha: 0.06),
-                          const Color(0x00000000),
-                          t.colors.contentPrimary.withValues(alpha: 0.09),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            )
-          else if (!isSolidNone && normalizedPreset == '蓝色棱纹')
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Opacity(
-                  opacity: (0.36 * effective).clamp(0.0, 0.55),
-                  child: const CustomPaint(painter: _FlutedRibsPainter()),
-                ),
-              ),
-            )
-          else if (!isSolidNone && isPaper) ...[
-            Positioned.fill(
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    isComplex: true,
-                    willChange: false,
-                    painter: _PaperGrainPainter(
-                      opacity: (0.026 * effective).clamp(0.0, 0.042),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            child,
           ],
-          child,
-        ],
+        ),
       ),
     );
   }

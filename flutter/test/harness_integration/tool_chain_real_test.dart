@@ -47,6 +47,8 @@ void main() {
       ),
     );
     await pump(tester, ToolExecutionChainPage(providers: providers));
+    await tester.tap(find.text('自定义'));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('my_real_tool'), findsOneWidget);
     expect(find.textContaining('真实注册的工具'), findsOneWidget);
   });

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Icons;
@@ -7,14 +9,16 @@ import 'ox_motion_spec.dart';
 /// 精密弹簧步进器（`− / 数值 / +`）。
 ///
 /// 采用等宽表格数字与真实弹簧微脉冲反馈：
+/// - 支持长按 `−` / `+` 连续非线性加速步进（越按越快，大范围数值可自动提速）；
+/// - 支持点击中间数值区触发 [onValueTap] 直接编辑自定义数字；
 /// - 触达 `min` / `max` 边界时自动柔化禁用并停止多余触觉；
-/// - 每次有效步进触发轻量选择触觉与阻尼弹簧脉冲；
 /// - 严格遵循 [OxMotionScope]：减弱动效下直接落位，零冗余动画。
 class OxSpringStepper extends StatefulWidget {
   const OxSpringStepper({
     super.key,
     required this.value,
     required this.onChanged,
+    this.onValueTap,
     this.min = 0,
     this.max = 100,
     this.step = 1,
@@ -39,6 +43,7 @@ class OxSpringStepper extends StatefulWidget {
   final int max;
   final int step;
   final ValueChanged<int> onChanged;
+  final VoidCallback? onValueTap;
   final String Function(int value)? formatValue;
   final Color surfaceColor;
   final Color buttonColor;
@@ -62,6 +67,9 @@ class _OxSpringStepperState extends State<OxSpringStepper>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseCtrl;
   int _lastDirection = 0;
+  Timer? _holdTimer;
+  int _holdTicks = 0;
+  int _holdDirection = 0;
 
   @override
   void initState() {
@@ -71,15 +79,69 @@ class _OxSpringStepperState extends State<OxSpringStepper>
 
   @override
   void dispose() {
+    _stopHold();
     _pulseCtrl.dispose();
     super.dispose();
   }
 
-  void _stepBy(int delta) {
+  void _stopHold() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _holdTicks = 0;
+    _holdDirection = 0;
+  }
+
+  void _startHold(int direction) {
+    _stopHold();
+    _holdDirection = direction;
+    _holdTicks = 0;
+    _scheduleNextHoldTick(initialDelayMs: 320);
+  }
+
+  void _handleRelease(int direction) {
+    final hadHoldTicks = _holdTicks > 0;
+    _stopHold();
+    if (!hadHoldTicks) {
+      _stepBy(direction * widget.step);
+    }
+  }
+
+  void _scheduleNextHoldTick({int? initialDelayMs}) {
+    if (!mounted || _holdDirection == 0) return;
+    // 非线性加速：间隔从 200ms 平滑递减至 38ms；长按后段对大跨度步进自动加倍
+    final int delayMs = initialDelayMs ??
+        (200.0 / (1.0 + _holdTicks * 0.34)).round().clamp(38, 200);
+    _holdTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (!mounted || _holdDirection == 0) return;
+      _holdTicks++;
+      final span = (widget.max - widget.min).abs();
+      int multiplier = 1;
+      if (span >= widget.step * 20) {
+        if (_holdTicks >= 16) {
+          multiplier = 5;
+        } else if (_holdTicks >= 8) {
+          multiplier = 2;
+        }
+      }
+      final delta = _holdDirection * widget.step * multiplier;
+      final before = widget.value;
+      _stepBy(delta, lightHaptic: _holdTicks % 3 == 1);
+      final after = (before + delta).clamp(widget.min, widget.max);
+      if (after == before || after == widget.min || after == widget.max) {
+        _stopHold();
+        return;
+      }
+      _scheduleNextHoldTick();
+    });
+  }
+
+  void _stepBy(int delta, {bool lightHaptic = true}) {
     final next = (widget.value + delta).clamp(widget.min, widget.max);
     if (next == widget.value) return;
     final motion = OxMotionScope.of(context);
-    OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
+    if (lightHaptic) {
+      OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
+    }
     _lastDirection = delta > 0 ? 1 : -1;
     if (motion.physicsEnabled) {
       _pulseCtrl.animateWith(
@@ -121,6 +183,48 @@ class _OxSpringStepperState extends State<OxSpringStepper>
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     );
 
+    final valueDisplay = ConstrainedBox(
+      constraints: BoxConstraints(minWidth: widget.minValueWidth),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: AnimatedBuilder(
+          animation: _pulseCtrl,
+          builder: (context, child) {
+            final impulse = _pulseCtrl.value.clamp(-0.5, 1.2);
+            final scale = 1.0 + impulse * 0.065;
+            final dy = -_lastDirection * impulse * 1.4;
+            return Transform.translate(
+              offset: Offset(0, dy),
+              child: Transform.scale(scale: scale, child: child),
+            );
+          },
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  formatted,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: effectiveValueStyle,
+                ),
+              ),
+              if (widget.onValueTap != null) ...<Widget>[
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.edit_outlined,
+                  size: 11.5,
+                  color: widget.foregroundColor.withValues(alpha: 0.45),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+
     return Semantics(
       label: widget.semanticLabel,
       value: formatted,
@@ -149,33 +253,22 @@ class _OxSpringStepperState extends State<OxSpringStepper>
               iconColor: widget.foregroundColor,
               disabledColor: widget.disabledColor,
               semanticLabel: widget.decrementSemanticLabel,
-              onTap: () => _stepBy(-widget.step),
+              onTap: () => _handleRelease(-1),
+              onHoldStart: () => _startHold(-1),
+              onHoldEnd: _stopHold,
             ),
-            ConstrainedBox(
-              constraints: BoxConstraints(minWidth: widget.minValueWidth),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: AnimatedBuilder(
-                  animation: _pulseCtrl,
-                  builder: (context, child) {
-                    final impulse = _pulseCtrl.value.clamp(-0.5, 1.2);
-                    final scale = 1.0 + impulse * 0.065;
-                    final dy = -_lastDirection * impulse * 1.4;
-                    return Transform.translate(
-                      offset: Offset(0, dy),
-                      child: Transform.scale(scale: scale, child: child),
-                    );
-                  },
-                  child: Text(
-                    formatted,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: effectiveValueStyle,
-                  ),
+            if (widget.onValueTap != null)
+              Semantics(
+                button: true,
+                label: '编辑${widget.semanticLabel ?? '数值'}',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onValueTap,
+                  child: Center(child: valueDisplay),
                 ),
-              ),
-            ),
+              )
+            else
+              valueDisplay,
             _StepperButton(
               icon: Icons.add_rounded,
               size: btnSize,
@@ -186,7 +279,9 @@ class _OxSpringStepperState extends State<OxSpringStepper>
               iconColor: widget.foregroundColor,
               disabledColor: widget.disabledColor,
               semanticLabel: widget.incrementSemanticLabel,
-              onTap: () => _stepBy(widget.step),
+              onTap: () => _handleRelease(1),
+              onHoldStart: () => _startHold(1),
+              onHoldEnd: _stopHold,
             ),
           ],
         ),
@@ -207,6 +302,8 @@ class _StepperButton extends StatefulWidget {
     required this.disabledColor,
     required this.semanticLabel,
     required this.onTap,
+    required this.onHoldStart,
+    required this.onHoldEnd,
   });
 
   final IconData icon;
@@ -219,6 +316,8 @@ class _StepperButton extends StatefulWidget {
   final Color disabledColor;
   final String semanticLabel;
   final VoidCallback onTap;
+  final VoidCallback onHoldStart;
+  final VoidCallback onHoldEnd;
 
   @override
   State<_StepperButton> createState() => _StepperButtonState();
@@ -226,6 +325,15 @@ class _StepperButton extends StatefulWidget {
 
 class _StepperButtonState extends State<_StepperButton> {
   bool _pressed = false;
+  bool _holding = false;
+
+  @override
+  void dispose() {
+    if (_holding) {
+      widget.onHoldEnd();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -236,20 +344,31 @@ class _StepperButtonState extends State<_StepperButton> {
       label: widget.semanticLabel,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
+        onTapDown: widget.enabled
+            ? (_) {
+                setState(() => _pressed = true);
+                _holding = true;
+                widget.onHoldStart();
+              }
+            : null,
         onTapUp: widget.enabled
             ? (_) {
                 setState(() => _pressed = false);
+                _holding = false;
                 widget.onTap();
               }
             : null,
         onTapCancel: () {
           if (_pressed) setState(() => _pressed = false);
+          if (_holding) {
+            _holding = false;
+            widget.onHoldEnd();
+          }
         },
         child: AnimatedScale(
           scale: _pressed && motion.physicsEnabled ? 0.90 : 1.0,
           duration: motion.microDuration,
-          curve: Curves.easeOutCubic,
+          curve: OxMotionSpec.enterCurve,
           child: Container(
             width: widget.size,
             height: widget.size,
@@ -260,7 +379,7 @@ class _StepperButtonState extends State<_StepperButton> {
               borderRadius: BorderRadius.circular(widget.radius),
               border: Border.all(
                 color: widget.borderColor.withValues(
-                  alpha: widget.enabled ? 0.85 : 0.35,
+                  alpha: widget.enabled ? 0.72 : 0.30,
                 ),
                 width: 0.75,
               ),
@@ -268,7 +387,7 @@ class _StepperButtonState extends State<_StepperButton> {
             alignment: Alignment.center,
             child: Icon(
               widget.icon,
-              size: 16,
+              size: 16.0,
               color: widget.enabled ? widget.iconColor : widget.disabledColor,
             ),
           ),

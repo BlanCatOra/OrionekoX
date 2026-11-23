@@ -1,0 +1,364 @@
+import 'package:material_ui/material_ui.dart';
+
+/// 单个模型的能力配置（与具体模型 ID 绑定，而非粗粒度绑在 Provider 上）。
+@immutable
+class OxModelCapabilities {
+  const OxModelCapabilities({
+    this.supportsTools = true,
+    this.supportsVision = false,
+    this.supportsThinking = false,
+    this.supportsLongContext = true,
+    this.supportedThinkingLevels = const <String>[],
+  });
+
+  final bool supportsTools;
+  final bool supportsVision;
+  final bool supportsThinking;
+  final bool supportsLongContext;
+
+  /// 上游返回的该模型支持的英文思考档位（如 `['low', 'medium', 'high']`）。
+  final List<String> supportedThinkingLevels;
+
+  OxModelCapabilities copyWith({
+    bool? supportsTools,
+    bool? supportsVision,
+    bool? supportsThinking,
+    bool? supportsLongContext,
+    List<String>? supportedThinkingLevels,
+  }) {
+    return OxModelCapabilities(
+      supportsTools: supportsTools ?? this.supportsTools,
+      supportsVision: supportsVision ?? this.supportsVision,
+      supportsThinking: supportsThinking ?? this.supportsThinking,
+      supportsLongContext: supportsLongContext ?? this.supportsLongContext,
+      supportedThinkingLevels:
+          supportedThinkingLevels ?? this.supportedThinkingLevels,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'supportsTools': supportsTools,
+        'supportsVision': supportsVision,
+        'supportsThinking': supportsThinking,
+        'supportsLongContext': supportsLongContext,
+        if (supportedThinkingLevels.isNotEmpty)
+          'supportedThinkingLevels': supportedThinkingLevels,
+      };
+
+  factory OxModelCapabilities.fromJson(Map<String, dynamic> json) {
+    final levels = json['supportedThinkingLevels'] is List
+        ? (json['supportedThinkingLevels'] as List)
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+    return OxModelCapabilities(
+      supportsTools: json['supportsTools'] != false,
+      supportsVision: json['supportsVision'] == true,
+      supportsThinking: json['supportsThinking'] == true,
+      supportsLongContext: json['supportsLongContext'] != false,
+      supportedThinkingLevels: levels,
+    );
+  }
+
+  /// 按真实模型 ID 规则推断默认能力（用户可随时逐模型覆盖）。
+  static OxModelCapabilities inferForModel(String modelId) {
+    final m = modelId.trim().toLowerCase();
+    if (m.isEmpty) return const OxModelCapabilities();
+
+    final thinking = m.contains('reasoner') ||
+        m.contains('r1') ||
+        m.contains('thinking') ||
+        m.contains('o3') ||
+        m.contains('o4') ||
+        m.contains('gpt-5') ||
+        m.contains('gpt-6') ||
+        m.contains('claude-sonnet-4') ||
+        m.contains('claude-opus-4') ||
+        m.contains('claude-sonnet-5') ||
+        m.contains('claude-opus-5') ||
+        m.contains('gemini-2.5') ||
+        m.contains('gemini-3') ||
+        m.contains('gemini-4') ||
+        m.contains('qwen3') ||
+        m.contains('glm-4.5') ||
+        m.contains('glm-5') ||
+        m.contains('k2');
+
+    final vision = m.contains('vision') ||
+        m.contains('vl') ||
+        m.contains('4o') ||
+        m.contains('gpt-5') ||
+        m.contains('gpt-6') ||
+        m.contains('claude-') ||
+        m.contains('gemini-') ||
+        m.contains('grok-3') ||
+        m.contains('grok-4') ||
+        m.contains('kimi');
+
+    final tools = !m.contains('embed') && !m.contains('tts') && !m.contains('whisper');
+    final longCtx = !m.contains('embed');
+
+    List<String> inferredLevels = const <String>[];
+    if (thinking) {
+      if (m.contains('claude-')) {
+        inferredLevels = const <String>['auto', 'none', 'low', 'medium', 'high', 'max'];
+      } else if (m.contains('gemini-')) {
+        inferredLevels = const <String>['auto', 'none', 'minimal', 'low', 'medium', 'high'];
+      } else if (m.contains('gpt-') || m.contains('o3') || m.contains('o4')) {
+        inferredLevels = const <String>['auto', 'none', 'low', 'medium', 'high', 'xhigh'];
+      } else {
+        inferredLevels = const <String>['auto', 'none', 'low', 'medium', 'high'];
+      }
+    } else {
+      inferredLevels = const <String>['auto', 'none'];
+    }
+
+    return OxModelCapabilities(
+      supportsTools: tools,
+      supportsVision: vision,
+      supportsThinking: thinking,
+      supportsLongContext: longCtx,
+      supportedThinkingLevels: inferredLevels,
+    );
+  }
+}
+
+/// 工具权限四档模式：只读 / 工作区内完全 / 完全 / 自定义。
+enum OxToolPermissionMode {
+  readOnly,
+  workspaceFull,
+  full,
+  custom,
+}
+
+/// 用户自定义命名的工具权限档案（由用户自主勾选并命名）。
+@immutable
+class OxCustomPermissionProfile {
+  const OxCustomPermissionProfile({
+    required this.id,
+    required this.name,
+    required this.allowedPermissions,
+  });
+
+  final String id;
+  final String name;
+
+  /// 已勾选的权限键集合，如 `fs_read`, `fs_write_workspace`, `fs_write_all`, `net_access`, `exec_cmd`, `memory_write`, `apps_control`。
+  final List<String> allowedPermissions;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'name': name,
+        'allowedPermissions': allowedPermissions,
+      };
+
+  factory OxCustomPermissionProfile.fromJson(Map<String, dynamic> json) {
+    return OxCustomPermissionProfile(
+      id: json['id']?.toString() ?? 'perm_${DateTime.now().millisecondsSinceEpoch}',
+      name: json['name']?.toString() ?? '',
+      allowedPermissions: json['allowedPermissions'] is List
+          ? (json['allowedPermissions'] as List).map((e) => e.toString()).toList()
+          : const <String>[],
+    );
+  }
+}
+
+/// 插件化 Agent System Prompt 模块（人设与资料）。
+@immutable
+class OxPromptModule {
+  const OxPromptModule({
+    required this.id,
+    required this.title,
+    required this.category,
+    required this.content,
+    this.enabled = true,
+    this.builtIn = false,
+  });
+
+  final String id;
+  final String title;
+  final String category;
+  final String content;
+  final bool enabled;
+  final bool builtIn;
+
+  OxPromptModule copyWith({
+    String? title,
+    String? category,
+    String? content,
+    bool? enabled,
+  }) {
+    return OxPromptModule(
+      id: id,
+      title: title ?? this.title,
+      category: category ?? this.category,
+      content: content ?? this.content,
+      enabled: enabled ?? this.enabled,
+      builtIn: builtIn,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'title': title,
+        'category': category,
+        'content': content,
+        'enabled': enabled,
+        'builtIn': builtIn,
+      };
+
+  factory OxPromptModule.fromJson(Map<String, dynamic> json) {
+    return OxPromptModule(
+      id: json['id']?.toString() ?? 'mod_${DateTime.now().millisecondsSinceEpoch}',
+      title: json['title']?.toString() ?? '未命名片段',
+      category: json['category']?.toString() ?? '自定义',
+      content: json['content']?.toString() ?? '',
+      enabled: json['enabled'] != false,
+      builtIn: json['builtIn'] == true,
+    );
+  }
+
+  static List<OxPromptModule> defaultModules() => const <OxPromptModule>[
+        OxPromptModule(
+          id: 'mod_persona',
+          title: '基础人设',
+          category: '人设',
+          content: '你是 {{assistant_name}}，运行在本地优先客户端中的 AI Agent，回答清晰、准确、诚实且直接。',
+          enabled: true,
+          builtIn: true,
+        ),
+        OxPromptModule(
+          id: 'mod_tools',
+          title: '工具调用规范',
+          category: '工具',
+          content: '调用本地工具前先确认最小必要参数与权限范围；写入或执行高风险命令时必须尊重用户授权策略并如实报告结果。',
+          enabled: true,
+          builtIn: true,
+        ),
+        OxPromptModule(
+          id: 'mod_memory',
+          title: '记忆系统协议（L0–L3）',
+          category: '记忆',
+          content:
+              '本机记忆按四层管理：L0（当轮即时上下文）、L1（会话短期摘要）、L2（跨会话长期事实记忆）、L3（用户固化偏好与规则）。仅在信息长期有效时写入 L2/L3，并及时纠正过期条目。',
+          enabled: true,
+          builtIn: true,
+        ),
+        OxPromptModule(
+          id: 'mod_ox_md',
+          title: '应用操控协议（OX.md）',
+          category: '应用',
+          content:
+              '可通过内置桌面工具读取与更新应用桌面卡片（日历日程、倒数日、待办清单、随手便笺）。操作前核对条目 ID，避免覆盖用户未提及的数据。',
+          enabled: true,
+          builtIn: true,
+        ),
+      ];
+}
+
+/// 终端自定义快捷键条目。
+@immutable
+class OxTerminalShortcutItem {
+  const OxTerminalShortcutItem({
+    required this.id,
+    required this.label,
+    required this.sequence,
+    this.primary = true,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String label;
+
+  /// 发送到终端的控制序列或特殊动作标识（`__CTRL__`、`__PASTE__`、`__SECRET__`）。
+  final String sequence;
+
+  /// true 表示默认折叠态即展示在前 5 个常用键中；false 表示展开后展示。
+  final bool primary;
+  final bool enabled;
+
+  OxTerminalShortcutItem copyWith({
+    String? label,
+    String? sequence,
+    bool? primary,
+    bool? enabled,
+  }) {
+    return OxTerminalShortcutItem(
+      id: id,
+      label: label ?? this.label,
+      sequence: sequence ?? this.sequence,
+      primary: primary ?? this.primary,
+      enabled: enabled ?? this.enabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'label': label,
+        'sequence': sequence,
+        'primary': primary,
+        'enabled': enabled,
+      };
+
+  factory OxTerminalShortcutItem.fromJson(Map<String, dynamic> json) {
+    return OxTerminalShortcutItem(
+      id: json['id']?.toString() ?? 'key_${DateTime.now().millisecondsSinceEpoch}',
+      label: json['label']?.toString() ?? '',
+      sequence: json['sequence']?.toString() ?? '',
+      primary: json['primary'] != false,
+      enabled: json['enabled'] != false,
+    );
+  }
+
+  /// 默认 5 个常驻主栏键（ESC / Ctrl / Tab / 粘贴 / 密码）+ 6 个展开扩展键（↑ ↓ ← → Ctrl+C Ctrl+L）。
+  static List<OxTerminalShortcutItem> defaults() => const <OxTerminalShortcutItem>[
+        OxTerminalShortcutItem(id: 'esc', label: 'ESC', sequence: '\x1b', primary: true),
+        OxTerminalShortcutItem(id: 'ctrl', label: 'Ctrl', sequence: '__CTRL__', primary: true),
+        OxTerminalShortcutItem(id: 'tab', label: 'Tab', sequence: '\t', primary: true),
+        OxTerminalShortcutItem(id: 'paste', label: '粘贴', sequence: '__PASTE__', primary: true),
+        OxTerminalShortcutItem(id: 'secret', label: '密码', sequence: '__SECRET__', primary: true),
+        OxTerminalShortcutItem(id: 'up', label: '↑', sequence: '\x1b[A', primary: false),
+        OxTerminalShortcutItem(id: 'down', label: '↓', sequence: '\x1b[B', primary: false),
+        OxTerminalShortcutItem(id: 'left', label: '←', sequence: '\x1b[D', primary: false),
+        OxTerminalShortcutItem(id: 'right', label: '→', sequence: '\x1b[C', primary: false),
+        OxTerminalShortcutItem(id: 'ctrl_c', label: 'Ctrl+C', sequence: '\x03', primary: false),
+        OxTerminalShortcutItem(id: 'ctrl_l', label: 'Ctrl+L', sequence: '\x0c', primary: false),
+      ];
+}
+
+/// 凭据保险箱中用户手动添加的自定义凭据记录。
+@immutable
+class OxCustomVaultEntry {
+  const OxCustomVaultEntry({
+    required this.id,
+    required this.name,
+    required this.scope,
+    required this.secret,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final String scope;
+  final String secret;
+  final String updatedAt;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'name': name,
+        'scope': scope,
+        'secret': secret,
+        'updatedAt': updatedAt,
+      };
+
+  factory OxCustomVaultEntry.fromJson(Map<String, dynamic> json) {
+    return OxCustomVaultEntry(
+      id: json['id']?.toString() ?? 'vault_${DateTime.now().millisecondsSinceEpoch}',
+      name: json['name']?.toString() ?? '未命名凭据',
+      scope: json['scope']?.toString() ?? '通用令牌',
+      secret: json['secret']?.toString() ?? '',
+      updatedAt: json['updatedAt']?.toString() ?? '',
+    );
+  }
+}

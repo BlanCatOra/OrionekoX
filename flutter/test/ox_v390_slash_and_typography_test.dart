@@ -4,7 +4,6 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
-import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:ox_chat/ox_chat.dart';
@@ -47,6 +46,8 @@ void main() {
                   providers: providers,
                   runtime: runtime,
                   showTopBar: false,
+                  onOpenProviders: () {},
+                  onOpenDevices: () {},
                 ),
               ),
             ),
@@ -55,16 +56,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 个性化空态头像 + 昵称问候 + 快捷模板
-      expect(find.byType(OxAvatar), findsWidgets);
-      expect(find.textContaining('你好，林晚'), findsOneWidget);
-      expect(find.text('代码审查'), findsOneWidget);
-
-      // 点击「代码审查」回填输入框
-      await tester.tap(find.text('代码审查'));
-      await tester.pumpAndSettle();
-      final textField = tester.widget<TextField>(find.byType(TextField).last);
-      expect(textField.controller!.text, contains('审查这段代码'));
+      // v4.5.0 已配置模型下的极简空态：移除大头像与预设模板，仅保留清晰设备配对入口
+      expect(find.text('代码审查'), findsNothing);
+      expect(find.text('配置模型'), findsNothing);
+      expect(find.text('设备配对'), findsOneWidget);
 
       // 键入 / 呼出斜杠命令托盘并支持实时筛选
       await tester.enterText(find.byType(TextField).last, '/');

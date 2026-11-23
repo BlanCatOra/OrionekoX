@@ -8,7 +8,7 @@ import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:ox_glass/ox_glass.dart' show OxMaterialBevelFrame, oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart';
 
 class ProvidersPage extends StatefulWidget {
   const ProvidersPage({super.key, this.providersState});
@@ -22,27 +22,36 @@ class ProvidersPage extends StatefulWidget {
 class _ProvidersPageState extends State<ProvidersPage> {
   late final OxAppProviders _store;
   late final bool _ownsStore;
-
   int _selectedProviderIndex = 0;
+  String _draftProtocol = OxProviderRegistry.defaultProtocolId;
+  String _draftEndpoint = '';
+  String _draftApiKey = '';
+  String _draftModel = '';
   bool _saving = false;
   bool? _lastSaveOk;
   String _lastSaveDetail = '';
   String? _testingProviderId;
-  bool get _testing => _testingProviderId == _current.id;
   bool? _lastTestOk;
   String _lastTestDetail = '';
-
-  late String _draftProtocol;
-  late String _draftEndpoint;
-  late String _draftApiKey;
-  late String _draftModel;
-  late String _thinkingLevel;
-  late int _maxTokens;
+  bool _fetchingThinking = false;
+  String _thinkingLevel = 'auto';
+  List<String> _supportedThinkingLevels = const <String>[
+    'auto',
+    'none',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+  ];
+  bool _customMaxTokens = false;
+  int _maxTokens = 0;
   double? _temperature;
   double? _topP;
   int? _topK;
-  double _presencePenalty = 0.0;
-  double _frequencyPenalty = 0.0;
+  double? _presencePenalty;
+  double? _frequencyPenalty;
   int? _detectedMaxOutput;
   List<String> _fetchedModels = const <String>[];
   String _modelFilter = '';
@@ -51,57 +60,193 @@ class _ProvidersPageState extends State<ProvidersPage> {
   bool _advancedOpen = false;
   int _endpointErrorEpoch = 0;
   String? _endpointErrorText;
+  OxModelCapabilities _modelCaps = const OxModelCapabilities();
 
   final TextEditingController _endpointCtrl = TextEditingController();
   final TextEditingController _apiKeyCtrl = TextEditingController();
   final TextEditingController _modelCtrl = TextEditingController();
   final TextEditingController _modelFilterCtrl = TextEditingController();
   final TextEditingController _maxTokensCtrl = TextEditingController();
-  final TextEditingController _topKCtrl = TextEditingController();
+
+  static const List<({
+    String id,
+    String label,
+    String name,
+    String endpoint,
+    String model,
+    String protocol,
+  })> _providerPresets = <({
+    String id,
+    String label,
+    String name,
+    String endpoint,
+    String model,
+    String protocol,
+  })>[
+    (
+      id: 'deepseek',
+      label: 'DeepSeek',
+      name: 'DeepSeek',
+      endpoint: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      protocol: 'openai',
+    ),
+    (
+      id: 'openrouter',
+      label: 'OpenRouter',
+      name: 'OpenRouter',
+      endpoint: 'https://openrouter.ai/api/v1',
+      model: 'openai/gpt-5',
+      protocol: 'openai',
+    ),
+    (
+      id: 'opencode_zen',
+      label: 'OpenCode Zen',
+      name: 'OpenCode Zen',
+      endpoint: 'https://opencode.ai/zen/v1',
+      model: 'claude-sonnet-4-5',
+      protocol: 'openai',
+    ),
+    (
+      id: 'xai',
+      label: 'xAI',
+      name: 'xAI',
+      endpoint: 'https://api.x.ai/v1',
+      model: 'grok-4',
+      protocol: 'openai',
+    ),
+    (
+      id: 'kimi_code',
+      label: 'Kimi Code',
+      name: 'Kimi Code',
+      endpoint: 'https://api.kimi.com/coding/v1',
+      model: 'kimi-for-coding',
+      protocol: 'openai',
+    ),
+    (
+      id: 'zcode_glm',
+      label: 'Z.ai (GLM)',
+      name: 'Z.ai (GLM)',
+      endpoint: 'https://api.z.ai/api/paas/v4',
+      model: 'glm-4.5',
+      protocol: 'openai',
+    ),
+    (
+      id: 'openai_responses',
+      label: 'OpenAI',
+      name: 'OpenAI',
+      endpoint: 'https://api.openai.com/v1',
+      model: 'gpt-5',
+      protocol: 'openai-responses',
+    ),
+    (
+      id: 'anthropic',
+      label: 'Anthropic',
+      name: 'Anthropic',
+      endpoint: 'https://api.anthropic.com/v1',
+      model: 'claude-sonnet-4-5',
+      protocol: 'anthropic',
+    ),
+    (
+      id: 'gemini',
+      label: 'Gemini',
+      name: 'Gemini',
+      endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-2.5-pro',
+      protocol: 'gemini',
+    ),
+    (
+      id: 'ollama_local',
+      label: 'Ollama',
+      name: 'Ollama',
+      endpoint: 'http://127.0.0.1:11434/v1',
+      model: 'qwen3-coder:30b',
+      protocol: 'openai',
+    ),
+    (
+      id: '',
+      label: '自定义',
+      name: '',
+      endpoint: '',
+      model: '',
+      protocol: 'openai',
+    ),
+  ];
+
+  static const List<String> _allThinkingLevels = <String>[
+    'auto',
+    'none',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+  ];
+
+  List<OxProviderConfig> get _visibleProviders => _store.visibleProviders;
 
   @override
   void initState() {
     super.initState();
     _ownsStore = widget.providersState == null;
     _store = widget.providersState ?? OxAppProviders();
-    final activeId = _store.activeProvider?.id ?? _store.activeProviderId;
-    final activeIdx = _store.providers.indexWhere((p) => p.id == activeId);
-    _selectedProviderIndex = activeIdx >= 0 ? activeIdx : 0;
-    // 空列表时没有可同步的 Provider，跳过草稿初始化。
-    if (_store.providers.isNotEmpty) {
+    _store.addListener(_onExternalStoreChanged);
+    _timeoutSec = 30;
+    _maxRetries = 2;
+    final list = _visibleProviders;
+    if (list.isNotEmpty) {
+      final activeId = _store.activeProvider?.id ?? _store.activeProviderId;
+      final activeIdx = list.indexWhere((p) => p.id == activeId);
+      _selectedProviderIndex = activeIdx >= 0 ? activeIdx : 0;
       _syncDraftFromSelected();
     }
   }
 
+  void _onExternalStoreChanged() {
+    if (!mounted) return;
+    final list = _visibleProviders;
+    if (list.isEmpty) {
+      setState(() {
+        _selectedProviderIndex = 0;
+      });
+      return;
+    }
+    final activeId = _store.activeProvider?.id ?? _store.activeProviderId;
+    final activeIdx = list.indexWhere((p) => p.id == activeId);
+    final nextIdx = activeIdx >= 0
+        ? activeIdx
+        : _selectedProviderIndex.clamp(0, list.length - 1);
+    setState(() {
+      _selectedProviderIndex = nextIdx;
+    });
+  }
+
   @override
   void dispose() {
+    _store.removeListener(_onExternalStoreChanged);
     _endpointCtrl.dispose();
     _apiKeyCtrl.dispose();
     _modelCtrl.dispose();
     _modelFilterCtrl.dispose();
     _maxTokensCtrl.dispose();
-    _topKCtrl.dispose();
     if (_ownsStore) {
       _store.dispose();
     }
     super.dispose();
   }
 
-  /// 当前选中的 Provider。
-  ///
-  /// 索引可能因外部删除而越界（本页不监听 store 变化），
-  /// 因此夹紧到有效范围，避免 RangeError。
   OxProviderConfig get _current {
-    final list = _store.providers;
+    final list = _visibleProviders;
     if (list.isEmpty) {
-      throw StateError('尚未配置可用的模型服务商');
+      throw StateError('尚未添加 Provider');
     }
     final idx = _selectedProviderIndex.clamp(0, list.length - 1);
     return list[idx];
   }
 
   bool get _hasUnsavedDraft {
-    if (_store.providers.isEmpty) return false;
+    if (_visibleProviders.isEmpty) return false;
     final p = _current;
     return _draftProtocol != p.protocol ||
         _draftEndpoint.trim() != p.endpoint.trim() ||
@@ -112,13 +257,14 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _temperature != p.temperature ||
         _topP != p.topP ||
         (_topK ?? 0) != p.topK ||
-        (_presencePenalty - p.presencePenalty).abs() > 0.005 ||
-        (_frequencyPenalty - p.frequencyPenalty).abs() > 0.005 ||
+        ((_presencePenalty ?? 0.0) - p.presencePenalty).abs() > 0.005 ||
+        ((_frequencyPenalty ?? 0.0) - p.frequencyPenalty).abs() > 0.005 ||
         _timeoutSec != p.timeoutSec ||
         _maxRetries != p.maxRetries;
   }
 
   void _syncDraftFromSelected() {
+    if (_visibleProviders.isEmpty) return;
     final p = _current;
     _draftProtocol = p.protocol;
     _draftEndpoint = p.endpoint;
@@ -126,22 +272,37 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _draftModel = p.selectedModel;
     _thinkingLevel = p.thinkingLevel;
     _maxTokens = p.maxTokens;
+    _customMaxTokens = p.maxTokens > 0;
     _temperature = p.temperature;
     _topP = p.topP;
     _topK = p.topK > 0 ? p.topK : null;
-    _presencePenalty = p.presencePenalty;
-    _frequencyPenalty = p.frequencyPenalty;
+    _presencePenalty = p.presencePenalty != 0.0 ? p.presencePenalty : null;
+    _frequencyPenalty = p.frequencyPenalty != 0.0 ? p.frequencyPenalty : null;
     _detectedMaxOutput = null;
     _fetchedModels = const <String>[];
     _modelFilter = '';
     _modelFilterCtrl.clear();
     _timeoutSec = p.timeoutSec;
     _maxRetries = p.maxRetries;
+    _modelCaps = p.capabilitiesForModel(_draftModel);
+    _supportedThinkingLevels = _modelCaps.supportedThinkingLevels.isNotEmpty
+        ? _modelCaps.supportedThinkingLevels
+        : _allThinkingLevels;
     _endpointCtrl.text = _draftEndpoint;
     _apiKeyCtrl.text = _draftApiKey;
     _modelCtrl.text = _draftModel;
     _maxTokensCtrl.text = _maxTokens > 0 ? '$_maxTokens' : '';
-    _topKCtrl.text = (_topK != null && _topK! > 0) ? '$_topK' : '';
+  }
+
+  void _syncModelCapabilitiesFor(String modelId) {
+    if (_visibleProviders.isEmpty) return;
+    _modelCaps = _current.capabilitiesForModel(modelId);
+    _supportedThinkingLevels = _modelCaps.supportedThinkingLevels.isNotEmpty
+        ? _modelCaps.supportedThinkingLevels
+        : _allThinkingLevels;
+    if (!_supportedThinkingLevels.contains(_thinkingLevel)) {
+      _thinkingLevel = 'auto';
+    }
   }
 
   OxProviderConfig _draftProvider() {
@@ -151,29 +312,34 @@ class _ProvidersPageState extends State<ProvidersPage> {
       ..._fetchedModels,
       ..._current.models,
     }.toList();
-    return _current.copyWith(
+    final withCaps = _current.withModelCapabilities(
+      trimmedModel,
+      _modelCaps.copyWith(supportedThinkingLevels: _supportedThinkingLevels),
+    );
+    return withCaps.copyWith(
       protocol: _draftProtocol,
       endpoint: _draftEndpoint.trim(),
       apiKey: _draftApiKey.trim(),
       selectedModel: trimmedModel,
       models: updatedModels,
+      userAdded: true,
       thinkingLevel: _thinkingLevel,
-      maxTokens: _maxTokens,
+      maxTokens: _customMaxTokens ? _maxTokens : 0,
       temperature: _temperature,
       clearTemperature: _temperature == null,
       topP: _topP,
       clearTopP: _topP == null,
       topK: _topK,
       clearTopK: _topK == null,
-      presencePenalty: _presencePenalty,
-      frequencyPenalty: _frequencyPenalty,
+      presencePenalty: _presencePenalty ?? 0.0,
+      frequencyPenalty: _frequencyPenalty ?? 0.0,
       timeoutSec: _timeoutSec,
       maxRetries: _maxRetries,
     );
   }
 
   Future<bool> _saveCurrentProvider() async {
-    if (_saving) return false;
+    if (_saving || _visibleProviders.isEmpty) return false;
     final updated = _draftProvider();
     setState(() {
       _saving = true;
@@ -196,13 +362,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Future<void> _runTest() async {
-    if (_testingProviderId != null || _saving) return;
+    if (_testingProviderId != null || _saving || _visibleProviders.isEmpty) {
+      return;
+    }
     final target = _draftProvider();
     final trimmedEp = target.endpoint.trim();
     if (trimmedEp.isEmpty ||
         (!trimmedEp.startsWith('http://') && !trimmedEp.startsWith('https://'))) {
       setState(() {
-        _endpointErrorText = '请填写以 https:// 或 http:// 开头的有效接口地址';
+        _endpointErrorText = '请填写以 https:// 或 http:// 开头的有效 Base URL';
         _endpointErrorEpoch += 1;
       });
       return;
@@ -226,17 +394,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (!mounted) return;
     setState(() {
       _testingProviderId = null;
-      if (_store.providers.isEmpty || _current.id != target.id) return;
+      if (_visibleProviders.isEmpty || _current.id != target.id) return;
       _lastTestOk = result.ok;
       _lastTestDetail = result.detail;
       if (result.ok && result.models.isNotEmpty) {
         _fetchedModels = result.models;
-        if (_draftModel.trim().isEmpty ||
-            !result.models.contains(_draftModel.trim())) {
-          if (_draftModel.trim().isEmpty) {
-            _draftModel = result.models.first;
-            _modelCtrl.text = _draftModel;
-          }
+        if (_draftModel.trim().isEmpty) {
+          _draftModel = result.models.first;
+          _modelCtrl.text = _draftModel;
+          _syncModelCapabilitiesFor(_draftModel);
         }
       }
       if (result.maxOutputTokens != null && result.maxOutputTokens! > 0) {
@@ -245,156 +411,226 @@ class _ProvidersPageState extends State<ProvidersPage> {
     });
   }
 
+  Future<void> _fetchUpstreamThinkingLevels() async {
+    if (_fetchingThinking || _visibleProviders.isEmpty) return;
+    setState(() => _fetchingThinking = true);
+    final target = _draftProvider();
+    final probe = await probeOxProviderDetailed(
+      protocolId: target.protocol,
+      endpoint: target.endpoint,
+      apiKey: target.apiKey,
+      authType: target.authType,
+      authHeaderName: target.authHeaderName,
+      customHeaders: target.customHeaders,
+      timeout: Duration(seconds: target.timeoutSec.clamp(5, 20)),
+    );
+    if (!mounted) return;
+    final inferred = OxModelCapabilities.inferForModel(_draftModel);
+    final resolvedLevels = inferred.supportedThinkingLevels.isNotEmpty
+        ? inferred.supportedThinkingLevels
+        : _allThinkingLevels;
+    setState(() {
+      _fetchingThinking = false;
+      _supportedThinkingLevels = resolvedLevels;
+      _modelCaps = _modelCaps.copyWith(
+        supportsThinking: resolvedLevels.length > 2,
+        supportedThinkingLevels: resolvedLevels,
+      );
+      if (!_supportedThinkingLevels.contains(_thinkingLevel)) {
+        _thinkingLevel = 'auto';
+      }
+      if (probe.maxOutputTokens != null && probe.maxOutputTokens! > 0) {
+        _detectedMaxOutput = probe.maxOutputTokens;
+      }
+    });
+    await _saveCurrentProvider();
+    if (!mounted) return;
+    OxToast.show(
+      context,
+      probe.ok
+          ? '已按上游模型 $_draftModel 更新支持档位（${resolvedLevels.join(' / ')}）'
+          : '上游未返回独立思考档位，已按 $_draftModel 协议规范匹配（${resolvedLevels.join(' / ')}）',
+      tone: probe.ok ? OxToastTone.success : OxToastTone.info,
+    );
+  }
+
+  Future<void> _deleteCurrentProvider() async {
+    if (_visibleProviders.isEmpty) return;
+    final target = _current;
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '删除 Provider',
+      message: '确认移除「${target.name}」及其本机保存的密钥？',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    _store.removeProvider(target.id);
+    setState(() {
+      _lastSaveOk = null;
+      _lastTestOk = null;
+      final remaining = _visibleProviders;
+      if (remaining.isEmpty) {
+        _selectedProviderIndex = 0;
+      } else {
+        _selectedProviderIndex =
+            _selectedProviderIndex.clamp(0, remaining.length - 1);
+        _syncDraftFromSelected();
+      }
+    });
+    OxToast.show(context, '已删除 ${target.name}', tone: OxToastTone.info);
+  }
+
   Future<void> _openAddProviderSheet() async {
-    const templates = <({
-      String label,
-      String name,
-      String endpoint,
-      String model,
-      String protocol,
-    })>[
-      (
-        label: 'DeepSeek',
-        name: 'DeepSeek',
-        endpoint: 'https://api.deepseek.com/v1',
-        model: 'deepseek-flash',
-        protocol: 'openai',
-      ),
-      (
-        label: 'OpenRouter',
-        name: 'OpenRouter',
-        endpoint: 'https://openrouter.ai/api/v1',
-        model: 'openai/gpt-6.2-sol',
-        protocol: 'openai',
-      ),
-      (
-        label: '硅基流动',
-        name: '硅基流动 SiliconFlow',
-        endpoint: 'https://api.siliconflow.cn/v1',
-        model: 'deepseek-ai/DeepSeek-V4.1-Flash',
-        protocol: 'openai',
-      ),
-      (
-        label: 'Ollama',
-        name: '本地 Ollama',
-        endpoint: 'http://127.0.0.1:11434/v1',
-        model: 'qwen3-coder:30b',
-        protocol: 'openai',
-      ),
-      (
-        label: 'LM Studio',
-        name: '本地 LM Studio',
-        endpoint: 'http://127.0.0.1:1234/v1',
-        model: 'local-model',
-        protocol: 'openai',
-      ),
-    ];
+    String selectedPresetId = 'deepseek';
+    String selectedProtocol = 'openai';
 
     await OxSheet.show<void>(
       context,
-      title: '新增自定义服务商',
+      title: '添加 Provider',
       child: OxModalControllers(
         create: () => <TextEditingController>[
-          TextEditingController(text: '本地 Ollama'),
-          TextEditingController(text: 'http://127.0.0.1:11434/v1'),
+          TextEditingController(text: 'DeepSeek'),
+          TextEditingController(text: 'https://api.deepseek.com/v1'),
           TextEditingController(),
-          TextEditingController(text: 'qwen3-coder:30b'),
+          TextEditingController(text: 'deepseek-chat'),
         ],
         builder: (sheetCtx, ctrls) {
           final nameCtrl = ctrls[0];
           final endpointCtrl = ctrls[1];
           final keyCtrl = ctrls[2];
           final modelCtrl = ctrls[3];
-          final t = OxThemeScope.of(sheetCtx);
-          final c = t.colors;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '常用真实上游模板',
-                style: t.typography.label.copyWith(
-                  color: c.contentSecondary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
+          return StatefulBuilder(
+            builder: (innerCtx, setLocal) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final tpl in templates)
-                    OxButton(
-                      label: tpl.label,
-                      tone: OxButtonTone.secondary,
-                      size: OxButtonSize.compact,
-                      onPressed: () {
-                        nameCtrl.text = tpl.name;
-                        endpointCtrl.text = tpl.endpoint;
-                        modelCtrl.text = tpl.model;
-                      },
-                    ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final tpl in _providerPresets)
+                        OxButton(
+                          label: tpl.label,
+                          tone: selectedPresetId == tpl.id
+                              ? OxButtonTone.tintedCapsule
+                              : OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
+                          onPressed: () {
+                            setLocal(() {
+                              selectedPresetId = tpl.id;
+                              selectedProtocol = tpl.protocol;
+                              nameCtrl.text = tpl.name;
+                              endpointCtrl.text = tpl.endpoint;
+                              modelCtrl.text = tpl.model;
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  OxTextField(
+                    label: '名称',
+                    hint: '如 DeepSeek、OpenRouter',
+                    controller: nameCtrl,
+                    showClearButton: true,
+                  ),
+                  const SizedBox(height: 10),
+                  OxTextField(
+                    label: 'Base URL',
+                    hint: 'https://api.deepseek.com/v1',
+                    controller: endpointCtrl,
+                    mono: true,
+                    showClearButton: true,
+                  ),
+                  const SizedBox(height: 10),
+                  OxTextField(
+                    label: 'API Key（本地服务可留空）',
+                    controller: keyCtrl,
+                    obscureText: true,
+                  ),
+                  const SizedBox(height: 10),
+                  OxTextField(
+                    label: '默认模型 (model)',
+                    hint: '如 deepseek-chat',
+                    controller: modelCtrl,
+                    mono: true,
+                    showClearButton: true,
+                  ),
+                  const SizedBox(height: 14),
+                  OxButton(
+                    label: '添加并启用',
+                    expanded: true,
+                    onPressed: () async {
+                      final name = nameCtrl.text.trim();
+                      final endpoint = endpointCtrl.text.trim();
+                      final model = modelCtrl.text.trim();
+                      if (name.isEmpty || endpoint.isEmpty || model.isEmpty) {
+                        OxToast.show(
+                          sheetCtx,
+                          '请填写名称、Base URL 与默认模型',
+                          tone: OxToastTone.warning,
+                        );
+                        return;
+                      }
+                      // 若选择已知预设且后台已存在该 ID，直接就地激活并更新，避免重复出现两个同名 Provider
+                      final hasPresetSlot = selectedPresetId.isNotEmpty &&
+                          _store.providers.any((p) => p.id == selectedPresetId);
+                      final id = hasPresetSlot
+                          ? selectedPresetId
+                          : (selectedPresetId.isNotEmpty
+                              ? selectedPresetId
+                              : 'custom_${DateTime.now().millisecondsSinceEpoch}');
+                      final existing = _store.providers
+                          .where((p) => p.id == id)
+                          .firstOrNull;
+                      final mergedModels = <String>{
+                        model,
+                        if (existing != null) ...existing.models,
+                      }.toList();
+                      final caps = OxModelCapabilities.inferForModel(model);
+                      final cfg = (existing ??
+                              OxProviderConfig(
+                                id: id,
+                                name: name,
+                                endpoint: endpoint,
+                                models: mergedModels,
+                                selectedModel: model,
+                                protocol: selectedProtocol,
+                                isCustom: !hasPresetSlot,
+                              ))
+                          .copyWith(
+                        name: name,
+                        endpoint: endpoint,
+                        models: mergedModels,
+                        selectedModel: model,
+                        protocol: selectedProtocol,
+                        apiKey: keyCtrl.text.trim(),
+                        userAdded: true,
+                        supportsTools: caps.supportsTools,
+                        supportsVision: caps.supportsVision,
+                        supportsThinking: caps.supportsThinking,
+                        supportsLongContext: caps.supportsLongContext,
+                      );
+                      await _store.saveProvider(cfg);
+                      _store.setActiveProvider(id);
+                      if (mounted) {
+                        setState(() {
+                          final idx = _visibleProviders
+                              .indexWhere((p) => p.id == id);
+                          _selectedProviderIndex = idx >= 0 ? idx : 0;
+                          _syncDraftFromSelected();
+                        });
+                      }
+                      if (sheetCtx.mounted) {
+                        Navigator.of(sheetCtx).pop();
+                      }
+                    },
+                  ),
                 ],
-              ),
-              const SizedBox(height: 12),
-              OxTextField(
-                label: '服务商名称',
-                controller: nameCtrl,
-                showClearButton: true,
-              ),
-              const SizedBox(height: 10),
-              OxTextField(
-                label: 'API Base URL',
-                controller: endpointCtrl,
-                mono: true,
-                showClearButton: true,
-              ),
-              const SizedBox(height: 10),
-              OxTextField(
-                label: 'API Key（本地免鉴权可留空）',
-                controller: keyCtrl,
-                obscureText: true,
-              ),
-              const SizedBox(height: 10),
-              OxTextField(
-                label: '默认模型 (model)',
-                controller: modelCtrl,
-                mono: true,
-                showClearButton: true,
-              ),
-              const SizedBox(height: 14),
-              OxButton(
-                label: '创建并启用',
-                expanded: true,
-                onPressed: () async {
-                  final name = nameCtrl.text.trim();
-                  final endpoint = endpointCtrl.text.trim();
-                  final model = modelCtrl.text.trim();
-                  if (name.isEmpty || endpoint.isEmpty || model.isEmpty) return;
-                  final id = 'custom_${DateTime.now().millisecondsSinceEpoch}';
-                  final cfg = OxProviderConfig(
-                    id: id,
-                    name: name,
-                    endpoint: endpoint,
-                    models: <String>[model],
-                    selectedModel: model,
-                    protocol: 'openai',
-                    apiKey: keyCtrl.text.trim(),
-                    isCustom: true,
-                  );
-                  await _store.saveProvider(cfg);
-                  _store.setActiveProvider(id);
-                  if (mounted) {
-                    setState(() {
-                      _selectedProviderIndex = _store.providers.length - 1;
-                      _syncDraftFromSelected();
-                    });
-                  }
-                  if (sheetCtx.mounted) {
-                    Navigator.of(sheetCtx).pop();
-                  }
-                },
-              ),
-            ],
+              );
+            },
           );
         },
       ),
@@ -406,9 +642,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
-    final providers = _store.providers;
+    final providers = _visibleProviders;
 
-    // 没有 Provider 时不渲染依赖 _current 的卡片，避免读取越界。
     if (providers.isEmpty) {
       return Scaffold(
         backgroundColor: c.canvas,
@@ -420,23 +655,34 @@ class _ProvidersPageState extends State<ProvidersPage> {
             children: [
               _buildTopBar(t, hasProviders: false),
               Expanded(
-                child: Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(sp.pageHorizontal),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '还没有服务商配置。添加一个后才能测试连接与选择模型。',
-                          style: t.typography.bodyMuted,
-                          textAlign: TextAlign.center,
-                        ),
-                        SizedBox(height: sp.md),
-                        OxButton(
-                          label: '+ 新增服务商',
-                          onPressed: _openAddProviderSheet,
-                        ),
-                      ],
+                child: Padding(
+                  padding: EdgeInsets.all(sp.pageHorizontal),
+                  child: Center(
+                    child: OxCard(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            '尚未添加 Provider',
+                            textAlign: TextAlign.center,
+                            style: t.typography.sectionTitle,
+                          ),
+                          SizedBox(height: sp.xs),
+                          Text(
+                            '按需添加 DeepSeek、OpenRouter、OpenCode Zen、xAI、Kimi Code、Z.ai 或自定义兼容接口。',
+                            textAlign: TextAlign.center,
+                            style: t.typography.bodyMuted,
+                          ),
+                          SizedBox(height: sp.md),
+                          OxButton(
+                            label: '添加 Provider',
+                            icon: Icons.add_rounded,
+                            expanded: true,
+                            onPressed: _openAddProviderSheet,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -447,11 +693,21 @@ class _ProvidersPageState extends State<ProvidersPage> {
       );
     }
 
+    if (_selectedProviderIndex >= providers.length) {
+      _selectedProviderIndex = providers.length - 1;
+    }
+
+    final saveFeedback = _lastSaveOk != null &&
+        (_lastSaveOk! ||
+            _store.lastCredentialError == null ||
+            _store.lastCredentialError != _lastSaveDetail);
+    final testFeedback = _lastTestOk != null;
+
     return OxUnsavedChangesGuard(
       hasUnsavedChanges: _hasUnsavedDraft,
-      title: '放弃未保存的服务商配置？',
-      message: '当前服务商的连接地址、密钥或模型改动尚未保存，离开后将还原为上次保存内容。',
-      onDiscard: _syncDraftFromSelected,
+      message: '当前 Provider 配置尚未保存，退出将放弃本次编辑。',
+      confirmLeaveLabel: '放弃更改',
+      stayLabel: '继续编辑',
       child: Scaffold(
         backgroundColor: c.canvas,
         resizeToAvoidBottomInset: false,
@@ -460,54 +716,95 @@ class _ProvidersPageState extends State<ProvidersPage> {
           bottom: false,
           child: Column(
             children: [
-              _buildTopBar(t),
+              _buildTopBar(t, hasProviders: true),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.all(sp.pageHorizontal),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    sp.pageHorizontal,
+                    16,
+                    sp.pageHorizontal,
+                    16,
+                  ),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                  if (_lastSaveOk == false) ...[
-                    OxErrorState(
-                      whatHappened: _lastSaveDetail,
-                      howToFix: '核对系统安全存储状态后重试；既有有效凭据已保留。',
-                      onRetry: () {
-                        _saveCurrentProvider();
-                      },
-                    ),
-                    SizedBox(height: sp.md),
-                  ] else if (_lastSaveOk == true) ...[
-                    OxCard(
-                      child: Row(
-                        children: [
-                          Expanded(child: Text(_lastSaveDetail)),
-                          const OxBadge(
-                            label: '已保存',
-                            tone: OxBadgeTone.success,
+                      if (_store.lastCredentialError != null &&
+                          _store.lastCredentialError!.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: OxErrorState(
+                            whatHappened: _store.lastCredentialError!,
+                            howToFix: '请检查设备锁屏与密钥库状态，重新保存后即可恢复加密存储。',
+                            onRetry: _store.clearCredentialError,
                           ),
-                        ],
+                        ),
+                      OxAnimatedSize(
+                        duration: OxMotionScope.of(context)
+                            .scale(OxMotionSpec.enterDuration),
+                        curve: OxMotionSpec.enterCurve,
+                        alignment: Alignment.topCenter,
+                        child: saveFeedback
+                            ? Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: OxCard(
+                                  highlighted: _lastSaveOk!,
+                                  leftAccentColor: _lastSaveOk!
+                                      ? c.statusSuccess
+                                      : c.statusError,
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: sp.md,
+                                    vertical: sp.sm,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          _lastSaveDetail.isEmpty
+                                              ? (_lastSaveOk!
+                                                  ? '配置已保存'
+                                                  : '保存失败')
+                                              : _lastSaveDetail,
+                                          style: t.typography.body,
+                                        ),
+                                      ),
+                                      SizedBox(width: sp.sm),
+                                      OxBadge(
+                                        label: _lastSaveOk! ? '已保存' : '失败',
+                                        tone: _lastSaveOk!
+                                            ? OxBadgeTone.success
+                                            : OxBadgeTone.danger,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
                       ),
-                    ),
-                    SizedBox(height: sp.md),
-                  ],
-                  OxAnimatedSize(
-                    duration: OxMotionSpec.moveDuration,
-                    curve: OxMotionSpec.moveCurve,
-                    alignment: Alignment.topCenter,
-                    child: (_testing || _lastTestOk != null)
-                        ? Padding(
-                            padding: EdgeInsets.only(bottom: sp.md),
-                            child: _testing
-                                ? const OxBlueFlutedGlassBanner(
-                                    label: '正在校验端点与可用模型…',
-                                  )
-                                : (_lastTestOk == true
+                      OxAnimatedSize(
+                        duration: OxMotionScope.of(context)
+                            .scale(OxMotionSpec.enterDuration),
+                        curve: OxMotionSpec.enterCurve,
+                        alignment: Alignment.topCenter,
+                        child: testFeedback
+                            ? Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: (_lastTestOk!
                                     ? OxCard(
+                                        highlighted: true,
+                                        leftAccentColor: c.statusSuccess,
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: sp.md,
+                                          vertical: sp.sm,
+                                        ),
                                         child: Row(
                                           children: [
                                             Expanded(
                                               child: Text(
-                                                _lastTestDetail,
+                                                _lastTestDetail.isEmpty
+                                                    ? '接口连接正常'
+                                                    : _lastTestDetail,
                                                 style: t.typography.body,
                                               ),
                                             ),
@@ -524,94 +821,74 @@ class _ProvidersPageState extends State<ProvidersPage> {
                                             ? '无法访问 ${_current.endpoint}'
                                             : _lastTestDetail,
                                         howToFix:
-                                            '核对接口地址、端口与 API Key 是否正确，或切换其他服务商。',
+                                            '核对 Base URL、协议与 API Key 是否正确。',
                                         onRetry: _runTest,
                                       )),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '服务商',
-                          style: t.typography.label.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: c.contentSecondary,
-                            letterSpacing: 0.35,
-                          ),
-                        ),
+                              )
+                            : const SizedBox.shrink(),
                       ),
-                      Semantics(
-                        button: true,
-                        label: '添加自定义服务商',
-                        child: InkWell(
-                          borderRadius: t.radius.controlBorderRadius,
-                          onTap: _openAddProviderSheet,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.add_rounded,
-                                  size: 16,
-                                  color: c.contentPrimary,
-                                ),
-                                const SizedBox(width: 3),
-                                Text(
-                                  '自定义',
-                                  style: t.typography.label.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: c.contentPrimary,
-                                  ),
-                                ),
-                              ],
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Provider',
+                              style: t.typography.label.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: c.contentSecondary,
+                              ),
                             ),
                           ),
+                          OxButton(
+                            label: '删除',
+                            tone: OxButtonTone.ghost,
+                            size: OxButtonSize.compact,
+                            onPressed: _deleteCurrentProvider,
+                          ),
+                          const SizedBox(width: 4),
+                          OxButton(
+                            label: '添加',
+                            icon: Icons.add_rounded,
+                            tone: OxButtonTone.secondary,
+                            size: OxButtonSize.compact,
+                            onPressed: _openAddProviderSheet,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      OxChoiceChipGroup<int>(
+                        scrollable: false,
+                        compact: true,
+                        items: List<OxSegmentItem<int>>.generate(
+                          providers.length,
+                          (i) => OxSegmentItem<int>(
+                            value: i,
+                            label: providers[i].name,
+                          ),
                         ),
+                        selectedValue: _selectedProviderIndex,
+                        onChanged: (i) {
+                          setState(() {
+                            _selectedProviderIndex = i;
+                            _lastSaveOk = null;
+                            _lastSaveDetail = '';
+                            _lastTestOk = null;
+                            _syncDraftFromSelected();
+                          });
+                          if (providers[i].isConfigured ||
+                              !_store.hasConfiguredProvider) {
+                            _store.setActiveProvider(providers[i].id);
+                          }
+                        },
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  OxChoiceChipGroup<int>(
-                    scrollable: false,
-                    compact: true,
-                    items: List<OxSegmentItem<int>>.generate(
-                      providers.length,
-                      (i) => OxSegmentItem<int>(
-                        value: i,
-                        label: providers[i].name,
+                      const SizedBox(height: 16),
+                      _buildEndpointCard(t),
+                      const SizedBox(height: 16),
+                      _buildProtocolAndAdvancedCard(t),
+                      SizedBox(
+                        height: OxKeyboardGeometry.of(context)
+                            .scrollBottomPadding(sp.xl),
                       ),
-                    ),
-                    selectedValue: _selectedProviderIndex,
-                    onChanged: (i) {
-                      setState(() {
-                        _selectedProviderIndex = i;
-                        _lastSaveOk = null;
-                        _lastSaveDetail = '';
-                        _lastTestOk = null;
-                        _syncDraftFromSelected();
-                      });
-                      // 仅当目标服务商已配置或当前尚无任何已配置服务商时切换活跃源，避免误切回未配置默认项。
-                      if (providers[i].isConfigured ||
-                          !_store.hasConfiguredProvider) {
-                        _store.setActiveProvider(providers[i].id);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  _buildEndpointCard(t),
-                  const SizedBox(height: 16),
-                  _buildProtocolAndAdvancedCard(t),
-                  SizedBox(
-                    height: OxKeyboardGeometry.of(context)
-                        .scrollBottomPadding(sp.xl),
-                  ),
                     ],
                   ),
                 ),
@@ -665,11 +942,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
               tone: OxButtonTone.primary,
               expanded: true,
               busy: _saving,
-              onPressed: _saving
-                  ? null
-                  : () {
-                      _saveCurrentProvider();
-                    },
+              onPressed: _saving ? null : () => _saveCurrentProvider(),
             ),
           ),
         ],
@@ -703,7 +976,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           const OxTopBarBackAction(rightSpacing: 4.0),
           Expanded(
             child: Text(
-              '模型与服务商',
+              'Provider',
               style: t.typography.topBarTitle.copyWith(
                 fontWeight: FontWeight.w600,
                 height: 1.25,
@@ -750,28 +1023,71 @@ class _ProvidersPageState extends State<ProvidersPage> {
     return bar;
   }
 
-  Widget _buildCapabilityStrip(OxThemeTokens t) {
+  Widget _buildPerModelCapabilityStrip(OxThemeTokens t) {
     final c = t.colors;
-    final items = <({String label, IconData icon, bool active})>[
+    final isDark = t.brightness == Brightness.dark;
+    final items = <({
+      String key,
+      String label,
+      IconData icon,
+      bool active,
+      VoidCallback onToggle,
+    })>[
       (
-        label: '工具调用',
+        key: 'tools',
+        label: 'Tools',
         icon: Icons.build_outlined,
-        active: _current.supportsTools,
+        active: _modelCaps.supportsTools,
+        onToggle: () {
+          setState(
+            () => _modelCaps = _modelCaps.copyWith(
+              supportsTools: !_modelCaps.supportsTools,
+            ),
+          );
+          _saveCurrentProvider();
+        },
       ),
       (
-        label: '视觉读图',
+        key: 'vision',
+        label: 'Vision',
         icon: Icons.visibility_outlined,
-        active: _current.supportsVision,
+        active: _modelCaps.supportsVision,
+        onToggle: () {
+          setState(
+            () => _modelCaps = _modelCaps.copyWith(
+              supportsVision: !_modelCaps.supportsVision,
+            ),
+          );
+          _saveCurrentProvider();
+        },
       ),
       (
-        label: '深度思考',
+        key: 'thinking',
+        label: 'Thinking',
         icon: Icons.psychology_outlined,
-        active: _current.supportsThinking,
+        active: _modelCaps.supportsThinking,
+        onToggle: () {
+          setState(
+            () => _modelCaps = _modelCaps.copyWith(
+              supportsThinking: !_modelCaps.supportsThinking,
+            ),
+          );
+          _saveCurrentProvider();
+        },
       ),
       (
-        label: '长上下文',
+        key: 'long_ctx',
+        label: 'Long Context',
         icon: Icons.article_outlined,
-        active: _current.supportsLongContext,
+        active: _modelCaps.supportsLongContext,
+        onToggle: () {
+          setState(
+            () => _modelCaps = _modelCaps.copyWith(
+              supportsLongContext: !_modelCaps.supportsLongContext,
+            ),
+          );
+          _saveCurrentProvider();
+        },
       ),
     ];
 
@@ -779,7 +1095,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '支持能力',
+          _draftModel.trim().isEmpty
+              ? '模型能力（按模型独立配置）'
+              : '模型能力 · ${_draftModel.trim()}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: t.typography.label.copyWith(
             fontWeight: FontWeight.w600,
             color: c.contentSecondary,
@@ -791,31 +1111,48 @@ class _ProvidersPageState extends State<ProvidersPage> {
           runSpacing: 6,
           children: [
             for (final item in items)
-              Container(
-                constraints: const BoxConstraints(minHeight: 26),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: c.surfaceMuted,
-                  borderRadius: BorderRadius.circular(7),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      item.icon,
-                      size: 13,
-                      color: item.active ? c.contentPrimary : c.contentSecondary,
+              OxPressScale(
+                pressedScale: 0.96,
+                onTap: item.onToggle,
+                child: AnimatedContainer(
+                  duration: OxMotionScope.of(context).microDuration,
+                  constraints: const BoxConstraints(minHeight: 30),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: item.active
+                        ? c.brandPrimary.withValues(alpha: isDark ? 0.20 : 0.11)
+                        : c.surfaceMuted,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: item.active
+                          ? c.brandPrimary.withValues(alpha: 0.50)
+                          : c.borderSubtle,
+                      width: 0.9,
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                      item.label,
-                      style: t.typography.label.copyWith(
-                        fontSize: t.typography.sp(11.5, max: 16.0),
-                        fontWeight: FontWeight.w500,
-                        color: item.active ? c.contentPrimary : c.contentSecondary,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        item.icon,
+                        size: 13.5,
+                        color: item.active ? c.accentInk : c.contentSecondary,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 5),
+                      Text(
+                        item.label,
+                        style: t.typography.label.copyWith(
+                          fontSize: t.typography.sp(11.5, max: 15.5),
+                          fontWeight:
+                              item.active ? FontWeight.w600 : FontWeight.w500,
+                          color: item.active ? c.accentInk : c.contentSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
           ],
@@ -826,52 +1163,52 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   Widget _buildEndpointCard(OxThemeTokens t) {
     final sp = t.spacing;
+    final testing = _testingProviderId == _current.id;
     return OxCard(
-      key: ValueKey<String>('provider_form_${_current.id}'),
-      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('连接配置', style: t.typography.sectionTitle),
-          const SizedBox(height: 10),
-          _buildCapabilityStrip(t),
-          const SizedBox(height: 18),
           OxErrorShake(
             shakeEpoch: _endpointErrorEpoch,
-            errorText: _endpointErrorText,
-            errorColor: t.colors.statusError,
             child: OxTextField(
-              label: '接口地址',
-              hint: 'https://api.openai.com/v1',
+              label: 'Base URL',
+              hint: 'https://api.deepseek.com/v1',
               controller: _endpointCtrl,
               mono: true,
               showClearButton: true,
-              onChanged: (v) => setState(() {
-                _draftEndpoint = v;
-                if (_endpointErrorText != null &&
-                    (v.trim().startsWith('http://') ||
-                        v.trim().startsWith('https://'))) {
-                  _endpointErrorText = null;
-                }
-              }),
+              errorText: _endpointErrorText,
+              onChanged: (v) {
+                setState(() {
+                  _draftEndpoint = v;
+                  if (_endpointErrorText != null) _endpointErrorText = null;
+                });
+              },
             ),
           ),
-          const SizedBox(height: 14),
+          SizedBox(height: sp.md),
           OxTextField(
-            label: 'API 密钥',
-            hint: '粘贴你的 API Key（sk-...）',
+            label: 'API Key',
+            hint: _current.isLocalEndpoint
+                ? '本地服务可留空'
+                : '输入密钥，本地安全加密保存',
             controller: _apiKeyCtrl,
+            mono: true,
             obscureText: true,
             onChanged: (v) => setState(() => _draftApiKey = v),
           ),
           SizedBox(height: sp.md),
           OxTextField(
-            label: '默认模型',
-            hint: '输入或从上游拉取模型 ID',
+            label: 'Model',
+            hint: '输入模型 ID 或从下方列表选择',
             controller: _modelCtrl,
             mono: true,
             showClearButton: true,
-            onChanged: (v) => setState(() => _draftModel = v),
+            onChanged: (v) {
+              setState(() {
+                _draftModel = v;
+                _syncModelCapabilitiesFor(v);
+              });
+            },
           ),
           const SizedBox(height: 12),
           Row(
@@ -879,8 +1216,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
               Expanded(
                 child: Text(
                   _fetchedModels.isNotEmpty
-                      ? '上游可用模型 (${_fetchedModels.length})'
-                      : '常用模型',
+                      ? '上游模型 (${_fetchedModels.length})'
+                      : '可用模型',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.label.copyWith(
@@ -891,7 +1228,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
               ),
               const SizedBox(width: 8),
               OxButton(
-                label: _testing ? '拉取中…' : '拉取上游模型',
+                label: testing ? '拉取中…' : '拉取上游模型',
                 icon: Icons.cloud_download_outlined,
                 tone: OxButtonTone.ghost,
                 size: OxButtonSize.compact,
@@ -912,8 +1249,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
               final filtered = q.isEmpty
                   ? allModels
                   : allModels
-                        .where((m) => m.toLowerCase().contains(q))
-                        .toList();
+                      .where((m) => m.toLowerCase().contains(q))
+                      .toList();
               final shown = filtered.take(24).toList();
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -944,6 +1281,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                         setState(() {
                           _draftModel = m;
                           _modelCtrl.text = m;
+                          _syncModelCapabilitiesFor(m);
                         });
                         _saveCurrentProvider();
                       },
@@ -952,6 +1290,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
               );
             },
           ),
+          SizedBox(height: sp.md),
+          Divider(height: 1, color: t.colors.borderSubtle),
+          SizedBox(height: sp.sm + 2),
+          _buildPerModelCapabilityStrip(t),
         ],
       ),
     );
@@ -998,7 +1340,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       child: AnimatedContainer(
         duration: OxMotionScope.of(context).microDuration,
         constraints: const BoxConstraints(minHeight: 40),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
         decoration: BoxDecoration(
           color: selected
               ? c.brandPrimary.withValues(alpha: isDark ? 0.18 : 0.10)
@@ -1013,12 +1355,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
         ),
         alignment: Alignment.center,
         child: Text(
-          OxProviderRegistry.displayNameOf(protoId),
+          OxProviderRegistry.shortDisplayNameOf(protoId),
           maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+          softWrap: false,
           textAlign: TextAlign.center,
           style: t.typography.label.copyWith(
-            fontSize: t.typography.sp(11.0, max: 15.0),
+            fontSize: t.typography.sp(12.0, max: 15.0),
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? c.accentInk : c.contentPrimary,
           ),
@@ -1027,42 +1369,87 @@ class _ProvidersPageState extends State<ProvidersPage> {
     );
   }
 
-  String _protocolUpstreamSpec(String protoId) {
-    return switch (protoId) {
-      'openai-responses' =>
-        'POST /responses · Authorization: Bearer · 输出上限字段 max_output_tokens；GPT-6/5/o 系列自动省略不兼容采样项，非推理模型不发 reasoning',
-      'anthropic' =>
-        'POST /messages · x-api-key · Claude 5.x 使用 output_config.effort 并自动省略采样项；旧代启用 thinking 自动省略 temperature/top_k',
-      'gemini' =>
-        'POST /models/{model}:streamGenerateContent?alt=sse · x-goog-api-key · Gemini 4/3 使用分档 thinkingLevel，旧代 Gemini 2.5 使用整数 thinkingBudget',
-      _ =>
-        'POST /chat/completions · Authorization: Bearer · GPT-6/5/o 系列自动切换 max_completion_tokens 并省略采样项；非推理模型不发 reasoning_effort/top_k',
-    };
+  Widget _buildToggleSliderParam({
+    required OxThemeTokens t,
+    required String title,
+    required String subtitle,
+    required bool enabled,
+    required ValueChanged<bool> onToggle,
+    required double value,
+    required double min,
+    required double max,
+    required int divisions,
+    required double defaultValue,
+    required String valueLabel,
+    required String lowHint,
+    required String highHint,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.cardTitle,
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.topBarSubtitle,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            OxSwitch(
+              value: enabled,
+              semanticLabel: '自定义 $title',
+              onChanged: onToggle,
+            ),
+          ],
+        ),
+        if (enabled) ...[
+          const SizedBox(height: 6),
+          OxParameterSlider(
+            label: title,
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            divisions: divisions,
+            defaultValue: defaultValue,
+            valueLabel: valueLabel,
+            lowHint: lowHint,
+            highHint: highHint,
+            onChanged: onChanged,
+            onChangeEnd: (_) => _saveCurrentProvider(),
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _buildProtocolAndAdvancedCard(OxThemeTokens t) {
-    final sp = t.spacing;
     final c = t.colors;
-    final isDark = t.brightness == Brightness.dark;
-    final protoLabel = OxProviderRegistry.displayNameOf(_draftProtocol);
-    final thinkingCn = switch (_thinkingLevel) {
-      'none' => '关闭推理',
-      'minimal' => '极低推理',
-      'low' => '轻度推理',
-      'medium' => '中等推理',
-      'high' => '深度推理',
-      'xhigh' => '极高推理',
-      'max' => '最大推理',
-      _ => '推理自动',
-    };
-    final maxTokensLabel = _maxTokens <= 0
-        ? (_detectedMaxOutput != null ? '自动 (上限 $_detectedMaxOutput)' : '自动')
+    final sp = t.spacing;
+    final protoLabel = OxProviderRegistry.shortDisplayNameOf(_draftProtocol);
+    final maxTokensLabel = !_customMaxTokens || _maxTokens <= 0
+        ? (_detectedMaxOutput != null ? '上游 ($_detectedMaxOutput)' : '上游')
         : '$_maxTokens';
+
     return OxCard(
       padding: EdgeInsets.zero,
       child: OxElasticAccordion(
         title: '协议与高级参数',
-        subtitle: '$protoLabel · $thinkingCn · 超时 $_timeoutSec 秒',
+        subtitle: '$protoLabel · Thinking: $_thinkingLevel · 超时 ${_timeoutSec}s',
         expanded: _advancedOpen,
         titleStyle: t.typography.cardTitle,
         subtitleStyle: t.typography.topBarSubtitle,
@@ -1082,28 +1469,13 @@ class _ProvidersPageState extends State<ProvidersPage> {
             Text('协议', style: t.typography.label),
             SizedBox(height: sp.xs + 2),
             _buildProtocolGrid(t),
-            const SizedBox(height: 10),
-            OxMaterialBevelFrame(
-              backgroundColor: c.surfaceSubtle,
-              borderRadius: 10,
-              isDark: isDark,
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-              child: Text(
-                _protocolUpstreamSpec(_draftProtocol),
-                style: t.typography.mono.copyWith(
-                  fontSize: t.typography.sp(11.5, max: 16.0),
-                  height: 1.45,
-                  color: c.contentSecondary,
-                ),
-              ),
-            ),
             SizedBox(height: sp.md),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Flexible(
                   child: Text(
-                    '单次最大输出',
+                    'Max Output Tokens',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.label,
@@ -1127,68 +1499,75 @@ class _ProvidersPageState extends State<ProvidersPage> {
               ],
             ),
             SizedBox(height: sp.xs + 2),
-            OxChoiceChipGroup<int>(
-              compact: true,
-              items: <OxSegmentItem<int>>[
-                const OxSegmentItem(value: 0, label: '自动'),
-                const OxSegmentItem(value: 4096, label: '4K'),
-                const OxSegmentItem(value: 8192, label: '8K'),
-                const OxSegmentItem(value: 16384, label: '16K'),
-                const OxSegmentItem(value: 32768, label: '32K'),
-                const OxSegmentItem(value: 65536, label: '64K'),
-                const OxSegmentItem(value: 128000, label: '128K'),
-                if (_detectedMaxOutput != null &&
-                    !const <int>{
-                      4096,
-                      8192,
-                      16384,
-                      32768,
-                      65536,
-                      128000,
-                    }.contains(_detectedMaxOutput))
-                  OxSegmentItem(
-                    value: _detectedMaxOutput!,
-                    label: '上游 $_detectedMaxOutput',
-                  ),
+            OxSegmentedControl<bool>(
+              items: const <OxSegmentItem<bool>>[
+                OxSegmentItem(value: false, label: '上游'),
+                OxSegmentItem(value: true, label: '自定义'),
               ],
-              selectedValue: _maxTokens,
-              onChanged: (tokens) {
+              selectedValue: _customMaxTokens,
+              onChanged: (custom) {
                 setState(() {
-                  _maxTokens = tokens;
-                  _maxTokensCtrl.text = tokens > 0 ? '$tokens' : '';
+                  _customMaxTokens = custom;
+                  if (!custom) {
+                    _maxTokens = 0;
+                    _maxTokensCtrl.clear();
+                  } else if (_maxTokens <= 0) {
+                    _maxTokens = _detectedMaxOutput ?? 8192;
+                    _maxTokensCtrl.text = '$_maxTokens';
+                  }
                 });
                 _saveCurrentProvider();
               },
             ),
-            const SizedBox(height: 8),
-            OxTextField(
-              hint: '自定义最大输出 Token（留空为自动，如 32768）',
-              controller: _maxTokensCtrl,
-              mono: true,
-              keyboardType: TextInputType.number,
-              onChanged: (v) {
-                final parsed = int.tryParse(v.trim());
-                setState(() {
-                  _maxTokens = (parsed != null && parsed > 0) ? parsed : 0;
-                });
-              },
-            ),
+            if (_customMaxTokens) ...[
+              const SizedBox(height: 8),
+              OxTextField(
+                hint: '输入自定义上限（如 16384）',
+                controller: _maxTokensCtrl,
+                mono: true,
+                keyboardType: TextInputType.number,
+                onChanged: (v) {
+                  final parsed = int.tryParse(v.trim());
+                  setState(() {
+                    _maxTokens = (parsed != null && parsed > 0) ? parsed : 0;
+                  });
+                },
+              ),
+            ],
             SizedBox(height: sp.md),
-            Text('思考强度', style: t.typography.label),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Thinking Effort', style: t.typography.label),
+                ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _fetchingThinking ? null : _fetchUpstreamThinkingLevels,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      _fetchingThinking ? '获取中…' : '获取上游档位',
+                      style: t.typography.topBarSubtitle.copyWith(
+                        color: c.accentInk,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
             SizedBox(height: sp.xs + 2),
             OxChoiceChipGroup<String>(
               compact: true,
-              items: const <OxSegmentItem<String>>[
-                OxSegmentItem(value: 'auto', label: '自动'),
-                OxSegmentItem(value: 'none', label: '关闭'),
-                OxSegmentItem(value: 'minimal', label: '极简'),
-                OxSegmentItem(value: 'low', label: '低'),
-                OxSegmentItem(value: 'medium', label: '中'),
-                OxSegmentItem(value: 'high', label: '高'),
-                OxSegmentItem(value: 'xhigh', label: '极高'),
-                OxSegmentItem(value: 'max', label: '最大'),
-              ],
-              selectedValue: _thinkingLevel,
+              items: _supportedThinkingLevels
+                  .map((lvl) => OxSegmentItem<String>(value: lvl, label: lvl))
+                  .toList(),
+              selectedValue: _supportedThinkingLevels.contains(_thinkingLevel)
+                  ? _thinkingLevel
+                  : _supportedThinkingLevels.first,
               onChanged: (level) {
                 setState(() => _thinkingLevel = level);
                 _saveCurrentProvider();
@@ -1197,226 +1576,104 @@ class _ProvidersPageState extends State<ProvidersPage> {
             SizedBox(height: sp.md),
             Divider(height: 1, color: c.borderSubtle),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text('采样参数预设', style: t.typography.label),
-                ),
-                Text(
-                  (_temperature == null && _topP == null)
-                      ? '当前：均衡自动'
-                      : (_temperature != null && (_temperature! - 0.2).abs() < 0.05)
-                          ? '当前：精准严谨'
-                          : (_temperature != null &&
-                                  (_temperature! - 1.1).abs() < 0.05)
-                              ? '当前：创意发散'
-                              : '当前：自定义',
-                  style: t.typography.topBarSubtitle.copyWith(
-                    color: c.contentSecondary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                OxButton(
-                  label: '均衡自动',
-                  tone: (_temperature == null && _topP == null)
-                      ? OxButtonTone.tintedCapsule
-                      : OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: () {
-                    setState(() {
-                      _temperature = null;
-                      _topP = null;
-                      _presencePenalty = 0.0;
-                      _frequencyPenalty = 0.0;
-                    });
-                    _saveCurrentProvider();
-                  },
-                ),
-                OxButton(
-                  label: '精准严谨',
-                  tone: (_temperature != null && (_temperature! - 0.2).abs() < 0.05)
-                      ? OxButtonTone.tintedCapsule
-                      : OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: () {
-                    setState(() {
-                      _temperature = 0.2;
-                      _topP = 0.85;
-                    });
-                    _saveCurrentProvider();
-                  },
-                ),
-                OxButton(
-                  label: '创意发散',
-                  tone: (_temperature != null && (_temperature! - 1.1).abs() < 0.05)
-                      ? OxButtonTone.tintedCapsule
-                      : OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: () {
-                    setState(() {
-                      _temperature = 1.1;
-                      _topP = 0.95;
-                    });
-                    _saveCurrentProvider();
-                  },
-                ),
-              ],
+            _buildToggleSliderParam(
+              t: t,
+              title: 'Temperature',
+              subtitle: _temperature == null ? '跟随上游默认' : '默认值 0.70',
+              enabled: _temperature != null,
+              onToggle: (on) {
+                setState(() => _temperature = on ? 0.7 : null);
+                _saveCurrentProvider();
+              },
+              value: _temperature ?? 0.7,
+              min: 0.0,
+              max: 2.0,
+              divisions: 40,
+              defaultValue: 0.7,
+              valueLabel: (_temperature ?? 0.7).toStringAsFixed(2),
+              lowHint: '0.00',
+              highHint: '2.00',
+              onChanged: (v) => setState(() => _temperature = v),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '采样温度 (Temperature)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.cardTitle,
-                      ),
-                      Text(
-                        _temperature == null
-                            ? '跟随模型上游默认值'
-                            : (_temperature! <= 0.35
-                                  ? '低随机性 · 适合代码与事实分析'
-                                  : (_temperature! >= 1.0
-                                        ? '高随机性 · 适合写作与创意发散'
-                                        : '均衡自然 · 适合日常通用对话')),
-                        style: t.typography.topBarSubtitle,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OxSwitch(
-                  value: _temperature != null,
-                  semanticLabel: '自定义 Temperature',
-                  onChanged: (on) {
-                    setState(() => _temperature = on ? 0.7 : null);
-                    _saveCurrentProvider();
-                  },
-                ),
-              ],
-            ),
-            if (_temperature != null) ...[
-              const SizedBox(height: 6),
-              OxParameterSlider(
-                label: '当前温度',
-                value: _temperature!.clamp(0.0, 2.0),
-                min: 0.0,
-                max: 2.0,
-                divisions: 40,
-                defaultValue: 0.7,
-                valueLabel: _temperature!.toStringAsFixed(2),
-                lowHint: '0.0 确定保守',
-                highHint: '2.0 高度发散',
-                onChanged: (v) => setState(() => _temperature = v),
-                onChangeEnd: (_) => _saveCurrentProvider(),
-              ),
-            ],
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '核采样 (Top P)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.cardTitle,
-                      ),
-                      Text(
-                        _topP == null
-                            ? '跟随模型上游默认值'
-                            : '仅从累计概率前 ${(_topP! * 100).round()}% 的词元中采样',
-                        style: t.typography.topBarSubtitle,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OxSwitch(
-                  value: _topP != null,
-                  semanticLabel: '自定义 Top P',
-                  onChanged: (on) {
-                    setState(() => _topP = on ? 0.95 : null);
-                    _saveCurrentProvider();
-                  },
-                ),
-              ],
-            ),
-            if (_topP != null) ...[
-              const SizedBox(height: 6),
-              OxParameterSlider(
-                label: '当前阈值',
-                value: _topP!.clamp(0.05, 1.0),
-                min: 0.05,
-                max: 1.0,
-                divisions: 19,
-                defaultValue: 0.95,
-                valueLabel: _topP!.toStringAsFixed(2),
-                lowHint: '0.05 极窄集中',
-                highHint: '1.00 全量候选',
-                onChanged: (v) => setState(() => _topP = v),
-                onChangeEnd: (_) => _saveCurrentProvider(),
-              ),
-            ],
-            const SizedBox(height: 10),
-            OxParameterSlider(
-              label: '话题新颖度 (Presence Penalty)',
-              value: _presencePenalty.clamp(-2.0, 2.0),
-              min: -2.0,
-              max: 2.0,
-              divisions: 40,
-              defaultValue: 0.0,
-              valueLabel: _presencePenalty == 0
-                  ? '0.00 (默认)'
-                  : _presencePenalty.toStringAsFixed(2),
-              description: '正值鼓励切入新话题，0 表示不干预上游默认行为',
-              lowHint: '-2.0 聚焦当前',
-              highHint: '+2.0 鼓励新意',
-              onChanged: (v) => setState(() => _presencePenalty = v),
-              onChangeEnd: (_) => _saveCurrentProvider(),
-            ),
-            const SizedBox(height: 10),
-            OxParameterSlider(
-              label: '复读抑制 (Frequency Penalty)',
-              value: _frequencyPenalty.clamp(-2.0, 2.0),
-              min: -2.0,
-              max: 2.0,
-              divisions: 40,
-              defaultValue: 0.0,
-              valueLabel: _frequencyPenalty == 0
-                  ? '0.00 (默认)'
-                  : _frequencyPenalty.toStringAsFixed(2),
-              description: '正值降低高频词重复出现的概率，改善长文复读',
-              lowHint: '-2.0 允许重复',
-              highHint: '+2.0 抑制复读',
-              onChanged: (v) => setState(() => _frequencyPenalty = v),
-              onChangeEnd: (_) => _saveCurrentProvider(),
-            ),
-            const SizedBox(height: 10),
-            OxTextField(
-              label: 'Top K',
-              hint: '留空为自动（OpenAI/Claude 思考模式自动省略）',
-              controller: _topKCtrl,
-              mono: true,
-              keyboardType: TextInputType.number,
-              onChanged: (v) {
-                final parsed = int.tryParse(v.trim());
-                setState(() {
-                  _topK = (parsed != null && parsed > 0) ? parsed : null;
-                });
+            _buildToggleSliderParam(
+              t: t,
+              title: 'Top P',
+              subtitle: _topP == null ? '跟随上游默认' : '默认值 0.95',
+              enabled: _topP != null,
+              onToggle: (on) {
+                setState(() => _topP = on ? 0.95 : null);
+                _saveCurrentProvider();
               },
+              value: _topP ?? 0.95,
+              min: 0.05,
+              max: 1.0,
+              divisions: 19,
+              defaultValue: 0.95,
+              valueLabel: (_topP ?? 0.95).toStringAsFixed(2),
+              lowHint: '0.05',
+              highHint: '1.00',
+              onChanged: (v) => setState(() => _topP = v),
+            ),
+            const SizedBox(height: 12),
+            _buildToggleSliderParam(
+              t: t,
+              title: 'Top K',
+              subtitle: _topK == null ? '跟随上游默认' : '默认值 40',
+              enabled: _topK != null,
+              onToggle: (on) {
+                setState(() => _topK = on ? 40 : null);
+                _saveCurrentProvider();
+              },
+              value: (_topK ?? 40).toDouble(),
+              min: 1.0,
+              max: 200.0,
+              divisions: 199,
+              defaultValue: 40.0,
+              valueLabel: '${_topK ?? 40}',
+              lowHint: '1',
+              highHint: '200',
+              onChanged: (v) => setState(() => _topK = v.round()),
+            ),
+            const SizedBox(height: 12),
+            _buildToggleSliderParam(
+              t: t,
+              title: 'Presence Penalty',
+              subtitle: _presencePenalty == null ? '跟随上游默认' : '默认值 0.00',
+              enabled: _presencePenalty != null,
+              onToggle: (on) {
+                setState(() => _presencePenalty = on ? 0.0 : null);
+                _saveCurrentProvider();
+              },
+              value: _presencePenalty ?? 0.0,
+              min: -2.0,
+              max: 2.0,
+              divisions: 40,
+              defaultValue: 0.0,
+              valueLabel: (_presencePenalty ?? 0.0).toStringAsFixed(2),
+              lowHint: '-2.00',
+              highHint: '+2.00',
+              onChanged: (v) => setState(() => _presencePenalty = v),
+            ),
+            const SizedBox(height: 12),
+            _buildToggleSliderParam(
+              t: t,
+              title: 'Frequency Penalty',
+              subtitle: _frequencyPenalty == null ? '跟随上游默认' : '默认值 0.00',
+              enabled: _frequencyPenalty != null,
+              onToggle: (on) {
+                setState(() => _frequencyPenalty = on ? 0.0 : null);
+                _saveCurrentProvider();
+              },
+              value: _frequencyPenalty ?? 0.0,
+              min: -2.0,
+              max: 2.0,
+              divisions: 40,
+              defaultValue: 0.0,
+              valueLabel: (_frequencyPenalty ?? 0.0).toStringAsFixed(2),
+              lowHint: '-2.00',
+              highHint: '+2.00',
+              onChanged: (v) => setState(() => _frequencyPenalty = v),
             ),
             SizedBox(height: sp.md),
             Divider(height: 1, color: c.borderSubtle),
@@ -1428,10 +1685,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 ),
                 const SizedBox(width: 10),
                 OxSpringStepper(
-                  value: _timeoutSec.clamp(15, 180),
-                  min: 15,
-                  max: 180,
-                  step: 15,
+                  value: _timeoutSec.clamp(5, 600),
+                  min: 5,
+                  max: 600,
+                  step: 5,
                   formatValue: (v) => '${v}s',
                   surfaceColor: c.surfaceSubtle,
                   buttonColor: c.surface,
@@ -1442,10 +1699,24 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   valueStyle: t.typography.mono.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
-                  minValueWidth: 52,
+                  minValueWidth: 58,
                   semanticLabel: '请求超时时间',
                   decrementSemanticLabel: '减少超时时间',
                   incrementSemanticLabel: '增加超时时间',
+                  onValueTap: () async {
+                    final edited = await OxDialog.promptInt(
+                      context,
+                      title: '自定义请求超时',
+                      initialValue: _timeoutSec,
+                      min: 5,
+                      max: 600,
+                      unit: '秒',
+                    );
+                    if (edited != null && mounted) {
+                      setState(() => _timeoutSec = edited);
+                      _saveCurrentProvider();
+                    }
+                  },
                   onChanged: (next) {
                     setState(() => _timeoutSec = next);
                     _saveCurrentProvider();
@@ -1463,9 +1734,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 ),
                 const SizedBox(width: 10),
                 OxSpringStepper(
-                  value: _maxRetries.clamp(0, 5),
+                  value: _maxRetries.clamp(0, 20),
                   min: 0,
-                  max: 5,
+                  max: 20,
                   step: 1,
                   formatValue: (v) => '$v 次',
                   surfaceColor: c.surfaceSubtle,
@@ -1477,10 +1748,24 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   valueStyle: t.typography.mono.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
-                  minValueWidth: 52,
+                  minValueWidth: 58,
                   semanticLabel: '失败重试次数',
                   decrementSemanticLabel: '减少重试次数',
                   incrementSemanticLabel: '增加重试次数',
+                  onValueTap: () async {
+                    final edited = await OxDialog.promptInt(
+                      context,
+                      title: '自定义失败重试次数',
+                      initialValue: _maxRetries,
+                      min: 0,
+                      max: 20,
+                      unit: '次',
+                    );
+                    if (edited != null && mounted) {
+                      setState(() => _maxRetries = edited);
+                      _saveCurrentProvider();
+                    }
+                  },
                   onChanged: (next) {
                     setState(() => _maxRetries = next);
                     _saveCurrentProvider();

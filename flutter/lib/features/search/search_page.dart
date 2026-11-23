@@ -279,18 +279,13 @@ class _SearchPageState extends State<SearchPage> {
     final sp = t.spacing;
     final hits = _results;
     final hasQuery = _query.trim().isNotEmpty;
-    final recentSessions = (!hasQuery &&
-            widget.providers != null &&
-            widget.runtime != null)
-        ? widget.runtime!.sessions.take(4).toList()
-        : const <OxChatSessionMeta>[];
 
     return OxPageScaffold(
       title: '全局搜索',
       children: [
         OxTextField(
           controller: _queryController,
-          hint: '搜索会话、记忆、智能体或便签',
+          hint: '搜索会话、记忆、Agent 或便签',
           prefixIcon: Icons.search_rounded,
           showClearButton: true,
           onChanged: (v) => setState(() => _query = v),
@@ -313,82 +308,34 @@ class _SearchPageState extends State<SearchPage> {
         SizedBox(height: sp.md),
         if (hits.isEmpty) ...[
           OxCard(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    hasQuery
-                        ? Icons.search_off_rounded
-                        : Icons.manage_search_rounded,
-                    size: 26,
-                    color: c.inkMuted,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    hasQuery
-                        ? '未找到“$_query”的相关记录'
-                        : '输入关键词检索本机内容',
-                    textAlign: TextAlign.center,
-                    style: t.typography.bodyMuted,
-                  ),
-                ],
+            child: SizedBox(
+              width: double.infinity,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Icon(
+                      hasQuery
+                          ? Icons.search_off_rounded
+                          : Icons.manage_search_rounded,
+                      size: 28,
+                      color: c.inkMuted,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      hasQuery
+                          ? '未找到“$_query”的相关记录'
+                          : '输入关键词检索本机内容',
+                      textAlign: TextAlign.center,
+                      style: t.typography.bodyMuted,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          if (recentSessions.isNotEmpty) ...[
-            SizedBox(height: sp.md),
-            OxSectionHeader(
-              title: '最近会话',
-              trailing: Text(
-                '${recentSessions.length} 条',
-                style: t.typography.label.copyWith(color: c.inkMuted),
-              ),
-            ),
-            SizedBox(height: sp.xs),
-            OxCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  for (var i = 0; i < recentSessions.length; i++)
-                    Builder(
-                      builder: (_) {
-                        final s = recentSessions[i];
-                        final ag = widget.providers!.resolveAgent(s.agentId);
-                        final msgCount =
-                            widget.runtime!.messagesOf(s.id).length;
-                        return OxListTile(
-                          leading: OxAvatar(
-                            name: ag.name,
-                            avatarSpec: ag.avatar,
-                            size: 32,
-                            isAssistant: true,
-                          ),
-                          title: s.title,
-                          subtitle: '${ag.name} · $msgCount 条消息 · ${s.updatedAt}',
-                          showChevron: true,
-                          showDivider: i < recentSessions.length - 1,
-                          onTap: () {
-                            widget.onNavigateHit?.call(
-                              SearchResultHit(
-                                id: 's_${s.id}',
-                                scope: SearchScope.session,
-                                title: s.title,
-                                locationPath: '最近会话',
-                                snippet: s.title,
-                                score: 1.0,
-                                sessionId: s.id,
-                              ),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ],
         ] else ...[
           OxSectionHeader(
             title: '匹配结果',

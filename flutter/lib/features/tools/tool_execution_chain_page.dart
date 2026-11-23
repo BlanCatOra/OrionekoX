@@ -131,9 +131,77 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     );
   }
 
+  void _applyPermissionMode(OxToolPermissionMode mode) {
+    final p = widget.providers;
+    if (p == null) return;
+    p.setToolPermissionMode(mode);
+    final reg = p.toolRegistry;
+    if (mode == OxToolPermissionMode.readOnly) {
+      for (final spec in reg.tools) {
+        final isRead = spec.name.contains('read') ||
+            spec.name.contains('list') ||
+            spec.name.contains('search') ||
+            spec.name.contains('memory_search') ||
+            spec.name.contains('time');
+        reg.upsert(
+          spec.copyWith(
+            enabled: isRead,
+            policy: isRead ? OxToolPolicy.auto : OxToolPolicy.deny,
+          ),
+        );
+      }
+    } else if (mode == OxToolPermissionMode.workspaceFull) {
+      for (final spec in reg.tools) {
+        final isShell = spec.name.contains('shell') ||
+            spec.name.contains('exec') ||
+            spec.name.contains('terminal');
+        reg.upsert(
+          spec.copyWith(
+            enabled: !isShell,
+            policy: isShell ? OxToolPolicy.ask : OxToolPolicy.auto,
+          ),
+        );
+      }
+    } else if (mode == OxToolPermissionMode.full) {
+      for (final spec in reg.tools) {
+        reg.upsert(spec.copyWith(enabled: true, policy: OxToolPolicy.auto));
+      }
+    }
+    p.persistNow();
+    setState(() {});
+  }
+
+  Future<void> _saveCurrentAsCustomProfile() async {
+    final p = widget.providers;
+    if (p == null) return;
+    final name = await OxDialog.prompt(
+      context,
+      title: '保存自定义权限组',
+      label: '输入你的权限组名称（由你自己命名）',
+      confirmLabel: '保存',
+    );
+    if (!mounted || name == null || name.trim().isEmpty) return;
+    final allowed = _builtinTools
+        .where((s) => s.enabled && s.policy != OxToolPolicy.deny)
+        .map((s) => s.name)
+        .toList();
+    final profile = OxCustomPermissionProfile(
+      id: 'perm_${DateTime.now().millisecondsSinceEpoch}',
+      name: name.trim(),
+      allowedPermissions: allowed,
+    );
+    p.upsertCustomPermissionProfile(profile);
+    OxToast.show(context, '已保存权限组「${profile.name}」', tone: OxToastTone.success);
+  }
+
   Widget _buildBuiltinTab(OxThemeTokens t) {
     final sp = t.spacing;
+    final c = t.colors;
+    final p = widget.providers;
     final tools = _builtinTools;
+    final mode = p?.toolPermissionMode ?? OxToolPermissionMode.readOnly;
+    final customProfiles = p?.customPermissionProfiles ?? const [];
+
     if (tools.isEmpty) {
       return OxCard(
         child: Padding(
@@ -145,108 +213,203 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       );
     }
 
+    final modeDesc = switch (mode) {
+      OxToolPermissionMode.readOnly => '仅允许读取文件、检索记忆与时间等只读操作，禁止写入与命令执行。',
+      OxToolPermissionMode.workspaceFull => '允许在工作区内自由读写与管理桌面卡片，终端命令默认需确认。',
+      OxToolPermissionMode.full => '自动允许全部已启用工具与本地终端执行，适合完全托管任务。',
+      OxToolPermissionMode.custom => '按下方分类逐项勾选并保存为你自定义的命名权限组。',
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < tools.length; i++) ...[
-          Builder(
-            builder: (_) {
-              final spec = tools[i];
-              final pres = OxToolPresentation.resolve(spec.name);
-              final isOn = spec.enabled && spec.policy != OxToolPolicy.deny;
-              final c = t.colors;
-              return OxCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('工具权限策略', style: t.typography.sectionTitle),
+              SizedBox(height: sp.sm),
+              OxChoiceChipGroup<OxToolPermissionMode>(
+                scrollable: false,
+                compact: true,
+                items: const <OxSegmentItem<OxToolPermissionMode>>[
+                  OxSegmentItem(
+                    value: OxToolPermissionMode.readOnly,
+                    label: '只读',
+                  ),
+                  OxSegmentItem(
+                    value: OxToolPermissionMode.workspaceFull,
+                    label: '工作区内完全',
+                  ),
+                  OxSegmentItem(
+                    value: OxToolPermissionMode.full,
+                    label: '完全',
+                  ),
+                  OxSegmentItem(
+                    value: OxToolPermissionMode.custom,
+                    label: '自定义',
+                  ),
+                ],
+                selectedValue: mode,
+                onChanged: _applyPermissionMode,
+              ),
+              SizedBox(height: sp.xs),
+              Text(modeDesc, style: t.typography.bodyMuted),
+              if (customProfiles.isNotEmpty) ...[
+                SizedBox(height: sp.sm),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: (isOn ? c.accent : c.inkMuted).withValues(
-                              alpha: t.brightness == Brightness.dark
-                                  ? 0.16
-                                  : 0.10,
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: (isOn ? c.accent : c.borderDefault)
-                                  .withValues(alpha: 0.28),
-                              width: 0.8,
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            pres.icon,
-                            size: 17,
-                            color: isOn ? c.accentInk : c.inkMuted,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                pres.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: pres.title == spec.name
-                                    ? t.typography.mono.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: c.contentPrimary,
-                                      )
-                                    : t.typography.cardTitle,
+                    for (final prof in customProfiles)
+                      OxButton(
+                        label: prof.name,
+                        tone: p?.activeCustomPermissionProfileId == prof.id
+                            ? OxButtonTone.primary
+                            : OxButtonTone.secondary,
+                        size: OxButtonSize.compact,
+                        onPressed: () {
+                          p?.setToolPermissionMode(
+                            OxToolPermissionMode.custom,
+                            customProfileId: prof.id,
+                          );
+                          final set = prof.allowedPermissions;
+                          for (final s in tools) {
+                            final allow = set.contains(s.name);
+                            p?.toolRegistry.upsert(
+                              s.copyWith(
+                                enabled: allow,
+                                policy: allow
+                                    ? OxToolPolicy.auto
+                                    : OxToolPolicy.deny,
                               ),
-                              if (pres.title != spec.name) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  spec.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.typography.mono.copyWith(
-                                    color: c.inkMuted,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        OxSwitch(
-                          value: isOn,
-                          semanticLabel: spec.name,
-                          onChanged: (v) => _toggleTool(spec, v),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: sp.xs),
-                    Text(
-                      spec.description,
-                      style: t.typography.bodyMuted,
-                    ),
-                    SizedBox(height: sp.sm),
-                    OxChoiceChipGroup<OxToolPolicy>(
-                      scrollable: false,
-                      compact: true,
-                      items: const <OxSegmentItem<OxToolPolicy>>[
-                        OxSegmentItem(value: OxToolPolicy.auto, label: '自动允许'),
-                        OxSegmentItem(value: OxToolPolicy.ask, label: '执行前询问'),
-                        OxSegmentItem(value: OxToolPolicy.deny, label: '禁止'),
-                      ],
-                      selectedValue:
-                          spec.enabled ? spec.policy : OxToolPolicy.deny,
-                      onChanged: (p) => _setToolPolicy(spec, p),
-                    ),
+                            );
+                          }
+                          p?.persistNow();
+                          setState(() {});
+                        },
+                      ),
                   ],
                 ),
-              );
-            },
+              ],
+            ],
           ),
-          if (i < tools.length - 1) SizedBox(height: sp.sm),
+        ),
+        if (mode == OxToolPermissionMode.custom) ...[
+          SizedBox(height: sp.md),
+          Row(
+            children: [
+              Expanded(
+                child: Text('自定义工具清单', style: t.typography.sectionTitle),
+              ),
+              OxButton(
+                label: '保存为自定义组',
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: _saveCurrentAsCustomProfile,
+              ),
+            ],
+          ),
+          SizedBox(height: sp.sm),
+          for (var i = 0; i < tools.length; i++) ...[
+            Builder(
+              builder: (_) {
+                final spec = tools[i];
+                final pres = OxToolPresentation.resolve(spec.name);
+                final isOn = spec.enabled && spec.policy != OxToolPolicy.deny;
+                return OxCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: (isOn ? c.accent : c.inkMuted).withValues(
+                                alpha: t.brightness == Brightness.dark
+                                    ? 0.16
+                                    : 0.10,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: (isOn ? c.accent : c.borderDefault)
+                                    .withValues(alpha: 0.28),
+                                width: 0.8,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              pres.icon,
+                              size: 17,
+                              color: isOn ? c.accentInk : c.inkMuted,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  pres.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: pres.title == spec.name
+                                      ? t.typography.mono.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                          color: c.contentPrimary,
+                                        )
+                                      : t.typography.cardTitle,
+                                ),
+                                if (pres.title != spec.name) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    spec.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.typography.mono.copyWith(
+                                      color: c.inkMuted,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OxSwitch(
+                            value: isOn,
+                            semanticLabel: spec.name,
+                            onChanged: (v) => _toggleTool(spec, v),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: sp.xs),
+                      Text(
+                        spec.description,
+                        style: t.typography.bodyMuted,
+                      ),
+                      SizedBox(height: sp.sm),
+                      OxChoiceChipGroup<OxToolPolicy>(
+                        scrollable: false,
+                        compact: true,
+                        items: const <OxSegmentItem<OxToolPolicy>>[
+                          OxSegmentItem(value: OxToolPolicy.auto, label: '自动允许'),
+                          OxSegmentItem(value: OxToolPolicy.ask, label: '执行前询问'),
+                          OxSegmentItem(value: OxToolPolicy.deny, label: '禁止'),
+                        ],
+                        selectedValue:
+                            spec.enabled ? spec.policy : OxToolPolicy.deny,
+                        onChanged: (pol) => _setToolPolicy(spec, pol),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            if (i < tools.length - 1) SizedBox(height: sp.sm),
+          ],
         ],
       ],
     );

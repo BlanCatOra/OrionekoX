@@ -46,10 +46,10 @@ void main() {
       await tester.tap(find.text('OrionekoX'));
       await tester.pumpAndSettle();
       expect(find.byType(OxV4DrawerPanel), findsOneWidget);
-      expect(find.text('智能体'), findsOneWidget);
+      expect(find.text('Agent'), findsOneWidget);
       expect(find.text('Ox 助手 · 对话'), findsOneWidget);
 
-      // 点击新建对话自动关闭抽屉并将焦点交给胶囊输入框
+      // 点击新建对话自动关闭抽屉且不强弹输入法
       await tester.tap(find.text('新建对话'));
       await tester.pumpAndSettle();
       expect(find.byType(OxV4DrawerPanel), findsNothing);
@@ -60,7 +60,7 @@ void main() {
           matching: find.byType(TextField),
         ),
       );
-      expect(inputField.focusNode?.hasFocus, isTrue);
+      expect(inputField.focusNode?.hasFocus, isFalse);
 
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();

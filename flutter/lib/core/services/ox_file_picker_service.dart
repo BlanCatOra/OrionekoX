@@ -43,6 +43,57 @@ class OxFilePickerService {
   static const MethodChannel _channel = MethodChannel('orionekox/file_picker');
   static const int maxAttachmentBytes = 16 * 1024 * 1024;
 
+  Future<OxFilePickResult> pickImages({bool allowMultiple = false}) async {
+    try {
+      if (_useDesktopPicker) {
+        final result = await Process.run('zenity', <String>[
+          '--file-selection',
+          if (allowMultiple) '--multiple',
+          '--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif',
+          '--separator=|',
+        ]);
+        if (result.exitCode != 0) {
+          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+        }
+        final raw = (result.stdout as String).trim();
+        if (raw.isEmpty) {
+          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+        }
+        return _validatePaths(raw.split('|'));
+      }
+
+      final paths = await _channel.invokeListMethod<String>(
+        'pickImages',
+        <String, dynamic>{'allowMultiple': allowMultiple},
+      );
+      if (paths == null || paths.isEmpty) {
+        return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+      }
+      return _validatePaths(paths);
+    } on PlatformException catch (e) {
+      if (e.code == 'PERMISSION_DENIED') {
+        return const OxFilePickResult(
+          outcome: OxPickOutcome.permissionDenied,
+          message: '未获得相册读取权限，请在系统设置中授权。',
+        );
+      }
+      return OxFilePickResult(
+        outcome: OxPickOutcome.error,
+        message: '相册选择失败：${e.message ?? e.code}',
+      );
+    } on MissingPluginException {
+      return const OxFilePickResult(
+        outcome: OxPickOutcome.cancelled,
+        message: '当前运行环境未注册原生相册选择器桥接。',
+      );
+    } catch (e) {
+      return OxFilePickResult(
+        outcome: OxPickOutcome.error,
+        message: '相册选择异常：$e',
+      );
+    }
+  }
+
   Future<OxFilePickResult> pickFiles({bool allowMultiple = true}) async {
     try {
       if (_useDesktopPicker) {

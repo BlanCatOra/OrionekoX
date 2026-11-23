@@ -2,8 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_provider_models.dart';
+import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+
+export 'package:orionekox/app/ox_provider_models.dart';
+export 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
@@ -82,6 +87,8 @@ class OxProviderConfig {
     this.supportsThinking = false,
     this.supportsLongContext = true,
     this.isCustom = false,
+    this.userAdded = false,
+    this.modelCapabilities = const <String, OxModelCapabilities>{},
     this.thinkingLevel = 'auto',
     this.reasoningEffort = 'auto',
     this.reasoningBudget = 0,
@@ -115,7 +122,33 @@ class OxProviderConfig {
   final bool supportsThinking;
   final bool supportsLongContext;
   final bool isCustom;
+  final bool userAdded;
+  final Map<String, OxModelCapabilities> modelCapabilities;
   final String thinkingLevel;
+
+  /// 解析指定模型 ID 的真实能力配置（优先读取逐模型覆盖，否则按模型名自动推断）。
+  OxModelCapabilities capabilitiesForModel([String? modelId]) {
+    final target = (modelId ?? selectedModel).trim();
+    final explicit = modelCapabilities[target];
+    if (explicit != null) return explicit;
+    return OxModelCapabilities.inferForModel(target);
+  }
+
+  /// 更新单个模型的能力配置而不影响同 Provider 下的其他模型。
+  OxProviderConfig withModelCapabilities(
+    String modelId,
+    OxModelCapabilities caps,
+  ) {
+    final next = Map<String, OxModelCapabilities>.from(modelCapabilities);
+    next[modelId.trim()] = caps;
+    return copyWith(
+      modelCapabilities: next,
+      supportsTools: caps.supportsTools,
+      supportsVision: caps.supportsVision,
+      supportsThinking: caps.supportsThinking,
+      supportsLongContext: caps.supportsLongContext,
+    );
+  }
   final String reasoningEffort;
   final int reasoningBudget;
   final double? temperature;
@@ -215,6 +248,8 @@ class OxProviderConfig {
     bool? supportsThinking,
     bool? supportsLongContext,
     bool? isCustom,
+    bool? userAdded,
+    Map<String, OxModelCapabilities>? modelCapabilities,
     String? thinkingLevel,
     String? reasoningEffort,
     int? reasoningBudget,
@@ -251,6 +286,8 @@ class OxProviderConfig {
       supportsThinking: supportsThinking ?? this.supportsThinking,
       supportsLongContext: supportsLongContext ?? this.supportsLongContext,
       isCustom: isCustom ?? this.isCustom,
+      userAdded: userAdded ?? this.userAdded,
+      modelCapabilities: modelCapabilities ?? this.modelCapabilities,
       thinkingLevel: thinkingLevel ?? this.thinkingLevel,
       reasoningEffort: reasoningEffort ?? this.reasoningEffort,
       reasoningBudget: reasoningBudget ?? this.reasoningBudget,
@@ -286,6 +323,12 @@ class OxProviderConfig {
     'supportsThinking': supportsThinking,
     'supportsLongContext': supportsLongContext,
     'isCustom': isCustom,
+    if (userAdded) 'userAdded': true,
+    if (modelCapabilities.isNotEmpty)
+      'modelCapabilities': <String, dynamic>{
+        for (final entry in modelCapabilities.entries)
+          entry.key: entry.value.toJson(),
+      },
     'thinkingLevel': thinkingLevel,
     'reasoningEffort': reasoningEffort,
     if (reasoningBudget > 0) 'reasoningBudget': reasoningBudget,
@@ -358,10 +401,21 @@ class OxProviderConfig {
     final rawToolChoice = json['toolChoice'] ?? json['tool_choice'];
     final rawParallel =
         json['parallelToolCalls'] ?? json['parallel_tool_calls'];
+    final rawModelCaps = json['modelCapabilities'];
+    final parsedModelCaps = <String, OxModelCapabilities>{};
+    if (rawModelCaps is Map) {
+      for (final entry in rawModelCaps.entries) {
+        if (entry.value is Map) {
+          parsedModelCaps[entry.key.toString()] = OxModelCapabilities.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+        }
+      }
+    }
 
     return OxProviderConfig(
       id: id,
-      name: json['name'] as String? ?? '自定义服务商',
+      name: json['name'] as String? ?? '自定义 Provider',
       endpoint: json['endpoint'] as String? ?? '',
       models: models,
       selectedModel: selected.isNotEmpty
@@ -377,6 +431,8 @@ class OxProviderConfig {
       supportsThinking: json['supportsThinking'] as bool? ?? false,
       supportsLongContext: json['supportsLongContext'] as bool? ?? false,
       isCustom: isCustom,
+      userAdded: json['userAdded'] == true,
+      modelCapabilities: parsedModelCaps,
       thinkingLevel: json['thinkingLevel'] as String? ?? 'auto',
       reasoningEffort: rawEffort is String ? rawEffort : 'auto',
       reasoningBudget: (rawBudget as num?)?.toInt() ?? 0,
@@ -895,6 +951,200 @@ class OxAppProviders extends ChangeNotifier {
   int _terminalScrollback = 5000;
   OxWirelessPairingRecord _wirelessPairing = const OxWirelessPairingRecord();
   String _terminalDraft = '';
+  int _compactKeepRecent = 6;
+  OxToolPermissionMode _toolPermissionMode = OxToolPermissionMode.workspaceFull;
+  String _activeCustomPermissionProfileId = '';
+  final List<OxCustomPermissionProfile> _customPermissionProfiles =
+      <OxCustomPermissionProfile>[];
+  final List<OxPromptModule> _promptModules =
+      List<OxPromptModule>.of(OxPromptModule.defaultModules());
+  final List<OxTerminalShortcutItem> _terminalShortcuts =
+      List<OxTerminalShortcutItem>.of(OxTerminalShortcutItem.defaults());
+  final List<OxCustomVaultEntry> _customVaultEntries = <OxCustomVaultEntry>[];
+  String _appLanguage = 'system';
+  bool _notificationsEnabled = true;
+  bool _notifyTaskComplete = true;
+  bool _notifyToolApproval = true;
+  bool _notifyQuietHours = false;
+
+  int get compactKeepRecent => _compactKeepRecent;
+  OxToolPermissionMode get toolPermissionMode => _toolPermissionMode;
+  String get activeCustomPermissionProfileId => _activeCustomPermissionProfileId;
+  List<OxCustomPermissionProfile> get customPermissionProfiles =>
+      List<OxCustomPermissionProfile>.unmodifiable(_customPermissionProfiles);
+  List<OxPromptModule> get promptModules =>
+      List<OxPromptModule>.unmodifiable(_promptModules);
+  List<OxTerminalShortcutItem> get terminalShortcuts =>
+      List<OxTerminalShortcutItem>.unmodifiable(_terminalShortcuts);
+  List<OxCustomVaultEntry> get customVaultEntries =>
+      List<OxCustomVaultEntry>.unmodifiable(_customVaultEntries);
+  String get appLanguage => _appLanguage;
+  bool get notificationsEnabled => _notificationsEnabled;
+  bool get notifyTaskComplete => _notifyTaskComplete;
+  bool get notifyToolApproval => _notifyToolApproval;
+  bool get notifyQuietHours => _notifyQuietHours;
+
+  /// 用户实际添加或已配置的 Provider 列表（新装未添加时不堆积多余默认项）。
+  List<OxProviderConfig> get visibleProviders => _providers
+      .where((p) => p.userAdded || (p.isConfigured && !p.isLocalEndpoint))
+      .toList(growable: false);
+
+  void updateCompactKeepRecent(int count) {
+    final clamped = count.clamp(2, 30);
+    if (_compactKeepRecent == clamped) return;
+    _compactKeepRecent = clamped;
+    persistNow();
+    notifyListeners();
+  }
+
+  void setToolPermissionMode(
+    OxToolPermissionMode mode, {
+    String? customProfileId,
+  }) {
+    _toolPermissionMode = mode;
+    if (customProfileId != null) {
+      _activeCustomPermissionProfileId = customProfileId;
+    }
+    switch (mode) {
+      case OxToolPermissionMode.readOnly:
+        _permFsWrite = false;
+        _permExecCmd = false;
+        _permNetAccess = false;
+      case OxToolPermissionMode.workspaceFull:
+        _permFsWrite = true;
+        _permExecCmd = false;
+        _permNetAccess = true;
+      case OxToolPermissionMode.full:
+        _permFsWrite = true;
+        _permExecCmd = true;
+        _permNetAccess = true;
+      case OxToolPermissionMode.custom:
+        final profile = _customPermissionProfiles
+            .where((p) => p.id == _activeCustomPermissionProfileId)
+            .firstOrNull;
+        if (profile != null) {
+          _permFsWrite =
+              profile.allowedPermissions.contains('fs_write_workspace') ||
+              profile.allowedPermissions.contains('fs_write_all');
+          _permNetAccess = profile.allowedPermissions.contains('net_access');
+          _permExecCmd = profile.allowedPermissions.contains('exec_cmd');
+        }
+    }
+    persistNow();
+    notifyListeners();
+  }
+
+  void upsertCustomPermissionProfile(OxCustomPermissionProfile profile) {
+    final idx = _customPermissionProfiles.indexWhere((p) => p.id == profile.id);
+    if (idx >= 0) {
+      _customPermissionProfiles[idx] = profile;
+    } else {
+      _customPermissionProfiles.add(profile);
+    }
+    setToolPermissionMode(
+      OxToolPermissionMode.custom,
+      customProfileId: profile.id,
+    );
+  }
+
+  void deleteCustomPermissionProfile(String id) {
+    _customPermissionProfiles.removeWhere((p) => p.id == id);
+    if (_activeCustomPermissionProfileId == id) {
+      _activeCustomPermissionProfileId = '';
+      if (_toolPermissionMode == OxToolPermissionMode.custom) {
+        _toolPermissionMode = OxToolPermissionMode.workspaceFull;
+      }
+    }
+    persistNow();
+    notifyListeners();
+  }
+
+  void togglePromptModule(String id, bool enabled) {
+    final idx = _promptModules.indexWhere((m) => m.id == id);
+    if (idx < 0) return;
+    _promptModules[idx] = _promptModules[idx].copyWith(enabled: enabled);
+    persistNow();
+    notifyListeners();
+  }
+
+  void upsertPromptModule(OxPromptModule module) {
+    final idx = _promptModules.indexWhere((m) => m.id == module.id);
+    if (idx >= 0) {
+      _promptModules[idx] = module;
+    } else {
+      _promptModules.add(module);
+    }
+    persistNow();
+    notifyListeners();
+  }
+
+  void removePromptModule(String id) {
+    _promptModules.removeWhere((m) => m.id == id && !m.builtIn);
+    persistNow();
+    notifyListeners();
+  }
+
+  /// 组合当前启用的插件化系统提示词片段。
+  String composeModularSystemPrompt(OxAgentSummary agent) {
+    final parts = <String>[];
+    for (final mod in _promptModules) {
+      if (!mod.enabled || mod.content.trim().isEmpty) continue;
+      final expanded = mod.content
+          .replaceAll('{{assistant_name}}', agent.name)
+          .replaceAll('{{user_nickname}}', _userNickname);
+      parts.add('## ${mod.title}\n$expanded');
+    }
+    if (agent.systemPrompt.trim().isNotEmpty) {
+      parts.add('## Agent 补充设定\n${agent.systemPrompt.trim()}');
+    }
+    return parts.join('\n\n');
+  }
+
+  void updateTerminalShortcuts(List<OxTerminalShortcutItem> items) {
+    _terminalShortcuts
+      ..clear()
+      ..addAll(items);
+    persistNow();
+    notifyListeners();
+  }
+
+  void addCustomVaultEntry(OxCustomVaultEntry entry) {
+    final idx = _customVaultEntries.indexWhere((e) => e.id == entry.id);
+    if (idx >= 0) {
+      _customVaultEntries[idx] = entry;
+    } else {
+      _customVaultEntries.insert(0, entry);
+    }
+    persistNow();
+    notifyListeners();
+  }
+
+  void removeCustomVaultEntry(String id) {
+    _customVaultEntries.removeWhere((e) => e.id == id);
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateAppLanguage(String lang) {
+    if (_appLanguage == lang) return;
+    _appLanguage = lang;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateNotificationPrefs({
+    bool? enabled,
+    bool? taskComplete,
+    bool? toolApproval,
+    bool? quietHours,
+  }) {
+    if (enabled != null) _notificationsEnabled = enabled;
+    if (taskComplete != null) _notifyTaskComplete = taskComplete;
+    if (toolApproval != null) _notifyToolApproval = toolApproval;
+    if (quietHours != null) _notifyQuietHours = quietHours;
+    persistNow();
+    notifyListeners();
+  }
 
   /// 首用引导是否已完成。
   bool _onboardingCompleted = false;
@@ -1487,20 +1737,8 @@ class OxAppProviders extends ChangeNotifier {
         OxAgentSummary(
           id: 'ox',
           name: 'Ox 助手',
-          systemPrompt: '你是 OrionekoX 本地优先的智能助手，回答清晰、诚实、直接。',
+          systemPrompt: '你是 OrionekoX 本地优先的 AI Agent，回答清晰、诚实、直接。',
           pinned: true,
-          builtIn: true,
-        ),
-        OxAgentSummary(
-          id: 'architect',
-          name: '架构审校',
-          systemPrompt: '专注于系统设计、代码核对与边界条件审查，输出结论简明结构化。',
-          builtIn: true,
-        ),
-        OxAgentSummary(
-          id: 'researcher',
-          name: '资料整理',
-          systemPrompt: '协助梳理文档要点、待办事项与上下文线索。',
           builtIn: true,
         ),
       ]);
@@ -1846,6 +2084,100 @@ class OxAppProviders extends ChangeNotifier {
     if (data['terminalDraft'] is String) {
       _terminalDraft = data['terminalDraft'] as String;
     }
+    if (data['compactKeepRecent'] is num) {
+      _compactKeepRecent = (data['compactKeepRecent'] as num).toInt().clamp(2, 30);
+    }
+    if (data['themeBrightnessMode'] is String) {
+      final modeName = data['themeBrightnessMode'] as String;
+      final matchedMode = OxBrightnessMode.values.firstWhere(
+        (m) => m.name == modeName,
+        orElse: () => OxBrightnessMode.system,
+      );
+      themeController.setBrightnessMode(matchedMode);
+    }
+    if (data['sunLatitude'] is num && data['sunLongitude'] is num) {
+      themeController.setSunLocation(
+        latitude: (data['sunLatitude'] as num).toDouble(),
+        longitude: (data['sunLongitude'] as num).toDouble(),
+        label: data['sunLocationLabel'] as String?,
+      );
+    }
+    if (data['toolPermissionMode'] is String) {
+      final modeName = data['toolPermissionMode'] as String;
+      _toolPermissionMode = OxToolPermissionMode.values.firstWhere(
+        (m) => m.name == modeName,
+        orElse: () => OxToolPermissionMode.workspaceFull,
+      );
+    }
+    if (data['activeCustomPermissionProfileId'] is String) {
+      _activeCustomPermissionProfileId =
+          data['activeCustomPermissionProfileId'] as String;
+    }
+    if (data['customPermissionProfiles'] is List) {
+      _customPermissionProfiles
+        ..clear()
+        ..addAll(
+          (data['customPermissionProfiles'] as List)
+              .whereType<Map>()
+              .map(
+                (m) => OxCustomPermissionProfile.fromJson(
+                  Map<String, dynamic>.from(m),
+                ),
+              ),
+        );
+    }
+    if (data['promptModules'] is List) {
+      final parsed = (data['promptModules'] as List)
+          .whereType<Map>()
+          .map((m) => OxPromptModule.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+      if (parsed.isNotEmpty) {
+        _promptModules
+          ..clear()
+          ..addAll(parsed);
+      }
+    }
+    if (data['terminalShortcuts'] is List) {
+      final parsed = (data['terminalShortcuts'] as List)
+          .whereType<Map>()
+          .map(
+            (m) =>
+                OxTerminalShortcutItem.fromJson(Map<String, dynamic>.from(m)),
+          )
+          .toList();
+      if (parsed.isNotEmpty) {
+        _terminalShortcuts
+          ..clear()
+          ..addAll(parsed);
+      }
+    }
+    if (data['customVaultEntries'] is List) {
+      _customVaultEntries
+        ..clear()
+        ..addAll(
+          (data['customVaultEntries'] as List)
+              .whereType<Map>()
+              .map(
+                (m) =>
+                    OxCustomVaultEntry.fromJson(Map<String, dynamic>.from(m)),
+              ),
+        );
+    }
+    if (data['appLanguage'] is String) {
+      _appLanguage = data['appLanguage'] as String;
+    }
+    if (data['notificationsEnabled'] is bool) {
+      _notificationsEnabled = data['notificationsEnabled'] as bool;
+    }
+    if (data['notifyTaskComplete'] is bool) {
+      _notifyTaskComplete = data['notifyTaskComplete'] as bool;
+    }
+    if (data['notifyToolApproval'] is bool) {
+      _notifyToolApproval = data['notifyToolApproval'] as bool;
+    }
+    if (data['notifyQuietHours'] is bool) {
+      _notifyQuietHours = data['notifyQuietHours'] as bool;
+    }
     themeSkinService.restore(controller: themeController);
   }
 
@@ -1911,6 +2243,23 @@ class OxAppProviders extends ChangeNotifier {
       'terminalHistory': terminalHistory.toJson(),
       'transferStore': transferStore.toJson(),
       'terminalDraft': _terminalDraft,
+      'compactKeepRecent': _compactKeepRecent,
+      'themeBrightnessMode': themeController.brightnessMode.name,
+      'sunLatitude': themeController.sunLatitude,
+      'sunLongitude': themeController.sunLongitude,
+      'sunLocationLabel': themeController.sunLocationLabel,
+      'toolPermissionMode': _toolPermissionMode.name,
+      'activeCustomPermissionProfileId': _activeCustomPermissionProfileId,
+      'customPermissionProfiles':
+          _customPermissionProfiles.map((p) => p.toJson()).toList(),
+      'promptModules': _promptModules.map((m) => m.toJson()).toList(),
+      'terminalShortcuts': _terminalShortcuts.map((k) => k.toJson()).toList(),
+      'customVaultEntries': _customVaultEntries.map((e) => e.toJson()).toList(),
+      'appLanguage': _appLanguage,
+      'notificationsEnabled': _notificationsEnabled,
+      'notifyTaskComplete': _notifyTaskComplete,
+      'notifyToolApproval': _notifyToolApproval,
+      'notifyQuietHours': _notifyQuietHours,
     });
     return existing;
   }
@@ -1979,22 +2328,25 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void upsertProvider(OxProviderConfig config) {
-    final idx = _providers.indexWhere((p) => p.id == config.id);
+    final marked = config.copyWith(userAdded: true);
+    final idx = _providers.indexWhere((p) => p.id == marked.id);
     final old = idx >= 0 ? _providers[idx] : null;
-    final deleted = _deletedProviderSlots(old, config);
+    final deleted = _deletedProviderSlots(old, marked);
     if (idx >= 0) {
-      _providers[idx] = config;
+      _providers[idx] = marked;
     } else {
-      _providers.add(config);
+      _providers.add(marked);
     }
-    _activeProviderId = config.id;
+    _activeProviderId = marked.id;
     persistNow(deletedSlots: deleted);
     notifyListeners();
   }
 
   /// 异步确认保存 Provider 配置：原生加密与写盘成功前不覆盖既有内存与磁盘凭据。
   Future<bool> saveProvider(OxProviderConfig config) {
-    return _enqueueConfirmedMutation<bool>(() => _saveProviderLocked(config));
+    return _enqueueConfirmedMutation<bool>(
+      () => _saveProviderLocked(config.copyWith(userAdded: true)),
+    );
   }
 
   Future<bool> _saveProviderLocked(OxProviderConfig config) async {
@@ -2047,10 +2399,14 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void removeProvider(String providerId) {
-    if (_providers.length <= 1) return;
-    _providers.removeWhere((p) => p.id == providerId);
+    final idx = _providers.indexWhere((p) => p.id == providerId);
+    if (idx < 0) return;
+    _providers.removeAt(idx);
     if (_activeProviderId == providerId) {
-      _activeProviderId = _providers.first.id;
+      final vis = visibleProviders;
+      _activeProviderId = vis.isNotEmpty
+          ? vis.first.id
+          : (_providers.isNotEmpty ? _providers.first.id : '');
     }
     persistNow(deletedSlots: OxStateSecretCodec.slotsForProvider(providerId));
     notifyListeners();

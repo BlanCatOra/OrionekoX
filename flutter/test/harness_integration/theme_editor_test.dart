@@ -101,7 +101,7 @@ void main() {
 
     testWidgets('未传 providers 时保持本地状态', (tester) async {
       await pump(tester, const ThemeEditorPage());
-      expect(find.textContaining('浅色纸墨'), findsWidgets);
+      expect(find.textContaining('纸墨'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 

@@ -61,7 +61,7 @@ void main() {
   group('凭据页', () {
     testWidgets('无密钥时显示空态', (tester) async {
       await pump(tester, CredentialsPage(providers: providers));
-      expect(find.textContaining('还没有设置任何服务商密钥'), findsOneWidget);
+      expect(find.text('暂无已保存凭据'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -95,13 +95,12 @@ void main() {
       );
       await pump(tester, CredentialsPage(providers: providers));
       expect(find.text('空密钥'), findsNothing);
-      expect(find.textContaining('还没有设置'), findsOneWidget);
+      expect(find.text('暂无已保存凭据'), findsOneWidget);
     });
 
-    testWidgets('未传 providers 时用演示条目', (tester) async {
+    testWidgets('未传 providers 时保持诚实空态无假条目', (tester) async {
       await pump(tester, const CredentialsPage());
-      expect(find.text('Google Gemini Key'), findsOneWidget);
-      expect(find.textContaining('演示数据'), findsWidgets);
+      expect(find.text('暂无已保存凭据'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

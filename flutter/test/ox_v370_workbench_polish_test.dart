@@ -80,7 +80,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('PersonaEditorPage 实时展示字数并支持合成预览复制', (tester) async {
+    testWidgets('PersonaEditorPage 支持模块化编辑、变量插入、OX.md 与合成预览复制', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(360, 780);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -97,7 +99,16 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('共 '), findsOneWidget);
+      expect(find.textContaining('OX.md'), findsWidgets);
+
+      // 点击首个提示词模块卡片弹出抽屉并包含动态变量插入按钮
+      await tester.tap(find.text(providers.promptModules.first.title));
+      await tester.pumpAndSettle();
       expect(find.text('+ {{assistant_name}}'), findsOneWidget);
+      await tester.ensureVisible(find.text('保存模块'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存模块'));
+      await tester.pumpAndSettle();
 
       await tester.tap(find.text('预览'));
       await tester.pumpAndSettle();
@@ -105,7 +116,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('ToolExecutionChainPage 展示友好中文工具名与等宽标识，调用记录带耗时', (
+    testWidgets('ToolExecutionChainPage 展示权限策略、自定义友好中文工具名与等宽标识，调用记录带耗时', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(360, 780);
@@ -142,7 +153,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // 切换至「自定义」模式展开完整工具清单
+      await tester.tap(find.text('自定义'));
+      await tester.pumpAndSettle();
       expect(find.text('memory_search'), findsWidgets);
+
       await tester.tap(find.text('调用记录'));
       await tester.pumpAndSettle();
       expect(find.text('检索记忆'), findsOneWidget);
