@@ -1,13 +1,11 @@
 # OrionekoX
 
-Local-first Android AI agent client with a Flutter front end, native PTY terminal, layered local memory, workspaces, and multi-protocol provider support.
+> Local-first Android app for AI agents, searchable Markdown memory, workspaces, and a native PTY terminal. Model requests use the provider configured by the user.
 
-- [README](README.md)
-- [English README](README.en.md)
-- [Development](docs/DEVELOPMENT.md)
-- [Releasing](docs/RELEASING.md)
-- [Debug packages](docs/debug-build.md)
-- [Operit import](docs/operit-import.md)
-- [Changelog](CHANGELOG.md)
-- [License](LICENSE)
-- [Third-party notices](NOTICE)
+- [Overview and installation](README.en.md)
+- [构建与开发](docs/DEVELOPMENT.md)
+- [Flutter 前端](flutter/docs/FRONTEND.md)
+- [旧版 Android 的 Operit 导入](docs/operit-import.md)
+- [APK 发布](docs/RELEASING.md)
+- [版本记录](CHANGELOG.md)
+- [许可与第三方组件](docs/LICENSING.md)

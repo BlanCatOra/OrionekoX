@@ -1,6 +1,6 @@
-# 从 Operit / Operit2 导入数据
+# 旧版 Android 的 Operit 数据导入
 
-OrionekoX 仅读取应用主动导出至公共存储目录的备份文件，不访问其他应用的私有数据目录。
+下面的路径和步骤适用于旧版 Android 界面中的导入功能。4.5.0 的 Flutter 界面暂未提供此入口。请保留原始备份。
 
 ## Operit (v1)
 
@@ -20,11 +20,7 @@ Download/Operit/mcp_plugins/mcp_config.json
 
 ## Operit2
 
-Operit2 快照包含角色卡、聊天记录、MCP 配置、模型配置与 `USER.md` 记忆。可通过界面导出或使用命令行：
-
-```sh
-operit2 cli export snapshot /path/to/snapshot.zip
-```
+从 Operit2 导出 ZIP 快照，其中可能含模型服务配置和凭据。
 
 将快照文件放入：
 

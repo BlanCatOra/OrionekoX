@@ -1,47 +1,18 @@
-# `.debug` 调试包说明
+# 调试包
 
-正式包与调试包使用不同的 `applicationId`，可在同一台 Android 设备上同时安装、互不影响本地数据。
+调试包的包名为 `io.github.blancatora.orionekox.debug`，桌面显示「OrionekoX Debug」。它与正式包 `io.github.blancatora.orionekox` 可以同时安装，各自保存数据。
 
-| 项目 | 正式包 | 调试包 |
-| --- | --- | --- |
-| `applicationId` | `io.github.blancatora.orionekox` | `io.github.blancatora.orionekox.debug` |
-| 桌面名称 | OrionekoX | OrionekoX Debug |
-| 版本后缀 | `<version>` | `<version>-debug` |
-| 构建模式 | Release（代码压缩与正式签名） | Debug（完整日志与调试符号） |
-| 数据目录 | `/data/data/io.github.blancatora.orionekox` | `/data/data/io.github.blancatora.orionekox.debug` |
+## 构建与安装
 
-## 构建
+从仓库根目录运行：
 
 ```sh
-export JAVA_HOME=/path/to/jdk17
-export ANDROID_HOME=/path/to/android-sdk
 cd flutter
 flutter build apk --debug --target-platform android-arm64
+adb devices -l
+adb -s "$ADB_SERIAL" install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-双架构（`arm64-v8a` 与 `x86_64`）调试包：
+将 `ADB_SERIAL` 设为目标设备的序列号。若目标是 x86_64 模拟器，将目标平台改为 `android-x64`；需要一个同时覆盖两种架构的 APK 时，使用 `android-arm64,android-x64`。重新构建会覆盖同名输出文件。
 
-```sh
-cd flutter
-flutter build apk --debug --target-platform android-arm64,android-x64
-```
-
-产物位于 `flutter/build/app/outputs/flutter-apk/app-debug.apk`。
-
-## 安装与清理数据
-
-```sh
-adb -s <serial> install -r flutter/build/app/outputs/flutter-apk/app-debug.apk
-adb -s <serial> shell pm list packages | grep orionekox
-```
-
-需要重置调试包状态时，仅清理 `.debug` 包数据，不影响正式包：
-
-```sh
-adb -s <serial> shell pm clear io.github.blancatora.orionekox.debug
-```
-
-## 注意事项
-
-- 调试包保留完整调试符号与日志，体积大于正式包，仅用于本地开发与验证，不用于生产分发。
-- 通过 `adb` 安装或清理前，请使用 `-s <serial>` 显式指定目标设备。
+覆盖安装要求签名匹配。遇到安装失败时，先核对包名、架构、版本号和签名。全新安装测试可使用独立模拟器。环境配置见[构建文档](DEVELOPMENT.md)。

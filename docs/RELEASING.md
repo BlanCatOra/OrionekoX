@@ -1,51 +1,28 @@
-# 发布检查与发版流程
+# 发布 APK
 
-## 版本约定
+从准备发布的提交构建 APK。版本号和基础 versionCode 取自 `flutter/pubspec.yaml`，并同步更新 `flutter/lib/core/services/settings/ox_app_version.dart` 的显示版本。新发布的 versionCode 应高于对应的旧包。
 
-- `main` 为唯一主干分支，不创建开发分支或开发 tag。
-- 正式版本采用语义化版本号（如 `4.5.0`），同时更新 `flutter/pubspec.yaml` 中的 `version: <major>.<minor>.<patch>+<baseVersionCode>` 与 `flutter/lib/core/services/settings/ox_app_version.dart`。
-- `versionCode` 必须严格单调递增，正式包与调试包由构建脚本按架构后缀生成。
+## 准备
 
-## 发布前检查
+1. 完成[构建与测试](DEVELOPMENT.md)，核对 Android 上的升级安装和主要功能。
+2. 配置用于应用更新的签名。Flutter 读取 `flutter/android/signing.local.properties` 和相应的 keystore，也可使用构建配置支持的环境变量。签名材料放在本机，文件路径和字段以 `flutter/android/app/build.gradle.kts` 为准。
+3. 为 `dist/release-<version>/notes.md` 写发布说明。首行为版本标题，正文按使用场景列出用户能看到的变化。
+4. 设置 `JAVA_HOME`、`ANDROID_HOME` 和 `OX_RELEASE_CERT_SHA256`，使用正式更新证书的 SHA-256 指纹。
 
-1. 确认工作区干净且已推送至 `main`。
-2. 运行静态分析与测试套件：
+## 构建和发布
 
-```sh
-cd flutter
-flutter analyze packages/ox_motion packages/ox_glass packages/ox_chat lib test
-(cd packages/ox_motion && flutter test)
-(cd packages/ox_glass && flutter test)
-(cd packages/ox_chat && flutter test)
-flutter test
-```
+在仓库根目录运行。将 `OX_VERSION` 设为当前构建版本：
 
 ```sh
-./gradlew :TMessagesProj:testDebugUnitTest
-bash tools/sanitize-scan.sh
+bash tools/release.sh "$OX_VERSION"
 ```
 
-3. 编写脱敏后的发布说明 `dist/release-<version>/notes.md`：
-   - 首行为版本标题（以 `OrionekoX <version>` 开头）。
-   - 正文按「新增」「调整」「修复」逐项说明用户可见改动，不包含测试统计与内部协作信息。
+脚本在本地生成 ARM64 和 ARM64 + x86_64 两种架构的正式及调试 APK，同时生成 `SHA256SUMS.txt`。核对包名、版本号、ABI、调试标记和证书指纹，下载和升级时使用对应包。
 
-## 构建、校验与发布
-
-先执行干跑构建与全量校验（不写入远端）：
+验收后确认远端 `main` 指向已验证的提交，再运行：
 
 ```sh
-export JAVA_HOME=/path/to/jdk17
-export ANDROID_HOME=/path/to/android-sdk
-export OX_RELEASE_CERT_SHA256=<64-hex-sha256>
-bash tools/release.sh <version>
+bash tools/release.sh "$OX_VERSION" --publish
 ```
 
-校验脚本会依次核对四个产物（arm64 与双架构的正式包/调试包）的包名、版本号、单调递增 `versionCode`、ABI 列表、`debuggable` 标记、正式签名证书指纹、脱敏扫描结果与 `SHA256SUMS.txt`。
-
-确认干跑全部通过后，追加 `--publish` 创建正式 GitHub Release 并逐项校验远端资产 digest：
-
-```sh
-bash tools/release.sh <version> --publish
-```
-
-若需同时安装到指定设备验证，附加 `--install-serial <adb_serial>`。
+发布后核对版本 tag、四个 APK 和校验文件。可加 `--install-serial "$ADB_SERIAL"` 在指定设备验证安装。
