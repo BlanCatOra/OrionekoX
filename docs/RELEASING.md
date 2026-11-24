@@ -26,3 +26,7 @@ bash tools/release.sh "$OX_VERSION" --publish
 ```
 
 发布后核对版本 tag、四个 APK 和校验文件。可加 `--install-serial "$ADB_SERIAL"` 在指定设备验证安装。
+
+## 检查 APK 内容
+
+检查正式包与调试包的 ZIP 条目、资源和编译产物。路径、构建参数、凭据与测试数据有可能由工具链写入二进制。仅检查 Git 文件不足以确认 APK 的内容。清理构建环境后重新构建并检查，再生成校验文件。

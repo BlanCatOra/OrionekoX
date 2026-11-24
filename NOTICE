@@ -9,22 +9,12 @@ OrionekoX is licensed under the **GNU Affero General Public License, version 3
 or (at your option) any later version** (AGPL-3.0-or-later).
 See LICENSE for the complete license text.
 
-The app was originally built on the Telegram Android client. Upstream code
-was taken under GPL-2.0-or-later, which permits relicensing under any later
-GNU GPL-family license, including AGPL-3.0-or-later.
-As of release 0.97.0 **no Telegram UI, messaging or networking code remains
-in this repository** — the Telegram-derived sources (org/telegram/ui,
-org/telegram/messenger, org/telegram/tgnet, the native libtmessages layer and
-all third-party media/voice dependencies) were removed in full.
-
 Upstream attribution
 --------------------
-OrionekoX's early UI work was informed by Telegram for Android
-(https://github.com/DrKLO/Telegram), Copyright Nikolai Kudashov and
-contributors, distributed under GPL-2.0-or-later. That code is no longer
-present in this repository, but the debt is acknowledged and the upstream
-license terms were honoured while it was. GPLv2 §1 required keeping the
-copyright notices — the historical attribution is preserved in the OrionekoX-Old archive and in this notice.
+Early versions used code from Telegram for Android
+(https://github.com/DrKLO/Telegram), copyright Nikolai Kudashov and
+contributors. Refer to the applicable upstream notices and license texts
+when distributing a historical version. OrionekoX is maintained separately.
 
 Authorship
 ----------
@@ -59,6 +49,5 @@ The bundled `androidx/recyclerview` sources are a modified fork of AndroidX
 RecyclerView (Apache-2.0), retained because OxUI's message list depends on
 modifications made to it upstream.
 
-Nothing in this NOTICE overrides the licenses above. If you distribute a
-modified APK you must publish the corresponding source under AGPL-3.0-or-later
-and keep these notices intact.
+The component licenses and copyright notices apply to the corresponding
+components. See LICENSE for the terms of OrionekoX.

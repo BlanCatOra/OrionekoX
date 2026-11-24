@@ -1,11 +1,6 @@
-# 导入器测试 fixture
+# 导入测试样本
 
-这两个 zip 是**按导入器实际读取的格式造的**，用于验证 Kelivo / RikkaHub 导入链路。
-
-## 为什么需要
-
-真机上没有装 Kelivo / RikkaHub，也没有它们的备份数据。为了验证导入器，
-按源码里的 SQL 和 JSON 字段造了最小可用的 fixture。
+该目录的 ZIP 使用合成数据，供 Kelivo 和 RikkaHub 导入器测试。
 
 ## kelivo-backup.zip
 
@@ -61,23 +56,10 @@ Rikka 的数据库文件必须叫 `rikka_hub.db`，不是 `database`。
 
 **坑 2：表结构**
 
-第一版按「扁平列」造（`message_node(role, content)`），导入报
-「读取 RikkaHub 聊天数据库失败」。真实 schema 是 `messages` JSON 数组 +
-`select_index`——RikkaHub 支持一条消息多个变体，所以用 JSON 存。
+## 运行测试
 
-## 怎么用
+在仓库根目录执行：
 
-```bash
-adb push tools/import-fixtures/kelivo-backup.zip /sdcard/Download/
-adb push tools/import-fixtures/rikka-backup.zip /sdcard/Download/
-# App → 设置 → 账户 → 数据与备份 → 导入 → Kelivo 备份 / RikkaHub 备份
-```
-
-## 验证记录
-
-2026-11-12 模拟器实测：
-
-```
-Kelivo：Agent 2 / 对话 2 / 消息 10  ✓
-RikkaHub：Agent 2 / 对话 2 / 消息节点 6，已导入历史消息 6 条  ✓
+```sh
+./gradlew :TMessagesProj:testDebugUnitTest --tests org.telegram.ox.OxImportFixtureTest
 ```
