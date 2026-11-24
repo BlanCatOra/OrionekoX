@@ -14,7 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * M-09：障碍型人格模块。
+ * 障碍型人格模块。
  *
  * <p>验收：
  * <ol>
@@ -41,7 +41,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void coversFourBTypKinds() {
-        // M-09：至少覆盖 B 类四种，用户点名 BPD。
+        // 至少覆盖 B 类四种，用户点名 BPD。
         assertEquals("应覆盖 4 种", 4, OxDisorderModule.KINDS.size());
         assertTrue("应有 BPD", OxDisorderModule.KINDS.containsKey("bpd"));
         assertTrue("应有 NPD", OxDisorderModule.KINDS.containsKey("npd"));
@@ -51,7 +51,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void labelsAreChineseFirst() {
-        // M-09：显示名不用学术缩写当主标题，用「中文名（缩写）」并列。
+        // 显示名不用学术缩写当主标题，用「中文名（缩写）」并列。
         for (OxDisorderModule.Kind k : OxDisorderModule.KINDS.values()) {
             assertTrue(k.id + " 应以中文开头", k.label.codePoints()
                     .anyMatch(cp -> cp >= 0x4e00 && cp <= 0x9fa5));
@@ -84,7 +84,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void anyCombinationIsLegal() throws Exception {
-        // M-09：任意组合合法。
+        // 任意组合合法。
         String[][] combos = {
                 {"bpd"}, {"npd"}, {"hpd"}, {"aspd"},
                 {"bpd", "npd"}, {"bpd", "aspd"}, {"npd", "hpd", "aspd"},
@@ -145,7 +145,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void disclaimerAlwaysPresent() throws Exception {
-        // M-09：必须有安全声明。
+        // 必须有安全声明。
         for (String lv : new String[]{"mild", "moderate", "severe"}) {
             String out = OxDisorderModule.render(persona(new String[]{"bpd"}, lv));
             assertTrue(lv + " 应含安全声明", out.contains("仅用于角色扮演"));
@@ -161,7 +161,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void noDiagnosisLanguage() {
-        // M-09：不做诊断、不做医学声明（除了那句免责）。
+        // 不做诊断、不做医学声明（除了那句免责）。
         for (OxDisorderModule.Kind k : OxDisorderModule.KINDS.values()) {
             assertFalse(k.id + " 不该说「诊断」", k.tendency.contains("诊断"));
             assertFalse(k.id + " 不该说「患者」", k.tendency.contains("患者"));
@@ -173,7 +173,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void disorderBeatsAttachment() throws Exception {
-        // M-09：障碍型 > 五类模块。
+        // 障碍型 > 五类模块。
         JSONObject p = persona(new String[]{"bpd"}, null);
         assertEquals("障碍型应赢依恋", "disorder",
                 OxDisorderModule.winner(p, OxPersonaModule.ATTACHMENT));
@@ -209,7 +209,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void bpdAnxiousOverlapHasRule() throws Exception {
-        // M-09 验收：BPD 的「害怕被抛弃」与依恋焦虑型的叠加规则。
+        // BPD 的「害怕被抛弃」与依恋焦虑型的叠加规则。
         JSONObject p = persona(new String[]{"bpd"}, null);
         // 加上依恋焦虑型
         JSONObject slots = new JSONObject();
@@ -235,7 +235,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void renderIsDeterministic() throws Exception {
-        // M-09 验收：同一组合多次生成结果相同。
+        // 同一组合多次生成结果相同。
         JSONObject p = persona(new String[]{"bpd", "npd"}, "moderate");
         String a = OxDisorderModule.render(p);
         String b = OxDisorderModule.render(p);
@@ -256,7 +256,7 @@ public class OxDisorderModuleTest {
 
     @Test
     public void allOffIsByteIdentical() {
-        // M-09 验收：全关时提示词逐字节一致。
+        // 全关时提示词逐字节一致。
         String md = "# Agent\n\n正文。";
         assertEquals("null 应原样", md, OxPersonaModule.compose(md, null));
         assertEquals("空 persona 应原样", md,

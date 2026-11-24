@@ -12,8 +12,8 @@
 
 set -u
 DEV="${1:-emulator-5554}"
-OUT="${2:-$HOME/Projects/OrionekoX-Neo/evidence/card-size}"
-ANDROID_HOME="${ANDROID_HOME:-$HOME/orioneko-toolchain/android-sdk}"
+OUT="${2:-./build/evidence/card-size}"
+: "${ANDROID_HOME:?请先设置 ANDROID_HOME}"
 ADB="$ANDROID_HOME/platform-tools/adb"
 PKG="io.github.blancatora.orionekox.debug"
 

@@ -18,7 +18,7 @@ import org.telegram.ox.OxChatSession;
  * <p>LB34 要求「真实工具阶段的粒子形态切换；仅显示实际事件，可取消/失败、
  * 不捏造思考过程」。
  *
- * <p><b>X-05</b>：这个测试原来复制了一份映射逻辑自己测（注释写着
+ * <p><b></b>：这个测试原来复制了一份映射逻辑自己测（注释写着
  * 「跟 OxChatSession.saveWire 同逻辑（测试内联）」），没调真实代码——
  * 重构出问题测不出来。现在直接调
  * {@link OxToolStageRules#stageForWire}，也就是 {@code OxChatSession.saveWire}
@@ -61,7 +61,7 @@ public class ToolStageEventTest {
                 OxToolStageRules.stageForWire(false, "assistant", false, false));
     }
 
-    // ── X-05 补充：边界与优先级 ──
+    // ── 补充：边界与优先级 ──
 
     /** tool_calls 优先于 outcome：有工具调用时不该直接判成功/失败。 */
     @Test
@@ -126,7 +126,7 @@ public class ToolStageEventTest {
     }
 
     /**
-     * X-05 验收：这个测试真的在测生产代码。
+     * 这个测试真的在测生产代码。
      *
      * <p>如果 {@code stageForWire} 被删或改名，这个测试编译不过——
      * 那就是「重构后测试能失败」的证明。这里额外断言方法存在且是 static。
@@ -142,7 +142,7 @@ public class ToolStageEventTest {
     }
 
     /**
-     * X-05 验收：{@code OxChatSession.saveWire} 真的调 {@link OxToolStageRules}。
+     * {@code OxChatSession.saveWire} 真的调 {@link OxToolStageRules}。
      *
      * <p>如果 saveWire 又内联回一份自己的映射，这个测试会失败。
      */

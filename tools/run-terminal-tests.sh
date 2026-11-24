@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# N-02：C++ 终端测试。
+# C++ 终端测试脚本。
 #
 # 编译并运行 TMessagesProj_Terminal/src/test/cpp/terminal_test.cpp。
 #
@@ -22,7 +22,7 @@ OUT="${TMPDIR:-/tmp}/oxterm-build"
 
 CC="${CC:-/usr/bin/clang}"
 CXX="${CXX:-/usr/bin/clang++}"
-JNI="${JNI_HOME:-$HOME/orioneko-toolchain/jdk17}/include"
+JNI="${JNI_HOME:-${JAVA_HOME:-/usr/lib/jvm/default-java}}/include"
 
 ASAN=0
 for arg in "$@"; do

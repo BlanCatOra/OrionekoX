@@ -122,7 +122,7 @@ public class ListItemAttachmentTest {
     }
 
     /** 追加后的串能数出正确条数——这是副标题显示的依据。 */
-    /** X-05：describeAttachments 的文本格式。 */
+    /** describeAttachments 的文本格式。 */
     @Test
     public void describeAttachmentsText() {
         assertEquals("空应是「还没有附件。」", "还没有附件。",
@@ -146,7 +146,7 @@ public class ListItemAttachmentTest {
     }
 
     /**
-     * X-05：直接调真实的 {@code describeAttachments}，不再复制计数逻辑。
+     * 直接调真实的 {@code describeAttachments}，不再复制计数逻辑。
      *
      * <p>原来这里内联了一份「跟 describeAttachments 同逻辑」的计数，
      * 重构出问题测不出来。现在 describeAttachments 是包私有 static，

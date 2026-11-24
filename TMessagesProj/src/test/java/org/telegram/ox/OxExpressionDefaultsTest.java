@@ -8,7 +8,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 /**
- * M-07：表达方式默认值。
+ * 表达方式默认值。
  *
  * <p>验收：默认值生效；用户改了就按用户的。
  */
@@ -24,7 +24,7 @@ public class OxExpressionDefaultsTest {
 
     @Test
     public void defaultsMatchSpec() {
-        // M-07 默认值。
+        // 默认值。
         assertEquals("每 100 字 5 个感叹号", 5, OxExpressionDefaults.EXCLAMATION_PER_100);
         assertEquals("感叹号总数上限 8", 8, OxExpressionDefaults.EXCLAMATION_CAP);
         assertEquals("同一称呼最多 2 次", 2, OxExpressionDefaults.SAME_ADDRESS_MAX);
@@ -48,7 +48,7 @@ public class OxExpressionDefaultsTest {
 
     @Test
     public void userOverrideTakesEffect() throws Exception {
-        // M-07 验收：用户改了就按用户的。
+        // 用户改了就按用户的。
         JSONObject o = new JSONObject();
         o.put("exclamationPer100", 2);
         o.put("exclamationCap", 3);
@@ -214,7 +214,7 @@ public class OxExpressionDefaultsTest {
 
     @Test
     public void softConstraintNotHardFilter() throws Exception {
-        // M-07：软约束写进 prompt，不做硬过滤。
+        // 软约束写进 prompt，不做硬过滤。
         // 渲染出的是文字说明，不是正则或过滤规则。
         JSONObject o = new JSONObject();
         String out = OxExpressionDefaults.render(persona(o));

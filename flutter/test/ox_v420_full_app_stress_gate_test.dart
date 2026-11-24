@@ -29,7 +29,7 @@ import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 
 void main() {
-  group('v4.2.0 全站 21 个次级功能页 × 4 套主题 × 360dp × 1.5x 零溢出全域门禁', () {
+  group('v4.2.0 全站 21 个次级功能页 × 4 套主题 × 360dp × 1.5x 字号零溢出测试', () {
     final themes = <String, OxThemeTokens>{
       'paperInk': OxThemes.paperInk,
       'obsidianGlass': OxThemes.obsidianGlass,

@@ -9,7 +9,7 @@ import java.util.Calendar;
 import java.util.Locale;
 
 /**
- * M-05：节奏层默认值。
+ * 节奏层默认值。
  *
  * <p>所有默认值集中在这里，不散落各处。
  *

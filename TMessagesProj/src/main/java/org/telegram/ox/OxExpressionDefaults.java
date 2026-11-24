@@ -8,7 +8,7 @@ import org.json.JSONObject;
 import java.util.Locale;
 
 /**
- * M-07：表达方式默认值。
+ * 表达方式默认值。
  *
  * <p><b>软约束</b>——写进 prompt 让模型自己遵守，<b>不做硬过滤</b>
  * （硬过滤会把用户想保留的感叹号也砍掉）。

@@ -5,7 +5,7 @@ import androidx.annotation.Nullable;
 
 
 /**
- * X-05：工具阶段映射——纯函数，无 Android 依赖。
+ * 工具阶段映射——纯函数，无 Android 依赖。
  *
  * <p>原来这段逻辑内联在 {@code OxChatSession.saveWire} 里，测试只能复制
  * 一份自己测（注释写着「跟 OxChatSession.saveWire 同逻辑（测试内联）」），

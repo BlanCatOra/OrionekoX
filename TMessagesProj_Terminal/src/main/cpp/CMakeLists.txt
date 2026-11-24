@@ -10,7 +10,7 @@ target_include_directories(oxterminal PRIVATE libvterm/include libvterm/src)
 target_compile_options(oxterminal PRIVATE -Wall -Wextra -fvisibility=hidden)
 target_link_options(oxterminal PRIVATE -Wl,-z,max-page-size=16384)
 
-# N-02：C++ 终端测试。
+# C++ 终端测试。
 #
 # 只在 host 构建时启用——Android 交叉编译没有 main() 入口，也不该把
 # 测试二进制塞进 APK。
@@ -28,7 +28,7 @@ if(NOT ANDROID)
         target_include_directories(oxterminal_test PRIVATE ${JNI_INCLUDE_DIRS})
     endif()
 
-    # N-02：ASAN 检测内存问题。用 -DOXTERMINAL_ASAN=ON 打开。
+    # ASAN 检测内存问题。用 -DOXTERMINAL_ASAN=ON 打开。
     option(OXTERMINAL_ASAN "Build terminal tests with AddressSanitizer" OFF)
     if(OXTERMINAL_ASAN)
         target_compile_options(oxterminal_test PRIVATE -fsanitize=address -fno-omit-frame-pointer)

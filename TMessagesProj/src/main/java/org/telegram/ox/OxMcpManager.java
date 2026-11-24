@@ -539,7 +539,7 @@ public class OxMcpManager {
      * 进程死了就丢掉重建一次，重建还失败就明确报错。
      */
     /**
-     * N-03：stdio 进程崩溃后最多自动重启几次。
+     * stdio 进程崩溃后最多自动重启几次。
      *
      * <p>3 次是任务要求的上限。超过就标记「连接失败」，不再无限重试——
      * 无限重试会把一个坏掉的命令变成 CPU 炸弹。
@@ -554,7 +554,7 @@ public class OxMcpManager {
         long timeout = readTimeout > 0 ? readTimeout : OxStdioSession.DEFAULT_TIMEOUT_MS;
         Exception lastFailure = null;
 
-        // N-03：崩溃 → 自动重启（最多 3 次）→ 仍失败则标记连接失败。
+        // 崩溃 → 自动重启（最多 3 次）→ 仍失败则标记连接失败。
         for (int attempt = 0; attempt <= MAX_STDIO_RESTARTS; attempt++) {
             OxStdioSession session = stdioSessions.get(s.id);
             if (session == null || !session.alive()) {
@@ -598,7 +598,7 @@ public class OxMcpManager {
     }
 
     /**
-     * N-03：MCP 请求/响应日志。
+     * MCP 请求/响应日志。
      *
      * <p>写到 {@code files/logs/mcp.log}。失败不影响主流程——
      * 日志写不进去不该让 MCP 调用也失败。

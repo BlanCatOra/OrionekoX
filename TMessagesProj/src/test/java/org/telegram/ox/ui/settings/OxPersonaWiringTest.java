@@ -5,7 +5,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 /**
- * M-08 接线：人设设置页真的挂到设置页上了。
+ * 接线：人设设置页真的挂到设置页上了。
  *
  * <p>上一轮只做了 {@code OxPersonaSettingsPage} 的结构与逻辑，
  * 这一轮加了 {@code PAGE_PERSONA} + {@code buildPersona} + 入口行。

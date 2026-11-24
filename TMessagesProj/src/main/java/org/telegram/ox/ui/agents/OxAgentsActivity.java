@@ -253,7 +253,7 @@ public class OxAgentsActivity extends org.telegram.ox.ui.shell.OxMaterialActivit
         String harness = org.telegram.ox.OxHarnessAdapter.label(config.harness);
         if (harness != null && !harness.isEmpty()) tags.add(harness);
         if (config.model != null && !config.model.trim().isEmpty()) tags.add(config.model.trim());
-        // X-07：原来写的是 OxBuiltinTools.ALL.size()——那是内置工具总数，
+        // 原来写的是 OxBuiltinTools.ALL.size()——那是内置工具总数，
         // 跟这个 Agent 无关。用户看到「35 个工具」但实际只开了 3 个，
         // 数字是错的。改成按该 Agent 的 toolsPolicy 数：deny 之外都算启用。
         int tools = 0;

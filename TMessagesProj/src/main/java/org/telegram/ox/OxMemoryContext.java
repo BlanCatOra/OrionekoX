@@ -96,7 +96,7 @@ public final class OxMemoryContext {
 
         // ---- 1. 人格 ----
         //
-        // M-01：agentsMd + 五类人格模块。
+        // agentsMd + 五类人格模块。
         // 硬约束：五类全关时 OxPersonaModule.compose 原样返回 agentsMd，
         // 拼出来的提示词与没有这个功能时逐字节一致。
         String persona = org.telegram.ox.OxPersonaModule.compose(

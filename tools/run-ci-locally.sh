@@ -1,29 +1,25 @@
 #!/usr/bin/env bash
-# X-10：本地跑一遍 CI 的全部检查。
+# 本地执行 CI 检查脚本。
 #
-# 为什么需要这个：GitHub Actions 从 2026-11-10T22:55Z 起全部起不来，
-# 原因是账户账单问题（"recent account payments have failed or your
-# spending limit needs to be increased"），不是代码问题。在账单修好之前，
-# 用这个脚本做等价验证。
-#
-# 覆盖 CI 三个 job 的检查项：
+# 覆盖 CI 三个任务的核心检查项：
 #   build       → 编译 debug APK
 #   lint        → lintDebug
 #   androidtest → testDebugUnitTest + C++ 终端测试
 #
 # 用法：
-#   ./tools/run-ci-locally.sh          # 全跑
-#   ./tools/run-ci-locally.sh --quick  # 跳过 APK 构建（只跑测试和 lint）
+#   ./tools/run-ci-locally.sh          # 执行全部检查
+#   ./tools/run-ci-locally.sh --quick  # 跳过 APK 构建（仅执行测试与 lint）
 #
-# 退出码：0 = 全过，非 0 = 有失败。
+# 退出码：0 = 全部通过，非 0 = 存在失败项。
 
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
-export JAVA_HOME="${JAVA_HOME:-$HOME/orioneko-toolchain/jdk17}"
-export ANDROID_HOME="${ANDROID_HOME:-$HOME/orioneko-toolchain/android-sdk}"
+: "${JAVA_HOME:?请先设置 JAVA_HOME}"
+: "${ANDROID_HOME:?请先设置 ANDROID_HOME}"
+export JAVA_HOME ANDROID_HOME
 
 QUICK=0
 for arg in "$@"; do

@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * M-05：节奏层执行器。
+ * 节奏层执行器。
  *
  * <p>负责判断「现在能不能发主动消息」，并记录已发条数。
  *

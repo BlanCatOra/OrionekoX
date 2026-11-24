@@ -11,7 +11,7 @@
 
 set -u
 DEV="${2:-emulator-5554}"
-ANDROID_HOME="${ANDROID_HOME:-$HOME/orioneko-toolchain/android-sdk}"
+: "${ANDROID_HOME:?请先设置 ANDROID_HOME}"
 ADB="$ANDROID_HOME/platform-tools/adb"
 BAK="/tmp/ox_device_awake_${DEV}.bak"
 

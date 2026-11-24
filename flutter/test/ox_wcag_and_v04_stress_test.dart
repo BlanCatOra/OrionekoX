@@ -75,7 +75,7 @@ double _contrastRatio(Color fg, Color bg) {
 }
 
 void main() {
-  group('四套内置主题 WCAG AA/AAA 对比度数学门禁', () {
+  group('四套内置主题 WCAG AA/AAA 对比度数学校验', () {
     final themes = <String, OxThemeTokens>{
       'paperInk': OxThemes.paperInk,
       'obsidianGlass': OxThemes.obsidianGlass,
@@ -145,7 +145,7 @@ void main() {
     }
   });
 
-  group('360dp 窄屏 + 1.35x 字号 + 减弱动效 全子页零溢出压力门禁', () {
+  group('360dp 窄屏 + 1.35x 字号 + 减弱动效 全子页零溢出压力测试', () {
     Widget wrapStress(Widget child, OxThemeVariant variant) {
       return MediaQuery(
         data: const MediaQueryData(

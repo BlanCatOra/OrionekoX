@@ -17,7 +17,7 @@ import org.junit.runner.RunWith;
 import java.util.List;
 
 /**
- * N-01：关键流程 1 —— 引导页能起来。
+ * 关键流程 1 —— 引导页能起来。
  *
  * <p>这是「app 装完能不能用」的第一道门。真机上跑，不是 JVM 单测。
  *

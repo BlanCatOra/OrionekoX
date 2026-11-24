@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""N-06：评测集生成器。
+"""评测集生成器。
 
-生成 105 个场景，按 N-06 的分类分布：
+生成 105 个评测场景，按类别分布：
   基础对话 20 / 工具调用 25 / 多轮上下文 20
   错误恢复 15 / 边界情况 15 / 人设一致性 10
 
-每个场景：id / category / input / expect（断言）
-
-**红线已删**（按 Cheng 决定）：不含危机干预、不含操控测试。
+每个场景包含 id / category / input / expect（断言）。
 
 用法：
   python3 eval/tools/generate.py            # 生成到 eval/scenarios/

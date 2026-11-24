@@ -103,7 +103,7 @@ public class OxHomeActivity extends org.telegram.ox.ui.shell.OxMaterialActivity 
                 new android.content.IntentFilter("org.telegram.ox.DRAG_PERF");
         filter.addAction("org.telegram.ox.DRAG_SWAP");
         try {
-            // N-01 lint 要求显式声明 flag。这里是 debug 专用 receiver，
+            // lint 要求显式声明 flag。这里是 debug 专用 receiver，
             // 必须 EXPORTED 才能被 adb 的 `am broadcast` 触发——这是它
             // 唯一的存在理由。低版本（<33）没有 flag 参数，两参数版本
             // 默认就是 exported，行为一致。

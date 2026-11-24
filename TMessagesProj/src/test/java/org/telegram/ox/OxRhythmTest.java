@@ -8,7 +8,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 /**
- * M-05：节奏层默认值。
+ * 节奏层默认值。
  *
  * <p>验收：设置里三项都可改；改成 5 就真发 5 条
  * （修掉 grok-bot {@code ref/rhythm.py} 写死 2 条的 bug）。
@@ -33,7 +33,7 @@ public class OxRhythmTest {
 
     @Test
     public void defaultsMatchSpec() {
-        // M-05 默认值。
+        // 默认值。
         assertEquals("dailyCap 默认 5", 5, OxPersonaDefaults.DAILY_CAP);
         assertEquals("minInterval 默认 2 小时", 2, OxPersonaDefaults.MIN_INTERVAL_HOURS);
         assertEquals("免打扰默认 23:00", 23, OxPersonaDefaults.QUIET_START_HOUR);
@@ -62,7 +62,7 @@ public class OxRhythmTest {
 
     @Test
     public void dailyCapFiveSendsExactlyFive() {
-        // M-05 验收：设置 dailyCap=5，跑 10 次，应该只发 5 次。
+        // 设置 dailyCap=5，跑 10 次，应该只发 5 次。
         OxPersonaDefaults.Rhythm r = defaults();
         r.dailyCap = 5;
         r.minIntervalHours = 0;  // 关掉间隔限制，单测上限
@@ -108,7 +108,7 @@ public class OxRhythmTest {
 
     @Test
     public void changingCapTakesEffect() {
-        // M-05：用户改了之后要真的生效。
+        // 用户改了之后要真的生效。
         OxPersonaDefaults.Rhythm r = defaults();
         r.dailyCap = 5;
         r.minIntervalHours = 0;

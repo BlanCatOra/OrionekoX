@@ -74,7 +74,7 @@ void main() {
       expect(find.byType(OxQuoteBanner), findsOneWidget);
       expect(find.textContaining('引用 '), findsOneWidget);
 
-      // 2. v4.5.0 对话页已按实测反馈移除冗余快捷模型胶囊，保持输入栏极简聚焦
+      // 2. v4.5.0 对话页移除输入栏快捷模型胶囊，保持输入区简洁聚焦
       expect(find.text('快速切换模型与推理参数'), findsNothing);
       expect(tester.takeException(), isNull);
     });

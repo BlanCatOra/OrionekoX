@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * M-01：五类人格模块。
+ * 五类人格模块。
  *
  * <p>MBTI / 依恋类型 / 大五人格 / 价值观 / 说话风格，每类独立开关，任意组合合法。
  *
@@ -89,7 +89,7 @@ public final class OxPersonaModule {
         m.put(MBTI, new Module(MBTI, "MBTI", mbti,
                 "你的性格类型是 {value}。"));
 
-        // M-04：六种依恋类型，中英双语（中文在前），每型配一句行为描述。
+        // 六种依恋类型，中英双语（中文在前），每型配一句行为描述。
         //
         // 也不用「紊乱型」——改成「恐惧型」，配一句人话描述。
         Map<String, String> attach = new LinkedHashMap<>();
@@ -204,29 +204,29 @@ public final class OxPersonaModule {
     /**
      * 把渲染结果接到 agentsMd 后面。
      *
-     * <p>M-02 的合成顺序：agentsMd 最高优先级（放最前），模块在后。
+     * <p>的合成顺序：agentsMd 最高优先级（放最前），模块在后。
      * 全关时原样返回 agentsMd——逐字节一致。
      */
     @NonNull
     public static String compose(@Nullable String agentsMd, @Nullable JSONObject persona) {
         String base = agentsMd == null ? "" : agentsMd.trim();
         String frag = render(persona);
-        // M-06：高强度关系戏模块——关闭或格式错误时返回空串，不污染提示词。
+        // 高强度关系戏模块——关闭或格式错误时返回空串，不污染提示词。
         String intense = OxIntenseMode.render(persona);
         if (!intense.isEmpty()) {
             frag = frag.isEmpty() ? intense : frag + "\n" + intense;
         }
-        // M-07：表达方式（软约束）——没设 expression 时返回空串，不污染提示词。
+        // 表达方式（软约束）——没设 expression 时返回空串，不污染提示词。
         String expr = OxExpressionDefaults.render(persona);
         if (!expr.isEmpty()) {
             frag = frag.isEmpty() ? expr : frag + "\n" + expr;
         }
-        // M-09：障碍型人格模块——全关时返回空串，不污染提示词。
+        // 障碍型人格模块——全关时返回空串，不污染提示词。
         String disorder = OxDisorderModule.render(persona);
         if (!disorder.isEmpty()) {
             frag = frag.isEmpty() ? disorder : frag + "\n" + disorder;
         }
-        // M-09：BPD 与依恋焦虑型的叠加说明（只在两者都开时出现）。
+        // BPD 与依恋焦虑型的叠加说明（只在两者都开时出现）。
         String overlap = OxDisorderModule.overlapNote(persona);
         if (!overlap.isEmpty()) {
             frag = frag + "\n" + overlap;

@@ -8,7 +8,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 /**
- * M-06：高强度关系戏模块。
+ * 高强度关系戏模块。
  *
  * <p>验收：四种状态（关/1/2/3）行为正确；格式错误有明确报错。
  */
@@ -27,7 +27,7 @@ public class OxIntenseModeTest {
 
     @Test
     public void defaultIsOff() {
-        // M-06：普通开关，默认关。
+        // 普通开关，默认关。
         assertEquals("null persona 应 OFF", OxIntenseMode.State.OFF,
                 OxIntenseMode.parse(null).state);
         assertEquals("空 persona 应 OFF", OxIntenseMode.State.OFF,
@@ -72,7 +72,7 @@ public class OxIntenseModeTest {
 
     @Test
     public void missingLevelFallsBackToOne() throws Exception {
-        // M-06：参数缺失时按 1 档处理并提示。
+        // 参数缺失时按 1 档处理并提示。
         OxIntenseMode.Parsed p = OxIntenseMode.parse(persona(true, null));
         assertEquals("缺 level 应按 1 档", OxIntenseMode.State.LEVEL_1, p.state);
         assertTrue("应有提示", p.hasNotice());
@@ -83,7 +83,7 @@ public class OxIntenseModeTest {
 
     @Test
     public void nonNumericLevelIsInvalid() throws Exception {
-        // M-06：参数格式错误时模块关闭并报错。
+        // 参数格式错误时模块关闭并报错。
         OxIntenseMode.Parsed p = OxIntenseMode.parse(persona(true, "abc"));
         assertEquals("非数字应 INVALID", OxIntenseMode.State.INVALID, p.state);
         assertFalse("应关闭", p.enabled());
@@ -122,7 +122,7 @@ public class OxIntenseModeTest {
 
     @Test
     public void safetyBoundaryAlwaysPresent() throws Exception {
-        // M-06：必须有安全边界。
+        // 必须有安全边界。
         for (int lv = 1; lv <= 3; lv++) {
             String out = OxIntenseMode.render(persona(true, lv));
             assertTrue("第 " + lv + " 档应含安全边界", out.contains("安全边界"));
@@ -181,7 +181,7 @@ public class OxIntenseModeTest {
 
     @Test
     public void composeOffIsByteIdentical() {
-        // 关闭时提示词逐字节一致（M-01 硬约束不能破）。
+        // 关闭时提示词逐字节一致（硬约束不能破）。
         String md = "# Agent\n\n正文。";
         assertEquals("关闭时应原样", md, OxPersonaModule.compose(md, null));
     }
@@ -207,7 +207,7 @@ public class OxIntenseModeTest {
 
     @Test
     public void noDefaultPreselection() {
-        // M-06：不预选任何一档。默认状态是 OFF，不是任何一档。
+        // 不预选任何一档。默认状态是 OFF，不是任何一档。
         assertEquals("默认应是 OFF 而不是某档", OxIntenseMode.State.OFF,
                 OxIntenseMode.parse(null).state);
         assertEquals("默认 level 应是 0", 0, OxIntenseMode.parse(null).level());

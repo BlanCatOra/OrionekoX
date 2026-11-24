@@ -617,7 +617,7 @@ public class OxSettingsActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     }
 
     private void showDiagnostics() {
-        // X-06：readLogTail 起 logcat 子进程 + 读 400 行，在主线程会卡界面
+        // readLogTail 起 logcat 子进程 + 读 400 行，在主线程会卡界面
         // （实测几百毫秒）。挪到 IO 线程，读完再回主线程弹对话框。
         org.telegram.ox.OxRuntime.io().execute(() -> {
             String report = org.telegram.ox.OxDiagnostics.build(readLogTail());

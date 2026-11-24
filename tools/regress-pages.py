@@ -13,7 +13,7 @@ p.add_argument('--start',type=int,default=0)
 p.add_argument('--limit',type=int)
 a=p.parse_args();manifest=a.repo/'TMessagesProj/src/main/AndroidManifest.xml'
 a.out=a.out or a.repo/'build/page-regression'/time.strftime('%Y%m%d-%H%M%S');a.out.mkdir(parents=True,exist_ok=True)
-adb=[str(Path(os.environ.get('ANDROID_HOME',str(Path.home()/'orioneko-toolchain/android-sdk')))/'platform-tools/adb'),'-s',a.device]
+adb=[str(Path(os.environ['ANDROID_HOME'])/'platform-tools/adb') if os.environ.get('ANDROID_HOME') else 'adb','-s',a.device]
 ns='{http://schemas.android.com/apk/res/android}';application=ET.parse(manifest).getroot().find('application')
 activities=sorted(n.get(ns+'name') for n in application.findall('activity') if n.get(ns+'name','').startswith('org.telegram.ox.ui.'))
 if a.start<0 or a.start>=len(activities) or a.limit is not None and a.limit<1:p.error('selected Activity range must be nonempty')

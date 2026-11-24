@@ -13,19 +13,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * M-08：人设设置页——四块结构（照 Chatbox {@code Agent & Memory}）。
+ * 人设设置页——四块结构（照 Chatbox {@code Agent & Memory}）。
  *
  * <p><b>四块</b>：
  * <ol>
  *   <li>{@code 行为}：Smart Switching 开关</li>
  *   <li>{@code 记忆}：记忆开关 + 上限</li>
- *   <li>{@code 人设}：5 类模块的开关 + 选项（M-01 的 UI）</li>
+ *   <li>{@code 人设}：5 类模块的开关 + 选项（的 UI）</li>
  *   <li>{@code 记忆列表}：{@code 0/100} + 列表</li>
  * </ol>
  *
  * <p><b>顶部预览</b>：{@code 已启用：MBTI-INTJ、安全型、简洁风格}。
  *
- * <p><b>不加确认弹窗</b>（M-08 明确）——开关就是开关，点了就生效。
+ * <p><b>不加确认弹窗</b>——开关就是开关，点了就生效。
  *
  * <p><b>为什么把结构抽成纯数据</b>：真正建 View 要 Activity，
  * 纯 JVM 测不了。这个类管「四块该显示什么、预览文案怎么拼、上限怎么夹」。
@@ -202,7 +202,7 @@ public final class OxPersonaSettingsPage {
     /**
      * 顶部预览文案。
      *
-     * <p>M-08：{@code 已启用：MBTI-INTJ、安全型、简洁风格}。
+     * <p>{@code 已启用：MBTI-INTJ、安全型、简洁风格}。
      *
      * @param persona persona JSON
      * @return 预览文案；全关时返回「未启用人设模块」
@@ -257,7 +257,7 @@ public final class OxPersonaSettingsPage {
     /**
      * 夹取记忆上限。
      *
-     * <p>M-08 的待确认项之一是「步进控件上限」——这里给 1-500，
+     * <p>的待确认项之一是「步进控件上限」——这里给 1-500，
      * 可选档位 20/50/100/200/500。
      */
     public static int clampMemoryLimit(int v) {
@@ -275,7 +275,7 @@ public final class OxPersonaSettingsPage {
     /**
      * 切换一个模块槽位。
      *
-     * <p>M-08：<b>不加确认弹窗</b>——点了就生效。
+     * <p><b>不加确认弹窗</b>——点了就生效。
      *
      * @param persona  persona JSON（会被就地修改）
      * @param moduleId 模块 id
@@ -333,17 +333,10 @@ public final class OxPersonaSettingsPage {
         return p;
     }
 
-    // ---------- 待确认项（M-08 明确要 Cheng 定） ----------
+    // ---------- 待配置项 ----------
 
     /**
-     * 5 个待确认项。
-     *
-     * <p>M-08 原文：「5 个待确认项（步进控件上限、要不要暴露
-     * {@code waiting.enabled} 等）需要 Cheng 定」。
-     *
-     * <p>这里把已知的 2 项列出来，其余 3 项在方案文件
-     * {@code persona-settings-ui-v0.2.md} 里——那个文件不存在，
-     * 所以只能列已知的。
+     * 返回当前预留待定的设置项说明列表。
      */
     @NonNull
     public static List<String> pendingDecisions() {

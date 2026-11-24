@@ -7,11 +7,11 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 /**
- * N-03：stdio/MCP 路径稳定性。
+ * stdio/MCP 路径稳定性。
  *
  * <p>验收：连续跑 20 次不失败。
  *
- * <p>覆盖 N-03 的实现要点：
+ * <p>覆盖 的实现要点：
  * <ul>
  *   <li>进程管理：启动 → 握手 → 请求/响应 → 关闭，每步有超时</li>
  *   <li>错误处理：崩溃 → 自动重启（最多 3 次）→ 仍失败则标记「连接失败」</li>
@@ -46,7 +46,7 @@ public class OxMcpStabilityTest {
 
     @Test
     public void maxRestartsIsThree() {
-        // N-03：崩溃 → 自动重启（最多 3 次）。
+        // 崩溃 → 自动重启（最多 3 次）。
         String s = manager();
         assertTrue("应有 MAX_STDIO_RESTARTS 常量",
                 s.contains("MAX_STDIO_RESTARTS = 3"));
@@ -64,7 +64,7 @@ public class OxMcpStabilityTest {
 
     @Test
     public void exhaustedRetriesMarkConnectionFailed() {
-        // N-03：仍失败则标记「连接失败」。
+        // 仍失败则标记「连接失败」。
         String s = manager();
         assertTrue("应写 lastError", s.contains("s.lastError = \"连接失败（已重试 \""));
         assertTrue("应说明重试次数", s.contains("MAX_STDIO_RESTARTS + \" 次）"));
@@ -85,7 +85,7 @@ public class OxMcpStabilityTest {
 
     @Test
     public void logsToMcpLogFile() {
-        // N-03：日志写 files/logs/mcp.log。
+        // 日志写 files/logs/mcp.log。
         String s = manager();
         assertTrue("应有 logs 目录", s.contains("new java.io.File(OxRuntime.app().getFilesDir(), \"logs\")"));
         assertTrue("应写 mcp.log", s.contains("new java.io.File(dir, \"mcp.log\")"));
@@ -113,7 +113,7 @@ public class OxMcpStabilityTest {
 
     @Test
     public void usesProcessBuilderNotRuntimeExec() {
-        // N-03：用 ProcessBuilder 而不是 Runtime.exec（更好的错误处理）。
+        // 用 ProcessBuilder 而不是 Runtime.exec（更好的错误处理）。
         String s = session();
         assertTrue("应用 ProcessBuilder", s.contains("new ProcessBuilder("));
         assertFalse("不该用 Runtime.exec", s.contains("Runtime.getRuntime().exec"));
@@ -123,7 +123,7 @@ public class OxMcpStabilityTest {
 
     @Test
     public void everyStepHasTimeout() {
-        // N-03：启动 → 握手 → 请求/响应 → 关闭，每步有超时。
+        // 启动 → 握手 → 请求/响应 → 关闭，每步有超时。
         String sess = session();
         assertTrue("OxStdioSession 应有 DEFAULT_TIMEOUT_MS",
                 sess.contains("DEFAULT_TIMEOUT_MS"));
@@ -137,7 +137,7 @@ public class OxMcpStabilityTest {
 
     @Test
     public void pythonMissingIsSkippedNotPassed() {
-        // N-03 根因：原来 if (!pythonAvailable()) return; 让测试在没 Python 时
+        // 根因：原来 if (!pythonAvailable()) return; 让测试在没 Python 时
         // 记为 passed。现在用 Assume，跳过时标 skipped。
         String s = read("TMessagesProj/src/test/java/org/telegram/ox/OxStdioSessionProtocolTest.java");
         assertTrue("应用 Assume", s.contains("org.junit.Assume.assumeTrue"));
@@ -158,7 +158,7 @@ public class OxMcpStabilityTest {
 
     @Test
     public void coversInvalidJson() {
-        // N-03：测试要模拟非法 JSON 响应。
+        // 测试要模拟非法 JSON 响应。
         String s = read("TMessagesProj/src/test/java/org/telegram/ox/OxStdioSessionProtocolTest.java");
         assertTrue("应有非法 JSON 用例",
                 s.contains("invalidJsonResponseIsRejectedNotSilentlyAccepted"));
@@ -166,7 +166,7 @@ public class OxMcpStabilityTest {
 
     @Test
     public void coversRepeatedCrash() {
-        // N-03：测试要模拟进程崩溃。
+        // 测试要模拟进程崩溃。
         String s = read("TMessagesProj/src/test/java/org/telegram/ox/OxStdioSessionProtocolTest.java");
         assertTrue("应有崩溃后连续调用用例",
                 s.contains("repeatedCallsAfterCrashStayStable"));

@@ -1,11 +1,13 @@
 # OrionekoX
 
-Local-first Android AI agent client with OxUI, conversations, tools, memory and a container terminal.
+Local-first Android AI agent client with a Flutter front end, native PTY terminal, layered local memory, workspaces, and multi-protocol provider support.
 
 - [README](README.md)
 - [English README](README.en.md)
-- [Build and development](docs/DEVELOPMENT.md)
+- [Development](docs/DEVELOPMENT.md)
+- [Releasing](docs/RELEASING.md)
 - [Debug packages](docs/debug-build.md)
 - [Operit import](docs/operit-import.md)
+- [Changelog](CHANGELOG.md)
 - [License](LICENSE)
 - [Third-party notices](NOTICE)

@@ -663,7 +663,7 @@ def run():
               child: OxQuoteBanner(
                 author: 'Ox 助手',
                 metaLabel: '10:42',
-                excerpt: '所有核心交互均已通过四套主题对比度门禁校验。',
+                excerpt: '所有核心交互均已通过四套主题对比度校验。',
                 surfaceColor: const Color(0xFFFAF8F3),
                 borderColor: const Color(0xFFD7CDBA),
                 accentColor: const Color(0xFF9E3B24),
@@ -677,7 +677,7 @@ def run():
       );
 
       expect(find.text('Ox 助手'), findsOneWidget);
-      expect(find.textContaining('四套主题对比度门禁'), findsOneWidget);
+      expect(find.textContaining('四套主题对比度校验'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('清除引用'));
       await tester.pump();
       expect(dismissed, isTrue);

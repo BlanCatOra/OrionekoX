@@ -492,12 +492,11 @@ public class OxSettingsView extends FrameLayout {
         avatar.setTag(org.telegram.ox.R.id.ox_component, "avatar");
         // 补默认 key 的 tag：applyStyle 用 findViewWithTag("avatar") 找。
         avatar.setTag("avatar");
-        // G-03：点头像直接换——这是最直觉的入口，不用先去设置行里找。
+        // 点击头像触发更换操作。
         avatar.setOnClickListener(v -> {
             if (onAvatarClick != null) onAvatarClick.run();
         });
-        // 头像用账户名首字母，不用图标。
-        // 账户名是 Cheng，首字母 C；改了昵称头像跟着变。
+        // 头像使用用户昵称首字母，随昵称变更同步更新。
         TextView avatarText = new TextView(context);
         avatarText.setTextSize(TypedValue.COMPLEX_UNIT_SP, AVATAR_SP);
         avatarText.setTypeface(OxFonts.medium(context));
@@ -509,7 +508,7 @@ public class OxSettingsView extends FrameLayout {
         profile.addView(avatar, new LinearLayout.LayoutParams(dp(AVATAR), dp(AVATAR)));
 
         TextView name = new TextView(context);
-        // 显示账户名，不是 Agent 名。Agent 名是 Puppy，账户名是 Cheng。
+        // 显示当前用户昵称。
         name.setText(org.telegram.ox.OxMode.getNickname());
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, NAME_SP);
         name.setTypeface(OxFonts.medium(context));
@@ -1052,11 +1051,7 @@ public class OxSettingsView extends FrameLayout {
                 }
             }
         }
-        // 昵称改了，头像首字母和名字要跟着变（O01）。
-        //
-        // 原来这里只刷行值，头像首字母和名字在 applyStyle() 里才更新——
-        // 而 applyStyle 只在换皮肤时调。实测把昵称从 Cheng 改成 Zoe，
-        // 名字变了但头像还显示 C。
+        // 昵称变更后同步刷新头像首字母与显示名称。
         View avatarText = root.findViewWithTag("avatarText");
         if (avatarText instanceof TextView) {
             String nick = org.telegram.ox.OxMode.getNickname();

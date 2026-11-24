@@ -524,13 +524,12 @@ public class OxUiSuiteTest {
         return "";
     }
 
-    /** 跑 grep（用 Java 遍历，不依赖 shell）。 */
+    /** 使用 Java 遍历检索源码文本，不依赖外部 shell。 */
     private String grep(String needle) {
         StringBuilder sb = new StringBuilder();
         try {
-            // 测试工作目录是 OrionekoX-Neo，源码在 ../OrionekoX/
             java.nio.file.Path root = null;
-            for (String base : new String[]{"", "../OrionekoX/", "../../OrionekoX/"}) {
+            for (String base : new String[]{"", "../", "../../"}) {
                 java.nio.file.Path p = java.nio.file.Paths.get(
                         base + "TMessagesProj/src/main/java/org/telegram/ox");
                 if (java.nio.file.Files.isDirectory(p)) { root = p; break; }

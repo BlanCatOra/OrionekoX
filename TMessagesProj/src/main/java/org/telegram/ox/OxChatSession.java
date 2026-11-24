@@ -439,7 +439,7 @@ public final class OxChatSession {
         });
     }
     private void cancelRunning(){
-        // X-03：先记下「刚才有没有请求在跑」，再清状态。清完就判不出来了。
+        // 先记下「刚才有没有请求在跑」，再清状态。清完就判不出来了。
         boolean wasRunning = activeToken != null
                 || toolStage == org.telegram.ox.ui.shell.OxToolStageView.Stage.CALLING;
         OxAgentRuntime running=runtime;activeToken=null;activeId=null;activeRequest=null;runtime=null;
@@ -453,7 +453,7 @@ public final class OxChatSession {
         // 只在确实有工具在跑时切：没有工具调用就取消，切到 CANCELLED 是
         // 无中生有（用户只是停了一条普通回复）。
         //
-        // X-03 补：原来只判 CALLING（工具调用中）。但用户也可能在「已发出
+        // 原来只判 CALLING（工具调用中）。但用户也可能在「已发出
         // 请求、还没拿到工具调用」的阶段点停止——那时 stage 仍是 IDLE，
         // 取消后粒子停在 IDLE，看起来像「什么都没发生」。wasRunning 在函数
         // 开头就记下了，这里直接用。
@@ -664,7 +664,7 @@ public final class OxChatSession {
         // 原来 setStage 零调用方，粒子永远停在 IDLE——用户开了效果看不到
         // 形态切换。这里接上真实事件。
         try{
-            // X-05：调抽出的纯函数 OxToolStageRules，测试测的也是这一份。
+            // 调抽出的纯函数 OxToolStageRules，测试测的也是这一份。
             OxToolStage next = OxToolStageRules.stageForWire(
                     wire.has("tool_calls"),
                     wire.optString("role"),

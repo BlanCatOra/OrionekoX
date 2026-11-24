@@ -12,7 +12,7 @@ import org.junit.Test;
 import java.util.List;
 
 /**
- * M-01：五类人格模块开关。
+ * 五类人格模块开关。
  *
  * <p>硬约束：
  * <ol>
@@ -37,7 +37,7 @@ public class OxPersonaModuleTest {
 
     @Test
     public void fiveModulesDefined() {
-        // M-01：五类模块。
+        // 五类模块。
         assertEquals("应有 5 类模块", 5, OxPersonaModule.MODULES.size());
         assertNotNull(OxPersonaModule.MODULES.get(OxPersonaModule.MBTI));
         assertNotNull(OxPersonaModule.MODULES.get(OxPersonaModule.ATTACHMENT));
@@ -138,7 +138,7 @@ public class OxPersonaModuleTest {
 
     @Test
     public void composeAppendsAfterAgentsMd() throws Exception {
-        // M-02：agentsMd 最高优先级（放最前）。
+        // agentsMd 最高优先级（放最前）。
         String md = "# Agent";
         JSONObject p = persona(OxPersonaModule.STYLE, "terse");
         String out = OxPersonaModule.compose(md, p);
@@ -187,7 +187,7 @@ public class OxPersonaModuleTest {
 
     @Test
     public void allFiveCanBeEnabledTogether() throws Exception {
-        // M-01：任意组合合法——五类全开也要能渲染。
+        // 任意组合合法——五类全开也要能渲染。
         JSONObject p = new JSONObject();
         JSONObject slots = new JSONObject();
         String[][] pairs = {

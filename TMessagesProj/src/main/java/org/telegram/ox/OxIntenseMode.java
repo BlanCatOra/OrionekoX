@@ -9,12 +9,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * M-06：高强度关系戏模块。
+ * 高强度关系戏模块。
  *
  * <p><b>四种状态</b>：关 / 1 档 / 2 档 / 3 档。默认<b>关</b>，且<b>不预选任何一档</b>
  * ——用户打开时必须自己选强度。
  *
- * <p>错误处理（M-06 明确要求）：
+ * <p>错误处理：
  * <ul>
  *   <li>参数缺失 → 按 1 档处理，并给提示</li>
  *   <li>参数格式错误 → 模块<b>关闭</b>并报错</li>
@@ -99,7 +99,7 @@ public final class OxIntenseMode {
 
         // enabled=true，看 level
         if (!o.has("level")) {
-            // M-06：参数缺失时按 1 档处理并提示
+            // 参数缺失时按 1 档处理并提示
             return new Parsed(State.LEVEL_1, "没选强度，先按 1 档处理");
         }
         Object raw = o.opt("level");
@@ -118,7 +118,7 @@ public final class OxIntenseMode {
             try {
                 lv = Integer.parseInt(((String) raw).trim());
             } catch (NumberFormatException e) {
-                // M-06：参数格式错误时模块关闭并报错
+                // 参数格式错误时模块关闭并报错
                 return new Parsed(State.INVALID,
                         "强度必须是 1–3 的整数，收到「" + raw + "」；模块已关闭");
             }

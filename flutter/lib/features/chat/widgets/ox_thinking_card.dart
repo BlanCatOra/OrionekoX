@@ -6,7 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
-/// 旗舰级深度思考过程卡片。
+/// 深度思考过程卡片。
 ///
 /// - 流式思考中：展示温和呼吸脉动光点、实时计时（`深度思考中 · 2.4s`）与最新两行推理预览。
 /// - 思考完成后：提供 ≥44dp 舒适触控热区的折叠胶囊（保留「思考过程 · 展开 / 收起」语义与字数计量），

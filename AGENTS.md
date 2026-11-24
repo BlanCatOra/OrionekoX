@@ -1,32 +1,32 @@
 # Development
 
-OrionekoX is an Android AI agent client built with Java and native terminal components,
-with a shared Flutter front end.
+OrionekoX is a local-first Android AI agent client with a Flutter front end, native C++ PTY terminal components, and Java backend modules.
 
-Modules: `TMessagesProj`, `TMessagesProj_Terminal`, `TMessagesProj_AppStandalone`,
-`flutter`.
+Modules: `flutter` (including `packages/ox_motion`, `packages/ox_glass`, `packages/ox_chat`), `TMessagesProj_Terminal`, `TMessagesProj`, `TMessagesProj_AppStandalone`.
 
-Build and test commands are documented in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-Flutter front end: [flutter/README.md](flutter/README.md).
+Build, test, and release instructions are documented in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [docs/RELEASING.md](docs/RELEASING.md).
+Flutter front end details: [flutter/README.md](flutter/README.md) and [flutter/docs/FRONTEND.md](flutter/docs/FRONTEND.md).
 
-- Update Android views on the main thread.
-- Use the shared OxUI components and `OxDialog` for application interfaces.
-- Keep Markdown memory sources and reconstructible SQLite indexes consistent.
+## Technical conventions
+
+- Flutter 3.50.0 / Dart 3.14.0: use `material_ui` and `cupertino_ui` instead of `package:flutter/material.dart` / `package:flutter/cupertino.dart`.
+- Read colors, typography, spacing, radii, and motion parameters from `OxThemeScope` and `OxMotionScope`.
+- Update Android views on the main thread; use shared `OxDialog` / `OxSheet` for overlays.
+- Keep Markdown memory sources (`L0–L3`) and rebuildable SQLite FTS5 indexes consistent.
 - Preserve native Harness event IDs and conversation ownership.
-- Store signing material and runtime credentials outside version control.
+- Store signing keystores, passwords, runtime credentials, and local SDK paths outside version control.
 
-## Flutter front end
-
-Flutter 3.50.0 stable / Dart 3.14.0, pinned with fvm. Flutter 3.50 removed
-`package:flutter/material.dart` and `package:flutter/cupertino.dart`; use
-`material_ui` and `cupertino_ui` instead.
+## Verification
 
 ```sh
 cd flutter
-fvm flutter analyze lib
-fvm flutter test
+flutter analyze packages/ox_motion packages/ox_glass packages/ox_chat lib test
+flutter test
 ```
 
-Both must pass with zero warnings before a change is complete.
+```sh
+./gradlew :TMessagesProj:testDebugUnitTest
+bash tools/sanitize-scan.sh
+```
 
 License and third-party attribution: [LICENSE](LICENSE), [NOTICE](NOTICE).

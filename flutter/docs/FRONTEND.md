@@ -5,49 +5,50 @@
 ```text
 lib/
   app/
-    ox_router.dart          # 主导航枚举、每标签页独立二级栈、ox:// 深链解析
-    ox_providers.dart       # 全局 Agent、会话、主题、字号、背景强度与草稿持久化状态
-    ox_lifecycle.dart       # 冷启动位置恢复、前后台切换持久化协调
-    ox_shell.dart           # 移动端底栏 (<840dp) / 桌面端侧栏 (>=840dp) 响应式外壳
+    ox_shell.dart             # 顶部导航（应用 / 对话 / 终端）、双栏侧滑抽屉与设置中心宿主
+    ox_v4_drawer.dart         # Agent 切换、会话列表与快速检索抽屉
+    ox_providers.dart         # 全局 Provider、Agent、人设模块、权限模式、外观与持久化状态
+    ox_provider_models.dart   # 多协议 Provider、模型能力与终端快捷键数据模型
+    ox_router.dart            # 主导航路由与 ox:// 深链解析
+    ox_lifecycle.dart         # 冷启动恢复与前后台切换持久化协调
   core/
     design_tokens/
-      ox_tokens.dart        # 语义颜色、排版、间距、圆角、组件几何、材质与动效令牌
-      ox_themes.dart        # paperInk、obsidianGlass、terminalMono 三套主题预设
-      ox_theme_scope.dart   # InheritedWidget 令牌分发与无障碍缩放宿主
-    services/
-      ox_persistence_service.dart   # 本地 JSON 状态持久化
-      ox_chat_stream_service.dart   # SSE 流式响应客户端与按会话归档
-      ox_memory_fts_service.dart    # SQLite FTS5 可重建记忆索引引擎
-      ox_mcp_process_service.dart   # MCP stdio 子进程与 JSON-RPC 2.0 管理
-      ox_file_picker_service.dart   # 平台文件选择器桥接与 16 MB 上限校验
-    widgets/                # 共用组件、浮层、九态视图与动效原语
-  features/                 # 对话、记忆、上下文治理、工具链、Agent、生活、资料、外观、安全、跨端
+      ox_tokens.dart          # 语义颜色、排版比例 sp()、间距、圆角、材质与动效令牌
+      ox_themes.dart          # 纸墨（日/夜）、深色玻璃、终端单色、星仪素纸四套主题
+      ox_sun_schedule.dart    # 离线 NOAA 日出日落计算与定位通道封装
+      ox_theme_scope.dart     # InheritedWidget 令牌分发、日夜切换与无障碍缩放宿主
+    services/                 # JSON 持久化、SSE 流式响应、SQLite FTS5、MCP、原生相册/文件与凭据库
+    widgets/                  # 共用控件、弹簧底栏抽屉 OxSheet、定宽滑块与全局壁纸容器
+  features/                   # 对话、终端、应用桌面、Provider、Agent、记忆、工具、工作区、外观与安全
+packages/
+  ox_motion/                  # 动效规范（250ms 进场 / 200ms 退场 / 300ms 页内位移）与弹簧控件
+  ox_glass/                   # 毛玻璃、圆角滑轨与光学容器组件
+  ox_chat/                    # Markdown、代码语法高亮、Unified Diff 与消息组件
 ```
 
-## 2. 设计令牌消费约定
+## 2. 设计令牌与主题约定
 
-- 全部页面从 `OxThemeScope.of(context)` 读取颜色、排版、间距、圆角与材质参数，不直接硬编码色值或魔数。
-- 首页与全应用冷启动默认使用深色 `OxThemeVariant.obsidianGlass`，并通过 `OxThemeHost` 响应字号倍率（`0.85–1.35`）与高对比度选项。
-- 危险操作统一使用 `tokens.colors.danger`，语义化轻操作使用 `OxButtonTone.tintedCapsule`。
+- 页面统一从 `OxThemeScope.of(context)` 与 `OxMotionScope.of(context)` 读取颜色、字号比例 `t.typography.sp()`、间距、圆角、材质与动效配置，避免硬编码字号与色值。
+- 四套内置主题保持一致的页面边距、圆角与控件几何，仅体现色彩与材质差异；「纸墨」支持浅色与深色双变体，默认跟随系统外观，也可切换为离线日出日落自动切换。
+- 全局壁纸启用时通过 `OxGlobalWallpaperScope` 向全站页面透显背景。
 
-## 3. 共用组件库清单
+## 3. 共用组件与浮层
 
-- 交互控件：`OxButton`（含 `tintedCapsule` 胶囊态）、`OxCard`（玻璃档位自动切换）、`OxListTile`、`OxTextField`（内联校验与密钥显隐）、`OxBadge`。
-- 浮层与反馈：`OxDialog`（`confirm` / `alert` / `prompt`）、`OxSheet`（键盘避让与大字滚动约束）、`OxToast`。
-- 状态与动效：`OxEmptyState`、`OxErrorState`、`OxLoadingState`、`OxRecoveryStateCard`、`OxCollapsible`、`OxFadeSlideIn`、`OxSavePulse`。
+- 交互控件：`OxButton`、`OxCard`、`OxListTile`、`OxTextField`、`OxSegmentedControl`、`OxChoiceChipGroup`、`OxSwitch`、`OxParameterSlider`、`OxSpringStepper`、`OxBadge`、`OxAvatar`。
+- 浮层与反馈：`OxDialog`（`confirm` / `alert` / `prompt` / `promptInt`）、`OxSheet`（物理弹簧驱动与背景缩放）、`OxToast`。
+- 页面骨架：`OxPageScaffold` 统一顶栏安全区、返回手势、壁纸透明适配与滚动间距。
 
-## 4. 路由与状态管理约定
+## 4. 状态持久化与数据模型
 
-- `OxRouter` 为 5 个主导航（对话、记忆、生活、工作区、设置）分别维护二级页面返回栈，并支持 `ox://chat/{id}`、`ox://memory/{id}`、`ox://settings/{section}` 深链直达。
-- `OxAppProviders` 持有全局状态并接入 `OxPersistenceService`，在主题切换、Agent/会话变更、字号调整与终端草稿输入时同步落盘。
+- `OxAppProviders` 统一持有用户配置并接入 `OxPersistenceService`，在 Provider、Agent、模块化人设、权限策略、终端快捷键、应用桌面、外观与语言变更时实时写盘。
+- 敏感密钥通过原生凭据加密通道存储，导出快照与诊断报告前执行脱敏处理。
 
-## 5. 测试组织与运行方式
+## 5. 测试与验证
 
-- `test/ue_spec_test.dart` 与 `test/flows_and_layout_test.dart`：验证默认深色、字号传播、360dp 窄屏大字渲染与核心业务路径。
-- `test/backend_services_test.dart`：验证持久化恢复、SSE 增量解析、SQLite FTS5 索引查询与 MCP 管理页渲染。
-- 执行静态检查与全量测试：
-
-```bash
-flutter analyze lib
+```sh
+flutter analyze packages/ox_motion packages/ox_glass packages/ox_chat lib test
+(cd packages/ox_motion && flutter test)
+(cd packages/ox_glass && flutter test)
+(cd packages/ox_chat && flutter test)
 flutter test
 ```

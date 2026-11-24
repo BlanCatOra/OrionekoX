@@ -13,7 +13,7 @@ import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 
 void main() {
-  group('v3.5.0 360dp 窄屏 × 1.5x 极限字号 × 四主题零溢出旗舰压力门禁', () {
+  group('v3.5.0 360dp 窄屏 × 1.5x 极限字号 × 四主题零溢出压力测试', () {
     final themes = <String, OxThemeTokens>{
       'paperInk': OxThemes.paperInk,
       'obsidianGlass': OxThemes.obsidianGlass,
@@ -115,7 +115,7 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        // 1. 旗舰对话页（含思考卡、工具卡、审批卡、头像昵称、表格、操作栏）
+        // 1. 对话工作台（含思考卡、工具卡、审批卡、头像昵称、表格、操作栏）
         await pumpScene(
           ChatWorkbenchPage(
             providers: providers,

@@ -11,7 +11,7 @@ import org.junit.Test;
 import java.util.Calendar;
 
 /**
- * N-05：工作流与容器测试。
+ * 工作流与容器测试。
  *
  * <p>验收：
  * <ol>
@@ -189,7 +189,7 @@ public class WorkflowContainerTest {
 
     @Test
     public void previewResultKeepsTaskNameAndSummary() {
-        // N-05：通知内容包含任务名和结果摘要。
+        // 通知内容包含任务名和结果摘要。
         String result = "今天完成了 3 个任务：\n1. 修了登录\n2. 改了 UI\n3. 写了测试";
         String preview = OxWorkflow.previewResult(result, 40);
         assertNotNull("预览不该为 null", preview);
@@ -234,7 +234,7 @@ public class WorkflowContainerTest {
 
     @Test
     public void containerStatesAreDistinct() {
-        // N-05：PRoot 首次初始化有进度提示。
+        // PRoot 首次初始化有进度提示。
         assertEquals("STATE_NONE 应是 0", 0, OxContainerManager.STATE_NONE);
         assertEquals("STATE_INSTALLING 应是 1", 1, OxContainerManager.STATE_INSTALLING);
         assertEquals("STATE_READY 应是 2", 2, OxContainerManager.STATE_READY);
@@ -251,7 +251,7 @@ public class WorkflowContainerTest {
 
     @Test
     public void containerErrorIncludesStatusCodeAndUrl() {
-        // N-05 / I-07：初始化失败时显示具体错误。
+        // / I-07：初始化失败时显示具体错误。
         // 源码级断言：错误信息必须带状态码和完整 URL。
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxContainerManager.java");
         // 源码里用的是 Unicode 转义（\u955c\u50cf = 镜像），断言转义序列。
@@ -270,7 +270,7 @@ public class WorkflowContainerTest {
 
     @Test
     public void containerHasRetryPath() {
-        // N-05：初始化失败时显示重试按钮——UI 需要能重新触发安装。
+        // 初始化失败时显示重试按钮——UI 需要能重新触发安装。
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxContainerManager.java");
         // 有 ensure/install 入口可供重试调用
         assertTrue("应有安装/确保入口",
@@ -292,7 +292,7 @@ public class WorkflowContainerTest {
 
     @Test
     public void failedRunIsRecorded() throws Exception {
-        // N-05：工作流测试要包括失败重试。
+        // 工作流测试要包括失败重试。
         OxWorkflow w = new OxWorkflow("fail-1", "n", "a", "p");
         w.runs.put(new JSONObject()
                 .put("id", "run-fail")

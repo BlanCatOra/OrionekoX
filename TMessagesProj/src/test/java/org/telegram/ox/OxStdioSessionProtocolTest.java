@@ -77,7 +77,7 @@ public class OxStdioSessionProtocolTest {
     }
 
     /**
-     * N-03：Python 不可用时用 {@link Assume} 跳过，<b>不静默返回</b>。
+     * Python 不可用时用 {@link Assume} 跳过，<b>不静默返回</b>。
      *
      * <p>原来写的是 {@code if (!pythonAvailable()) return;}——没有 Python 的
      * 环境里测试直接返回，JUnit 记为 <b>passed</b>。这就是「今早 04:09 挂了、
@@ -206,7 +206,7 @@ public class OxStdioSessionProtocolTest {
     }
 
     /**
-     * N-03：服务器吐非法 JSON 时，会话要报明确错误，不能静默成功或挂死。
+     * 服务器吐非法 JSON 时，会话要报明确错误，不能静默成功或挂死。
      *
      * <p>MCP 规范要求 stdio 传输是 JSON-RPC over stdin/stdout。服务器如果
      * 吐了非 JSON 的行（比如日志、调试输出），客户端不能把它当响应解析。
@@ -236,7 +236,7 @@ public class OxStdioSessionProtocolTest {
     }
 
     /**
-     * N-03：进程崩溃后连续调用要稳定报错，不能第二次调用挂死。
+     * 进程崩溃后连续调用要稳定报错，不能第二次调用挂死。
      */
     @Test public void repeatedCallsAfterCrashStayStable() throws Exception {
         requirePython();

@@ -14,7 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * N-01：关键流程 2 —— 发消息的存储链路。
+ * 关键流程 2 —— 发消息的存储链路。
  *
  * <p>真机上验 Agent 存取和会话记录能落盘。这条链路断了，用户发出去的消息
  * 重启就没了——比 UI 错位严重得多。

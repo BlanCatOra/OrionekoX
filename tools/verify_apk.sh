@@ -17,7 +17,7 @@
 set -u
 APK="${1:-TMessagesProj_AppStandalone/build/outputs/apk/afat/debug/app.apk}"
 DEV="${2:-emulator-5554}"
-ANDROID_HOME="${ANDROID_HOME:-$HOME/orioneko-toolchain/android-sdk}"
+: "${ANDROID_HOME:?请先设置 ANDROID_HOME}"
 ADB="$ANDROID_HOME/platform-tools/adb"
 BT="$ANDROID_HOME/build-tools/36.0.0"
 PKG="io.github.blancatora.orionekox.debug"

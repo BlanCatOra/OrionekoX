@@ -12,7 +12,7 @@ import org.telegram.ox.OxPersonaModule;
 import java.util.List;
 
 /**
- * M-08：人设设置页——四块结构 + 顶部预览 + 模块开关。
+ * 人设设置页——四块结构 + 顶部预览 + 模块开关。
  */
 public class OxPersonaSettingsPageTest {
 
@@ -93,7 +93,7 @@ public class OxPersonaSettingsPageTest {
 
     @Test
     public void previewShowsEnabledModules() {
-        // M-08：已启用：MBTI-INTJ、安全型、简洁风格
+        // 已启用：MBTI-INTJ、安全型、简洁风格
         JSONObject p = new JSONObject();
         p = OxPersonaSettingsPage.toggleSlot(p, OxPersonaModule.MBTI, "INTJ", true);
         p = OxPersonaSettingsPage.toggleSlot(p, OxPersonaModule.ATTACHMENT, "secure", true);
@@ -209,7 +209,7 @@ public class OxPersonaSettingsPageTest {
 
     @Test
     public void noConfirmationDialog() {
-        // M-08：不加任何确认弹窗或警告。
+        // 不加任何确认弹窗或警告。
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/ui/settings/OxPersonaSettingsPage.java");
         if (src.isEmpty()) return;
         assertFalse("不该有确认弹窗", src.contains("OxDialog.confirm"));

@@ -14,7 +14,7 @@ import org.junit.Test;
  *
  * <p>验收：runtime / ModelHub / Vault 有单测；C++ 测试进 CI。
  *
- * <p>C++ 进 CI 在 N-02 已完成（`tools/run-terminal-tests.sh` + ci.yml）。
+ * <p>C++ 进 CI 在 已完成（`tools/run-terminal-tests.sh` + ci.yml）。
  * 这个类补前三个：
  * <ul>
  *   <li>{@link OxModelHub} 的响应解析（纯 JSON）</li>
@@ -238,7 +238,7 @@ public class RuntimeModelHubVaultTest {
         // null 也是可接受的（降级）
     }
 
-    // ── 4. C++ 测试进 CI（N-02 已完成，这里做源码级确认）──
+    // ── 4. C++ 测试进 CI（已完成，这里做源码级确认）──
 
     @Test
     public void cppTestsAreWiredIntoCi() {

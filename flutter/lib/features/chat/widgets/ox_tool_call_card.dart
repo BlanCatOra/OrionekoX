@@ -181,7 +181,7 @@ String oxApprovalStatusLabel(OxApprovalStatus status) {
   }
 }
 
-/// 旗舰级工具调用卡片：语义图标 + 友好标题 + 等宽工具标识 + 结构化输入输出区块 + 一键复制 + 完整触控热区。
+/// 工具调用卡片：语义图标 + 友好标题 + 等宽工具标识 + 结构化输入输出区块 + 一键复制 + 触控热区。
 class OxToolCallCard extends StatelessWidget {
   const OxToolCallCard({
     super.key,

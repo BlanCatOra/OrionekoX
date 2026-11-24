@@ -17,7 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * N-04：agent / MCP 单测补齐。
+ * agent / MCP 单测补齐。
  *
  * <p>验收：新建、编辑、归档 agent；连接 MCP server、调用工具、取消调用、
  * server 异常退出——上述路径都有单测。
@@ -407,11 +407,11 @@ public class AgentMcpCoverageTest {
         McpToolRegistry.clear();
     }
 
-    // ── 9. 覆盖路径清单（N-04 验收）──
+    // ── 9. 覆盖路径清单──
 
     @Test
     public void allRequiredPathsCovered() {
-        // N-04 验收：上述路径都有单测。这个测试本身是清单。
+        // 上述路径都有单测。这个测试本身是清单。
         String[] required = {
                 "newAgentHasSaneDefaults",          // 新建
                 "editAgentPersistsChanges",         // 编辑

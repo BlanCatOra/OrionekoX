@@ -28,7 +28,7 @@ Widget _host(Widget child, {bool dark = false}) {
 }
 
 void main() {
-  group('v3.2.0 旗舰对话体验（头像/昵称/思考卡/工具卡/自动标题/持久化）', () {
+  group('v3.2.0 对话核心体验（头像/昵称/思考卡/工具卡/自动标题/持久化）', () {
     test('OxChatRuntimeController.suggestSessionTitle 清洗标记并优雅截断', () {
       expect(
         OxChatRuntimeController.suggestSessionTitle('# 如何优化 Flutter 滚动帧率？\n第二行'),

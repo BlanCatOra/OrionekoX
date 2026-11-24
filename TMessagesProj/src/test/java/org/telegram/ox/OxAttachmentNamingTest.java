@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * M-04：依恋类型命名。
+ * 依恋类型命名。
  *
  * <p>验收：六种依恋类型都可选；显示名为自然语言。
  */
@@ -35,7 +35,7 @@ public class OxAttachmentNamingTest {
 
     @Test
     public void sixTypesAvailable() {
-        // M-04 验收：六种依恋类型都可选。
+        // 六种依恋类型都可选。
         assertEquals("应有 6 种依恋类型", 6, slots().size());
         assertTrue("应有 secure", slots().containsKey("secure"));
         assertTrue("应有 anxious", slots().containsKey("anxious"));
@@ -47,13 +47,13 @@ public class OxAttachmentNamingTest {
 
     @Test
     public void disorganizedIsSelectable() {
-        // M-04：「混乱型」默认开放，和其他类型一样由用户选。
+        // 「混乱型」默认开放，和其他类型一样由用户选。
         assertTrue("混乱型应在可选列表里", slots().containsKey("disorganized"));
     }
 
     @Test
     public void namesAreBilingual() {
-        // M-04：中英双语，中文在前。
+        // 中英双语，中文在前。
         for (Map.Entry<String, String> e : slots().entrySet()) {
             String label = e.getValue();
             assertTrue(e.getKey() + " 应含中文", label.codePoints()
@@ -65,7 +65,7 @@ public class OxAttachmentNamingTest {
 
     @Test
     public void noAcademicAbbreviations() {
-        // M-04：不要用学术缩写（DA / FA）。
+        // 不要用学术缩写（DA / FA）。
         for (Map.Entry<String, String> e : slots().entrySet()) {
             String label = e.getValue();
             assertFalse(e.getKey() + " 不该用 DA 缩写", label.contains("（DA）"));
@@ -75,7 +75,7 @@ public class OxAttachmentNamingTest {
 
     @Test
     public void everyTypeHasBehaviorDescription() {
-        // M-04：每个类型配一句行为描述。
+        // 每个类型配一句行为描述。
         for (Map.Entry<String, String> e : slots().entrySet()) {
             String label = e.getValue();
             assertTrue(e.getKey() + " 应有行为描述（以 · 分隔）", label.contains("·"));
@@ -87,7 +87,7 @@ public class OxAttachmentNamingTest {
 
     @Test
     public void secureDescriptionMatchesSpec() {
-        // M-04 给的例子：安全型 = 能自在地表达需求，也能接受对方的独立。
+        // 给的例子：安全型 = 能自在地表达需求，也能接受对方的独立。
         String label = slots().get("secure");
         assertTrue("安全型描述应含「表达需求」", label.contains("表达需求"));
         assertTrue("安全型描述应含「独立」", label.contains("独立"));
@@ -95,7 +95,7 @@ public class OxAttachmentNamingTest {
 
     @Test
     public void noAcademicTermForDisorganized() {
-        // M-04：显示名不用学术词。原来叫「紊乱型」，现在叫「混乱型」。
+        // 显示名不用学术词。原来叫「紊乱型」，现在叫「混乱型」。
         String label = slots().get("disorganized");
         assertTrue("应是「混乱型」", label.startsWith("混乱型"));
         assertFalse("不该再叫「紊乱型」", label.contains("紊乱型"));
@@ -132,7 +132,7 @@ public class OxAttachmentNamingTest {
 
     @Test
     public void attachmentStillHighestPriority() {
-        // M-02 的优先级不能被 M-04 破坏。
+        // 的优先级不能被 破坏。
         assertEquals("依恋仍是最高优先级", 0,
                 OxPersonaConflict.rankOf(OxPersonaModule.ATTACHMENT));
     }

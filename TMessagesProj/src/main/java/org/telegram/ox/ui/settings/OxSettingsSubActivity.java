@@ -61,7 +61,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     /** I-05：执行记录改成独立页面，不再弹窗。 */
     public static final String PAGE_PLANLOG = "planlog";
 
-    /** M-08：人设设置页。 */
+    /** 人设设置页。 */
     public static final String PAGE_PERSONA = "persona";
     /** 2026-11-11：隐私子页（从账户组进）。 */
     public static final String PAGE_PRIVACY = "privacy";
@@ -172,7 +172,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         mist.play();
         // 雾时长 780ms，留一点余量再移除。
         //
-        // X-02：原来直接 postDelayed 900ms，Activity 销毁后照样执行，
+        // 原来直接 postDelayed 900ms，Activity 销毁后照样执行，
         // mistHost 已经是 null 或 detach 状态，removeView 会崩。
         // 存下 runnable 供 onDestroy 移除，执行时再判一次生命周期。
         mistCleanup = () -> {
@@ -182,7 +182,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
         mist.postDelayed(mistCleanup, 900);
     }
 
-    /** X-02：待执行的雾清理。onDestroy 时移除，避免销毁后回调。 */
+    /** 待执行的雾清理。onDestroy 时移除，避免销毁后回调。 */
     private Runnable mistCleanup;
     /** M5.2 / M5.3：子页选中的目标 Agent ID（优先取 Intent "agent_id"，支持页内切换）。 */
     @Nullable private String selectedSubAgentId;
@@ -1135,7 +1135,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     // 对话
     // ══════════════════════════════════════════════════════
     /**
-     * M-08：人设设置页——四块（行为 / 记忆 / 人设 / 记忆列表）。
+     * 人设设置页——四块（行为 / 记忆 / 人设 / 记忆列表）。
      *
      * <p>照 Chatbox {@code Agent & Memory} 的结构。顶部显示当前组合预览。
      *
@@ -1596,7 +1596,7 @@ public class OxSettingsSubActivity extends org.telegram.ox.ui.shell.OxMaterialAc
     }
 
     private void buildChat(@NonNull LinearLayout col) {
-        // M-08：人设设置入口。
+        // 人设设置入口。
         col.addView(groupTitle("人设"), titleLp());
         LinearLayout c0 = card();
         c0.addView(row("人设设置",

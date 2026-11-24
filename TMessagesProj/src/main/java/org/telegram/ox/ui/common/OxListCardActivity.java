@@ -1714,7 +1714,7 @@ public class OxListCardActivity extends org.telegram.ox.ui.shell.OxMaterialActiv
     /**
      * 附件描述文字（L03）。空表示没有附件。
      *
-     * <p>X-05：改成包私有 static，让测试直接调真实实现——
+     * <p>改成包私有 static，让测试直接调真实实现——
      * 原来测试复制了一份计数逻辑自己测，重构出问题测不出来。
      */
     @NonNull

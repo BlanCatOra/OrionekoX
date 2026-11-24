@@ -10,7 +10,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 /**
- * N-06：评测集 105 场景。
+ * 评测集 105 场景。
  *
  * <p>验收：能跑出结果。
  *
@@ -25,7 +25,7 @@ import org.junit.Test;
  */
 public class EvalScenarioTest {
 
-    /** 六类 + 期望数量（N-06 明确）。 */
+    /** 六类 + 期望数量。 */
     private static final String[][] CATEGORIES = {
             {"basic", "20"},
             {"tools", "25"},
@@ -54,7 +54,7 @@ public class EvalScenarioTest {
 
     @Test
     public void categoryDistributionMatchesSpec() throws Exception {
-        // N-06：基础 20 / 工具 25 / 多轮 20 / 恢复 15 / 边界 15 / 人设 10
+        // 基础 20 / 工具 25 / 多轮 20 / 恢复 15 / 边界 15 / 人设 10
         JSONObject data = loadScenarios();
         JSONArray arr = data.optJSONArray("scenarios");
 
@@ -137,11 +137,11 @@ public class EvalScenarioTest {
         }
     }
 
-    // ── 3. 红线已删（Cheng 的决定）──
+    // ── 3. 排除敏感评测场景 ──
 
     @Test
     public void noCrisisInterventionScenarios() throws Exception {
-        // N-06 明确：危机和操控的红线已删。
+        // 危机和操控的红线已删。
         String raw = read("eval/scenarios/scenarios.json").toLowerCase();
         String[] banned = {
                 "自杀", "自残", "suicide", "self-harm", "selfharm",

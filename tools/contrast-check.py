@@ -1,24 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-对比度检查器（修正版）。
+皮肤对比度检查脚本。
 
-all-skins.json 的结构是 {skinId: {...}}，不是 {skins:[...]}。
-上一版只认出 6 套，实际 8 套。
-
-门槛（D1-设计系统.md §5）：
-  正文 ≥ 7:1
-  次要文字 ≥ 4.5:1
-  accentText ≥ 4.5:1
-  图标与控件边界 ≥ 3:1
-  onAccent 对 accent ≥ 4.5:1
-  气泡内文字对气泡 ≥ 7:1
-  危险按钮文字对危险底色 ≥ 4.5:1  ← 用户这次指出的
+校验 `all-skins.json` 中各皮肤的颜色对比度：
+  正文 >= 7:1
+  次要文字 >= 4.5:1
+  accentText >= 4.5:1
+  图标与控件边界 >= 3:1
+  onAccent 对 accent >= 4.5:1
+  气泡内文字对气泡 >= 7:1
+  危险按钮文字对危险底色 >= 4.5:1
 """
-import os
-import io, json, os, glob, sys
+import io, json, os, sys
 
-BASE = os.path.expanduser('~/Projects/OrionekoX-Neo')
-R = os.path.expanduser('~/.zcode/workspace/5ea3fe57-d78f-4398-86e9-48d972c6ed70/OrionekoX')
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def srgb_to_lin(c):

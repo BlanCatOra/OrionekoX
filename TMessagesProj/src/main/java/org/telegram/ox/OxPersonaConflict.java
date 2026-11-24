@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * M-02：冲突矩阵与合成算法。
+ * 冲突矩阵与合成算法。
  *
  * <p>优先级（高 → 低）：
  * <pre>
@@ -106,14 +106,14 @@ public final class OxPersonaConflict {
         if (ia == ib) {
             return new Cell(a, b, Verdict.BOTH, "同一类，不冲突");
         }
-        // 依恋 vs 价值观：M-02 明确「依恋 > 价值观」
+        // 依恋 vs 价值观：明确「依恋 > 价值观」
         if (is(a, OxPersonaModule.ATTACHMENT) && is(b, OxPersonaModule.VALUES)) {
             return new Cell(a, b, Verdict.LEFT, "依恋 > 价值观");
         }
         if (is(a, OxPersonaModule.VALUES) && is(b, OxPersonaModule.ATTACHMENT)) {
             return new Cell(a, b, Verdict.RIGHT, "依恋 > 价值观");
         }
-        // 大五 vs MBTI：M-02 明确「大五 > MBTI」
+        // 大五 vs MBTI：明确「大五 > MBTI」
         if (is(a, OxPersonaModule.BIGFIVE) && is(b, OxPersonaModule.MBTI)) {
             return new Cell(a, b, Verdict.LEFT, "大五 > MBTI");
         }
@@ -188,7 +188,7 @@ public final class OxPersonaConflict {
     /**
      * 从 persona JSON 抽出模块 → 值集合，再调 {@link #compose(Map)}。
      *
-     * <p>这是 M-01 的 {@code OxPersonaModule.render} 的等价实现，
+     * <p>这是 的 {@code OxPersonaModule.render} 的等价实现，
      * 但走显式的 Map，方便测试和冲突检测。
      */
     @NonNull

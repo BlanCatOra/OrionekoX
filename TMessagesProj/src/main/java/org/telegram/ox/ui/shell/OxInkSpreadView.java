@@ -88,7 +88,7 @@ public final class OxInkSpreadView extends View {
 
     /** 停掉自循环：走本类自己的公开启停方法，不用反射。 */
     private void stopLoop() {
-        // X-08：原来 catch (Throwable ignored) 把异常全吞了，出错看不到。
+        // 原来 catch (Throwable ignored) 把异常全吞了，出错看不到。
         // setRunning 只是改字段 + invalidate，正常不会抛；真抛了说明状态
         // 已经坏了，必须留痕。
         try {

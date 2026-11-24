@@ -292,7 +292,7 @@ public class OxAgentStore {
     }
 
     /**
-     * M-03：只保存 persona，不碰 agentsMd。
+     * 只保存 persona，不碰 agentsMd。
      *
      * <p>用户手写的 AGENTS.md 不能被程序改——这是硬约束。
      * 这个方法只写 {@code agent.json} 里的 {@code persona} 字段，
@@ -519,7 +519,7 @@ public class OxAgentStore {
     /**
      * 写文件并 fsync。
      *
-     * <p>M-03：用同步写而不是 {@code SharedPreferences.apply()}——后者是异步的，
+     * <p>用同步写而不是 {@code SharedPreferences.apply()}——后者是异步的，
      * 进程被杀会丢数据（{@code OxGroupStore} 踩过这个坑）。这里连 fsync 一起做，
      * 掉电也不丢。
      */

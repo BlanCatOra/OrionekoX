@@ -159,12 +159,13 @@ public class OxV5PerfOpticsReleaseGateTest {
         assertFalse("release.sh 严禁再用 --clobber 覆盖已发布资产", releaseSh.contains("--clobber"));
         assertFalse("release.sh 严禁自动猜测首个在线设备", releaseSh.contains("awk 'NR>1"));
 
-        for (String task : new String[]{
-                "assembleAfatStandalone",
-                "assembleAfatArm64Standalone",
-                "assembleAfatDebug",
-                "assembleAfatArm64Debug"}) {
-            assertTrue("release.sh 必须构建 " + task, releaseSh.contains(task));
+        for (String step : new String[]{
+                "build apk --release",
+                "build apk --debug",
+                "--target-platform android-arm64",
+                "--target-platform android-arm64,android-x64",
+                "-PrequireReleaseSigning=true"}) {
+            assertTrue("release.sh 必须包含构建参数 " + step, releaseSh.contains(step));
         }
 
         assertFalse("publish-release.py 严禁含 --clobber", publishPy.contains("--clobber"));

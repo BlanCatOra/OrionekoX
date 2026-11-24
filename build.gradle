@@ -47,7 +47,7 @@ subprojects {
     }
 }
 
-// N-06：评测集任务。
+// 评测集任务。
 //
 // 跑 eval/tools/run.py，输出通过率报告。通过率低于 90% 则任务失败。
 // 用法：./gradlew runEval

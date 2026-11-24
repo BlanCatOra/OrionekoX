@@ -10,7 +10,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 /**
- * X-09：MCP stdio 持久化与崩溃恢复。
+ * MCP stdio 持久化与崩溃恢复。
  *
  * <p>验收：MCP stdio 持久化有单测；崩溃恢复路径被覆盖。
  *
@@ -125,7 +125,7 @@ public class OxMcpStdioPersistenceTest {
 
     @Test
     public void crashedProcessReportsNotAlive() throws Exception {
-        // X-09：进程崩溃 → alive() 返回 false → 调用方据此重建。
+        // 进程崩溃 → alive() 返回 false → 调用方据此重建。
         FakeProcess proc = new FakeProcess();
         OxStdioSession session = OxStdioSession.attach(proc);
         assertTrue("初始应活着", session.alive());
@@ -180,7 +180,7 @@ public class OxMcpStdioPersistenceTest {
         }
     }
 
-    // ── 3. 握手 + 持久化 + 重启恢复（X-09 完整路径）──
+    // ── 3. 握手 + 持久化 + 重启恢复（完整路径）──
 
     @Test
     public void handshakeThenPersistThenRestore() throws Exception {
@@ -251,7 +251,7 @@ public class OxMcpStdioPersistenceTest {
 
     @Test
     public void sessionReuseChecksAliveBeforeReuse() {
-        // X-09：OxMcpManager 复用会话前要检查 alive()——
+        // OxMcpManager 复用会话前要检查 alive()——
         // 死了就 remove + 重建。这条是源码级断言，防止有人删掉 alive() 检查。
         String src = read("TMessagesProj/src/main/java/org/telegram/ox/OxMcpManager.java");
         assertTrue("复用前应检查 alive()", src.contains("session.alive()"));

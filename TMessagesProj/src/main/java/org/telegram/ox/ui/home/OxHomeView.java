@@ -2192,7 +2192,7 @@ public class OxHomeView extends FrameLayout {
             styleRow(cards.getChildAt(i), surface, sunken, warm, accent);
         }
 
-        // 一次遍历搞定所有上色。
+        // 一次遍历完成所有上色。
         // 原来按 tag 分别 findAll 八次，每次都递归整棵树，
         // 15 张卡 × 8 次 = 120 次递归，切换皮肤时明显卡顿。
         styleTree(cards, surface, sunken, warm, accent,

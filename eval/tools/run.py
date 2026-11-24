@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""N-06：评测集运行器。
+"""评测集运行器。
 
-读 eval/scenarios/scenarios.json，对每个场景跑断言，输出通过率报告。
+读取 eval/scenarios/scenarios.json，对每个场景执行断言并输出通过率报告。
 
-**离线模式**（默认）：只校验场景结构完整性——不调模型。
-**在线模式**（--online）：调真实模型跑，需要配置 API。
+离线模式（默认）：仅校验场景结构完整性，不调用模型接口。
+在线模式（--online）：调用配置的模型接口执行评测。
 
 用法：
   python3 eval/tools/run.py              # 离线校验
-  python3 eval/tools/run.py --online     # 在线跑（需要 API）
+  python3 eval/tools/run.py --online     # 在线执行（需配置 API）
   python3 eval/tools/run.py --json       # 输出 JSON 报告
 
 退出码：0 = 通过率 ≥ 阈值，1 = 低于阈值，2 = 场景文件缺失
@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SCENARIOS = os.path.join(ROOT, "scenarios", "scenarios.json")
 
-# N-06：通过率低于 90% 则警告
+# 通过率低于 90% 则警告
 PASS_THRESHOLD = 0.90
 
 

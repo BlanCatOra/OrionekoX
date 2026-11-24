@@ -31,7 +31,7 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 
-    // N-01：androidTest 依赖。
+    // androidTest 依赖。
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test:rules:1.6.1'
@@ -95,7 +95,7 @@ android {
     // OxUI 不需要 libtmessages。P7 已把 jni/ 整体移出。
     // 终端 native 在 :TMessagesProj_Terminal 模块自己的 CMake 里构建。
 
-    // N-01：lint 配置。
+    // lint 配置。
     //
     // abortOnError true —— 有 error 就阻断构建（CI 靠这个卡合并）。
     // warningsAsErrors 不开：397 个 warning 里绝大多数是 Telegram 上游的
@@ -120,7 +120,7 @@ android {
     lintOptions {
         abortOnError true
         checkReleaseBuilds false
-        // N-01：baseline 记录存量问题，新代码不能引入新的。
+        // baseline 记录存量问题，新代码不能引入新的。
         //
         // 存量里 50 个 NewApi 分散在 16 个文件（OxStdioSession 的 9 个是
         // ProcessHandle，API 26；OxContainerManager 的 6 个是 Files/Path，
@@ -167,7 +167,7 @@ android {
 
         multiDexEnabled true
 
-        // N-01：androidTest 的 runner。
+        // androidTest 的 runner。
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -196,7 +196,7 @@ public final class OxRuntime {
         return h;
     }
 
-    /** 投到主线程。已在主线程则直接跑。 */
+    /** 投到主线程。已在主线程则直接执行。 */
     public static void runOnUi(@NonNull Runnable r) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             r.run();

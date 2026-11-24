@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * M-02：冲突矩阵与合成算法。
+ * 冲突矩阵与合成算法。
  *
  * <p>验收：矩阵里每个格子都有裁决；9 个例子逐条断言通过。
  */
@@ -48,7 +48,7 @@ public class OxPersonaConflictTest {
 
     @Test
     public void everyCellHasVerdict() {
-        // M-02 验收：矩阵里每个格子都有裁决。
+        // 矩阵里每个格子都有裁决。
         for (int i = 0; i < 5; i++) {
             for (int j = 0; j < 5; j++) {
                 OxPersonaConflict.Cell c = OxPersonaConflict.MATRIX[i][j];
@@ -72,7 +72,7 @@ public class OxPersonaConflictTest {
 
     @Test
     public void priorityOrderIsCorrect() {
-        // M-02：依恋 > 价值观 > 大五 > MBTI > 说话风格。
+        // 依恋 > 价值观 > 大五 > MBTI > 说话风格。
         assertEquals("依恋优先级最高", 0,
                 OxPersonaConflict.rankOf(OxPersonaModule.ATTACHMENT));
         assertEquals("价值观第二", 1,
@@ -177,7 +177,7 @@ public class OxPersonaConflictTest {
 
     @Test
     public void example9_composeEmptyIsEmpty() {
-        // 例 9：全空 → 空串（与 M-01 硬约束一致）
+        // 例 9：全空 → 空串（与 硬约束一致）
         assertEquals("null 应返回空串", "", OxPersonaConflict.compose(null));
         assertEquals("空 Map 应返回空串", "", OxPersonaConflict.compose(
                 new LinkedHashMap<>()));
@@ -189,7 +189,7 @@ public class OxPersonaConflictTest {
 
     @Test
     public void composeIsPureFunction() {
-        // M-02：同一输入必出同一字符串。
+        // 同一输入必出同一字符串。
         Map<String, List<String>> m = mods(
                 OxPersonaModule.MBTI, vals("INTJ"),
                 OxPersonaModule.STYLE, vals("terse"));
@@ -230,7 +230,7 @@ public class OxPersonaConflictTest {
 
     @Test
     public void composeFromJsonMatchesRender() throws Exception {
-        // M-02 的 composeFromJson 应与 M-01 的 render 等价。
+        // 的 composeFromJson 应与 的 render 等价。
         org.json.JSONObject p = new org.json.JSONObject();
         org.json.JSONObject slots = new org.json.JSONObject();
         org.json.JSONObject mbti = new org.json.JSONObject();

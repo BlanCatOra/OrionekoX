@@ -126,7 +126,7 @@ public class OxAccessibilityService extends AccessibilityService {
     /**
      * 手势注入需要 API 24（{@code GestureDescription} 是 24 才有的类）。
      *
-     * <p>N-01 lint 抓到 60 个 NewApi 错误都在这里：minSdk 是 23，但直接
+     * <p>lint 抓到 60 个 NewApi 错误都在这里：minSdk 是 23，但直接
      * new 了 24 的类。在 Android 6 上会 NoClassDefFoundError 直接崩。
      *
      * <p>API 23 上返回 false，调用方（OxBuiltinTools 的 tap/swipe 工具）

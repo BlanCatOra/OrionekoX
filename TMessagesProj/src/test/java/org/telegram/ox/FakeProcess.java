@@ -8,7 +8,7 @@ import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 
 /**
- * X-09：假的 {@link Process}，给 stdio 会话测试用。
+ * 假的 {@link Process}，给 stdio 会话测试用。
  *
  * <p>为什么不用真子进程：{@code OxStdioSession.start()} 要先有 proot 和
  * rootfs，容器没装就跑不了。但协议层（按行 JSON-RPC、超时、退出、清理）

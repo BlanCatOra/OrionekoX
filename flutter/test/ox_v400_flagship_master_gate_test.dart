@@ -25,7 +25,7 @@ import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 
 void main() {
-  group('v4.0.0 全站十四大核心页面 × 四套主题 × 360dp × 1.5x 大字旗舰零溢出总门禁', () {
+  group('v4.0.0 全站 14 个核心页面 × 四套主题 × 360dp × 1.5x 字号零溢出测试', () {
     final themes = <String, OxThemeTokens>{
       'paperInk': OxThemes.paperInk,
       'obsidianGlass': OxThemes.obsidianGlass,

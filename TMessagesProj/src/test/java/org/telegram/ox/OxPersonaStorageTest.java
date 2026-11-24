@@ -6,7 +6,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 /**
- * M-03：persona 存储方案。
+ * persona 存储方案。
  *
  * <p>验收：人设不污染 agentsMd；关掉后 agentsMd 原样。
  */
@@ -35,7 +35,7 @@ public class OxPersonaStorageTest {
 
     @Test
     public void personaFieldExists() {
-        // M-03：agent.json 新增可选字段 persona。
+        // agent.json 新增可选字段 persona。
         String s = agent();
         assertTrue("OxAgent 应有 persona 字段", s.contains("public JSONObject persona"));
         assertTrue("fromJson 应读 persona", s.contains("a.persona = o.optJSONObject(\"persona\")"));
@@ -51,7 +51,7 @@ public class OxPersonaStorageTest {
 
     @Test
     public void savePersonaDoesNotTouchAgentsMd() {
-        // M-03 硬约束：永远不写回 agentsMd。
+        // 硬约束：永远不写回 agentsMd。
         String s = store();
         int at = s.indexOf("public static void savePersona(");
         assertTrue("应有 savePersona", at > 0);
@@ -91,7 +91,7 @@ public class OxPersonaStorageTest {
 
     @Test
     public void writeFileUsesFsync() {
-        // M-03：用 commit() 而不是 apply()——同步写 + fsync。
+        // 用 commit() 而不是 apply()——同步写 + fsync。
         String s = store();
         int at = s.indexOf("private static void writeFile(");
         assertTrue("应有 writeFile", at > 0);
@@ -124,7 +124,7 @@ public class OxPersonaStorageTest {
 
     @Test
     public void storagePathIsAgentJson() {
-        // M-03：files/oxagents/<agentId>/agent.json
+        // files/oxagents/<agentId>/agent.json
         String s = store();
         assertTrue("应有 oxagents 目录", s.contains("oxagents"));
         assertTrue("应有 agent.json", s.contains("\"agent.json\""));
@@ -132,7 +132,7 @@ public class OxPersonaStorageTest {
 
     @Test
     public void personaStructureMatchesSpec() throws Exception {
-        // M-03 的结构：persona.slots.<类>.enabled
+        // 的结构：persona.slots.<类>.enabled
         org.json.JSONObject p = new org.json.JSONObject();
         org.json.JSONObject slots = new org.json.JSONObject();
         org.json.JSONObject mbti = new org.json.JSONObject();
@@ -154,7 +154,7 @@ public class OxPersonaStorageTest {
 
     @Test
     public void turningOffRestoresAgentsMd() throws Exception {
-        // M-03 验收：关掉后 agentsMd 原样。
+        // 关掉后 agentsMd 原样。
         String md = "# 用户手写的提示词\n\n这是我自己写的。";
         // 全关（persona = null）
         String out = OxPersonaModule.compose(md, null);

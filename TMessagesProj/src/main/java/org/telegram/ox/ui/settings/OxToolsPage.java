@@ -37,7 +37,7 @@ import java.util.Map;
  *   <li>每个 Agent 的工具策略覆盖（{@link OxAgent#toolsPolicy}）</li>
  * </ol>
  *
- * <p>策略三档：{@code auto} 直接跑、{@code ask} 每次问、{@code deny} 禁止。
+ * <p>策略三档：{@code auto} 直接执行、{@code ask} 每次问、{@code deny} 禁止。
  * 默认值来自工具自己声明的 {@link OxTool#defaultPolicy()}。
  *
  * <pre>
@@ -337,7 +337,7 @@ public class OxToolsPage extends org.telegram.ox.ui.shell.OxMaterialActivity {
     /**
      * G-09：列出全部内置工具，按策略分组。
      *
-     * <p>每组一个标题（直接跑 / 每次问 / 已禁止），下面每行是
+     * <p>每组一个标题（直接执行 / 每次问 / 已禁止），下面每行是
      * 「工具名 — 一句说明」。可滚动，工具再多也看得完。
      */
     @NonNull

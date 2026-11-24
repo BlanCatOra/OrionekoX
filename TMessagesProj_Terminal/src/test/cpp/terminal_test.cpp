@@ -55,7 +55,7 @@ int main(){
         assert(prctl(PR_SET_CHILD_SUBREAPER,0)==0);
     }std::cout<<"PASS stop reparented background jobs in the owned PTY session\n";
 
-    // N-02 / X-04：handle 无效时不能崩溃。
+    // handle 无效时不能崩溃。
     //
     // checkedTerminal 会抛 IOException 并返回 nullptr，调用方拿到 nullptr
     // 直接返回。这里用假 JNIEnv 验证「不崩溃」——真 JNIEnv 会真抛异常，
@@ -83,7 +83,7 @@ int main(){
         assert(!handleAlive(h));
     }std::cout<<"PASS invalid terminal handle is rejected without crashing\n";
 
-    // N-02：resize 到非法尺寸不该崩。
+    // resize 到非法尺寸不该崩。
     {
         Terminal t(6, 20, 20);
         feed(t, "hello");
