@@ -8,13 +8,10 @@ class OxOperitChatTools {
 
   final OxOperitPackageStore store;
   final OxToolRegistry registry;
-  static final _exportName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
-
-  static bool supports(OxInstalledOperitPackage package) =>
-      package.filename.toLowerCase().endsWith('.js') &&
-      package.package.tools.any(
-        (tool) => !tool.advice && _exportName.hasMatch(tool.name),
-      );
+  static bool supports(OxInstalledOperitPackage package) => package
+      .package
+      .tools
+      .any((tool) => OxOperitScriptRunner.canRun(package, tool));
 
   Iterable<OxToolSpec> _specsFor(String key) => registry.tools.where(
     (spec) =>
@@ -35,12 +32,11 @@ class OxOperitChatTools {
     }
     disable(package.key);
     for (final tool in package.package.tools) {
-      if (tool.advice || !_exportName.hasMatch(tool.name)) continue;
+      if (!OxOperitScriptRunner.canRun(package, tool)) continue;
       final binding = '${package.key}:${package.sourceDigest}:${tool.name}';
       final digest = OxHarnessDigest.sha256Hex(binding).substring(0, 16);
-      final label = tool.name.length <= 36
-          ? tool.name
-          : tool.name.substring(0, 36);
+      final alias = tool.name.replaceAll(RegExp('[^A-Za-z0-9_]'), '_');
+      final label = alias.length <= 36 ? alias : alias.substring(0, 36);
       registry.upsert(
         OxToolSpec(
           name: 'operit_${label}_$digest',
@@ -68,7 +64,7 @@ class OxOperitChatTools {
         parts.first,
         () => store.find(parts.first),
       );
-      if (parts.length != 3 || saved?.sourceDigest != parts[1]) {
+      if (parts.length < 3 || saved?.sourceDigest != parts[1]) {
         registry.remove(spec.name);
       }
     }
@@ -76,12 +72,13 @@ class OxOperitChatTools {
 
   Future<String> execute(OxToolSpec spec, Map<String, dynamic> args) async {
     final parts = spec.server.split(':');
-    final saved = parts.length == 3 ? store.find(parts[0]) : null;
+    final saved = parts.length >= 3 ? store.find(parts[0]) : null;
     if (saved == null || saved.sourceDigest != parts[1]) {
       throw const FormatException('工具包已移除或更改');
     }
+    final name = parts.skip(2).join(':');
     final tool = saved.package.tools
-        .where((tool) => tool.name == parts[2] && !tool.advice)
+        .where((tool) => tool.name == name && !tool.advice)
         .firstOrNull;
     if (tool == null) throw const FormatException('工具已移除');
     final missing = spec.requiredParameters

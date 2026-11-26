@@ -65,13 +65,24 @@ class OxFilePickerRuntime(private val activity: Activity) {
 
     private fun readOperitToolPackage(call: MethodCall, result: MethodChannel.Result) {
         Thread {
+            var temporary: File? = null
             try {
-                val path = call.argument<String>("path") ?: throw IllegalArgumentException("未选择工具包")
                 val names = call.argument<List<String>>("entries").orEmpty().toSet()
-                val picked = File(activity.cacheDir, "picked").canonicalFile
-                val source = File(path).canonicalFile
-                require(source.parentFile == picked && source.isFile && source.length() <= 16L * 1024 * 1024) {
-                    "无法读取所选工具包"
+                val archive = call.argument<ByteArray>("archive")
+                val source = if (archive != null) {
+                    require(archive.size in 1..16 * 1024 * 1024) { "工具包超过读取上限" }
+                    File.createTempFile("operit-", ".zip", activity.cacheDir).also {
+                        temporary = it
+                        it.writeBytes(archive)
+                    }
+                } else {
+                    val path = call.argument<String>("path") ?: throw IllegalArgumentException("未选择工具包")
+                    val picked = File(activity.cacheDir, "picked").canonicalFile
+                    File(path).canonicalFile.also { file ->
+                        require(file.parentFile == picked && file.isFile && file.length() <= 16L * 1024 * 1024) {
+                            "无法读取所选工具包"
+                        }
+                    }
                 }
                 require(names.size in 1..32) { "工具包子包数量超过上限" }
                 val documents = linkedMapOf<String, ByteArray>()
@@ -101,6 +112,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
             } catch (error: Exception) {
                 val message = if (error is IllegalArgumentException) error.message else "无法读取 ToolPkg 压缩包"
                 activity.runOnUiThread { result.error("OPERIT_TOOL_PACKAGE_READ_FAILED", message, null) }
+            } finally {
+                temporary?.delete()
             }
         }.start()
     }

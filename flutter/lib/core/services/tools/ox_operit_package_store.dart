@@ -42,7 +42,7 @@ class OxOperitPackageStore {
     final sourceDigest = OxHarnessDigest.sha256HexBytes(bytes);
     final package = await OxOperitToolPackageReader().read(
       file,
-      scriptBytes: bytes,
+      sourceBytes: bytes,
     );
     return (package: package, file: file, sourceDigest: sourceDigest);
   }
@@ -147,25 +147,24 @@ class OxOperitPackageStore {
     file.deleteSync();
   }
 
-  Future<String> readJavaScript(OxInstalledOperitPackage installed) async {
-    if (!installed.filename.toLowerCase().endsWith('.js')) {
-      throw const FormatException('试运行支持独立 JavaScript 工具');
-    }
+  Future<Uint8List> readSource(OxInstalledOperitPackage installed) async {
     final input = await _recordFile(installed.key).open();
     try {
       final prefix = await input.read(4);
       if (prefix.length != 4) throw const FormatException('工具包记录不完整');
       final offset = 4 + ByteData.sublistView(prefix).getUint32(0);
       final size = await input.length() - offset;
-      if (offset > 4 + _maxHeaderBytes || size < 1 || size > 2 * 1024 * 1024) {
-        throw const FormatException('JavaScript 文件大小无效');
+      if (offset > 4 + _maxHeaderBytes ||
+          size < 1 ||
+          size > OxFilePickerService.maxAttachmentBytes) {
+        throw const FormatException('工具包文件大小无效');
       }
       await input.setPosition(offset);
       final bytes = await input.read(size);
       if (OxHarnessDigest.sha256HexBytes(bytes) != installed.sourceDigest) {
         throw const FormatException('工具包已更改，请重新打开');
       }
-      return utf8.decode(bytes);
+      return bytes;
     } finally {
       await input.close();
     }

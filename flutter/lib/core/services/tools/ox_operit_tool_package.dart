@@ -35,14 +35,19 @@ class OxOperitToolPackageReader {
 
   Future<OxOperitToolPackage> read(
     OxPickedFile selected, {
-    Uint8List? scriptBytes,
+    Uint8List? sourceBytes,
   }) async {
     final filename = selected.name.toLowerCase();
-    if (filename.endsWith('.toolpkg')) return _readArchive(selected.path);
+    if (filename.endsWith('.toolpkg')) {
+      return _readArchive(
+        path: sourceBytes == null ? selected.path : null,
+        archive: sourceBytes,
+      );
+    }
     if (!filename.endsWith('.js') && !filename.endsWith('.ts')) {
       throw const FormatException('请选择 Operit 的 JS、TS 或 ToolPkg 文件');
     }
-    final bytes = scriptBytes ?? await _readScriptBytes(selected.path);
+    final bytes = sourceBytes ?? await _readScriptBytes(selected.path);
     if (bytes.length > _maxScriptBytes) {
       throw const FormatException('脚本超过 2 MB');
     }
@@ -62,46 +67,28 @@ class OxOperitToolPackageReader {
     return buffer.takeBytes();
   }
 
-  Future<OxOperitToolPackage> _readArchive(String path) async {
-    final root = await _readEntries(path, ['manifest.json', 'manifest.hjson']);
-    final content = root['manifest.json'] ?? root['manifest.hjson'];
-    if (content == null) {
-      throw const FormatException('工具包缺少 manifest.json 或 manifest.hjson');
-    }
-    final manifest = await _decodeManifest(utf8.decode(content));
+  Future<OxOperitToolPackage> _readArchive({
+    String? path,
+    Uint8List? archive,
+  }) async {
+    final manifest = await _readManifest(path: path, archive: archive);
     final id = _requiredName(manifest['toolpkg_id'], '工具包 ID');
-    final subpackages = _objects(manifest['subpackages']);
-    if (subpackages.length > 32) {
-      throw const FormatException('一次最多预览 32 个子包');
-    }
-    final paths = <String>{};
-    final ids = <String>{};
-    final scripts = <(String, String)>[];
-    for (final subpackage in subpackages) {
-      final subId = _requiredName(subpackage['id'], '子包 ID');
-      final entry = _requiredName(subpackage['entry'], '子包入口');
-      if (!ids.add(subId) ||
-          !paths.add(entry) ||
-          !entry.endsWith('.js') ||
-          entry.contains('\\') ||
-          entry
-              .split('/')
-              .any((part) => part.isEmpty || part == '.' || part == '..')) {
-        throw const FormatException('工具包包含无效或重复的子包入口');
-      }
-      scripts.add((subId, entry));
-    }
-    final documents = paths.isEmpty
+    final scripts = _subpackageEntries(manifest);
+    final documents = scripts.isEmpty
         ? const <String, Uint8List>{}
-        : await _readEntries(path, paths.toList());
+        : await _readEntries(
+            scripts.values.toList(),
+            path: path,
+            archive: archive,
+          );
     final tools = <OxOperitTool>[];
-    for (final (subId, entry) in scripts) {
-      final source = documents[entry];
-      if (source == null) throw FormatException('子包缺少入口文件：$entry');
+    for (final row in scripts.entries) {
+      final source = documents[row.value];
+      if (source == null) throw FormatException('子包缺少入口文件：${row.value}');
       tools.addAll(
         _parseTools(
           await _decodeManifest(_scriptMetadata(utf8.decode(source))),
-          prefix: subId,
+          prefix: row.key,
         ),
       );
       if (tools.length > 200) throw const FormatException('工具包超过 200 个工具');
@@ -114,14 +101,72 @@ class OxOperitToolPackageReader {
     );
   }
 
-  Future<Map<String, Uint8List>> _readEntries(
-    String path,
-    List<String> entries,
+  Future<String> readSubpackageScript(
+    Uint8List archive,
+    String subpackage,
   ) async {
+    final manifest = await _readManifest(archive: archive);
+    final entry = _subpackageEntries(manifest)[subpackage];
+    if (entry == null) throw const FormatException('工具包缺少所选子包');
+    final documents = await _readEntries([entry], archive: archive);
+    final source = documents[entry];
+    if (source == null) throw FormatException('子包缺少入口文件：$entry');
+    return utf8.decode(source);
+  }
+
+  Future<Map<String, dynamic>> _readManifest({
+    String? path,
+    Uint8List? archive,
+  }) async {
+    final root = await _readEntries(
+      ['manifest.json', 'manifest.hjson'],
+      path: path,
+      archive: archive,
+    );
+    final content = root['manifest.json'] ?? root['manifest.hjson'];
+    if (content == null) {
+      throw const FormatException('工具包缺少 manifest.json 或 manifest.hjson');
+    }
+    return _decodeManifest(utf8.decode(content));
+  }
+
+  static Map<String, String> _subpackageEntries(Map<String, dynamic> manifest) {
+    final subpackages = _objects(manifest['subpackages']);
+    if (subpackages.length > 32) {
+      throw const FormatException('一次最多预览 32 个子包');
+    }
+    final paths = <String>{};
+    final scripts = <String, String>{};
+    for (final subpackage in subpackages) {
+      final subId = _requiredName(subpackage['id'], '子包 ID');
+      final entry = _requiredName(subpackage['entry'], '子包入口');
+      if (scripts.containsKey(subId) ||
+          !paths.add(entry) ||
+          !entry.endsWith('.js') ||
+          entry.contains('\\') ||
+          entry
+              .split('/')
+              .any((part) => part.isEmpty || part == '.' || part == '..')) {
+        throw const FormatException('工具包包含无效或重复的子包入口');
+      }
+      scripts[subId] = entry;
+    }
+    return scripts;
+  }
+
+  Future<Map<String, Uint8List>> _readEntries(
+    List<String> entries, {
+    String? path,
+    Uint8List? archive,
+  }) async {
     try {
       return await _channel.invokeMapMethod<String, Uint8List>(
             'readOperitToolPackage',
-            {'path': path, 'entries': entries},
+            {
+              'path': ?path,
+              'archive': ?archive,
+              'entries': entries,
+            },
           ) ??
           const {};
     } on MissingPluginException {

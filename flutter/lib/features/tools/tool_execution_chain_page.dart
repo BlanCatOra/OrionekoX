@@ -500,7 +500,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                           maxLines: 3, overflow: TextOverflow.ellipsis),
                     if (tool.parameters.isNotEmpty)
                       Text(tool.parameters.join(' · '), style: t.typography.bodyMuted),
-                    if (runnable != null && !tool.advice)
+                    if (runnable != null && OxOperitScriptRunner.canRun(runnable, tool))
                       OxButton(
                         label: '试运行',
                         tone: OxButtonTone.secondary,
@@ -517,7 +517,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
   Future<void> _openSavedOperitPackage(OxInstalledOperitPackage installed) async {
     final canRun = Theme.of(context).platform == TargetPlatform.android &&
-        installed.filename.toLowerCase().endsWith('.js');
+        OxOperitChatTools.supports(installed);
     if (!await _showOperitPackage(installed.package, action: '移除工具包',
           runnable: canRun ? installed : null) || !mounted) {
       return;
