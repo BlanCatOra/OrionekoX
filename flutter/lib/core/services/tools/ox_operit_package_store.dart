@@ -13,6 +13,7 @@ typedef OxOperitPackageDraft = ({
 });
 
 const _packageIndexVersion = 1;
+typedef _FileStamp = (DateTime, DateTime, int);
 
 class OxInstalledOperitPackage {
   const OxInstalledOperitPackage({
@@ -28,6 +29,7 @@ class OxInstalledOperitPackage {
   final String filename;
   final String sourceDigest;
   final int indexVersion;
+  bool get needsIndexUpdate => indexVersion < _packageIndexVersion;
 }
 
 /// 每个工具包用独立文件保存。文件头记录预览内容，其后保留原始文件的字节。
@@ -40,6 +42,7 @@ class OxOperitPackageStore {
   static const _maxHeaderBytes = 4 * 1024 * 1024;
   static final _keyPattern = RegExp(r'^[a-f0-9]{64}$');
   final Directory _directory;
+  final _indexUpdates = <(String, String), Future<OxInstalledOperitPackage?>>{};
 
   Future<OxOperitPackageDraft> prepare(OxPickedFile file) async {
     final bytes = await _readSource(file);
@@ -59,7 +62,11 @@ class OxOperitPackageStore {
       final key = entity.uri.pathSegments.last.split('.').first;
       if (!_keyPattern.hasMatch(key)) continue;
       try {
-        installed.add(await _readForListing(entity, key));
+        final record = _readRecord(entity, key);
+        final current = record.needsIndexUpdate
+            ? await refreshIndex(key, record.sourceDigest) ?? find(key)
+            : record;
+        if (current != null) installed.add(current);
       } on Exception {
         continue;
       } on TypeError {
@@ -69,16 +76,40 @@ class OxOperitPackageStore {
     return installed..sort((a, b) => a.package.name.compareTo(b.package.name));
   }
 
-  Future<OxInstalledOperitPackage> _readForListing(
-    File file,
+  /// 列表与聊天可同时请求同一版索引，共用一次读取、校验和写入。
+  Future<OxInstalledOperitPackage?> refreshIndex(String key, String digest) {
+    final binding = (key, digest);
+    return _indexUpdates.putIfAbsent(
+      binding,
+      () => _updateIndex(key, digest).whenComplete(() {
+        _indexUpdates.remove(binding);
+      }),
+    );
+  }
+
+  Future<OxInstalledOperitPackage?> _updateIndex(
     String key,
+    String digest,
   ) async {
-    final saved = _readRecord(file, key);
-    if (saved.indexVersion >= _packageIndexVersion) return saved;
+    final saved = find(key);
+    if (saved == null ||
+        saved.sourceDigest != digest ||
+        !saved.needsIndexUpdate) {
+      return saved;
+    }
+    final Uint8List bytes;
+    final _FileStamp stamp;
     try {
-      final bytes = await readSource(saved);
+      stamp = _fileStamp(_recordFile(saved.key));
+      bytes = await readSource(saved);
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return find(saved.key);
+    }
+    try {
       final source = OxPickedFile(
-        path: file.path,
+        path: _recordFile(saved.key).path,
         name: saved.filename,
         sizeBytes: bytes.length,
       );
@@ -91,13 +122,19 @@ class OxOperitPackageStore {
         package: package,
         sourceDigest: saved.sourceDigest,
       );
-      if (keyFor(draft) == key) {
-        await _write(draft, bytes, replaceDigest: saved.sourceDigest);
+      if (keyFor(draft) == saved.key) {
+        final valid = await _write(
+          draft,
+          bytes,
+          replaceDigest: saved.sourceDigest,
+          indexedAt: stamp,
+        );
+        if (!valid) return null;
       }
     } on Exception {
       // 归档读取器不可用或索引写入失败时，保留已有清单。
     }
-    return _readRecord(file, key);
+    return find(saved.key);
   }
 
   String keyFor(OxOperitPackageDraft draft) {
@@ -118,10 +155,11 @@ class OxOperitPackageStore {
     await _write(draft, bytes, replaceDigest: replaceDigest);
   }
 
-  Future<void> _write(
+  Future<bool> _write(
     OxOperitPackageDraft draft,
     Uint8List bytes, {
     required String? replaceDigest,
+    _FileStamp? indexedAt,
   }) async {
     final package = draft.package;
     final key = keyFor(draft);
@@ -168,6 +206,24 @@ class OxOperitPackageStore {
       } finally {
         await output.close();
       }
+      if (indexedAt != null) {
+        final now = _fileStamp(target);
+        if (now != indexedAt) {
+          final changed = find(key);
+          if (changed == null ||
+              changed.sourceDigest != replaceDigest ||
+              !changed.needsIndexUpdate) {
+            return true;
+          }
+          // 文件在解包期间被改写。原始字节仍匹配才可用暂存的索引替换它。
+          try {
+            await readSource(changed);
+          } on FormatException {
+            return false;
+          }
+          if (_fileStamp(target) != now) return false;
+        }
+      }
       // 检查和替换在同一个同步段完成，防止旧确认覆盖更新后的包。
       final current = target.existsSync() ? _readRecord(target, key) : null;
       if (current?.sourceDigest != replaceDigest) {
@@ -179,9 +235,15 @@ class OxOperitPackageStore {
               current.filename == draft.file.name)) {
         stage.renameSync(target.path);
       }
+      return true;
     } finally {
       await temporary.delete(recursive: true);
     }
+  }
+
+  static _FileStamp _fileStamp(File file) {
+    final stat = file.statSync();
+    return (stat.modified, stat.changed, stat.size);
   }
 
   Future<void> remove(OxInstalledOperitPackage installed) async {

@@ -2852,6 +2852,36 @@ class OxChatRuntimeController extends ChangeNotifier {
         var streamDone = false;
         var streamFailed = false;
 
+        final providers = _appProviders;
+        while (providers != null &&
+            (providers.operitChatTools?.hasLegacyPackages ?? false)) {
+          final agent = providers.activeAgentById(toolContext.agentId);
+          final preparation = agent == null || !agent.allowsAppToolCalls
+              ? null
+              : providers.operitChatTools?.prepareDeclarations(
+                  agent.disabledTools,
+                );
+          if (preparation == null) break;
+          await preparation;
+          if (!_ownsSseOperation(
+            operation: operation,
+            reqToken: reqToken,
+            sessionId: sessionId,
+            reply: reply,
+          )) {
+            return;
+          }
+          if (providers.activeAgentById(toolContext.agentId) == null) {
+            _finishSseError(
+              operation: operation,
+              reqToken: reqToken,
+              sessionId: sessionId,
+              reply: reply,
+              error: '此会话的 Agent 已不可用，请重新选择 Agent。',
+            );
+            return;
+          }
+        }
         final declarations = _toolDeclarations(toolContext.agentId);
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',

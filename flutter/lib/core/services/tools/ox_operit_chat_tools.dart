@@ -4,13 +4,49 @@ import 'package:orionekox/core/services/tools/ox_operit_script_runner.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 class OxOperitChatTools {
-  const OxOperitChatTools(this.store, this.registry);
+  OxOperitChatTools(this.store, this.registry);
 
   final OxOperitPackageStore store;
   final OxToolRegistry registry;
+  final _pendingDigests = <String, String>{};
+  bool get hasLegacyPackages => _pendingDigests.isNotEmpty;
+
+  /// 只有本次声明用到旧索引时，发送方才需要等待。
+  Future<void>? prepareDeclarations(Set<String> disabledTools) {
+    if (_pendingDigests.isEmpty) return null;
+    for (final spec in registry.availableTo(disabledTools)) {
+      if (spec.source != OxToolSource.operit) continue;
+      final parts = spec.server.split(':');
+      if (parts.length >= 3 && _pendingDigests[parts.first] == parts[1]) {
+        return _preparePackage(parts.first, parts[1]);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _preparePackage(String key, String digest) async {
+    final current = await store.refreshIndex(key, digest);
+    if (_pendingDigests[key] != digest) return;
+    _pendingDigests.remove(key);
+    if (current != null && current.sourceDigest == digest) {
+      _refreshToolMetadata([current]);
+    } else {
+      for (final spec in _specsFor(key)) {
+        if (spec.server.startsWith('$key:$digest:')) {
+          registry.remove(spec.name);
+        }
+      }
+    }
+  }
 
   Future<List<OxInstalledOperitPackage>> listPackages() async {
     final packages = await store.list();
+    for (final saved in packages) {
+      if (!saved.needsIndexUpdate &&
+          _pendingDigests[saved.key] == saved.sourceDigest) {
+        _pendingDigests.remove(saved.key);
+      }
+    }
     _refreshToolMetadata(packages);
     return packages;
   }
@@ -63,6 +99,9 @@ class OxOperitChatTools {
       for (final spec in _specsFor(package.key)) spec.server: spec,
     };
     forget(package.key);
+    if (package.needsIndexUpdate) {
+      _pendingDigests[package.key] = package.sourceDigest;
+    }
     for (final tool in package.package.tools) {
       if (!OxOperitScriptRunner.canRun(package, tool)) continue;
       final binding = '${package.key}:${package.sourceDigest}:${tool.name}';
@@ -90,12 +129,14 @@ class OxOperitChatTools {
 
   /// 移除已安装版本时撤下注册信息及该版本的授权策略。
   void forget(String key) {
+    _pendingDigests.remove(key);
     for (final spec in _specsFor(key)) {
       registry.remove(spec.name);
     }
   }
 
   void prune() {
+    _pendingDigests.clear();
     final checked = <String, OxInstalledOperitPackage?>{};
     for (final spec in registry.tools) {
       if (spec.source != OxToolSource.operit) continue;
@@ -106,6 +147,8 @@ class OxOperitChatTools {
       );
       if (parts.length < 3 || saved?.sourceDigest != parts[1]) {
         registry.remove(spec.name);
+      } else if (saved != null && saved.needsIndexUpdate) {
+        _pendingDigests[saved.key] = saved.sourceDigest;
       }
     }
     _refreshToolMetadata(checked.values.nonNulls);
