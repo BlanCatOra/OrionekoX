@@ -152,6 +152,7 @@ class OxHomeApp {
   }
 
   OxHomeApp copyWith({
+    String? id,
     String? title,
     String? preset,
     int? span,
@@ -162,7 +163,7 @@ class OxHomeApp {
     bool? deliverToAgent,
   }) {
     return OxHomeApp(
-      id: id,
+      id: id ?? this.id,
       type: type,
       title: title ?? this.title,
       preset: preset ?? this.preset,
@@ -452,8 +453,9 @@ class OxHomeAppsStore {
     );
   }
 
+  /// 编辑中的全局写盘继续使用已保存的布局。
   Map<String, dynamic> toJson() => {
-        'apps': _apps.map((a) => a.toJson()).toList(),
+        'apps': (_snapshot ?? _apps).map((a) => a.toJson()).toList(),
         'petEvents': _petEvents.map((e) => e.toJson()).toList(),
       };
 
@@ -466,10 +468,15 @@ class OxHomeAppsStore {
 
     final rawApps = json['apps'];
     if (rawApps is List) {
+      final ids = <String>{};
       for (final item in rawApps) {
-        if (item is Map) {
-          _apps.add(OxHomeApp.fromJson(Map<String, dynamic>.from(item)));
+        if (item is! Map) continue;
+        final app = OxHomeApp.fromJson(Map<String, dynamic>.from(item));
+        var id = app.id;
+        while (id.isEmpty || !ids.add(id)) {
+          id = OxHomeApp._nextId();
         }
+        _apps.add(id == app.id ? app : app.copyWith(id: id));
       }
     }
 

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -40,7 +42,20 @@ class OxV4AppsDeskPage extends StatefulWidget {
   State<OxV4AppsDeskPage> createState() => _OxV4AppsDeskPageState();
 }
 
-class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
+class _DeskCardDrag {
+  _DeskCardDrag(this.id, this.sourceSize, {required this.startedInEditMode});
+
+  final String id;
+  final Size sourceSize;
+  final bool startedInEditMode;
+  Offset? pointer;
+  Offset? lastCollision;
+  String? candidateId;
+  int? previewIndex;
+}
+
+class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
+    with SingleTickerProviderStateMixin {
   static const List<String> _weekdaysShort = <String>[
     '一',
     '二',
@@ -66,9 +81,13 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
   int _weekOffset = 0;
   bool _calendarExpanded = false;
   bool _addTrayOpen = false;
-  int? _draggingIndex;
-  int? _hoverIndex;
-  Offset _dragVelocity = Offset.zero;
+  final _deskScroll = ScrollController();
+  final _deskViewport = GlobalKey();
+  final _tileKeys = <String, GlobalKey>{};
+  final _drag = ValueNotifier<_DeskCardDrag?>(null);
+  late final Ticker _edgeScroll;
+  Duration _lastScrollTick = Duration.zero;
+  Timer? _collisionTimer;
   Offset? _petDragStart;
   String? _bouncingPetId;
 
@@ -86,6 +105,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     final today = _todayNoon;
     _selectedDate = today;
     _focusedMonth = DateTime(today.year, today.month, 1);
+    _edgeScroll = createTicker(_scrollDuringDrag);
     widget.providers.addListener(_onChanged);
   }
 
@@ -101,11 +121,17 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
   @override
   void dispose() {
     widget.providers.removeListener(_onChanged);
+    _collisionTimer?.cancel();
+    _edgeScroll.dispose();
+    _deskScroll.dispose();
+    _drag.dispose();
     super.dispose();
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (!_store.isEditing && _drag.value != null) _clearDrag();
+    setState(() {});
   }
 
   void _persistAndRefresh() {
@@ -134,6 +160,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
 
   void _saveEditMode() {
     if (!_store.isEditing) return;
+    _clearDrag();
     _store.saveEdit();
     _addTrayOpen = false;
     _persistAndRefresh();
@@ -142,10 +169,183 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
 
   void _cancelEditMode() {
     if (!_store.isEditing) return;
+    _clearDrag();
     _store.cancelEdit();
     _addTrayOpen = false;
     if (mounted) setState(() {});
     OxToast.show(context, '已取消编辑并恢复原布局', tone: OxToastTone.info);
+  }
+
+  List<OxHomeApp> get _displayedApps {
+    final apps = _store.apps;
+    final drag = _drag.value;
+    final to = drag?.previewIndex;
+    if (drag == null || to == null) return apps;
+    final from = apps.indexWhere((app) => app.id == drag.id);
+    if (from == -1 || from == to) return apps;
+    final preview = List<OxHomeApp>.of(apps);
+    final source = preview.removeAt(from);
+    preview.insert(to.clamp(0, preview.length), source);
+    return preview;
+  }
+
+  RenderBox? _layoutBox(GlobalKey? key) {
+    final render = key?.currentContext?.findRenderObject();
+    return render is RenderBox && render.attached && render.hasSize
+        ? render
+        : null;
+  }
+
+  Rect? _globalBounds(GlobalKey? key) {
+    final box = _layoutBox(key);
+    if (box == null) return null;
+    return Rect.fromPoints(
+      box.localToGlobal(Offset.zero),
+      box.localToGlobal(box.size.bottomRight(Offset.zero)),
+    );
+  }
+
+  void _startDrag(String id) {
+    if (_drag.value != null) return;
+    final box = _layoutBox(_tileKeys[id]);
+    if (box == null) return;
+    final editing = _store.isEditing;
+    if (!editing) _store.beginEdit();
+    setState(() {
+      _drag.value = _DeskCardDrag(id, box.size, startedInEditMode: editing);
+    });
+    OxHaptics.trigger(
+      OxHapticKind.success,
+      enabled: OxMotionScope.of(context).hapticsEnabled,
+    );
+  }
+
+  void _updateDrag(String id, Offset pointer) {
+    final drag = _drag.value;
+    if (drag == null || drag.id != id) return;
+    drag.pointer = pointer;
+    _considerCollision(drag);
+    if (_edgeSpeed(pointer) == 0) {
+      _edgeScroll.stop();
+    } else if (!_edgeScroll.isActive) {
+      _lastScrollTick = Duration.zero;
+      _edgeScroll.start();
+    }
+  }
+
+  Offset _inDeskCoordinates(Offset pointer) =>
+      pointer.translate(0, _deskScroll.hasClients ? _deskScroll.offset : 0);
+
+  String? _targetAt(_DeskCardDrag drag) {
+    final pointer = drag.pointer;
+    if (pointer == null ||
+        !(_globalBounds(_deskViewport)?.contains(pointer) ?? false)) {
+      return null;
+    }
+    for (final app in _displayedApps) {
+      if (app.id == drag.id) continue;
+      final bounds = _globalBounds(_tileKeys[app.id]);
+      if (bounds?.deflate(10).contains(pointer) ?? false) return app.id;
+    }
+    return null;
+  }
+
+  void _considerCollision(_DeskCardDrag drag) {
+    final pointer = drag.pointer!;
+    final last = drag.lastCollision;
+    // 以手指在桌面内容中的相对位移触发下一次换位，包含边缘滚动的距离。
+    final target =
+        last == null || (_inDeskCoordinates(pointer) - last).distance >= 12
+        ? _targetAt(drag)
+        : null;
+    if (target == drag.candidateId) return;
+    _collisionTimer?.cancel();
+    drag.candidateId = target;
+    if (target == null) return;
+    _collisionTimer = Timer(const Duration(milliseconds: 80), () {
+      if (!mounted || _drag.value != drag) return;
+      drag.candidateId = null;
+      if (_targetAt(drag) != target) return;
+      final index = _displayedApps.indexWhere((app) => app.id == target);
+      if (index < 0) return;
+      setState(() {
+        drag.previewIndex = index;
+        drag.lastCollision = _inDeskCoordinates(drag.pointer!);
+      });
+      OxHaptics.trigger(
+        OxHapticKind.select,
+        enabled: OxMotionScope.of(context).hapticsEnabled,
+      );
+    });
+  }
+
+  double _edgeSpeed(Offset pointer) {
+    final viewport = _globalBounds(_deskViewport);
+    if (viewport == null || !viewport.contains(pointer)) return 0;
+    final band = math.min(52.0, viewport.height / 4);
+    final top = (1 - (pointer.dy - viewport.top) / band).clamp(0.0, 1.0);
+    final bottom = (1 - (viewport.bottom - pointer.dy) / band).clamp(0.0, 1.0);
+    return (bottom - top) * 460;
+  }
+
+  void _scrollDuringDrag(Duration elapsed) {
+    final drag = _drag.value;
+    if (drag == null || drag.pointer == null || !_deskScroll.hasClients) {
+      _edgeScroll.stop();
+      return;
+    }
+    final seconds = ((elapsed - _lastScrollTick).inMicroseconds / 1000000)
+        .clamp(0.0, 0.033);
+    _lastScrollTick = elapsed;
+    if (seconds == 0) return;
+    final position = _deskScroll.position;
+    final next = (position.pixels + _edgeSpeed(drag.pointer!) * seconds).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (next == position.pixels) {
+      _edgeScroll.stop();
+      return;
+    }
+    _deskScroll.jumpTo(next);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _drag.value == drag) _considerCollision(drag);
+    });
+  }
+
+  void _finishDrag(String id, {bool dropped = false}) {
+    if (!mounted) return;
+    final drag = _drag.value;
+    if (drag == null || id != drag.id) return;
+    setState(() {
+      final pointer = drag.pointer;
+      final validDrop =
+          dropped &&
+          pointer != null &&
+          (_globalBounds(_deskViewport)?.contains(pointer) ?? false) &&
+          _displayedApps.any(
+            (app) =>
+                _globalBounds(_tileKeys[app.id])
+                    ?.inflate(4)
+                    .contains(pointer) ??
+                false,
+          );
+      if (validDrop) {
+        final apps = _store.apps;
+        final from = apps.indexWhere((app) => app.id == id);
+        final target = _targetAt(drag);
+        final to =
+            drag.previewIndex ?? apps.indexWhere((app) => app.id == target);
+        if (from >= 0 && to >= 0) _store.moveTo(from: from, to: to);
+      }
+      _clearDrag();
+    });
+  }
+
+  void _clearDrag() {
+    _collisionTimer?.cancel();
+    _edgeScroll.stop();
+    _drag.value = null;
   }
 
   void _addPresetApp(OxHomeAppType type) {
@@ -195,67 +395,75 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final media = MediaQuery.of(context);
-    final bottomPad = media.padding.bottom + 28.0;
-    final apps = _store.apps;
+    final motion = OxMotionScope.of(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom + 28.0;
+    final apps = _displayedApps;
+    final ids = apps.map((app) => app.id).toSet();
+    _tileKeys.removeWhere((id, _) => !ids.contains(id));
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            t.spacing.pageHorizontal,
-            14,
-            t.spacing.pageHorizontal,
-            bottomPad,
-          ),
-          children: [
-            _buildDeskHeader(t),
-            OxAnimatedSize(
-              duration: OxMotionScope.of(context)
-                  .scale(OxMotionSpec.enterDuration),
-              curve: OxMotionSpec.enterCurve,
-              alignment: Alignment.topCenter,
-              child: AnimatedSwitcher(
-                duration: OxMotionScope.of(context)
-                    .scale(OxMotionSpec.enterDuration),
+        child: DragTarget<String>(
+          key: _deskViewport,
+          onWillAcceptWithDetails: (details) =>
+              ids.contains(details.data) &&
+              (_drag.value == null || _drag.value!.id == details.data),
+          onAcceptWithDetails: (details) =>
+              _finishDrag(details.data, dropped: true),
+          builder: (context, _, _) => ListView(
+            controller: _deskScroll,
+            padding: EdgeInsets.fromLTRB(
+              t.spacing.pageHorizontal,
+              14,
+              t.spacing.pageHorizontal,
+              bottomPad,
+            ),
+            children: [
+              _buildDeskHeader(t),
+              OxAnimatedSize(
+                duration: motion.scale(OxMotionSpec.enterDuration),
+                curve: OxMotionSpec.enterCurve,
+                alignment: Alignment.topCenter,
+                child: AnimatedSwitcher(
+                  duration: motion.scale(OxMotionSpec.enterDuration),
+                  switchInCurve: OxMotionSpec.enterCurve,
+                  switchOutCurve: OxMotionSpec.exitCurve,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
+                      alignment: Alignment.topRight,
+                      child: child,
+                    ),
+                  ),
+                  child: _addTrayOpen
+                      ? Padding(
+                          key: const ValueKey<bool>(true),
+                          padding: const EdgeInsets.only(top: 12),
+                          child: _buildAddWidgetSheet(t),
+                        )
+                      : const SizedBox.shrink(key: ValueKey<bool>(false)),
+                ),
+              ),
+              const SizedBox(height: 14),
+              AnimatedSwitcher(
+                duration: motion.scale(OxMotionSpec.inPageMoveDuration),
                 switchInCurve: OxMotionSpec.enterCurve,
                 switchOutCurve: OxMotionSpec.exitCurve,
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
-                    alignment: Alignment.topRight,
-                    child: child,
-                  ),
-                ),
-                child: _addTrayOpen
-                    ? Padding(
-                        key: const ValueKey<bool>(true),
-                        padding: const EdgeInsets.only(top: 12),
-                        child: _buildAddWidgetSheet(t),
+                child: apps.isEmpty
+                    ? KeyedSubtree(
+                        key: const ValueKey<String>('desk_empty'),
+                        child: _buildEmptyDesk(t),
                       )
-                    : const SizedBox.shrink(key: ValueKey<bool>(false)),
+                    : KeyedSubtree(
+                        key: const ValueKey<String>('desk_grid'),
+                        child: _buildBentoGrid(t, apps),
+                      ),
               ),
-            ),
-            const SizedBox(height: 14),
-            AnimatedSwitcher(
-              duration: OxMotionScope.of(context)
-                  .scale(OxMotionSpec.inPageMoveDuration),
-              switchInCurve: OxMotionSpec.enterCurve,
-              switchOutCurve: OxMotionSpec.exitCurve,
-              child: apps.isEmpty
-                  ? KeyedSubtree(
-                      key: const ValueKey<String>('desk_empty'),
-                      child: _buildEmptyDesk(t),
-                    )
-                  : KeyedSubtree(
-                      key: const ValueKey<String>('desk_grid'),
-                      child: _buildBentoGrid(context, t, apps),
-                    ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -548,11 +756,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     );
   }
 
-  Widget _buildBentoGrid(
-    BuildContext context,
-    OxThemeTokens t,
-    List<OxHomeApp> apps,
-  ) {
+  Widget _buildBentoGrid(OxThemeTokens t, List<OxHomeApp> apps) {
     return LayoutBuilder(
       builder: (context, constraints) {
         const gap = 10.0;
@@ -567,13 +771,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             rows.add(
               SizedBox(
                 width: totalW,
-                child: _buildInteractiveWidgetTile(
-                  context,
-                  t,
-                  current,
-                  i,
-                  tileWidth: totalW,
-                ),
+                child: _buildInteractiveWidgetTile(context, t, current, i),
               ),
             );
             i += 1;
@@ -593,7 +791,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         t,
                         current,
                         leftIdx,
-                        tileWidth: halfW,
                       ),
                     ),
                     const SizedBox(width: gap),
@@ -604,7 +801,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         t,
                         rightApp,
                         rightIdx,
-                        tileWidth: halfW,
                       ),
                     ),
                   ],
@@ -618,13 +814,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 alignment: Alignment.centerLeft,
                 child: SizedBox(
                   width: halfW,
-                  child: _buildInteractiveWidgetTile(
-                    context,
-                    t,
-                    current,
-                    i,
-                    tileWidth: halfW,
-                  ),
+                  child: _buildInteractiveWidgetTile(context, t, current, i),
                 ),
               ),
             );
@@ -636,8 +826,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
         }
 
         return OxAnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
+          duration: OxMotionScope.of(context)
+              .scale(const Duration(milliseconds: 220)),
+          alignment: Alignment.topCenter,
+          curve: OxMotionSpec.enterCurve,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: rows,
@@ -651,120 +843,104 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     BuildContext context,
     OxThemeTokens t,
     OxHomeApp app,
-    int index, {
-    required double tileWidth,
-  }) {
+    int index,
+  ) {
     final editing = _store.isEditing;
-    final isHovered = _hoverIndex == index && _draggingIndex != null;
-    final isDragging = _draggingIndex == index;
+    final dragging = _drag.value;
+    final card = _buildStyledWidgetSurface(context, t, app, editing: editing);
+    final child = editing
+        ? IgnorePointer(ignoring: dragging != null, child: card)
+        : OxFadeSlideIn(
+            key: ValueKey<String>('desk_fade_${app.id}'),
+            delay: Duration(milliseconds: math.min(index * 25, 100)),
+            child: card,
+          );
 
-    final cardVisual = _buildStyledWidgetSurface(
-      context,
-      t,
-      app,
-      editing: editing,
-      hovered: isHovered,
-    );
-
-    if (!editing) {
-      return OxFadeSlideIn(
-        key: ValueKey<String>('desk_fade_${app.id}'),
-        delay: Duration(milliseconds: math.min(index * 25, 100)),
-        child: GestureDetector(
-          onLongPress: _enterEditMode,
-          child: cardVisual,
-        ),
-      );
-    }
-
-    return DragTarget<int>(
-      onWillAcceptWithDetails: (details) {
-        final fromIdx = _draggingIndex ?? details.data;
-        if (fromIdx == index) return false;
-        if (_hoverIndex != index) {
-          HapticFeedback.selectionClick();
-          _store.moveTo(from: fromIdx, to: index);
-          setState(() {
-            _draggingIndex = index;
-            _hoverIndex = index;
-          });
-        }
-        return true;
-      },
-      onLeave: (_) {
-        if (_hoverIndex == index) {
-          setState(() => _hoverIndex = null);
-        }
-      },
-      onAcceptWithDetails: (_) {
-        setState(() {
-          _draggingIndex = null;
-          _hoverIndex = null;
-        });
-      },
-      builder: (context, _, _) {
-        return LongPressDraggable<int>(
-          delay: const Duration(milliseconds: 120),
-          data: index,
-          onDragStarted: () {
-            HapticFeedback.mediumImpact();
-            setState(() {
-              _draggingIndex = index;
-              _dragVelocity = Offset.zero;
-            });
-          },
-          onDragUpdate: (details) {
-            final v = details.delta * 60.0;
-            if ((v - _dragVelocity).distance > 20.0) {
-              setState(() => _dragVelocity = v);
-            }
-          },
-          onDraggableCanceled: (_, _) => setState(() {
-            _draggingIndex = null;
-            _hoverIndex = null;
-            _dragVelocity = Offset.zero;
-          }),
-          onDragEnd: (_) => setState(() {
-            _draggingIndex = null;
-            _hoverIndex = null;
-            _dragVelocity = Offset.zero;
-          }),
-          feedback: Material(
-            color: const Color(0x00000000),
-            child: SizedBox(
-              width: tileWidth,
-              child: OxVelocityDeform(
-                handlePan: false,
-                velocity: _dragVelocity,
-                child: Transform.scale(
-                  scale: 1.04,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(18),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x36000000),
-                          blurRadius: 24,
-                          offset: Offset(0, 10),
+    final startedInEdit = dragging?.id == app.id
+        ? dragging!.startedInEditMode
+        : editing;
+    return KeyedSubtree(
+      key: _tileKeys.putIfAbsent(app.id, GlobalKey.new),
+      child: LongPressDraggable<String>(
+        key: ValueKey<bool>(startedInEdit),
+        data: app.id,
+        delay: Duration(milliseconds: startedInEdit ? 120 : 500),
+        hapticFeedbackOnStart: false,
+        maxSimultaneousDrags: dragging == null ? 1 : 0,
+        onDragStarted: () => _startDrag(app.id),
+        onDragUpdate: (details) => _updateDrag(app.id, details.globalPosition),
+        onDraggableCanceled: (_, _) => _finishDrag(app.id),
+        feedback: _buildDragFeedback(context, t, app),
+        child: dragging?.id == app.id
+            ? Stack(
+                children: [
+                  Opacity(opacity: 0, child: child),
+                  Positioned.fill(
+                    child: Semantics(
+                      label: '${app.title}的放置位置',
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: t.colors.brandPrimary.withValues(alpha: 0.09),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: t.colors.accent.withValues(alpha: 0.66),
+                            width: 1.5,
+                          ),
                         ),
-                      ],
+                      ),
                     ),
-                    child: Opacity(opacity: 0.96, child: cardVisual),
                   ),
+                ],
+              )
+            : child,
+      ),
+    );
+  }
+
+  Widget _buildDragFeedback(
+    BuildContext context,
+    OxThemeTokens t,
+    OxHomeApp app,
+  ) {
+    final motion = OxMotionScope.of(context);
+    final media = MediaQuery.of(context);
+    return ValueListenableBuilder<_DeskCardDrag?>(
+      valueListenable: _drag,
+      child: MediaQuery(
+        data: media,
+        child: Builder(
+          builder: (context) =>
+              _buildStyledWidgetSurface(context, t, app, editing: false),
+        ),
+      ),
+      builder: (context, drag, card) {
+        if (drag == null || drag.id != app.id) return const SizedBox.shrink();
+        return Material(
+          type: MaterialType.transparency,
+          child: SizedBox.fromSize(
+            key: ValueKey<String>('desk_drag_avatar_${app.id}'),
+            size: drag.sourceSize,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0, end: 1),
+              duration: motion.scale(OxMotionSpec.microDuration),
+              curve: OxMotionSpec.microCurve,
+              child: card,
+              builder: (_, lift, child) => DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: t.colors.shadowColor.withValues(
+                        alpha: 0.05 + lift * 0.18,
+                      ),
+                      blurRadius: 8 + lift * 16,
+                      offset: Offset(0, 3 + lift * 6),
+                    ),
+                  ],
                 ),
+                child: child,
               ),
             ),
-          ),
-          childWhenDragging: Opacity(
-            opacity: 0.25,
-            child: cardVisual,
-          ),
-          child: AnimatedScale(
-            scale: isHovered ? 1.02 : (isDragging ? 0.96 : 1.0),
-            duration: OxMotionScope.of(context)
-                .scale(OxMotionSpec.inPageMoveDuration),
-            curve: OxMotionSpec.inPageMoveCurve,
-            child: cardVisual,
           ),
         );
       },
@@ -776,7 +952,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
     OxThemeTokens t,
     OxHomeApp app, {
     required bool editing,
-    required bool hovered,
   }) {
     final c = t.colors;
     final isPaper = t.id == 'paper_ink';
@@ -806,9 +981,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
         borderColor = isPaper ? const Color(0xFFDDD2C4) : c.border;
     }
 
-    final effectiveBorder = hovered
-        ? c.accent
-        : (editing ? c.accent.withValues(alpha: 0.58) : borderColor);
+    final effectiveBorder = editing
+        ? c.accent.withValues(alpha: 0.58)
+        : borderColor;
 
     final termCount = widget.providers.terminalHistory.entries.length;
     final memCount = widget.providers.memoryStore.allRecords.length;
@@ -822,45 +997,41 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
       OxHomeAppType.desktopPet => _buildCustomPetBody(context, t, app),
       OxHomeAppType.weather => _buildWeatherBody(context, t, app),
       OxHomeAppType.terminalPortal => _buildPortalBody(
-          t,
-          icon: Icons.terminal_rounded,
-          badgeText: termCount > 0 ? '$termCount 条命令' : '终端',
-          title: app.title,
-          subtitle: '打开本地终端会话',
-          onTap: widget.onOpenTerminal,
-        ),
+        t,
+        icon: Icons.terminal_rounded,
+        badgeText: termCount > 0 ? '$termCount 条命令' : '终端',
+        title: app.title,
+        subtitle: '打开本地终端会话',
+        onTap: widget.onOpenTerminal,
+      ),
       OxHomeAppType.sessionPortal => _buildPortalBody(
-          t,
-          icon: Icons.chat_bubble_outline_rounded,
-          badgeText: agentCount > 0 ? '$agentCount Agent' : '对话',
-          title: app.title,
-          subtitle: '返回当前 Agent 对话工作台',
-          onTap: widget.onOpenChat,
-        ),
+        t,
+        icon: Icons.chat_bubble_outline_rounded,
+        badgeText: agentCount > 0 ? '$agentCount Agent' : '对话',
+        title: app.title,
+        subtitle: '返回当前 Agent 对话工作台',
+        onTap: widget.onOpenChat,
+      ),
       OxHomeAppType.memoryPortal => _buildPortalBody(
-          t,
-          icon: Icons.auto_stories_outlined,
-          badgeText: memCount > 0 ? '$memCount 条记忆' : 'MD',
-          title: app.title,
-          subtitle: '查看 Markdown 记忆源与检索索引',
-          onTap: widget.onOpenMemory,
-        ),
+        t,
+        icon: Icons.auto_stories_outlined,
+        badgeText: memCount > 0 ? '$memCount 条记忆' : 'MD',
+        title: app.title,
+        subtitle: '查看 Markdown 记忆源与检索索引',
+        onTap: widget.onOpenMemory,
+      ),
     };
 
-    return AnimatedScale(
-      scale: editing && _draggingIndex == null ? 0.985 : 1.0,
-      duration:
-          OxMotionScope.of(context).scale(const Duration(milliseconds: 200)),
-      curve: Curves.easeOutCubic,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
+    return Stack(
+      fit: StackFit.passthrough,
+      clipBehavior: Clip.none,
+      children: [
         CustomPaint(
           foregroundPainter: editing
               ? _DashedRRectPainter(
-                  color: c.accent.withValues(alpha: hovered ? 0.85 : 0.48),
+                  color: c.accent.withValues(alpha: 0.48),
                   radius: 18,
-                  strokeWidth: hovered ? 1.8 : 1.2,
+                  strokeWidth: 1.2,
                 )
               : null,
           child: app.type == OxHomeAppType.todo
@@ -868,8 +1039,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                   builder: (_) {
                     final todos = _lifeStore.ofModule(OxLifeModule.todos);
                     final doneCount = todos.where((e) => e.done).length;
-                    final progress =
-                        todos.isEmpty ? 0.0 : doneCount / todos.length;
+                    final progress = todos.isEmpty
+                        ? 0.0
+                        : doneCount / todos.length;
                     return OxFillProgressCard(
                       progress: progress,
                       backgroundColor: bg,
@@ -885,15 +1057,15 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                 )
               : Container(
                   width: double.infinity,
+                  foregroundDecoration: editing
+                      ? null
+                      : BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: effectiveBorder),
+                        ),
                   decoration: BoxDecoration(
                     color: bg,
                     borderRadius: BorderRadius.circular(18),
-                    border: editing
-                        ? null
-                        : Border.all(
-                            color: effectiveBorder,
-                            width: hovered ? 1.8 : 1.0,
-                          ),
                     boxShadow: [
                       BoxShadow(
                         color: t.brightness == Brightness.dark
@@ -961,11 +1133,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
                         ],
                       ),
                       alignment: Alignment.center,
-                      child: Icon(
-                        Icons.close,
-                        size: 14,
-                        color: c.accentOn,
-                      ),
+                      child: Icon(Icons.close, size: 14, color: c.accentOn),
                     ),
                   ),
                 ),
@@ -979,8 +1147,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
               builder: (_) {
                 final curIdx = _store.apps.indexWhere((a) => a.id == app.id);
                 final canPrev = curIdx > 0;
-                final canNext =
-                    curIdx >= 0 && curIdx < _store.apps.length - 1;
+                final canNext = curIdx >= 0 && curIdx < _store.apps.length - 1;
                 return Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1043,9 +1210,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
             right: 10,
             child: OxPressScale(
               onTap: () {
-                _store.updateApp(
-                  app.copyWith(span: app.span >= 2 ? 1 : 2),
-                );
+                _store.updateApp(app.copyWith(span: app.span >= 2 ? 1 : 2));
                 setState(() {});
               },
               child: Container(
@@ -1074,7 +1239,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage> {
           ),
         ],
       ],
-      ),
     );
   }
 

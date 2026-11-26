@@ -128,6 +128,25 @@ void main() {
       expect(restarted.apps.map((a) => a.title).toList(), ['日历', '便签']);
     });
 
+    test('恢复旧布局时为缺失或重复的标识补齐唯一值', () {
+      final store = OxHomeAppsStore()
+        ..restore({
+          'apps': [
+            {'title': '无标识便笺'},
+            {'id': 'saved', 'title': '已有标识便笺'},
+            {'id': 'saved', 'title': '重复标识便笺'},
+          ],
+        });
+
+      expect(
+        store.apps.map((app) => app.title),
+        ['无标识便笺', '已有标识便笺', '重复标识便笺'],
+      );
+      expect(store.apps.map((app) => app.id).toSet(), hasLength(3));
+      expect(store.apps.every((app) => app.id.isNotEmpty), isTrue);
+      expect(store.apps[1].id, 'saved');
+    });
+
     test('取消后重启不保留被取消的改动', () {
       final store = OxHomeAppsStore();
       store.add(OxHomeApp.create(type: OxHomeAppType.calendar, title: '日历'));

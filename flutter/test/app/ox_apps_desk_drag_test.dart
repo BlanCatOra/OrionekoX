@@ -1,0 +1,192 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
+import 'package:orionekox/main.dart';
+import 'package:ox_motion/ox_motion.dart';
+
+void main() {
+  Future<void> openDesk(WidgetTester tester, OxAppProviders providers) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final router = OxRouter();
+    addTearDown(router.dispose);
+    addTearDown(providers.dispose);
+    await tester.pumpWidget(OxApp(router: router, providers: providers));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OrionekoX'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OxV4AppsDeskPage), findsOneWidget);
+  }
+
+  Finder tile(String id) => find.byWidgetPredicate(
+    (widget) => widget is LongPressDraggable<String> && widget.data == id,
+  );
+
+  List<String> order(OxAppProviders providers) =>
+      providers.homeAppsStore.apps.map((app) => app.id).toList();
+
+  testWidgets('应用入口长按拖动保持锚点，混合尺寸预览只在有效松手后排列', (tester) async {
+    final providers = OxAppProviders();
+    await openDesk(tester, providers);
+    await tester.tap(find.text('添加精选四件套'));
+    await tester.pumpAndSettle();
+    final before = order(providers);
+    final [calendar, countdown, todo, note] = before;
+    final source = tester.getRect(tile(countdown));
+    final avatar = find.byKey(ValueKey<String>('desk_drag_avatar_$countdown'));
+    final anchor = source.topLeft + const Offset(34, 28);
+    final gesture = await tester.startGesture(anchor);
+    await tester.pump(const Duration(milliseconds: 520));
+    await tester.pump();
+
+    expect(providers.homeAppsStore.isEditing, isTrue);
+    expect(tester.getRect(avatar), source);
+    final adjacent = tester.getCenter(tile(todo));
+    await gesture.moveTo(adjacent);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(tester.getRect(tile(countdown)).left, source.left);
+    expect(tester.getTopLeft(avatar), source.topLeft + adjacent - anchor);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.getRect(tile(countdown)).left, greaterThan(source.left));
+
+    // 卡片重新排位后，指尖在同一小范围内移动不会再次换位。
+    final adjacentSlot = tester.getRect(tile(countdown));
+    await gesture.moveBy(const Offset(3, 1));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(tester.getRect(tile(countdown)), adjacentSlot);
+
+    await gesture.moveTo(tester.getCenter(tile(note)));
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(
+      tester.getRect(tile(countdown)).top,
+      greaterThan(tester.getRect(tile(note)).bottom),
+    );
+    expect(order(providers), before);
+
+    await gesture.moveTo(Offset(-8, adjacent.dy));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(avatar, findsNothing);
+    expect(order(providers), before);
+    expect(tester.getRect(tile(countdown)).left, source.left);
+
+    final retry = await tester.startGesture(tester.getCenter(tile(note)));
+    await tester.pump(const Duration(milliseconds: 140));
+    await retry.moveTo(tester.getCenter(tile(calendar)));
+    await tester.pump(const Duration(milliseconds: 90));
+    await retry.up();
+    await tester.pumpAndSettle();
+    expect(order(providers), [note, calendar, countdown, todo]);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(providers.homeAppsStore.isEditing, isFalse);
+    expect(order(providers), before);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('减少动态效果时仍能在边缘滚动和取消拖动，保存顺序可恢复', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('ox_desk_drag_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final persistence = OxPersistenceService(
+      filePath: '${dir.path}/state.json',
+    );
+    final providers = OxAppProviders(persistence: persistence);
+    providers.updateMotion(
+      const OxMotionConfig(reduceMotion: true, hapticsEnabled: false),
+    );
+    for (var i = 0; i < 12; i++) {
+      providers.homeAppsStore.add(
+        OxHomeApp(
+          id: 'desk-test-$i',
+          type: OxHomeAppType.note,
+          title: '便笺 $i',
+          content: '本地便笺内容 $i',
+          span: i.isEven ? 2 : 1,
+        ),
+      );
+    }
+    final before = order(providers);
+    await openDesk(tester, providers);
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+
+    final source = tile(before.first);
+    final avatar = find.byKey(
+      ValueKey<String>('desk_drag_avatar_${before.first}'),
+    );
+    final drag = await tester.startGesture(tester.getCenter(source));
+    await tester.pump(const Duration(milliseconds: 140));
+    await tester.pump();
+    final liftWithinCard = find.descendant(
+      of: avatar,
+      matching: find.byType(TweenAnimationBuilder<double>),
+    );
+    expect(
+      tester
+          .widget<TweenAnimationBuilder<double>>(liftWithinCard.first)
+          .duration,
+      Duration.zero,
+    );
+
+    final scrollable = find
+        .descendant(
+          of: find.byType(OxV4AppsDeskPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final viewport = tester.getRect(scrollable);
+    await drag.moveTo(Offset(viewport.center.dx - 80, viewport.bottom - 8));
+    for (var frame = 0; frame < 32; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final scroll = tester.state<ScrollableState>(scrollable).position;
+    expect(scroll.pixels, greaterThan(80));
+    expect(order(providers), before);
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    final stoppedAt = scroll.pixels;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(scroll.pixels, stoppedAt);
+    expect(avatar, findsNothing);
+    expect(order(providers), before);
+
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    final reordered = await tester.startGesture(tester.getCenter(source));
+    await tester.pump(const Duration(milliseconds: 140));
+    await reordered.moveTo(tester.getCenter(tile(before[1])));
+    await tester.pump(const Duration(milliseconds: 90));
+    await reordered.up();
+    await tester.pumpAndSettle();
+    final changed = [before[1], before[0], ...before.skip(2)];
+    expect(order(providers), changed);
+
+    providers.persistNow();
+    await tester.runAsync(() => providers.flushPersistence(throwOnError: true));
+    final restored = OxAppProviders(
+      persistence: OxPersistenceService(filePath: persistence.filePath),
+    );
+    addTearDown(restored.dispose);
+    restored.restoreFromDisk();
+    expect(order(restored), before);
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => providers.flushPersistence(throwOnError: true));
+    restored.restoreFromDisk();
+    expect(order(restored), changed);
+    expect(providers.homeAppsStore.isEditing, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
