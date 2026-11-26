@@ -58,3 +58,5 @@ Download/Operit2/backup/*.zip
 在「设置 → 工具与 MCP → MCP 与技能」选择「预览 Operit 工具包」。打开 `.js`、`.ts` 或 `.toolpkg` 文件，核对工具清单后保存。
 
 Android 上，已保存的独立 `.js` 工具与 `.toolpkg` 子包工具支持「试运行」和「在对话中启用」。Ox 按 ToolPkg 清单加载子包脚本。工具支持 `async/await`，可通过 `return`、`complete` 或 Promise 返回结果，延迟操作可用 `Tools.System.sleep(seconds)`。通过 API Provider 对话时，模型可以选择已启用的工具，工具按当前授权策略执行，结果随对话发回。替换工具包后可重新启用新版本。
+
+ToolPkg 子包可通过 `require('./helper')` 或 `require('../shared/units.json')` 加载同一归档内的 CommonJS JavaScript 和 JSON 文件。省略扩展名时，Ox 查找 `.js`、`.json` 和目录内的 `index.js`。同一轮运行中，同一模块只初始化一次。

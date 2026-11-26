@@ -101,7 +101,7 @@ class OxOperitToolPackageReader {
     );
   }
 
-  Future<String> readSubpackageScript(
+  Future<({String entry, String source})> readSubpackageScript(
     Uint8List archive,
     String subpackage,
   ) async {
@@ -111,7 +111,7 @@ class OxOperitToolPackageReader {
     final documents = await _readEntries([entry], archive: archive);
     final source = documents[entry];
     if (source == null) throw FormatException('子包缺少入口文件：$entry');
-    return utf8.decode(source);
+    return (entry: entry, source: utf8.decode(source));
   }
 
   Future<Map<String, dynamic>> _readManifest({
@@ -162,11 +162,7 @@ class OxOperitToolPackageReader {
     try {
       return await _channel.invokeMapMethod<String, Uint8List>(
             'readOperitToolPackage',
-            {
-              'path': ?path,
-              'archive': ?archive,
-              'entries': entries,
-            },
+            {'path': ?path, 'archive': ?archive, 'entries': entries},
           ) ??
           const {};
     } on MissingPluginException {

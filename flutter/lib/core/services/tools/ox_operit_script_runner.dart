@@ -36,15 +36,19 @@ class OxOperitScriptRunner {
     }
     final parts = tool.name.split(':');
     final bytes = await store.readSource(installed);
-    final source = parts.length == 1
-        ? utf8.decode(bytes)
+    final subpackage = parts.length == 1
+        ? null
         : await OxOperitToolPackageReader().readSubpackageScript(
             bytes,
             parts.first,
           );
     try {
       final raw = await _channel.invokeMethod<String>('run', {
-        'source': source,
+        'source': subpackage?.source ?? utf8.decode(bytes),
+        if (subpackage != null) ...{
+          'archive': bytes,
+          'entry': subpackage.entry,
+        },
         'tool': parts.last,
         'arguments': jsonEncode(arguments),
       });

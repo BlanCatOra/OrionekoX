@@ -65,6 +65,8 @@ void main() {
     messenger.setMockMethodCallHandler(runner, (call) async {
       expect(call.arguments['tool'], 'to_celsius');
       expect(call.arguments['source'], endsWith('// packages/other.js'));
+      expect(call.arguments['entry'], 'packages/other.js');
+      expect(call.arguments['archive'], archive);
       return '0';
     });
     addTearDown(() {

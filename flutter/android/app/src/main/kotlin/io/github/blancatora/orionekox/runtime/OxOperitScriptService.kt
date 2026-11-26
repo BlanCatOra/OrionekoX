@@ -43,7 +43,10 @@ class OxOperitScriptService : Service() {
                 val tool = args.getString("tool") ?: ""
                 require(source.length in 1..MAX_SOURCE && arguments.length <= MAX_JSON)
                 require(TOOL_NAME.matches(tool))
-                evaluate(source, tool, arguments)
+                val entry = args.getString("entry")
+                val modules = args.getBinder("modules")
+                require((entry == null) == (modules == null))
+                evaluate(source, tool, arguments, entry, modules)
             } catch (_: TimeoutCancellationException) {
                 failure("Operit 工具执行超时")
             } catch (_: QuickJsInterruptedException) {
@@ -71,7 +74,13 @@ class OxOperitScriptService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun evaluate(source: String, tool: String, arguments: String): Bundle =
+    private suspend fun evaluate(
+        source: String,
+        tool: String,
+        arguments: String,
+        entry: String?,
+        modules: IBinder?,
+    ): Bundle =
         withTimeout(EXECUTION_TIMEOUT) {
             QuickJs.create(Dispatchers.Default).use { engine ->
                 engine.memoryLimit = 16L * 1024L * 1024L
@@ -89,9 +98,20 @@ class OxOperitScriptService : Service() {
                     if (value != null) published.complete(value)
                     null
                 }
-                val call = "await __oxInvoke(${JSONObject.quote(tool)}, ${JSONObject.quote(arguments)});"
+                if (modules != null) {
+                    engine.function("__oxReadModule") { args ->
+                        val path = args.firstOrNull() as? String
+                        path?.let { OxOperitModuleFiles.readFrom(modules, it) }
+                    }
+                }
+                val inputs = "${JSONObject.quote(tool)}, ${JSONObject.quote(arguments)}"
+                val script = if (entry == null) {
+                    "$BOOTSTRAP\n$source\n;await __oxInvoke($inputs);"
+                } else {
+                    "$BOOTSTRAP\nawait __oxInvoke($inputs, ${JSONObject.quote(entry)}, ${JSONObject.quote(source)});"
+                }
                 val result = coroutineScope {
-                    val evaluation = async { engine.evaluate<String>("$BOOTSTRAP\n$source\n;$call") }
+                    val evaluation = async { engine.evaluate<String>(script) }
                     val value = select<String> {
                         published.onAwait { it }
                         evaluation.onAwait { it }
@@ -100,6 +120,7 @@ class OxOperitScriptService : Service() {
                     value
                 }
                 if (result == "e") return@withTimeout failure("Operit 工具返回了 Promise 拒绝")
+                if (result == "m") return@withTimeout failure("无法加载 ToolPkg 模块，请检查引用路径与包内文件")
                 require(result.startsWith('v') && result.length <= MAX_JSON + 1)
                 Bundle().apply { putString("output", result.substring(1)) }
             }
@@ -121,6 +142,54 @@ class OxOperitScriptService : Service() {
               const parse = JSON.parse;
               const sleep = globalThis.__oxSleep;
               const publish = globalThis.__oxPublish;
+              const readModule = globalThis.__oxReadModule;
+              const compile = Function;
+              const loaded = new Map();
+              class ModuleError extends Error {}
+              function requireFrom(directory, request) {
+                if (typeof request !== 'string' ||
+                    (!request.startsWith('./') && !request.startsWith('../')) ||
+                    request.length > 384 || request.includes('\\') || request.includes('\0')) {
+                  throw new ModuleError('Invalid relative path');
+                }
+                const parts = directory ? directory.split('/') : [];
+                for (const part of request.split('/')) {
+                  if (!part || part === '.') continue;
+                  if (part !== '..') parts.push(part);
+                  else if (parts.length) parts.pop();
+                  else throw new ModuleError('Path outside package');
+                }
+                const base = parts.join('/');
+                const candidates = base ? [base, base + '.js', base + '.json', base + '/index.js'] : ['index.js'];
+                for (const path of candidates) {
+                  if (loaded.has(path)) return loaded.get(path).exports;
+                  let source;
+                  try { source = readModule(path); }
+                  catch (_) { throw new ModuleError('Unreadable module'); }
+                  if (typeof source === 'string') return load(path, source).exports;
+                }
+                throw new ModuleError('Module not found');
+              }
+              function load(path, source, tool) {
+                const directory = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+                const module = {exports: Object.create(null)};
+                loaded.set(path, module);
+                try {
+                  if (path.endsWith('.json')) {
+                    module.exports = parse(source);
+                  } else {
+                    const body = tool ? source + '\n;return typeof ' + tool + " === 'function' ? " + tool + ' : undefined;' : source;
+                    module.handler = compile('module', 'exports', 'require', '__filename', '__dirname', body)(
+                      module, module.exports, request => requireFrom(directory, request), path, directory
+                    );
+                  }
+                  return module;
+                } catch (error) {
+                  loaded.delete(path);
+                  if (error instanceof ModuleError || tool) throw error;
+                  throw new ModuleError('Invalid module');
+                }
+              }
               const pending = new Set();
               let completed = false;
               let output;
@@ -145,19 +214,32 @@ class OxOperitScriptService : Service() {
                 task.then(() => pending.delete(task), () => pending.delete(task));
                 return task;
               }}};
-              return async function (name, args) {
-                const provider = globalThis.module.exports;
-                let handler = provider && owns(provider, name) ? provider[name] : globalThis.exports[name];
-                if (typeof handler !== 'function' && owns(globalThis, name)) handler = globalThis[name];
-                if (typeof handler !== 'function') throw new Error('Missing export');
-                let result = handler(parse(args));
-                if (result && typeof result.then === 'function') {
-                  try { result = await Promise.race([result, finished]); }
-                  catch (_) { publish('e'); return 'e'; }
-                } else if (result === undefined) {
-                  while (!completed && pending.size) {
-                    await Promise.race([finished, ...pending]);
+              return async function (name, args, entry, source) {
+                function failed(code) {
+                  publish(code);
+                  return code;
+                }
+                let result;
+                try {
+                  const module = entry ? load(entry, source, name) : globalThis.module;
+                  const provider = module.exports;
+                  let handler = provider && owns(provider, name)
+                    ? provider[name]
+                    : (entry ? module.handler : globalThis.exports[name]);
+                  if (typeof handler !== 'function' && owns(globalThis, name)) {
+                    handler = globalThis[name];
                   }
+                  if (typeof handler !== 'function') throw new Error('Missing export');
+                  result = handler(parse(args));
+                  if (result && typeof result.then === 'function') {
+                    try { result = await Promise.race([result, finished]); }
+                    catch (error) { return failed(error instanceof ModuleError ? 'm' : 'e'); }
+                  } else if (result === undefined) {
+                    while (!completed && pending.size) await Promise.race([finished, ...pending]);
+                  }
+                } catch (error) {
+                  if (error instanceof ModuleError) return failed('m');
+                  throw error;
                 }
                 const payload = 'v' + (stringify(completed ? output : result) ?? 'null');
                 publish(payload);

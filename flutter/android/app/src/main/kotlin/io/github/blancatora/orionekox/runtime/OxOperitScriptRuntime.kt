@@ -26,10 +26,19 @@ class OxOperitScriptRuntime(private val context: Context) {
         val source = call.argument<String>("source") ?: ""
         val args = call.argument<String>("arguments") ?: ""
         val tool = call.argument<String>("tool") ?: ""
+        val archive = call.argument<ByteArray>("archive")
+        val entry = call.argument<String>("entry")
         if (source.length !in 1..OxOperitScriptService.MAX_SOURCE ||
             args.length > OxOperitScriptService.MAX_JSON || tool.length !in 1..64
         ) {
             result.error("INVALID_SCRIPT", "Operit 脚本或参数超过运行上限", null)
+            return
+        }
+        if ((archive == null) != (entry == null) ||
+            (entry != null && (entry.length > 384 || !entry.endsWith(".js") ||
+                !OxOperitModuleFiles.isModulePath(entry)))
+        ) {
+            result.error("INVALID_SCRIPT", "Operit 工具包入口无效", null)
             return
         }
         if (running) {
@@ -40,6 +49,7 @@ class OxOperitScriptRuntime(private val context: Context) {
         object : ServiceConnection {
             private var active = true
             private var bound = false
+            private var modules: OxOperitModuleFiles? = null
             private val timer = Runnable { finish(error = "Operit 工具执行超时") }
 
             private fun finish(output: String? = null, error: String? = null) {
@@ -48,6 +58,7 @@ class OxOperitScriptRuntime(private val context: Context) {
                 running = false
                 main.removeCallbacks(timer)
                 if (bound) context.unbindService(this)
+                runCatching { modules?.close() }
                 if (error == null && output != null) {
                     result.success(output)
                 } else {
@@ -56,14 +67,35 @@ class OxOperitScriptRuntime(private val context: Context) {
             }
 
             fun start() {
+                main.postDelayed(timer, 5_000L)
+                if (archive == null) {
+                    bind()
+                    return
+                }
+                Thread {
+                    val prepared = runCatching { OxOperitModuleFiles.open(context.cacheDir, archive) }
+                    main.post {
+                        val files = prepared.getOrNull()
+                        if (!active) {
+                            runCatching { files?.close() }
+                        } else if (files == null) {
+                            finish(error = "无法读取 ToolPkg 模块")
+                        } else {
+                            modules = files
+                            bind()
+                        }
+                    }
+                }.start()
+            }
+
+            private fun bind() {
                 val intent = Intent(context, OxOperitScriptService::class.java)
                 try {
                     bound = context.bindService(intent, this, Context.BIND_AUTO_CREATE)
                 } catch (_: SecurityException) {
                     bound = false
                 }
-                if (bound) main.postDelayed(timer, 5_000L)
-                else finish(error = "无法启动 Operit 执行环境")
+                if (!bound) finish(error = "无法启动 Operit 执行环境")
             }
 
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -79,6 +111,8 @@ class OxOperitScriptRuntime(private val context: Context) {
                             putString("source", source)
                             putString("tool", tool)
                             putString("arguments", args)
+                            putString("entry", entry)
+                            putBinder("modules", modules)
                         }
                     })
                 } catch (_: RemoteException) {
