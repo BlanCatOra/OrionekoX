@@ -221,7 +221,7 @@ class OxHarnessConversation {
       memoryScope = memory.scope.name;
       turnMemory = [
         for (final excerpt in memory.excerpts)
-          if (!acknowledgedMemory.contains(excerpt.key)) excerpt,
+          if (!acknowledgedMemory.contains(excerpt.receiptKey)) excerpt,
       ];
       // 未完成的轮次也可能已把内容发给桥接，保留摘要用于后续撤回。
       for (final excerpt in turnMemory) {
@@ -275,7 +275,7 @@ class OxHarnessConversation {
       'system': nextSystem,
       'system_revision': nextRevision,
       if (turnMemory.isNotEmpty)
-        'memory': turnMemory.map((excerpt) => excerpt.key).toList(),
+        'memory': turnMemory.map((excerpt) => excerpt.receiptKey).toList(),
     };
     return prompt;
   }

@@ -409,6 +409,40 @@ void main() {
     expect(selected.excerpts.first.content, contains('照明方案'));
   });
 
+  test('长记忆按命中位置摘录，下一轮仍可共享同一记录的另一段', () async {
+    final owner = runtime.activeSessionId;
+    final middle = '🪴数据' * 1100;
+    put('long', '星河计划在北楼。$middle𠮷野会议在南厅。', sessionId: owner);
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+
+    await send('星河');
+    final firstBridge = turns.last.bridge;
+    final first = records(turns.last.body).single['content'] as String;
+    expect(first, contains('星河计划在北楼'));
+    expect(first, isNot(contains('𠮷野')));
+
+    await send('𠮷野');
+    expect(turns.last.bridge, firstBridge);
+    final second = records(turns.last.body).single['content'] as String;
+    expect(second, contains('𠮷野会议在南厅'));
+    expect(second, isNot(contains('星河')));
+    expect(second, isNot(contains('\uFFFD')));
+    expect(utf8.encode(second).length, lessThanOrEqualTo(6000));
+
+    await send('𠮷野');
+    expect(records(turns.last.body), isEmpty);
+
+    put('long', '星河计划在北楼。$middle𠮷野会议已移至东厅。', sessionId: owner);
+    await send('𠮷野');
+    expect(turns.last.bridge, isNot(firstBridge));
+    final updated = records(turns.last.body).single['content'];
+    expect(updated, contains('𠮷野会议已移至东厅'));
+    expect(updated, isNot(contains('南厅')));
+  });
+
   test('容器连接在能力探测后更换凭据时不发送已选记忆', () async {
     var resolutions = 0;
     String? error;

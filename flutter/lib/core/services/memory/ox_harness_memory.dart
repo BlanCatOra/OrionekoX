@@ -37,6 +37,9 @@ class OxHarnessMemoryExcerpt {
   final String layer;
   final String content;
 
+  /// 同一原文的不同摘录分别确认，正文仍由原文版本控制。
+  String get receiptKey => OxHarnessDigest.sha256Hex('$key\u0000$content');
+
   Map<String, String> toJson() => {
     'id': id,
     'layer': layer,
@@ -81,8 +84,11 @@ abstract final class OxHarnessMemory {
   static const _maxRecordBytes = 6000;
   static const _maxBodyBytes = 16000;
   static final _controls = RegExp(r'[\x00-\x1f\x7f-\x9f]');
-  static final _words = RegExp(r'[a-z0-9]+');
-  static final _han = RegExp(r'[\u3400-\u9fff]+');
+  static final _words = RegExp(r'[a-z0-9]+', caseSensitive: false);
+  static final _han = RegExp(
+    r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]+',
+    unicode: true,
+  );
   static const _queryNoise = {
     'about',
     'could',
@@ -133,7 +139,10 @@ abstract final class OxHarnessMemory {
 
     final terms = _queryTerms(query);
     final versions = <String, String>{};
-    final matches = <({OxMemoryRecord record, String key, int score})>[];
+    final matches =
+        <
+          ({OxMemoryRecord record, String key, int score, int start, int end})
+        >[];
     for (final record in records) {
       if (record.agentId != agentId ||
           record.layer == OxMemoryLayer.l3 ||
@@ -168,17 +177,35 @@ abstract final class OxHarnessMemory {
       if (terms.isEmpty || conversationText.contains(record.content.trim())) {
         continue;
       }
-      final content = record.content.toLowerCase();
-      final latin = _words.allMatches(content).map((word) => word[0]).toSet();
+      final content = record.content.trim();
+      final latin = <String, int>{};
+      for (final word in _words.allMatches(content)) {
+        latin.putIfAbsent(word[0]!.toLowerCase(), () => word.start);
+      }
       var score = 0;
+      var start = 0;
+      var length = 0;
       for (final term in terms) {
-        if (_han.hasMatch(term)
-            ? content.contains(term)
-            : latin.contains(term)) {
-          score++;
+        final position = _han.hasMatch(term)
+            ? content.indexOf(term)
+            : (latin[term] ?? -1);
+        if (position < 0) continue;
+        score++;
+        if (term.length > length ||
+            (term.length == length && position < start)) {
+          start = position;
+          length = term.length;
         }
       }
-      if (score > 0) matches.add((record: record, key: key, score: score));
+      if (score > 0) {
+        matches.add((
+          record: record,
+          key: key,
+          score: score,
+          start: start,
+          end: start + length,
+        ));
+      }
     }
     matches.sort((a, b) {
       final related = b.score.compareTo(a.score);
@@ -195,6 +222,8 @@ abstract final class OxHarnessMemory {
       final content = _clip(
         record.content.trim(),
         math.min(_maxRecordBytes, remaining),
+        entry.start,
+        entry.end,
       );
       if (content.isEmpty || !ids.add(record.id) || !contents.add(content)) {
         continue;
@@ -224,22 +253,38 @@ abstract final class OxHarnessMemory {
     final terms = <String>{
       for (final match in _words.allMatches(text))
         if (match[0]!.length >= 3) match[0]!,
-      for (final match in _han.allMatches(text))
-        for (var i = 1; i < match[0]!.length; i++)
-          match[0]!.substring(i - 1, i + 1),
     };
+    for (final match in _han.allMatches(text)) {
+      final characters = match[0]!.runes.toList();
+      for (var i = 1; i < characters.length; i++) {
+        terms.add(String.fromCharCodes([characters[i - 1], characters[i]]));
+      }
+    }
     terms.removeAll(_queryNoise);
     return terms;
   }
 
-  static String _clip(String content, int limit) {
+  static String _clip(String content, int limit, int matchStart, int matchEnd) {
     final bytes = utf8.encode(content);
     if (bytes.length <= limit) return content;
-    if (limit < 4) return '';
-    var end = limit - 3;
-    while (end > 0 && bytes[end] & 0xc0 == 0x80) {
+
+    // 两侧各为省略号预留三个字节。边界从原文的 UTF-8 字符之间切开。
+    final window = limit - 6;
+    final firstMatchByte = utf8.encode(content.substring(0, matchStart)).length;
+    final matchBytes = utf8
+        .encode(content.substring(matchStart, matchEnd))
+        .length;
+    if (matchBytes > window) return '';
+    var start = (firstMatchByte - window ~/ 3).clamp(0, bytes.length - window);
+    start = math.max(start, firstMatchByte + matchBytes - window);
+    while (start < firstMatchByte && bytes[start] & 0xc0 == 0x80) {
+      start++;
+    }
+    var end = math.min(start + window, bytes.length);
+    while (end < bytes.length && bytes[end] & 0xc0 == 0x80) {
       end--;
     }
-    return '${utf8.decode(bytes.sublist(0, end)).trimRight()}…';
+    final excerpt = utf8.decode(bytes.sublist(start, end)).trim();
+    return '${start == 0 ? '' : '…'}$excerpt${end == bytes.length ? '' : '…'}';
   }
 }
