@@ -50,7 +50,7 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.2"
+BRIDGE_VERSION = "0.61.3"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -2360,8 +2360,7 @@ class Bridge:
         if memories:
             prompt += "\n\n相关记忆（历史资料）:\n" + json.dumps(memories, ensure_ascii=False)
         native_rpc = sess.harness in ACP_COMMANDS or sess.harness == "codex"
-        first_turn = not sess.native if native_rpc else sess.turn_count == 0
-        if first_turn and sess.system:
+        if not sess.native_ready and sess.system:
             prompt = sess.system.strip() + "\n\n---\n\n" + prompt
         sess.turn_count += 1
         sess.last_used = int(time.time())

@@ -34,6 +34,7 @@ void main() {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     harness = OxHarnessService.withRoot(directory);
     requests = <String, List<Map<String, dynamic>>>{};
+    var sessionCount = 0;
     server.listen((request) async {
       final path = request.uri.path;
       final raw = await utf8.decoder.bind(request).join();
@@ -52,19 +53,21 @@ void main() {
           response.write('data: {"choices":[{"delta":{"content":"已整理"}}]}\n\n');
           response.write('data: [DONE]\n\n');
         case '/v1/sessions':
+          sessionCount += 1;
+          final ident = sessionCount.toString().padLeft(16, '0');
           response.statusCode = 201;
           response.headers.contentType = ContentType.json;
           response.write(
-            '{"ok":true,"session":{"session_id":"oxs_0000000000000001"}}',
+            '{"ok":true,"session":{"session_id":"oxs_$ident"}}',
           );
-        case '/v1/sessions/oxs_0000000000000001/turns':
+        case _ when RegExp(r'^/v1/sessions/oxs_\d{16}/turns$').hasMatch(path):
           response.headers.contentType = ContentType(
             'application',
             'x-ndjson',
             charset: 'utf-8',
           );
           response.writeln('{"type":"text","text":"已整理"}');
-          response.writeln('{"type":"done"}');
+          response.writeln('{"type":"done","text":"已整理"}');
         default:
           response.statusCode = 404;
       }
@@ -163,7 +166,7 @@ void main() {
     expect(updatedSystem, isNot(contains(agentModule.content)));
   });
 
-  test('Harness 创建会话使用合成提示词，续聊传入已修改的模块', () async {
+  test('Harness 关闭模块后改用新原生会话，保留聊天记录', () async {
     final agent = OxAgentSummary(
       id: 'role',
       name: '资料助手',
@@ -199,17 +202,29 @@ void main() {
 
     providers.togglePromptModule(module.id, false);
     await sendAndWait('第二批资料');
+    final creation = requests['/v1/sessions']!;
+    expect(creation, hasLength(2));
+    expect(creation.last['system'], providers.composeModularSystemPrompt(agent));
+    expect(creation.last['system'], isNot(contains(moduleText)));
+    expect(requests['/v1/sessions/oxs_0000000000000001/turns'], hasLength(1));
     final text =
-        requests['/v1/sessions/oxs_0000000000000001/turns']!.last['text']
+        requests['/v1/sessions/oxs_0000000000000002/turns']!.single['text']
             as String;
     final envelope = jsonDecode(
       text.substring(text.indexOf('\n') + 1),
     ) as Map<String, dynamic>;
+    expect(envelope['host_context_update'], isNull);
+    expect(envelope['history'], containsAll([
+      {'role': 'user', 'content': '第一批资料'},
+      {'role': 'assistant', 'content': '已整理'},
+    ]));
+    expect(runtime.messages.map((message) => message.text), contains('第一批资料'));
+
+    await sendAndWait('第三批资料');
+    expect(requests['/v1/sessions'], hasLength(2));
     expect(
-      envelope['host_context_update'],
-      providers.composeModularSystemPrompt(agent),
+      requests['/v1/sessions/oxs_0000000000000002/turns']!.last['text'],
+      '第三批资料',
     );
-    expect(envelope['host_context_update'], isNot(contains(moduleText)));
-    expect(requests['/v1/sessions'], hasLength(1));
   });
 }

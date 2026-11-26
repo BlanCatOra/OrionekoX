@@ -349,7 +349,7 @@ void main() {
       expect(envelope['recovery_notice'], contains('可能已经执行工具'));
     });
 
-    test('system 变化时补发上下文更新', () {
+    test('旧版会话清空 system 时更换原生会话', () {
       final conversation =
           OxHarnessConversation(owner: 'chat-1', binding: 'b' * 64);
       conversation.bridge = 'oxs_aaaaaaaaaaaaaaaa';
@@ -364,11 +364,32 @@ void main() {
           _row('m2', 'user', '第二问'),
         ],
         userId: 'm2',
-        system: '新提示',
+        system: '',
       );
 
       final envelope = _envelopeOf(prompt);
-      expect(envelope['host_context_update'], '新提示');
+      expect(envelope['host_context_update'], isNull);
+      expect(envelope['history'], [{'role': 'user', 'content': '第一问'}]);
+      expect(conversation.bridge, isEmpty);
+      expect(conversation.previous.single['bridge'], 'oxs_aaaaaaaaaaaaaaaa');
+    });
+
+    test('模板未变时更新渲染变量，并继续原生会话', () {
+      const template = '日期 {{current_date}}';
+      final conversation =
+          OxHarnessConversation(owner: 'chat-1', binding: 'b' * 64)
+            ..bridge = 'oxs_aaaaaaaaaaaaaaaa'
+            ..systemHash = OxHarnessDigest.sha256Hex('日期 2026-11-26')
+            ..systemRevision = OxHarnessDigest.sha256Hex(template);
+      final prompt = conversation.prepare(
+        rows: [_row('m1', 'user', '今天')],
+        userId: 'm1',
+        system: '日期 2026-11-27',
+        systemTemplate: template,
+      );
+      expect(_envelopeOf(prompt)['host_context_update'], '日期 2026-11-27');
+      expect(conversation.bridge, 'oxs_aaaaaaaaaaaaaaaa');
+      expect(conversation.previous, isEmpty);
     });
   });
 
@@ -389,11 +410,13 @@ void main() {
           OxHarnessConversation(owner: 'chat-1', binding: 'c' * 64);
       conversation.bridge = 'oxs_aaaaaaaaaaaaaaaa';
       conversation.nativeSession = 'native-9';
+      conversation.systemRevision = OxHarnessDigest.sha256Hex('日期 {{current_date}}');
       await store.write(conversation);
 
       final reloaded = await store.read('chat-1', 'c' * 64);
       expect(reloaded.bridge, 'oxs_aaaaaaaaaaaaaaaa');
       expect(reloaded.nativeSession, 'native-9');
+      expect(reloaded.systemRevision, conversation.systemRevision);
 
       final files = await tempDir
           .list(recursive: true)

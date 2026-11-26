@@ -146,6 +146,7 @@ class OxHarnessService {
     required List<OxHarnessHistoryRow> rows,
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
+    String? systemTemplate,
     Map<String, OxHarnessAttachment> attachments =
         const <String, OxHarnessAttachment>{},
   }) {
@@ -157,6 +158,7 @@ class OxHarnessService {
       rows: rows,
       callbacks: callbacks,
       system: system,
+      systemTemplate: systemTemplate,
       attachments: attachments,
       staging: stagingDirectory,
     );

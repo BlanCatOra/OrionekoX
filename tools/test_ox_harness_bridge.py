@@ -478,6 +478,28 @@ time.sleep(30)
         self.assertEqual(rows[-1]["session_id"], sid)
         self.assertEqual(self.turn(sid, "retry")[-1]["type"], "done")
 
+    def test_create_failure_before_native_session_keeps_system_for_retry(self):
+        sid = self.create(system="Set the first-turn style.")["session_id"]
+        prompts = []
+
+        def turn(session, prompt, _attachments, _timeout):
+            prompts.append(prompt)
+            if len(prompts) == 1:
+                yield {"type": "error", "message": "CLI unavailable"}
+                return
+            yield {"type": "session", "native_session": session.id}
+            yield {"type": "done", "text": "received"}
+
+        with mock.patch.dict(bridge.TURNERS, {"fake": turn}):
+            self.assertEqual(self.turn(sid, "initial")[-1]["type"], "error")
+            self.assertEqual(self.turn(sid, "retry")[-1]["type"], "done")
+            self.assertEqual(self.turn(sid, "continue")[-1]["type"], "done")
+        self.assertEqual(prompts, [
+            "Set the first-turn style.\n\n---\n\ninitial",
+            "Set the first-turn style.\n\n---\n\nretry",
+            "continue",
+        ])
+
     def test_acp_decision_is_scoped_and_one_shot(self):
         with self.executable_fixture("agy-fixture", ACP_FIXTURE):
             sid = self.create(harness="agy", model="fixture-model")["session_id"]

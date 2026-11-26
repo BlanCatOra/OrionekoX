@@ -1815,6 +1815,10 @@ class OxChatRuntimeController extends ChangeNotifier {
       userId: userMessage.id,
       rows: rows,
       system: providersState.composeModularSystemPrompt(agent),
+      systemTemplate: providersState.composeModularSystemPrompt(
+        agent,
+        expandVariables: false,
+      ),
       attachments: attachments,
       callbacks: OxHarnessTurnCallbacks(
         provideMemory: readMemory,

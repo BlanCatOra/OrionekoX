@@ -314,6 +314,7 @@ class OxHarnessTransport {
     required List<OxHarnessHistoryRow> rows,
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
+    String? systemTemplate,
     Map<String, OxHarnessAttachment> attachments =
         const <String, OxHarnessAttachment>{},
     Directory? staging,
@@ -330,6 +331,7 @@ class OxHarnessTransport {
         rows: rows,
         callbacks: callbacks,
         system: system,
+        systemTemplate: systemTemplate,
         attachments: attachments,
         staging: staging ?? stagingDirectory,
       ).whenComplete(() {
@@ -348,6 +350,7 @@ class OxHarnessTransport {
     required List<OxHarnessHistoryRow> rows,
     required OxHarnessTurnCallbacks callbacks,
     required String system,
+    required String? systemTemplate,
     required Map<String, OxHarnessAttachment> attachments,
     required Directory? staging,
   }) async {
@@ -390,6 +393,7 @@ class OxHarnessTransport {
           rows: rows,
           userId: userId,
           system: system,
+          systemTemplate: systemTemplate,
           memory: memory,
         );
         var bridge = prepared.bridge;

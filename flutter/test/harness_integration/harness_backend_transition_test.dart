@@ -23,6 +23,7 @@ class _GateHarness extends OxHarnessService {
     required List<OxHarnessHistoryRow> rows,
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
+    String? systemTemplate,
     Map<String, OxHarnessAttachment> attachments =
         const <String, OxHarnessAttachment>{},
   }) {

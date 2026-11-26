@@ -29,6 +29,9 @@ class OxHarnessConversation {
   /// 已发送 system 提示的摘要，用于判断是否需要补发上下文更新。
   String systemHash = '';
 
+  /// 系统提示模板摘要，用于区分模块编辑与日期等变量更新。
+  String systemRevision = '';
+
   /// 已确认送达的历史行摘要。
   Map<String, String> acknowledged = <String, String>{};
 
@@ -54,6 +57,7 @@ class OxHarnessConversation {
         'bridge': bridge,
         'native': nativeSession,
         'system': systemHash,
+        if (systemRevision.isNotEmpty) 'system_revision': systemRevision,
         'ack': acknowledged,
         if (memoryAgent.isNotEmpty) 'memory_agent': memoryAgent,
         if (memoryScope.isNotEmpty) 'memory_scope': memoryScope,
@@ -81,6 +85,7 @@ class OxHarnessConversation {
     conversation.bridge = (data['bridge'] as String?) ?? '';
     conversation.nativeSession = (data['native'] as String?) ?? '';
     conversation.systemHash = (data['system'] as String?) ?? '';
+    conversation.systemRevision = (data['system_revision'] as String?) ?? '';
     conversation.memoryAgent = (data['memory_agent'] as String?) ?? '';
     conversation.memoryScope = (data['memory_scope'] as String?) ?? '';
     final memoryVersions = data['memory_versions'];
@@ -124,6 +129,7 @@ class OxHarnessConversation {
     required List<OxHarnessHistoryRow> rows,
     required String userId,
     required String system,
+    String? systemTemplate,
     OxHarnessMemorySnapshot? memory,
   }) {
     final current = <String, String>{};
@@ -182,7 +188,18 @@ class OxHarnessConversation {
         }
       }
     }
-    if (changed || (memory != null && _memoryRevoked(memory))) {
+    final nextSystem = OxHarnessDigest.sha256Hex(system);
+    final nextRevision = systemTemplate == null
+        ? nextSystem
+        : OxHarnessDigest.sha256Hex(systemTemplate);
+    final boundSystem = systemHash.isNotEmpty
+        ? systemHash
+        : (pending?['system'] as String?) ?? OxHarnessDigest.sha256Hex('');
+    final promptChanged = bridge.isNotEmpty &&
+        (systemRevision.isNotEmpty
+            ? systemRevision != nextRevision
+            : boundSystem != nextSystem);
+    if (changed || promptChanged || (memory != null && _memoryRevoked(memory))) {
       if (bridge.isNotEmpty) {
         previous.add(<String, dynamic>{
           'bridge': bridge,
@@ -194,6 +211,7 @@ class OxHarnessConversation {
       nativeSession = '';
       acknowledged = <String, String>{};
       systemHash = '';
+      systemRevision = '';
       clearMemory();
     }
 
@@ -212,6 +230,7 @@ class OxHarnessConversation {
     }
 
     final fresh = bridge.isEmpty;
+    if (!fresh) systemRevision = nextRevision;
     final uncertain = pending != null;
     final seen = <String, String>{...acknowledged};
     if (!fresh && pending != null) {
@@ -233,8 +252,7 @@ class OxHarnessConversation {
       }
     }
 
-    final nextSystem = OxHarnessDigest.sha256Hex(system);
-    final update = !fresh && nextSystem != systemHash;
+    final update = !fresh && nextSystem != boundSystem;
     var prompt = userRow.content;
     if (history.isNotEmpty || uncertain || update) {
       final envelope = <String, dynamic>{
@@ -255,6 +273,7 @@ class OxHarnessConversation {
       'user': userId,
       'rows': current,
       'system': nextSystem,
+      'system_revision': nextRevision,
       if (turnMemory.isNotEmpty)
         'memory': turnMemory.map((excerpt) => excerpt.key).toList(),
     };
@@ -463,6 +482,7 @@ class OxHarnessSessions {
     required List<OxHarnessHistoryRow> rows,
     required String userId,
     required String system,
+    String? systemTemplate,
     OxHarnessMemorySnapshot? memory,
   }) =>
       _withRecord(owner, config, (conversation) async {
@@ -470,6 +490,7 @@ class OxHarnessSessions {
           rows: rows,
           userId: userId,
           system: system,
+          systemTemplate: systemTemplate,
           memory: memory,
         );
         await _store.write(conversation);
@@ -506,6 +527,8 @@ class OxHarnessSessions {
       }
       conversation.bridge = bridge;
       conversation.nativeSession = nativeSession;
+      conversation.systemHash = conversation.pending!['system'] as String;
+      conversation.systemRevision = conversation.pending!['system_revision'] as String;
       await _store.write(conversation);
       return null;
     });
