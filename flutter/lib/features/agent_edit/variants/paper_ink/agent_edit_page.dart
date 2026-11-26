@@ -44,6 +44,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   late String _avatarSpec;
   late String _selectedModel;
   late final List<OxPromptModule> _plugins;
+  late final Set<String> _disabledTools;
   bool _saving = false;
 
   static const _pluginPresets = [
@@ -66,6 +67,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       text: agent?.systemPrompt ?? widget.initialPrompt,
     );
     _plugins = List<OxPromptModule>.of(agent?.promptModules ?? const []);
+    _disabledTools = Set<String>.of(agent?.disabledTools ?? const {});
   }
 
   @override
@@ -311,6 +313,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     if (_saving) return;
     final name = _nameController.text.trim();
     final modules = List<OxPromptModule>.unmodifiable(_plugins);
+    final disabledTools = Set<String>.unmodifiable(_disabledTools);
     final agent = widget.agent;
     final providers = widget.providers;
     if (agent != null && providers != null) {
@@ -323,6 +326,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
           model: _selectedModel,
           systemPrompt: _promptController.text,
           promptModules: modules,
+          disabledTools: disabledTools,
         ),
       );
       if (!mounted) return;
@@ -341,6 +345,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       'role': widget.initialRole,
       'prompt': _promptController.text,
       'promptModules': modules,
+      'disabledTools': disabledTools,
       'model': _selectedModel,
     });
   }
@@ -360,13 +365,57 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     }
   }
 
+  Widget _toolRow(
+    OxToolSpec tool, {
+    required bool harnessMemory,
+    required bool showDivider,
+  }) {
+    final lockReason = switch ((tool.enabled, tool.policy)) {
+      (false, _) => '全局已停用',
+      (_, OxToolPolicy.deny) => '全局策略禁止使用',
+      _ when harnessMemory && widget.agent?.toolPolicy == 'never' =>
+        '此 Agent 的工具策略禁止共享记忆',
+      (_, OxToolPolicy.ask) when harnessMemory => '全局要求逐次确认，无法自动共享记忆',
+      _ => null,
+    };
+    final status = lockReason ??
+        (tool.policy == OxToolPolicy.ask ? '调用前需确认' : null);
+    final subtitle = [
+      ?status,
+      if (tool.description.isNotEmpty) tool.description,
+    ].join(' · ');
+    return OxListTile(
+      title: tool.name,
+      subtitle: subtitle,
+      showDivider: showDivider,
+      trailing: OxSwitch(
+        value: lockReason == null && !_disabledTools.contains(tool.name),
+        semanticLabel: tool.name,
+        onChanged: lockReason == null
+            ? (enabled) => setState(() {
+                if (enabled) {
+                  _disabledTools.remove(tool.name);
+                } else {
+                  _disabledTools.add(tool.name);
+                }
+              })
+            : null,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final modelLabel = _selectedModel.isEmpty ? '跟随默认' : _selectedModel;
-    final reg = widget.providers?.toolRegistry;
-    final tools = reg?.tools ?? const <OxToolSpec>[];
+    final providers = widget.providers;
+    final agent = widget.agent;
+    final harness = agent != null && providers?.agentUsesHarness(agent) == true;
+    final registered = providers?.toolRegistry.tools ?? const <OxToolSpec>[];
+    final tools = harness
+        ? registered.where((tool) => tool.name == 'memory_search').toList()
+        : registered;
 
     final page = OxPageScaffold(
       title: '编辑智能体',
@@ -562,31 +611,16 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                     sp.cardPadding,
                     sp.xs,
                   ),
-                  child: Text('可用内置工具', style: t.typography.sectionTitle),
+                  child: Text(
+                    harness ? 'Harness 本机记忆工具' : '此 Agent 的工具',
+                    style: t.typography.sectionTitle,
+                  ),
                 ),
                 for (var i = 0; i < tools.length; i++)
-                  OxListTile(
-                    title: tools[i].name,
-                    subtitle: tools[i].description,
+                  _toolRow(
+                    tools[i],
+                    harnessMemory: harness,
                     showDivider: i < tools.length - 1,
-                    trailing: OxSwitch(
-                      value: tools[i].enabled &&
-                          tools[i].policy != OxToolPolicy.deny,
-                      semanticLabel: tools[i].name,
-                      onChanged: (v) {
-                        reg?.upsert(
-                          tools[i].copyWith(
-                            enabled: v,
-                            policy: v
-                                ? (tools[i].policy == OxToolPolicy.deny
-                                    ? OxToolPolicy.ask
-                                    : tools[i].policy)
-                                : OxToolPolicy.deny,
-                          ),
-                        );
-                        setState(() {});
-                      },
-                    ),
                   ),
               ],
             ),

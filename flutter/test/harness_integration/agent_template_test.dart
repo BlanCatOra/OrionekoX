@@ -88,6 +88,7 @@ void main() {
           name: '源 Agent',
           systemPrompt: '源提示',
           model: 'm1',
+          disabledTools: {'memory_search'},
         ),
       );
       providers.setAgent('src');
@@ -102,6 +103,7 @@ void main() {
       expect(created.name, contains('副本'));
       expect(created.systemPrompt, '源提示');
       expect(created.model, 'm1');
+      expect(created.disabledTools, {'memory_search'});
     });
 
     testWidgets('复制跟随当前 Agent，不是固定默认助手', (tester) async {

@@ -87,6 +87,7 @@ class OxBackupService {
         // 新快照显式记录空列表，恢复时可区分空配置与旧版缺失的字段。
         for (final agent in agents.whereType<Map<String, dynamic>>()) {
           agent.putIfAbsent('promptModules', () => const <Object?>[]);
+          agent.putIfAbsent('disabledTools', () => const <String>[]);
         }
       }
     }
@@ -144,6 +145,9 @@ class OxBackupService {
     final data = decoded['data'];
     if (data is! Map) {
       return const OxBackupPreflight(ok: false, message: '备份缺少数据段');
+    }
+    if (!_validAgentToolLists(data['agents'])) {
+      return const OxBackupPreflight(ok: false, message: 'Agent 的停用工具列表格式有误');
     }
 
     final current = readState();
@@ -215,6 +219,9 @@ class OxBackupService {
     if (data is! Map) {
       throw const FormatException('备份缺少数据段');
     }
+    if (!_validAgentToolLists(data['agents'])) {
+      throw const FormatException('Agent 的停用工具列表格式有误');
+    }
     final merged = Map<String, dynamic>.of(readState());
     final incomingMemory = data['memoryStore'];
     if (incomingMemory is Map && readMemory != null) {
@@ -231,6 +238,18 @@ class OxBackupService {
           ? incomingMemory
           : null,
     );
+  }
+
+  bool _validAgentToolLists(dynamic agents) {
+    if (agents is! List) return true;
+    for (final agent in agents.whereType<Map>()) {
+      if (!agent.containsKey('disabledTools')) continue;
+      final tools = agent['disabledTools'];
+      if (tools is! List || tools.any((t) => t is! String || t.trim().isEmpty)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// 按对象键合并一个值。
@@ -325,10 +344,12 @@ class OxBackupService {
     Map<String, dynamic> incoming,
   ) {
     final merged = Map<String, dynamic>.of(incoming);
-    if (collection == 'agents' &&
-        !incoming.containsKey('promptModules') &&
-        existing['promptModules'] is List) {
-      merged['promptModules'] = existing['promptModules'];
+    if (collection == 'agents') {
+      for (final key in const ['promptModules', 'disabledTools']) {
+        if (!incoming.containsKey(key) && existing[key] is List) {
+          merged[key] = existing[key];
+        }
+      }
     }
     final secretKeys = switch (collection) {
       'providers' => const <String>['apiKey', 'customHeaders'],

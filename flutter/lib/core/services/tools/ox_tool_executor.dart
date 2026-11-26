@@ -68,11 +68,13 @@ class OxToolExecutor {
     required OxToolRegistry registry,
     OxMcpProcessService? mcpService,
     Future<String> Function(OxToolSpec, Map<String, dynamic>)? operitHandler,
+    this.agentDenyReason,
   })  : _registry = registry,
         _mcp = mcpService,
         _operit = operitHandler;
 
   final OxToolRegistry _registry;
+  final String? Function(String toolName, OxToolContext? context)? agentDenyReason;
   final OxMcpProcessService? _mcp;
   final Future<String> Function(OxToolSpec, Map<String, dynamic>)? _operit;
 
@@ -144,7 +146,8 @@ class OxToolExecutor {
       );
     }
 
-    final deny = _registry.denyReason(toolName);
+    final deny = _registry.denyReason(toolName) ??
+        agentDenyReason?.call(toolName, context);
     if (deny != null && deny.isNotEmpty) {
       return OxToolExecutionResult(
         callId: callId,

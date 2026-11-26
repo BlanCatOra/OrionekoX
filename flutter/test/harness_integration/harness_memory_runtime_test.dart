@@ -432,6 +432,50 @@ void main() {
     expect(runtime.messagesOf(other), isEmpty);
   });
 
+  test('Agent 停用本机读取时照常发送聊天，其他 Agent 仍可共享自己的记忆', () async {
+    final first = runtime.activeSessionId;
+    put('a-record', 'orchard map');
+    expect(
+      runtime.updateSessionMemoryScope(first, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+    expect(
+      await providers.saveAgentProfile(
+        agent,
+        agent.copyWith(disabledTools: {'memory_search'}),
+      ),
+      isTrue,
+    );
+    await send('orchard');
+    expect(turns.single.body['text'], 'orchard');
+    expect(turns.single.body, isNot(contains('memory_context')));
+    expect(healthCount, 0);
+    expect(runtime.harnessMemoryNotice, contains('记忆读取权限未开放'));
+
+    runtime.createSession('Second conversation', agentId: 'b');
+    put('b-record', 'orchard path', agentId: 'b');
+    expect(
+      runtime.updateSessionMemoryScope(
+        runtime.activeSessionId,
+        OxHarnessMemoryScope.agent,
+      ),
+      isTrue,
+    );
+    await send('orchard');
+    expect(memoryIds(turns.last.body), ['b-record']);
+    runtime.switchSession(first);
+    final restricted = providers.activeAgentById(agent.id)!;
+    expect(
+      await providers.saveAgentProfile(
+        restricted,
+        restricted.copyWith(disabledTools: {}),
+      ),
+      isTrue,
+    );
+    await send('orchard');
+    expect(memoryIds(turns.last.body), ['a-record']);
+  });
+
   test('已选内容在建会话时被删除，产生零次轮次请求', () async {
     final owner = runtime.activeSessionId;
     put('own', 'harbor location', sessionId: owner);

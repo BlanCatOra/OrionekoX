@@ -85,6 +85,203 @@ void main() {
     );
   }
 
+  group('Agent 工具归属', () {
+    const toolName = 'catalog_lookup';
+    const second = OxAgentSummary(
+      id: 'agent_b',
+      name: '目录助手',
+      providerId: 'p_test',
+      model: 'model-a',
+    );
+
+    Future<void> replyToTurn(
+      HttpRequest request,
+      int index,
+      Map<String, dynamic> body,
+    ) async {
+      final last = (body['messages'] as List).last as Map;
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      if (last['role'] == 'tool') {
+        writeSseDelta(request.response, {'content': '已处理'});
+      } else {
+        writeSseDelta(request.response, {
+          'tool_calls': [
+            {
+              'index': 0,
+              'id': 'lookup-$index',
+              'type': 'function',
+              'function': {'name': toolName, 'arguments': '{}'},
+            },
+          ],
+        });
+      }
+      request.response.write('data: [DONE]\n\n');
+      await request.response.close();
+    }
+
+    void register(
+      OxAppProviders app,
+      OxToolPolicy policy,
+      List<String> owners,
+    ) {
+      app.toolRegistry.upsert(
+        OxToolSpec(
+          name: toolName,
+          description: '查询目录',
+          source: OxToolSource.builtin,
+          policy: policy,
+        ),
+      );
+      app.toolExecutor.registerContextHandler(toolName, (_, context) async {
+        owners.add(context!.agentId);
+        return '找到目录记录';
+      });
+    }
+
+    test('两个 Agent 正式发送的工具声明、OX.md 与实际执行各自生效', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final owners = <String>[];
+      final h = await createHarness((request, index, body) async {
+        bodies.add(body);
+        await replyToTurn(request, index, body);
+      });
+      h.providers.ensureBuiltinTools();
+      register(h.providers, OxToolPolicy.auto, owners);
+      final first = h.providers.activeAgentById('agent_a')!;
+      expect(
+        await h.providers.saveAgentProfile(
+          first,
+          first.copyWith(disabledTools: {toolName}),
+        ),
+        isTrue,
+      );
+      h.providers.upsertAgent(second);
+      expect(await h.runtime.sendMessageWithActiveConfig('查目录'), isTrue);
+      expect(
+        h.runtime.messages.last.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.rejected,
+      );
+      h.runtime.createSession('索引查询', agentId: second.id);
+      expect(await h.runtime.sendMessageWithActiveConfig('查目录'), isTrue);
+      expect(owners, [second.id]);
+      expect(bodies, hasLength(4));
+      List<String> declarations(Map body) => [
+        for (final tool in body['tools'] as List)
+          tool['function']['name'] as String,
+      ];
+      for (final index in [0, 1, 2, 3]) {
+        final allowed = index >= 2;
+        final body = bodies[index];
+        final system = (body['messages'] as List).firstWhere(
+          (message) => message['role'] == 'system',
+        );
+        expect(declarations(body).contains(toolName), allowed);
+        expect((system['content'] as String).contains('`$toolName`'), allowed);
+      }
+      expect(
+        (bodies[1]['messages'] as List).last['content'],
+        contains('此 Agent 已停用'),
+      );
+      expect((bodies[3]['messages'] as List).last['content'], '找到目录记录');
+    });
+
+    test('审批期间停用后再次检查发起 Agent，本轮回传拒绝结果', () async {
+      final owners = <String>[];
+      final continuation = Completer<Map<String, dynamic>>();
+      final h = await createHarness((request, index, body) async {
+        if (index == 2) continuation.complete(body);
+        await replyToTurn(request, index, body);
+      });
+      register(h.providers, OxToolPolicy.ask, owners);
+      final first = h.providers.activeAgentById('agent_a')!;
+      await h.runtime.sendMessageWithActiveConfig('查目录');
+      final reply = h.runtime.messages.last;
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      expect(
+        await h.providers.saveAgentProfile(
+          first,
+          first.copyWith(disabledTools: {toolName}),
+        ),
+        isTrue,
+      );
+      h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+      final body = await continuation.future.timeout(
+        const Duration(seconds: 5),
+      );
+      expect(owners, isEmpty);
+      expect(
+        reply.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.rejected,
+      );
+      expect(
+        (body['messages'] as List).last['content'],
+        contains('此 Agent 已停用'),
+      );
+      expect(body.containsKey('tools'), isFalse);
+    });
+
+    test('会话改绑使原审批过期，归档或缺失的 Agent 不能借用其他 Agent 发送', () async {
+      var requests = 0;
+      final owners = <String>[];
+      final h = await createHarness((request, index, body) async {
+        requests++;
+        await replyToTurn(request, index, body);
+      });
+      register(h.providers, OxToolPolicy.ask, owners);
+      h.providers.upsertAgent(second);
+      await h.runtime.sendMessageWithActiveConfig('第一次查目录');
+      final stale = h.runtime.messages.last;
+      expect(stale.approvalStatus, OxApprovalStatus.pending);
+      h.runtime.updateActiveSessionBinding(agentId: second.id);
+      expect(stale.approvalStatus, OxApprovalStatus.timeout);
+      h.runtime.resolveApproval(stale.id, OxApprovalStatus.approved);
+      h.runtime.updateActiveSessionBinding(agentId: 'agent_a');
+      h.runtime.resolveApproval(stale.id, OxApprovalStatus.approved);
+      expect(stale.toolChain.single.resolvedOutcome, OxToolCallOutcome.timeout);
+      await h.runtime.sendMessageWithActiveConfig('第二次查目录');
+      final pending = h.runtime.messages.last;
+      expect(pending.approvalStatus, OxApprovalStatus.pending);
+      final first = h.providers.activeAgentById('agent_a')!;
+      await h.providers.saveAgent(first.copyWith(archived: true));
+      h.runtime.resolveApproval(pending.id, OxApprovalStatus.approved);
+      expect(pending.approvalStatus, OxApprovalStatus.timeout);
+      expect(await h.runtime.sendMessageWithActiveConfig('重试'), isFalse);
+      expect(h.runtime.lastErrorMessage, contains('重新选择 Agent'));
+      h.runtime.updateActiveSessionBinding(agentId: 'missing');
+      expect(await h.runtime.sendMessageWithActiveConfig('缺失的档案'), isFalse);
+      expect(requests, 2);
+      expect(owners, isEmpty);
+    });
+
+    test('从磁盘重载后已删除的发起 Agent 不能继续完成待审批工具', () async {
+      var requests = 0;
+      final owners = <String>[];
+      final h = await createHarness((request, index, body) async {
+        requests++;
+        await replyToTurn(request, index, body);
+      });
+      register(h.providers, OxToolPolicy.ask, owners);
+      h.providers.upsertAgent(second);
+      await h.runtime.sendMessageWithActiveConfig('查目录');
+      final reply = h.runtime.messages.last;
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      final store = h.providers.persistence!;
+      final disk = store.loadForBackupExportSync();
+      (disk['agents'] as List).removeWhere((agent) => agent['id'] == 'agent_a');
+      await store.saveConfirmed(disk);
+      await h.providers.restoreFromDiskAsync();
+      h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+      expect(reply.approvalStatus, OxApprovalStatus.timeout);
+      expect(reply.toolChain.single.resolvedOutcome, OxToolCallOutcome.timeout);
+      expect(owners, isEmpty);
+      expect(requests, 1);
+    });
+  });
+
   group('多轮工具循环与预算', () {
     test('支持三轮以上连续工具调用且每轮独立集合不重复执行', () async {
       final recordedBodies = <Map<String, dynamic>>[];

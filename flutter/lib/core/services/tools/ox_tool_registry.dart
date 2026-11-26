@@ -211,6 +211,10 @@ class OxToolRegistry {
   List<OxToolSpec> get enabledTools =>
       tools.where((t) => t.enabled).toList(growable: false);
 
+  Iterable<OxToolSpec> availableTo(Set<String> disabledTools) => tools.where(
+    (tool) => denyReason(tool.name) == null && !disabledTools.contains(tool.name),
+  );
+
   /// 按名称取工具；不存在时为 null。
   OxToolSpec? byName(String name) => _tools[name];
 

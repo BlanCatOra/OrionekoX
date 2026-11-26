@@ -1181,6 +1181,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void updateActiveSessionBinding({String? agentId, String? modelOverride}) {
     if (agentId != null && agentId.trim().isNotEmpty) {
       if (activeSession.agentId != agentId.trim()) {
+        _expirePendingApprovalsForSession(activeSession.id);
         activeSession.memoryScope = OxHarnessMemoryScope.off;
         activeSession.memoryBinding = '';
         activeSession.agentId = agentId.trim();
@@ -1451,7 +1452,12 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
-    final agent = providersState.resolveAgent(session.agentId);
+    final agent = providersState.activeAgentById(session.agentId);
+    if (agent == null) {
+      lastErrorMessage = '此会话的 Agent 已不可用，请重新选择 Agent。';
+      notifyListeners();
+      return false;
+    }
 
     // 并发语义必须在后端分流之前统一校验：API 与 Harness 走同一套
     // 所有权规则，避免只保护其中一条分支。
@@ -1822,9 +1828,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final conversationText = {for (final row in rows) row.content.trim()};
     OxHarnessMemorySnapshot readMemory() {
-      final liveAgent = providersState.agents
-          .where((candidate) => candidate.id == originAgentId)
-          .firstOrNull;
+      final liveAgent = providersState.activeAgentById(originAgentId);
       if (!isCurrent() ||
           !sessions.contains(originSession) ||
           originSession.agentId != originAgentId ||
@@ -1858,6 +1862,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
       final registry = providersState.toolRegistry;
       if (liveAgent.toolPolicy == 'never' ||
+          liveAgent.disabledTools.contains('memory_search') ||
           (registry.byName('memory_search') != null &&
               (registry.denyReason('memory_search') != null ||
                   registry.needsConfirmation('memory_search')))) {
@@ -2847,7 +2852,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         var streamDone = false;
         var streamFailed = false;
 
-        final declarations = _toolDeclarations();
+        final declarations = _toolDeclarations(toolContext.agentId);
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
           messages: messages,
@@ -3504,22 +3509,20 @@ class OxChatRuntimeController extends ChangeNotifier {
   ///
   /// 携带工具在注册表中的完整参数 Schema（含 `properties` 与 `required`）；
   /// 没有可用工具时返回空列表，调用方据此不发 `tools` 字段。
-  List<Map<String, dynamic>> _toolDeclarations() {
+  List<Map<String, dynamic>> _toolDeclarations(String agentId) {
     final providers = _appProviders;
-    if (providers == null) return const <Map<String, dynamic>>[];
-    final tools = providers.toolRegistry.enabledTools;
-    if (tools.isEmpty) return const <Map<String, dynamic>>[];
+    final agent = providers?.activeAgentById(agentId);
+    if (providers == null || agent == null) return const [];
     return <Map<String, dynamic>>[
-      for (final t in tools)
-        if (providers.toolRegistry.denyReason(t.name) == null)
-          <String, dynamic>{
-            'type': 'function',
-            'function': <String, dynamic>{
-              'name': t.name,
-              if (t.description.isNotEmpty) 'description': t.description,
-              'parameters': t.toParametersSchema(),
-            },
+      for (final t in providers.toolRegistry.availableTo(agent.disabledTools))
+        <String, dynamic>{
+          'type': 'function',
+          'function': <String, dynamic>{
+            'name': t.name,
+            if (t.description.isNotEmpty) 'description': t.description,
+            'parameters': t.toParametersSchema(),
           },
+        },
     ];
   }
 
@@ -3530,6 +3533,16 @@ class OxChatRuntimeController extends ChangeNotifier {
     bool confirmed = false,
   }) async {
     final trace = entry.trace;
+    if (providers.activeAgentById(context.agentId) == null) {
+      const reason = '发起调用的 Agent 已不可用';
+      return OxToolExecutionResult(
+        callId: trace.callId,
+        toolName: trace.toolName,
+        ok: false,
+        error: reason,
+        deniedReason: reason,
+      );
+    }
     final spec = providers.toolRegistry.byName(trace.toolName);
     if (spec == null) {
       return OxToolExecutionResult(
@@ -3770,7 +3783,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     final hasNewerUserTurn = list.skip(idx + 1).any((m) => m.isUser);
-    if (pending.sessionId != activeSessionId || hasNewerUserTurn) {
+    if (pending.sessionId != activeSessionId ||
+        pending.toolContext.agentId != activeSession.agentId ||
+        _appProviders?.activeAgentById(pending.toolContext.agentId) == null ||
+        hasNewerUserTurn) {
       _pendingApprovals.remove(msgId);
       final isRejected = status == OxApprovalStatus.rejected;
       msg.approvalStatus = isRejected

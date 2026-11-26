@@ -157,6 +157,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               avatar: nextAvatar,
               systemPrompt: nextPrompt,
               promptModules: draft['promptModules'] as List<OxPromptModule>?,
+              disabledTools: draft['disabledTools'] as Set<String>?,
               model: nextModel,
             );
             final idx = _fallbackAgents.indexWhere((a) => a.id == agent.id);

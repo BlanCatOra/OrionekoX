@@ -77,6 +77,7 @@ class _AgentTemplatePageState extends State<AgentTemplatePage> {
               model: source.model,
               systemPrompt: source.systemPrompt,
               promptModules: source.promptModules,
+              disabledTools: Set<String>.unmodifiable(source.disabledTools),
               harness: source.harness,
               harnessEndpoint: source.harnessEndpoint,
               harnessAuthType: source.harnessAuthType,

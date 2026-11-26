@@ -471,6 +471,7 @@ class OxAgentSummary {
     this.model = '',
     this.systemPrompt = '',
     this.promptModules = const <OxPromptModule>[],
+    this.disabledTools = const <String>{},
     this.pinned = false,
     this.builtIn = false,
     this.archived = false,
@@ -500,6 +501,10 @@ class OxAgentSummary {
   final String model;
   final String systemPrompt;
   final List<OxPromptModule> promptModules;
+
+  /// 在全局工具策略之外，由此 Agent 单独停用的工具名。
+  final Set<String> disabledTools;
+
   final bool pinned;
   final bool builtIn;
   final bool archived;
@@ -559,6 +564,7 @@ class OxAgentSummary {
     String? model,
     String? systemPrompt,
     List<OxPromptModule>? promptModules,
+    Set<String>? disabledTools,
     bool? pinned,
     bool? builtIn,
     bool? archived,
@@ -586,6 +592,7 @@ class OxAgentSummary {
       model: model ?? this.model,
       systemPrompt: systemPrompt ?? this.systemPrompt,
       promptModules: promptModules ?? this.promptModules,
+      disabledTools: disabledTools ?? this.disabledTools,
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
       archived: archived ?? this.archived,
@@ -617,6 +624,7 @@ class OxAgentSummary {
     'systemPrompt': systemPrompt,
     if (promptModules.isNotEmpty)
       'promptModules': promptModules.map((module) => module.toJson()).toList(),
+    if (disabledTools.isNotEmpty) 'disabledTools': (disabledTools.toList()..sort()),
     'pinned': pinned,
     'builtIn': builtIn,
     'archived': archived,
@@ -645,6 +653,7 @@ class OxAgentSummary {
   factory OxAgentSummary.fromJson(Map<String, dynamic> json) {
     final harness = _readString(json, 'harness').trim();
     final modules = json['promptModules'];
+    final disabledTools = json['disabledTools'];
     return OxAgentSummary(
       id: _readString(json, 'id', fallback: 'ox'),
       name: _readString(json, 'name', fallback: 'Ox 助手'),
@@ -657,6 +666,9 @@ class OxAgentSummary {
               modules.whereType<Map<String, dynamic>>().map(OxPromptModule.fromJson),
             )
           : const <OxPromptModule>[],
+      disabledTools: disabledTools is List
+          ? Set<String>.unmodifiable(disabledTools.whereType<String>())
+          : const <String>{},
       pinned: _readBool(json, 'pinned'),
       builtIn: _readBool(json, 'builtIn'),
       archived: _readBool(json, 'archived'),
@@ -831,6 +843,21 @@ class OxAppProviders extends ChangeNotifier {
     registry: toolRegistry,
     mcpService: mcpProcessService,
     operitHandler: operitChatTools?.execute,
+    agentDenyReason: (name, context) {
+      final id = context?.agentId ?? currentAgentId;
+      final agent = _agents.where((a) => a.id == id).firstOrNull;
+      if (agent == null) {
+        // 旧版记忆可独立于 Agent 档案存在，迁移时仍需按原归属读写。
+        final legacyMemory = (name == 'memory_search' || name == 'memory_add') &&
+            toolRegistry.byName(name)?.source == OxToolSource.builtin &&
+            memoryStore.recordsOf(id).isNotEmpty;
+        return legacyMemory ? null : '发起调用的 Agent 已不可用';
+      }
+      if (agent.archived) return 'Agent 已归档，无法调用工具';
+      return agent.disabledTools.contains(name)
+          ? '此 Agent 已停用工具：$name'
+          : null;
+    },
   );
 
   /// MCP 进程服务：JSON-RPC 请求/响应与超时。
@@ -1131,6 +1158,7 @@ class OxAppProviders extends ChangeNotifier {
   String buildAgentOxMdContext(OxAgentSummary agent) {
     return OxBuiltinTools.buildOxMdContext(
       registry: toolRegistry,
+      disabledTools: agent.disabledTools,
       memoryCount: memoryStore.recordsOf(agent.id).length,
       deskAppCount: homeAppsStore.apps.length,
     );
@@ -1144,11 +1172,16 @@ class OxAppProviders extends ChangeNotifier {
     final variables = promptVariablesForAgent(agent);
     // 日期用于更新当轮上下文，避免自然跨日时重建原生会话。
     if (keepDateVariable) variables.remove('{{current_date}}');
-    final hasLocalTools = _builtinToolsEnabled && !agentUsesHarness(agent);
+    final localTools = _builtinToolsEnabled && !agentUsesHarness(agent)
+        ? toolRegistry.availableTo(agent.disabledTools)
+        : const <OxToolSpec>[];
+    final hasDesktopTools = localTools.any(
+      (tool) => tool.source == OxToolSource.builtin && tool.name.startsWith('desk_'),
+    );
     final parts = <String>[];
     for (final mod in <OxPromptModule>[..._promptModules, ...agent.promptModules]) {
       if (!mod.enabled || mod.content.trim().isEmpty) continue;
-      if (mod.builtIn && mod.id == 'mod_ox_md' && !hasLocalTools) continue;
+      if (mod.builtIn && mod.id == 'mod_ox_md' && !hasDesktopTools) continue;
       final expanded = mod.content.trim().replaceAllMapped(
         _promptVariable,
         (match) => variables[match[0]] ?? match[0]!,
@@ -1157,7 +1190,7 @@ class OxAppProviders extends ChangeNotifier {
     }
     final agentPrompt = agent.systemPrompt.trim();
     if (agentPrompt.isNotEmpty) parts.add(agentPrompt);
-    if (hasLocalTools) parts.add(buildAgentOxMdContext(agent));
+    if (localTools.isNotEmpty) parts.add(buildAgentOxMdContext(agent));
     return parts.join('\n\n');
   }
 
@@ -1590,6 +1623,9 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   OxAgentSummary get currentAgent => resolveAgent(_currentAgentId);
+
+  OxAgentSummary? activeAgentById(String id) =>
+      _agents.where((agent) => agent.id == id && !agent.archived).firstOrNull;
 
   OxAgentSummary resolveAgent(String agentId) {
     if (_agents.isEmpty) {
@@ -2729,6 +2765,9 @@ class OxAppProviders extends ChangeNotifier {
           merged.addAll(edits);
           modules = List<OxPromptModule>.unmodifiable(merged.values);
         }
+        final disabledTools = Set<String>.of(current.disabledTools)
+          ..removeAll(original.disabledTools.difference(edited.disabledTools))
+          ..addAll(edited.disabledTools.difference(original.disabledTools));
         return current.copyWith(
           name: edited.name == original.name ? null : edited.name,
           avatar: edited.avatar == original.avatar ? null : edited.avatar,
@@ -2740,6 +2779,7 @@ class OxAppProviders extends ChangeNotifier {
               ? null
               : edited.systemPrompt,
           promptModules: modules,
+          disabledTools: Set<String>.unmodifiable(disabledTools),
         );
       }),
     );

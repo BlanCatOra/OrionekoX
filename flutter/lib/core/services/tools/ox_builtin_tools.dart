@@ -469,29 +469,27 @@ abstract final class OxBuiltinTools {
   /// 清晰告知模型当前运行在 OrionekoX 本地客户端内，以及当下已启用的真实工具清单。
   static String buildOxMdContext({
     required OxToolRegistry registry,
+    Set<String> disabledTools = const <String>{},
     int memoryCount = 0,
     int deskAppCount = 0,
   }) {
-    final enabled = registry.enabledTools
-        .where((t) => t.policy != OxToolPolicy.deny)
-        .toList();
+    final enabled = registry.availableTo(disabledTools);
     if (enabled.isEmpty) return '';
+    final counts = [
+      if (enabled.any((tool) => tool.name == 'memory_search')) '记忆库 $memoryCount 条',
+      if (enabled.any((tool) => tool.name == 'desk_list')) '应用桌面 $deskAppCount 张卡片',
+    ];
     final buf = StringBuffer()
       ..writeln('# OX.md — OrionekoX 运行环境与可用工具')
-      ..writeln(
-        '你当前运行在 OrionekoX 本地客户端中，可通过原生工具调用读写本机记忆、应用桌面组件（便签/待办/自定义 SVG 桌宠）及工作区文档。',
-      )
-      ..writeln('当前状态：记忆库 $memoryCount 条，应用桌面 $deskAppCount 张卡片。')
+      ..writeln('你当前运行在 OrionekoX 本地客户端中。');
+    if (counts.isNotEmpty) buf.writeln('当前状态：${counts.join('，')}。');
+    buf
       ..writeln('')
       ..writeln('## 已启用工具');
     for (final t in enabled) {
       final tag = t.policy == OxToolPolicy.ask ? ' [需确认]' : '';
       buf.writeln('- `${t.name}`$tag：${t.description}');
     }
-    buf.writeln('');
-    buf.writeln(
-      '如需存取记忆、管理应用桌面卡片、更新桌宠矢量图或访问工作区文档，请直接发起对应工具调用。',
-    );
     return buf.toString().trim();
   }
 }
