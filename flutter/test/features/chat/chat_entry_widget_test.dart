@@ -25,6 +25,64 @@ void main() {
       }
     });
 
+    testWidgets('恢复长会话停在最新消息，键盘保留贴底状态和历史阅读位置', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 740);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetViewInsets);
+      final persistence = OxPersistenceService(filePath: stateFilePath);
+      final providers = OxAppProviders(persistence: persistence);
+      addTearDown(providers.dispose);
+      const sessionId = 'long-thread';
+      persistence.saveSync({
+        'sessionId': sessionId,
+        'chatSessions': [
+          OxChatSessionMeta(
+            id: sessionId,
+            title: '长会话',
+            agentId: providers.currentAgentId,
+            updatedAt: '刚刚',
+          ).toJson(),
+        ],
+        'chatMessages': {
+          sessionId: List.generate(35, (i) => OxChatMessage(
+            id: 'archive-$i',
+            isUser: i.isEven,
+            text: '历史消息 $i\n${List.filled(i % 5 + 1, '核对滚动位置').join('\n')}',
+          ).toJson()),
+        },
+      });
+
+      await tester.pumpWidget(OxApp(persistence: persistence, providers: providers));
+      await tester.pumpAndSettle();
+      final history = find.byType(ListView).first;
+      final position = tester.state<ScrollableState>(
+        find.descendant(of: history, matching: find.byType(Scrollable)).first,
+      ).position;
+      double distanceToLatest() => position.maxScrollExtent - position.pixels;
+      expect(distanceToLatest(), lessThan(3));
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 285);
+      await tester.pumpAndSettle();
+      expect(distanceToLatest(), lessThan(3));
+
+      final historyBounds = tester.getRect(history);
+      for (var i = 0; i < 2; i++) {
+        await tester.dragFrom(
+          historyBounds.topLeft + const Offset(120, 50),
+          const Offset(0, 260),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(distanceToLatest(), greaterThan(140));
+      final offset = position.pixels;
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(offset, 2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('首装空态渲染、未配置单处错误反馈保留草稿、会话设置绑定真实已配置模型并落盘', (WidgetTester tester) async {
       final persistence = OxPersistenceService(filePath: stateFilePath);
       final providers = OxAppProviders(persistence: persistence);

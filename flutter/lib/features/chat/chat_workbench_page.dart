@@ -96,6 +96,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _runtime.addListener(_onRuntimeTick);
     _scrollCtrl.addListener(_handleScroll);
     _inputFocusNode.addListener(_handleFocusChange);
+    if (_runtime.messages.isNotEmpty) _scheduleFollowLatest();
   }
 
   void _onRuntimeTick() {
@@ -103,8 +104,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final live = _streamingThisSession;
     final shouldFollow = live || _lastLiveSessionId == sessionId;
     _lastLiveSessionId = live ? sessionId : null;
+    if (shouldFollow) _scheduleFollowLatest();
+  }
+
+  void _scheduleFollowLatest() {
     if (!mounted ||
-        !shouldFollow ||
         _scrolledAwayFromBottom ||
         _scrollFollowScheduled) {
       return;
@@ -113,16 +117,17 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollFollowScheduled = false;
       if (!mounted ||
-          _runtime.activeSessionId != sessionId ||
+          _runtime.activeSessionId != _boundSessionId ||
           _scrolledAwayFromBottom ||
           !_scrollCtrl.hasClients) {
         return;
       }
       final pos = _scrollCtrl.position;
-      if (pos.maxScrollExtent - pos.pixels > 2.0) {
+      if (pos.hasContentDimensions && pos.maxScrollExtent - pos.pixels > 2.0) {
         _scrollCtrl.jumpTo(pos.maxScrollExtent);
       }
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override
@@ -243,6 +248,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _syncDraftInputOnSessionChange() {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
+    _scrolledAwayFromBottom = false;
+    _jumpFabExpanded = true;
+    if (_runtime.messages.isNotEmpty) _scheduleFollowLatest();
     _initialMessageIds
       ..clear()
       ..addAll(_runtime.messages.map((m) => m.id));
@@ -399,7 +407,14 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ],
                   Positioned.fill(
                     child: RepaintBoundary(
-                      child: msgs.isEmpty
+                      child: NotificationListener<ScrollMetricsNotification>(
+                        onNotification: (notification) {
+                          if (notification.depth == 0 && msgs.isNotEmpty) {
+                            _scheduleFollowLatest();
+                          }
+                          return false;
+                        },
+                        child: msgs.isEmpty
                           ? LayoutBuilder(
                               builder: (ctx, constraints) {
                                 final bottomPad = composerReserve +
@@ -504,6 +519,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                 );
                               },
                             ),
+                      ),
                     ),
                   ),
                   if (msgs.isNotEmpty)
