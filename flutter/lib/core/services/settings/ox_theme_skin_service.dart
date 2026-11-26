@@ -514,7 +514,15 @@ class OxThemeSkinService extends ChangeNotifier {
     OxThemeVariant fallbackVariant = OxThemeVariant.paperInk,
     OxSkinDocument? baseDocument,
   }) {
-    final importResult = OxSkinImporter.importJson(rawJson);
+    final brightness = switch (baseDocument?.meta['mode']) {
+      'dark' => Brightness.dark,
+      'light' => Brightness.light,
+      _ => OxThemes.of(fallbackVariant).brightness,
+    };
+    final importResult = OxSkinImporter.importJson(
+      rawJson,
+      brightness: brightness,
+    );
     final mergedDoc =
         baseDocument != null &&
             importResult.sourceFormat != OxSkinDocument.schemaVersion

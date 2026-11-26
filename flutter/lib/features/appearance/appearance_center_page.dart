@@ -215,6 +215,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       final previewDraft = _service.importForPreview(
         rawJson,
         fallbackVariant: _draftVariant,
+        baseDocument: _draftDocument,
       );
       final importRes = previewDraft.importResult;
       final isWarn =

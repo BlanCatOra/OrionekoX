@@ -382,6 +382,16 @@ abstract final class OxSkinAssetAuditor {
 
 /// 皮肤导入解析器：支持 `oxskin/1`、原有个性化皮肤快照与扁平/点号外部主题配置。
 abstract final class OxSkinImporter {
+  static const _operit2PaletteRoles = <String, String>{
+    'primary': 'accent',
+    'surface': 'bg',
+    'surfaceContainer': 'surface',
+    'onSurface': 'text',
+    'outline': 'border',
+    'error': 'error',
+  };
+  static final _operit2Rgba = RegExp(r'^#[0-9a-fA-F]{8}$');
+
   static const Map<String, String> _legacyWallpaperPresetMap = <String, String>{
     'rain': '浅灰纹理',
     'snow_night': '深色渐变',
@@ -392,7 +402,10 @@ abstract final class OxSkinImporter {
 
   /// 解析一段 JSON 文本，返回只读皮肤补丁、字段映射记录与资源可用性说明。
   /// 输入为空或非合法 JSON 对象时抛出 [OxSkinImportException]。
-  static OxSkinImportResult importJson(String rawJson) {
+  static OxSkinImportResult importJson(
+    String rawJson, {
+    Brightness brightness = Brightness.light,
+  }) {
     final trimmed = rawJson.trim();
     if (trimmed.isEmpty) {
       throw const OxSkinImportException('导入内容为空，未修改当前方案');
@@ -423,7 +436,82 @@ abstract final class OxSkinImporter {
       }
     }
 
+    final palette = root['palette'];
+    if (schema.isEmpty &&
+        palette is Map<String, dynamic> &&
+        palette['light'] is Map<String, dynamic> &&
+        palette['dark'] is Map<String, dynamic> &&
+        const [
+          'background',
+          'surfaces',
+          'chat',
+          'input',
+          'typography',
+        ].every((key) => root[key] is Map<String, dynamic>)) {
+      return _importOperit2Visual(root, palette, brightness, rawJson);
+    }
     return _importExternalOrLegacy(root);
+  }
+
+  static OxSkinImportResult _importOperit2Visual(
+    Map<String, dynamic> root,
+    Map<String, dynamic> palette,
+    Brightness brightness,
+    String rawJson,
+  ) {
+    final mode = brightness.name;
+    final selected = palette[mode] as Map<String, dynamic>;
+    final background = root['background'] as Map<String, dynamic>;
+    final wallpaper = background['asset'];
+    final colors = <String, dynamic>{};
+    final mappings = <OxSkinFieldMapping>[
+      for (final key in root.keys.where((key) => key != 'palette'))
+        OxSkinFieldMapping(source: key, kind: OxSkinMappingKind.unmapped),
+      for (final key in palette.keys.where((key) => key != mode))
+        OxSkinFieldMapping(
+          source: 'palette.$key',
+          kind: OxSkinMappingKind.unmapped,
+        ),
+    ];
+    for (final entry in selected.entries) {
+      final source = 'palette.$mode.${entry.key}';
+      final target = _operit2PaletteRoles[entry.key];
+      final rgba = entry.value;
+      if (target == null || rgba is! String || !_operit2Rgba.hasMatch(rgba)) {
+        mappings.add(
+          OxSkinFieldMapping(source: source, kind: OxSkinMappingKind.unmapped),
+        );
+        continue;
+      }
+      colors[target] = '#${rgba.substring(7)}${rgba.substring(1, 7)}'
+          .toUpperCase();
+      mappings.add(
+        OxSkinFieldMapping(
+          source: source,
+          target: 'tokens.color.$target',
+          kind: OxSkinMappingKind.exact,
+        ),
+      );
+    }
+    return OxSkinImportResult(
+      patch: OxSkinDocument(
+        tokens: {if (colors.isNotEmpty) 'color': colors},
+        // 原文保留另一模式、包内资源引用和显式 null，供导出后读取。
+        extensions: {'operit2VisualJson': rawJson},
+      ),
+      mappings: List.unmodifiable(mappings),
+      assetNotices: [
+        if (wallpaper is String && wallpaper.trim().isNotEmpty)
+          OxSkinAssetNotice(
+            kind: OxSkinAssetKind.wallpaper,
+            requested: wallpaper,
+            available: false,
+            fallbackUsed: '当前壁纸',
+            message: '已保留壁纸文件名，可在壁纸设置中选择图片',
+          ),
+      ],
+      sourceFormat: 'operit2_visual_v1',
+    );
   }
 
   /// 将导入补丁深合并到基准皮肤文档上，生成新的完整文档。
