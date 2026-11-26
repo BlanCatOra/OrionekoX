@@ -194,6 +194,12 @@ void main() {
         persistence: OxPersistenceService(filePath: statePath),
       );
       await reopened.restoreFromDiskAsync();
+      reopened.ensureBuiltinTools();
+      for (final tool in reopened.toolRegistry.tools) {
+        if (tool.source == OxToolSource.builtin) {
+          reopened.toolRegistry.setEnabled(tool.name, false);
+        }
+      }
       final runtime = OxChatRuntimeController(
         appProviders: reopened,
         seedInitialDemo: false,
@@ -231,6 +237,9 @@ void main() {
         '待换算的数量',
       );
       expect(function['description'], '换算单位');
+      final system = (bodies.single['messages'] as List)
+          .singleWhere((message) => message['role'] == 'system')['content'] as String;
+      expect(system, contains('换算单位'));
       expect(store.find(active.key)!.indexVersion, greaterThan(0));
       expect(store.find(hidden.key)!.indexVersion, 0);
       expect(

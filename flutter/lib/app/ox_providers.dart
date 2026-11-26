@@ -1172,30 +1172,45 @@ class OxAppProviders extends ChangeNotifier {
   String composeModularSystemPrompt(
     OxAgentSummary agent, {
     bool keepDateVariable = false,
+  }) => captureSystemPrompt(agent, keepDateVariable: keepDateVariable)(agent);
+
+  /// 人设、模块和变量取发起时的值，工具说明按每次请求实际授权生成。
+  String Function(OxAgentSummary) captureSystemPrompt(
+    OxAgentSummary agent, {
+    bool keepDateVariable = false,
   }) {
     final variables = promptVariablesForAgent(agent);
     // 日期用于更新当轮上下文，避免自然跨日时重建原生会话。
     if (keepDateVariable) variables.remove('{{current_date}}');
-    final localTools = _builtinToolsEnabled && agent.allowsAppToolCalls && !agentUsesHarness(agent)
-        ? toolRegistry.availableTo(agent.disabledTools)
-        : const <OxToolSpec>[];
-    final hasDesktopTools = localTools.any(
-      (tool) => tool.source == OxToolSource.builtin && tool.name.startsWith('desk_'),
-    );
-    final parts = <String>[];
+    final modules = <({String text, bool desktop})>[];
     for (final mod in <OxPromptModule>[..._promptModules, ...agent.promptModules]) {
       if (!mod.enabled || mod.content.trim().isEmpty) continue;
-      if (mod.builtIn && mod.id == 'mod_ox_md' && !hasDesktopTools) continue;
       final expanded = mod.content.trim().replaceAllMapped(
         _promptVariable,
         (match) => variables[match[0]] ?? match[0]!,
       );
-      parts.add('## ${mod.title}\n$expanded');
+      modules.add((
+        text: '## ${mod.title}\n$expanded',
+        desktop: mod.builtIn && mod.id == 'mod_ox_md',
+      ));
     }
     final agentPrompt = agent.systemPrompt.trim();
-    if (agentPrompt.isNotEmpty) parts.add(agentPrompt);
-    if (localTools.isNotEmpty) parts.add(buildAgentOxMdContext(agent));
-    return parts.join('\n\n');
+    final usesLocalTools = !agentUsesHarness(agent);
+    return (current) {
+      if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
+      final tools = _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
+          ? toolRegistry.availableTo(current.disabledTools)
+          : const <OxToolSpec>[];
+      final hasDesktopTools = tools.any(
+        (tool) => tool.source == OxToolSource.builtin && tool.name.startsWith('desk_'),
+      );
+      return [
+        for (final module in modules)
+          if (!module.desktop || hasDesktopTools) module.text,
+        if (agentPrompt.isNotEmpty) agentPrompt,
+        if (tools.isNotEmpty) buildAgentOxMdContext(current),
+      ].join('\n\n');
+    };
   }
 
   void updateTerminalShortcuts(List<OxTerminalShortcutItem> items) {

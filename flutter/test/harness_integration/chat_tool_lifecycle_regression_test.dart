@@ -258,6 +258,36 @@ void main() {
       expect(body.containsKey('tools'), isFalse);
     });
 
+    test('审批续轮沿用发起时的人设，OX.md 反映当前授权', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final continued = Completer<void>();
+      final h = await createHarness((request, index, body) async {
+        bodies.add(body);
+        await replyToTurn(request, index, body);
+        if (index == 2) continued.complete();
+      });
+      h.providers.ensureBuiltinTools();
+      register(h.providers, OxToolPolicy.ask, []);
+      final first = h.providers.activeAgentById('agent_a')!.copyWith(systemPrompt: '首轮资料');
+      h.providers.upsertAgent(first);
+      await h.runtime.sendMessageWithActiveConfig('查目录');
+      final reply = h.runtime.messages.last;
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      h.providers.upsertAgent(first.copyWith(
+        systemPrompt: '下一轮才生效的资料',
+        disabledTools: {toolName},
+      ));
+      h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+      await continued.future.timeout(const Duration(seconds: 5));
+      String systemOf(Map body) => (body['messages'] as List)
+          .singleWhere((m) => m['role'] == 'system')['content'] as String;
+      expect(systemOf(bodies.first), contains('`$toolName`'));
+      final system = systemOf(bodies.last);
+      expect(system, contains('首轮资料'));
+      expect(system, isNot(contains('下一轮才生效的资料')));
+      expect(system, isNot(contains('`$toolName`')));
+    });
+
     test('会话改绑使原审批过期，归档或缺失的 Agent 不能借用其他 Agent 发送', () async {
       var requests = 0;
       final owners = <String>[];

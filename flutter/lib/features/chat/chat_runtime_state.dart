@@ -239,6 +239,11 @@ class _RoundToolCall {
   final OxToolCallTrace trace;
 }
 
+typedef _SseConversation = ({
+  List<Map<String, dynamic>> messages,
+  String Function(OxAgentSummary)? systemPrompt,
+});
+
 /// 等待用户审批的工具链挂起上下文，用于审批后精确续跑当前轮次。
 class _PendingToolApproval {
   _PendingToolApproval({
@@ -250,7 +255,7 @@ class _PendingToolApproval {
     required this.protocol,
     required this.requestOptions,
     required this.timeoutSec,
-    required this.conversationMessages,
+    required this.conversation,
     required this.roundCalls,
     required this.roundResults,
     required this.pendingIndex,
@@ -268,7 +273,7 @@ class _PendingToolApproval {
   final OxProviderProtocol protocol;
   final OxProviderRequestOptions? requestOptions;
   final int? timeoutSec;
-  final List<Map<String, dynamic>> conversationMessages;
+  final _SseConversation conversation;
   final List<_RoundToolCall> roundCalls;
   final List<OxToolExecutionResult> roundResults;
   final int pendingIndex;
@@ -1520,15 +1525,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       agentToolPolicy: agent.toolPolicy,
     );
 
-    final systemPrompt = providersState.composeModularSystemPrompt(agent);
-
-    final history = <Map<String, Object?>>[
-      if (systemPrompt.isNotEmpty)
-        <String, Object?>{
-          'role': 'system',
-          'content': systemPrompt,
-        },
-    ];
+    final history = <Map<String, Object?>>[];
 
     for (final m in (_sessionMessages[session.id] ?? const <OxChatMessage>[])) {
       if (m.text.trim().isEmpty && m.attachments.isEmpty) continue;
@@ -1566,6 +1563,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       prompt: effectivePrompt,
       model: model,
       historyMessages: history,
+      systemPrompt: providersState.captureSystemPrompt(agent),
       protocol: protocol,
       requestOptions: requestOptions,
       timeoutSec: provider.timeoutSec,
@@ -2563,6 +2561,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required String prompt,
     String? model,
     List<Map<String, Object?>>? historyMessages,
+    String Function(OxAgentSummary)? systemPrompt,
     OxProviderProtocol protocol = OxProviderRegistry.openAi,
     OxProviderRequestOptions? requestOptions,
     int? timeoutSec,
@@ -2692,7 +2691,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       protocol: protocol,
       requestOptions: requestOptions,
       timeoutSec: timeoutSec,
-      conversationMessages: initialMessages,
+      conversation: (messages: initialMessages, systemPrompt: systemPrompt),
       toolContext: toolContext,
       operation: operation,
       reqToken: reqToken,
@@ -2708,7 +2707,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxProviderProtocol protocol,
     required OxProviderRequestOptions? requestOptions,
     required int? timeoutSec,
-    required List<Map<String, dynamic>> conversationMessages,
+    required _SseConversation conversation,
     required OxToolContext toolContext,
     required Object operation,
     required int reqToken,
@@ -2731,7 +2730,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         protocol: protocol,
         requestOptions: requestOptions,
         timeoutSec: timeoutSec,
-        conversationMessages: conversationMessages,
+        conversation: conversation,
         toolContext: toolContext,
         operation: operation,
         reqToken: reqToken,
@@ -2787,7 +2786,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxProviderProtocol protocol,
     required OxProviderRequestOptions? requestOptions,
     required int? timeoutSec,
-    required List<Map<String, dynamic>> conversationMessages,
+    required _SseConversation conversation,
     required OxToolContext toolContext,
     required Object operation,
     required int reqToken,
@@ -2802,7 +2801,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }) async {
     final sessionId = toolContext.sessionId;
     var depth = initialRoundDepth;
-    final messages = <Map<String, dynamic>>[...conversationMessages];
+    final messages = conversation.messages;
     var skipRequest = skipInitialRequest;
     var firstConfirmed = resumedFirstConfirmed;
 
@@ -2871,21 +2870,29 @@ class OxChatRuntimeController extends ChangeNotifier {
           )) {
             return;
           }
-          if (providers.activeAgentById(toolContext.agentId) == null) {
-            _finishSseError(
-              operation: operation,
-              reqToken: reqToken,
-              sessionId: sessionId,
-              reply: reply,
-              error: '此会话的 Agent 已不可用，请重新选择 Agent。',
-            );
-            return;
-          }
         }
+        final renderPrompt = conversation.systemPrompt;
+        final agent = providers?.activeAgentById(toolContext.agentId);
+        if (renderPrompt != null &&
+            (agent == null ||
+                !sessions.any((s) => s.id == sessionId && s.agentId == agent.id))) {
+          _finishSseError(
+            operation: operation,
+            reqToken: reqToken,
+            sessionId: sessionId,
+            reply: reply,
+            error: '此会话的 Agent 已变更或不可用，请重新选择 Agent。',
+          );
+          return;
+        }
+        final prompt = agent == null ? null : renderPrompt?.call(agent);
         final declarations = _toolDeclarations(toolContext.agentId);
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
-          messages: messages,
+          messages: [
+            if (prompt != null && prompt.isNotEmpty) {'role': 'system', 'content': prompt},
+            ...messages,
+          ],
           tools: declarations,
           stream: true,
           options: requestOptions,
@@ -3070,7 +3077,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             protocol: protocol,
             requestOptions: requestOptions,
             timeoutSec: timeoutSec,
-            conversationMessages: messages,
+            conversation: conversation,
             roundCalls: roundCalls,
             roundResults: roundResults,
             pendingIndex: i,
@@ -3202,7 +3209,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxProviderProtocol protocol,
     required OxProviderRequestOptions? requestOptions,
     required int? timeoutSec,
-    required List<Map<String, dynamic>> conversationMessages,
+    required _SseConversation conversation,
     required List<_RoundToolCall> roundCalls,
     required List<OxToolExecutionResult> roundResults,
     required int pendingIndex,
@@ -3221,7 +3228,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       protocol: protocol,
       requestOptions: requestOptions,
       timeoutSec: timeoutSec,
-      conversationMessages: List<Map<String, dynamic>>.of(conversationMessages),
+      conversation: conversation,
       roundCalls: List<_RoundToolCall>.of(roundCalls),
       roundResults: List<OxToolExecutionResult>.of(roundResults),
       pendingIndex: pendingIndex,
@@ -3922,7 +3929,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       protocol: pending.protocol,
       requestOptions: pending.requestOptions,
       timeoutSec: pending.timeoutSec,
-      conversationMessages: pending.conversationMessages,
+      conversation: pending.conversation,
       toolContext: pending.toolContext,
       operation: operation,
       reqToken: reqToken,
