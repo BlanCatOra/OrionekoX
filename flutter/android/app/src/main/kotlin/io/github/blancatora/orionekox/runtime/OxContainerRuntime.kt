@@ -1,12 +1,17 @@
 package io.github.blancatora.orionekox.runtime
 
 import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.ChecksSdkIntAtLeast
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -18,7 +23,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - 补 ELF 解释器链接（否则 dash 起不来）
  * - 解包后修文件权限（toybox tar 的 umask 会把权限压成 700）
  */
-class OxContainerRuntime(private val context: Context) {
+class OxContainerRuntime internal constructor(
+    private val context: Context,
+    private val processes: OxContainerProcesses,
+    private val mainHandler: Handler,
+) {
+    constructor(context: Context) : this(context, OxContainerProcesses(), Handler(Looper.getMainLooper()))
 
     companion object {
         const val CHANNEL = "orionekox/container"
@@ -54,7 +64,6 @@ class OxContainerRuntime(private val context: Context) {
     private val installing = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
     private val activeProcesses = HashSet<Process>()
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     @Volatile
     private var state: Int = STATE_NONE
@@ -68,7 +77,7 @@ class OxContainerRuntime(private val context: Context) {
     private var persistentShellReader: Thread? = null
 
     private val harnessBridge = OxContainerHarnessBridge(
-        context, ::rootfsDir, ::harnessProcessBuilder,
+        context, ::rootfsDir, ::harnessProcessBuilder, processes,
     )
 
     // ---------------------------------------------------------------- 通道
@@ -274,7 +283,7 @@ class OxContainerRuntime(private val context: Context) {
      */
     fun isRunning(): Boolean {
         return try {
-            persistentShell?.isAlive == true
+            processes.isAlive(persistentShell)
         } catch (_: Throwable) {
             false
         }
@@ -673,14 +682,14 @@ class OxContainerRuntime(private val context: Context) {
             )
             val pb = ProcessBuilder(*args).redirectErrorStream(true)
             applyProotEnv(pb)
-            val p = pb.start()
+            val p = processes.start(pb)
             process = p
             trackProcess(p)
 
             // 超时与资源释放：readText/waitFor 会无限等待，必须自己控时。
             // 在后台线程读输出，主线程等进程；超时就 destroy 并标记。
             val outBuf = StringBuilder()
-            val t = Thread {
+            val t = Thread({
                 try {
                     p.inputStream.bufferedReader().use { r ->
                         val buf = CharArray(8192)
@@ -693,17 +702,14 @@ class OxContainerRuntime(private val context: Context) {
                 } catch (_: Throwable) {
                     // 进程被 destroy 或流关闭时读会抛，忽略。
                 }
-            }
+            }, "ox-container-output")
             t.isDaemon = true
             t.start()
             reader = t
 
-            val finished = p.waitFor(
-                effectiveTimeoutMs,
-                java.util.concurrent.TimeUnit.MILLISECONDS,
-            )
+            val finished = processes.waitFor(p, effectiveTimeoutMs)
             if (!finished) {
-                terminateProcess(p)
+                processes.terminate(p)
                 t.join(1000)
                 val partial = synchronized(outBuf) { outBuf.toString() }
                 return mapOf(
@@ -732,7 +738,7 @@ class OxContainerRuntime(private val context: Context) {
             )
         } finally {
             untrackProcess(process)
-            terminateProcess(process)
+            processes.terminate(process)
             try {
                 reader?.join(500)
             } catch (_: Throwable) {
@@ -751,7 +757,7 @@ class OxContainerRuntime(private val context: Context) {
                 val previousReader = persistentShellReader
                 persistentShell = null
                 persistentShellReader = null
-                terminateProcess(previous)
+                processes.terminate(previous)
                 try {
                     previousReader?.join(500)
                 } catch (_: Throwable) {
@@ -773,9 +779,9 @@ class OxContainerRuntime(private val context: Context) {
                     shell, "-i",
                 ).redirectErrorStream(true)
                 applyProotEnv(pb)
-                val started = pb.start()
+                val started = processes.start(pb)
                 process = started
-                val drain = Thread {
+                val drain = Thread({
                     try {
                         started.inputStream.use { input ->
                             val buf = ByteArray(4096)
@@ -785,14 +791,14 @@ class OxContainerRuntime(private val context: Context) {
                         }
                     } catch (_: Throwable) {
                     }
-                }
+                }, "ox-container-shell")
                 drain.isDaemon = true
                 drain.start()
                 persistentShell = started
                 persistentShellReader = drain
                 true
             } catch (_: Throwable) {
-                terminateProcess(process)
+                processes.terminate(process)
                 persistentShell = null
                 persistentShellReader = null
                 false
@@ -808,7 +814,7 @@ class OxContainerRuntime(private val context: Context) {
             persistentShell = null
             persistentShellReader = null
             return try {
-                terminateProcess(shell)
+                processes.terminate(shell)
                 try {
                     reader?.join(500)
                 } catch (_: Throwable) {
@@ -832,7 +838,7 @@ class OxContainerRuntime(private val context: Context) {
             copy
         }
         for (proc in snapshot) {
-            terminateProcess(proc)
+            processes.terminate(proc)
         }
     }
 
@@ -904,7 +910,7 @@ class OxContainerRuntime(private val context: Context) {
     private fun execAndWait(args: Array<String>): Int {
         var process: Process? = null
         return try {
-            val p = ProcessBuilder(*args).redirectErrorStream(true).start()
+            val p = processes.start(ProcessBuilder(*args).redirectErrorStream(true))
             process = p
             trackProcess(p)
             p.inputStream.use { input ->
@@ -918,14 +924,14 @@ class OxContainerRuntime(private val context: Context) {
             -1
         } finally {
             untrackProcess(process)
-            terminateProcess(process)
+            processes.terminate(process)
         }
     }
 
     private fun trackProcess(process: Process) {
         synchronized(processLock) {
             if (released.get()) {
-                terminateProcess(process)
+                processes.terminate(process)
                 throw IllegalStateException("容器运行时已释放")
             }
             activeProcesses.add(process)
@@ -938,40 +944,112 @@ class OxContainerRuntime(private val context: Context) {
             activeProcesses.remove(process)
         }
     }
+}
 
-    private fun terminateProcess(process: Process?) {
-        if (process == null) return
-        try {
-            process.outputStream.close()
-        } catch (_: Throwable) {
+/** 在 Android 7 上用独立进程组管理本次启动的命令。 */
+internal class OxContainerProcesses(
+    private val sdk: Int = Build.VERSION.SDK_INT,
+    private val systemBin: File = File("/system/bin"),
+    private val launcherPid: Int = android.os.Process.myPid(),
+) {
+    @get:ChecksSdkIntAtLeast(api = 26)
+    private val hasProcessApi: Boolean get() = sdk >= 26
+
+    fun start(builder: ProcessBuilder, discardError: Boolean = false): Process {
+        if (hasProcessApi) {
+            if (discardError) builder.redirectError(File("/dev/null"))
+            return builder.start()
         }
-        val alive = try {
+        val command = builder.command().toList()
+        val script = if (discardError) "exec 2>/dev/null\n$SUPERVISOR" else SUPERVISOR
+        val wrapper = listOf(
+            File(systemBin, "setsid").path, File(systemBin, "sh").path, "-c", script,
+            "ox-container", launcherPid.toString(), File(systemBin, "sleep").path,
+        )
+        val launch = ProcessBuilder(wrapper + command)
+            .directory(builder.directory())
+            .redirectErrorStream(builder.redirectErrorStream())
+        launch.environment().apply {
+            clear()
+            putAll(builder.environment())
+        }
+        return launch.start()
+    }
+
+    fun isAlive(process: Process?): Boolean {
+        if (process == null) return false
+        return try {
             process.exitValue()
             false
         } catch (_: IllegalThreadStateException) {
             true
         }
-        if (alive) {
-            try {
+    }
+
+    @Throws(InterruptedException::class)
+    fun waitFor(process: Process, timeoutMs: Long): Boolean {
+        if (hasProcessApi) return process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        val timeout = TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(0L))
+        val start = System.nanoTime()
+        while (isAlive(process)) {
+            val remaining = timeout - (System.nanoTime() - start)
+            if (remaining <= 0L) return false
+            TimeUnit.NANOSECONDS.sleep(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(20)))
+        }
+        return true
+    }
+
+    fun terminate(process: Process?) {
+        if (process == null) return
+        if (hasProcessApi) runCatching { process.outputStream.close() }
+        try {
+            if (isAlive(process)) {
                 process.destroy()
-                if (!process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                    process.destroyForcibly()
-                    process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)
-                }
-            } catch (_: Throwable) {
-                try {
-                    process.destroyForcibly()
-                } catch (_: Throwable) {
+                if (!waitFor(process, 500)) {
+                    if (hasProcessApi) process.destroyForcibly()
+                    waitFor(process, 500)
                 }
             }
+        } catch (_: InterruptedException) {
+            if (hasProcessApi && isAlive(process)) runCatching { process.destroyForcibly() }
+            Thread.currentThread().interrupt()
+        } catch (_: RuntimeException) {
+            if (isAlive(process)) runCatching {
+                if (hasProcessApi) process.destroyForcibly() else process.destroy()
+            }
+        } finally {
+            runCatching { process.outputStream.close() }
+            runCatching { process.inputStream.close() }
+            runCatching { process.errorStream.close() }
         }
-        try {
-            process.inputStream.close()
-        } catch (_: Throwable) {
-        }
-        try {
-            process.errorStream.close()
-        } catch (_: Throwable) {
-        }
+    }
+
+    private companion object {
+        // 核对启动器自己的父进程、进程组和会话后才运行命令。TERM 宽限后，
+        // 启动器在自己仍是组长时向本组发送 KILL。
+        val SUPERVISOR = $$$"""
+            expected_parent=$1
+            owns_session() {
+                IFS= read -r stat </proc/self/stat || return 1
+                set -- ${stat##*) }
+                [ "$2" = "$expected_parent" ] && [ "$3" = "$$" ] && [ "$4" = "$$" ]
+            }
+            owns_session || exit 125
+            set +m
+            grace_sleep=$2
+            shift 2
+            shutdown() {
+                trap '' TERM
+                kill -TERM 0
+                "$grace_sleep" 0.5
+                kill -KILL 0
+            }
+            trap shutdown TERM
+            exec 3<&0
+            "$@" <&3 3<&- &
+            child=$!
+            exec 3<&-
+            wait "$child"
+        """.trimIndent()
     }
 }

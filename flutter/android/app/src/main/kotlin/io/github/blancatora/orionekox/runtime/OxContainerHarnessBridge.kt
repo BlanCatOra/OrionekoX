@@ -7,25 +7,27 @@ import java.io.Closeable
 import java.io.File
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Owns the loopback bridge started inside this app's Ubuntu rootfs. */
 internal class OxContainerHarnessBridge(
     private val context: Context,
     private val rootfs: () -> File,
     private val processBuilder: (List<String>) -> ProcessBuilder,
+    private val processes: OxContainerProcesses,
 ) : Closeable {
     @Volatile private var process: Process? = null
     private var port: Int? = null
-    @Volatile private var closed = false
+    private val closed = AtomicBoolean(false)
 
     @Synchronized
     fun ensureStarted(): Map<String, String> {
-        if (closed) return mapOf("error" to "容器运行时已释放")
+        if (closed.get()) return mapOf("error" to "容器运行时已释放")
         val runtimeDir = File(rootfs(), "root/.orionekox-harness")
         val tokenFile = File(runtimeDir, "bridge-token")
         try {
             val runningPort = port
-            if (process?.isAlive == true && runningPort != null) {
+            if (processes.isAlive(process) && runningPort != null) {
                 return connection(runningPort, tokenFile)
             }
             stopProcess()
@@ -37,7 +39,7 @@ internal class OxContainerHarnessBridge(
             }
             installBundledScript(runtimeDir)
             val prefix = "/root/.orionekox-harness"
-            val started = processBuilder(
+            val builder = processBuilder(
                 listOf(
                     "/usr/bin/python3", "$prefix/bridge.py",
                     "--host", "127.0.0.1", "--port", "0", "--announce-stdio",
@@ -45,9 +47,10 @@ internal class OxContainerHarnessBridge(
                     "--workdir", "/root/workspace", "--allow-root", "/root",
                     "--state-dir", "$prefix/state", "--token-file", "$prefix/bridge-token",
                 ),
-            ).redirectError(File("/dev/null")).start()
+            )
+            val started = processes.start(builder, discardError = true)
             process = started
-            check(!closed) { "容器运行时已释放" }
+            check(!closed.get()) { "容器运行时已释放" }
             val ready = FutureTask {
                 started.inputStream.bufferedReader().use { reader ->
                     JSONObject(reader.readLine() ?: error("Harness 桥接启动失败")).getInt("port")
@@ -57,7 +60,7 @@ internal class OxContainerHarnessBridge(
             val bound = ready.get(12, TimeUnit.SECONDS)
             check(bound in 1..65535)
             val result = connection(bound, tokenFile)
-            check(!closed && started.isAlive) { "Harness 桥接已退出" }
+            check(!closed.get() && processes.isAlive(started)) { "Harness 桥接已退出" }
             port = bound
             return result
         } catch (error: Exception) {
@@ -89,16 +92,30 @@ internal class OxContainerHarnessBridge(
     }
 
     private fun stopProcess() {
-        process?.let {
-            runCatching { it.outputStream.close() }
-            it.destroy()
-        }
+        processes.terminate(process)
         process = null
         port = null
     }
 
     override fun close() {
-        closed = true
-        process?.let { runCatching { it.outputStream.close() } }
+        if (!closed.compareAndSet(false, true)) return
+        val owned = process ?: return
+        runCatching { owned.outputStream.close() }
+        // 先让桥接通过 stdin EOF 退出并释放会话，清理超时进程放在后台。
+        Thread({
+            try {
+                processes.waitFor(owned, 1500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                processes.terminate(owned)
+                synchronized(this) {
+                    if (process === owned) {
+                        process = null
+                        port = null
+                    }
+                }
+            }
+        }, "ox-container-harness-stop").apply { isDaemon = true }.start()
     }
 }
