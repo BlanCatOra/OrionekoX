@@ -1108,31 +1108,6 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  void togglePromptModule(String id, bool enabled) {
-    final idx = _promptModules.indexWhere((m) => m.id == id);
-    if (idx < 0) return;
-    _promptModules[idx] = _promptModules[idx].copyWith(enabled: enabled);
-    persistNow();
-    notifyListeners();
-  }
-
-  void upsertPromptModule(OxPromptModule module) {
-    final idx = _promptModules.indexWhere((m) => m.id == module.id);
-    if (idx >= 0) {
-      _promptModules[idx] = module;
-    } else {
-      _promptModules.add(module);
-    }
-    persistNow();
-    notifyListeners();
-  }
-
-  void removePromptModule(String id) {
-    _promptModules.removeWhere((m) => m.id == id && !m.builtIn);
-    persistNow();
-    notifyListeners();
-  }
-
   static final _promptVariable = RegExp(r'\{\{[a-z_]+\}\}');
 
   /// 当前 Agent 的模块变量。工作目录采用已配置的 Harness 路径。
@@ -2267,6 +2242,7 @@ class OxAppProviders extends ChangeNotifier {
     String? activeProviderOverride,
     List<OxAgentSummary>? agentsOverride,
     List<OxMcpServerConfig>? mcpServersOverride,
+    List<OxPromptModule>? promptModulesOverride,
     bool? onboardingCompletedOverride,
   }) {
     final existing = persistence?.loadSync() ?? <String, dynamic>{};
@@ -2332,7 +2308,9 @@ class OxAppProviders extends ChangeNotifier {
       'activeCustomPermissionProfileId': _activeCustomPermissionProfileId,
       'customPermissionProfiles':
           _customPermissionProfiles.map((p) => p.toJson()).toList(),
-      'promptModules': _promptModules.map((m) => m.toJson()).toList(),
+      'promptModules': (promptModulesOverride ?? _promptModules)
+          .map((m) => m.toJson())
+          .toList(),
       'terminalShortcuts': _terminalShortcuts.map((k) => k.toJson()).toList(),
       'customVaultEntries': _customVaultEntries.map((e) => e.toJson()).toList(),
       'appLanguage': _appLanguage,
@@ -2599,23 +2577,69 @@ class OxAppProviders extends ChangeNotifier {
     String agentId,
     OxPromptModule module, {
     bool remove = false,
+  }) => savePromptModule(module, agentId: agentId, remove: remove);
+
+  Future<bool> savePromptModule(
+    OxPromptModule module, {
+    String? agentId,
+    bool remove = false,
+  }) => _updatePromptModule(
+    module.id,
+    agentId: agentId,
+    update: (_) => remove ? null : module,
+  );
+
+  Future<bool> setPromptModuleEnabled(
+    String id,
+    bool enabled, {
+    String? agentId,
+  }) => _updatePromptModule(
+    id,
+    agentId: agentId,
+    update: (current) => current?.copyWith(enabled: enabled),
+  );
+
+  Future<bool> _updatePromptModule(
+    String id, {
+    required String? agentId,
+    required OxPromptModule? Function(OxPromptModule? current) update,
   }) {
     return _enqueueConfirmedMutation<bool>(() async {
       final agent = _agents.where((agent) => agent.id == agentId).firstOrNull;
-      if (agent == null || agent.archived) return false;
-      final modules = List<OxPromptModule>.of(agent.promptModules);
-      final index = modules.indexWhere((entry) => entry.id == module.id);
-      if (remove) {
-        if (index < 0 || modules[index].builtIn) return false;
+      if (agentId != null && (agent == null || agent.archived)) return false;
+      final modules = List<OxPromptModule>.of(agent?.promptModules ?? _promptModules);
+      final index = modules.indexWhere((entry) => entry.id == id);
+      final current = index < 0 ? null : modules[index];
+      final module = update(current);
+      if (module == null) {
+        if (current == null || current.builtIn) return false;
         modules.removeAt(index);
       } else if (index < 0) {
         modules.add(module);
       } else {
         modules[index] = module;
       }
-      return _saveAgentLocked(
-        agent.copyWith(promptModules: List<OxPromptModule>.unmodifiable(modules)),
-      );
+      if (agent != null) {
+        return _saveAgentLocked(
+          agent.copyWith(promptModules: List<OxPromptModule>.unmodifiable(modules)),
+        );
+      }
+      try {
+        final svc = persistence;
+        if (svc != null) {
+          await svc.saveConfirmed(_composeStateMap(promptModulesOverride: modules));
+        }
+      } catch (error) {
+        _lastCredentialError = _describeVaultError(error);
+        if (!_disposed) notifyListeners();
+        return false;
+      }
+      _promptModules
+        ..clear()
+        ..addAll(modules);
+      _lastCredentialError = persistence?.lastVaultError;
+      if (!_disposed) notifyListeners();
+      return true;
     });
   }
 

@@ -20,6 +20,7 @@ class PersonaEditorPage extends StatefulWidget {
 
 class _PersonaEditorPageState extends State<PersonaEditorPage> {
   late List<OxPromptModule> _fallbackModules;
+  final _pendingModuleSwitches = <(String?, String)>{};
 
   @override
   void initState() {
@@ -67,18 +68,12 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     bool remove = false,
   }) async {
     final p = widget.providers;
-    if (agentId != null) {
-      return p != null &&
-          await p.saveAgentPromptModule(agentId, module, remove: remove);
-    }
     if (p != null) {
-      if (remove) {
-        p.removePromptModule(module.id);
-      } else {
-        p.upsertPromptModule(module);
-      }
-      return true;
+      return agentId == null
+          ? p.savePromptModule(module, remove: remove)
+          : p.saveAgentPromptModule(agentId, module, remove: remove);
     }
+    if (agentId != null) return false;
     final idx = _fallbackModules.indexWhere((m) => m.id == module.id);
     if (remove) {
       _fallbackModules.removeWhere(
@@ -275,8 +270,12 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
   }) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final switchKey = (agentId, module.id);
+    final saving = _pendingModuleSwitches.contains(switchKey);
     return OxCard(
-      onTap: () => _openModuleEditor(existing: module, agentId: agentId),
+      onTap: saving
+          ? null
+          : () => _openModuleEditor(existing: module, agentId: agentId),
       padding: EdgeInsets.all(sp.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -307,15 +306,27 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
               OxSwitch(
                 value: module.enabled,
                 semanticLabel: '启用 ${module.title}',
-                onChanged: (enabled) async {
-                  final saved = await _writeModule(
-                    module.copyWith(enabled: enabled),
-                    agentId: agentId,
-                  );
-                  if (!saved && context.mounted) {
-                    OxToast.show(context, '无法保存提示词模块，请重试');
-                  }
-                },
+                onChanged: saving
+                    ? null
+                    : (enabled) async {
+                        setState(() => _pendingModuleSwitches.add(switchKey));
+                        final p = widget.providers;
+                        final saved = p == null
+                            ? await _writeModule(
+                                module.copyWith(enabled: enabled),
+                                agentId: agentId,
+                              )
+                            : await p.setPromptModuleEnabled(
+                                module.id,
+                                enabled,
+                                agentId: agentId,
+                              );
+                        if (!mounted) return;
+                        setState(() => _pendingModuleSwitches.remove(switchKey));
+                        if (!saved) {
+                          OxToast.show(this.context, '无法保存提示词模块，请重试');
+                        }
+                      },
               ),
             ],
           ),

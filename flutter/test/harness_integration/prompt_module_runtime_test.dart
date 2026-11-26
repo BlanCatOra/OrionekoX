@@ -5,7 +5,27 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+class _PromptPersistence extends OxPersistenceService {
+  _PromptPersistence({required super.filePath});
+
+  Completer<bool>? pauseNextSave;
+
+  @override
+  Future<void> saveConfirmed(
+    Map<String, dynamic> state, {
+    Set<String> deletedSlots = const {},
+  }) async {
+    final pause = pauseNextSave;
+    pauseNextSave = null;
+    if (pause != null && !await pause.future) {
+      throw const FileSystemException('测试写盘失败');
+    }
+    await super.saveConfirmed(state, deletedSlots: deletedSlots);
+  }
+}
 
 void main() {
   late HttpServer server;
@@ -75,7 +95,7 @@ void main() {
     });
     providers = OxAppProviders(harnessService: harness)..ensureBuiltinTools();
     providers.updateUserNickname('读者');
-    providers.upsertPromptModule(module);
+    expect(await providers.savePromptModule(module), isTrue);
     runtime = OxChatRuntimeController(
       appProviders: providers,
       seedInitialDemo: false,
@@ -147,7 +167,7 @@ void main() {
     expect(firstSystem, contains(savedPrompt));
     expect(firstSystem, contains('# OX.md'));
 
-    providers.togglePromptModule(module.id, false);
+    expect(await providers.setPromptModuleEnabled(module.id, false), isTrue);
     expect(
       await providers.saveAgentPromptModule(
         agent.id,
@@ -178,7 +198,7 @@ void main() {
     );
     providers.upsertAgent(agent);
     providers.updateAppLanguage('zh_CN');
-    providers.upsertPromptModule(
+    await providers.savePromptModule(
       const OxPromptModule(
         id: 'variables',
         title: '环境',
@@ -200,7 +220,7 @@ void main() {
       matches(RegExp(r'\d{4}-\d{2}-\d{2} zh-CN /work/library \{\{unknown\}\}')),
     );
 
-    providers.togglePromptModule(module.id, false);
+    expect(await providers.setPromptModuleEnabled(module.id, false), isTrue);
     await sendAndWait('第二批资料');
     final creation = requests['/v1/sessions']!;
     expect(creation, hasLength(2));
@@ -276,5 +296,47 @@ void main() {
 
     await sendAndWait('第四轮');
     expect(creates, hasLength(3));
+  });
+
+  test('全局模块落盘后才生效，排队的开关保留新正文', () async {
+    final path = '${directory.path}/prompt-state.json';
+    final storage = _PromptPersistence(filePath: path);
+    final saved = OxAppProviders(persistence: storage);
+    addTearDown(saved.dispose);
+    expect(await saved.savePromptModule(module), isTrue);
+
+    OxPromptModule current() =>
+        saved.promptModules.firstWhere((item) => item.id == module.id);
+    final failing = Completer<bool>();
+    storage.pauseNextSave = failing;
+    final removed = saved.savePromptModule(module, remove: true);
+    expect(current().content, module.content);
+    failing.complete(false);
+    expect(await removed, isFalse);
+    expect(current().content, module.content);
+
+    final gated = Completer<bool>();
+    storage.pauseNextSave = gated;
+    final edited = saved.savePromptModule(module.copyWith(content: '新正文'));
+    final disabled = saved.setPromptModuleEnabled(module.id, false);
+    expect(current().content, module.content);
+    expect(current().enabled, isTrue);
+    gated.complete(true);
+    expect(await edited, isTrue);
+    expect(await disabled, isTrue);
+
+    final fresh = OxAppProviders(
+      persistence: OxPersistenceService(filePath: path),
+    )..restoreFromDisk();
+    addTearDown(fresh.dispose);
+    final restored = fresh.promptModules.firstWhere(
+      (item) => item.id == module.id,
+    );
+    expect(restored.content, '新正文');
+    expect(restored.enabled, isFalse);
+    expect(
+      fresh.composeModularSystemPrompt(fresh.currentAgent),
+      isNot(contains('新正文')),
+    );
   });
 }
