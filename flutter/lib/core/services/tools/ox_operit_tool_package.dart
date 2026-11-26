@@ -14,11 +14,13 @@ typedef OxOperitTool = ({
 
 class OxOperitToolPackage {
   const OxOperitToolPackage({
+    required this.id,
     required this.name,
     required this.version,
     required this.tools,
   });
 
+  final String id;
   final String name;
   final String version;
   final List<OxOperitTool> tools;
@@ -30,23 +32,33 @@ class OxOperitToolPackageReader {
   static const _maxScriptBytes = 2 * 1024 * 1024;
   static final _metadata = RegExp(r'^\s*/\*\s*METADATA\b([\s\S]*?)\*/');
 
-  Future<OxOperitToolPackage> read(OxPickedFile selected) async {
+  Future<OxOperitToolPackage> read(
+    OxPickedFile selected, {
+    Uint8List? scriptBytes,
+  }) async {
     final filename = selected.name.toLowerCase();
     if (filename.endsWith('.toolpkg')) return _readArchive(selected.path);
     if (!filename.endsWith('.js') && !filename.endsWith('.ts')) {
       throw const FormatException('请选择 Operit 的 JS、TS 或 ToolPkg 文件');
     }
+    final bytes = scriptBytes ?? await _readScriptBytes(selected.path);
+    if (bytes.length > _maxScriptBytes) {
+      throw const FormatException('脚本超过 2 MB');
+    }
+    return _packageFromMetadata(
+      await _decodeManifest(_scriptMetadata(utf8.decode(bytes))),
+    );
+  }
+
+  static Future<Uint8List> _readScriptBytes(String path) async {
     final buffer = BytesBuilder(copy: false);
-    await for (final chunk in File(
-      selected.path,
-    ).openRead(0, _maxScriptBytes + 1)) {
+    await for (final chunk in File(path).openRead(0, _maxScriptBytes + 1)) {
       buffer.add(chunk);
       if (buffer.length > _maxScriptBytes) {
         throw const FormatException('脚本超过 2 MB');
       }
     }
-    final source = utf8.decode(buffer.takeBytes());
-    return _packageFromMetadata(await _decodeManifest(_scriptMetadata(source)));
+    return buffer.takeBytes();
   }
 
   Future<OxOperitToolPackage> _readArchive(String path) async {
@@ -94,6 +106,7 @@ class OxOperitToolPackageReader {
       if (tools.length > 200) throw const FormatException('工具包超过 200 个工具');
     }
     return OxOperitToolPackage(
+      id: id,
       name: _label(manifest['display_name'], fallback: id),
       version: _label(manifest['version']),
       tools: List.unmodifiable(tools),
@@ -143,6 +156,7 @@ class OxOperitToolPackageReader {
   ) {
     final id = _requiredName(metadata['name'], '脚本名称');
     return OxOperitToolPackage(
+      id: id,
       name: _label(metadata['display_name'], fallback: id),
       version: _label(metadata['version']),
       tools: List.unmodifiable(_parseTools(metadata)),

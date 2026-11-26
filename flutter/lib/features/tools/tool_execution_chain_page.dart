@@ -3,6 +3,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -28,10 +29,14 @@ class ToolExecutionChainPage extends StatefulWidget {
 class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   _ToolViewTab _viewTab = _ToolViewTab.builtin;
   bool _readingOperitPackage = false;
+  OxOperitPackageStore? _operitStore;
+  Future<List<OxInstalledOperitPackage>>? _operitPackages;
 
   @override
   void initState() {
     super.initState();
+    final statePath = widget.providers?.persistence?.filePath;
+    if (statePath != null) _operitStore = OxOperitPackageStore(statePath: statePath);
     widget.providers?.ensureBuiltinTools();
     widget.providers?.addListener(_onChanged);
     widget.runtime?.addListener(_onChanged);
@@ -415,13 +420,40 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         }
         return;
       }
-      final package = await OxOperitToolPackageReader().read(selection.files.first);
+      final file = selection.files.first;
+      final store = _operitStore;
+      final draft = await store?.prepare(file);
+      final package = draft?.package ?? await OxOperitToolPackageReader().read(file);
+      final existing = draft == null ? null :
+          (await store!.list()).where((item) => item.key == store.keyFor(draft)).firstOrNull;
       if (!mounted) return;
+      final confirmed = await _showOperitPackage(package,
+        action: draft == null ? null : existing == null ? '保存工具包' : '替换工具包',
+      );
+      if (!confirmed || draft == null || !mounted) return;
+      await store!.install(draft, replaceDigest: existing?.sourceDigest);
+      if (mounted) {
+        setState(() => _operitPackages = store.list());
+        OxToast.show(context, '已保存工具包');
+      }
+    } on FormatException catch (error) {
+      if (mounted) OxToast.show(context, error.message);
+    } on Exception {
+      if (mounted) OxToast.show(context, '无法读取或保存所选工具包');
+    } finally {
+      _readingOperitPackage = false;
+    }
+  }
+
+  Future<bool> _showOperitPackage(
+    OxOperitToolPackage package, {
+    String? action,
+  }) async {
       final t = OxThemeScope.of(context);
-      await OxSheet.show<void>(
+      return await OxSheet.show<bool>(
         context,
         title: package.name,
-        child: Column(
+        child: Builder(builder: (sheetContext) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
@@ -429,6 +461,11 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                   .join(' · '),
               style: t.typography.bodyMuted,
             ),
+            if (action != null) ...[
+              SizedBox(height: t.spacing.sm),
+              OxButton(label: action,
+                  onPressed: () => Navigator.of(sheetContext).pop(true)),
+            ],
             if (package.tools.isEmpty) Text('清单未声明工具', style: t.typography.bodyMuted),
             for (final tool in package.tools)
               Padding(
@@ -447,14 +484,24 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 ),
               ),
           ],
-        ),
-      );
-    } on FormatException catch (error) {
-      if (mounted) OxToast.show(context, error.message);
+        )),
+      ) ?? false;
+  }
+
+  Future<void> _openSavedOperitPackage(OxInstalledOperitPackage installed) async {
+    if (!await _showOperitPackage(installed.package, action: '移除工具包') || !mounted) return;
+    if (!await OxDialog.confirm(context, title: '移除工具包',
+          message: installed.package.name, confirmLabel: '移除', destructive: true) || !mounted) {
+      return;
+    }
+    try {
+      await _operitStore!.remove(installed);
+      if (mounted) setState(() => _operitPackages = _operitStore!.list());
     } on Exception {
-      if (mounted) OxToast.show(context, '无法读取所选工具包');
-    } finally {
-      _readingOperitPackage = false;
+      if (mounted) {
+        setState(() => _operitPackages = _operitStore!.list());
+        OxToast.show(context, '工具包已更改，请重试');
+      }
     }
   }
 
@@ -522,6 +569,29 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
             ],
           ),
         ),
+        if (_operitStore != null)
+          FutureBuilder<List<OxInstalledOperitPackage>>(
+            future: _operitPackages ??= _operitStore!.list(),
+            builder: (context, snapshot) {
+              final packages = snapshot.data;
+              if (packages == null || packages.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: EdgeInsets.only(top: sp.md),
+                child: OxCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(children: [
+                    for (final installed in packages)
+                      OxListTile(
+                        title: installed.package.name,
+                        trailing: Text('已保存', style: t.typography.bodyMuted),
+                        showChevron: true,
+                        onTap: () => _openSavedOperitPackage(installed),
+                      ),
+                  ]),
+                ),
+              );
+            },
+          ),
         if (mcpTools.isNotEmpty) ...[
           SizedBox(height: sp.md),
           for (var i = 0; i < mcpTools.length; i++) ...[

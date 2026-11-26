@@ -1,0 +1,206 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:orionekox/core/services/harness/harness_digest.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
+
+typedef OxOperitPackageDraft = ({
+  OxOperitToolPackage package,
+  OxPickedFile file,
+  String sourceDigest,
+});
+
+class OxInstalledOperitPackage {
+  const OxInstalledOperitPackage({
+    required this.key,
+    required this.package,
+    required this.filename,
+    required this.sourceDigest,
+  });
+
+  final String key;
+  final OxOperitToolPackage package;
+  final String filename;
+  final String sourceDigest;
+}
+
+/// 每个工具包用独立文件保存。文件头记录预览内容，其后保留原始文件的字节。
+class OxOperitPackageStore {
+  OxOperitPackageStore({required String statePath})
+    : _directory = Directory(
+        '${File(statePath).parent.path}${Platform.pathSeparator}operit-packages',
+      );
+
+  static const _maxHeaderBytes = 4 * 1024 * 1024;
+  static final _keyPattern = RegExp(r'^[a-f0-9]{64}$');
+  final Directory _directory;
+
+  Future<OxOperitPackageDraft> prepare(OxPickedFile file) async {
+    final bytes = await _readSource(file);
+    final sourceDigest = OxHarnessDigest.sha256HexBytes(bytes);
+    final package = await OxOperitToolPackageReader().read(
+      file,
+      scriptBytes: bytes,
+    );
+    return (package: package, file: file, sourceDigest: sourceDigest);
+  }
+
+  Future<List<OxInstalledOperitPackage>> list() async {
+    if (!await _directory.exists()) return const [];
+    final installed = <OxInstalledOperitPackage>[];
+    await for (final entity in _directory.list(followLinks: false)) {
+      if (entity is! File || !entity.path.endsWith('.oxpkg')) continue;
+      final key = entity.uri.pathSegments.last.split('.').first;
+      if (!_keyPattern.hasMatch(key)) continue;
+      try {
+        installed.add(_readRecord(entity, key));
+      } on Exception {
+        continue;
+      } on TypeError {
+        continue;
+      }
+    }
+    return installed..sort((a, b) => a.package.name.compareTo(b.package.name));
+  }
+
+  String keyFor(OxOperitPackageDraft draft) {
+    final kind = draft.file.name.toLowerCase().endsWith('.toolpkg')
+        ? 'toolpkg'
+        : 'script';
+    return OxHarnessDigest.sha256Hex('$kind:${draft.package.id}');
+  }
+
+  Future<void> install(
+    OxOperitPackageDraft draft, {
+    String? replaceDigest,
+  }) async {
+    final bytes = await _readSource(draft.file);
+    if (OxHarnessDigest.sha256HexBytes(bytes) != draft.sourceDigest) {
+      throw const FormatException('文件已更改，请重新预览');
+    }
+    final package = draft.package;
+    final key = keyFor(draft);
+    final manifest = utf8.encode(
+      jsonEncode({
+        'id': package.id,
+        'name': package.name,
+        'version': package.version,
+        'filename': draft.file.name,
+        'digest': draft.sourceDigest,
+        'size': bytes.length,
+        'tools': package.tools
+            .map(
+              (tool) => {
+                'name': tool.name,
+                'description': tool.description,
+                'parameters': tool.parameters,
+                'advice': tool.advice,
+              },
+            )
+            .toList(),
+      }),
+    );
+    if (manifest.length > _maxHeaderBytes) {
+      throw const FormatException('工具清单超过保存上限');
+    }
+    await _directory.create(recursive: true);
+    final temporary = await _directory.createTemp('.pending-');
+    try {
+      final target = _recordFile(key);
+      final stage = File(
+        '${temporary.path}${Platform.pathSeparator}package.oxpkg',
+      );
+      final output = await stage.open(mode: FileMode.write);
+      try {
+        await output.writeFrom(
+          (ByteData(4)..setUint32(0, manifest.length)).buffer.asUint8List(),
+        );
+        await output.writeFrom(manifest);
+        await output.writeFrom(bytes);
+        await output.flush();
+      } finally {
+        await output.close();
+      }
+      // 检查和替换在同一个同步段完成，防止旧确认覆盖更新后的包。
+      final current = target.existsSync() ? _readRecord(target, key) : null;
+      if (current?.sourceDigest != replaceDigest) {
+        throw const FormatException('工具包已更改，请刷新后重试');
+      }
+      if (current?.sourceDigest != draft.sourceDigest) {
+        stage.renameSync(target.path);
+      }
+    } finally {
+      await temporary.delete(recursive: true);
+    }
+  }
+
+  Future<void> remove(OxInstalledOperitPackage installed) async {
+    final file = _recordFile(installed.key);
+    if (!file.existsSync()) return;
+    if (_readRecord(file, installed.key).sourceDigest !=
+        installed.sourceDigest) {
+      throw const FormatException('工具包已更改，请刷新后重试');
+    }
+    file.deleteSync();
+  }
+
+  File _recordFile(String key) {
+    if (!_keyPattern.hasMatch(key)) throw const FormatException('工具包标识无效');
+    return File('${_directory.path}${Platform.pathSeparator}$key.oxpkg');
+  }
+
+  static OxInstalledOperitPackage _readRecord(File file, String key) {
+    final input = file.openSync();
+    try {
+      final prefix = input.readSync(4);
+      if (prefix.length != 4) throw const FormatException('工具包记录不完整');
+      final length = ByteData.sublistView(prefix).getUint32(0);
+      if (length > _maxHeaderBytes) throw const FormatException('工具清单过大');
+      final metadata = input.readSync(length);
+      if (metadata.length != length) throw const FormatException('工具清单不完整');
+      final record = jsonDecode(utf8.decode(metadata)) as Map<String, dynamic>;
+      final size = record['size'] as int;
+      if (size < 1 ||
+          size > OxFilePickerService.maxAttachmentBytes ||
+          input.lengthSync() != 4 + length + size) {
+        throw const FormatException('工具包文件不完整');
+      }
+      return OxInstalledOperitPackage(
+        key: key,
+        filename: record['filename'] as String,
+        sourceDigest: record['digest'] as String,
+        package: OxOperitToolPackage(
+          id: record['id'] as String,
+          name: record['name'] as String,
+          version: record['version'] as String,
+          tools: List.unmodifiable([
+            for (final tool in record['tools'] as List)
+              (
+                name: tool['name'] as String,
+                description: tool['description'] as String,
+                parameters: List<String>.unmodifiable(
+                  tool['parameters'] as List,
+                ),
+                advice: tool['advice'] as bool,
+              ),
+          ]),
+        ),
+      );
+    } finally {
+      input.closeSync();
+    }
+  }
+
+  static Future<Uint8List> _readSource(OxPickedFile selected) async {
+    const maxBytes = OxFilePickerService.maxAttachmentBytes;
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in File(selected.path).openRead(0, maxBytes + 1)) {
+      bytes.add(chunk);
+      if (bytes.length > maxBytes) throw const FormatException('工具包超过 16 MB');
+    }
+    if (bytes.isEmpty) throw const FormatException('所选文件为空');
+    return bytes.takeBytes();
+  }
+}
