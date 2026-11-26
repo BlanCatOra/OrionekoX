@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_secret_mask.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class DataSecurityHubPage extends StatefulWidget {
@@ -458,6 +459,16 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
           padding: EdgeInsets.zero,
           child: Column(
             children: [
+              if (pv != null)
+                OxListTile(
+                  title: '备份与导入导出',
+                  showChevron: true,
+                  onTap: () => Navigator.of(context).push(
+                    OxPageRoute<void>(
+                      builder: (_) => BackupPage(providers: pv),
+                    ),
+                  ),
+                ),
               if (pv != null)
                 OxListTile(
                   title: '日志导出自动脱敏',

@@ -30,43 +30,6 @@ void main() {
     );
   }
 
-  group('Harness 连接配置页', () {
-    testWidgets('截图：默认状态', (tester) async {
-      final providers = OxAppProviders();
-      await tester.pumpWidget(
-        host(HarnessConnectionPage(providers: providers)),
-      );
-      await tester.pumpAndSettle();
-      await expectLater(
-        find.byType(HarnessConnectionPage),
-        matchesGoldenFile('goldens/harness_connection_default.png'),
-      );
-    });
-
-    testWidgets('截图：已填桥接地址', (tester) async {
-      final providers = OxAppProviders();
-      providers.upsertAgent(
-        const OxAgentSummary(
-          id: 'ox',
-          name: '测试助手',
-          harness: 'claude',
-          harnessEndpoint: 'http://127.0.0.1:8080',
-          harnessToken: 'masked-token',
-          harnessCwd: '/workspace',
-          harnessModel: 'claude-sonnet',
-        ),
-      );
-      await tester.pumpWidget(
-        host(HarnessConnectionPage(providers: providers, agentId: 'ox')),
-      );
-      await tester.pumpAndSettle();
-      await expectLater(
-        find.byType(HarnessConnectionPage),
-        matchesGoldenFile('goldens/harness_connection_filled.png'),
-      );
-    });
-  });
-
   group('主题编辑器', () {
     for (final variant in OxThemeVariant.values) {
       testWidgets('截图：${variant.name}', (tester) async {
@@ -105,6 +68,43 @@ void main() {
       await expectLater(
         find.byType(FontSettingsPage),
         matchesGoldenFile('goldens/font_settings_large.png'),
+      );
+    });
+  });
+
+  group('Harness 连接配置页', () {
+    testWidgets('截图：默认状态', (tester) async {
+      final providers = OxAppProviders();
+      await tester.pumpWidget(
+        host(HarnessConnectionPage(providers: providers)),
+      );
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(HarnessConnectionPage),
+        matchesGoldenFile('goldens/harness_connection_default.png'),
+      );
+    });
+
+    testWidgets('截图：已填桥接地址', (tester) async {
+      final providers = OxAppProviders();
+      providers.upsertAgent(
+        const OxAgentSummary(
+          id: 'ox',
+          name: '测试助手',
+          harness: 'claude',
+          harnessEndpoint: 'http://127.0.0.1:8080',
+          harnessToken: 'masked-token',
+          harnessCwd: '/workspace',
+          harnessModel: 'claude-sonnet',
+        ),
+      );
+      await tester.pumpWidget(
+        host(HarnessConnectionPage(providers: providers, agentId: 'ox')),
+      );
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(HarnessConnectionPage),
+        matchesGoldenFile('goldens/harness_connection_filled.png'),
       );
     });
   });

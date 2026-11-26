@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_provider_models.dart';
 import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
@@ -11,11 +14,13 @@ export 'package:orionekox/app/ox_provider_models.dart';
 export 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
 import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
@@ -462,6 +467,7 @@ class OxAgentSummary {
     this.providerId = '',
     this.model = '',
     this.systemPrompt = '',
+    this.promptModules = const <OxPromptModule>[],
     this.pinned = false,
     this.builtIn = false,
     this.archived = false,
@@ -490,6 +496,7 @@ class OxAgentSummary {
   final String providerId;
   final String model;
   final String systemPrompt;
+  final List<OxPromptModule> promptModules;
   final bool pinned;
   final bool builtIn;
   final bool archived;
@@ -548,6 +555,7 @@ class OxAgentSummary {
     String? providerId,
     String? model,
     String? systemPrompt,
+    List<OxPromptModule>? promptModules,
     bool? pinned,
     bool? builtIn,
     bool? archived,
@@ -574,6 +582,7 @@ class OxAgentSummary {
       providerId: providerId ?? this.providerId,
       model: model ?? this.model,
       systemPrompt: systemPrompt ?? this.systemPrompt,
+      promptModules: promptModules ?? this.promptModules,
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
       archived: archived ?? this.archived,
@@ -603,6 +612,8 @@ class OxAgentSummary {
     'providerId': providerId,
     'model': model,
     'systemPrompt': systemPrompt,
+    if (promptModules.isNotEmpty)
+      'promptModules': promptModules.map((module) => module.toJson()).toList(),
     'pinned': pinned,
     'builtIn': builtIn,
     'archived': archived,
@@ -630,6 +641,7 @@ class OxAgentSummary {
   /// 默认值：一条坏记录不能让整个 Agent 列表读不出来。
   factory OxAgentSummary.fromJson(Map<String, dynamic> json) {
     final harness = _readString(json, 'harness').trim();
+    final modules = json['promptModules'];
     return OxAgentSummary(
       id: _readString(json, 'id', fallback: 'ox'),
       name: _readString(json, 'name', fallback: 'Ox 助手'),
@@ -637,6 +649,11 @@ class OxAgentSummary {
       providerId: _readString(json, 'providerId'),
       model: _readString(json, 'model'),
       systemPrompt: _readString(json, 'systemPrompt'),
+      promptModules: modules is List
+          ? List<OxPromptModule>.unmodifiable(
+              modules.whereType<Map<String, dynamic>>().map(OxPromptModule.fromJson),
+            )
+          : const <OxPromptModule>[],
       pinned: _readBool(json, 'pinned'),
       builtIn: _readBool(json, 'builtIn'),
       archived: _readBool(json, 'archived'),
@@ -794,6 +811,7 @@ class OxAppProviders extends ChangeNotifier {
         persistNow();
         if (!_disposed) notifyListeners();
       },
+      onMemoryMutated: notifyMemoryChanged,
     );
     _builtinToolsEnabled = true;
   }
@@ -816,7 +834,21 @@ class OxAppProviders extends ChangeNotifier {
   final OxSkillStore skillStore = OxSkillStore();
 
   /// 记忆存储：Markdown 事实源 + 可重建 FTS 索引，按 Agent 隔离。
-  final OxMemoryStore memoryStore = OxMemoryStore();
+  late final OxMemoryStore memoryStore = _openMemoryStore();
+
+  OxMemoryStore _openMemoryStore() {
+    final svc = persistence;
+    return svc == null
+        ? OxMemoryStore()
+        : OxMemoryStore.withStateFile(
+            svc.filePath,
+            svc.loadForBackupExportSync,
+          );
+  }
+
+  void notifyMemoryChanged() {
+    if (!_disposed) notifyListeners();
+  }
 
   /// 容器服务：安装、启停与诊断。
   ///
@@ -877,9 +909,13 @@ class OxAppProviders extends ChangeNotifier {
   ///
   /// 导出读取磁盘密文状态并剥离未封装明文，绝不将设备绑定密文解封为明文导出。
   late final OxBackupService backupService = OxBackupService(
-    readState: () =>
-        persistence?.loadForBackupExportSync() ??
-        OxStateSecretCodec.sanitizeForBackupExport(_composeStateMap()),
+    readState: () {
+      final state = persistence?.loadForBackupExportSync() ??
+          OxStateSecretCodec.sanitizeForBackupExport(_composeStateMap());
+      OxMemoryStore.removeInternalStateFromBackup(state);
+      return state;
+    },
+    readMemory: memoryStore.backupSnapshot,
   );
 
   /// Harness 服务。
@@ -890,7 +926,14 @@ class OxAppProviders extends ChangeNotifier {
   OxHarnessService get harnessService {
     final existing = _harnessService;
     if (existing != null) return existing;
-    final created = OxHarnessService.fromStatePath(persistence?.filePath ?? '');
+    final created = OxHarnessService.fromStatePath(
+      persistence?.filePath ?? '',
+      transport: OxHarnessTransport(
+        resolveContainer: defaultTargetPlatform == TargetPlatform.android
+            ? OxPlatformContainerChannel().ensureHarnessBridge
+            : null,
+      ),
+    );
     _harnessService = created;
     _ownsHarnessService = true;
     return created;
@@ -1084,19 +1127,48 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 组合当前启用的插件化系统提示词片段。
+  static final _promptVariable = RegExp(r'\{\{[a-z_]+\}\}');
+
+  /// 当前 Agent 的模块变量。工作目录采用已配置的 Harness 路径。
+  Map<String, String> promptVariablesForAgent(OxAgentSummary agent) {
+    final language = _appLanguage == 'system'
+        ? PlatformDispatcher.instance.locale.toLanguageTag()
+        : _appLanguage.replaceAll('_', '-');
+    return <String, String>{
+      '{{assistant_name}}': agent.name,
+      '{{user_nickname}}': _userNickname,
+      '{{current_date}}': DateTime.now().toIso8601String().split('T').first,
+      '{{user_locale}}': language,
+      if (agentUsesHarness(agent) && agent.harnessCwd.trim().isNotEmpty)
+        '{{workspace_root}}': agent.harnessCwd.trim(),
+    };
+  }
+
+  String buildAgentOxMdContext(OxAgentSummary agent) {
+    return OxBuiltinTools.buildOxMdContext(
+      registry: toolRegistry,
+      memoryCount: memoryStore.recordsOf(agent.id).length,
+      deskAppCount: homeAppsStore.apps.length,
+    );
+  }
+
+  /// 生成对话发送与人设预览共用的系统提示词。
   String composeModularSystemPrompt(OxAgentSummary agent) {
+    final variables = promptVariablesForAgent(agent);
+    final hasLocalTools = _builtinToolsEnabled && !agentUsesHarness(agent);
     final parts = <String>[];
-    for (final mod in _promptModules) {
+    for (final mod in <OxPromptModule>[..._promptModules, ...agent.promptModules]) {
       if (!mod.enabled || mod.content.trim().isEmpty) continue;
-      final expanded = mod.content
-          .replaceAll('{{assistant_name}}', agent.name)
-          .replaceAll('{{user_nickname}}', _userNickname);
+      if (mod.builtIn && mod.id == 'mod_ox_md' && !hasLocalTools) continue;
+      final expanded = mod.content.trim().replaceAllMapped(
+        _promptVariable,
+        (match) => variables[match[0]] ?? match[0]!,
+      );
       parts.add('## ${mod.title}\n$expanded');
     }
-    if (agent.systemPrompt.trim().isNotEmpty) {
-      parts.add('## Agent 补充设定\n${agent.systemPrompt.trim()}');
-    }
+    final agentPrompt = agent.systemPrompt.trim();
+    if (agentPrompt.isNotEmpty) parts.add(agentPrompt);
+    if (hasLocalTools) parts.add(buildAgentOxMdContext(agent));
     return parts.join('\n\n');
   }
 
@@ -1574,13 +1646,14 @@ class OxAppProviders extends ChangeNotifier {
   /// 会话、Agent 与后端三者的继承关系只有一处定义。未配置桥接地址时
   /// 返回的配置 [OxHarnessConnectionConfig.isConfigured] 为 false。
   OxHarnessConnectionConfig resolveHarnessConfig(OxAgentSummary agent) {
+    final local = agent.harnessEndpoint == oxContainerHarnessEndpoint;
     return OxHarnessConnectionConfig(
       harness: agent.harness.trim().isEmpty
           ? oxHarnessApiBackend
           : agent.harness.trim(),
       endpoint: agent.harnessEndpoint,
-      token: agent.harnessToken,
-      authType: agent.harnessAuthType,
+      token: local ? '' : agent.harnessToken,
+      authType: local ? 'bearer' : agent.harnessAuthType,
       headerName: agent.harnessHeaderName,
       customHeaders: _parseCustomHeaders(agent.harnessCustomHeaders),
       keyPool: _parseKeyPool(agent.harnessKeyPool),
@@ -1753,6 +1826,7 @@ class OxAppProviders extends ChangeNotifier {
   void restoreFromDisk() {
     final svc = persistence;
     final data = svc?.loadSync();
+    memoryStore.loadFromDisk(state: data);
     if (data == null || data.isEmpty) {
       themeSkinService.restore(controller: themeController);
       return;
@@ -1770,6 +1844,7 @@ class OxAppProviders extends ChangeNotifier {
     final svc = persistence;
     if (svc == null) return;
     final data = await svc.load();
+    memoryStore.loadFromDisk(state: data);
     if (data.isNotEmpty) {
       _applyLoadedData(data);
     }
@@ -1911,12 +1986,6 @@ class OxAppProviders extends ChangeNotifier {
     final rawTransfers = data['transferStore'];
     if (rawTransfers is Map<String, dynamic>) {
       transferStore.restore(rawTransfers);
-    }
-
-    // 记忆记录随其他状态一起恢复，并重建索引。
-    final rawMemory = data['memoryStore'];
-    if (rawMemory is Map<String, dynamic>) {
-      memoryStore.restore(rawMemory);
     }
 
     final themeName = data['theme'] as String?;
@@ -2232,7 +2301,6 @@ class OxAppProviders extends ChangeNotifier {
       'backgroundIntensity': _backgroundIntensity,
       'mcpServers': effectiveMcp.map((s) => s.toJson()).toList(),
       'toolRegistry': toolRegistry.toJson(),
-      'memoryStore': memoryStore.toJson(),
       'onboardingCompleted':
           onboardingCompletedOverride ?? _onboardingCompleted,
       'skillStore': skillStore.toJson(),
@@ -2261,6 +2329,7 @@ class OxAppProviders extends ChangeNotifier {
       'notifyToolApproval': _notifyToolApproval,
       'notifyQuietHours': _notifyQuietHours,
     });
+    memoryStore.updateStateReferences(existing);
     return existing;
   }
 
@@ -2291,11 +2360,23 @@ class OxAppProviders extends ChangeNotifier {
   /// 导入备份 JSON：校验并加密凭据后再原子落盘，不让明文或他机损坏密文破坏本机数据。
   Future<OxVaultImportResult> importBackupJson(String rawJson) {
     return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
-      final merged = backupService.merge(rawJson);
+      final plan = backupService.prepareImport(rawJson);
+      final merged = plan.state;
       final svc = persistence;
       if (svc != null) {
+        final importId = memoryStore.stageBackupImport(
+          merged,
+          currentState: svc.loadSync(),
+          incomingMemory: plan.incomingMemory,
+        );
         final res = await svc.importMergedState(merged);
         await restoreFromDiskAsync();
+        if (importId != null && !memoryStore.hasAppliedImport(importId)) {
+          throw OxMemoryStorageException(
+            '备份已保存，记忆待恢复。'
+            '${memoryStore.storageError ?? '请重新打开应用后重试。'}',
+          );
+        }
         if (res.warningMessage != null) {
           _lastCredentialError = res.warningMessage;
           if (!_disposed) notifyListeners();
@@ -2307,9 +2388,45 @@ class OxAppProviders extends ChangeNotifier {
         resolveMemoryValue: (_, rawVal) =>
             isOxVaultWrapped(rawVal) ? '' : rawVal,
       );
+      final rawMemory = hydrated[OxMemoryStore.backupKey];
+      if (rawMemory is Map<String, dynamic>) {
+        memoryStore.restore(rawMemory);
+      }
       _applyLoadedData(hydrated);
       if (!_disposed) notifyListeners();
       return const OxVaultImportResult(skippedUnreadableSecrets: 0);
+    });
+  }
+
+  /// 追加角色卡并跳过已存在的 Agent，一次提交整批新增记录。
+  Future<({int added, int skipped})> importOperitRoleCards(
+    OxOperitRoleImport plan,
+  ) {
+    return _enqueueConfirmedMutation(() async {
+      while (true) {
+        final original = List<OxAgentSummary>.of(_agents);
+        final knownIds = original.map((agent) => agent.id).toSet();
+        final added = <OxAgentSummary>[
+          for (final card in plan.cards)
+            if (knownIds.add(card.id))
+              OxAgentSummary(
+                id: card.id,
+                name: card.name,
+                systemPrompt: card.systemPrompt,
+                promptModules: card.promptModules,
+              ),
+        ];
+        final skipped = plan.skipped + plan.cards.length - added.length;
+        if (added.isEmpty) return (added: 0, skipped: skipped);
+
+        await persistence?.saveConfirmed(
+          _composeStateMap(agentsOverride: <OxAgentSummary>[...original, ...added]),
+        );
+        if (!listEquals(_agents, original)) continue;
+        _agents.addAll(added);
+        if (!_disposed) notifyListeners();
+        return (added: added.length, skipped: skipped);
+      }
     });
   }
 
@@ -2427,41 +2544,66 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 异步确认保存 Agent 配置（含 Harness 令牌、自定义鉴权头与多 Key 池）：
   /// 原生加密与原子落盘成功前不确认保存、不覆盖既有有效数据。
-  Future<bool> saveAgent(OxAgentSummary agent) {
+  Future<bool> saveAgent(OxAgentSummary agent) =>
+      _enqueueConfirmedMutation<bool>(() => _saveAgentLocked(agent));
+
+  Future<bool> _saveAgentLocked(OxAgentSummary agent) async {
+    final idx = _agents.indexWhere((a) => a.id == agent.id);
+    final old = idx >= 0 ? _agents[idx] : null;
+    final deleted = _deletedAgentSlots(old, agent);
+    final nextAgents = List<OxAgentSummary>.of(_agents);
+    if (idx >= 0) {
+      nextAgents[idx] = agent;
+    } else {
+      nextAgents.add(agent);
+    }
+
+    final svc = persistence;
+    if (svc != null) {
+      try {
+        await svc.saveConfirmed(
+          _composeStateMap(agentsOverride: nextAgents),
+          deletedSlots: deleted,
+        );
+      } catch (e) {
+        _lastCredentialError = _describeVaultError(e);
+        if (!_disposed) notifyListeners();
+        return false;
+      }
+    }
+
+    final commitIdx = _agents.indexWhere((a) => a.id == agent.id);
+    if (commitIdx >= 0) {
+      _agents[commitIdx] = agent;
+    } else {
+      _agents.add(agent);
+    }
+    _lastCredentialError = persistence?.lastVaultError;
+    if (!_disposed) notifyListeners();
+    return true;
+  }
+
+  Future<bool> saveAgentPromptModule(
+    String agentId,
+    OxPromptModule module, {
+    bool remove = false,
+  }) {
     return _enqueueConfirmedMutation<bool>(() async {
-      final idx = _agents.indexWhere((a) => a.id == agent.id);
-      final old = idx >= 0 ? _agents[idx] : null;
-      final deleted = _deletedAgentSlots(old, agent);
-      final nextAgents = List<OxAgentSummary>.of(_agents);
-      if (idx >= 0) {
-        nextAgents[idx] = agent;
+      final agent = _agents.where((agent) => agent.id == agentId).firstOrNull;
+      if (agent == null || agent.archived) return false;
+      final modules = List<OxPromptModule>.of(agent.promptModules);
+      final index = modules.indexWhere((entry) => entry.id == module.id);
+      if (remove) {
+        if (index < 0 || modules[index].builtIn) return false;
+        modules.removeAt(index);
+      } else if (index < 0) {
+        modules.add(module);
       } else {
-        nextAgents.add(agent);
+        modules[index] = module;
       }
-
-      final svc = persistence;
-      if (svc != null) {
-        try {
-          await svc.saveConfirmed(
-            _composeStateMap(agentsOverride: nextAgents),
-            deletedSlots: deleted,
-          );
-        } catch (e) {
-          _lastCredentialError = _describeVaultError(e);
-          if (!_disposed) notifyListeners();
-          return false;
-        }
-      }
-
-      final commitIdx = _agents.indexWhere((a) => a.id == agent.id);
-      if (commitIdx >= 0) {
-        _agents[commitIdx] = agent;
-      } else {
-        _agents.add(agent);
-      }
-      _lastCredentialError = persistence?.lastVaultError;
-      if (!_disposed) notifyListeners();
-      return true;
+      return _saveAgentLocked(
+        agent.copyWith(promptModules: List<OxPromptModule>.unmodifiable(modules)),
+      );
     });
   }
 
@@ -2738,6 +2880,7 @@ class OxAppProviders extends ChangeNotifier {
     themeController.removeListener(_handleThemeChanged);
     themeSkinService.dispose();
     themeController.dispose();
+    memoryStore.dispose();
     // Harness 服务没有常驻连接，只有按需请求；外部注入的实例由注入方
     // 管理生命周期，这里不替换也不关闭。
     if (_ownsHarnessService) {

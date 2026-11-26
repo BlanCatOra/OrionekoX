@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -27,11 +28,42 @@ class _RecallTestPageState extends State<RecallTestPage> {
   /// 最近一次检索结果；null 表示还没检索。
   List<OxMemoryFtsHit>? _hits;
   String _lastQuery = '';
+  String? _shownAgentId;
+
+  @override
+  void initState() {
+    super.initState();
+    _shownAgentId = widget.providers?.currentAgentId;
+    widget.providers?.addListener(_onAgentChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant RecallTestPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.providers, widget.providers)) return;
+    oldWidget.providers?.removeListener(_onAgentChanged);
+    widget.providers?.addListener(_onAgentChanged);
+    _resetRecall();
+  }
 
   @override
   void dispose() {
+    widget.providers?.removeListener(_onAgentChanged);
     _queryCtrl.dispose();
     super.dispose();
+  }
+
+  void _onAgentChanged() {
+    if (mounted && _shownAgentId != widget.providers?.currentAgentId) {
+      setState(_resetRecall);
+    }
+  }
+
+  void _resetRecall() {
+    _shownAgentId = widget.providers?.currentAgentId;
+    _hits = null;
+    _lastQuery = '';
+    _queryCtrl.clear();
   }
 
   /// 执行检索。
@@ -45,14 +77,16 @@ class _RecallTestPageState extends State<RecallTestPage> {
       });
       return;
     }
-    final hits = providers.memoryStore.search(
-      providers.currentAgentId,
-      query,
-    );
-    setState(() {
-      _hits = hits;
-      _lastQuery = query;
-    });
+    try {
+      final hits = providers.memoryStore.search(providers.currentAgentId, query);
+      setState(() {
+        _hits = hits;
+        _lastQuery = query;
+      });
+    } on OxMemoryStorageException catch (error) {
+      setState(() => _hits = null);
+      OxToast.show(context, error.message);
+    }
   }
 
   @override

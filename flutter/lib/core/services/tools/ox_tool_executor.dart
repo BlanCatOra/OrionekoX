@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
+/// 发起工具调用的会话归属，由应用提供。
+typedef OxToolContext = ({String agentId, String sessionId});
+
 /// 一次工具调用的结果。
 class OxToolExecutionResult {
   const OxToolExecutionResult({
@@ -71,13 +74,20 @@ class OxToolExecutor {
   final OxMcpProcessService? _mcp;
 
   /// 内置工具处理器：工具名 → 执行函数。
-  final Map<String, Future<String> Function(Map<String, dynamic> args)>
-      _handlers = <String, Future<String> Function(Map<String, dynamic>)>{};
+  final _handlers =
+      <String, Future<String> Function(Map<String, dynamic>, OxToolContext?)>{};
 
   /// 登记一个内置工具处理器。
   void registerHandler(
     String toolName,
     Future<String> Function(Map<String, dynamic> args) handler,
+  ) {
+    registerContextHandler(toolName, (args, _) => handler(args));
+  }
+
+  void registerContextHandler(
+    String toolName,
+    Future<String> Function(Map<String, dynamic>, OxToolContext?) handler,
   ) {
     _handlers[toolName] = handler;
   }
@@ -119,6 +129,7 @@ class OxToolExecutor {
     required String toolName,
     Map<String, dynamic> arguments = const <String, dynamic>{},
     bool confirmed = false,
+    OxToolContext? context,
   }) async {
     final spec = _registry.byName(toolName);
     if (spec == null) {
@@ -154,7 +165,7 @@ class OxToolExecutor {
     final handler = _handlers[toolName];
     if (handler != null) {
       try {
-        final out = await handler(arguments);
+        final out = await handler(arguments, context);
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,

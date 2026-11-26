@@ -5,8 +5,10 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_avatar.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
+import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
@@ -16,7 +18,7 @@ import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 /// v4 主导航分区，对应左侧窄竖栏的五个入口。
 enum OxV4NavDestination { chat, terminal, apps, devices, settings }
 
-/// v4 左侧滑出式双栏磨砂抽屉：左侧 65dp 窄竖栏 + 右侧近期对话/终端列表与底部搜索/新建。
+/// 左侧导航栏和会话抽屉，搜索与新建操作位于底部。
 class OxV4DrawerPanel extends StatefulWidget {
   const OxV4DrawerPanel({
     super.key,
@@ -32,8 +34,10 @@ class OxV4DrawerPanel extends StatefulWidget {
     this.providers,
     this.onSelectAgent,
     this.onManageAgents,
-    this.isAnimating = false,
   });
+
+  static double widthFor(double viewportWidth) =>
+      math.min(viewportWidth * 0.80, 336.0);
 
   final OxV4NavDestination activeDestination;
   final OxChatRuntimeController chatRuntime;
@@ -47,7 +51,6 @@ class OxV4DrawerPanel extends StatefulWidget {
   final OxAppProviders? providers;
   final ValueChanged<String>? onSelectAgent;
   final VoidCallback? onManageAgents;
-  final bool isAnimating;
 
   @override
   State<OxV4DrawerPanel> createState() => _OxV4DrawerPanelState();
@@ -55,12 +58,15 @@ class OxV4DrawerPanel extends StatefulWidget {
 
 class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _sessionsScroll = ScrollController();
   String _query = '';
   OxV4NavDestination? _hoveredDestination;
+  OxV4NavDestination? _focusedDestination;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _sessionsScroll.dispose();
     super.dispose();
   }
 
@@ -69,7 +75,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final media = MediaQuery.of(context);
-    final drawerWidth = math.min(media.size.width * 0.80, 336.0);
+    final drawerWidth = OxV4DrawerPanel.widthFor(media.size.width);
 
     final isDark = t.brightness == Brightness.dark;
     final drawerBg = isDark
@@ -78,37 +84,41 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             c.surfaceElevated,
           )
         : c.surfaceElevated;
-    final drawerBorder = c.glassBorder;
-
-    final panel = Container(
-      width: drawerWidth,
-      height: double.infinity,
-      decoration: BoxDecoration(
-        color: drawerBg,
-        border: Border(
-          right: BorderSide(color: drawerBorder, width: 1.0),
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildNarrowRail(context, t),
-          Expanded(child: _buildSessionColumn(context, t)),
-        ],
-      ),
+    final radius = BorderRadius.horizontal(
+      right: Radius.circular(t.radius.panel),
     );
 
     return DecoratedBox(
       decoration: BoxDecoration(
+        borderRadius: radius,
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: isDark ? const Color(0x52000000) : const Color(0x2818120C),
-            blurRadius: 32,
-            offset: const Offset(10, 0),
+            color: c.shadowColor,
+            blurRadius: 24,
+            offset: const Offset(8, 0),
           ),
         ],
       ),
-      child: panel,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Material(
+          color: drawerBg,
+          child: SizedBox(
+            width: drawerWidth,
+            height: double.infinity,
+            child: Padding(
+              padding: EdgeInsets.only(left: media.viewPadding.left),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildNarrowRail(context, t),
+                  Expanded(child: _buildSessionColumn(context, t)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -121,13 +131,14 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
     final railBg = c.railSurface;
     final dividerColor = c.railDivider;
-    final activePillDest = _hoveredDestination ?? widget.activeDestination;
+    final activePillDest =
+        _hoveredDestination ?? _focusedDestination ?? widget.activeDestination;
 
     return Container(
       width: 72,
       decoration: BoxDecoration(
         color: railBg,
-        border: Border(right: BorderSide(color: c.borderDefault, width: 1.0)),
+        border: Border(right: BorderSide(color: c.railDivider)),
       ),
       padding: EdgeInsets.fromLTRB(10, topPad, 10, bottomPad),
       child: LayoutBuilder(
@@ -142,6 +153,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   pillDestination: activePillDest,
                   dividerColor: dividerColor,
                   onHover: (d) => setState(() => _hoveredDestination = d),
+                  onFocus: (d) => setState(() => _focusedDestination = d),
                   onTap: widget.onSelectDestination,
                 ),
               ),
@@ -152,202 +164,180 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     );
   }
 
+  void _setQuery(String value) {
+    if (_sessionsScroll.hasClients) _sessionsScroll.jumpTo(0);
+    setState(() => _query = value);
+  }
+
   Widget _buildSessionColumn(BuildContext context, OxThemeTokens t) {
-    final c = t.colors;
     final media = MediaQuery.of(context);
-    final topPad = media.padding.top + 16.0;
-    final bottomPad =
-        math.max(media.padding.bottom, media.viewInsets.bottom) + 20.0;
+    final top = media.padding.top + 16;
+    final bottom = math.max(media.padding.bottom, media.viewInsets.bottom) + 12;
 
+    return Padding(
+      padding: EdgeInsets.fromLTRB(12, top, 12, bottom),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxHeight < 230;
+          final search = _buildSearch(t, showIcon: constraints.maxWidth >= 162);
+          final close = OxIconButton(
+            icon: Icons.close_rounded,
+            semanticLabel: '关闭导航',
+            tooltip: '关闭导航',
+            tone: OxIconButtonTone.bordered,
+            visualSize: 40,
+            onPressed: widget.onClose,
+          );
+          final newChat = OxButton(
+            size: OxButtonSize.compact,
+            expanded: true,
+            label: '新建对话',
+            icon: constraints.maxWidth >= 172 ? Icons.add_rounded : null,
+            onPressed: widget.onCreateNewChat,
+          );
+
+          return ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.topCenter,
+              minHeight: 0,
+              maxHeight: math.max(60, constraints.maxHeight),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (constraints.maxHeight >= 60) ...[
+                    Expanded(
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([
+                          widget.chatRuntime,
+                          widget.terminalController,
+                          if (widget.providers != null) widget.providers!,
+                        ]),
+                        builder: (context, _) =>
+                            _buildHistory(t, newChat: compact ? newChat : null),
+                      ),
+                    ),
+                    Divider(height: 12, color: t.colors.borderSubtle),
+                  ],
+                  Row(
+                    key: const ValueKey('drawer-search-actions'),
+                    children: [
+                      Expanded(child: search),
+                      const SizedBox(width: 6),
+                      close,
+                    ],
+                  ),
+                  if (!compact) ...[const SizedBox(height: 6), newChat],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildSearch(OxThemeTokens t, {required bool showIcon}) {
+    final c = t.colors;
+    final border = OutlineInputBorder(
+      borderRadius: t.radius.controlBorderRadius,
+      borderSide: BorderSide(color: c.borderDefault),
+    );
+
+    return TextField(
+      controller: _searchCtrl,
+      onChanged: _setQuery,
+      textInputAction: TextInputAction.search,
+      style: t.typography.body,
+      decoration: InputDecoration(
+        isDense: true,
+        filled: true,
+        fillColor: c.surfaceMuted,
+        border: border,
+        enabledBorder: border,
+        focusedBorder: border.copyWith(
+          borderSide: BorderSide(color: c.brandPrimary),
+        ),
+        constraints: const BoxConstraints(minHeight: 44),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        prefixIconConstraints: const BoxConstraints(minWidth: 34),
+        prefixIcon: showIcon
+            ? Center(
+                widthFactor: 1,
+                child: OxIcon(OxIconGlyph.search, size: 19, color: c.inkMuted),
+              )
+            : null,
+        hintText: '搜索会话',
+        hintStyle: t.typography.bodyMuted,
+        suffixIcon: _query.isEmpty
+            ? null
+            : OxIconButton(
+                icon: Icons.close_rounded,
+                iconSize: 16,
+                visualSize: 26,
+                semanticLabel: '清除搜索',
+                onPressed: () {
+                  _searchCtrl.clear();
+                  _setQuery('');
+                },
+              ),
+      ),
+    );
+  }
+
+  Widget _buildHistory(OxThemeTokens t, {OxButton? newChat}) {
     final q = _query.trim().toLowerCase();
+    final providers = widget.providers;
     final activeAgentId =
-        widget.providers?.currentAgentId ??
-        widget.chatRuntime.activeSession.agentId;
-    final filteredChats = widget.chatRuntime.sessions.where((s) {
+        providers?.currentAgentId ?? widget.chatRuntime.activeSession.agentId;
+    final chats = widget.chatRuntime.sessions.where((session) {
       if (q.isEmpty) {
-        return widget.providers == null || s.agentId == activeAgentId;
+        return providers == null || session.agentId == activeAgentId;
       }
-      if (s.title.toLowerCase().contains(q)) return true;
-      return widget.chatRuntime
-          .messagesOf(s.id)
-          .any((m) => m.text.toLowerCase().contains(q));
+      return session.title.toLowerCase().contains(q) ||
+          widget.chatRuntime
+              .messagesOf(session.id)
+              .any((message) => message.text.toLowerCase().contains(q));
     }).toList();
-
-    final allTtys = widget.terminalController.sessions;
-    final filteredTtys = <({int index, OxPtySessionEntry entry})>[];
-    for (var i = 0; i < allTtys.length; i++) {
-      final entry = allTtys[i];
-      if (q.isEmpty ||
-          entry.name.toLowerCase().contains(q) ||
-          entry.shell.toLowerCase().contains(q) ||
-          entry.cwd.toLowerCase().contains(q)) {
-        filteredTtys.add((index: i, entry: entry));
-      }
-    }
+    final allTerminals = widget.terminalController.sessions;
+    final terminals = <({int index, OxPtySessionEntry entry})>[
+      for (var i = 0; i < allTerminals.length; i++)
+        if (q.isEmpty ||
+            allTerminals[i].name.toLowerCase().contains(q) ||
+            allTerminals[i].shell.toLowerCase().contains(q) ||
+            allTerminals[i].cwd.toLowerCase().contains(q))
+          (index: i, entry: allTerminals[i]),
+    ];
 
     final terminalFirst =
         widget.activeDestination == OxV4NavDestination.terminal;
-
-    final agentGroup = widget.providers == null
-        ? null
-        : _buildAgentGroup(t, widget.providers!, activeAgentId);
-    final chatGroup = _buildChatGroup(
+    final gap = SliverToBoxAdapter(child: SizedBox(height: t.spacing.md));
+    final chatSection = _buildChatGroup(
       t,
-      filteredChats,
-      headerTitle: widget.providers == null || q.isNotEmpty
+      chats,
+      headerTitle: providers == null || q.isNotEmpty
           ? '近期对话'
-          : '${widget.providers!.resolveAgent(activeAgentId).name} · 对话',
+          : '${providers.resolveAgent(activeAgentId).name} · 对话',
     );
-    final ttyGroup = _buildTerminalGroup(t, filteredTtys);
+    final terminalSection = _buildTerminalGroup(
+      t,
+      terminals,
+      searching: q.isNotEmpty,
+    );
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, topPad, 16, bottomPad),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '工作台',
-                    style: t.typography.sectionTitle.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: c.contentPrimary,
-                    ),
-                  ),
-                ),
-                OxIconButton(
-                  icon: Icons.close_rounded,
-                  semanticLabel: '关闭导航',
-                  tone: OxIconButtonTone.bordered,
-                  visualSize: 34,
-                  iconSize: 18,
-                  onPressed: widget.onClose,
-                ),
-              ],
-            ),
+    return CustomScrollView(
+      controller: _sessionsScroll,
+      slivers: [
+        if (providers != null && q.isEmpty) ...[
+          SliverToBoxAdapter(
+            child: _buildAgentGroup(t, providers, activeAgentId),
           ),
-          Container(
-            constraints: const BoxConstraints(minHeight: 42),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: c.surfaceElevated,
-              borderRadius: t.radius.controlBorderRadius,
-              border: Border.all(color: c.borderDefault),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.search_rounded, size: 18, color: c.inkMuted),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (v) => setState(() => _query = v),
-                    style: t.typography.body,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      hintText: '搜索会话…',
-                      hintStyle: t.typography.bodyMuted.copyWith(
-                        color: c.inkMuted,
-                      ),
-                    ),
-                  ),
-                ),
-                if (_query.isNotEmpty)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      _searchCtrl.clear();
-                      setState(() => _query = '');
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 16,
-                        color: c.contentSecondary,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-          Expanded(
-            child: AnimatedBuilder(
-              animation: Listenable.merge(<Listenable>[
-                widget.chatRuntime,
-                widget.terminalController,
-                if (widget.providers != null) widget.providers!,
-              ]),
-              builder: (context, _) {
-                return ListView(
-                  padding: EdgeInsets.zero,
-                  children: terminalFirst
-                      ? [
-                          ttyGroup,
-                          const SizedBox(height: 18),
-                          if (agentGroup != null) ...[
-                            agentGroup,
-                            const SizedBox(height: 16),
-                          ],
-                          chatGroup,
-                        ]
-                      : [
-                          if (agentGroup != null) ...[
-                            agentGroup,
-                            const SizedBox(height: 16),
-                          ],
-                          chatGroup,
-                          const SizedBox(height: 18),
-                          ttyGroup,
-                        ],
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 12),
-          OxPressScale(
-            onTap: widget.onCreateNewChat,
-            child: Semantics(
-              button: true,
-              label: '新建对话',
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 44),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: c.brandPrimary,
-                  borderRadius: t.radius.controlBorderRadius,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.add_rounded, size: 19, color: c.accentOn),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        '新建对话',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.body.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: c.accentOn,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          gap,
         ],
-      ),
+        terminalFirst ? terminalSection : chatSection,
+        gap,
+        terminalFirst ? chatSection : terminalSection,
+        if (newChat != null) ...[gap, SliverToBoxAdapter(child: newChat)],
+      ],
     );
   }
 
@@ -363,9 +353,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
       children: [
         Row(
           children: [
-            Expanded(
-              child: _groupHeader(t, 'Agent', '${agents.length}'),
-            ),
+            Expanded(child: _groupHeader(t, 'Agent', '${agents.length}')),
             if (widget.onManageAgents != null)
               OxIconButton(
                 icon: Icons.add_rounded,
@@ -390,9 +378,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                   duration: OxMotionScope.of(context).microDuration,
                   padding: const EdgeInsets.fromLTRB(7, 5, 11, 5),
                   decoration: BoxDecoration(
-                    color: ag.id == activeAgentId
-                        ? c.surfaceTinted
-                        : c.surface,
+                    color: ag.id == activeAgentId ? c.surfaceTinted : c.surface,
                     borderRadius: t.radius.controlBorderRadius,
                     border: Border.all(
                       color: ag.id == activeAgentId
@@ -414,8 +400,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                       Flexible(
                         child: Text(
                           ag.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: t.typography.label.copyWith(
                             fontWeight: ag.id == activeAgentId
                                 ? FontWeight.w600
@@ -439,39 +423,42 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   Widget _buildChatGroup(
     OxThemeTokens t,
     List<OxChatSessionMeta> sessions, {
-    String headerTitle = '近期对话',
+    required String headerTitle,
   }) {
-    final c = t.colors;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _groupHeader(t, headerTitle, '${sessions.length}'),
-        const SizedBox(height: 8),
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: _groupHeader(t, headerTitle, '${sessions.length}'),
+        ),
         if (sessions.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Text(
-              _query.isEmpty ? '暂无对话' : '无匹配对话',
-              style: t.typography.bodyMuted.copyWith(
-                color: c.inkMuted,
-              ),
-            ),
-          )
-        else
-          for (var i = 0; i < sessions.length; i++)
-            _DrawerSessionItem(
-              title: sessions[i].title,
-              meta: sessions[i].updatedAt,
-              selected: widget.activeDestination == OxV4NavDestination.chat &&
-                  sessions[i].id == widget.chatRuntime.activeSessionId,
+          SliverToBoxAdapter(
+            child: _emptyRow(t, _query.trim().isEmpty ? '暂无对话' : '无匹配对话'),
+          ),
+        SliverList.builder(
+          itemCount: sessions.length,
+          itemBuilder: (context, i) {
+            final session = sessions[i];
+            return _DrawerSessionItem(
+              key: ValueKey(session.id),
+              title: session.title,
+              meta: session.updatedAt,
+              selected:
+                  widget.activeDestination == OxV4NavDestination.chat &&
+                  session.id == widget.chatRuntime.activeSessionId,
               showDivider: i < sessions.length - 1,
-              selectedBg: c.surfaceTinted,
-              selectedFg: c.accentInk,
-              onTap: () => widget.onSelectChatSession(sessions[i].id),
-              onLongPress: () => _openChatSessionActions(context, sessions[i]),
-            ),
+              onTap: () => widget.onSelectChatSession(session.id),
+              onLongPress: () => _openChatSessionActions(context, session),
+            );
+          },
+        ),
       ],
+    );
+  }
+
+  Widget _emptyRow(OxThemeTokens t, String label) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: t.spacing.xs, vertical: 8),
+      child: Text(label, style: t.typography.bodyMuted),
     );
   }
 
@@ -549,133 +536,58 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
   Widget _buildTerminalGroup(
     OxThemeTokens t,
-    List<({int index, OxPtySessionEntry entry})> ttys,
-  ) {
-    final c = t.colors;
-    final canCreate = widget.terminalController.isPlatformSupported;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _groupHeader(
-                t,
-                '终端会话',
-                ttys.isEmpty ? '' : '${ttys.length}',
-              ),
-            ),
-            if (canCreate)
-              Semantics(
-                button: true,
-                label: '新建终端会话',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: widget.onCreateNewTerminal,
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(9),
-                          border: Border.all(color: c.borderDefault, width: 0.9),
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          Icons.add_rounded,
-                          size: 16,
-                          color: c.contentPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
+    List<({int index, OxPtySessionEntry entry})> terminals, {
+    required bool searching,
+  }) {
+    final canCreate =
+        !searching && widget.terminalController.isPlatformSupported;
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Row(
+            children: [
+              Expanded(
+                child: _groupHeader(
+                  t,
+                  '终端会话',
+                  terminals.isEmpty ? '' : '${terminals.length}',
                 ),
               ),
-          ],
+              if (canCreate)
+                OxIconButton(
+                  icon: Icons.add_rounded,
+                  iconSize: 17,
+                  visualSize: 30,
+                  tone: OxIconButtonTone.bordered,
+                  semanticLabel: '新建终端会话',
+                  tooltip: '新建终端会话',
+                  onPressed: widget.onCreateNewTerminal,
+                ),
+            ],
+          ),
         ),
-        const SizedBox(height: 8),
-        if (ttys.isEmpty)
-          OxPressScale(
-            pressedScale: 0.985,
-            onTap: canCreate ? widget.onCreateNewTerminal : null,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-              decoration: BoxDecoration(
-                color: c.surface,
-                borderRadius: t.radius.controlBorderRadius,
-                border: Border.all(color: c.borderDefault),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: c.surfaceMuted,
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      Icons.terminal_rounded,
-                      size: 17,
-                      color: c.contentSecondary,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _query.isEmpty ? '暂无终端会话' : '无匹配终端',
-                          style: t.typography.body.copyWith(
-                            fontWeight: FontWeight.w500,
-                            color: c.contentPrimary,
-                          ),
-                        ),
-                        if (_query.isEmpty) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            canCreate ? '点击打开本地终端' : '当前环境不支持本地终端',
-                            style: t.typography.bodyMuted.copyWith(
-                              color: c.inkMuted,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (canCreate)
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 18,
-                      color: c.inkMuted,
-                    ),
-                ],
-              ),
-            ),
-          )
-        else
-          for (var i = 0; i < ttys.length; i++)
-            _DrawerSessionItem(
-              title: ttys[i].entry.alive
-                  ? ttys[i].entry.name
-                  : '${ttys[i].entry.name} (已退出)',
-              meta: _prettyTtyMeta(ttys[i].entry),
-              icon: Icons.terminal_rounded,
+        if (terminals.isEmpty)
+          SliverToBoxAdapter(
+            child: _emptyRow(t, searching ? '无匹配终端' : '暂无终端会话'),
+          ),
+        SliverList.builder(
+          itemCount: terminals.length,
+          itemBuilder: (context, i) {
+            final terminal = terminals[i];
+            final entry = terminal.entry;
+            return _DrawerSessionItem(
+              key: ValueKey(entry.id),
+              title: entry.alive ? entry.name : '${entry.name}（已退出）',
+              meta: _prettyTtyMeta(entry),
+              icon: OxIconGlyph.navTerminal,
               selected:
                   widget.activeDestination == OxV4NavDestination.terminal &&
-                  ttys[i].index == widget.terminalController.activeIndex,
-              showDivider: i < ttys.length - 1,
-              selectedBg: c.surfaceTinted,
-              selectedFg: c.accentInk,
-              onTap: () => widget.onSelectTerminalSession(ttys[i].index),
-            ),
+                  terminal.index == widget.terminalController.activeIndex,
+              showDivider: i < terminals.length - 1,
+              onTap: () => widget.onSelectTerminalSession(terminal.index),
+            );
+          },
+        ),
       ],
     );
   }
@@ -732,139 +644,95 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
 class _DrawerSessionItem extends StatelessWidget {
   const _DrawerSessionItem({
+    super.key,
     required this.title,
     required this.meta,
     required this.selected,
     required this.showDivider,
-    required this.selectedBg,
-    required this.selectedFg,
     required this.onTap,
     this.onLongPress,
-    this.icon = Icons.chat_bubble_outline_rounded,
+    this.icon = OxIconGlyph.navChat,
   });
 
   final String title;
   final String meta;
   final bool selected;
   final bool showDivider;
-  final Color selectedBg;
-  final Color selectedFg;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
-  final IconData icon;
+  final OxIconGlyph icon;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final tsBase = t.typography.timestamp ?? t.typography.mono;
-    final isDark = t.brightness == Brightness.dark;
+    final radius = t.radius.controlBorderRadius;
+    final ink = selected ? c.accentInk : c.contentPrimary;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: OxPressScale(
-        pressedScale: 0.985,
-        onTap: onTap,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onLongPress: onLongPress,
-          child: AnimatedContainer(
-            duration: OxMotionScope.of(context)
-                .scale(const Duration(milliseconds: 160)),
-            constraints: const BoxConstraints(minHeight: 50),
-            decoration: BoxDecoration(
-              color: selected
-                  ? c.brandPrimary.withValues(alpha: isDark ? 0.18 : 0.09)
-                  : c.surface,
-              borderRadius: t.radius.controlBorderRadius,
-              border: Border.all(
-                color: selected
-                    ? c.brandPrimary.withValues(alpha: isDark ? 0.42 : 0.28)
-                    : c.borderDefault,
-                width: selected ? 1.0 : 0.9,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 10,
+    return Column(
+      children: [
+        AnimatedContainer(
+          duration: OxMotionScope.of(context).microDuration,
+          curve: OxMotionSpec.microCurve,
+          decoration: BoxDecoration(
+            color: selected ? c.surfaceTinted : Colors.transparent,
+            borderRadius: radius,
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Semantics(
+              selected: selected,
+              button: true,
+              child: InkWell(
+                borderRadius: radius,
+                onTap: onTap,
+                onLongPress: onLongPress,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: t.components.rowMinHeight,
                   ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: c.surfaceMuted,
-                          borderRadius: BorderRadius.circular(9),
-                          border: selected
-                              ? Border.all(
-                                  color: c.brandPrimary.withValues(
-                                    alpha: isDark ? 0.42 : 0.28,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      children: [
+                        OxIcon(icon, size: 21, color: ink),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title,
+                                style: t.typography.body.copyWith(
+                                  color: ink,
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                              if (meta.isNotEmpty)
+                                Text(
+                                  meta,
+                                  style: t.typography.label.copyWith(
+                                    color: c.contentSecondary,
                                   ),
-                                  width: 0.9,
-                                )
-                              : null,
+                                ),
+                            ],
+                          ),
                         ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          icon,
-                          size: 16,
-                          color: selected ? selectedFg : c.contentSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.typography.body.copyWith(
-                                height: 1.32,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: selected ? selectedFg : c.contentPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              meta,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tsBase.copyWith(
-                                color: selected
-                                    ? c.contentPrimary.withValues(alpha: 0.78)
-                                    : c.contentSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (showDivider && !selected)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: SizedBox(
-                      height: 1.0,
-                      child: ColoredBox(color: c.borderSubtle),
+                      ],
                     ),
                   ),
-              ],
+                ),
+              ),
             ),
           ),
         ),
-      ),
+        if (showDivider) Divider(height: 5, color: c.borderSubtle),
+      ],
     );
   }
 }
@@ -876,6 +744,7 @@ class _RailItemsStack extends StatelessWidget {
     required this.pillDestination,
     required this.dividerColor,
     required this.onHover,
+    required this.onFocus,
     required this.onTap,
   });
 
@@ -884,6 +753,7 @@ class _RailItemsStack extends StatelessWidget {
   final OxV4NavDestination pillDestination;
   final Color dividerColor;
   final ValueChanged<OxV4NavDestination?> onHover;
+  final ValueChanged<OxV4NavDestination?> onFocus;
   final ValueChanged<OxV4NavDestination> onTap;
 
   static const double _itemH = 54.0;
@@ -921,31 +791,27 @@ class _RailItemsStack extends StatelessWidget {
 
     final pillBg = c.brandPrimary.withValues(alpha: isDark ? 0.22 : 0.12);
 
-    const items = <({OxV4NavDestination dest, String label, IconData icon})>[
-      (
-        dest: OxV4NavDestination.chat,
-        label: '对话',
-        icon: Icons.chat_bubble_outline_rounded,
-      ),
+    const items = <({OxV4NavDestination dest, String label, OxIconGlyph icon})>[
+      (dest: OxV4NavDestination.chat, label: '对话', icon: OxIconGlyph.navChat),
       (
         dest: OxV4NavDestination.terminal,
         label: '终端',
-        icon: Icons.terminal_rounded,
+        icon: OxIconGlyph.navTerminal,
       ),
       (
         dest: OxV4NavDestination.apps,
         label: '应用',
-        icon: Icons.grid_view_outlined,
+        icon: OxIconGlyph.navWorkspace,
       ),
       (
         dest: OxV4NavDestination.devices,
         label: '设备',
-        icon: Icons.devices_rounded,
+        icon: OxIconGlyph.navDevices,
       ),
       (
         dest: OxV4NavDestination.settings,
         label: '设置',
-        icon: Icons.settings_outlined,
+        icon: OxIconGlyph.navSettings,
       ),
     ];
 
@@ -961,6 +827,8 @@ class _RailItemsStack extends StatelessWidget {
             baseExtent: _itemH,
             minBound: 0.0,
             maxBound: totalHeight,
+            maxStretchFraction: 0.24,
+            overshootFraction: 0.06,
             builder: (context, span) {
               return Positioned(
                 left: 0,
@@ -972,7 +840,9 @@ class _RailItemsStack extends StatelessWidget {
                     color: pillBg,
                     borderRadius: t.radius.controlBorderRadius,
                     border: Border.all(
-                      color: c.brandPrimary.withValues(alpha: isDark ? 0.34 : 0.22),
+                      color: c.brandPrimary.withValues(
+                        alpha: isDark ? 0.34 : 0.22,
+                      ),
                       width: 1.0,
                     ),
                   ),
@@ -997,8 +867,8 @@ class _RailItemsStack extends StatelessWidget {
                 label: item.label,
                 icon: item.icon,
                 selected: activeDestination == item.dest,
-                onHover: (hovering) =>
-                    onHover(hovering ? item.dest : null),
+                onHover: (hovering) => onHover(hovering ? item.dest : null),
+                onFocusChange: (focused) => onFocus(focused ? item.dest : null),
                 onTap: () => onTap(item.dest),
               ),
             ),
@@ -1014,13 +884,15 @@ class _RailItemButton extends StatelessWidget {
     required this.icon,
     required this.selected,
     required this.onHover,
+    required this.onFocusChange,
     required this.onTap,
   });
 
   final String label;
-  final IconData icon;
+  final OxIconGlyph icon;
   final bool selected;
   final ValueChanged<bool> onHover;
+  final ValueChanged<bool> onFocusChange;
   final VoidCallback onTap;
 
   @override
@@ -1040,12 +912,13 @@ class _RailItemButton extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             borderRadius: t.radius.controlBorderRadius,
+            onFocusChange: onFocusChange,
             onTap: onTap,
             child: ExcludeSemantics(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(icon, size: 20, color: fg),
+                  OxIcon(icon, size: 24, color: fg),
                   const SizedBox(height: 3),
                   Text(
                     label,

@@ -66,6 +66,14 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/lifecycle")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "moveTaskToBack" -> result.success(moveTaskToBack(true))
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/storage")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -301,6 +309,12 @@ class MainActivity : FlutterActivity() {
                     return
                 }
                 val shellArg = call.argument<String>("shell")
+                val ubuntu = shellArg == "ox-container"
+                val guest = if (ubuntu) containerRuntime?.ubuntuTerminalBuilder() else null
+                if (ubuntu && guest == null) {
+                    result.error("CONTAINER_NOT_READY", "请先安装 Ubuntu 容器", null)
+                    return
+                }
                 val executable = if (!shellArg.isNullOrBlank() && File(shellArg).canExecute()) {
                     shellArg
                 } else {
@@ -335,7 +349,10 @@ class MainActivity : FlutterActivity() {
                 env["HOME"] = canonicalHome
                 env["PATH"] = System.getenv("PATH") ?: "/system/bin:/system/xbin"
                 env["LANG"] = "C.UTF-8"
-                if (executable == "/system/bin/sh") {
+                if (guest != null) {
+                    env.putAll(guest.environment())
+                    env["TERM"] = "xterm-256color"
+                } else if (executable == "/system/bin/sh") {
                     val rcFile = File(applicationContext.filesDir, ".ox_mkshrc")
                     runCatching {
                         rcFile.writeText(
@@ -418,9 +435,9 @@ class MainActivity : FlutterActivity() {
 
                 try {
                     val launch = TerminalPty.Launch(
-                        executable,
+                        guest?.command()?.first() ?: executable,
                         workDir,
-                        arrayOf(executable),
+                        guest?.command()?.toTypedArray() ?: arrayOf(executable),
                         env,
                     )
                     val pty = TerminalPty(launch, rows, columns, history, "", listener)
@@ -432,8 +449,8 @@ class MainActivity : FlutterActivity() {
                         mapOf(
                             "sessionId" to sessionId,
                             "pid" to pty.pid,
-                            "shell" to executable,
-                            "cwd" to workDir,
+                            "shell" to if (ubuntu) "Ubuntu" else executable,
+                            "cwd" to if (ubuntu) "/root" else workDir,
                         )
                     )
                 } catch (t: Throwable) {

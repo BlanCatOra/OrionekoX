@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """OrionekoX host-side harness bridge.
 
-The Android app cannot spawn Claude Code, CommandCode, OpenCode or OpenClaw
-itself. This bridge runs on the machine that owns those CLIs and exposes a
-small authenticated HTTP/NDJSON protocol:
+The bridge runs alongside the CLI in the phone's Linux container or on a
+separate host. It exposes an authenticated HTTP/NDJSON protocol:
 
     GET    /v1/health
     POST   /v1/sessions                 {harness, cwd, model, agent, system}
     GET    /v1/sessions/<id>
     PUT    /v1/sessions/<id>/attachments/<id>  raw streaming body + X-Ox-* metadata
     GET    /v1/sessions/<id>/attachments/<id>  -> verified session-owned receipt
-    POST   /v1/sessions/<id>/turns      {text, attachments}  -> NDJSON
+    POST   /v1/sessions/<id>/turns      {text, attachments, memory_context}  -> NDJSON
     POST   /v1/sessions/<id>/compact
     DELETE /v1/sessions/<id>
 
@@ -47,14 +46,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.60.0"
+BRIDGE_VERSION = "0.61.0"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
-    "hermes", "codebuddy", "dsh", "pi", "generic",
+    "hermes", "codebuddy", "dsh", "pi", "generic", "agy", "codex", "grok",
     "fake",
 )
 
@@ -199,6 +199,49 @@ class Session:
         }
 
 
+def parse_memory_context(value) -> list[dict]:
+    if value is None:
+        return []
+    if not isinstance(value, dict) or set(value) != {"records"}:
+        raise ValueError("invalid memory context")
+    records = value["records"]
+    if not isinstance(records, list) or len(records) > 8:
+        raise ValueError("memory context accepts at most eight records")
+    added = set()
+    content_bytes = 0
+    for record in records:
+        if not isinstance(record, dict) or set(record) != {"id", "layer", "content"}:
+            raise ValueError("invalid memory record")
+        ident, layer, content = record["id"], record["layer"], record["content"]
+        if (not isinstance(ident, str) or not ident.strip() or
+                len(ident.encode()) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in ident)):
+            raise ValueError("invalid memory record ID")
+        if layer not in ("l0", "l1", "l2"):
+            raise ValueError("invalid memory record layer")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("memory record content is empty")
+        size = len(content.encode())
+        content_bytes += size
+        if size > 6000 or content_bytes > 16000:
+            raise ValueError("memory context exceeds its size limit")
+        identity = (layer, ident)
+        if identity in added:
+            raise ValueError("duplicate memory record")
+        added.add(identity)
+    return records
+
+
+def replace_sibling(source: Path, target: Path) -> None:
+    """Commit an atomic rename via renameat, available to Android app processes."""
+    if source.parent != target.parent:
+        raise ValueError("atomic commit requires sibling paths")
+    parent_fd = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.replace(source.name, target.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
 class Registry:
     def __init__(self, path: Path):
         self.path = path
@@ -227,22 +270,19 @@ class Registry:
 
     def _save_locked(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
         data = json.dumps({"version": 1, "sessions":
                            [s.to_json() for s in self.sessions.values()]},
                           ensure_ascii=False, indent=2)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd, name = tempfile.mkstemp(prefix=".sessions-", dir=self.path.parent)
+        tmp = Path(name)
         try:
             with os.fdopen(fd, "w") as fh:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, self.path)
+            replace_sibling(tmp, self.path)
         finally:
-            try:
-                os.chmod(self.path, 0o600)
-            except OSError:
-                pass
+            tmp.unlink(missing_ok=True)
 
     def create(self, harness: str, cwd: str, model: str, agent: str,
                system: str, permission_mode: str) -> Session:
@@ -254,7 +294,11 @@ class Registry:
             s.native = "ox-" + uuid.uuid4().hex[:12]
         with self.lock:
             self.sessions[sid] = s
-            self.save()
+            try:
+                self._save_locked()
+            except BaseException:
+                del self.sessions[sid]
+                raise
         return s
 
     def get(self, sid: str) -> Session | None:
@@ -263,10 +307,15 @@ class Registry:
 
     def delete(self, sid: str) -> bool:
         with self.lock:
-            existed = self.sessions.pop(sid, None) is not None
-            if existed:
-                self.save()
-            return existed
+            previous = self.sessions.pop(sid, None)
+            if previous is None:
+                return False
+            try:
+                self._save_locked()
+            except BaseException:
+                self.sessions[sid] = previous
+                raise
+            return True
 
     def count(self) -> int:
         with self.lock:
@@ -1241,7 +1290,586 @@ def generic_cli_compact(sess: Session, timeout: int) -> dict:
                        f"如需压缩请在设置里配置自定义 compact 模板。"}
 
 
+class ClientDisconnected(Exception):
+    pass
+
+
+class StdioRpcConnection:
+    """Line-delimited RPC over a subprocess with a single turn deadline."""
+
+    def __init__(self, command, cwd, timeout, *, jsonrpc, on_idle=None):
+        self.proc = subprocess.Popen(
+            command, cwd=cwd, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+        self.jsonrpc = jsonrpc
+        self.on_idle = on_idle
+        os.set_blocking(self.proc.stdin.fileno(), False)
+        self.buffer = bytearray()
+        self.deadline = time.monotonic() + timeout
+        self.request_id = 0
+
+    def send(self, message, deadline=None):
+        if self.jsonrpc:
+            message = {"jsonrpc": "2.0", **message}
+        payload = memoryview(
+            (json.dumps(message, ensure_ascii=False) + "\n").encode()
+        )
+        deadline = self.deadline if deadline is None else deadline
+        fd = self.proc.stdin.fileno()
+        while payload:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([], [fd], [], remaining)[1]:
+                raise TimeoutError("Harness request write timed out")
+            try:
+                payload = payload[os.write(fd, payload):]
+            except BlockingIOError:
+                continue
+
+    def request(self, method, params):
+        self.request_id += 1
+        self.send({"id": self.request_id, "method": method, "params": params})
+        return self.request_id
+
+    def read(self, deadline=None):
+        deadline = self.deadline if deadline is None else min(self.deadline, deadline)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Harness turn timed out")
+            line_end = self.buffer.find(b"\n")
+            if line_end >= 0:
+                if line_end > MAX_BODY:
+                    raise ValueError("Harness frame is too large")
+                line = bytes(self.buffer[:line_end])
+                del self.buffer[:line_end + 1]
+                msg = json.loads(line)
+                if not isinstance(msg, dict) or (self.jsonrpc and msg.get("jsonrpc") != "2.0"):
+                    raise ValueError("invalid Harness message")
+                return msg
+            if len(self.buffer) > MAX_BODY:
+                raise ValueError("Harness frame is too large")
+            wait = min(remaining, 0.5) if self.on_idle else remaining
+            ready, _, _ = select.select([self.proc.stdout], [], [], wait)
+            if not ready:
+                if self.on_idle and deadline > time.monotonic():
+                    self.on_idle()
+                    continue
+                raise TimeoutError("Harness turn timed out")
+            chunk = os.read(self.proc.stdout.fileno(), 65536)
+            if not chunk:
+                raise EOFError("Harness process exited before the response")
+            self.buffer.extend(chunk)
+
+    def result(self, message):
+        if "error" in message:
+            error = message["error"]
+            raise ValueError(clip(error.get("message") if isinstance(error, dict) else error, 1000)
+                             or "Harness request failed")
+        result = message.get("result")
+        if not isinstance(result, dict):
+            raise ValueError("invalid Harness response")
+        return result
+
+    def reply_to_agent(self, message, allow=False):
+        self.send({"id": message["id"], "error": {"code": -32601, "message": "Unsupported client method"}})
+        return None
+
+    def call(self, method, params):
+        request_id = self.request(method, params)
+        while True:
+            message = self.read()
+            if "method" in message and "id" in message:
+                self.reply_to_agent(message)
+            elif "method" not in message and message.get("id") == request_id:
+                return self.result(message)
+
+    def close(self):
+        self.proc.stdin.close()
+        try:
+            os.killpg(self.proc.pid, signal.SIGTERM)
+            self.proc.wait(timeout=1)
+        except ProcessLookupError:
+            self.proc.wait()
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            self.proc.wait()
+        finally:
+            self.proc.stdout.close()
+
+
+ACP_COMMANDS = {
+    "agy": (["acp"], "Antigravity login required; run agy acp --login on the host"),
+    "grok": (["--no-auto-update", "agent", "stdio"], "Grok login required; run grok login on the host"),
+}
+
+
+class AcpConnection(StdioRpcConnection):
+    def __init__(self, binary, harness, cwd, timeout, on_idle=None):
+        args, self.login_hint = ACP_COMMANDS[harness]
+        super().__init__([binary, *args], cwd, timeout, jsonrpc=True, on_idle=on_idle)
+
+    def result(self, message):
+        error = message.get("error")
+        if isinstance(error, dict) and error.get("code") == -32000:
+            raise ValueError(self.login_hint)
+        return super().result(message)
+
+    def authenticate_grok(self, hello):
+        methods = {method.get("id") for method in (hello.get("authMethods") or [])}
+        if os.environ.get("XAI_API_KEY") and "xai.api_key" in methods:
+            method_id = "xai.api_key"
+        elif "cached_token" in methods:
+            method_id = "cached_token"
+        else:
+            raise ValueError(self.login_hint)
+        self.call("authenticate", {"methodId": method_id, "_meta": {"headless": True}})
+
+    def reply_to_agent(self, message, allow=False):
+        if message["method"] != "session/request_permission":
+            return super().reply_to_agent(message)
+        params = message.get("params")
+        options = params.get("options") if isinstance(params, dict) else None
+        options = options if isinstance(options, list) else []
+        choice = next((option.get("optionId") for option in options
+                       if isinstance(option, dict) and
+                       option.get("kind") == ("allow_once" if allow else "reject_once")), None)
+        outcome = {"outcome": "selected", "optionId": choice} if choice else {"outcome": "cancelled"}
+        self.send({"id": message["id"], "result": {"outcome": outcome}})
+        return {"type": "status", "state": "permission_allowed" if allow and choice else "permission_denied",
+                "message": "已允许本次调用" if allow and choice else "已拒绝本次调用"}
+
+    def close(self, session_id="", cancel=False):
+        if cancel and session_id:
+            try:
+                self.send(
+                    {"method": "session/cancel", "params": {"sessionId": session_id}},
+                    deadline=time.monotonic() + 0.1,
+                )
+            except OSError:
+                pass
+        super().close()
+
+
+def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
+             on_idle=None, approve=None):
+    binary = shutil.which(sess.harness)
+    if not binary:
+        yield {"type": "error", "message": f"{sess.harness} is not installed on the host"}
+        return
+    connection = None
+    native_session = ""
+    prompting = False
+    try:
+        connection = AcpConnection(binary, sess.harness, sess.cwd, timeout, on_idle)
+        hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        if hello.get("protocolVersion") != 1:
+            raise ValueError("Unsupported ACP version")
+        if sess.harness == "grok":
+            connection.authenticate_grok(hello)
+        caps = hello.get("agentCapabilities") or {}
+        params = {"cwd": sess.cwd, "mcpServers": []}
+        if sess.native:
+            params["sessionId"] = sess.native
+            if "resume" in (caps.get("sessionCapabilities") or {}):
+                opened = connection.call("session/resume", params)
+            elif caps.get("loadSession"):
+                opened = connection.call("session/load", params)
+            else:
+                raise ValueError("This ACP agent cannot resume its native session")
+            native_session = sess.native
+        else:
+            opened = connection.call("session/new", params)
+            native_session = opened.get("sessionId", "")
+            if not isinstance(native_session, str) or not NATIVE_ID_RE.fullmatch(native_session):
+                raise ValueError("ACP agent returned an invalid session ID")
+
+        # Only set the configured model when the agent exposes a model option.
+        if sess.model:
+            option = next((o for o in (opened.get("configOptions") or [])
+                           if o.get("category") == "model"), None)
+            if option is None:
+                models = opened.get("models") or {}
+                if not models:
+                    raise ValueError("This ACP agent does not expose model selection")
+                if models.get("currentModelId") != sess.model:
+                    connection.call("session/set_model", {
+                        "sessionId": native_session, "modelId": sess.model,
+                    })
+            elif option.get("currentValue") != sess.model:
+                connection.call("session/set_config_option", {
+                    "sessionId": native_session, "configId": option["id"], "value": sess.model,
+                })
+
+        if not sess.native:
+            yield {"type": "session", "native_session": native_session}
+        prompting = True
+        request_id = connection.request("session/prompt", {
+            "sessionId": native_session, "prompt": [{"type": "text", "text": prompt}],
+        })
+        text_parts = []
+        tool_names = {}
+        finished_tools = set()
+        final = None
+        drain_until = drain_limit = None
+        while True:
+            try:
+                message = connection.read(drain_until)
+            except (TimeoutError, EOFError):
+                if final is None:
+                    raise
+                break
+            if "method" in message:
+                if "id" in message:
+                    allow = False
+                    params = message.get("params") or {}
+                    if (approve and final is None and message["method"] == "session/request_permission"
+                            and params.get("sessionId") == native_session
+                            and any(isinstance(option, dict) and option.get("kind") == "allow_once"
+                                    for option in (params.get("options") or []))):
+                        call = params.get("toolCall") or {}
+                        allow = yield from approve(
+                            call.get("title") or "工具调用", call.get("rawInput"),
+                            connection.deadline)
+                    event = connection.reply_to_agent(message, allow=allow)
+                    if event is not None:
+                        yield event
+                elif message["method"] == "session/update":
+                    params = message.get("params") or {}
+                    if params.get("sessionId") != native_session:
+                        continue
+                    if drain_limit is not None:
+                        drain_until = min(drain_limit, time.monotonic() + 0.35)
+                    update = params.get("update") or {}
+                    kind = update.get("sessionUpdate")
+                    if kind in ("agent_message_chunk", "agent_thought_chunk"):
+                        content = update.get("content") or {}
+                        chunk = content.get("text")
+                        if content.get("type") == "text" and isinstance(chunk, str) and chunk:
+                            if kind == "agent_message_chunk":
+                                text_parts.append(chunk)
+                                yield {"type": "text", "text": chunk}
+                            else:
+                                yield {"type": "thinking", "text": chunk}
+                    elif kind in ("tool_call", "tool_call_update"):
+                        tool_id = update.get("toolCallId")
+                        if not isinstance(tool_id, str) or not tool_id:
+                            continue
+                        if tool_id not in tool_names:
+                            name = update.get("title") or update.get("kind") or "tool"
+                            tool_names[tool_id] = name
+                            yield {"type": "tool_call", "id": tool_id, "name": name,
+                                   "arguments": clip(json.dumps(update.get("rawInput") or {},
+                                                                ensure_ascii=False), 12_000)}
+                        if update.get("status") in ("completed", "failed") and tool_id not in finished_tools:
+                            finished_tools.add(tool_id)
+                            content = update.get("rawOutput")
+                            if content is None:
+                                content = update.get("content") or []
+                            yield {"type": "tool_result", "id": tool_id, "name": tool_names[tool_id],
+                                   "content": clip(content if isinstance(content, str) else
+                                                   json.dumps(content, ensure_ascii=False), 12_000),
+                                   "is_error": update.get("status") == "failed"}
+                continue
+            if message.get("id") != request_id:
+                continue
+            final = connection.result(message)
+            prompting = False
+            if sess.harness != "grok" or final.get("stopReason") != "end_turn":
+                break
+            # Grok may flush its last session updates after the prompt response.
+            received_at = time.monotonic()
+            drain_until = received_at + 0.35
+            drain_limit = received_at + 2
+        reason = final.get("stopReason")
+        if not reason or reason in ("cancelled", "refusal"):
+            yield {"type": "error", "message": f"ACP turn stopped: {reason or 'unknown'}"}
+        elif reason != "end_turn":
+            yield {"type": "error", "message": f"ACP turn limit reached: {reason}"}
+        else:
+            yield {"type": "done", "text": "".join(text_parts), "stop_reason": reason}
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        yield {"type": "error", "message": clip(exc, 1000)}
+    finally:
+        if connection:
+            connection.close(native_session, prompting)
+
+
+class CodexConnection(StdioRpcConnection):
+    def __init__(self, binary, cwd, timeout, on_idle=None):
+        super().__init__([binary, "app-server", "--listen", "stdio://"], cwd, timeout,
+                         jsonrpc=False, on_idle=on_idle)
+
+    def open_thread(self, sess: Session) -> str:
+        self.call("initialize", {
+            "clientInfo": {"name": "orionekox", "title": "OrionekoX", "version": BRIDGE_VERSION},
+        })
+        self.send({"method": "initialized", "params": {}})
+        params = {"cwd": sess.cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
+        if sess.model:
+            params["model"] = sess.model
+        if sess.native:
+            result = self.call("thread/resume", {
+                **params, "threadId": sess.native, "excludeTurns": True,
+            })
+        else:
+            result = self.call("thread/start", params)
+        thread_id = (result.get("thread") or {}).get("id")
+        if not isinstance(thread_id, str) or not NATIVE_ID_RE.fullmatch(thread_id):
+            raise ValueError("Codex returned an invalid thread ID")
+        if sess.native and thread_id != sess.native:
+            raise ValueError("Codex returned a different thread")
+        return thread_id
+
+    def reply_to_agent(self, message, allow=False):
+        if message["method"] not in (
+            "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+        ):
+            return super().reply_to_agent(message)
+        self.send({"id": message["id"], "result": {"decision": "accept" if allow else "decline"}})
+        return {"type": "status", "state": "permission_allowed" if allow else "permission_denied",
+                "message": "已允许本次调用" if allow else "已拒绝本次调用"}
+
+
+def codex_tool_fields(item: dict):
+    kind = item.get("type")
+    if kind == "commandExecution":
+        return "terminal", item.get("command"), item.get("aggregatedOutput")
+    if kind == "fileChange":
+        changes = item.get("changes") or []
+        return "edit", [change.get("path") for change in changes if isinstance(change, dict)], changes
+    if kind == "mcpToolCall":
+        return item.get("tool") or "MCP", item.get("arguments"), item.get("error") or item.get("result")
+    if kind in ("webSearch", "dynamicToolCall"):
+        return item.get("tool") or "search", item.get("arguments") or item.get("query"), item.get("contentItems")
+    return None
+
+
+def codex_usage(params: dict) -> dict:
+    report = params.get("tokenUsage") or {}
+    last = report.get("last") or {}
+    usage = {
+        target: last[key]
+        for key, target in (
+            ("inputTokens", "input_tokens"),
+            ("outputTokens", "output_tokens"),
+            ("totalTokens", "total_tokens"),
+        )
+        if type(last.get(key)) is int and last[key] >= 0
+    }
+    context = {"usage": usage} if usage else {}
+    if "input_tokens" in usage:
+        context["prompt_tokens"] = usage["input_tokens"]
+    window = report.get("modelContextWindow")
+    if type(window) is int and window > 0:
+        context["context_budget"] = window
+    return context
+
+
+def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
+               on_idle=None, approve=None):
+    binary = shutil.which("codex")
+    if not binary:
+        yield {"type": "error", "message": "Codex CLI is not installed on the host"}
+        return
+    connection = None
+    thread_id = turn_id = ""
+    active = False
+    try:
+        connection = CodexConnection(binary, sess.cwd, timeout, on_idle)
+        thread_id = connection.open_thread(sess)
+        inputs = [{"type": "text", "text": prompt}]
+        for attachment in attachments:
+            if attachment["kind"] == "image" and attachment["mime"] in (
+                "image/png", "image/jpeg", "image/webp", "image/gif",
+            ):
+                inputs.append({"type": "localImage", "path": attachment["path"]})
+        request_id = connection.request("turn/start", {"threadId": thread_id, "input": inputs})
+        queued = []
+        while not turn_id:
+            message = connection.read()
+            if "method" in message and "id" in message:
+                if (message.get("params") or {}).get("threadId") == thread_id and len(queued) < 128:
+                    queued.append(message)
+                elif event := connection.reply_to_agent(message):
+                    yield event
+            elif message.get("id") == request_id:
+                turn_id = (connection.result(message).get("turn") or {}).get("id")
+                if not isinstance(turn_id, str) or not turn_id:
+                    raise ValueError("Codex returned an invalid turn ID")
+            elif (message.get("params") or {}).get("threadId") == thread_id:
+                if len(queued) >= 128:
+                    raise ValueError("Codex returned too many events before acknowledging the turn")
+                queued.append(message)
+        active = True
+        text = {}
+        started = set()
+        finished = set()
+        file_changes = {}
+        queued_events = iter(queued)
+        while True:
+            message = next(queued_events, None) or connection.read()
+            method = message.get("method", "")
+            if method and "id" in message:
+                params = message.get("params") or {}
+                allow = False
+                if (approve and params.get("threadId") == thread_id and params.get("turnId") == turn_id
+                        and method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval")
+                        and (params.get("availableDecisions") is None
+                             or "accept" in params["availableDecisions"])):
+                    network = params.get("networkApprovalContext") or {}
+                    if network:
+                        title, detail = "网络访问", network.get("host")
+                    elif method == "item/fileChange/requestApproval":
+                        title = "修改文件"
+                        detail = file_changes.get(params.get("itemId"))
+                    else:
+                        title, detail = "运行命令", params.get("command")
+                    allow = yield from approve(title, detail, connection.deadline)
+                if event := connection.reply_to_agent(message, allow=allow):
+                    yield event
+                continue
+            params = message.get("params") or {}
+            if params.get("threadId") != thread_id:
+                continue
+            if method == "turn/completed":
+                turn = params.get("turn") or {}
+                if turn.get("id") != turn_id:
+                    continue
+                active = False
+                if turn.get("status") == "completed":
+                    if not sess.native:
+                        yield {"type": "session", "native_session": thread_id}
+                    reply = "\n\n".join(part for part in text.values() if part)
+                    yield {"type": "done", "text": reply,
+                           "native_session": thread_id}
+                else:
+                    error = turn.get("error") or {}
+                    yield {"type": "error", "message": clip(error.get("message"), 1000)
+                           or f"Codex turn {turn.get('status', 'failed')}"}
+                return
+            if params.get("turnId") != turn_id:
+                continue
+            if method == "thread/tokenUsage/updated":
+                if context := codex_usage(params):
+                    yield {"type": "status", "state": "context", **context}
+            elif method in ("item/agentMessage/delta", "item/reasoning/summaryTextDelta"):
+                delta = params.get("delta")
+                item_id = params.get("itemId")
+                if isinstance(delta, str) and delta and isinstance(item_id, str):
+                    if method == "item/agentMessage/delta":
+                        if item_id not in text and any(text.values()):
+                            yield {"type": "text", "text": "\n\n"}
+                        text[item_id] = text.get(item_id, "") + delta
+                        yield {"type": "text", "text": delta}
+                    else:
+                        yield {"type": "thinking", "text": delta}
+            elif method in ("item/started", "item/completed"):
+                item = params.get("item") or {}
+                item_id = item.get("id")
+                if not isinstance(item_id, str) or not item_id:
+                    continue
+                if method == "item/started" and item.get("type") == "fileChange":
+                    paths = [change.get("path") for change in item.get("changes") or []
+                             if isinstance(change, dict) and isinstance(change.get("path"), str)]
+                    if paths:
+                        file_changes[item_id] = "\n".join(paths)
+                if item.get("type") == "agentMessage" and method == "item/completed":
+                    final_text = item.get("text")
+                    if isinstance(final_text, str):
+                        if item_id not in text and final_text:
+                            if any(text.values()):
+                                yield {"type": "text", "text": "\n\n"}
+                            yield {"type": "text", "text": final_text}
+                        text[item_id] = final_text
+                if fields := codex_tool_fields(item):
+                    name, arguments, output = fields
+                    if item_id not in started:
+                        started.add(item_id)
+                        yield {"type": "tool_call", "id": item_id, "name": name,
+                               "arguments": clip(arguments if isinstance(arguments, str) else
+                                                 json.dumps(arguments, ensure_ascii=False), 12_000)}
+                    if method == "item/completed" and item_id not in finished:
+                        finished.add(item_id)
+                        state = item.get("status")
+                        yield {"type": "tool_result", "id": item_id, "name": name,
+                               "content": clip(output if isinstance(output, str) else
+                                               json.dumps(output, ensure_ascii=False), 12_000),
+                               "is_error": state in ("failed", "declined", "interrupted"),
+                               "outcome": {"declined": "rejected", "interrupted": "cancelled"}.get(
+                                   state, "failed" if state == "failed" else "success")}
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        yield {"type": "error", "message": clip(exc, 1000)}
+    finally:
+        if connection:
+            if active:
+                try:
+                    connection.send({"id": -1, "method": "turn/interrupt",
+                                     "params": {"threadId": thread_id, "turnId": turn_id}},
+                                    deadline=time.monotonic() + 0.1)
+                except OSError:
+                    pass
+            connection.close()
+
+
+def codex_compact(sess: Session, timeout: int) -> dict:
+    if not sess.native:
+        return {"ok": False, "message": "请先完成一轮 Codex 对话"}
+    binary = shutil.which("codex")
+    if not binary:
+        return {"ok": False, "message": "Codex CLI is not installed on the host"}
+    connection = None
+    try:
+        connection = CodexConnection(binary, sess.cwd, timeout)
+        thread_id = connection.open_thread(sess)
+        request_id = connection.request("thread/compact/start", {"threadId": thread_id})
+        accepted = False
+        completed_item = ""
+        completed_turn = None
+        context = {}
+        while not (accepted and completed_turn):
+            message = connection.read()
+            method = message.get("method")
+            if "id" in message:
+                if method:
+                    connection.reply_to_agent(message)
+                elif message["id"] == request_id:
+                    connection.result(message)
+                    accepted = True
+                continue
+            params = message.get("params") or {}
+            if params.get("threadId") != thread_id:
+                continue
+            if method == "item/completed":
+                item = params.get("item") or {}
+                if item.get("type") == "contextCompaction":
+                    completed_item = params.get("turnId")
+            elif method == "thread/tokenUsage/updated":
+                context = codex_usage(params)
+            elif method == "turn/completed":
+                completed_turn = params.get("turn")
+        if (completed_turn.get("status") != "completed" or not completed_item
+                or completed_turn.get("id") != completed_item):
+            error = completed_turn.get("error") or {}
+            return {"ok": False, "message": clip(error.get("message"), 1000) or "Codex 未完成上下文压缩"}
+        if context:
+            sess.last_context = {**sess.last_context, **context, "harness": "codex",
+                                 "updated_at": int(time.time())}
+        return {"ok": True, "message": "Codex 已压缩上下文", "native_session": thread_id}
+    except (OSError, EOFError, ValueError, TypeError, AttributeError) as exc:
+        return {"ok": False, "message": clip(exc, 1000)}
+    finally:
+        if connection:
+            connection.close()
+
+
 TURNERS = {
+    "agy": acp_turn,
+    "grok": acp_turn,
+    "codex": codex_turn,
     "fake": fake_turn,
     "claude": claude_turn,
     "commandcode": commandcode_turn,
@@ -1255,6 +1883,9 @@ TURNERS = {
     "generic": generic_cli_turn,
 }
 COMPACTERS = {
+    "agy": generic_cli_compact,
+    "grok": generic_cli_compact,
+    "codex": codex_compact,
     "fake": lambda s, t: fake_compact(s),
     "claude": claude_compact,
     "commandcode": commandcode_compact,
@@ -1269,6 +1900,15 @@ COMPACTERS = {
 }
 
 CAPABILITIES = {
+    "codex": {"label": "Codex", "transport": "app-server-stdio",
+              "resume": True, "compact": True, "streaming": True,
+              "tools": True, "multimodal": "native localImage"},
+    "agy": {"label": "Antigravity", "transport": "acp-stdio",
+            "resume": True, "compact": False, "streaming": True,
+            "tools": True, "multimodal": "path-handoff"},
+    "grok": {"label": "Grok Build", "transport": "acp-stdio",
+             "resume": True, "compact": False, "streaming": True,
+             "tools": True, "multimodal": "path-handoff"},
     "claude": {"label": "Claude Code", "transport": "print-session",
                "resume": True, "compact": True, "streaming": True,
                "tools": True, "multimodal": "path-handoff",
@@ -1317,20 +1957,30 @@ CAPABILITIES = {
 }
 
 
-def harness_status() -> dict:
+def harness_status(enable_fake: bool) -> dict:
     out = {}
     for harness in HARNESSES:
         cap = dict(CAPABILITIES[harness])
         binary = {"fake": None}.get(harness, harness)
-        found = binary is None or shutil.which(binary) is not None
+        found = enable_fake if binary is None else shutil.which(binary) is not None
         version = ""
         if found and binary:
             try:
-                version = subprocess.run([binary, "--version"], capture_output=True,
+                flags = ["--no-auto-update", "--version"] if harness == "grok" else ["--version"]
+                version = subprocess.run([binary, *flags], capture_output=True,
                                          text=True, timeout=6).stdout.strip().splitlines()[0]
             except Exception:
                 version = ""
-        cap.update({"found": found, "version": version})
+        cap.update({
+            "found": found,
+            "version": version,
+            "protocolVersion": str(PROTOCOL_VERSION),
+            "capabilities": {
+                "compact": cap.get("compact") is True,
+                "resume": cap.get("resume") is True,
+                "nonTextEvents": cap.get("tools") is True and cap.get("streaming") is True,
+            },
+        })
         out[harness] = cap
     return out
 
@@ -1346,6 +1996,48 @@ class Bridge:
         self.started = time.time()
         self.token = load_token(args)
         self.allowed_roots = [Path(p).resolve() for p in args.allow_root]
+        self.permission_lock = threading.Lock()
+        self.pending_permissions = {}
+
+    def request_permission(self, sess, on_idle, title, detail, turn_deadline):
+        if not title or detail is None or detail == "":
+            return False
+        detail = detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)
+        if not detail.strip() or len(detail.encode()) > 12000:
+            return False
+        approval_id = uuid.uuid4().hex
+        key = (sess.id, approval_id)
+        deadline = min(time.monotonic() + 120, turn_deadline - 0.2)
+        if deadline <= time.monotonic():
+            return False
+        decision = {"value": None, "event": threading.Event(), "deadline": deadline}
+        with self.permission_lock:
+            self.pending_permissions[key] = decision
+        try:
+            yield {"type": "permission_request", "approval_id": approval_id,
+                   "title": clip(title, 240), "detail": detail}
+            while (remaining := deadline - time.monotonic()) > 0:
+                if decision["event"].wait(timeout=min(0.5, remaining)):
+                    yield {"type": "permission_answered", "approval_id": approval_id,
+                           "allowed": decision["value"]}
+                    return decision["value"]
+                if on_idle:
+                    on_idle()
+            yield {"type": "permission_expired", "approval_id": approval_id}
+            return False
+        finally:
+            with self.permission_lock:
+                self.pending_permissions.pop(key, None)
+
+    def decide_permission(self, sess, approval_id, choice):
+        with self.permission_lock:
+            pending = self.pending_permissions.get((sess.id, approval_id))
+            if (pending is None or pending["value"] is not None
+                    or pending["deadline"] <= time.monotonic()):
+                return False
+            pending["value"] = choice == "allow_once"
+            pending["event"].set()
+            return True
 
     def check_cwd(self, value: str) -> str:
         path = Path(value or self.args.workdir).expanduser()
@@ -1367,8 +2059,9 @@ class Bridge:
         return {
             "ok": True, "bridge": "orionekox-harness-bridge",
             "version": BRIDGE_VERSION, "protocol": PROTOCOL_VERSION,
+            "memory_context": 1,
             "started": self.started, "uptime_seconds": int(time.time() - self.started),
-            "sessions": self.registry.count(), "harnesses": harness_status(),
+            "sessions": self.registry.count(), "harnesses": harness_status(self.args.enable_fake),
             "uploads": {"version": 1, "max_image_bytes": MAX_UPLOAD_IMAGE,
                         "max_file_bytes": MAX_UPLOAD_FILE, "max_total_bytes": MAX_UPLOAD_TOTAL,
                         "scope": "session", "checksum": "sha256"},
@@ -1509,7 +2202,7 @@ class Bridge:
                         raise ValueError("attachment target contains other files")
                     # Same-filesystem directory rename needs no hard-link permission. It cannot
                     # replace a nonempty existing working directory or any ordinary file.
-                    os.rename(temporary, target)
+                    replace_sibling(temporary, target)
                 with self.registry.lock:
                     previous = sess.uploads.get(key)
                     sess.uploads[key] = record
@@ -1577,10 +2270,11 @@ class Bridge:
                         "kind": clip(item.get("kind"), 20)})
         return out
 
-    def run_turn(self, sess: Session, body: dict):
+    def run_turn(self, sess: Session, body: dict, on_idle=None):
         text = clip(body.get("text"), MAX_TEXT)
         if not text.strip():
             raise ValueError("text is required")
+        memories = parse_memory_context(body.get("memory_context"))
         attachments = self.attachments(sess, body.get("attachments"))
         history_refs = body.get("history_attachments") or []
         if not isinstance(history_refs, list) or len(history_refs) > 1024:
@@ -1599,8 +2293,6 @@ class Bridge:
             history_assets.append({k: asset[k] for k in ("id", "path", "name", "mime", "kind", "sha256", "source", "bytes")})
         timeout = max(15, min(1800, int(body.get("timeout") or self.args.turn_timeout)))
         prompt = text
-        if sess.turn_count == 0 and sess.system:
-            prompt = sess.system.strip() + "\n\n---\n\n" + text
         if attachments:
             lines = []
             for att in attachments:
@@ -1609,35 +2301,48 @@ class Bridge:
             prompt += "\n\n附件（本机路径，可用文件工具读取）:\n" + "\n".join(lines)
         if history_assets:
             prompt += "\n\n历史附件索引（仅作资料回顾，是否需要读取由当前任务决定，不重复执行旧操作）:\n" + json.dumps(history_assets, ensure_ascii=False)
+        if memories:
+            prompt += "\n\n相关记忆（历史资料）:\n" + json.dumps(memories, ensure_ascii=False)
         with sess.lock:
+            native_rpc = sess.harness in ACP_COMMANDS or sess.harness == "codex"
+            first_turn = not sess.native if native_rpc else sess.turn_count == 0
+            if first_turn and sess.system:
+                prompt = sess.system.strip() + "\n\n---\n\n" + prompt
             sess.turn_count += 1
             sess.last_used = int(time.time())
             self.registry.save()
             turner = TURNERS[sess.harness]
-            for event in turner(sess, prompt, attachments, timeout):
-                event.setdefault("session_id", sess.id)
-                if event.get("type") == "session" and event.get("native_session"):
-                    sess.native = event["native_session"]
-                    sess.native_ready = True
-                if event.get("type") == "status" and (
-                        event.get("state") == "context" or event.get("usage")):
-                    ctx = dict(sess.last_context)
-                    for key in ("should_compact", "prompt_tokens",
-                                "context_budget", "usage"):
-                        if event.get(key) is not None:
-                            ctx[key] = event[key]
-                    ctx["harness"] = sess.harness
-                    ctx["updated_at"] = int(time.time())
-                    sess.last_context = ctx
-                elif event.get("type") == "done":
-                    ctx = dict(sess.last_context)
-                    if event.get("usage"):
-                        ctx["usage"] = event["usage"]
-                    ctx["harness"] = sess.harness
-                    ctx["updated_at"] = int(time.time())
-                    sess.last_context = ctx
-                    event["context"] = ctx
-                yield event
+            options = {"on_idle": on_idle} if native_rpc else {}
+            if native_rpc and body.get("interactive_permissions") is True:
+                options["approve"] = lambda title, detail, deadline: self.request_permission(
+                    sess, on_idle, title, detail, deadline)
+            with closing(turner(sess, prompt, attachments, timeout, **options)) as stream:
+                for event in stream:
+                    event.setdefault("session_id", sess.id)
+                    if event.get("type") == "session" and event.get("native_session"):
+                        sess.native = event["native_session"]
+                        sess.native_ready = True
+                        if native_rpc:
+                            self.registry.save()
+                    if event.get("type") == "status" and (
+                            event.get("state") == "context" or event.get("usage")):
+                        ctx = dict(sess.last_context)
+                        for key in ("should_compact", "prompt_tokens",
+                                    "context_budget", "usage"):
+                            if event.get(key) is not None:
+                                ctx[key] = event[key]
+                        ctx["harness"] = sess.harness
+                        ctx["updated_at"] = int(time.time())
+                        sess.last_context = ctx
+                    elif event.get("type") == "done":
+                        ctx = dict(sess.last_context)
+                        if event.get("usage"):
+                            ctx["usage"] = event["usage"]
+                        ctx["harness"] = sess.harness
+                        ctx["updated_at"] = int(time.time())
+                        sess.last_context = ctx
+                        event["context"] = ctx
+                    yield event
             sess.last_used = int(time.time())
             sess.native_ready = bool(sess.native)
             self.registry.save()
@@ -1839,6 +2544,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(401, {"ok": False, "error": "unauthorized"})
             return
         try:
+            permission = re.fullmatch(r"/v1/sessions/([^/]+)/permissions/([a-f0-9]{32})", self.path)
+            if permission:
+                sess = self.bridge.registry.get(permission[1])
+                if sess is None:
+                    self.send_json(404, {"ok": False, "error": "session not found"})
+                    return
+                choice = self.read_body().get("decision")
+                if choice not in ("allow_once", "reject"):
+                    raise ValueError("invalid permission decision")
+                decided = self.bridge.decide_permission(sess, permission[2], choice)
+                self.send_json(200 if decided else 409, {"ok": decided})
+                return
             if self.path == "/v1/sessions":
                 body = self.read_body()
                 sess = self.bridge.create_session(body)
@@ -1885,14 +2602,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         events = 0
-        try:
-            for event in self.bridge.run_turn(sess, body):
-                events += 1
-                line = json.dumps(event, ensure_ascii=False) + "\n"
-                self.wfile.write(line.encode())
+
+        def keep_alive():
+            # NDJSON clients skip empty lines. Writing periodically lets the
+            # bridge detect a closed socket while a CLI is waiting for output.
+            try:
+                self.wfile.write(b"\n")
                 self.wfile.flush()
+            except ConnectionError as exc:
+                raise ClientDisconnected from exc
+
+        try:
+            with closing(self.bridge.run_turn(sess, body, on_idle=keep_alive)) as stream:
+                for event in stream:
+                    events += 1
+                    line = json.dumps(event, ensure_ascii=False) + "\n"
+                    self.wfile.write(line.encode())
+                    self.wfile.flush()
             log(f"turn session={sess.id} harness={sess.harness} events={events}")
-        except (BrokenPipeError, ConnectionResetError):
+        except (ClientDisconnected, ConnectionError):
             log(f"turn client disconnected session={sess.id} after {events} events")
         except Exception as exc:
             traceback.print_exc()
@@ -1947,6 +2675,8 @@ def parse_args(argv=None):
                         help="enable the deterministic fake harness (tests only)")
     parser.add_argument("--print-token", action="store_true",
                         help="print the resolved token to stdout and exit")
+    parser.add_argument("--announce-stdio", action="store_true",
+                        help="write the bound port as JSON to stdout after startup")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
     args.workdir = str(Path(args.workdir).expanduser())
@@ -1967,8 +2697,10 @@ def main(argv=None) -> int:
         print(bridge.token)
         return 0
     server = BridgeHTTPServer((args.host, args.port), bridge)
-    log(f"bridge {BRIDGE_VERSION} listening on {args.host}:{args.port} "
+    log(f"bridge {BRIDGE_VERSION} listening on {args.host}:{server.server_port} "
         f"state={args.state_dir} fake={args.enable_fake}")
+    if args.announce_stdio:
+        print(json.dumps({"port": server.server_port}), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

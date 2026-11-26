@@ -18,6 +18,7 @@ class TerminalSessionPage extends StatefulWidget {
     this.controller,
     this.bridge,
     this.v4ShellMode = false,
+    this.ubuntu = false,
     this.onReturnToOriginCard,
   });
 
@@ -27,6 +28,7 @@ class TerminalSessionPage extends StatefulWidget {
 
   /// 是否作为 v4 外壳下的全黑沉浸式终端页运行（顶栏由外壳统一提供）。
   final bool v4ShellMode;
+  final bool ubuntu;
 
   /// 从对话工具卡进入终端时的返回原卡片回调。
   final VoidCallback? onReturnToOriginCard;
@@ -44,8 +46,14 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   void initState() {
     super.initState();
     _ownsController = widget.controller == null;
-    _controller =
-        widget.controller ?? OxTerminalController(bridge: widget.bridge);
+    _controller = widget.controller ??
+        OxTerminalController(
+          bridge: widget.bridge,
+          defaultShell: widget.ubuntu ? 'ox-container' : '/system/bin/sh',
+        );
+    if (widget.ubuntu && _ownsController) {
+      _controller.createNewSession(name: 'Ubuntu');
+    }
   }
 
   @override
@@ -687,13 +695,19 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       ),
       child: Row(
         children: [
+          if (widget.ubuntu)
+            IconButton(
+              tooltip: '返回',
+              icon: const Icon(Icons.chevron_left_rounded),
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '终端与工作空间',
+                  widget.ubuntu ? 'Ubuntu 终端' : '终端与工作空间',
                   style: t.typography.topBarTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

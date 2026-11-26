@@ -172,6 +172,7 @@ class OxPromptModule {
     required this.title,
     required this.category,
     required this.content,
+    this.description = '',
     this.enabled = true,
     this.builtIn = false,
   });
@@ -180,6 +181,7 @@ class OxPromptModule {
   final String title;
   final String category;
   final String content;
+  final String description;
   final bool enabled;
   final bool builtIn;
 
@@ -187,6 +189,7 @@ class OxPromptModule {
     String? title,
     String? category,
     String? content,
+    String? description,
     bool? enabled,
   }) {
     return OxPromptModule(
@@ -194,6 +197,7 @@ class OxPromptModule {
       title: title ?? this.title,
       category: category ?? this.category,
       content: content ?? this.content,
+      description: description ?? this.description,
       enabled: enabled ?? this.enabled,
       builtIn: builtIn,
     );
@@ -204,6 +208,7 @@ class OxPromptModule {
         'title': title,
         'category': category,
         'content': content,
+        if (description.isNotEmpty) 'description': description,
         'enabled': enabled,
         'builtIn': builtIn,
       };
@@ -214,6 +219,7 @@ class OxPromptModule {
       title: json['title']?.toString() ?? '未命名片段',
       category: json['category']?.toString() ?? '自定义',
       content: json['content']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
       enabled: json['enabled'] != false,
       builtIn: json['builtIn'] == true,
     );

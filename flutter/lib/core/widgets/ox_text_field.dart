@@ -14,6 +14,7 @@ class OxTextField extends StatefulWidget {
     this.errorKind,
     this.errorFixHint,
     this.controller,
+    this.focusNode,
     this.initialValue,
     this.onChanged,
     this.onSubmitted,
@@ -22,6 +23,7 @@ class OxTextField extends StatefulWidget {
     this.obscureText = false,
     this.mono = false,
     this.showClearButton = false,
+    this.enabled = true,
     this.autofocus = false,
     this.prefixIcon,
     this.keyboardType,
@@ -35,6 +37,7 @@ class OxTextField extends StatefulWidget {
   final OxFieldErrorKind? errorKind;
   final String? errorFixHint;
   final TextEditingController? controller;
+  final FocusNode? focusNode;
   final String? initialValue;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
@@ -43,6 +46,7 @@ class OxTextField extends StatefulWidget {
   final bool obscureText;
   final bool mono;
   final bool showClearButton;
+  final bool enabled;
   final bool autofocus;
   final IconData? prefixIcon;
   final TextInputType? keyboardType;
@@ -106,7 +110,9 @@ class _OxTextFieldState extends State<OxTextField> {
         label: _obscured ? '显示密钥' : '隐藏密钥',
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _obscured = !_obscured),
+          onTap: widget.enabled
+              ? () => setState(() => _obscured = !_obscured)
+              : null,
           child: SizedBox(
             width: 44,
             height: 44,
@@ -128,11 +134,13 @@ class _OxTextFieldState extends State<OxTextField> {
         label: '清除输入',
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () {
-            widget.controller!.clear();
-            widget.onChanged?.call('');
-            setState(() {});
-          },
+          onTap: widget.enabled
+              ? () {
+                  widget.controller!.clear();
+                  widget.onChanged?.call('');
+                  setState(() {});
+                }
+              : null,
           child: SizedBox(
             width: 44,
             height: 44,
@@ -150,6 +158,7 @@ class _OxTextFieldState extends State<OxTextField> {
 
     return Semantics(
       textField: true,
+      enabled: widget.enabled,
       label: widget.label ?? widget.hint,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -171,6 +180,8 @@ class _OxTextFieldState extends State<OxTextField> {
             shakeEpoch: _errorShakeEpoch,
             child: TextFormField(
               controller: widget.controller,
+              focusNode: widget.focusNode,
+              enabled: widget.enabled,
               initialValue: controllerOrInitial(),
               keyboardType: widget.keyboardType,
               textInputAction: widget.textInputAction,

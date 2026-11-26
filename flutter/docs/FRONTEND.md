@@ -16,6 +16,12 @@
 
 `OxAppProviders` 管理 Provider、Agent、主题与权限设置。`OxPersistenceService` 负责读写。模型协议、工具、会话和原生桥接位于 `lib/core/services/`。切换页面或会话时保留响应、工具调用和终端会话各自的归属。
 
-记忆的源文件为 Markdown，SQLite FTS5 索引可以从源文件重建。Android 通道用于本地 PTY、文件与图片选择、凭据保护等系统能力。
+记忆原文保存在应用状态文件旁的 `<状态文件名>.memory/memory.md`。每条记录包含归属 Agent。打开应用时从 Markdown 恢复记录并重建 SQLite FTS5 索引。修改先原子保存 Markdown，全文索引随后更新。
+
+首次打开旧版数据时，应用将 JSON 内的记忆迁移到 Markdown。迁移成功后，下次保存应用状态时清理已迁移的字段。备份仍以原有 JSON 格式导出，导入中断时可在后续启动恢复。
+
+会话设置中的「记忆范围」默认为关闭。配置 Harness 后可选择「仅本会话」或「当前 Agent」。每轮由应用从获准的 L0、L1、L2 中选取相关记录，发送给已确认支持该能力的桥接。授权绑定当前会话和连接。关闭授权、改绑 Agent 或删改已共享记录后，应用重新创建桥接会话。
+
+Android 通道用于本地 PTY、文件与图片选择、凭据保护等系统能力。
 
 [构建与测试](../../docs/DEVELOPMENT.md) · [发布 APK](../../docs/RELEASING.md)

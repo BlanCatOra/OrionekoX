@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../harness/harness_types.dart';
 import 'ox_container_service.dart';
 
 /// 走平台通道的容器实现。
@@ -56,6 +57,15 @@ class OxPlatformContainerChannel
   @override
   Future<String> diagnostics() async =>
       await _channel.invokeMethod<String>('diagnostics') ?? '';
+
+  Future<({String endpoint, String token})> ensureHarnessBridge() async {
+    final result = await _channel.invokeMapMethod<String, String>(
+      'ensureHarnessBridge',
+    );
+    final error = result?['error'];
+    if (error != null) throw OxHarnessException(error);
+    return (endpoint: result?['endpoint'] ?? '', token: result?['token'] ?? '');
+  }
 
   /// 在容器内执行一条命令并返回输出。
   ///

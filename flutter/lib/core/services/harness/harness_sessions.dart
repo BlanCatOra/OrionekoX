@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+
 import 'harness_digest.dart';
 import 'harness_types.dart';
 
@@ -30,6 +32,12 @@ class OxHarnessConversation {
   /// 已确认送达的历史行摘要。
   Map<String, String> acknowledged = <String, String>{};
 
+  String memoryAgent = '';
+  String memoryScope = '';
+  Map<String, String> sharedMemoryVersions = {};
+  Set<String> acknowledgedMemory = {};
+  List<OxHarnessMemoryExcerpt> turnMemory = const [];
+
   /// 已发出但尚未确认完成的一轮。
   Map<String, dynamic>? pending;
 
@@ -47,6 +55,12 @@ class OxHarnessConversation {
         'native': nativeSession,
         'system': systemHash,
         'ack': acknowledged,
+        if (memoryAgent.isNotEmpty) 'memory_agent': memoryAgent,
+        if (memoryScope.isNotEmpty) 'memory_scope': memoryScope,
+        if (sharedMemoryVersions.isNotEmpty)
+          'memory_versions': sharedMemoryVersions,
+        if (acknowledgedMemory.isNotEmpty)
+          'memory_ack': acknowledgedMemory.toList(),
         'pending': pending,
         'previous': previous,
       };
@@ -67,6 +81,20 @@ class OxHarnessConversation {
     conversation.bridge = (data['bridge'] as String?) ?? '';
     conversation.nativeSession = (data['native'] as String?) ?? '';
     conversation.systemHash = (data['system'] as String?) ?? '';
+    conversation.memoryAgent = (data['memory_agent'] as String?) ?? '';
+    conversation.memoryScope = (data['memory_scope'] as String?) ?? '';
+    final memoryVersions = data['memory_versions'];
+    if (memoryVersions is Map) {
+      conversation.sharedMemoryVersions = {
+        for (final entry in memoryVersions.entries)
+          if (entry.key is String && entry.value is String)
+            entry.key as String: entry.value as String,
+      };
+    }
+    final memoryAck = data['memory_ack'];
+    if (memoryAck is List) {
+      conversation.acknowledgedMemory = memoryAck.whereType<String>().toSet();
+    }
     final ack = data['ack'];
     if (ack is Map) {
       conversation.acknowledged = <String, String>{
@@ -96,6 +124,7 @@ class OxHarnessConversation {
     required List<OxHarnessHistoryRow> rows,
     required String userId,
     required String system,
+    OxHarnessMemorySnapshot? memory,
   }) {
     final current = <String, String>{};
     OxHarnessHistoryRow? userRow;
@@ -126,6 +155,10 @@ class OxHarnessConversation {
           row.id: row.digest,
         };
         systemHash = staged['system']?.toString() ?? '';
+        final stagedMemory = staged['memory'];
+        if (stagedMemory is List) {
+          acknowledgedMemory.addAll(stagedMemory.whereType<String>());
+        }
         pending = null;
         break;
       }
@@ -149,7 +182,7 @@ class OxHarnessConversation {
         }
       }
     }
-    if (changed) {
+    if (changed || (memory != null && _memoryRevoked(memory))) {
       if (bridge.isNotEmpty) {
         previous.add(<String, dynamic>{
           'bridge': bridge,
@@ -161,6 +194,21 @@ class OxHarnessConversation {
       nativeSession = '';
       acknowledged = <String, String>{};
       systemHash = '';
+      clearMemory();
+    }
+
+    turnMemory = const [];
+    if (memory != null) {
+      memoryAgent = memory.agentId;
+      memoryScope = memory.scope.name;
+      turnMemory = [
+        for (final excerpt in memory.excerpts)
+          if (!acknowledgedMemory.contains(excerpt.key)) excerpt,
+      ];
+      // 未完成的轮次也可能已把内容发给桥接，保留摘要用于后续撤回。
+      for (final excerpt in turnMemory) {
+        sharedMemoryVersions[excerpt.key] = memory.versions[excerpt.key]!;
+      }
     }
 
     final fresh = bridge.isEmpty;
@@ -207,8 +255,23 @@ class OxHarnessConversation {
       'user': userId,
       'rows': current,
       'system': nextSystem,
+      if (turnMemory.isNotEmpty)
+        'memory': turnMemory.map((excerpt) => excerpt.key).toList(),
     };
     return prompt;
+  }
+
+  bool _memoryRevoked(OxHarnessMemorySnapshot memory) =>
+      (memoryAgent.isNotEmpty && memoryAgent != memory.agentId) ||
+      (sharedMemoryVersions.isNotEmpty &&
+          (memoryScope != memory.scope.name ||
+              sharedMemoryVersions.entries.any(
+                (entry) => memory.versions[entry.key] != entry.value,
+              )));
+
+  void clearMemory() {
+    sharedMemoryVersions.clear();
+    acknowledgedMemory.clear();
   }
 
   /// 本轮尝试标识；绑定与回执都以它为准，避免旧轮结果落到新轮上。
@@ -400,12 +463,14 @@ class OxHarnessSessions {
     required List<OxHarnessHistoryRow> rows,
     required String userId,
     required String system,
+    OxHarnessMemorySnapshot? memory,
   }) =>
       _withRecord(owner, config, (conversation) async {
         final prompt = conversation.prepare(
           rows: rows,
           userId: userId,
           system: system,
+          memory: memory,
         );
         await _store.write(conversation);
         return OxHarnessPreparedTurn(
@@ -413,6 +478,9 @@ class OxHarnessSessions {
           bridge: conversation.bridge,
           attempt: conversation.pendingAttempt,
           inputRowIds: List<String>.unmodifiable(conversation.inputRows),
+          memory: List<OxHarnessMemoryExcerpt>.unmodifiable(
+            conversation.turnMemory,
+          ),
         );
       });
 
@@ -481,6 +549,8 @@ class OxHarnessSessions {
       });
       conversation.bridge = '';
       conversation.nativeSession = '';
+      conversation.clearMemory();
+      conversation.pending?.remove('memory');
       await _store.write(conversation);
       return null;
     });
@@ -513,10 +583,12 @@ class OxHarnessPreparedTurn {
     required this.bridge,
     required this.attempt,
     required this.inputRowIds,
+    this.memory = const [],
   });
 
   /// 实际发送给桥接的正文。
   final String prompt;
+  final List<OxHarnessMemoryExcerpt> memory;
 
   /// 复用的桥接会话标识；空串表示需要新建。
   final String bridge;

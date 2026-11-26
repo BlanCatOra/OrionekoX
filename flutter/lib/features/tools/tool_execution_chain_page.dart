@@ -51,25 +51,10 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           .toList() ??
       const <OxToolSpec>[];
 
-  List<({String toolName, String args, String output, int durationMs, bool ok})>
-      get _callLogs {
-    final rt = widget.runtime;
-    if (rt == null) return const [];
-    final out =
-        <({String toolName, String args, String output, int durationMs, bool ok})>[];
-    for (final msg in rt.messages) {
-      for (final trace in msg.toolChain) {
-        out.add((
-          toolName: trace.toolName,
-          args: trace.argsSummary,
-          output: trace.outputSummary,
-          durationMs: trace.durationMs,
-          ok: trace.success,
-        ));
-      }
-    }
-    return out.reversed.toList();
-  }
+  List<OxToolCallTrace> get _callLogs => <OxToolCallTrace>[
+    for (final message in widget.runtime?.messages ?? <OxChatMessage>[])
+      ...message.toolChain,
+  ].reversed.toList();
 
   void _setToolPolicy(OxToolSpec spec, OxToolPolicy policy) {
     final reg = widget.providers?.toolRegistry;
@@ -538,6 +523,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
               final log = logs[i];
               final pres = OxToolPresentation.resolve(log.toolName);
               final c = t.colors;
+              final outcome = log.resolvedOutcome;
+              final statusColor = oxToolOutcomeColor(outcome, c);
               return OxCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -549,20 +536,15 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                           width: 30,
                           height: 30,
                           decoration: BoxDecoration(
-                            color: (log.ok ? c.statusSuccess : c.statusError)
-                                .withValues(
-                                  alpha: t.brightness == Brightness.dark
-                                      ? 0.16
-                                      : 0.10,
-                                ),
+                            color: statusColor.withValues(
+                              alpha: t.brightness == Brightness.dark
+                                  ? 0.16
+                                  : 0.10,
+                            ),
                             borderRadius: BorderRadius.circular(9),
                           ),
                           alignment: Alignment.center,
-                          child: Icon(
-                            pres.icon,
-                            size: 15,
-                            color: log.ok ? c.statusSuccess : c.statusError,
-                          ),
+                          child: Icon(pres.icon, size: 15, color: statusColor),
                         ),
                         const SizedBox(width: 9),
                         Expanded(
@@ -595,10 +577,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                         ),
                         const SizedBox(width: 6),
                         OxBadge(
-                          label: log.ok ? '成功' : '失败',
-                          tone: log.ok
-                              ? OxBadgeTone.success
-                              : OxBadgeTone.danger,
+                          label: outcome.label,
+                          tone: oxToolOutcomeTone(outcome),
                         ),
                         SizedBox(width: sp.xs),
                         Text(
@@ -612,7 +592,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                         ),
                       ],
                     ),
-                    if (log.args.isNotEmpty) ...[
+                    if (log.argsSummary.isNotEmpty) ...[
                       SizedBox(height: sp.xs),
                       Container(
                         width: double.infinity,
@@ -626,7 +606,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                           border: Border.all(color: c.borderSubtle),
                         ),
                         child: Text(
-                          log.args,
+                          log.argsSummary,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.mono.copyWith(
@@ -635,10 +615,10 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                         ),
                       ),
                     ],
-                    if (log.output.isNotEmpty) ...[
+                    if (log.outputSummary.isNotEmpty) ...[
                       SizedBox(height: sp.xs),
                       Text(
-                        log.output,
+                        log.outputSummary,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: t.typography.bodyMuted,

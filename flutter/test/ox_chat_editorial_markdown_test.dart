@@ -1,16 +1,286 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
 import 'package:ox_chat/ox_chat.dart';
 
+class _ControlledChatStream extends OxChatStreamService {
+  late void Function(String) emitText;
+  late void Function(String) emitThinking;
+  late void Function(OxStreamToolCallDelta) emitTool;
+  late Future<void> Function() finish;
+  final _stopped = Completer<void>();
+
+  @override
+  Future<void> streamCompletion({
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required Map<String, dynamic> body,
+    required String sessionId,
+    required void Function(String, String) onDelta,
+    required FutureOr<void> Function(String) onDone,
+    required void Function(String, String) onError,
+    void Function(String, String)? onThinking,
+    void Function(String, OxStreamToolCallDelta)? onToolCall,
+  }) {
+    emitText = (text) => onDelta(sessionId, text);
+    emitThinking = (text) => onThinking?.call(sessionId, text);
+    emitTool = (delta) => onToolCall?.call(sessionId, delta);
+    finish = () async {
+      await onDone(sessionId);
+      stop();
+      await _stopped.future;
+    };
+    return _stopped.future;
+  }
+
+  @override
+  void stop() {
+    if (!_stopped.isCompleted) _stopped.complete();
+  }
+}
+
 void main() {
   group('ox_chat 集成与终端 v4 空态回归', () {
+    testWidgets('Harness 以当前模型作会话标识，消息各自保留原模型或后端', (tester) async {
+      const agent = OxAgentSummary(
+        id: 'bridge-agent',
+        name: '会话助手',
+        harness: 'agy',
+        harnessEndpoint: 'https://bridge.example.test',
+        harnessModel: 'current-bridge-model',
+        model: 'api-fallback-model',
+      );
+      final providers = OxAppProviders()..upsertAgent(agent);
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        seedInitialDemo: false,
+      )..createSession('历史会话', agentId: agent.id);
+      runtime.messages.addAll([
+        OxChatMessage(
+          id: 'first',
+          isUser: false,
+          text: '上一轮正文',
+          model: 'previous-bridge-model',
+          backend: 'agy',
+        ),
+        OxChatMessage(
+          id: 'second',
+          isUser: false,
+          text: '旧消息正文',
+          backend: 'opencode',
+        ),
+      ]);
+      addTearDown(providers.dispose);
+      addTearDown(runtime.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChatWorkbenchPage(
+              providers: providers,
+              runtime: runtime,
+              showTopBar: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('current-bridge-model'), findsOneWidget);
+      expect(find.text('previous-bridge-model'), findsOneWidget);
+      expect(find.text('OpenCode'), findsOneWidget);
+      expect(find.text('api-fallback-model'), findsNothing);
+
+      providers.upsertAgent(agent.copyWith(harnessModel: ''));
+      await tester.pumpAndSettle();
+      expect(find.text('Antigravity'), findsOneWidget);
+      expect(find.text('previous-bridge-model'), findsOneWidget);
+      expect(find.text('OpenCode'), findsOneWidget);
+      expect(find.text('api-fallback-model'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    for (final reduceMotion in [false, true]) {
+      testWidgets('发送、思考、工具调用、正文和停止在同一回复中衔接（减弱动态 $reduceMotion）', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(360, 840);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final providers = OxAppProviders()
+          ..upsertProvider(
+            const OxProviderConfig(
+              id: 'visual-flow',
+              name: '对话测试',
+              endpoint: 'https://provider.example.test/v1',
+              models: ['example'],
+              selectedModel: 'example',
+              apiKey: 'test-key',
+            ),
+          );
+        final stream = _ControlledChatStream();
+        final runtime = OxChatRuntimeController(
+          appProviders: providers,
+          streamService: stream,
+          seedInitialDemo: false,
+        );
+        runtime.messages.add(
+          OxChatMessage(id: 'history', isUser: false, text: '上次的回复'),
+        );
+        addTearDown(providers.dispose);
+        addTearDown(runtime.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: OxThemeScope(
+              tokens: reduceMotion ? OxThemes.obsidianGlass : OxThemes.paperInk,
+              child: OxMotionScope(
+                config: OxMotionConfig(reduceMotion: reduceMotion),
+                child: ChatWorkbenchPage(
+                  providers: providers,
+                  runtime: runtime,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(OxMessageActionBar), findsOneWidget);
+
+        await tester.enterText(find.byType(TextField), '检查项目记录');
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel('发送'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('等待回复'), findsOneWidget);
+        expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+            isEmpty);
+        expect(find.bySemanticsLabel('停止生成'), findsOneWidget);
+        expect(find.byType(OxMessageActionBar), findsOneWidget);
+
+        stream.emitThinking('先检查记录，再整理发现。');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 170));
+        expect(find.text('等待回复'), findsNothing);
+        final thinking = find.text('深度思考中');
+        expect(thinking, findsOneWidget);
+        await tester.tap(thinking);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 320));
+        expect(
+          tester.widget<OxThinkingCard>(find.byType(OxThinkingCard)).expanded,
+          isTrue,
+        );
+
+        stream.emitTool(
+          const OxStreamToolCallDelta(index: 0, id: 'read', name: 'file_read'),
+        );
+        stream.emitTool(
+          const OxStreamToolCallDelta(index: 1, id: 'list', name: 'list_files'),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 320));
+        expect(find.text('深度思考中'), findsNothing);
+        expect(find.text('执行中'), findsOneWidget);
+        expect(find.text('0/2 步已结束'), findsOneWidget);
+        expect(find.text('思考过程 · 收起'), findsOneWidget);
+
+        stream.emitText('已读取');
+        await tester.pump();
+        final reply = find.byWidgetPredicate(
+          (widget) => widget is OxEditorialMarkdown && widget.streaming,
+        );
+        expect(reply, findsOneWidget);
+        final replyElement = tester.element(reply);
+        stream.emitText('记录。');
+        await tester.pump(const Duration(milliseconds: 160));
+        expect(tester.element(reply), same(replyElement));
+        expect(tester.widget<OxEditorialMarkdown>(reply).text, '已读取记录。');
+        expect(find.byType(OxStreamingCaret), findsOneWidget);
+        expect(find.bySemanticsLabel('停止生成'), findsOneWidget);
+        expect(find.byType(OxStreamingStatusPill), findsNothing);
+
+        await tester.tap(find.bySemanticsLabel('停止生成'));
+        await tester.pumpAndSettle();
+        expect(reply, findsNothing);
+        expect(find.byType(OxStreamingCaret), findsNothing);
+        expect(find.text('2/2 步已结束'), findsOneWidget);
+        expect(find.text('已停止生成'), findsOneWidget);
+        expect(runtime.messages.last.text, '已读取记录。');
+        expect(runtime.messages.last.modelLabel, 'example');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
+    testWidgets('正文与结束在同一帧到达时，键盘上方仍跟到最新回复', (tester) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 245);
+      addTearDown(tester.view.reset);
+      final providers = OxAppProviders()
+        ..upsertProvider(
+          const OxProviderConfig(
+            id: 'short-reply',
+            name: '对话测试',
+            endpoint: 'https://provider.example.test/v1',
+            models: ['example'],
+            selectedModel: 'example',
+            apiKey: 'test-key',
+          ),
+        );
+      final stream = _ControlledChatStream();
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        streamService: stream,
+        seedInitialDemo: false,
+      );
+      for (var i = 1; i < 9; i++) {
+        runtime.messages.add(
+          OxChatMessage(id: 'history-$i', isUser: i.isOdd, text: '记录 $i'),
+        );
+      }
+      addTearDown(providers.dispose);
+      addTearDown(runtime.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatWorkbenchPage(providers: providers, runtime: runtime),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '查询剩余记录');
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('发送'));
+      final replyText = List.generate(10, (i) => '回复的第 ${i + 1} 项内容').join('\n\n');
+      stream.emitText(replyText);
+      await stream.finish();
+      await tester.pumpAndSettle();
+
+      final reply = find.byWidgetPredicate(
+        (widget) => widget is OxEditorialMarkdown && widget.text == replyText,
+      );
+      expect(reply, findsOneWidget);
+      expect(scroll.position.extentAfter, lessThanOrEqualTo(2.0));
+      expect(
+        tester.getRect(reply).bottom,
+        lessThan(tester.getRect(find.byType(TextField)).top),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('ChatWorkbenchPage 使用 OxEditorialMarkdown 渲染代码高亮、表格与流式光标', (
       tester,
     ) async {
@@ -77,9 +347,7 @@ print(tokens.length);
       }
     });
 
-    testWidgets('TerminalSessionPage v4 模式支持空态仪器卡片与一键展开扩展快捷键栏', (
-      tester,
-    ) async {
+    testWidgets('TerminalSessionPage v4 模式支持空态仪器卡片与一键展开扩展快捷键栏', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: OxThemeScope(

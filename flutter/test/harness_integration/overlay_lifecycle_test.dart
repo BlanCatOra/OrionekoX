@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -277,6 +278,193 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
       expect(find.text('内容正文'), findsNothing);
+    });
+
+    testWidgets('拖动、取消和回弹保持面板位置与底层进度同步', (tester) async {
+      late ValueListenable<double> backdrop;
+      await pumpHost(
+        tester,
+        label: '打开',
+        onPressed: (context) {
+          backdrop = OxSheet.backdropOf(context);
+          return OxSheet.show<void>(
+            context,
+            title: '会话选项',
+            child: const SizedBox(height: 180),
+          );
+        },
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      final title = find.text('会话选项');
+      final settledY = tester.getCenter(title).dy;
+      expect(backdrop.value, 1);
+
+      final gesture = await tester.startGesture(tester.getCenter(title));
+      await gesture.moveBy(const Offset(0, 24));
+      await tester.pump();
+      final grabbedY = tester.getCenter(title).dy;
+      await gesture.moveBy(const Offset(0, 39));
+      await tester.pump();
+      expect(tester.getCenter(title).dy, closeTo(grabbedY + 39, 1));
+      expect(backdrop.value, inExclusiveRange(0, 1));
+
+      final beforeCancel = backdrop.value;
+      await gesture.cancel();
+      await tester.pump();
+      expect(backdrop.value, closeTo(beforeCancel, 0.015));
+      await tester.pumpAndSettle();
+      expect(backdrop.value, 1);
+      expect(tester.getCenter(title).dy, closeTo(settledY, 0.5));
+
+      await tester.drag(title, const Offset(0, 140));
+      await tester.pumpAndSettle();
+      expect(title, findsNothing);
+      expect(backdrop.value, 0);
+    });
+
+    testWidgets('进场中点遮罩关闭，从当前帧反向', (tester) async {
+      late ValueListenable<double> backdrop;
+      await pumpHost(
+        tester,
+        label: '打开',
+        onPressed: (context) {
+          backdrop = OxSheet.backdropOf(context);
+          return OxSheet.show<void>(
+            context,
+            title: '会话选项',
+            child: const SizedBox(height: 180),
+          );
+        },
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      final beforeClose = backdrop.value;
+      expect(beforeClose, inExclusiveRange(0, 1));
+
+      await tester.tapAt(const Offset(12, 12));
+      await tester.pump();
+      expect(backdrop.value, closeTo(beforeClose, 0.03));
+      await tester.pumpAndSettle();
+      expect(find.text('会话选项'), findsNothing);
+      expect(backdrop.value, 0);
+    });
+
+    testWidgets('下拉被返回保护拦截时恢复位置并允许继续操作', (tester) async {
+      var canPop = false;
+      late StateSetter update;
+      await pumpHost(
+        tester,
+        label: '打开',
+        onPressed: (context) => OxSheet.show<void>(
+          context,
+          title: '会话选项',
+          child: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return PopScope(
+                canPop: canPop,
+                child: const SizedBox(height: 160),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      final title = find.text('会话选项');
+      final y = tester.getCenter(title).dy;
+      await tester.drag(title, const Offset(0, 130));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(title).dy, closeTo(y, 0.5));
+
+      update(() => canPop = true);
+      await tester.pump();
+      await tester.drag(title, const Offset(0, 130));
+      await tester.pumpAndSettle();
+      expect(title, findsNothing);
+    });
+
+    testWidgets('关闭上层面板时保留下层面板的景深', (tester) async {
+      late ValueListenable<double> backdrop;
+      await pumpHost(
+        tester,
+        label: '打开',
+        onPressed: (context) {
+          backdrop = OxSheet.backdropOf(context);
+          return OxSheet.show<void>(
+            context,
+            title: '会话选项',
+            child: Builder(
+              builder: (context) => OxButton(
+                label: '详情',
+                onPressed: () => OxSheet.show<void>(
+                  context,
+                  title: '详情面板',
+                  child: Builder(
+                    builder: (context) => OxButton(
+                      label: '完成查看',
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('详情'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('完成查看'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(backdrop.value, 1);
+      await tester.pumpAndSettle();
+      expect(find.text('会话选项'), findsOneWidget);
+      expect(backdrop.value, 1);
+    });
+
+    testWidgets('横屏键盘出现时，长标题和输入仍可滚动到安全区内', (tester) async {
+      tester.view.physicalSize = const Size(700, 360);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewPadding = const FakeViewPadding(left: 32, top: 20);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetViewInsets);
+      const title = '将所选资料保存到当前会话并填写一个可供搜索的标题';
+      await pumpHost(
+        tester,
+        label: '打开',
+        onPressed: (context) => OxSheet.show<void>(
+          context,
+          title: title,
+          child: const Column(
+            children: [
+              SizedBox(height: 150),
+              TextField(decoration: InputDecoration(labelText: '写入名称')),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.text(title)).maxLines, isNull);
+      final input = find.byType(TextField);
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '示例名称');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(input);
+      await tester.pumpAndSettle();
+      final inputBounds = tester.getRect(input);
+      expect(inputBounds.left, greaterThan(32));
+      expect(inputBounds.top, greaterThanOrEqualTo(20));
+      expect(inputBounds.bottom, lessThanOrEqualTo(140));
+      expect(tester.takeException(), isNull);
     });
   });
 }

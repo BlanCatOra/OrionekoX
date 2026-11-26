@@ -319,6 +319,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                     builder: (_) {
                       final trace = msg.toolChain[i];
                       final pres = OxToolPresentation.resolve(trace.toolName);
+                      final outcome = trace.resolvedOutcome;
                       final dur = trace.durationMs > 0
                           ? ' · ${trace.durationMs}ms'
                           : '';
@@ -335,9 +336,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                           child: Icon(
                             pres.icon,
                             size: 16,
-                            color: trace.success
-                                ? c.statusSuccess
-                                : c.statusWarning,
+                            color: oxToolOutcomeColor(outcome, c),
                           ),
                         ),
                         title: '${pres.title}（${trace.toolName}）$dur',
@@ -347,10 +346,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                                 : '参数：${trace.argsSummary}')
                             : trace.outputSummary,
                         trailing: OxBadge(
-                          label: trace.success ? '成功' : '失败',
-                          tone: trace.success
-                              ? OxBadgeTone.success
-                              : OxBadgeTone.warning,
+                          label: outcome.label,
+                          tone: oxToolOutcomeTone(outcome),
                         ),
                         showDivider: i < msg.toolChain.length - 1 ||
                             msg.attachments.isNotEmpty,

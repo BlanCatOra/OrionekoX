@@ -59,9 +59,21 @@ class _OxSpringProgressBarState extends State<OxSpringProgressBar>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!OxMotionScope.of(context).physicsEnabled) {
+      _ctrl.value = _targetOf(widget.value);
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant OxSpringProgressBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     final target = _targetOf(widget.value);
+    if (oldWidget.value == widget.value &&
+        oldWidget.minVisibleFraction == widget.minVisibleFraction) {
+      return;
+    }
     if ((target - _ctrl.value).abs() < 0.001) return;
     final motion = OxMotionScope.of(context);
     if (!motion.physicsEnabled) {
@@ -70,7 +82,7 @@ class _OxSpringProgressBarState extends State<OxSpringProgressBar>
     }
     _ctrl.animateWith(
       SpringSimulation(
-        OxMotionSpec.gentleSpring,
+        motion.scaleSpring(OxMotionSpec.gentleSpring),
         _ctrl.value,
         target,
         _ctrl.velocity,
@@ -108,8 +120,9 @@ class _OxSpringProgressBarState extends State<OxSpringProgressBar>
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: widget.fillColor,
-                          borderRadius:
-                              BorderRadius.circular(widget.borderRadius),
+                          borderRadius: BorderRadius.circular(
+                            widget.borderRadius,
+                          ),
                         ),
                       ),
                     ),
@@ -126,7 +139,8 @@ class _OxSpringProgressBarState extends State<OxSpringProgressBar>
                                   ? null
                                   : Border(
                                       right: BorderSide(
-                                        color: widget.segmentDividerColor ??
+                                        color:
+                                            widget.segmentDividerColor ??
                                             const Color(0x99FFFFFF),
                                         width: 1.0,
                                       ),

@@ -7,10 +7,7 @@ import 'ox_motion_spec.dart';
 /// 液态导航指示器的瞬时几何结果（起点与主轴长度）。
 @immutable
 class OxLiquidSpan {
-  const OxLiquidSpan({
-    required this.start,
-    required this.extent,
-  });
+  const OxLiquidSpan({required this.start, required this.extent});
 
   /// 指示器在主轴上的起始坐标（dp）。
   final double start;
@@ -22,12 +19,13 @@ class OxLiquidSpan {
   ///
   /// - 前沿推进速度高于后沿，在运动中段产生沿方向最多 +40%（[maxStretchFraction]）的液态拉伸；
   /// - 到达终点后沿运动方向产生约 8%（[overshootFraction]）的轻微过冲，再回弹收敛；
-  /// - 无跳变，连续 C1 平滑。
+  /// - [fromExtent] 可传入新目标到来时的当前长度，使拉伸连续。
   static OxLiquidSpan compute({
     required double fromStart,
     required double toStart,
     required double baseExtent,
     required double progress,
+    double? fromExtent,
     double maxStretchFraction = 0.40,
     double overshootFraction = 0.08,
     double minBound = 0.0,
@@ -35,24 +33,27 @@ class OxLiquidSpan {
   }) {
     final p = progress.clamp(0.0, 1.0);
     final delta = toStart - fromStart;
-    if (delta.abs() < 0.01 || p >= 0.9999) {
+    final initialExtent = fromExtent ?? baseExtent;
+    if ((delta.abs() < 0.01 && (initialExtent - baseExtent).abs() < 0.01) ||
+        p >= 0.9999) {
       final double settled = maxBound != null
           ? toStart
-              .clamp(minBound, math.max(minBound, maxBound - baseExtent))
-              .toDouble()
+                .clamp(minBound, math.max(minBound, maxBound - baseExtent))
+                .toDouble()
           : toStart;
       return OxLiquidSpan(start: settled, extent: baseExtent);
     }
     if (p <= 0.0001) {
-      return OxLiquidSpan(start: fromStart, extent: baseExtent);
+      return OxLiquidSpan(start: fromStart, extent: initialExtent);
     }
 
     final forward = delta > 0;
     final travel = delta.abs();
 
     // 连续的液态前沿/后沿曲线：采用快启缓落曲线，起步干脆、中段平滑展宽、尾段精准回弹。
-    final double leadT =
-        OxMotionSpec.microCurve.transform((p * 1.24).clamp(0.0, 1.0));
+    final double leadT = OxMotionSpec.microCurve.transform(
+      (p * 1.24).clamp(0.0, 1.0),
+    );
     final double trailT = OxMotionSpec.pageTransitionCurve.transform(
       ((p - 0.12) / 0.88).clamp(0.0, 1.0),
     );
@@ -60,7 +61,7 @@ class OxLiquidSpan {
     // 阻尼正弦尾段过冲（峰值 ~0.08 * baseExtent，零跳变收于 p=1.0）。
     final double overshootWave = p > 0.62
         ? math.sin(((p - 0.62) / 0.38) * math.pi) *
-            (1.0 - (p - 0.62) / 0.38 * 0.35)
+              (1.0 - (p - 0.62) / 0.38 * 0.35)
         : 0.0;
     final double overshootPx =
         baseExtent * overshootFraction * overshootWave * (forward ? 1.0 : -1.0);
@@ -76,15 +77,26 @@ class OxLiquidSpan {
     final double pulseStretch =
         math.sin(p * math.pi) *
         math.min(baseExtent * maxStretchFraction, travel * 0.42);
-    final double targetExtent = math
+    final double movingExtent = math
         .min(math.max(spanFromEdges, baseExtent + pulseStretch), stretchCap)
         .clamp(baseExtent, stretchCap);
+    final retainedStretch = (initialExtent - baseExtent) * (1.0 - trailT);
+    final targetExtent = (movingExtent + retainedStretch)
+        .clamp(
+          math.min(baseExtent, initialExtent),
+          math.max(stretchCap, initialExtent),
+        )
+        .toDouble();
 
     // 锚定前沿，使拉伸沿运动方向发生而非对称原地膨胀。
     double start;
     if (forward) {
       final double leadingEdge =
-          fromStart + baseExtent + delta * leadT + overshootPx;
+          fromStart +
+          baseExtent +
+          delta * leadT +
+          overshootPx +
+          retainedStretch;
       start = leadingEdge - targetExtent;
     } else {
       final double leadingEdge = fromStart + delta * leadT + overshootPx;
@@ -137,12 +149,14 @@ class _OxLiquidIndicatorState extends State<OxLiquidIndicator>
   late final AnimationController _ctrl;
   late double _fromStart;
   late double _toStart;
+  late double _fromExtent;
 
   @override
   void initState() {
     super.initState();
     _fromStart = widget.targetStart;
     _toStart = widget.targetStart;
+    _fromExtent = widget.baseExtent;
     _ctrl = AnimationController(
       vsync: this,
       duration: OxMotionSpec.liquidIndicatorDuration,
@@ -151,22 +165,33 @@ class _OxLiquidIndicatorState extends State<OxLiquidIndicator>
   }
 
   OxLiquidSpan get _currentSpan => OxLiquidSpan.compute(
-        fromStart: _fromStart,
-        toStart: _toStart,
-        baseExtent: widget.baseExtent,
-        progress: _ctrl.value,
-        maxStretchFraction: widget.maxStretchFraction,
-        overshootFraction: widget.overshootFraction,
-        minBound: widget.minBound,
-        maxBound: widget.maxBound,
-      );
+    fromStart: _fromStart,
+    toStart: _toStart,
+    baseExtent: widget.baseExtent,
+    progress: _ctrl.value,
+    fromExtent: _fromExtent,
+    maxStretchFraction: widget.maxStretchFraction,
+    overshootFraction: widget.overshootFraction,
+    minBound: widget.minBound,
+    maxBound: widget.maxBound,
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!OxMotionScope.of(context).physicsEnabled && _ctrl.value < 1.0) {
+      _ctrl.value = 1.0;
+    }
+  }
 
   @override
   void didUpdateWidget(OxLiquidIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
     if ((widget.targetStart - _toStart).abs() > 0.25) {
       final motion = OxMotionScope.of(context);
-      _fromStart = _currentSpan.start;
+      final span = _currentSpan;
+      _fromStart = span.start;
+      _fromExtent = span.extent;
       _toStart = widget.targetStart;
       final duration = motion.liquidIndicatorDuration;
       if (!motion.physicsEnabled || duration == Duration.zero) {
@@ -197,10 +222,7 @@ class _OxLiquidIndicatorState extends State<OxLiquidIndicator>
 /// 液态底部/顶部导航栏单项数据。
 @immutable
 class OxLiquidTabItem {
-  const OxLiquidTabItem({
-    required this.label,
-    required this.icon,
-  });
+  const OxLiquidTabItem({required this.label, required this.icon});
 
   final String label;
   final IconData icon;

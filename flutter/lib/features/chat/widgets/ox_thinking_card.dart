@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -32,7 +33,7 @@ class OxThinkingCard extends StatefulWidget {
 }
 
 class _OxThinkingCardState extends State<OxThinkingCard>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _pulseCtrl;
   Timer? _elapsedTimer;
   DateTime? _startedAt;
@@ -45,32 +46,58 @@ class _OxThinkingCardState extends State<OxThinkingCard>
       vsync: this,
       duration: const Duration(milliseconds: 1100),
     );
-    if (widget.isStreamingThinking) {
-      _startLiveTracking();
-    }
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncLiveTracking();
   }
 
   @override
   void didUpdateWidget(covariant OxThinkingCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isStreamingThinking && !oldWidget.isStreamingThinking) {
-      _startLiveTracking();
-    } else if (!widget.isStreamingThinking && oldWidget.isStreamingThinking) {
-      _stopLiveTracking();
+    if (widget.isStreamingThinking != oldWidget.isStreamingThinking) {
+      _syncLiveTracking();
     }
   }
 
-  void _startLiveTracking() {
-    _startedAt ??= DateTime.now();
-    _elapsedTimer?.cancel();
-    _elapsedTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
-      if (!mounted || _startedAt == null) return;
-      final sec =
-          DateTime.now().difference(_startedAt!).inMilliseconds / 1000.0;
-      if ((sec - _elapsedSeconds).abs() >= 0.09) {
-        setState(() => _elapsedSeconds = sec);
-      }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncLiveTracking();
+  }
+
+  void _syncLiveTracking() {
+    final motion = OxMotionScope.of(context);
+    final state = WidgetsBinding.instance.lifecycleState;
+    final onScreen =
+        TickerMode.valuesOf(context).enabled &&
+        (state == null ||
+            state == AppLifecycleState.resumed ||
+            state == AppLifecycleState.inactive);
+    if (widget.isStreamingThinking && _startedAt == null) {
+      _startedAt = DateTime.now();
+      _elapsedSeconds = 0;
+    } else if (!widget.isStreamingThinking) {
+      _startedAt = null;
+    }
+    if (!widget.isStreamingThinking || !onScreen) {
+      _stopLiveTracking();
+      return;
+    }
+    _elapsedTimer ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
+      final elapsed =
+          DateTime.now().difference(_startedAt!).inMilliseconds / 1000;
+      setState(() => _elapsedSeconds = elapsed);
     });
+    if (motion.physicsEnabled) {
+      if (!_pulseCtrl.isAnimating) {
+        _pulseCtrl.repeat(reverse: true);
+      }
+    } else if (_pulseCtrl.isAnimating) {
+      _pulseCtrl.stop();
+    }
   }
 
   void _stopLiveTracking() {
@@ -83,15 +110,14 @@ class _OxThinkingCardState extends State<OxThinkingCard>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _elapsedTimer?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
   }
 
   String _previewSnippet(String text) {
-    final cleaned = text
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    final cleaned = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (cleaned.length <= 120) return cleaned;
     return '…${cleaned.substring(cleaned.length - 110)}';
   }
@@ -102,14 +128,6 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final c = t.colors;
     final motion = OxMotionScope.of(context);
     final isDark = t.brightness == Brightness.dark;
-
-    if (widget.isStreamingThinking && motion.physicsEnabled) {
-      if (!_pulseCtrl.isAnimating) {
-        _pulseCtrl.repeat(reverse: true);
-      }
-    } else if (_pulseCtrl.isAnimating) {
-      _pulseCtrl.stop();
-    }
 
     final bodySize = t.typography.body.fontSize ?? 15.0;
     final labelFontSize = (bodySize * 0.84).clamp(11.5, 18.0);
@@ -123,7 +141,8 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final durationLabel = _elapsedSeconds >= 0.1
         ? '${_elapsedSeconds.toStringAsFixed(1)}s'
         : '';
-    final speedLabel = (widget.isStreamingThinking &&
+    final speedLabel =
+        (widget.isStreamingThinking &&
             _elapsedSeconds >= 0.5 &&
             charCount >= 10)
         ? '${(charCount / _elapsedSeconds).round()} 字/秒'
@@ -133,8 +152,6 @@ class _OxThinkingCardState extends State<OxThinkingCard>
       if (speedLabel.isNotEmpty) speedLabel,
       if (charCount > 0) '$charCount 字',
     ];
-    final metaSummary = metaParts.join(' · ');
-
     final borderColor = widget.isStreamingThinking
         ? c.brandPrimary.withValues(alpha: isDark ? 0.50 : 0.38)
         : (widget.expanded ? c.borderStrong : c.borderDefault);
@@ -142,15 +159,14 @@ class _OxThinkingCardState extends State<OxThinkingCard>
         ? c.surfaceTinted.withValues(alpha: isDark ? 0.55 : 0.78)
         : (widget.expanded ? c.surfaceElevated : c.surfaceSubtle);
 
-    return Container(
+    return AnimatedContainer(
+      duration: motion.scale(OxMotionSpec.microDuration),
+      curve: OxMotionSpec.microCurve,
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: surfaceBg,
         borderRadius: t.radius.controlBorderRadius,
-        border: Border.all(
-          color: borderColor,
-          width: t.components.borderThin,
-        ),
+        border: Border.all(color: borderColor, width: t.components.borderThin),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -181,36 +197,46 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                       _buildLeadingGlyph(c, motion),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          headerText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.label.copyWith(
-                            fontSize: labelFontSize,
-                            fontWeight: FontWeight.w600,
-                            color: widget.isStreamingThinking
-                                ? c.accentInk
-                                : c.contentPrimary,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              headerText,
+                              style: t.typography.label.copyWith(
+                                fontSize: labelFontSize,
+                                fontWeight: FontWeight.w600,
+                                color: widget.isStreamingThinking
+                                    ? c.accentInk
+                                    : c.contentPrimary,
+                              ),
+                            ),
+                            if (metaParts.isNotEmpty)
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 2,
+                                children: [
+                                  for (final label in metaParts)
+                                    Text(
+                                      label,
+                                      style: t.typography.mono.copyWith(
+                                        fontSize: metaFontSize,
+                                        color: c.contentSecondary,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                          ],
                         ),
                       ),
-                      if (metaSummary.isNotEmpty) ...<Widget>[
-                        const SizedBox(width: 8),
-                        Text(
-                          metaSummary,
-                          style: t.typography.mono.copyWith(
-                            fontSize: metaFontSize,
-                            color: c.contentSecondary,
-                            fontFeatures: const <FontFeature>[
-                              FontFeature.tabularFigures(),
-                            ],
-                          ),
-                        ),
-                      ],
                       const SizedBox(width: 4),
                       AnimatedRotation(
                         turns: widget.expanded ? 0.25 : 0.0,
-                        duration: motion.microDuration,
+                        duration: motion.scale(
+                          OxMotionSpec.expandCollapseDuration,
+                        ),
                         curve: OxMotionSpec.microCurve,
                         child: Icon(
                           Icons.chevron_right_rounded,
@@ -224,19 +250,20 @@ class _OxThinkingCardState extends State<OxThinkingCard>
               ),
             ),
           ),
-          if (widget.isStreamingThinking &&
-              !widget.expanded &&
-              widget.thinkingText.trim().isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-              child: Text(
-                _previewSnippet(widget.thinkingText),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: t.typography.bodyMuted.copyWith(
-                  fontSize: (reasoningFontSize * 0.94).clamp(11.5, 18.0),
-                  height: 1.5,
-                  color: c.contentSecondary.withValues(alpha: 0.86),
+          if (widget.thinkingText.trim().isNotEmpty)
+            OxCollapsible(
+              expanded: widget.isStreamingThinking && !widget.expanded,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: Text(
+                  _previewSnippet(widget.thinkingText),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.bodyMuted.copyWith(
+                    fontSize: (reasoningFontSize * 0.94).clamp(11.5, 18.0),
+                    height: 1.5,
+                    color: c.contentSecondary.withValues(alpha: 0.86),
+                  ),
                 ),
               ),
             ),
@@ -279,15 +306,18 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 4,
+                    runSpacing: 4,
                     children: <Widget>[
                       if (charCount > 180) ...<Widget>[
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () => _openFullReadingSheet(context, charCount),
+                          onTap: () =>
+                              _openFullReadingSheet(context, charCount),
                           child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 36),
+                            constraints: const BoxConstraints(minHeight: 44),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
@@ -314,7 +344,6 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                             ),
                           ),
                         ),
-                        const SizedBox(width: 4),
                       ],
                       OxCopyFeedbackButton.clipboard(
                         textToCopy: widget.thinkingText,
@@ -323,7 +352,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                         badgeBackgroundColor: c.contentPrimary,
                         badgeTextColor: c.surface,
                         idleIcon: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 36),
+                          constraints: const BoxConstraints(minHeight: 44),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
@@ -350,7 +379,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                           ),
                         ),
                         copiedIcon: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 36),
+                          constraints: const BoxConstraints(minHeight: 44),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
@@ -438,7 +467,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     );
   }
 
-  Widget _buildLeadingGlyph(dynamic c, OxMotionConfig motion) {
+  Widget _buildLeadingGlyph(OxColorTokens c, OxMotionConfig motion) {
     if (!widget.isStreamingThinking) {
       return Icon(
         Icons.auto_awesome_outlined,
@@ -447,12 +476,16 @@ class _OxThinkingCardState extends State<OxThinkingCard>
       );
     }
     if (!motion.physicsEnabled) {
-      return Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: c.brandPrimary,
+      return SizedBox.square(
+        dimension: 16,
+        child: Center(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: c.brandPrimary,
+            ),
+            child: const SizedBox.square(dimension: 8),
+          ),
         ),
       );
     }

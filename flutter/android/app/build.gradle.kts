@@ -58,6 +58,29 @@ val hasLocalSigning = resolvedKeystoreFile != null &&
     resolvedKeyAlias != null &&
     resolvedKeyPassword != null
 
+abstract class StageHarnessBridge : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val script: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val source = script.get().asFile
+        source.copyTo(outputDirectory.get().asFile.resolve(source.name), overwrite = true)
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val stageBridge = tasks.register<StageHarnessBridge>("stage${variant.name.replaceFirstChar { it.uppercaseChar() }}HarnessBridge") {
+        script.set(rootProject.file("../../tools/ox-harness-bridge.py"))
+        outputDirectory.set(layout.buildDirectory.dir("generated/oxHarnessAssets/${variant.name}"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(stageBridge, StageHarnessBridge::outputDirectory)
+}
+
 android {
     namespace = "io.github.blancatora.orionekox"
     compileSdk = flutter.compileSdkVersion

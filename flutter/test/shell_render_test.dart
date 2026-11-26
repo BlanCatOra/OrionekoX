@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 
 void main() {
   testWidgets('应用外壳可渲染', (tester) async {
@@ -17,9 +18,9 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull, reason: '外壳不应抛异常');
-    final n = tester.widgetList<Text>(find.byType(Text)).length;
-    // ignore: avoid_print
-    print('外壳: Text=$n');
-    expect(n, greaterThan(8));
+    expect(find.byType(ChatWorkbenchPage), findsOneWidget);
+    expect(find.text('OrionekoX'), findsOneWidget);
+    expect(find.text('配置模型'), findsOneWidget);
+    expect(find.text('设备配对'), findsOneWidget);
   });
 }

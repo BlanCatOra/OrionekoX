@@ -47,6 +47,13 @@ abstract final class OxMotionSpec {
     damping: 29.0,
   );
 
+  /// 底部面板离场使用临界阻尼，面板滑出后稳定结束。
+  static const SpringDescription sheetExitSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 900.0,
+    damping: 60.0,
+  );
+
   /// 微交互（按钮按压、开关切换）：150ms 非对称快启缓落曲线（起步干脆，尾段柔和收敛）。
   static const Duration microDuration = Duration(milliseconds: 150);
   static const Curve microCurve = enterCurve;
@@ -180,6 +187,18 @@ class OxMotionConfig {
     if (!enabled || reduceMotion) return Duration.zero;
     return Duration(
       milliseconds: (base.inMilliseconds * durationScale).round(),
+    );
+  }
+
+  /// 按时长倍率调整物理弹簧，保留阻尼比。
+  SpringDescription scaleSpring(SpringDescription spring) {
+    if (durationScale == 1.0 || !durationScale.isFinite || durationScale <= 0) {
+      return spring;
+    }
+    return SpringDescription(
+      mass: spring.mass,
+      stiffness: spring.stiffness / (durationScale * durationScale),
+      damping: spring.damping / durationScale,
     );
   }
 

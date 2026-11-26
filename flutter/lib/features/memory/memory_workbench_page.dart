@@ -51,11 +51,22 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   bool _rebuilding = false;
   final TextEditingController _recallCtrl = TextEditingController();
   List<OxMemoryFtsHit> _recallHits = const <OxMemoryFtsHit>[];
+  late String _shownAgentId;
 
   @override
   void initState() {
     super.initState();
+    _shownAgentId = _agentId;
     widget.providers?.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant MemoryWorkbenchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.providers, widget.providers)) return;
+    oldWidget.providers?.removeListener(_onChanged);
+    widget.providers?.addListener(_onChanged);
+    _resetRecall();
   }
 
   @override
@@ -66,7 +77,16 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      if (_shownAgentId != _agentId) _resetRecall();
+    });
+  }
+
+  void _resetRecall() {
+    _shownAgentId = _agentId;
+    _recallHits = const [];
+    _recallCtrl.clear();
   }
 
   OxMemoryStore? get _store => widget.providers?.memoryStore;
@@ -99,6 +119,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }
 
   Future<void> _openAddMemorySheet({OxMemoryRecord? existing}) async {
+    final providers = widget.providers;
+    final agentId = existing?.agentId ?? _agentId;
     var layer = existing?.layer ?? OxMemoryLayer.l2;
     await OxSheet.show<void>(
       context,
@@ -152,14 +174,18 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                           tone: OxButtonTone.danger,
                           size: OxButtonSize.compact,
                           onPressed: () {
-                            _store?.remove(
-                              existing.agentId,
-                              existing.id,
-                              existing.layer,
-                            );
-                            widget.providers?.persistNow();
-                            Navigator.of(ctx).pop();
-                            setState(() {});
+                            if (!mounted ||
+                                !identical(widget.providers, providers)) {
+                              return;
+                            }
+                            final saved = _writeMemory(providers, () {
+                              providers?.memoryStore.remove(
+                                existing.agentId,
+                                existing.id,
+                                existing.layer,
+                              );
+                            });
+                            if (saved) Navigator.of(ctx).pop();
                           },
                         ),
                       const Spacer(),
@@ -168,33 +194,44 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                         tone: OxButtonTone.primary,
                         size: OxButtonSize.compact,
                         onPressed: () {
+                          if (!mounted ||
+                              !identical(widget.providers, providers)) {
+                            return;
+                          }
                           final content = contentCtrl.text.trim();
                           if (content.isEmpty) {
                             Navigator.of(ctx).pop();
                             return;
                           }
-                          final store = _store;
+                          final store = providers?.memoryStore;
                           if (store != null) {
-                            store.upsert(
-                              OxMemoryRecord(
-                                id: existing?.id ??
-                                    'mem_${DateTime.now().microsecondsSinceEpoch}',
-                                agentId: _agentId,
-                                layer: layer,
-                                content: content,
-                                sourceSession: sourceCtrl.text.trim().isEmpty
-                                    ? '手动录入'
-                                    : sourceCtrl.text.trim(),
-                                updatedAt: DateTime.now()
-                                    .toIso8601String()
-                                    .substring(0, 16)
-                                    .replaceFirst('T', ' '),
-                              ),
-                            );
-                            widget.providers?.persistNow();
+                            final source = sourceCtrl.text.trim();
+                            final sourceSession = source.isEmpty
+                                ? '手动录入'
+                                : source;
+                            final saved = _writeMemory(providers, () {
+                              store.upsert(
+                                OxMemoryRecord(
+                                  id: existing?.id ??
+                                      'mem_${DateTime.now().microsecondsSinceEpoch}',
+                                  agentId: agentId,
+                                  layer: layer,
+                                  content: content,
+                                  sourceSession: sourceSession,
+                                  sourceTurnId: existing != null &&
+                                          sourceSession == existing.sourceSession
+                                      ? existing.sourceTurnId
+                                      : '',
+                                  updatedAt: DateTime.now()
+                                      .toIso8601String()
+                                      .substring(0, 16)
+                                      .replaceFirst('T', ' '),
+                                ),
+                              );
+                            });
+                            if (!saved) return;
                           }
                           Navigator.of(ctx).pop();
-                          setState(() {});
                         },
                       ),
                     ],
@@ -208,6 +245,17 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     );
   }
 
+  bool _writeMemory(OxAppProviders? providers, VoidCallback write) {
+    try {
+      write();
+    } on OxMemoryStorageException catch (error) {
+      OxToast.show(context, error.message);
+      return false;
+    }
+    providers?.notifyMemoryChanged();
+    return true;
+  }
+
   void _runRecall() {
     final q = _recallCtrl.text.trim();
     final store = _store;
@@ -215,25 +263,39 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       setState(() => _recallHits = const <OxMemoryFtsHit>[]);
       return;
     }
-    setState(() {
-      _recallHits = store.search(_agentId, q);
-    });
+    try {
+      final hits = store.search(_agentId, q);
+      setState(() => _recallHits = hits);
+    } on OxMemoryStorageException catch (error) {
+      setState(() => _recallHits = const []);
+      OxToast.show(context, error.message);
+    }
   }
 
   Future<void> _rebuildIndex() async {
-    if (_rebuilding) return;
+    final store = _store;
+    if (_rebuilding || store == null) return;
+    final agentId = _agentId;
     setState(() => _rebuilding = true);
-    _store?.rebuildIndex(_agentId);
-    await Future<void>.delayed(const Duration(milliseconds: 160));
-    if (!mounted) return;
-    setState(() => _rebuilding = false);
-    OxToast.show(context, '索引已同步（共 ${_allRecords.length} 条记录）');
+    try {
+      store.rebuildIndex(agentId);
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      if (mounted && agentId == _agentId) {
+        final count = store.recordsOf(agentId).length;
+        OxToast.show(context, '索引已同步（共 $count 条记录）');
+      }
+    } on OxMemoryStorageException catch (error) {
+      if (mounted) OxToast.show(context, error.message);
+    } finally {
+      if (mounted) setState(() => _rebuilding = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final storageError = _store?.storageError;
 
     return OxPageScaffold(
       title: '记忆系统',
@@ -245,6 +307,10 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         onPressed: () => _openAddMemorySheet(),
       ),
       children: [
+        if (storageError != null) ...[
+          OxCard(child: Text(storageError, style: t.typography.bodyMuted)),
+          SizedBox(height: sp.md),
+        ],
         OxSegmentedControl<_MemoryViewTab>(
           items: const <OxSegmentItem<_MemoryViewTab>>[
             OxSegmentItem(value: _MemoryViewTab.library, label: '记忆库'),
@@ -433,7 +499,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
                 busy: _rebuilding,
-                onPressed: _rebuilding ? null : _rebuildIndex,
+                onPressed: _rebuilding || _store == null ? null : _rebuildIndex,
               ),
             ],
           ),

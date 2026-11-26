@@ -1,13 +1,17 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_shell.dart';
+import 'package:orionekox/app/ox_v4_drawer.dart';
+import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/main.dart';
 
@@ -15,35 +19,282 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('OxShell QA 回归契约', () {
-    testWidgets('ProvidersPage 可从对话空态入口到达并返回', (tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 2.625;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
+    testWidgets('运行中返回先关闭抽屉，再将 Android 任务退到后台', (tester) async {
+      const channel = MethodChannel('orionekox/lifecycle');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final methods = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final router = OxRouter();
       final providers = OxAppProviders();
-      await tester.pumpWidget(
-        OxApp(router: router, providers: providers),
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      final runtime = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+      await tester.tap(find.text('OrionekoX'));
+      await tester.pumpAndSettle();
+      runtime.sendStreaming('测试任务');
+      await tester.pump();
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pump();
+      expect(methods, isEmpty);
+      expect(find.byType(OxV4DrawerPanel), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(methods, ['moveTaskToBack']);
+      expect(runtime.messages.last.deliveryState, 'streaming');
+      runtime.stopStream();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('主题面板圆角即时应用到抽屉外侧', (tester) async {
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OrionekoX'));
+      await tester.pumpAndSettle();
+
+      final drawer = find.byType(OxV4DrawerPanel);
+      final edge = find.descendant(of: drawer, matching: find.byType(ClipRRect)).first;
+      final initialRadius = tester.widget<ClipRRect>(edge).borderRadius;
+      providers.themeController.applyCommittedSkin(
+        variant: OxThemeVariant.paperInk,
+        config: const OxAppearanceConfig(customRadius: 20),
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('模型服务商与 API 密钥'));
+      final tokens = OxThemeScope.of(tester.element(drawer));
+      final updatedRadius = tester.widget<ClipRRect>(edge).borderRadius;
+      expect(updatedRadius, isNot(initialRadius));
+      expect(
+        updatedRadius,
+        BorderRadius.horizontal(right: Radius.circular(tokens.radius.panel)),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('侧栏搜索跨越键盘布局变化时保留焦点并随会话更新', (tester) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+
+      final runtime = tester
+          .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+          .runtime!;
+      await tester.tap(find.text('OrionekoX'));
+      await tester.pumpAndSettle();
+      final drawer = find.byType(OxV4DrawerPanel);
+      final search = find.descendant(
+        of: drawer,
+        matching: find.byType(TextField),
+      );
+      expect(
+        tester.getCenter(search).dy,
+        greaterThan(tester.getCenter(find.text('Agent')).dy),
+      );
+      await tester.enterText(search, '评审');
+      expect(tester.testTextInput.isVisible, isTrue);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 490);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, '评审');
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(tester.getRect(search).bottom, lessThan(230));
+      final renameResult = find.descendant(
+        of: drawer,
+        matching: find.text('评审记录'),
+      );
+      expect(renameResult, findsNothing);
+      runtime.createSession('评审记录', agentId: providers.currentAgentId);
+      await tester.pumpAndSettle();
+      expect(renameResult, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('侧栏取消拖动恢复原位且系统返回优先关闭侧栏', (tester) async {
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      router.switchTab(OxMainTab.life);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OrionekoX'));
+      await tester.pumpAndSettle();
+
+      final drawer = find.byType(OxV4DrawerPanel);
+      final restingX = tester.getTopLeft(drawer).dx;
+      final drag = await tester.startGesture(tester.getCenter(drawer));
+      await drag.moveBy(const Offset(-30, 0));
+      await drag.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(drawer).dx, lessThan(restingX));
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(drawer).dx, closeTo(restingX, 0.5));
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(drawer, findsNothing);
+      expect(router.tab, OxMainTab.life);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('更多菜单从按钮展开并在返回时收起，使用独立搜索入口', (tester) async {
+      tester.view.physicalSize = const Size(360, 480);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final router = OxRouter();
+      final providers = OxAppProviders()..updateFontScale(1.35);
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel('全局搜索'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('更多操作'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final option = find.text('会话设置');
+      expect(option, findsOneWidget);
+      final animatingY = tester.getCenter(option).dy;
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(option).dy, isNot(closeTo(animatingY, 0.5)));
+      expect(find.text('全局搜索'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(option, findsNothing);
+      expect(find.bySemanticsLabel('全局搜索'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('对话空态完成首次 Provider 配置并返回原会话', (tester) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+
+      final conversation = tester.widget<ChatWorkbenchPage>(
+        find.byType(ChatWorkbenchPage),
+      ).runtime!.activeSession.id;
+      final setup = find.text('配置模型');
+      final devices = find.text('设备配对');
+      expect(setup, findsOneWidget);
+      expect(devices, findsOneWidget);
+      expect(tester.getCenter(setup).dy, tester.getCenter(devices).dy);
+      await tester.tap(setup);
       await tester.pumpAndSettle();
 
       expect(find.byType(ProvidersPage), findsOneWidget);
       expect(find.text('Provider'), findsOneWidget);
+      expect(find.text('尚未添加 Provider'), findsOneWidget);
       expect(find.byType(OxTopBarBackAction), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(OxButton, '添加 Provider'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      await tester.tap(find.text('自定义'));
+      await tester.pumpAndSettle();
+
+      Finder field(String label) => find.descendant(
+        of: find.widgetWithText(OxTextField, label),
+        matching: find.byType(EditableText),
+      );
+      final name = field('名称');
+      final endpoint = field('Base URL');
+      final key = field('API Key');
+      final model = field('默认模型 (model)');
+      final submit = find.widgetWithText(OxButton, '添加并启用');
+
+      await tester.ensureVisible(name);
+      await tester.enterText(name, '测试接口');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(endpoint).focusNode.hasFocus, isTrue);
+
+      await tester.enterText(endpoint, 'ftp://example.com/v1');
+      await tester.ensureVisible(model);
+      await tester.enterText(model, 'chat-test');
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('请输入有效的 http:// 或 https:// 地址。'),
+        findsOneWidget,
+      );
+      expect(tester.widget<EditableText>(endpoint).focusNode.hasFocus, isTrue);
+      expect(providers.visibleProviders, isEmpty);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 460);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(endpoint).bottom, lessThanOrEqualTo(260));
+      expect(tester.takeException(), isNull);
+      await tester.enterText(endpoint, 'http://127.0.0.1:11434/v1');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(key).focusNode.hasFocus, isTrue);
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(model).focusNode.hasFocus, isTrue);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(find.text('尚未添加 Provider'), findsNothing);
+      expect(find.text('测试接口'), findsOneWidget);
+      expect(find.text('测试连接'), findsOneWidget);
+      expect(providers.activeProvider!.name, '测试接口');
+      expect(providers.activeProvider!.selectedModel, 'chat-test');
 
       await tester.tap(find.byType(OxTopBarBackAction));
       await tester.pumpAndSettle();
 
       expect(find.byType(ProvidersPage), findsNothing);
       expect(find.text('OrionekoX'), findsOneWidget);
-
+      expect(setup, findsNothing);
+      expect(devices, findsOneWidget);
+      expect(
+        tester.widget<ChatWorkbenchPage>(
+          find.byType(ChatWorkbenchPage),
+        ).runtime!.activeSession.id,
+        conversation,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
-      router.dispose();
-      providers.dispose();
     });
 
     testWidgets('深色主题向 OxSheet 与 OxDialog 正确传递作用域', (tester) async {

@@ -1,23 +1,17 @@
 import 'dart:math' as math;
 
-import 'package:flutter/physics.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
-import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:ox_glass/ox_glass.dart'
     show OxFrostedSheetSurface, oxGlassEnabled;
-
-/// 当前底部弹簧面板展开进度（0.0 = 无弹层，1.0 = 完全展开）。
-///
-/// 供根壳层实时同步执行「背景退后 0.92x + 顶角圆化 + 压暗」景深联动，
-/// 并随手指下拉/回弹/关闭实时双向跟随。
-final ValueNotifier<double> oxSheetBackdropProgress = ValueNotifier<double>(0.0);
 
 /// 在弹层与对话框子树内持有 [TextEditingController] 生命周期。
 ///
@@ -113,6 +107,7 @@ class _OxDialogRoute<T> extends PopupRoute<T> {
   final Color scrimColor;
   final String label;
   final WidgetBuilder pageBuilder;
+  CurvedAnimation? _transition;
 
   @override
   bool get barrierDismissible => true;
@@ -128,6 +123,12 @@ class _OxDialogRoute<T> extends PopupRoute<T> {
 
   @override
   Duration get reverseTransitionDuration => exitDuration;
+
+  @override
+  void dispose() {
+    _transition?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget buildPage(
@@ -148,7 +149,7 @@ class _OxDialogRoute<T> extends PopupRoute<T> {
     if (enterDuration == Duration.zero) {
       return child;
     }
-    final curved = CurvedAnimation(
+    final curved = _transition ??= CurvedAnimation(
       parent: animation,
       curve: OxMotionSpec.enterCurve,
       reverseCurve: OxMotionSpec.exitCurve,
@@ -510,23 +511,63 @@ abstract final class OxDialog {
 }
 
 abstract final class OxSheet {
+  static final _backdrops = Expando<_OxSheetBackdrop>();
+
+  static _OxSheetBackdrop _backdropFor(NavigatorState navigator) =>
+      _backdrops[navigator] ??= _OxSheetBackdrop();
+
+  /// 当前导航器中面板对底层页面的景深进度，范围为 0 到 1。
+  static ValueListenable<double> backdropOf(BuildContext context) =>
+      _backdropFor(Navigator.of(context));
+
   static Future<T?> show<T>(
     BuildContext context, {
     required String title,
     required Widget child,
   }) {
-    final t = OxThemeScope.of(context);
-    final motion = OxMotionScope.of(context);
-    final hostSafeBottom = MediaQuery.viewPaddingOf(context).bottom;
-    return Navigator.of(context, rootNavigator: false).push<T>(
+    final navigator = Navigator.of(context);
+    return navigator.push<T>(
       _OxSpringSheetRoute<T>(
         title: title,
-        tokens: t,
-        motion: motion,
-        hostSafeBottom: hostSafeBottom,
+        tokens: OxThemeScope.of(context),
+        motion: OxMotionScope.of(context),
+        backdrop: _backdropFor(navigator),
+        hostSafeBottom: MediaQuery.viewPaddingOf(context).bottom,
         child: child,
       ),
     );
+  }
+}
+
+class _OxSheetBackdrop extends ValueNotifier<double> {
+  _OxSheetBackdrop() : super(0);
+
+  final _openSheets = <Object, double>{};
+  bool _postFramePending = false;
+
+  void update(Object sheet, double progress) {
+    _openSheets[sheet] = progress;
+    _publish();
+  }
+
+  void remove(Object sheet) {
+    _openSheets.remove(sheet);
+    _publish();
+  }
+
+  void _publish() {
+    final next = _openSheets.values.fold(0.0, math.max);
+    if (value == next) return;
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase != SchedulerPhase.persistentCallbacks) {
+      value = next;
+    } else if (!_postFramePending) {
+      _postFramePending = true;
+      binding.addPostFrameCallback((_) {
+        _postFramePending = false;
+        _publish();
+      });
+    }
   }
 }
 
@@ -535,6 +576,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     required this.title,
     required this.tokens,
     required this.motion,
+    required this.backdrop,
     required this.hostSafeBottom,
     required this.child,
   });
@@ -542,50 +584,199 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
   final String title;
   final OxThemeTokens tokens;
   final OxMotionConfig motion;
+  final _OxSheetBackdrop backdrop;
   final double hostSafeBottom;
   final Widget child;
 
-  static int _activeSheetDepth = 0;
+  static const double _maxLift = 16;
+  static const double _minDragProgress = 0.001;
+  static const double _dismissVelocity = 650;
+  static const double _minFlingDistance = 16;
+
+  late final AnimationController _lift;
+  double? _dragTravel;
+  double? _popVelocity;
+  bool _popPending = false;
+
+  bool get _canInteract => isCurrent && !_popPending;
+  double get _progress => animation!.value;
 
   @override
   Color? get barrierColor => null;
 
   @override
+  String? get barrierLabel => null;
+
+  @override
   bool get barrierDismissible => true;
 
   @override
-  String? get barrierLabel => '关闭面板';
+  bool get semanticsDismissible => false;
 
   @override
   Duration get transitionDuration =>
-      motion.scale(const Duration(milliseconds: 400));
+      motion.scale(OxMotionSpec.springReferenceDuration);
 
   @override
   Duration get reverseTransitionDuration =>
       motion.scale(OxMotionSpec.exitDuration);
 
   @override
-  AnimationController createAnimationController() {
-    return AnimationController(
-      duration: transitionDuration,
-      reverseDuration: reverseTransitionDuration,
-      vsync: navigator!,
-    );
-  }
-
-  @override
   void install() {
     super.install();
-    _activeSheetDepth++;
+    _lift = AnimationController.unbounded(vsync: navigator!);
+    if (motion.physicsEnabled) {
+      animation!.addListener(_syncBackdrop);
+    }
   }
 
   @override
   void dispose() {
-    _activeSheetDepth = math.max(0, _activeSheetDepth - 1);
-    if (_activeSheetDepth == 0) {
-      oxSheetBackdropProgress.value = 0.0;
+    if (motion.physicsEnabled) {
+      animation!.removeListener(_syncBackdrop);
+      backdrop.remove(this);
     }
+    _lift.dispose();
     super.dispose();
+  }
+
+  void _syncBackdrop() => backdrop.update(this, _progress);
+
+  @override
+  Simulation? createSimulation({required bool forward}) {
+    if (!forward) {
+      _dragTravel = null;
+      _settleLift();
+    }
+    if (!motion.physicsEnabled) return null;
+    final spring = forward
+        ? OxMotionSpec.sheetSpring
+        : OxMotionSpec.sheetExitSpring;
+    return _springTo(
+      target: forward ? 1.0 : 0.0,
+      velocity: forward ? 0 : _popVelocity ?? controller!.velocity,
+      spring: spring,
+    );
+  }
+
+  ScrollSpringSimulation _springTo({
+    required double target,
+    required double velocity,
+    required SpringDescription spring,
+  }) {
+    return ScrollSpringSimulation(
+      motion.scaleSpring(spring),
+      _progress,
+      target,
+      velocity,
+      tolerance: const Tolerance(distance: 0.001, velocity: 0.025),
+    );
+  }
+
+  void beginDrag(double height) {
+    if (!_canInteract) return;
+    controller!.stop();
+    _lift.stop();
+    final lift = _lift.value.clamp(0.0, _maxLift * 0.99);
+    _dragTravel = lift > 0
+        ? -lift / (1 - lift / _maxLift)
+        : (1 - _progress) * height;
+  }
+
+  void updateDrag(double delta, double height) {
+    final travel = _dragTravel;
+    if (!_canInteract || travel == null) return;
+    final next = (travel + delta).clamp(-420.0, height);
+    _dragTravel = next;
+    controller!.value = (1 - next / height).clamp(_minDragProgress, 1.0);
+    final upward = math.max(0.0, -next);
+    _lift.value = motion.physicsEnabled
+        ? _maxLift * upward / (_maxLift + upward)
+        : 0;
+  }
+
+  Future<void> endDrag(double velocity, double height) async {
+    final travel = _dragTravel;
+    _dragTravel = null;
+    if (!_canInteract || travel == null) return;
+
+    final progressVelocity = (-velocity / height).clamp(-8.0, 8.0);
+    if (travel >= height / 3 ||
+        (travel > _minFlingDistance && velocity >= _dismissVelocity)) {
+      if (await _requestDismiss(velocity: progressVelocity)) {
+        OxHaptics.trigger(OxHapticKind.tap, enabled: motion.hapticsEnabled);
+        return;
+      }
+    }
+    if (_canInteract) _settle(progressVelocity, velocity);
+  }
+
+  void cancelDrag() {
+    if (_dragTravel == null) return;
+    _dragTravel = null;
+    if (_canInteract) _settle(0, 0);
+  }
+
+  void _settle(double progressVelocity, double liftVelocity) {
+    if (!motion.physicsEnabled) {
+      controller!.value = 1;
+      return;
+    }
+    if (_progress < 1) {
+      controller!.animateWith(
+        _springTo(
+          target: 1,
+          velocity: progressVelocity,
+          spring: OxMotionSpec.sheetSpring,
+        ),
+      );
+    }
+    final resistance = 1 - _lift.value / _maxLift;
+    _settleLift(velocity: -liftVelocity * resistance * resistance);
+  }
+
+  void _settleLift({double velocity = 0}) {
+    if (_lift.value == 0) return;
+    _lift.animateWith(
+      ScrollSpringSimulation(
+        motion.scaleSpring(OxMotionSpec.sheetSpring),
+        _lift.value,
+        0,
+        velocity,
+        tolerance: const Tolerance(distance: 0.1, velocity: 2),
+      ),
+    );
+  }
+
+  Future<bool> _requestDismiss({double? velocity}) async {
+    if (!_canInteract) return false;
+    _popPending = true;
+    _popVelocity = velocity;
+    try {
+      await navigator!.maybePop<T>();
+      return !isActive;
+    } finally {
+      _popPending = false;
+      _popVelocity = null;
+    }
+  }
+
+  @override
+  Widget buildModalBarrier() {
+    final c = tokens.colors;
+    final scrimAlpha = (tokens.glass.overlayScrimOpacity * 0.72).clamp(
+      0.32,
+      0.72,
+    );
+    return AnimatedBuilder(
+      animation: animation!,
+      builder: (context, _) => ModalBarrier(
+        color: c.surfaceOverlay.withValues(alpha: _progress * scrimAlpha),
+        dismissible: true,
+        barrierSemanticsDismissible: semanticsDismissible,
+        onDismiss: _requestDismiss,
+      ),
+    );
   }
 
   @override
@@ -594,267 +785,181 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
+    final media = MediaQuery.of(context);
+    final keyboardHeight = media.viewInsets.bottom;
+    final safeInsets = media.viewPadding;
+    final safeBottom = math.max(safeInsets.bottom, hostSafeBottom);
     return _wrapModalScope(
       t: tokens,
       motion: motion,
       child: Material(
         type: MaterialType.transparency,
-        child: _OxSpringSheetHost(
-          title: title,
-          tokens: tokens,
-          motion: motion,
-          hostSafeBottom: hostSafeBottom,
-          routeAnimation: animation,
-          onDismiss: () => Navigator.of(context).maybePop(),
-          child: child,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            safeInsets.left,
+            safeInsets.top,
+            safeInsets.right,
+            keyboardHeight,
+          ),
+          child: ClipRect(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.min(640.0, constraints.maxWidth),
+                      maxHeight: math.min(
+                        media.size.height * 0.84,
+                        constraints.maxHeight,
+                      ),
+                    ),
+                    child: _OxSheetPanel(
+                      route: this,
+                      bottomPadding: keyboardHeight > 0
+                          ? tokens.spacing.md
+                          : tokens.spacing.lg + 8 + math.max(20.0, safeBottom),
+                      child: MediaQuery.removeViewInsets(
+                        context: context,
+                        removeBottom: true,
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _OxSpringSheetHost extends StatefulWidget {
-  const _OxSpringSheetHost({
-    required this.title,
-    required this.tokens,
-    required this.motion,
-    required this.hostSafeBottom,
-    required this.routeAnimation,
-    required this.onDismiss,
+class _OxSheetPanel extends StatefulWidget {
+  const _OxSheetPanel({
+    required this.route,
+    required this.bottomPadding,
     required this.child,
   });
 
-  final String title;
-  final OxThemeTokens tokens;
-  final OxMotionConfig motion;
-  final double hostSafeBottom;
-  final Animation<double> routeAnimation;
-  final VoidCallback onDismiss;
+  final _OxSpringSheetRoute<dynamic> route;
+  final double bottomPadding;
   final Widget child;
 
   @override
-  State<_OxSpringSheetHost> createState() => _OxSpringSheetHostState();
+  State<_OxSheetPanel> createState() => _OxSheetPanelState();
 }
 
-class _OxSpringSheetHostState extends State<_OxSpringSheetHost>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _dragCtrl;
-  final GlobalKey _sheetKey = GlobalKey();
-  bool _dismissing = false;
+class _OxSheetPanelState extends State<_OxSheetPanel> {
+  final _surfaceKey = GlobalKey();
 
-  @override
-  void initState() {
-    super.initState();
-    _dragCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
-    widget.routeAnimation.addListener(_syncBackdrop);
-    _dragCtrl.addListener(_syncBackdrop);
-    _syncBackdrop();
+  double get _height {
+    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    return box != null && box.hasSize ? math.max(1.0, box.size.height) : 1.0;
   }
 
-  @override
-  void dispose() {
-    widget.routeAnimation.removeListener(_syncBackdrop);
-    _dragCtrl.removeListener(_syncBackdrop);
-    _dragCtrl.dispose();
-    super.dispose();
-  }
-
-  double get _measuredHeight {
-    final box = _sheetKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box != null && box.hasSize && box.size.height > 40) {
-      return box.size.height;
-    }
-    return 420.0;
-  }
-
-  void _syncBackdrop() {
-    final routeVal = widget.routeAnimation.value.clamp(0.0, 1.0);
-    final dragDown = _dragCtrl.value.clamp(0.0, _measuredHeight);
-    final dragFactor = (1.0 - dragDown / _measuredHeight).clamp(0.0, 1.0);
-    final next = (routeVal * dragFactor).clamp(0.0, 1.0);
-    if ((oxSheetBackdropProgress.value - next).abs() > 0.001) {
-      oxSheetBackdropProgress.value = next;
-    }
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (_dismissing) return;
-    final dy = details.delta.dy;
-    final cur = _dragCtrl.value;
-    if (cur + dy < 0) {
-      // 向上拉施加平滑非线性橡皮筋阻力，永不生硬撞墙
-      final over = -(cur + dy);
-      final damped = 28.0 * (1.0 - math.exp(-over / 110.0));
-      _dragCtrl.value = -damped;
-    } else {
-      _dragCtrl.value = (cur + dy).clamp(-28.0, _measuredHeight * 1.15);
-    }
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    if (_dismissing) return;
-    final v = details.velocity.pixelsPerSecond.dy;
-    final h = _measuredHeight;
-    final shouldClose = _dragCtrl.value >= h / 3.0 ||
-        (v >= 650.0 && _dragCtrl.value > 16.0);
-    if (shouldClose) {
-      _dismissing = true;
-      OxHaptics.trigger(
-        OxHapticKind.tap,
-        enabled: widget.motion.hapticsEnabled,
-      );
-      widget.onDismiss();
-      return;
-    }
-    if (!widget.motion.physicsEnabled) {
-      _dragCtrl.value = 0.0;
-      return;
-    }
-    _dragCtrl.animateWith(
-      SpringSimulation(
-        OxMotionSpec.sheetSpring,
-        _dragCtrl.value,
-        0.0,
-        v / 1000.0,
-      ),
+  Widget _dragRegion(Widget child) {
+    final route = widget.route;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onVerticalDragStart: (_) => route.beginDrag(_height),
+      onVerticalDragUpdate: (details) =>
+          route.updateDrag(details.primaryDelta ?? 0, _height),
+      onVerticalDragEnd: (details) =>
+          route.endDrag(details.primaryVelocity ?? 0, _height),
+      onVerticalDragCancel: route.cancelDrag,
+      child: child,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final t = widget.tokens;
+    final route = widget.route;
+    final t = route.tokens;
     final c = t.colors;
     final sp = t.spacing;
-    final sheetRadius = BorderRadius.vertical(
+    final radius = BorderRadius.vertical(
       top: Radius.circular((t.radius.lg + 10).clamp(14.0, 32.0)),
     );
-    final maxScrimAlpha =
-        (t.glass.overlayScrimOpacity * 0.72).clamp(0.32, 0.72);
-    final kbHeight = OxKeyboardGeometry.of(context).keyboardHeight;
-    final sheetSafeBottom = MediaQuery.viewPaddingOf(context).bottom;
-    final baseSafeBottom = sheetSafeBottom > widget.hostSafeBottom
-        ? sheetSafeBottom
-        : widget.hostSafeBottom;
-    final effectiveBottom = kbHeight > baseSafeBottom
-        ? kbHeight
-        : (baseSafeBottom < 20.0 ? 20.0 : baseSafeBottom);
 
     return AnimatedBuilder(
-      animation: Listenable.merge(<Listenable>[
-        widget.routeAnimation,
-        _dragCtrl,
-      ]),
-      builder: (context, sheetChild) {
-        final raw = widget.routeAnimation.value.clamp(0.0, 1.0);
-        // 进场用弹簧感缓出曲线，退场用干脆缓入曲线
-        final curved = widget.routeAnimation.status == AnimationStatus.reverse
-            ? OxMotionSpec.exitCurve.transform(raw)
-            : Curves.easeOutBack
-                .transform(raw)
-                .clamp(0.0, 1.015);
-        final dragOffset = _dragCtrl.value;
-        final h = _measuredHeight;
-        final dragFraction =
-            (1.0 - dragOffset.clamp(0.0, h) / h).clamp(0.0, 1.0);
-        final scrimAlpha = (raw * dragFraction * maxScrimAlpha).clamp(0.0, 0.8);
-        final slideFrac = (1.0 - curved).clamp(-0.02, 1.0);
-
-        return Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _dismissing ? null : widget.onDismiss,
-              child: ColoredBox(
-                color: c.surfaceOverlay.withValues(alpha: scrimAlpha),
-              ),
+      animation: Listenable.merge([route.animation!, route._lift]),
+      builder: (context, child) {
+        return FractionalTranslation(
+          translation: Offset(0, 1 - route._progress),
+          child: Transform.translate(
+            offset: Offset(
+              0,
+              -route._lift.value.clamp(0.0, _OxSpringSheetRoute._maxLift),
             ),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: FractionalTranslation(
-                translation: Offset(0, slideFrac),
-                child: Transform.translate(
-                  offset: Offset(0, dragOffset),
-                  child: sheetChild,
-                ),
-              ),
-            ),
-          ],
+            child: child,
+          ),
         );
       },
       child: Semantics(
         scopesRoute: true,
         explicitChildNodes: true,
         namesRoute: true,
-        label: widget.title,
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onVerticalDragUpdate: _onDragUpdate,
-          onVerticalDragEnd: _onDragEnd,
-          onVerticalDragCancel: () {
-            if (!mounted || _dismissing) return;
-            _dragCtrl.value = 0.0;
-          },
-          child: KeyedSubtree(
-            key: _sheetKey,
+        label: route.title,
+        child: _dragRegion(
+          SizedBox(
+            key: _surfaceKey,
+            width: double.infinity,
             child: _wrapModalGlass(
               t: t,
-              borderRadius: sheetRadius,
+              borderRadius: radius,
               topOnlyBorder: true,
-              child: Padding(
+              child: SingleChildScrollView(
+                physics: const ClampingScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
                   sp.pageHorizontal,
                   12,
                   sp.pageHorizontal,
-                  sp.lg + 8 + effectiveBottom,
+                  widget.bottomPadding,
                 ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(context).size.height * 0.84,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Center(
-                        child: Container(
-                          width: 38,
-                          height: 4.5,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          decoration: BoxDecoration(
-                            color: c.borderStrong.withValues(alpha: 0.48),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                      ),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              widget.title,
-                              style: t.typography.sectionTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _dragRegion(
+                      Column(
+                        children: [
+                          Center(
+                            child: Container(
+                              width: 38,
+                              height: 4.5,
+                              margin: const EdgeInsets.only(bottom: 12),
+                              decoration: BoxDecoration(
+                                color: c.borderStrong.withValues(alpha: 0.48),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
                             ),
                           ),
-                          OxIconButton(
-                            icon: Icons.close_rounded,
-                            semanticLabel: '关闭面板',
-                            color: c.inkMuted,
-                            iconSize: t.components.iconMd,
-                            onPressed: widget.onDismiss,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  route.title,
+                                  style: t.typography.sectionTitle,
+                                ),
+                              ),
+                              OxIconButton(
+                                icon: Icons.close_rounded,
+                                semanticLabel: '关闭面板',
+                                color: c.inkMuted,
+                                iconSize: t.components.iconMd,
+                                onPressed: route._requestDismiss,
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                      SizedBox(height: sp.md),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          physics: const ClampingScrollPhysics(),
-                          child: widget.child,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                    SizedBox(height: sp.md),
+                    widget.child,
+                  ],
                 ),
               ),
             ),

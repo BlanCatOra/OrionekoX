@@ -61,13 +61,18 @@ class OxPtySessionEntry {
 }
 
 class OxTerminalController extends ChangeNotifier {
-  OxTerminalController({OxTerminalBridge? bridge, this.configuredSecret = ''})
+  OxTerminalController({
+    OxTerminalBridge? bridge,
+    this.configuredSecret = '',
+    this.defaultShell = '/system/bin/sh',
+  })
     : _bridge = bridge ?? MethodChannelOxTerminalBridge() {
     _eventSub = _bridge.events.listen(_onBridgeEvent);
   }
 
   final OxTerminalBridge _bridge;
   final String configuredSecret;
+  final String defaultShell;
   StreamSubscription<OxTerminalEvent>? _eventSub;
 
   final List<OxPtySessionEntry> _sessions = <OxPtySessionEntry>[];
@@ -211,16 +216,17 @@ class OxTerminalController extends ChangeNotifier {
 
   Future<OxPtySessionEntry?> createNewSession({
     String? name,
-    String shell = '/system/bin/sh',
+    String? shell,
     String? cwd,
   }) async {
     if (_disposed || !_bridge.isPlatformSupported) return null;
     _sessionSeq += 1;
     final id = 'pty_${DateTime.now().millisecondsSinceEpoch}_$_sessionSeq';
+    final sessionShell = shell ?? defaultShell;
     final entry = OxPtySessionEntry(
       id: id,
       name: name ?? 'tty$_sessionSeq',
-      shell: shell,
+      shell: sessionShell,
       cwd: cwd ?? '',
     );
     _sessions.add(entry);
@@ -231,7 +237,7 @@ class OxTerminalController extends ChangeNotifier {
     try {
       final info = await _bridge.createSession(
         sessionId: id,
-        shell: shell,
+        shell: sessionShell,
         cwd: cwd,
         rows: _lastRows,
         columns: _lastColumns,

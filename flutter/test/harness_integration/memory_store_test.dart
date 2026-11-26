@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
+import 'package:orionekox/features/memory/recall_test_page.dart';
 
 void main() {
   group('记忆存储', () {
@@ -68,6 +70,103 @@ void main() {
       final hitsA1 = store.search('a1', '共同关键词');
       expect(hitsA1, hasLength(1));
       expect(hitsA1.single.id, 'shared_key');
+      expect(hitsA1.single.snippet, contains('内容甲'));
+      expect(store.search('a1', '内容乙'), isEmpty);
+      expect(store.search('a2', '共同关键词').single.snippet, contains('内容乙'));
+    });
+
+    test('召回限额与相关度只使用当前 Agent 的索引', () {
+      final store = OxMemoryStore();
+      addTearDown(store.dispose);
+      store.upsert(
+        const OxMemoryRecord(
+          id: 'one',
+          layer: OxMemoryLayer.l1,
+          content: 'beacon near the river',
+          agentId: 'a1',
+        ),
+      );
+      final initial = store.search('a1', 'beacon').single;
+
+      for (var i = 0; i < 3; i++) {
+        store.upsert(
+          OxMemoryRecord(
+            id: 'other_$i',
+            layer: OxMemoryLayer.l1,
+            content: 'beacon beacon beacon',
+            agentId: 'a2',
+          ),
+        );
+      }
+
+      final hit = store.search('a1', 'beacon', limit: 1).single;
+      expect(hit.id, initial.id);
+      expect(hit.rank, initial.rank);
+    });
+
+    test('追加原文、删除与重建只更新指定 Agent 的索引', () {
+      final store = OxMemoryStore();
+      addTearDown(store.dispose);
+      const otherAgent = "a2/乙' quote";
+      store.upsert(
+        const OxMemoryRecord(
+          id: 'other',
+          layer: OxMemoryLayer.l2,
+          content: 'private orchard',
+          agentId: otherAgent,
+        ),
+      );
+      store.rebuildFromMarkdown('a1', '## mine\n- L1: morning trail\n');
+      expect(store.search(otherAgent, 'orchard').single.id, 'other');
+
+      store.appendL0(
+        agentId: 'a1',
+        turnId: 't1',
+        content: 'first line\nsecond line of the trail',
+      );
+      expect(store.search('a1', 'second').single.id, 'l0_t1');
+      expect(store.search(otherAgent, 'orchard').single.id, 'other');
+
+      store.remove('a1', 'mine', OxMemoryLayer.l1);
+      expect(store.search('a1', 'morning'), isEmpty);
+      expect(store.search(otherAgent, 'orchard').single.id, 'other');
+    });
+
+    test('恢复重建每个 Agent 的完整正文并清除已移除的索引', () {
+      final store = OxMemoryStore();
+      addTearDown(store.dispose);
+      store.upsert(
+        const OxMemoryRecord(
+          id: 'old',
+          layer: OxMemoryLayer.l1,
+          content: 'legacy entry',
+          agentId: 'removed',
+        ),
+      );
+      store.restore({
+        'agents': {
+          'a1': [
+            {'id': 'shared', 'layer': 'L2', 'content': 'first line\norchard'},
+          ],
+          'a2': [
+            {
+              'id': 'shared',
+              'layer': 'L2',
+              'agentId': 'a1',
+              'content': 'first line\nmountain',
+            },
+          ],
+        },
+      });
+      expect(store.search('a1', 'orchard').single.id, 'shared');
+      expect(store.search('a2', 'mountain').single.id, 'shared');
+      expect(store.search('a1', 'mountain'), isEmpty);
+      expect(store.search('removed', 'legacy'), isEmpty);
+      expect(store.recordsOf('a1').single.agentId, 'a1');
+      expect(store.recordsOf('a2').single.agentId, 'a2');
+
+      store.restore(const {});
+      expect(store.search('a2', 'mountain'), isEmpty);
     });
 
     test('空 id 或空内容不写入', () {
@@ -200,6 +299,31 @@ void main() {
       addTearDown(restored.dispose);
       restored.rebuildFromMarkdown('a1', exported);
       expect(restored.recordsOf('a1').single.content, '偏好内容');
+    });
+
+    test('Markdown 往返保留正文中的标题、字段和首尾换行', () {
+      final store = OxMemoryStore();
+      final restored = OxMemoryStore();
+      addTearDown(store.dispose);
+      addTearDown(restored.dispose);
+      const record = OxMemoryRecord(
+        id: 'note with spaces',
+        layer: OxMemoryLayer.l2,
+        content:
+            '\n  开头\n\n## 正文标题\n- Source: 原文\n'
+            '- Layer: L3\n- L2: 正文中的字段\nfinal marker  \n',
+        sourceSession: ' "会话 A"\n第二行',
+        sourceTurnId: 'round 1',
+        updatedAt: '2026-11-27 10:00',
+        agentId: 'a1',
+      );
+      store.upsert(record);
+
+      final exported = store.exportMarkdown('a1');
+      expect(restored.rebuildFromMarkdown('a1', exported), 1);
+      expect(restored.recordsOf('a1').single.toJson(), record.toJson());
+      expect(restored.exportMarkdown('a1'), exported);
+      expect(restored.search('a1', 'final marker').single.id, record.id);
     });
 
     test('持久化往返', () {
@@ -335,6 +459,92 @@ void main() {
       await pump(tester, MemoryWorkbenchPage(providers: providers));
       expect(tester.takeException(), isNull);
     });
+
+    for (final standalone in [false, true]) {
+      testWidgets('切换 Agent 后清除旧召回（独立页面 $standalone）', (tester) async {
+        providers.setAgent('a1');
+        providers.memoryStore.upsert(
+          const OxMemoryRecord(
+            id: 'shared',
+            layer: OxMemoryLayer.l2,
+            content: 'beacon orchard',
+            agentId: 'a1',
+          ),
+        );
+        providers.memoryStore.upsert(
+          const OxMemoryRecord(
+            id: 'shared',
+            layer: OxMemoryLayer.l2,
+            content: 'beacon mountain',
+            agentId: 'a2',
+          ),
+        );
+        await pump(
+          tester,
+          standalone
+              ? RecallTestPage(providers: providers)
+              : MemoryWorkbenchPage(providers: providers),
+        );
+        if (!standalone) {
+          await tester.tap(find.text('召回测试'));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> recall() async {
+          await tester.enterText(find.byType(TextField).first, 'beacon');
+          await tester.pump();
+          await tester.tap(find.text('检索'));
+          await tester.pumpAndSettle();
+        }
+
+        await recall();
+        expect(find.textContaining('orchard'), findsOneWidget);
+        providers.setAgent('a2');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('orchard'), findsNothing);
+        await recall();
+        expect(find.textContaining('mountain'), findsOneWidget);
+        expect(find.textContaining('orchard'), findsNothing);
+      });
+    }
+
+    testWidgets('编辑打开时所属 Agent 的记录并保留原文标识', (tester) async {
+      providers.setAgent('a1');
+      providers.memoryStore.upsert(
+        const OxMemoryRecord(
+          id: 'shared',
+          layer: OxMemoryLayer.l2,
+          content: 'original orchard',
+          sourceSession: 'session-a',
+          sourceTurnId: 'turn-a',
+          agentId: 'a1',
+        ),
+      );
+      providers.memoryStore.upsert(
+        const OxMemoryRecord(
+          id: 'shared',
+          layer: OxMemoryLayer.l2,
+          content: 'original mountain',
+          agentId: 'a2',
+        ),
+      );
+      await pump(tester, MemoryWorkbenchPage(providers: providers));
+      await tester.tap(find.text('original orchard'));
+      await tester.pumpAndSettle();
+      providers.setAgent('a2');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'updated orchard');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+
+      final updated = providers.memoryStore.recordsOf('a1').single;
+      expect(updated.content, 'updated orchard');
+      expect(updated.sourceTurnId, 'turn-a');
+      expect(
+        providers.memoryStore.recordsOf('a2').single.content,
+        'original mountain',
+      );
+    });
   });
 
   group('记忆持久化', () {
@@ -374,6 +584,47 @@ void main() {
       expect(records, hasLength(1));
       expect(records.single.content, '持久化记忆');
       expect(records.single.layer, OxMemoryLayer.l2);
+    });
+
+    test('内置记忆检索在重启后只返回当前 Agent 的正文', () async {
+      final path = '${dir.path}/state.json';
+      final first = OxAppProviders(
+        persistence: OxPersistenceService(filePath: path),
+      );
+      first.memoryStore.upsert(
+        const OxMemoryRecord(
+          id: 'shared',
+          layer: OxMemoryLayer.l1,
+          content: 'agent one\nbeacon orchard',
+          agentId: 'a1',
+        ),
+      );
+      first.memoryStore.upsert(
+        const OxMemoryRecord(
+          id: 'shared',
+          layer: OxMemoryLayer.l1,
+          content: 'agent two\nbeacon mountain',
+          agentId: 'a2',
+        ),
+      );
+      first.persistNow();
+      first.dispose();
+
+      final second = OxAppProviders(
+        persistence: OxPersistenceService(filePath: path),
+      )..restoreFromDisk();
+      addTearDown(second.dispose);
+      second.ensureBuiltinTools();
+      second.setAgent('a1');
+      final result = await second.toolExecutor.execute(
+        callId: 'recall-1',
+        toolName: 'memory_search',
+        arguments: const {'query': 'beacon', 'limit': 1},
+      );
+      expect(result.ok, isTrue, reason: result.error);
+      final hits = jsonDecode(result.output) as List;
+      expect(hits.single['snippet'], contains('orchard'));
+      expect(result.output, isNot(contains('mountain')));
     });
   });
 }

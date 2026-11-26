@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -28,7 +29,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
   late final TextEditingController _titleCtrl;
   String _model = '';
   String _agentId = 'ox';
-  String _memoryScope = '全局';
+  String? _sessionId;
 
   static const List<({String id, String group, String label, String desc})>
       _permissionCatalog = <({
@@ -88,6 +89,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     final pv = widget.providers;
     _titleCtrl = TextEditingController(text: rt?.activeSession.title ?? '新会话');
     if (rt != null) {
+      _sessionId = rt.activeSessionId;
       _model = rt.activeSession.modelOverride;
       _agentId = rt.activeSession.agentId;
     } else if (pv != null) {
@@ -311,6 +313,17 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     final providerModels = _resolveAvailableModels();
     final modelChoices = <String>['', ...providerModels];
     final keepRecent = pv?.compactKeepRecent ?? 6;
+    final memorySession = rt?.sessions
+        .where((session) => session.id == _sessionId)
+        .firstOrNull;
+    final memoryAgent = memorySession == null
+        ? null
+        : pv?.resolveAgent(memorySession.agentId);
+    final canShareMemory = pv != null &&
+        memoryAgent != null &&
+        memoryAgent.id == memorySession?.agentId &&
+        pv.agentUsesHarness(memoryAgent) &&
+        pv.resolveHarnessConfig(memoryAgent).isConfigured;
 
     return OxPageScaffold(
       title: '会话设置',
@@ -390,26 +403,41 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('记忆范围', style: t.typography.sectionTitle),
-              SizedBox(height: sp.sm),
-              OxGlassSegmentedTrack<String>(
-                options: const <OxGlassSegmentOption<String>>[
-                  OxGlassSegmentOption(value: '全局', label: '全局'),
-                  OxGlassSegmentOption(value: '仅本会话', label: '仅本会话'),
-                ],
-                selectedValue: _memoryScope,
-                trackTint: c.surfaceSubtle,
-                trackFallbackColor: c.surfaceSubtle,
-                trackBorderColor: c.borderDefault,
-                activePillColor: c.surfaceElevated,
-                activePillBorderColor: c.borderDefault,
-                activeTextColor: c.contentPrimary,
-                inactiveTextColor: c.contentSecondary,
-                blurTier: t.id == 'obsidian_glass'
-                    ? OxGlassBlurTier.staticBlur
-                    : OxGlassBlurTier.none,
-                reduceMotion: OxMotionScope.of(context).isReduced,
-                onChanged: (v) => setState(() => _memoryScope = v),
+              SizedBox(height: sp.xs),
+              Text(
+                canShareMemory
+                    ? '允许将相关本地记忆发送给本会话的 Harness。'
+                    : '配置本会话的 Harness 后可授权发送记忆。',
+                style: t.typography.bodyMuted,
               ),
+              if (canShareMemory && rt != null && memorySession != null) ...[
+                SizedBox(height: sp.sm),
+                OxGlassSegmentedTrack<OxHarnessMemoryScope>(
+                  options: [
+                    for (final scope in OxHarnessMemoryScope.values)
+                      OxGlassSegmentOption(value: scope, label: scope.label),
+                  ],
+                  selectedValue: rt.effectiveMemoryScope(memorySession),
+                  trackTint: c.surfaceSubtle,
+                  trackFallbackColor: c.surfaceSubtle,
+                  trackBorderColor: c.borderDefault,
+                  activePillColor: c.surfaceElevated,
+                  activePillBorderColor: c.borderDefault,
+                  activeTextColor: c.contentPrimary,
+                  inactiveTextColor: c.contentSecondary,
+                  blurTier: t.id == 'obsidian_glass'
+                      ? OxGlassBlurTier.staticBlur
+                      : OxGlassBlurTier.none,
+                  reduceMotion: OxMotionScope.of(context).isReduced,
+                  onChanged: (scope) {
+                    if (rt.updateSessionMemoryScope(memorySession.id, scope)) {
+                      setState(() {});
+                    } else {
+                      OxToast.show(context, '保存记忆范围失败，请重试。');
+                    }
+                  },
+                ),
+              ],
             ],
           ),
         ),

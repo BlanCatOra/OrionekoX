@@ -68,8 +68,17 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   bool _jumpFabExpanded = true;
   double _lastScrollPixels = 0.0;
   bool _scrollFollowScheduled = false;
+  String? _lastLiveSessionId;
   String _boundSessionId = '';
   ({String author, String excerpt, String timestamp})? _pendingQuote;
+
+  bool get _requestInFlight =>
+      _runtime.phase == OxStreamPhase.streaming ||
+      _runtime.phase == OxStreamPhase.reconnecting;
+
+  bool get _streamingThisSession =>
+      _requestInFlight &&
+      _runtime.streamingSessionId == _runtime.activeSessionId;
 
   @override
   void initState() {
@@ -90,8 +99,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   void _onRuntimeTick() {
+    final sessionId = _runtime.activeSessionId;
+    final live = _streamingThisSession;
+    final shouldFollow = live || _lastLiveSessionId == sessionId;
+    _lastLiveSessionId = live ? sessionId : null;
     if (!mounted ||
-        _runtime.phase != OxStreamPhase.streaming ||
+        !shouldFollow ||
         _scrolledAwayFromBottom ||
         _scrollFollowScheduled) {
       return;
@@ -99,7 +112,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _scrollFollowScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollFollowScheduled = false;
-      if (!mounted || _scrolledAwayFromBottom || !_scrollCtrl.hasClients) {
+      if (!mounted ||
+          _runtime.activeSessionId != sessionId ||
+          _scrolledAwayFromBottom ||
+          !_scrollCtrl.hasClients) {
         return;
       }
       final pos = _scrollCtrl.position;
@@ -280,6 +296,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   Future<void> _handleSend() async {
+    if (_requestInFlight) return;
     final raw = _inputCtrl.text;
     if (raw.trim().isEmpty && _runtime.pendingAttachments.isEmpty) return;
     final quote = _pendingQuote;
@@ -289,24 +306,27 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final originSessionId = _runtime.activeSessionId;
     var clearedOnAccept = false;
 
-    void clearOnceOnAccept() {
-      if (clearedOnAccept) return;
-      if (_runtime.streamingSessionId == originSessionId) {
-        clearedOnAccept = true;
-        if (_boundSessionId == originSessionId && _inputCtrl.text == raw) {
-          _inputCtrl.clear();
-        }
-        if (mounted && _pendingQuote != null) {
-          setState(() => _pendingQuote = null);
-        }
+    void clearAcceptedInput() {
+      if (!mounted || _boundSessionId != originSessionId) return;
+      if (_inputCtrl.text == raw && raw.isNotEmpty) {
+        _inputCtrl.clear();
+        _runtime.saveDraft('');
       }
+      if (_pendingQuote != null && _pendingQuote == quote) {
+        setState(() => _pendingQuote = null);
+      }
+    }
+
+    void clearOnceOnAccept() {
+      if (clearedOnAccept || _runtime.streamingSessionId != originSessionId) return;
+      clearedOnAccept = true;
+      clearAcceptedInput();
     }
 
     _runtime.addListener(clearOnceOnAccept);
     try {
-      await _runtime.sendMessageWithActiveConfig(prompt);
-      if (mounted && _pendingQuote != null && quote != null) {
-        setState(() => _pendingQuote = null);
+      if (await _runtime.sendMessageWithActiveConfig(prompt) && !clearedOnAccept) {
+        clearAcceptedInput();
       }
     } finally {
       _runtime.removeListener(clearOnceOnAccept);
@@ -410,27 +430,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                       mainAxisAlignment:
                                           MainAxisAlignment.spaceBetween,
                                       children: [
-                                        Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            _buildThreadHeader(
-                                              t,
-                                              hasMessages: false,
-                                            ),
-                                            if (widget.onOpenProviders != null &&
-                                                !widget.providers
-                                                    .hasConfiguredProvider &&
-                                                _runtime.lastErrorMessage ==
-                                                    null)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                  top: 10,
-                                                ),
-                                                child:
-                                                    _buildProviderSetupCard(t),
-                                              ),
-                                          ],
+                                        _buildThreadHeader(
+                                          t,
+                                          hasMessages: false,
                                         ),
                                         Padding(
                                           padding: const EdgeInsets.symmetric(
@@ -438,12 +440,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                           ),
                                           child: _buildEmptyHeroBlock(t),
                                         ),
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 6,
-                                            ),
-                                            child: _buildEmptyQuickActions(t),
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 6,
                                           ),
+                                          child: _buildEmptyQuickActions(t),
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -474,8 +476,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                   );
                                 }
                                 final msg = msgs[index - 1];
-                                final prevSameSender = index > 1 &&
-                                    msgs[index - 2].isUser == msg.isUser;
+                                final previous = index > 1 ? msgs[index - 2] : null;
+                                final prevSameSender = previous?.isUser == msg.isUser &&
+                                    (msg.isUser || previous?.modelLabel == msg.modelLabel);
                                 final item = _buildMessageItem(
                                   t,
                                   msg,
@@ -577,16 +580,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Widget _buildThreadHeader(OxThemeTokens t, {required bool hasMessages}) {
     final c = t.colors;
-    final hasConfigured = widget.providers.hasConfiguredProvider;
-    final modelLabel = _runtime.activeEffectiveModel.isEmpty
-        ? '未配置模型'
-        : _runtime.activeEffectiveModel;
+    final showProviderSetup = !_runtime.activeAgentUsesHarness &&
+        !widget.providers.hasConfiguredProvider;
+    final modelLabel = _runtime.activeModelLabel;
 
     Future<void> onTitleTap() async {
       if (!hasMessages) {
-        if (!hasConfigured && widget.onOpenProviders != null) {
-          widget.onOpenProviders!();
-        } else if (widget.onOpenSessionSettings != null) {
+        if (widget.onOpenSessionSettings != null) {
           widget.onOpenSessionSettings!();
         } else {
           await _openSessionSheet();
@@ -648,12 +648,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ],
                 ],
               ),
-              if (hasConfigured) ...[
+              if (modelLabel.isNotEmpty && !showProviderSetup) ...[
                 const SizedBox(height: 3),
                 Text(
                   modelLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: t.typography.mono.copyWith(
                     fontSize: t.typography.sp(11.5, max: 15.0),
                     color: c.contentSecondary,
@@ -696,10 +694,22 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (_runtime.harnessMemoryNotice.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    _runtime.harnessMemoryNotice,
+                    style: t.typography.bodyMuted,
+                  ),
+                ),
               if (_runtime.lastErrorMessage != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _buildErrorBanner(t, _runtime.lastErrorMessage!),
+                  child: _buildErrorBanner(
+                    t,
+                    _runtime.lastErrorMessage!,
+                    showProviderAction: hasMessages || !showProviderSetup,
+                  ),
                 ),
               if (_runtime.phase == OxStreamPhase.reconnecting)
                 Padding(
@@ -710,123 +720,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildProviderSetupCard(OxThemeTokens t) {
-    final c = t.colors;
-    final isDark = t.brightness == Brightness.dark;
-    final activeAgent =
-        widget.providers.resolveAgent(_runtime.activeSession.agentId);
-    final boundProvider = widget.providers.resolveProviderForAgent(activeAgent);
-    final providerReady = boundProvider?.isConfigured ?? false;
-    final providerSummary = boundProvider == null
-        ? '尚未配置模型端点与密钥'
-        : (providerReady
-            ? '${boundProvider.name} · ${_runtime.activeEffectiveModel}'
-            : '${boundProvider.name} · 未配置密钥');
-    final rawStatus = providerReady ? c.statusSuccess : c.statusWarning;
-    final statusColor = isDark
-        ? Color.lerp(rawStatus, const Color(0xFFFFFFFF), 0.16)!
-        : Color.lerp(rawStatus, const Color(0xFF000000), 0.24)!;
-
-    // 降权为轻量化状态条，避免在空态首屏抢夺主标题与引导区的第一眼权重
-    return OxPressScale(
-      pressedScale: 0.99,
-      onTap: widget.onOpenProviders,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        decoration: BoxDecoration(
-          color: c.surfaceSubtle.withValues(alpha: isDark ? 0.72 : 0.82),
-          borderRadius: t.radius.controlBorderRadius,
-          border: Border.all(
-            color: c.borderDefault,
-            width: 0.9,
-          ),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(
-              providerReady
-                  ? Icons.check_circle_outline_rounded
-                  : Icons.vpn_key_outlined,
-              size: 18,
-              color: c.contentSecondary,
-            ),
-            const SizedBox(width: 11),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '模型服务商与 API 密钥',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.body.copyWith(
-                      fontWeight: FontWeight.w500,
-                      height: 1.3,
-                      color: c.contentPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 1.5),
-                  Text(
-                    providerSummary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.bodyMuted.copyWith(
-                      height: 1.35,
-                      color: c.contentSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3.5),
-              decoration: BoxDecoration(
-                color: rawStatus.withValues(alpha: isDark ? 0.20 : 0.13),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: rawStatus.withValues(alpha: isDark ? 0.40 : 0.34),
-                  width: 0.8,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 5.5,
-                    height: 5.5,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: statusColor,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    providerReady ? '已就绪' : '待配置',
-                    style: t.typography.label.copyWith(
-                      fontSize: t.typography.sp(11.5, max: 16.0),
-                      fontWeight: FontWeight.w600,
-                      color: statusColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 17,
-              color: c.contentSecondary,
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -850,40 +743,68 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   Widget _buildEmptyQuickActions(OxThemeTokens t) {
-    final c = t.colors;
-    final hasConfigured = widget.providers.hasConfiguredProvider;
-    final suggestions = <OxPromptSuggestion>[
-      if (!hasConfigured && widget.onOpenProviders != null)
-        OxPromptSuggestion(
-          label: '配置模型',
-          icon: Icons.vpn_key_outlined,
-          onTap: widget.onOpenProviders!,
-        ),
-      if (widget.onOpenDevices != null)
-        OxPromptSuggestion(
-          label: '设备配对',
-          icon: Icons.devices_outlined,
-          onTap: widget.onOpenDevices!,
-        ),
-    ];
-    if (suggestions.isEmpty) return const SizedBox.shrink();
-    return OxPromptSuggestionBar(
-      suggestions: suggestions,
-      surfaceColor: c.surface,
-      borderColor: c.borderDefault,
-      foregroundColor: c.contentPrimary,
-      labelStyle: t.typography.body,
-      borderRadius: t.radius.controlBorderRadius,
-      shadows: t.resolvedCardShadows,
+    final openProviders = !_runtime.activeAgentUsesHarness &&
+            !widget.providers.hasConfiguredProvider
+        ? widget.onOpenProviders
+        : null;
+    final openDevices = widget.onOpenDevices;
+    if (openProviders == null && openDevices == null) {
+      return const SizedBox.shrink();
+    }
+
+    final sp = t.spacing;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final labelSize = MediaQuery.textScalerOf(context).scale(
+          t.typography.body.fontSize ?? 15,
+        );
+        final buttonMinWidth = labelSize * 4 + sp.lg * 2 + 24;
+        final sideBySide = openProviders != null &&
+            openDevices != null &&
+            constraints.maxWidth >= buttonMinWidth * 2 + sp.sm;
+        final buttonWidth = sideBySide
+            ? (constraints.maxWidth - sp.sm) / 2
+            : openProviders != null
+                ? constraints.maxWidth
+                : null;
+
+        return Wrap(
+          alignment: WrapAlignment.end,
+          spacing: sp.sm,
+          runSpacing: sp.xs,
+          children: [
+            if (openProviders != null)
+              SizedBox(
+                width: buttonWidth,
+                child: OxButton(
+                  label: '配置模型',
+                  icon: Icons.vpn_key_outlined,
+                  expanded: true,
+                  onPressed: openProviders,
+                ),
+              ),
+            if (openDevices != null)
+              SizedBox(
+                width: buttonWidth,
+                child: OxButton(
+                  label: '设备配对',
+                  icon: Icons.devices_outlined,
+                  tone: OxButtonTone.secondary,
+                  expanded: buttonWidth != null,
+                  onPressed: openDevices,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
   Widget _buildTopBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
-    final modelLabel = _runtime.activeEffectiveModel.isEmpty
-        ? '未配置模型'
-        : _runtime.activeEffectiveModel;
+    final currentLabel = _runtime.activeModelLabel;
+    final modelLabel = currentLabel.isEmpty ? '未配置模型' : currentLabel;
     return Container(
       height: sp.topBarHeight,
       padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
@@ -941,7 +862,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Widget _buildErrorBanner(OxThemeTokens t, String errorText) {
+  Widget _buildErrorBanner(
+    OxThemeTokens t,
+    String errorText, {
+    required bool showProviderAction,
+  }) {
     final sp = t.spacing;
     final hasRetryableUserMsg = _runtime.messages.any((m) => m.isUser);
     return Container(
@@ -988,7 +913,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     _runtime.sendMessageWithActiveConfig(lastUser.text);
                   },
                 ),
-              if (widget.onOpenProviders != null)
+              if (showProviderAction && widget.onOpenProviders != null)
                 OxButton(
                   label: '配置模型',
                   tone: OxButtonTone.secondary,
@@ -1297,15 +1222,26 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final thinkingOpen = _expandedThinking.contains(m.id);
     final toolOpen = _expandedToolCards.contains(m.id);
     final isStreaming = m.deliveryState == 'streaming';
-    final isThinkingActive = isStreaming && m.text.isEmpty;
+    final hasReply = m.text.trim().isNotEmpty;
+    final messageModel = m.modelLabel;
+    final hasThinking = m.thinkingText.trim().isNotEmpty;
+    final isThinkingActive =
+        isStreaming && hasThinking && !hasReply && m.toolChain.isEmpty;
+    final toolIsBusy = m.toolChain.any(
+      (step) => !step.resolvedOutcome.isTerminal,
+    );
+    final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
+    final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
 
     final metaTokens = <String>[
-      if (m.latencyMs > 0)
+      if (m.deliveryState == 'interrupted') '已停止生成',
+      if (widget.providers.showChatTokenStats && m.latencyMs > 0)
         m.latencyMs >= 1000
             ? '${(m.latencyMs / 1000.0).toStringAsFixed(1)}s'
             : '${m.latencyMs}ms',
-      if (m.outputTokens > 0) '${m.outputTokens} tok',
+      if (widget.providers.showChatTokenStats && m.outputTokens > 0)
+        '${m.outputTokens} tok',
     ].join(' · ');
 
     return GestureDetector(
@@ -1349,7 +1285,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         ),
                       ),
                     ),
-                    if (_runtime.activeEffectiveModel.isNotEmpty) ...[
+                    if (messageModel.isNotEmpty) ...[
                       const SizedBox(width: 6),
                       Flexible(
                         child: Container(
@@ -1366,9 +1302,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             ),
                           ),
                           child: Text(
-                            _runtime.activeEffectiveModel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            messageModel,
                             style: t.typography.mono.copyWith(
                               fontSize: (metaSize * 0.84).clamp(9.5, 13.5),
                               color: c.inkMuted,
@@ -1391,8 +1325,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 ),
               ),
             ],
-            if (m.thinkingText.isNotEmpty)
+            if (hasThinking)
               OxThinkingCard(
+                key: const ValueKey('reasoning'),
                 thinkingText: m.thinkingText,
                 expanded: thinkingOpen,
                 isStreamingThinking: isThinkingActive,
@@ -1414,44 +1349,51 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       : _expandedToolCards.add(m.id);
                 }),
               ),
-              if (m.text.isNotEmpty) const SizedBox(height: 12),
+              if (hasReply) const SizedBox(height: 12),
             ],
-            if (m.text.isNotEmpty || m.toolChain.isEmpty)
-              OxEditorialMarkdown(
-                text: m.text.isEmpty ? '…' : m.text,
-                streaming: isStreaming,
-                theme: OxEditorialMarkdownTheme(
-                  bodyStyle: t.typography.resolvedBodyReading.copyWith(
-                    color: c.contentPrimary,
-                  ),
-                  monoStyle: t.typography.mono,
-                  codeBg: c.surfaceMuted,
-                  codeHeaderBg: c.surfaceSubtle,
-                  codeFg: c.contentPrimary,
-                  borderColor: c.border,
-                  mutedColor: c.inkMuted,
-                  accentColor: c.brandPrimary,
-                  quoteBg: c.surfaceSubtle.withValues(alpha: 0.72),
-                  copyBadgeBg: c.contentPrimary,
-                  copyBadgeFg: c.surface,
-                  successColor: c.statusSuccess,
-                  syntaxPalette: OxSyntaxPalette.resolve(
-                    brightness: t.brightness,
-                    themeId: t.id,
-                  ),
-                ),
-              ),
+            AnimatedSwitcher(
+              key: const ValueKey('reply-slot'),
+              duration: OxMotionScope.of(context)
+                  .scale(OxMotionSpec.microDuration),
+              switchInCurve: OxMotionSpec.enterCurve,
+              switchOutCurve: OxMotionSpec.exitCurve,
+              layoutBuilder: (current, previous) => current == null
+                  ? const SizedBox.shrink()
+                  : Stack(
+                      alignment: AlignmentDirectional.topStart,
+                      children: [
+                        for (final outgoing in previous)
+                          ExcludeSemantics(
+                            child: IgnorePointer(child: outgoing),
+                          ),
+                        current,
+                      ],
+                    ),
+              child: hasReply
+                  ? _buildReply(t, m, streaming: isStreaming)
+                  : _buildReplyStatus(
+                      t,
+                      m,
+                      waiting:
+                          isStreaming &&
+                          !isThinkingActive &&
+                          !toolIsBusy &&
+                          !approvalPending,
+                    ),
+            ),
             if (m.attachments.isNotEmpty) ...[
               const SizedBox(height: 8),
               _buildAttachmentsWrap(t, m.attachments),
             ],
-            if (m.approvalStatus == OxApprovalStatus.pending) ...[
+            if (approvalPending) ...[
               const SizedBox(height: 10),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: c.statusWarning.withValues(alpha: isDark ? 0.14 : 0.08),
+                  color: c.statusWarning.withValues(
+                    alpha: isDark ? 0.14 : 0.08,
+                  ),
                   borderRadius: t.radius.controlBorderRadius,
                   border: Border.all(
                     color: c.statusWarning.withValues(alpha: 0.40),
@@ -1481,20 +1423,21 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      '确认无误后再放行执行；拒绝后将立即中止本次调用。',
-                      style: t.typography.bodyMuted,
-                    ),
+                    if (harnessApproval != null) ...[
+                      Text(harnessApproval.title, style: t.typography.label),
+                      const SizedBox(height: 4),
+                      SelectableText(harnessApproval.detail, style: t.typography.mono),
+                    ],
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
                         OxButton(
-                          label: '批准执行',
+                          label: harnessApproval == null ? '批准执行' : '允许一次',
                           icon: Icons.check_rounded,
                           size: OxButtonSize.compact,
-                          onPressed: () => _runtime.resolveApproval(
+                          onPressed: harnessApproval?.submitting == true ? null : () => _runtime.resolveApproval(
                             m.id,
                             OxApprovalStatus.approved,
                           ),
@@ -1504,7 +1447,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                           icon: Icons.close_rounded,
                           tone: OxButtonTone.danger,
                           size: OxButtonSize.compact,
-                          onPressed: () => _runtime.resolveApproval(
+                          onPressed: harnessApproval?.submitting == true ? null : () => _runtime.resolveApproval(
                             m.id,
                             OxApprovalStatus.rejected,
                           ),
@@ -1534,36 +1477,14 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 ),
               ),
             ],
-            if (!m.isUser && isStreaming) ...[
-              const SizedBox(height: 8),
-              OxStreamingStatusPill(
-                statusLabel: m.thinkingText.isNotEmpty && m.text.isEmpty
-                    ? '正在深度思考'
-                    : '正在生成回复',
-                metricLabel: m.text.isEmpty ? null : '${m.text.length} 字',
-                backgroundColor: c.surfaceSubtle,
-                borderColor: c.borderDefault,
-                accentColor: c.brandPrimary,
-                textColor: c.contentPrimary,
-                mutedColor: c.contentSecondary,
-                labelStyle: t.typography.label,
-                monoStyle: t.typography.mono,
-                onStop: _runtime.stopStream,
-              ),
-            ],
-            if (!m.isUser &&
-                m.text.trim().isNotEmpty &&
-                _runtime.phase != OxStreamPhase.streaming) ...[
+            if (hasReply && !isStreaming) ...[
               const SizedBox(height: 6),
               OxMessageActionBar(
                 textToCopy: m.text,
                 timestampLabel: showTimestamps && !showAvatars
                     ? m.timestampLabel
                     : '',
-                metaLabel: widget.providers.showChatTokenStats &&
-                        metaTokens.isNotEmpty
-                    ? metaTokens
-                    : null,
+                metaLabel: metaTokens.isNotEmpty ? metaTokens : null,
                 foregroundColor: c.contentSecondary,
                 successColor: c.statusSuccess,
                 badgeBackgroundColor: c.contentPrimary,
@@ -1574,7 +1495,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   OxMessageQuickAction(
                     icon: Icons.refresh_rounded,
                     label: '重生成',
-                    onTap: () => _runtime.regenerateMessage(m.id),
+                    onTap: _requestInFlight
+                        ? null
+                        : () => _runtime.regenerateMessage(m.id),
                   ),
                   OxMessageQuickAction(
                     icon: Icons.format_quote_rounded,
@@ -1595,6 +1518,72 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  Widget _buildReply(
+    OxThemeTokens t,
+    OxChatMessage message, {
+    required bool streaming,
+  }) {
+    final c = t.colors;
+    return OxEditorialMarkdown(
+      key: const ValueKey('reply-text'),
+      text: message.text,
+      streaming: streaming,
+      theme: OxEditorialMarkdownTheme(
+        bodyStyle: t.typography.resolvedBodyReading.copyWith(
+          color: c.contentPrimary,
+        ),
+        monoStyle: t.typography.mono,
+        codeBg: c.surfaceMuted,
+        codeHeaderBg: c.surfaceSubtle,
+        codeFg: c.contentPrimary,
+        borderColor: c.border,
+        mutedColor: c.inkMuted,
+        accentColor: c.brandPrimary,
+        quoteBg: c.surfaceSubtle.withValues(alpha: 0.72),
+        copyBadgeBg: c.contentPrimary,
+        copyBadgeFg: c.surface,
+        successColor: c.statusSuccess,
+        syntaxPalette: OxSyntaxPalette.resolve(
+          brightness: t.brightness,
+          themeId: t.id,
+        ),
+      ),
+    );
+  }
+
+  Widget? _buildReplyStatus(
+    OxThemeTokens t,
+    OxChatMessage message, {
+    required bool waiting,
+  }) {
+    final c = t.colors;
+    if (waiting) {
+      return Semantics(
+        key: const ValueKey('waiting'),
+        liveRegion: true,
+        child: OxStreamingStatusPill(
+          statusLabel: '等待回复',
+          backgroundColor: c.surfaceSubtle,
+          borderColor: c.borderSubtle,
+          accentColor: c.brandPrimary,
+          textColor: c.contentSecondary,
+          labelStyle: t.typography.label,
+        ),
+      );
+    }
+    final label = switch (message.deliveryState) {
+      'interrupted' => '已停止生成',
+      'failed' => '回复失败',
+      'sent'
+          when message.thinkingText.trim().isEmpty &&
+              message.toolChain.isEmpty =>
+        '未收到正文',
+      _ => null,
+    };
+    if (label == null) return null;
+    return Text(label, key: ValueKey(label), style: t.typography.bodyMuted);
+  }
+
   Widget _buildToolCallCard(
     OxThemeTokens t,
     OxChatMessage m, {
@@ -1603,6 +1592,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     required VoidCallback onToggle,
   }) {
     return _OriginPulseWrapper(
+      key: const ValueKey('tool-card'),
       highlighted: highlighted,
       accent: t.colors.accent,
       child: OxToolCallCard(
@@ -1613,9 +1603,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         onOpenTerminal: widget.onOpenTerminalFromToolCard == null
             ? null
             : () => widget.onOpenTerminalFromToolCard!(
-                  m.id,
-                  _runtime.activeSessionId,
-                ),
+                m.id,
+                _runtime.activeSessionId,
+              ),
         onOpenToolChain: widget.onOpenToolChain,
       ),
     );
@@ -1662,7 +1652,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final effectiveBottomPad = _attachmentTrayOpen
         ? bottomPad
         : (keyboardBottom > 0 ? keyboardBottom : bottomPad);
-    final streaming = _runtime.phase == OxStreamPhase.streaming;
+    final streaming = _streamingThisSession;
     const hint = '输入消息…';
 
     final capsuleBg = t.glass.blurSigma > 0 ? c.glassTint : c.surface;
@@ -1750,7 +1740,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 setState(() {});
               },
               onSubmitted: (_) {
-                if (!streaming) _handleSend();
+                _handleSend();
               },
               style: t.typography.body.copyWith(
                 color: c.contentPrimary,
@@ -1771,17 +1761,22 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           const SizedBox(width: 4),
           Builder(
             builder: (_) {
-              final canSend = _inputCtrl.text.trim().isNotEmpty ||
-                  _runtime.pendingAttachments.isNotEmpty;
+              final canSend =
+                  !_requestInFlight &&
+                  (_inputCtrl.text.trim().isNotEmpty ||
+                      _runtime.pendingAttachments.isNotEmpty);
+              final VoidCallback? action = streaming
+                  ? _runtime.stopStream
+                  : (canSend ? _handleSend : null);
               final btnBg = streaming
                   ? c.statusError
                   : (canSend
-                      ? c.brandPrimary
-                      : Color.lerp(
-                          c.surfaceMuted,
-                          c.contentPrimary,
-                          isLight ? 0.08 : 0.10,
-                        )!);
+                        ? c.brandPrimary
+                        : Color.lerp(
+                            c.surfaceMuted,
+                            c.contentPrimary,
+                            isLight ? 0.08 : 0.10,
+                          )!);
               final iconFg = (streaming || canSend)
                   ? c.accentOn
                   : c.contentPrimary.withValues(alpha: isLight ? 0.68 : 0.72);
@@ -1793,55 +1788,60 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       ),
                       width: 1.0,
                     );
-              return OxPressScale(
-                child: Semantics(
-                  button: true,
-                  enabled: streaming || canSend,
-                  label: streaming ? '停止生成' : '发送',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(22),
-                    onTap: streaming ? _runtime.stopStream : _handleSend,
-                    child: SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: Center(
-                        child: AnimatedContainer(
-                          duration: OxMotionScope.of(context).microDuration,
-                          curve: OxMotionSpec.microCurve,
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: btnBg,
-                            border: btnBorder,
+              final control = Semantics(
+                button: true,
+                enabled: action != null,
+                label: streaming ? '停止生成' : '发送',
+                onTap: action,
+                child: InkWell(
+                  excludeFromSemantics: true,
+                  borderRadius: BorderRadius.circular(22),
+                  onTap: action,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Center(
+                      child: AnimatedContainer(
+                        duration: OxMotionScope.of(context).microDuration,
+                        curve: OxMotionSpec.microCurve,
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: btnBg,
+                          border: btnBorder,
+                        ),
+                        alignment: Alignment.center,
+                        child: AnimatedSwitcher(
+                          duration: OxMotionScope.of(context)
+                              .scale(OxMotionSpec.microDuration),
+                          transitionBuilder: (child, anim) => ScaleTransition(
+                            scale: anim,
+                            child: FadeTransition(opacity: anim, child: child),
                           ),
-                          alignment: Alignment.center,
-                          child: AnimatedSwitcher(
-                            duration: OxMotionScope.of(context).microDuration,
-                            transitionBuilder: (child, anim) => ScaleTransition(
-                              scale: anim,
-                              child: FadeTransition(opacity: anim, child: child),
-                            ),
-                            child: streaming
-                                ? Icon(
-                                    Icons.stop_rounded,
-                                    key: const ValueKey('stop'),
-                                    size: 18,
-                                    color: iconFg,
-                                  )
-                                : Icon(
-                                    Icons.arrow_upward_rounded,
-                                    key: const ValueKey('send'),
-                                    size: 18,
-                                    color: iconFg,
-                                  ),
-                          ),
+                          child: streaming
+                              ? Icon(
+                                  Icons.stop_rounded,
+                                  key: const ValueKey('stop'),
+                                  size: 18,
+                                  color: iconFg,
+                                )
+                              : Icon(
+                                  Icons.arrow_upward_rounded,
+                                  key: const ValueKey('send'),
+                                  size: 18,
+                                  color: iconFg,
+                                ),
                         ),
                       ),
                     ),
                   ),
                 ),
               );
+              if (_requestInFlight && !streaming) {
+                return Tooltip(message: '其他会话正在生成', child: control);
+              }
+              return control;
             },
           ),
         ],
@@ -1964,26 +1964,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     ],
                   ],
                 ),
-              ),
-            ),
-          if (streaming)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6, left: 10, right: 10),
-              child: Row(
-                children: [
-                  OxDotMatrixPulse(color: c.accent, dotSize: 4.5),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _runtime.activeEffectiveModel.isEmpty
-                          ? '正在流式生成…'
-                          : '正在使用 ${_runtime.activeEffectiveModel} 生成…',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.topBarSubtitle,
-                    ),
-                  ),
-                ],
               ),
             ),
           glassCapsule,
@@ -3435,6 +3415,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   Builder(
                     builder: (_) {
                       final pres = OxToolPresentation.resolve(tc.toolName);
+                      final status = tc.resolvedOutcome;
                       return Container(
                         width: double.infinity,
                         margin: const EdgeInsets.only(bottom: 6),
@@ -3453,9 +3434,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             Icon(
                               pres.icon,
                               size: 16,
-                              color: tc.success
-                                  ? c.statusSuccess
-                                  : c.statusWarning,
+                              color: oxToolOutcomeColor(status, c),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -3464,10 +3443,14 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                 children: [
                                   Text(
                                     '${pres.title}（${tc.toolName}）${tc.durationMs > 0 ? ' · ${tc.durationMs}ms' : ''}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
                                     style: t.typography.body.copyWith(
                                       fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    status.label,
+                                    style: t.typography.label.copyWith(
+                                      color: oxToolOutcomeColor(status, c),
                                     ),
                                   ),
                                   if (tc.outputSummary.isNotEmpty)
@@ -3628,6 +3611,7 @@ class _ChatMessageEntrance extends StatelessWidget {
 /// 从终端返回对话原工具卡时播放双次柔光脉冲高亮（对应 v4 cardPulse）。
 class _OriginPulseWrapper extends StatefulWidget {
   const _OriginPulseWrapper({
+    super.key,
     required this.highlighted,
     required this.accent,
     required this.child,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -79,6 +81,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(tester.takeException(), isNull, reason: '索引越界不应抛 RangeError');
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(OxButton, '添加 Provider'), findsOneWidget);
+      expect(find.text('保存'), findsNothing);
     });
 
     testWidgets('删到只剩一个 Provider 仍可用', (tester) async {
@@ -106,6 +111,91 @@ void main() {
   });
 
   group('正常路径', () {
+    testWidgets('首次添加失败后保留表单，重试成功后才启用 Provider', (tester) async {
+      final retryStore = _RetryProviderStore();
+      addTearDown(retryStore.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: retryStore.themeController,
+            child: ProvidersPage(providersState: retryStore),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final previousProviderId = retryStore.activeProviderId;
+      await tester.tap(find.widgetWithText(OxButton, '添加 Provider'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Ollama'));
+      await tester.pumpAndSettle();
+      final name = find.widgetWithText(OxTextField, '名称');
+      await tester.ensureVisible(name);
+      await tester.enterText(name, '本地测试');
+      final submit = find.widgetWithText(OxButton, '添加并启用');
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(tester.widget<OxButton>(submit).busy, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(submit, findsOneWidget);
+      expect(retryStore.visibleProviders, isEmpty);
+
+      retryStore.firstSave.complete(false);
+      await tester.pumpAndSettle();
+      expect(find.text('保存失败，请重试。'), findsOneWidget);
+      expect(tester.widget<OxTextField>(name).controller!.text, '本地测试');
+      expect(retryStore.activeProviderId, previousProviderId);
+
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(submit, findsNothing);
+      expect(retryStore.visibleProviders.single.name, '本地测试');
+      expect(retryStore.activeProviderId, 'ollama_local');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('更新同一预设地址时保留密钥，切换地址后需要重新填写', (tester) async {
+      const fixtureKey = 'fixture-token';
+      final saved = store.providers
+          .firstWhere((p) => p.id == 'deepseek')
+          .copyWith(apiKey: fixtureKey, userAdded: true);
+      store.upsertProvider(saved);
+      await pump(tester);
+
+      final add = find.widgetWithText(OxButton, '添加');
+      final update = find.widgetWithText(OxButton, '更新并启用');
+      Future<void> submit() async {
+        await tester.ensureVisible(update);
+        await tester.pumpAndSettle();
+        await tester.tap(update);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(find.text('留空会保留已保存的密钥'), findsOneWidget);
+      await submit();
+      expect(store.visibleProviders.single.apiKey, fixtureKey);
+
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      final endpoint = find.widgetWithText(OxTextField, 'Base URL').last;
+      await tester.ensureVisible(endpoint);
+      await tester.enterText(endpoint, 'https://example.com/v1');
+      await tester.pumpAndSettle();
+      expect(find.text('留空会保留已保存的密钥'), findsNothing);
+      await submit();
+      expect(store.visibleProviders.single.endpoint, 'https://example.com/v1');
+      expect(store.visibleProviders.single.apiKey, isEmpty);
+    });
+
     testWidgets('有 Provider 时正常渲染', (tester) async {
       store.upsertProvider(store.providers.first.copyWith(userAdded: true));
       await pump(tester);
@@ -139,4 +229,16 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+}
+
+class _RetryProviderStore extends OxAppProviders {
+  final firstSave = Completer<bool>();
+  bool _attempted = false;
+
+  @override
+  Future<bool> saveProvider(OxProviderConfig config) {
+    if (_attempted) return super.saveProvider(config);
+    _attempted = true;
+    return firstSave.future;
+  }
 }

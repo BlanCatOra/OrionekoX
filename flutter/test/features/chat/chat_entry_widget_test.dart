@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/session_settings_page.dart';
 import 'package:orionekox/main.dart';
 
@@ -75,6 +77,40 @@ void main() {
       final reloaded = OxPersistenceService(filePath: stateFilePath).loadSync();
       final savedSessions = reloaded['chatSessions'] as List<dynamic>;
       expect(savedSessions.first['modelOverride'], equals('deepseek-reasoner'));
+    });
+
+    testWidgets('现有会话设置保存当前 Harness 的记忆授权', (tester) async {
+      final persistence = OxPersistenceService(filePath: stateFilePath);
+      final providers = OxAppProviders(persistence: persistence);
+      providers.upsertAgent(const OxAgentSummary(
+        id: 'test-agent',
+        name: 'Test Agent',
+        harness: 'codex',
+        harnessEndpoint: 'http://127.0.0.1:8000',
+      ));
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        seedInitialDemo: false,
+      )..createSession('Harness conversation', agentId: 'test-agent');
+      addTearDown(() {
+        runtime.dispose();
+        providers.dispose();
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: SessionSettingsPage(providers: providers, runtime: runtime),
+      ));
+      expect(runtime.effectiveMemoryScope(runtime.activeSession), OxHarnessMemoryScope.off);
+      final option = find.text('仅本会话');
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect(runtime.effectiveMemoryScope(runtime.activeSession), OxHarnessMemoryScope.session);
+      final state = persistence.loadSync();
+      final saved = (state['chatSessions'] as List).firstWhere(
+        (session) => session['id'] == runtime.activeSessionId,
+      );
+      expect(saved['memoryScope'], 'session');
+      expect(saved['memoryBinding'], isNotEmpty);
     });
   });
 }

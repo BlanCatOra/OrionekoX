@@ -76,6 +76,7 @@ class _AgentTemplatePageState extends State<AgentTemplatePage> {
               providerId: source.providerId,
               model: source.model,
               systemPrompt: source.systemPrompt,
+              promptModules: source.promptModules,
               harness: source.harness,
               harnessEndpoint: source.harnessEndpoint,
               harnessAuthType: source.harnessAuthType,

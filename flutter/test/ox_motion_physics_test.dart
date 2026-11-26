@@ -364,6 +364,41 @@ void main() {
       expect(end.extent, base);
     });
 
+    testWidgets('液态指示器变更目标时保留当前几何并收敛到新位置', (tester) async {
+      var target = 0.0;
+      var span = const OxLiquidSpan(start: 0, extent: 54);
+      late StateSetter update;
+      await tester.pumpWidget(
+        wrap(
+          StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return OxLiquidIndicator(
+                targetStart: target,
+                baseExtent: 54,
+                builder: (context, current) {
+                  span = current;
+                  return const SizedBox.shrink();
+                },
+              );
+            },
+          ),
+        ),
+      );
+      update(() => target = 120);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 105));
+      final moving = span;
+      expect(moving.extent, greaterThan(54));
+      update(() => target = 30);
+      await tester.pump();
+      expect(span.start, closeTo(moving.start, 0.05));
+      expect(span.extent, closeTo(moving.extent, 0.05));
+      await tester.pumpAndSettle();
+      expect(span.start, 30);
+      expect(span.extent, 54);
+    });
+
     testWidgets('OxLiquidTabBar 切换选中项流畅回调', (tester) async {
       var index = 0;
       await tester.pumpWidget(

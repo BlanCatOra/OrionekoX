@@ -18,11 +18,16 @@ class OxHarnessService {
         _transport = transport ?? OxHarnessTransport();
 
   /// 用应用私有目录建立服务，会话记录落在 `<root>/oxharness/`。
-  factory OxHarnessService.withRoot(Directory root, {Directory? staging}) {
+  factory OxHarnessService.withRoot(
+    Directory root, {
+    Directory? staging,
+    OxHarnessTransport? transport,
+  }) {
     final harnessRoot =
         Directory('${root.path}${Platform.pathSeparator}oxharness');
     return OxHarnessService(
       store: OxHarnessFileConversationStore(harnessRoot),
+      transport: transport,
       stagingDirectory: staging ??
           Directory(
             '${root.path}${Platform.pathSeparator}ox-harness-upload-staging',
@@ -35,18 +40,36 @@ class OxHarnessService {
   /// 状态文件位于 `<root>/orionekox_state.json`，因此取其父目录作为根：
   /// Android 上是原生 filesDir，桌面端是标准用户数据目录，测试可注入
   /// 隔离目录。路径解析失败时退回系统临时目录，服务仍可用但记录不跨重启。
-  factory OxHarnessService.fromStatePath(String stateFilePath) {
+  factory OxHarnessService.fromStatePath(
+    String stateFilePath, {
+    OxHarnessTransport? transport,
+  }) {
     final trimmed = stateFilePath.trim();
     if (trimmed.isEmpty) {
-      return OxHarnessService.withRoot(Directory.systemTemp);
+      return OxHarnessService.withRoot(
+        Directory.systemTemp,
+        transport: transport,
+      );
     }
     final file = File(trimmed);
     final root = file.parent;
-    return OxHarnessService.withRoot(root);
+    return OxHarnessService.withRoot(root, transport: transport);
   }
 
   final OxHarnessConversationStore _store;
   final OxHarnessTransport _transport;
+
+  Future<void> decidePermission(
+    OxHarnessConnectionConfig config, {
+    required String sessionId,
+    required String approvalId,
+    required bool allow,
+  }) => _transport.decidePermission(
+    config,
+    sessionId: sessionId,
+    approvalId: approvalId,
+    allow: allow,
+  );
 
   /// 附件暂存目录；为空时附件上传会明确失败，不会静默跳过。
   final Directory? stagingDirectory;

@@ -98,8 +98,9 @@ void main() {
       expect(t.rowMinHeight, greaterThanOrEqualTo(48.0));
     });
 
-    test('已知未消费的圆角令牌清单不变', () {
-      const knownDead = <String>['xxl', 'capsule', 'pill', 'panel', 'sheet'];
+    test('抽屉消费面板圆角令牌，其余预留圆角保持未消费', () {
+      expect(consumedFields(const ['panel'], prefix: 'radius'), contains('panel'));
+      const knownDead = <String>['xxl', 'capsule', 'pill', 'sheet'];
       final consumed = consumedFields(knownDead, prefix: 'radius');
       final stillDead = knownDead.where((f) => !consumed.contains(f)).toList();
       expect(

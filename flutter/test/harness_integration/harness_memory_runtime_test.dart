@@ -1,0 +1,459 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+void main() {
+  const timeout = Duration(seconds: 5);
+  late Directory directory;
+  late HttpServer server;
+  late OxAppProviders providers;
+  late OxChatRuntimeController runtime;
+  late OxHarnessService service;
+  late OxAgentSummary agent;
+  late List<({String bridge, Map<String, dynamic> body})> turns;
+  late List<Map<String, dynamic>> creations;
+  late int healthCount;
+  Object? advertisedVersion;
+  Completer<void>? healthReached;
+  Completer<void>? releaseHealth;
+  Completer<void>? createReached;
+  Completer<void>? releaseCreate;
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('harness_memory_');
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    service = OxHarnessService.withRoot(directory);
+    providers = OxAppProviders(
+      persistence: OxPersistenceService(
+        filePath: '${directory.path}/state.json',
+      ),
+      harnessService: service,
+    )..ensureBuiltinTools();
+    runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    final endpoint = 'http://127.0.0.1:${server.port}';
+    agent = OxAgentSummary(
+      id: 'a',
+      name: 'First agent',
+      harness: 'codex',
+      harnessEndpoint: endpoint,
+      harnessAuthType: 'none',
+    );
+    providers.upsertAgent(agent);
+    providers.upsertAgent(
+      OxAgentSummary(
+        id: 'b',
+        name: 'Second agent',
+        harness: 'codex',
+        harnessEndpoint: endpoint,
+        harnessAuthType: 'none',
+      ),
+    );
+    runtime.createSession('First conversation', agentId: agent.id);
+    turns = [];
+    creations = [];
+    healthCount = 0;
+    advertisedVersion = 1;
+    healthReached = null;
+    releaseHealth = null;
+    createReached = null;
+    releaseCreate = null;
+    server.listen((request) async {
+      final response = request.response;
+      final path = request.uri.path;
+      final raw = await utf8.decoder.bind(request).join();
+      final body = raw.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(raw) as Map<String, dynamic>;
+      if (path == '/v1/health') {
+        healthCount++;
+        healthReached?.complete();
+        await releaseHealth?.future;
+        response.headers.contentType = ContentType.json;
+        response.write(
+          jsonEncode({
+            'version': 'test',
+            'memory_context': ?advertisedVersion,
+            'harnesses': {
+              'codex': {'found': true},
+            },
+          }),
+        );
+      } else if (path == '/v1/sessions') {
+        creations.add(body);
+        createReached?.complete();
+        await releaseCreate?.future;
+        response.statusCode = 201;
+        response.headers.contentType = ContentType.json;
+        response.write(
+          jsonEncode({
+            'session': {
+              'session_id':
+                  'oxs_${creations.length.toString().padLeft(16, '0')}',
+            },
+          }),
+        );
+      } else if (path.endsWith('/turns')) {
+        final bridge = request.uri.pathSegments[2];
+        turns.add((bridge: bridge, body: body));
+        response.headers.contentType = ContentType(
+          'application',
+          'x-ndjson',
+          charset: 'utf-8',
+        );
+        response.writeln(
+          jsonEncode({
+            'type': 'done',
+            'session_id': bridge,
+            'text': 'completed',
+          }),
+        );
+      } else {
+        response.statusCode = 404;
+      }
+      await response.close();
+    });
+  });
+
+  tearDown(() async {
+    if (releaseHealth case final latch? when !latch.isCompleted) {
+      latch.complete();
+    }
+    if (releaseCreate case final latch? when !latch.isCompleted) {
+      latch.complete();
+    }
+    runtime.dispose();
+    providers.dispose();
+    await server.close(force: true);
+    await directory.delete(recursive: true);
+  });
+
+  Future<void> send(
+    String query, {
+    String? owner,
+    String delivery = 'sent',
+  }) async {
+    final origin = owner ?? runtime.activeSessionId;
+    final result = Completer<OxChatMessage>();
+    final previous = runtime.messagesOf(origin).lastOrNull;
+    void observe() {
+      final message = runtime.messagesOf(origin).lastOrNull;
+      if (message != null &&
+          !identical(message, previous) &&
+          !message.isUser &&
+          message.deliveryState == delivery &&
+          !result.isCompleted) {
+        result.complete(message);
+      }
+    }
+
+    runtime.addListener(observe);
+    try {
+      expect(await runtime.sendMessageWithActiveConfig(query), isTrue);
+      await result.future.timeout(timeout);
+    } finally {
+      runtime.removeListener(observe);
+    }
+  }
+
+  void put(
+    String id,
+    String body, {
+    String agentId = 'a',
+    String sessionId = '',
+    String turnId = '',
+    OxMemoryLayer layer = OxMemoryLayer.l2,
+  }) {
+    providers.memoryStore.upsert(
+      OxMemoryRecord(
+        id: id,
+        agentId: agentId,
+        layer: layer,
+        content: body,
+        sourceSession: sessionId,
+        sourceTurnId: turnId,
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> records(Map<String, dynamic> body) =>
+      ((body['memory_context'] as Map?)?['records'] as List? ?? [])
+          .cast<Map<String, dynamic>>();
+
+  List<Object?> memoryIds(Map<String, dynamic> body) =>
+      records(body).map((record) => record['id']).toList();
+
+  test('会话默认关闭，手动授权只发送同会话同 Agent 的相关原文', () async {
+    final owner = runtime.activeSessionId;
+    put('a-local', 'harbor location', sessionId: owner);
+    put('a-wide', 'harbor calendar');
+    put('b', 'harbor other owner', agentId: 'b');
+    put(
+      'profile',
+      'harbor private profile',
+      sessionId: owner,
+      layer: OxMemoryLayer.l3,
+    );
+    await send('harbor');
+    expect(healthCount, 0);
+    expect(turns.single.body, isNot(contains('memory_context')));
+
+    final firstUser = runtime.messagesOf(owner).first.id;
+    put(
+      'raw',
+      'raw harbor exchange',
+      sessionId: owner,
+      turnId: firstUser,
+      layer: OxMemoryLayer.l0,
+    );
+    put('duplicate', 'completed', sessionId: owner);
+    put(
+      'lost',
+      'harbor obsolete source',
+      sessionId: owner,
+      turnId: 'deleted-turn',
+    );
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+    providers.setAgent('b');
+    await send('harbor completed');
+    expect(healthCount, 1);
+    expect(memoryIds(turns.last.body).toSet(), {'a-local', 'raw'});
+    expect(
+      records(turns.last.body)
+          .where((record) => record['id'] == 'raw')
+          .single['layer'],
+      'l0',
+    );
+    expect(creations.single['system'], isNot(contains('harbor location')));
+
+    await send('harbor completed');
+    expect(turns.last.bridge, turns[1].bridge);
+    expect(turns.last.body, isNot(contains('memory_context')));
+    final conversation = await service.sessions.read(
+      owner,
+      providers.resolveHarnessConfig(agent),
+    );
+    expect(
+      jsonEncode(conversation.toJson()),
+      isNot(contains('harbor location')),
+    );
+  });
+
+  test('跨会话范围只读当前 Agent，删除记录或关闭后不续用旧的桥接', () async {
+    final owner = runtime.activeSessionId;
+    runtime.createSession('Other conversation', agentId: 'a');
+    final other = runtime.activeSessionId;
+    runtime.switchSession(owner);
+    put('own', 'orchard location', sessionId: owner);
+    put('other', 'orchard other conversation', sessionId: other);
+    put('other-agent', 'orchard second agent', agentId: 'b');
+    put('unrelated', 'lighthouse schedule');
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+    await send('orchard');
+    expect(memoryIds(turns.last.body).toSet(), {'own', 'other'});
+    final firstBridge = turns.last.bridge;
+
+    providers.memoryStore.remove('a', 'other', OxMemoryLayer.l2);
+    await send('orchard');
+    expect(turns.last.bridge, isNot(firstBridge));
+    expect(memoryIds(turns.last.body), ['own']);
+    final secondBridge = turns.last.bridge;
+
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.off),
+      isTrue,
+    );
+    await send('orchard');
+    expect(turns.last.bridge, isNot(secondBridge));
+    expect(turns.last.body, isNot(contains('memory_context')));
+    expect(turns.last.body['text'], isNot(contains('orchard location')));
+    expect(turns.last.body['text'], isNot(contains('other conversation')));
+  });
+
+  test('桥接未确认能力时只发聊天并提示，停用读取工具时不探测或外发', () async {
+    final owner = runtime.activeSessionId;
+    put('own', 'orchard location');
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+    advertisedVersion = true;
+    await send('orchard');
+    expect(healthCount, 1);
+    expect(turns.single.body, isNot(contains('memory_context')));
+    expect(runtime.harnessMemoryNotice, contains('本轮未共享记忆'));
+
+    providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.deny);
+    advertisedVersion = 1;
+    await send('orchard');
+    expect(healthCount, 1);
+    expect(turns.last.body, isNot(contains('memory_context')));
+    expect(runtime.harnessMemoryNotice, contains('记忆读取权限未开放'));
+  });
+
+  test('准备期间切到其他 Agent 的会话，仍从实际发起会话取记忆', () async {
+    final owner = runtime.activeSessionId;
+    runtime.createSession('Second conversation', agentId: 'b');
+    final other = runtime.activeSessionId;
+    runtime.switchSession(owner);
+    put('first', 'harbor first agent', sessionId: owner);
+    put('second', 'harbor second agent', agentId: 'b', sessionId: other);
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+
+    healthReached = Completer<void>();
+    releaseHealth = Completer<void>();
+    final pending = send('harbor', owner: owner);
+    await healthReached!.future.timeout(timeout);
+    runtime.switchSession(other);
+    releaseHealth!.complete();
+    await pending;
+    expect(runtime.activeSessionId, other);
+    expect(memoryIds(turns.single.body), ['first']);
+    expect(runtime.messagesOf(other), isEmpty);
+  });
+
+  test('已选内容在建会话时被删除，产生零次轮次请求', () async {
+    final owner = runtime.activeSessionId;
+    put('own', 'harbor location', sessionId: owner);
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+    createReached = Completer<void>();
+    releaseCreate = Completer<void>();
+    final pending = send('harbor', delivery: 'failed');
+    await createReached!.future.timeout(timeout);
+    providers.memoryStore.remove('a', 'own', OxMemoryLayer.l2);
+    releaseCreate!.complete();
+    await pending;
+    expect(turns, isEmpty);
+    expect(runtime.lastErrorMessage, contains('请重新发送'));
+  });
+
+  test('会话授权重启后持续生效，改绑助手须重新授权', () async {
+    final owner = runtime.activeSessionId;
+    put('first', 'harbor first agent', sessionId: owner);
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+    final second = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(second.dispose);
+    expect(second.activeSessionId, owner);
+    expect(
+      second.effectiveMemoryScope(second.activeSession),
+      OxHarnessMemoryScope.session,
+    );
+
+    await send('harbor');
+    final firstBridge = turns.single.bridge;
+    runtime.updateActiveSessionBinding(agentId: 'b');
+    put('second', 'harbor second agent', agentId: 'b', sessionId: owner);
+    expect(
+      runtime.effectiveMemoryScope(runtime.activeSession),
+      OxHarnessMemoryScope.off,
+    );
+    await send('harbor');
+    expect(turns.last.bridge, isNot(firstBridge));
+    expect(turns.last.body, isNot(contains('memory_context')));
+  });
+
+  test('中文召回片段符合 UTF-8 字节数与条数限制', () {
+    final selected = OxHarnessMemory.select(
+      agentId: 'a',
+      sessionId: 's_local',
+      scope: OxHarnessMemoryScope.agent,
+      query: '请问照明方案是什么',
+      records: [
+        for (var i = 0; i < 10; i++)
+          OxMemoryRecord(
+            id: 'note_$i',
+            layer: OxMemoryLayer.l2,
+            content: '照明方案$i ${'数据' * 2000}',
+            agentId: 'a',
+          ),
+      ],
+      allowedTurns: const {'s_local': {}},
+      conversationText: const {},
+    );
+    final sizes = selected.excerpts.map(
+      (record) => utf8.encode(record.content).length,
+    );
+    expect(sizes, isNotEmpty);
+    expect(sizes.length, lessThanOrEqualTo(8));
+    expect(sizes, everyElement(lessThanOrEqualTo(6000)));
+    expect(sizes.reduce((a, b) => a + b), lessThanOrEqualTo(16000));
+    expect(selected.excerpts.first.content, contains('照明方案'));
+  });
+
+  test('容器连接在能力探测后更换凭据时不发送已选记忆', () async {
+    var resolutions = 0;
+    String? error;
+    final transport = OxHarnessTransport(
+      resolveContainer: () async => (
+        endpoint: 'http://127.0.0.1:${server.port}',
+        token: resolutions++ == 0 ? 'initial-connection' : 'next-connection',
+      ),
+    );
+    final selected = OxHarnessMemory.select(
+      agentId: 'a',
+      sessionId: 's_local',
+      scope: OxHarnessMemoryScope.agent,
+      query: 'harbor',
+      records: const [
+        OxMemoryRecord(
+          id: 'note',
+          layer: OxMemoryLayer.l2,
+          content: 'harbor location',
+          agentId: 'a',
+        ),
+      ],
+      allowedTurns: const {'s_local': {}},
+      conversationText: const {},
+    );
+    final handle = transport.turn(
+      config: const OxHarnessConnectionConfig(
+        harness: 'codex',
+        endpoint: oxContainerHarnessEndpoint,
+      ),
+      sessions: OxHarnessSessions(OxHarnessMemoryConversationStore()),
+      owner: 's_local',
+      userId: 'question',
+      rows: const [
+        OxHarnessHistoryRow(id: 'question', role: 'user', content: 'harbor'),
+      ],
+      callbacks: OxHarnessTurnCallbacks(
+        provideMemory: () => selected,
+        onError: (message) => error = message,
+        onDone: (text, native) => fail('连接已更改，本轮应停止发送'),
+      ),
+    );
+    await handle.done.timeout(timeout);
+    expect(error, contains('桥接连接已更改'));
+    expect(healthCount, 1);
+    expect(turns, isEmpty);
+  });
+}

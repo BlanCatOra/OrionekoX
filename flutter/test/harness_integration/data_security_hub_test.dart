@@ -1,11 +1,13 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/data_security/data_security_hub_page.dart';
 
@@ -119,6 +121,67 @@ void main() {
     expect(find.text('日志导出自动脱敏'), findsOneWidget);
     expect(find.text('导出脱敏配置快照'), findsOneWidget);
     expect(find.textContaining('architect'), findsNothing);
+  });
+
+  testWidgets('从隐私与备份进入 Operit 角色卡选择器，取消后保留 Agent', (tester) async {
+    const channel = MethodChannel('orionekox/file_picker');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    MethodCall? picked;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      picked = call;
+      return <String>[];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final before = providers.agents;
+    await pump(tester, DataSecurityHubPage(providers: providers, runtime: runtime));
+
+    final backups = find.text('备份与导入导出');
+    await tester.ensureVisible(backups);
+    await tester.tap(backups);
+    await tester.pumpAndSettle();
+    final pickRoleFile = find.text('选择角色卡文件');
+    await tester.ensureVisible(pickRoleFile);
+    await tester.tap(pickRoleFile);
+    await tester.pumpAndSettle();
+
+    expect(picked?.method, 'pickOperitRoleDocuments');
+    expect(providers.agents, before);
+    expect(find.text('选择角色卡文件'), findsOneWidget);
+  });
+
+  testWidgets('确认 Operit 角色卡导入后创建 Agent', (tester) async {
+    const channel = MethodChannel('orionekox/file_picker');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => <String>[
+      '{"characterCards":[{"id":"fixture","name":"资料助手",'
+          '"characterSetting":"按来源整理资料。"}]}',
+    ]);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final state = OxAppProviders();
+    addTearDown(state.dispose);
+    await pump(tester, BackupPage(providers: state));
+
+    final pickRoleFile = find.text('选择角色卡文件');
+    await tester.ensureVisible(pickRoleFile);
+    final confirm = find.text('导入角色卡');
+    Future<void> tapAndWait(Finder button, Finder result) async {
+      await tester.runAsync(() async {
+        await tester.tap(button);
+        final start = Stopwatch()..start();
+        while (result.evaluate().isEmpty && start.elapsed < const Duration(seconds: 3)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(result, findsOneWidget);
+    }
+
+    await tapAndWait(pickRoleFile, confirm);
+    expect(state.agents.where((agent) => agent.name == '资料助手'), isEmpty);
+
+    await tapAndWait(confirm, find.text('已新增 1 个 Agent，跳过 0 张角色卡'));
+    expect(state.agents.singleWhere((a) => a.name == '资料助手').systemPrompt, '按来源整理资料。');
   });
 
   testWidgets('备份冲突无真实来源时为空', (tester) async {

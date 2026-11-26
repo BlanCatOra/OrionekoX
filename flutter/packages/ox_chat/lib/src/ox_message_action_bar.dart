@@ -11,7 +11,7 @@ class OxMessageQuickAction {
 
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 }
 
 /// 助手消息底部微交互工具栏。
@@ -52,7 +52,10 @@ class OxMessageActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final baseLabel = (labelStyle.fontSize ?? 12.0).clamp(11.0, 17.0);
     final actionFontSize = (baseLabel * 0.96).clamp(11.0, 16.5);
-    final metaFontSize = ((monoStyle.fontSize ?? 12.0) * 0.88).clamp(10.5, 15.0);
+    final metaFontSize = ((monoStyle.fontSize ?? 12.0) * 0.88).clamp(
+      10.5,
+      15.0,
+    );
     final iconSize = (actionFontSize * 1.18).clamp(13.5, 18.0);
 
     return Wrap(
@@ -97,7 +100,11 @@ class OxMessageActionBar extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Icon(Icons.check_rounded, size: iconSize, color: successColor),
+                  Icon(
+                    Icons.check_rounded,
+                    size: iconSize,
+                    color: successColor,
+                  ),
                   const SizedBox(width: 4),
                   Text(
                     copiedLabel,
@@ -117,21 +124,33 @@ class OxMessageActionBar extends StatelessWidget {
             onTap: action.onTap,
             child: Semantics(
               button: true,
+              enabled: action.onTap != null,
               label: action.label,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 36),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 6,
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Icon(action.icon, size: iconSize, color: foregroundColor),
+                      Icon(
+                        action.icon,
+                        size: iconSize,
+                        color: action.onTap == null
+                            ? foregroundColor.withValues(alpha: 0.52)
+                            : foregroundColor,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         action.label,
                         style: labelStyle.copyWith(
                           fontSize: actionFontSize,
-                          color: foregroundColor,
+                          color: action.onTap == null
+                              ? foregroundColor.withValues(alpha: 0.52)
+                              : foregroundColor,
                         ),
                       ),
                     ],
@@ -140,7 +159,8 @@ class OxMessageActionBar extends StatelessWidget {
               ),
             ),
           ),
-        if (timestampLabel.isNotEmpty || (metaLabel != null && metaLabel!.isNotEmpty))
+        if (timestampLabel.isNotEmpty ||
+            (metaLabel != null && metaLabel!.isNotEmpty))
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
             child: Text(
@@ -151,9 +171,7 @@ class OxMessageActionBar extends StatelessWidget {
               style: monoStyle.copyWith(
                 fontSize: metaFontSize,
                 color: foregroundColor,
-                fontFeatures: const <FontFeature>[
-                  FontFeature.tabularFigures(),
-                ],
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
               ),
             ),
           ),

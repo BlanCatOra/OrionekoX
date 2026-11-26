@@ -67,6 +67,10 @@ class OxContainerRuntime(private val context: Context) {
     @Volatile
     private var persistentShellReader: Thread? = null
 
+    private val harnessBridge = OxContainerHarnessBridge(
+        context, ::rootfsDir, ::harnessProcessBuilder,
+    )
+
     // ---------------------------------------------------------------- 通道
 
     /** 处理 Dart 侧 `orionekox/container` 通道调用。 */
@@ -90,6 +94,14 @@ class OxContainerRuntime(private val context: Context) {
             "stop" -> result.success(stop())
             "isRunning" -> result.success(isRunning())
             "diagnostics" -> result.success(diagnostics())
+            "ensureHarnessBridge" -> Thread {
+                val outcome = when {
+                    released.get() -> mapOf("error" to "容器运行时已释放")
+                    !isRootfsReady() || !isProotAvailable() -> mapOf("error" to "请先安装 Ubuntu 容器")
+                    else -> harnessBridge.ensureStarted()
+                }
+                mainHandler.post { result.success(outcome) }
+            }.start()
             "runCommand" -> {
                 if (released.get()) {
                     result.success(
@@ -811,6 +823,7 @@ class OxContainerRuntime(private val context: Context) {
     /** 释放运行时持有的全部后台进程与安装状态。 */
     fun release() {
         released.set(true)
+        harnessBridge.close()
         cancelInstall()
         stop()
         val snapshot = synchronized(processLock) {
@@ -821,6 +834,27 @@ class OxContainerRuntime(private val context: Context) {
         for (proc in snapshot) {
             terminateProcess(proc)
         }
+    }
+
+    private fun harnessProcessBuilder(command: List<String>): ProcessBuilder {
+        return ProcessBuilder(
+            listOf(
+                prootBinary().absolutePath, "--kill-on-exit", "-0", "-r", rootfsDir().absolutePath,
+                "-b", "/dev/null", "-b", "/dev/zero", "-b", "/dev/urandom",
+                "-b", "/dev/tty", "-b", "/dev/pts", "-b", "/proc/self/fd:/proc/self/fd",
+                "-w", "/root",
+            ) + command,
+        ).also { builder ->
+            applyProotEnv(builder)
+            val env = builder.environment()
+            env["PATH"] = "/root/.local/bin:" + env["PATH"]
+        }
+    }
+
+    internal fun ubuntuTerminalBuilder(): ProcessBuilder? {
+        if (released.get() || !isRootfsReady() || !isProotAvailable()) return null
+        val shell = if (File(rootfsDir(), "usr/bin/bash").exists()) "/bin/bash" else "/bin/sh"
+        return harnessProcessBuilder(listOf(shell, "-i"))
     }
 
     /**

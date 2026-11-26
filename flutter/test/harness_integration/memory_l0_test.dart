@@ -7,6 +7,7 @@ void main() {
   setUp(() {
     store = OxMemoryStore();
   });
+  tearDown(() => store.dispose());
 
   group('L0 层级', () {
     test('四层齐全且顺序正确', () {
@@ -18,8 +19,11 @@ void main() {
 
     test('fromKey 还原 L0', () {
       expect(OxMemoryLayer.fromKey('L0'), OxMemoryLayer.l0);
-      expect(OxMemoryLayer.fromKey('l0'), OxMemoryLayer.l1,
-          reason: '大小写不匹配时回退 L1');
+      expect(
+        OxMemoryLayer.fromKey('l0'),
+        OxMemoryLayer.l1,
+        reason: '大小写不匹配时回退 L1',
+      );
     });
   });
 
@@ -101,6 +105,13 @@ void main() {
       );
       final derived = store.recordsOf('a1').firstWhere((r) => r.id == 'm1');
       expect(store.sourceOf('a1', derived)?.content, contains('原始对话'));
+      store.appendL0(
+        agentId: 'a1',
+        turnId: 't2',
+        content: '同会话中的另一轮',
+        sourceSession: 's1',
+      );
+      expect(store.sourceOf('a1', derived), isNull);
     });
 
     test('找不到来源时返回 null，不猜测', () {
@@ -114,6 +125,35 @@ void main() {
       );
       final derived = store.recordsOf('a1').first;
       expect(store.sourceOf('a1', derived), isNull);
+    });
+
+    test('指定轮次缺失或属于其他会话时不返回同会话的任意原文', () {
+      store.appendL0(
+        agentId: 'a1',
+        turnId: 't1',
+        sourceSession: 's1',
+        content: 'session one',
+      );
+      store.appendL0(
+        agentId: 'a1',
+        turnId: 't2',
+        sourceSession: 's2',
+        content: 'session two',
+      );
+      const derived = OxMemoryRecord(
+        id: 'note',
+        layer: OxMemoryLayer.l2,
+        content: 'derived',
+        sourceSession: 's1',
+        sourceTurnId: 'missing',
+        agentId: 'a1',
+      );
+      expect(store.sourceOf('a1', derived), isNull);
+      expect(
+        store.sourceOf('a1', derived.copyWith(sourceTurnId: 't2')),
+        isNull,
+      );
+      expect(store.sourceOf('a1', derived.copyWith(agentId: 'a2')), isNull);
     });
   });
 

@@ -1,0 +1,235 @@
+import 'dart:convert';
+
+import 'ox_memory_record.dart';
+
+/// 记忆 Markdown 的导出和索引重建共用同一套记录格式。
+abstract final class OxMemoryMarkdownCodec {
+  static const _header = '<!-- OrionekoX memory v2 -->';
+  static const _libraryHeader = '<!-- OrionekoX memory library v1 -->';
+  static const _libraryFooter = '<!-- End of OrionekoX memory library -->';
+  static final _importHeader = RegExp(
+    r'^<!-- Applied import: ([a-zA-Z0-9_-]+) -->$',
+  );
+  static final _legacyLayer = RegExp(r'^L\d+$');
+
+  static String encode(Iterable<OxMemoryRecord> records) {
+    if (records.isEmpty) return '';
+    final output = StringBuffer()
+      ..writeln(_header)
+      ..writeln();
+    _encodeRecords(output, records, includeAgent: false);
+    return output.toString();
+  }
+
+  static String encodeLibrary(
+    Iterable<OxMemoryRecord> records, {
+    String? appliedImportId,
+  }) {
+    final output = StringBuffer()..writeln(_libraryHeader);
+    if (appliedImportId != null) {
+      output.writeln('<!-- Applied import: $appliedImportId -->');
+    }
+    output.writeln();
+    _encodeRecords(output, records, includeAgent: true);
+    output.writeln(_libraryFooter);
+    return output.toString();
+  }
+
+  static void _encodeRecords(
+    StringBuffer output,
+    Iterable<OxMemoryRecord> records, {
+    required bool includeAgent,
+  }) {
+    for (final record in records) {
+      output.writeln('## ${_encodeField(record.id)}');
+      if (includeAgent) {
+        output.writeln('- Agent: ${_encodeField(record.agentId)}');
+      }
+      if (record.sourceSession.isNotEmpty) {
+        output.writeln('- Source: ${_encodeField(record.sourceSession)}');
+      }
+      if (record.sourceTurnId.isNotEmpty) {
+        output.writeln('- Turn: ${_encodeField(record.sourceTurnId)}');
+      }
+      if (record.updatedAt.isNotEmpty) {
+        output.writeln('- Updated: ${_encodeField(record.updatedAt)}');
+      }
+      output.writeln('- Layer: ${record.layer.key}');
+      output.writeln();
+      for (final line in record.content.split('\n')) {
+        output.writeln('    $line');
+      }
+      output.writeln();
+    }
+  }
+
+  static ({List<OxMemoryRecord> records, String? appliedImportId})
+  decodeLibrary(String source) {
+    final normalized = source.startsWith('$_libraryHeader\r\n')
+        ? source.replaceAll('\r\n', '\n')
+        : source;
+    if (!normalized.startsWith('$_libraryHeader\n') ||
+        !normalized.endsWith('\n$_libraryFooter\n')) {
+      throw const FormatException('记忆文件缺少完整的记录边界');
+    }
+    final lines = normalized.split('\n');
+    return (
+      records: _decodeLines(lines, versioned: true),
+      appliedImportId: _importHeader.firstMatch(lines[1])?.group(1),
+    );
+  }
+
+  /// 读取带缩进正文的记录及旧版单行条目。
+  static List<OxMemoryRecord> decode(
+    String agentId,
+    String source, {
+    String fallbackId = '',
+    String fallbackSource = '',
+  }) {
+    final versioned =
+        source.startsWith('$_header\n') || source.startsWith('$_header\r\n');
+    final lines =
+        (!versioned || source.startsWith('$_header\r\n')
+                ? source.replaceAll('\r\n', '\n')
+                : source)
+            .split('\n');
+    return _decodeLines(
+      lines,
+      agentId: agentId,
+      versioned: versioned,
+      fallbackId: fallbackId,
+      fallbackSource: fallbackSource,
+    );
+  }
+
+  static List<OxMemoryRecord> _decodeLines(
+    List<String> lines, {
+    String? agentId,
+    required bool versioned,
+    String fallbackId = '',
+    String fallbackSource = '',
+  }) {
+    final records = <OxMemoryRecord>[];
+    final body = <String>[];
+    final inline = <(OxMemoryLayer, String)>[];
+    var pendingBlankLines = 0;
+    var id = versioned ? '' : fallbackId;
+    var sourceSession = versioned ? '' : fallbackSource;
+    var sourceTurnId = '';
+    var updatedAt = '';
+    var layer = OxMemoryLayer.l1;
+    var recordAgent = agentId;
+    var hasLayer = false;
+
+    void addRecord(OxMemoryLayer layer, String content) {
+      records.add(
+        OxMemoryRecord(
+          id: id,
+          layer: layer,
+          content: content,
+          sourceSession: sourceSession,
+          sourceTurnId: sourceTurnId,
+          agentId: recordAgent!,
+          updatedAt: updatedAt,
+        ),
+      );
+    }
+
+    void flush() {
+      if (id.isNotEmpty) {
+        if (agentId == null &&
+            (recordAgent == null || !hasLayer || body.isEmpty)) {
+          throw const FormatException('记忆记录缺少归属、层级或正文');
+        }
+        for (final (inlineLayer, content) in inline) {
+          addRecord(inlineLayer, content);
+        }
+        final content = body.join('\n');
+        if (body.isNotEmpty && (versioned || content.trim().isNotEmpty)) {
+          addRecord(layer, content);
+        }
+      }
+      inline.clear();
+      body.clear();
+      pendingBlankLines = 0;
+    }
+
+    for (final raw in lines) {
+      if (raw.startsWith('    ')) {
+        body.addAll(List<String>.filled(pendingBlankLines, ''));
+        body.add(raw.substring(4));
+        pendingBlankLines = 0;
+        continue;
+      }
+
+      final line = raw.trimLeft();
+      if (line.startsWith('## ')) {
+        flush();
+        final heading = line.substring(3).trim();
+        id = versioned ? _decodeField(heading) : heading.split(' ').first;
+        if (agentId == null && id.isEmpty) {
+          throw const FormatException('记忆记录缺少标识');
+        }
+        sourceSession = versioned ? '' : fallbackSource;
+        sourceTurnId = '';
+        updatedAt = '';
+        layer = OxMemoryLayer.l1;
+        recordAgent = agentId;
+        hasLayer = false;
+        continue;
+      }
+      if (line.isEmpty && !versioned && body.isNotEmpty) {
+        // 旧版的正文空行与记录分隔行都未缩进。
+        pendingBlankLines++;
+        continue;
+      }
+      if (!line.startsWith('- ')) continue;
+      final colon = line.indexOf(':', 2);
+      if (colon < 0) continue;
+      final key = line.substring(2, colon).trim();
+      final rawValue = line.substring(colon + 1).trim();
+      final value = versioned ? _decodeField(rawValue) : rawValue;
+      switch (key) {
+        case 'Agent':
+          if (agentId == null) recordAgent = value;
+        case 'Source':
+          sourceSession = value;
+        case 'Turn':
+          sourceTurnId = value;
+        case 'Updated':
+          updatedAt = value;
+        case 'Layer':
+          layer = OxMemoryLayer.fromKey(value);
+          hasLayer = layer.key == value;
+        default:
+          if (!versioned && _legacyLayer.hasMatch(key) && value.isNotEmpty) {
+            inline.add((OxMemoryLayer.fromKey(key), value));
+          }
+      }
+    }
+    flush();
+    return records;
+  }
+
+  static String _encodeField(String value) {
+    if (value.trim() == value &&
+        !value.startsWith('"') &&
+        !value.contains('\n') &&
+        !value.contains('\r')) {
+      return value;
+    }
+    return jsonEncode(value);
+  }
+
+  static String _decodeField(String value) {
+    if (value.startsWith('"')) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is String) return decoded;
+      } on FormatException {
+        return value;
+      }
+    }
+    return value;
+  }
+}

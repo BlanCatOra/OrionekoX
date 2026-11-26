@@ -22,6 +22,7 @@ class OxHarnessTransport {
     this.uploadReadTimeout = const Duration(seconds: 120),
     this.contextReadTimeout = const Duration(seconds: 20),
     this.stagingDirectory,
+    this.resolveContainer,
   });
 
   final Duration connectTimeout;
@@ -35,6 +36,72 @@ class OxHarnessTransport {
   /// 附件暂存目录；为空时由调用方在发起前提供。
   final Directory? stagingDirectory;
 
+  Future<void> decidePermission(
+    OxHarnessConnectionConfig config, {
+    required String sessionId,
+    required String approvalId,
+    required bool allow,
+  }) async {
+    if (!RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(sessionId) ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(approvalId)) {
+      throw OxHarnessException('审批标识无效');
+    }
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/$sessionId/permissions/$approvalId',
+        'POST',
+        requestReadTimeout,
+        body: {'decision': allow ? 'allow_once' : 'reject'},
+        followRedirects: false,
+      );
+      final raw = await _readAll(response, requestReadTimeout);
+      if (response.statusCode == 409) throw OxHarnessException('审批已结束');
+      final decoded = response.statusCode == 200 ? jsonDecode(raw) : null;
+      if (decoded is! Map || decoded['ok'] != true) {
+        throw OxHarnessException('审批提交失败 HTTP ${response.statusCode}');
+      }
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  final Future<({String endpoint, String token})> Function()? resolveContainer;
+
+  Future<OxHarnessConnectionConfig> _networkConfig(
+    OxHarnessConnectionConfig config,
+    HttpClient client,
+  ) async {
+    if (!config.usesContainer) return config;
+    final resolver = resolveContainer;
+    if (resolver == null) {
+      throw OxHarnessException('当前平台没有 Ubuntu 容器');
+    }
+    final connection = await resolver();
+    final uri = Uri.tryParse(connection.endpoint);
+    if (uri == null ||
+        uri.scheme != 'http' ||
+        uri.host != '127.0.0.1' ||
+        uri.userInfo.isNotEmpty ||
+        !uri.hasPort ||
+        uri.path.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        connection.token.isEmpty) {
+      throw OxHarnessException('Ubuntu 容器返回了无效的桥接地址');
+    }
+    client.findProxy = (_) => 'DIRECT';
+    return config.copyWith(
+      endpoint: connection.endpoint,
+      token: connection.token,
+      authType: 'bearer',
+      keyPool: const <String>[],
+      customHeaders: const <String, String>{},
+    );
+  }
+
   /// 最近一次 done 携带的上下文，按「归属 + 连接指纹」区分。
   final Map<String, Map<String, dynamic>> _lastContext =
       <String, Map<String, dynamic>>{};
@@ -45,7 +112,11 @@ class OxHarnessTransport {
   static const int _maxBodyBytes = 1000000;
 
   /// 探测桥接，并把这次握手实际谈成的能力一起交回。
-  Future<OxHarnessHealthResult> health(OxHarnessConnectionConfig config) async {
+  Future<OxHarnessHealthResult> health(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+    void Function(String)? onConnection,
+  }) async {
     if (!config.isConfigured) {
       return OxHarnessHealthResult(
         ok: false,
@@ -61,9 +132,12 @@ class OxHarnessTransport {
         '/v1/health',
         'GET',
         healthReadTimeout,
+        call: call,
+        followRedirects: call == null,
+        onConnection: onConnection,
       );
       final code = response.statusCode;
-      final raw = await _readAll(response, healthReadTimeout);
+      final raw = await _readAll(response, healthReadTimeout, call: call);
       if (code == 401) {
         return OxHarnessHealthResult(
           ok: false,
@@ -122,8 +196,15 @@ class OxHarnessTransport {
       return OxHarnessHealthResult(
         ok: true,
         message: '桥接 $version · $label $suffix',
-        capability: OxHarnessCapability.ready(config.harness, handshake),
+        capability: OxHarnessCapability.ready(
+          config.harness,
+          handshake,
+          memoryContext:
+              body['memory_context'] is int && body['memory_context'] == 1,
+        ),
       );
+    } on OxHarnessCancelledException {
+      rethrow;
     } catch (error) {
       final message = _describe(error);
       return OxHarnessHealthResult(
@@ -276,14 +357,40 @@ class OxHarnessTransport {
       if (!config.isConfigured) {
         throw OxHarnessException('Harness 桥接地址未配置');
       }
+      final readMemory = callbacks.provideMemory;
+      final initialMemory = readMemory?.call();
+      var memorySupported = false;
+      String? memoryConnection;
+      if (initialMemory?.enabled ?? false) {
+        final capability = await health(
+          config,
+          call: call,
+          onConnection: (binding) => memoryConnection = binding,
+        );
+        memorySupported = capability.capability.memoryContext;
+        if (!memorySupported) {
+          callbacks.onStatus?.call(
+            'memory_unavailable',
+            '当前桥接未确认支持会话记忆，本轮未共享记忆。',
+          );
+        }
+      }
       while (true) {
         call.throwIfCancelled();
+        final latestMemory = readMemory?.call();
+        if (latestMemory?.notice case final notice?) {
+          callbacks.onStatus?.call('memory_unavailable', notice);
+        }
+        final memory = memorySupported
+            ? latestMemory
+            : latestMemory?.withoutSharing();
         final prepared = await sessions.prepare(
           owner: owner,
           config: config,
           rows: rows,
           userId: userId,
           system: system,
+          memory: memory,
         );
         var bridge = prepared.bridge;
         if (bridge.isEmpty) {
@@ -321,7 +428,12 @@ class OxHarnessTransport {
           }
         }
 
-        final body = <String, dynamic>{'text': prepared.prompt, 'timeout': 600};
+        final interactive = const {'agy', 'grok', 'codex'}.contains(config.harness);
+        final body = <String, dynamic>{
+          'text': prepared.prompt,
+          'timeout': 600,
+          if (interactive) 'interactive_permissions': true,
+        };
         final attached = <Map<String, dynamic>>[];
         final historyAttachments = <Map<String, dynamic>>[];
         for (final rowId in prepared.inputRowIds) {
@@ -344,6 +456,11 @@ class OxHarnessTransport {
         if (historyAttachments.isNotEmpty) {
           body['history_attachments'] = historyAttachments;
         }
+        if (prepared.memory.isNotEmpty) {
+          body['memory_context'] = {
+            'records': [for (final record in prepared.memory) record.toJson()],
+          };
+        }
 
         final client = HttpClient()..connectionTimeout = connectTimeout;
         try {
@@ -355,6 +472,26 @@ class OxHarnessTransport {
             turnReadTimeout,
             body: body,
             call: call,
+            followRedirects: !interactive && prepared.memory.isEmpty,
+            beforeBody: memory == null
+                ? null
+                : (binding) {
+                    if (prepared.memory.isNotEmpty &&
+                        binding != memoryConnection) {
+                      throw OxHarnessException(
+                        '桥接连接已更改，本轮未共享记忆。请重新发送。',
+                      );
+                    }
+                    final current = readMemory!.call();
+                    final effective = memorySupported
+                        ? current
+                        : current.withoutSharing();
+                    if (!memory.matches(effective)) {
+                      throw OxHarnessException(
+                        '会话记忆授权或内容已变更，请重新发送。',
+                      );
+                    }
+                  },
           );
           final code = response.statusCode;
           call.throwIfCancelled();
@@ -705,9 +842,12 @@ class OxHarnessTransport {
     final token = call.attachCancelHook(() => client.close(force: true));
     try {
       callbacks.onStatus?.call('uploading', '正在传输附件：${file.name}');
+      final network = await _networkConfig(config, client);
+      call.throwIfCancelled();
       final request = await client.putUrl(
-        Uri.parse('${config.normalizedEndpoint}$path'),
+        Uri.parse('${network.normalizedEndpoint}$path'),
       );
+      if (config.usesContainer) request.followRedirects = false;
       request.headers.set(
         HttpHeaders.contentTypeHeader,
         'application/octet-stream',
@@ -717,7 +857,7 @@ class OxHarnessTransport {
       request.headers.set('X-Ox-Mime', file.mime);
       request.headers.set('X-Ox-Kind', file.kind);
       request.headers.set('X-Ox-Source', file.source);
-      config.authHeaders().forEach(request.headers.set);
+      network.authHeaders().forEach(request.headers.set);
       request.contentLength = file.bytes;
       await request.addStream(staged.openRead());
       final response = await request.close().timeout(uploadReadTimeout);
@@ -762,18 +902,27 @@ class OxHarnessTransport {
     Duration readTimeout, {
     Map<String, dynamic>? body,
     OxHarnessCall? call,
+    bool followRedirects = true,
+    void Function(String)? onConnection,
+    void Function(String)? beforeBody,
   }) async {
-    final uri = Uri.parse('${config.normalizedEndpoint}$path');
     final token = call?.attachCancelHook(() => client.close(force: true));
     try {
+      final network = await _networkConfig(config, client);
+      call?.throwIfCancelled();
+      onConnection?.call(network.memoryBinding);
+      final uri = Uri.parse('${network.normalizedEndpoint}$path');
       final request = await client.openUrl(method, uri);
+      if (config.usesContainer || !followRedirects) request.followRedirects = false;
       request.headers.set(
         HttpHeaders.acceptHeader,
         'application/x-ndjson, application/json',
       );
       request.headers.contentType = ContentType.json;
-      config.authHeaders().forEach(request.headers.set);
+      network.authHeaders().forEach(request.headers.set);
       if (body != null) {
+        call?.throwIfCancelled();
+        beforeBody?.call(network.memoryBinding);
         final encoded = utf8.encode(jsonEncode(body));
         request.contentLength = encoded.length;
         request.add(encoded);
@@ -893,13 +1042,13 @@ class OxHarnessTransport {
   static String _describe(Object error) {
     if (error is OxHarnessException) return error.message;
     if (error is SocketException) {
-      return '无法连接桥接（${error.message}）';
+      return '无法连接 Harness 主机，请检查地址和网络后重试。';
     }
     if (error is TimeoutException) {
       return '桥接请求超时';
     }
     if (error is HttpException) {
-      return '桥接请求失败（${error.message}）';
+      return 'Harness 主机连接中断，请确认主机在线后重试。';
     }
     if (error is FormatException) {
       return '桥接返回内容无法解析（${error.message}）';

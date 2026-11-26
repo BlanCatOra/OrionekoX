@@ -1,161 +1,159 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
+import 'package:sqlite3/sqlite3.dart';
 
-/// 记忆层级。
-///
-/// 与原生 `OxMemoryLayers` 一致的四层：
-/// L0 是原始对话来源（只追加，不被派生记忆覆盖）；
-/// L1 是短期事实，L2 是稳定偏好，L3 是长期画像。
-enum OxMemoryLayer {
-  l0('L0', '原始对话'),
-  l1('L1', '短期事实'),
-  l2('L2', '稳定偏好'),
-  l3('L3', '长期画像');
+import 'ox_memory_markdown_codec.dart';
+import 'ox_memory_markdown_file.dart';
+import 'ox_memory_record.dart';
 
-  const OxMemoryLayer(this.key, this.label);
+export 'ox_memory_markdown_file.dart' show OxMemoryStorageException;
+export 'ox_memory_record.dart';
 
-  final String key;
-  final String label;
+typedef _MemoryRecords = Map<String, List<OxMemoryRecord>>;
+typedef _PendingImport = ({String id, _MemoryRecords records});
 
-  static OxMemoryLayer fromKey(String? key) {
-    for (final l in OxMemoryLayer.values) {
-      if (l.key == key) return l;
-    }
-    return OxMemoryLayer.l1;
-  }
-}
-
-/// 一条记忆记录。
-class OxMemoryRecord {
-  const OxMemoryRecord({
-    required this.id,
-    required this.layer,
-    required this.content,
-    this.sourceSession = '',
-    this.sourceTurnId = '',
-    this.agentId = '',
-    this.updatedAt = '',
-  });
-
-  /// 稳定标识；同一 id + layer 视为同一条记录。
-  final String id;
-
-  /// 所属层级。
-  final OxMemoryLayer layer;
-
-  /// 记忆正文。
-  final String content;
-
-  /// 来源会话标识。
-  final String sourceSession;
-
-  /// 来源 L0 轮次标识；用于回查原始对话。
-  final String sourceTurnId;
-
-  /// 归属 Agent；跨 Agent 隔离的依据。
-  final String agentId;
-
-  /// 最近更新时间，展示用。
-  final String updatedAt;
-
-  OxMemoryRecord copyWith({
-    String? id,
-    OxMemoryLayer? layer,
-    String? content,
-    String? sourceSession,
-    String? sourceTurnId,
-    String? agentId,
-    String? updatedAt,
-  }) {
-    return OxMemoryRecord(
-      id: id ?? this.id,
-      layer: layer ?? this.layer,
-      content: content ?? this.content,
-      sourceSession: sourceSession ?? this.sourceSession,
-      sourceTurnId: sourceTurnId ?? this.sourceTurnId,
-      agentId: agentId ?? this.agentId,
-      updatedAt: updatedAt ?? this.updatedAt,
-    );
-  }
-
-  Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'layer': layer.key,
-        'content': content,
-        'sourceSession': sourceSession,
-        if (sourceTurnId.isNotEmpty) 'sourceTurnId': sourceTurnId,
-        'agentId': agentId,
-        'updatedAt': updatedAt,
-      };
-
-  static OxMemoryRecord fromJson(Map<String, dynamic> json) {
-    return OxMemoryRecord(
-      id: json['id']?.toString() ?? '',
-      layer: OxMemoryLayer.fromKey(json['layer']?.toString()),
-      content: json['content']?.toString() ?? '',
-      sourceSession: json['sourceSession']?.toString() ?? '',
-      sourceTurnId: json['sourceTurnId']?.toString() ?? '',
-      agentId: json['agentId']?.toString() ?? '',
-      updatedAt: json['updatedAt']?.toString() ?? '',
-    );
-  }
-}
-
-/// 记忆存储：Markdown 是事实源，FTS 索引可随时重建。
-///
-/// 记录按 Agent 隔离：读取、检索与重建都只作用于指定 Agent 的记录，
-/// 避免跨 Agent 串数据。
+/// 应用私有 Markdown 存放正文，SQLite 索引可从正文重建。
 class OxMemoryStore {
-  OxMemoryStore({OxMemoryFtsService? fts})
-      : _fts = fts ?? OxMemoryFtsService();
+  OxMemoryStore({OxMemoryFtsService? fts}) : this._(fts);
+
+  OxMemoryStore.withStateFile(
+    String statePath,
+    Map<String, dynamic> Function() readState, {
+    OxMemoryFtsService? fts,
+  }) : this._(
+         fts,
+         source: OxMemoryMarkdownFile(statePath),
+         readState: readState,
+       );
+
+  OxMemoryStore._(OxMemoryFtsService? fts, {this._source, this._readState})
+    : _fts = fts ?? OxMemoryFtsService();
+
+  static const backupKey = 'memoryStore';
+  static const _formatKey = 'memoryStoreFormat';
+  static const _format = 'markdown-v1';
+  static const _importKey = 'memoryImportPending';
+  static const _recordKeys = {
+    'id',
+    'layer',
+    'content',
+    'sourceSession',
+    'sourceTurnId',
+    'agentId',
+    'updatedAt',
+  };
 
   final OxMemoryFtsService _fts;
+  final OxMemoryMarkdownFile? _source;
+  final Map<String, dynamic> Function()? _readState;
+  _MemoryRecords _byAgent = {};
+  bool _loaded = false;
+  bool _indexDirty = false;
+  bool _expectsMarkdown = false;
+  bool _keepLegacy = false;
+  String? _sourceText;
+  String? _appliedImportId;
+  Object? _pendingImport;
+  String? _storageError;
 
-  /// 全部记录，按 Agent 分组。
-  final Map<String, List<OxMemoryRecord>> _byAgent =
-      <String, List<OxMemoryRecord>>{};
+  String? get markdownPath => _source?.path;
+  String? get storageError => _storageError;
 
-  /// 指定 Agent 的记录。
-  List<OxMemoryRecord> recordsOf(String agentId) =>
-      List<OxMemoryRecord>.unmodifiable(
-        _byAgent[agentId] ?? const <OxMemoryRecord>[],
-      );
-
-  /// 全部记录（跨 Agent），用于统计。
-  List<OxMemoryRecord> get allRecords {
-    final result = <OxMemoryRecord>[];
-    for (final list in _byAgent.values) {
-      result.addAll(list);
+  /// 启动时按磁盘事实源恢复记录；未迁移的旧 JSON 继续可读。
+  void loadFromDisk({Map<String, dynamic>? state, bool migrate = true}) {
+    if (_source == null) return;
+    final local = state ?? _readState!();
+    final legacy = _decodeJson(local[backupKey]);
+    _expectsMarkdown = local[_formatKey] == _format;
+    _keepLegacy = !legacy.complete;
+    if (!_loaded) {
+      _loaded = true;
+      _byAgent = legacy.records;
+      _indexDirty = _byAgent.isNotEmpty;
     }
-    return List<OxMemoryRecord>.unmodifiable(result);
+    _pendingImport = local[_importKey];
+    try {
+      _refreshMarkdown();
+      if (migrate) {
+        _applyPendingImport();
+        if (_sourceText == null && local.containsKey(backupKey)) {
+          _commit(_byAgent);
+        }
+      }
+      _storageError = null;
+    } on OxMemoryStorageException catch (error) {
+      _storageError = error.message;
+    }
   }
 
-  /// 写入或更新一条记录，并同步 FTS 索引。
+  void _ensureLoaded() {
+    if (!_loaded) loadFromDisk(migrate: false);
+  }
+
+  void _refreshMarkdown() {
+    final text = _source?.read();
+    if (text == null) {
+      if (_sourceText != null || _expectsMarkdown) {
+        throw const OxMemoryStorageException('找不到已保存的记忆文件。');
+      }
+      return;
+    }
+    if (text == _sourceText) return;
+    try {
+      final snapshot = OxMemoryMarkdownCodec.decodeLibrary(text);
+      final records = <String, List<OxMemoryRecord>>{};
+      for (final record in snapshot.records) {
+        (records[record.agentId] ??= []).add(record);
+      }
+      _sourceText = text;
+      _appliedImportId = snapshot.appliedImportId;
+      _updateRecords(records, committed: true);
+    } on FormatException {
+      throw const OxMemoryStorageException('记忆文件格式不完整，无法读取。');
+    }
+  }
+
+  List<OxMemoryRecord> recordsOf(String agentId) {
+    _ensureLoaded();
+    return List.unmodifiable(_byAgent[agentId] ?? const []);
+  }
+
+  /// 外发时重新核对事实源，避免沿用已删除的记录。
+  List<OxMemoryRecord> recordsForHarness(String agentId) {
+    _ensureLoaded();
+    _refreshMarkdown();
+    return recordsOf(agentId);
+  }
+
+  List<OxMemoryRecord> get allRecords {
+    _ensureLoaded();
+    return List.unmodifiable(_byAgent.values.expand((records) => records));
+  }
+
   void upsert(OxMemoryRecord record) {
     if (record.id.isEmpty || record.content.trim().isEmpty) return;
-    final list = _byAgent.putIfAbsent(
-      record.agentId,
-      () => <OxMemoryRecord>[],
+    _beforeWrite();
+    final records = List<OxMemoryRecord>.of(
+      _byAgent[record.agentId] ?? const [],
     );
-    final index = list.indexWhere(
+    final index = records.indexWhere(
       (r) => r.id == record.id && r.layer == record.layer,
     );
     if (index >= 0) {
-      list[index] = record;
+      records[index] = record;
     } else {
-      list.add(record);
+      records.add(record);
     }
-    _fts.upsertRecord(
-      id: record.id,
-      layer: record.layer.key,
-      content: record.content,
-      sourceSession: record.sourceSession,
+    _setAgentRecords(
+      record.agentId,
+      records,
+      updateIndex: () => _indexRecord(record),
     );
   }
 
-  /// 追加一条 L0 原始对话记录。
-  ///
-  /// L0 是只追加的事件日志：同 id 不会被覆盖，重复追加会生成新 id。
-  /// 返回实际写入的记录。
+  /// 追加 L0 原始对话，同一轮次重试时返回已有原文。
   OxMemoryRecord appendL0({
     required String agentId,
     required String turnId,
@@ -163,15 +161,17 @@ class OxMemoryStore {
     String sourceSession = '',
     String updatedAt = '',
   }) {
-    final list = _byAgent.putIfAbsent(agentId, () => <OxMemoryRecord>[]);
-    // 同 turnId 已存在则不重复追加，保证只追加语义。
-    for (final r in list) {
-      if (r.layer == OxMemoryLayer.l0 && r.sourceTurnId == turnId) {
-        return r;
+    _beforeWrite();
+    final records = _byAgent[agentId] ?? const <OxMemoryRecord>[];
+    final id = 'l0_$turnId';
+    for (final record in records) {
+      if (record.layer == OxMemoryLayer.l0 &&
+          (record.sourceTurnId == turnId || record.id == id)) {
+        return record;
       }
     }
     final record = OxMemoryRecord(
-      id: 'l0_$turnId',
+      id: id,
       layer: OxMemoryLayer.l0,
       content: content,
       sourceSession: sourceSession,
@@ -179,259 +179,339 @@ class OxMemoryStore {
       agentId: agentId,
       updatedAt: updatedAt,
     );
-    list.add(record);
-    rebuildIndex(agentId);
+    _setAgentRecords(agentId, [
+      ...records,
+      record,
+    ], updateIndex: () => _indexRecord(record));
     return record;
   }
 
-  /// 按轮次标识回查 L0 原始对话；找不到时返回 null。
+  void _beforeWrite() {
+    _ensureLoaded();
+    _refreshMarkdown();
+    _applyPendingImport();
+  }
+
+  void _indexRecord(OxMemoryRecord record) {
+    _fts.upsertRecord(
+      agentId: record.agentId,
+      id: record.id,
+      layer: record.layer.key,
+      content: record.content,
+      sourceSession: record.sourceSession,
+    );
+  }
+
+  /// 按轮次查找指定 Agent 的 L0 原文。
   OxMemoryRecord? findL0(String agentId, String turnId) {
-    for (final r in _byAgent[agentId] ?? const <OxMemoryRecord>[]) {
-      if (r.layer == OxMemoryLayer.l0 && r.sourceTurnId == turnId) return r;
+    _ensureLoaded();
+    for (final record in _byAgent[agentId] ?? const <OxMemoryRecord>[]) {
+      if (record.layer == OxMemoryLayer.l0 && record.sourceTurnId == turnId) {
+        return record;
+      }
     }
     return null;
   }
 
-  /// 回查某条派生记忆对应的 L0 原文。
-  ///
-  /// 优先用 sourceTurnId 精确匹配；没有 turnId 时退回按 sourceSession 找
-  /// 该会话的第一条 L0。都找不到返回 null，不猜测。
+  /// 回查派生记忆的来源。只带会话标识的旧记录需要唯一的 L0 来源。
   OxMemoryRecord? sourceOf(String agentId, OxMemoryRecord record) {
+    _ensureLoaded();
+    if (record.agentId != agentId) return null;
     if (record.sourceTurnId.isNotEmpty) {
-      final hit = findL0(agentId, record.sourceTurnId);
-      if (hit != null) return hit;
+      final source = findL0(agentId, record.sourceTurnId);
+      return record.sourceSession.isEmpty ||
+              source?.sourceSession == record.sourceSession
+          ? source
+          : null;
     }
-    if (record.sourceSession.isNotEmpty) {
-      for (final r in _byAgent[agentId] ?? const <OxMemoryRecord>[]) {
-        if (r.layer == OxMemoryLayer.l0 &&
-            r.sourceSession == record.sourceSession) {
-          return r;
-        }
+    if (record.sourceSession.isEmpty) return null;
+    OxMemoryRecord? match;
+    for (final source in _byAgent[agentId] ?? const <OxMemoryRecord>[]) {
+      if (source.layer == OxMemoryLayer.l0 &&
+          source.sourceSession == record.sourceSession) {
+        if (match != null) return null;
+        match = source;
       }
     }
-    return null;
+    return match;
   }
 
-  /// 删除一条记录。FTS 索引通过重建同步。
   void remove(String agentId, String id, OxMemoryLayer layer) {
-    final list = _byAgent[agentId];
-    if (list == null) return;
-    list.removeWhere((r) => r.id == id && r.layer == layer);
-    if (list.isEmpty) _byAgent.remove(agentId);
-    rebuildIndex(agentId);
+    _beforeWrite();
+    final records = _byAgent[agentId];
+    if (records == null) return;
+    final next = [
+      for (final record in records)
+        if (record.id != id || record.layer != layer) record,
+    ];
+    if (next.length == records.length) return;
+    _setAgentRecords(
+      agentId,
+      next,
+      updateIndex: () => _fts.removeRecord(agentId, id, layer.key),
+    );
   }
 
-  /// 从 Markdown 事实源重建指定 Agent 的记录与索引。
-  ///
-  /// 返回写入的记录数。格式与原生一致：`## <id>` 起头，`- Source:` 指定
-  /// 来源，`- L<n>:` 起头的是该层的内容行。
+  /// 从 Markdown 替换指定 Agent 的记录，返回恢复条数。
   int rebuildFromMarkdown(String agentId, String markdown) {
-    final parsed = _parseMarkdown(agentId, markdown);
-    _byAgent[agentId] = parsed;
-    rebuildIndex(agentId);
-    return parsed.length;
+    _beforeWrite();
+    final records = OxMemoryMarkdownCodec.decode(agentId, markdown);
+    if (_source != null && markdown.trim().isNotEmpty && records.isEmpty) {
+      throw const OxMemoryStorageException('Markdown 中没有可导入的记忆记录。');
+    }
+    _setAgentRecords(
+      agentId,
+      records,
+      updateIndex: () => _fts.replaceAgentRecords(agentId, records),
+    );
+    return records.length;
   }
 
-  /// 重建指定 Agent 的 FTS 索引。
+  void _setAgentRecords(
+    String agentId,
+    List<OxMemoryRecord> records, {
+    required void Function() updateIndex,
+  }) {
+    final next = Map.of(_byAgent);
+    if (records.isEmpty) {
+      next.remove(agentId);
+    } else {
+      next[agentId] = records;
+    }
+    _commit(next, updateIndex: updateIndex);
+  }
+
+  void _commit(
+    _MemoryRecords records, {
+    void Function()? updateIndex,
+    String? importId,
+  }) {
+    final source = _source;
+    if (source == null) {
+      _updateRecords(records, updateIndex: updateIndex);
+      return;
+    }
+    final appliedId = importId ?? _appliedImportId;
+    final markdown = OxMemoryMarkdownCodec.encodeLibrary(
+      records.values.expand((rows) => rows),
+      appliedImportId: appliedId,
+    );
+    if (markdown != _sourceText) source.write(markdown);
+    _sourceText = markdown;
+    _appliedImportId = appliedId;
+    _storageError = null;
+    _updateRecords(records, committed: true, updateIndex: updateIndex);
+  }
+
+  void _updateRecords(
+    _MemoryRecords records, {
+    bool committed = false,
+    void Function()? updateIndex,
+  }) {
+    if (committed) _byAgent = records;
+    try {
+      if (_indexDirty || updateIndex == null) {
+        _fts.replaceAll(records);
+      } else {
+        updateIndex();
+      }
+      _indexDirty = false;
+    } on SqliteException {
+      if (!committed) rethrow;
+      _indexDirty = true;
+    }
+    if (!committed) _byAgent = records;
+  }
+
   void rebuildIndex(String agentId) {
-    final buffer = StringBuffer();
-    for (final record in _byAgent[agentId] ?? const <OxMemoryRecord>[]) {
-      buffer.writeln('## ${record.id}');
-      if (record.sourceSession.isNotEmpty) {
-        buffer.writeln('- Source: ${record.sourceSession}');
+    _ensureLoaded();
+    try {
+      _refreshMarkdown();
+      if (_indexDirty) {
+        _repairIndex();
+      } else {
+        _fts.replaceAgentRecords(agentId, _byAgent[agentId] ?? const []);
       }
-      buffer.writeln('- ${record.layer.key}: ${record.content}');
-      buffer.writeln();
+      if (_pendingImport == null) _storageError = null;
+    } on SqliteException {
+      _indexDirty = true;
+      throw const OxMemoryStorageException('重建记忆索引失败。请重试。');
+    } on OxMemoryStorageException catch (error) {
+      _storageError = error.message;
+      rethrow;
     }
-    _fts.rebuildFromMarkdown(buffer.toString());
   }
 
-  /// 检索指定 Agent 的记忆。
-  List<OxMemoryFtsHit> search(String agentId, String keyword, {int limit = 20}) {
-    final hits = _fts.query(keyword, limit: limit);
-    // 只保留属于该 Agent 的记录：FTS 是全局索引，这里按记录归属过滤。
-    final owned = <String>{};
-    for (final r in _byAgent[agentId] ?? const <OxMemoryRecord>[]) {
-      owned.add('${r.id}\u0000${r.layer.key}');
+  void _repairIndex() {
+    _updateRecords(_byAgent, committed: true);
+    if (_indexDirty) {
+      throw const OxMemoryStorageException('重建记忆索引失败。请重试。');
     }
-    return hits
-        .where((h) => owned.contains('${h.id}\u0000${h.layer}'))
-        .toList();
   }
 
-  /// 导出指定 Agent 的 Markdown 事实源。
-  /// 导出为 Markdown 事实源。
-  ///
-  /// 结构：
-  /// ```
-  /// ## <id>
-  /// - Source: <session>
-  /// - Turn: <turnId>
-  /// - Layer: <layerKey>
-  ///
-  /// <正文，多行原样缩进 4 格>
-  /// ```
-  ///
-  /// 正文单独成块并缩进，避免多行内容里的换行破坏结构；
-  /// 回源身份（会话 + 轮次）完整保留。
+  List<OxMemoryFtsHit> search(
+    String agentId,
+    String keyword, {
+    int limit = 20,
+  }) {
+    _ensureLoaded();
+    if (!_byAgent.containsKey(agentId)) return const [];
+    if (_indexDirty) _repairIndex();
+    try {
+      return _fts.query(keyword, agentId: agentId, limit: limit);
+    } on SqliteException {
+      _indexDirty = true;
+      throw const OxMemoryStorageException('读取记忆索引失败。请重试。');
+    }
+  }
+
   String exportMarkdown(String agentId) {
-    final buffer = StringBuffer();
-    for (final record in _byAgent[agentId] ?? const <OxMemoryRecord>[]) {
-      buffer.writeln('## ${record.id}');
-      if (record.sourceSession.isNotEmpty) {
-        buffer.writeln('- Source: ${record.sourceSession}');
-      }
-      if (record.sourceTurnId.isNotEmpty) {
-        buffer.writeln('- Turn: ${record.sourceTurnId}');
-      }
-      buffer.writeln('- Layer: ${record.layer.key}');
-      buffer.writeln();
-      // 正文逐行缩进 4 格；空行保留为空行，便于还原。
-      for (final line in record.content.split('\n')) {
-        buffer.writeln(line.isEmpty ? '' : '    $line');
-      }
-      buffer.writeln();
-    }
-    return buffer.toString();
+    _ensureLoaded();
+    _refreshMarkdown();
+    return OxMemoryMarkdownCodec.encode(_byAgent[agentId] ?? const []);
   }
 
-  /// 序列化全部记录，用于持久化。
-  Map<String, dynamic> toJson() => <String, dynamic>{
-        'agents': _byAgent.map(
-          (agent, list) => MapEntry(
-            agent,
-            list.map((r) => r.toJson()).toList(),
-          ),
-        ),
-      };
+  Map<String, dynamic> toJson() {
+    _ensureLoaded();
+    return _encodeJson(_byAgent);
+  }
 
-  /// 从持久化结构恢复，并重建索引。
   void restore(Map<String, dynamic> json) {
-    _byAgent.clear();
-    final raw = json['agents'];
-    if (raw is! Map) return;
-    for (final entry in raw.entries) {
+    _beforeWrite();
+    _commit(_decodeJson(json).records);
+  }
+
+  /// 将实时记忆投影为兼容旧版的备份结构。
+  Map<String, dynamic> backupSnapshot() {
+    _ensureLoaded();
+    _refreshMarkdown();
+    return toJson();
+  }
+
+  static void removeInternalStateFromBackup(Map<String, dynamic> state) {
+    state
+      ..remove(_formatKey)
+      ..remove(_importKey)
+      ..remove(backupKey);
+  }
+
+  /// JSON 只保留尚未迁移的旧数据及尚未应用的导入记录。
+  void updateStateReferences(Map<String, dynamic> state) {
+    _ensureLoaded();
+    if (_source == null) {
+      state[backupKey] = toJson();
+      return;
+    }
+    if (_sourceText != null) {
+      state[_formatKey] = _format;
+      if (!_keepLegacy) state.remove(backupKey);
+    }
+    final pending = state[_importKey];
+    if (pending is Map && hasAppliedImport(pending['id'])) {
+      state.remove(_importKey);
+    }
+  }
+
+  /// 将待应用的备份记录和设置一起落盘。正文提交后可安全重试同一笔导入。
+  String? stageBackupImport(
+    Map<String, dynamic> state, {
+    required Map<String, dynamic> currentState,
+    required Map<String, dynamic>? incomingMemory,
+  }) {
+    _ensureLoaded();
+    if (_pendingImport != null) _beforeWrite();
+    state.remove(backupKey);
+    state.remove(_formatKey);
+    state.remove(_importKey);
+    for (final key in [backupKey, _formatKey, _importKey]) {
+      if (currentState.containsKey(key)) state[key] = currentState[key];
+    }
+    updateStateReferences(state);
+
+    final records = _decodeJson(incomingMemory).records;
+    if (records.isEmpty) return null;
+    _refreshMarkdown();
+    final random = Random.secure();
+    final id = base64Url.encode(List.generate(18, (_) => random.nextInt(256)));
+    state[_importKey] = {'id': id, backupKey: _encodeJson(records)};
+    return id;
+  }
+
+  bool hasAppliedImport(Object? id) => id != null && id == _appliedImportId;
+
+  void _applyPendingImport() {
+    final pending = _decodePending(_pendingImport);
+    if (pending == null) return;
+    if (!hasAppliedImport(pending.id)) {
+      final next = Map.of(_byAgent);
+      for (final entry in pending.records.entries) {
+        final records = {
+          for (final record in _byAgent[entry.key] ?? const <OxMemoryRecord>[])
+            (record.id, record.layer): record,
+          for (final record in entry.value) (record.id, record.layer): record,
+        };
+        next[entry.key] = records.values.toList();
+      }
+      _commit(next, importId: pending.id);
+    }
+    _pendingImport = null;
+  }
+
+  static _PendingImport? _decodePending(Object? raw) {
+    if (raw == null) return null;
+    if (raw is Map && raw['id'] is String && raw[backupKey] is Map) {
+      final id = raw['id'] as String;
+      if (RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
+        final parsed = _decodeJson(raw[backupKey]);
+        if (parsed.complete) return (id: id, records: parsed.records);
+      }
+    }
+    throw const OxMemoryStorageException('待恢复的记忆导入记录格式不完整。');
+  }
+
+  static Map<String, dynamic> _encodeJson(_MemoryRecords records) => {
+    'agents': records.map(
+      (agent, rows) =>
+          MapEntry(agent, rows.map((record) => record.toJson()).toList()),
+    ),
+  };
+
+  static ({_MemoryRecords records, bool complete}) _decodeJson(Object? raw) {
+    final decoded = _MemoryRecords();
+    if (raw == null) return (records: decoded, complete: true);
+    if (raw is! Map) return (records: decoded, complete: false);
+    final agents = raw['agents'];
+    if (agents is! Map) return (records: decoded, complete: raw.isEmpty);
+    var complete = raw.keys.every((key) => key == 'agents');
+    for (final entry in agents.entries) {
       final agentId = entry.key.toString();
       final list = entry.value;
-      if (list is! List) continue;
+      if (list is! List) {
+        complete = false;
+        continue;
+      }
       final records = <OxMemoryRecord>[];
       for (final item in list) {
-        if (item is! Map) continue;
-        try {
-          final record = OxMemoryRecord.fromJson(
-            Map<String, dynamic>.from(item),
-          );
-          if (record.id.isNotEmpty) records.add(record);
-        } catch (_) {
-          // 单条损坏不影响其他记录。
-        }
-      }
-      if (records.isNotEmpty) _byAgent[agentId] = records;
-    }
-    for (final agentId in _byAgent.keys.toList()) {
-      rebuildIndex(agentId);
-    }
-  }
-
-  /// 解析 Markdown 事实源。
-  ///
-  /// 兼容两种写法：
-  /// - 新格式：`- Layer: <key>` 后跟缩进 4 格的正文块
-  /// - 旧格式：`- <key>: <单行正文>`
-  ///
-  /// 回源身份从 `- Source:` 与 `- Turn:` 读取。
-  List<OxMemoryRecord> _parseMarkdown(String agentId, String markdown) {
-    final records = <OxMemoryRecord>[];
-    String currentId = '';
-    String currentSource = '';
-    String currentTurn = '';
-    OxMemoryLayer currentLayer = OxMemoryLayer.l1;
-    final body = <String>[];
-
-    void flush() {
-      if (currentId.isEmpty) return;
-      final content = body.join('\n').trim();
-      if (content.isNotEmpty) {
-        records.add(
-          OxMemoryRecord(
-            id: currentId,
-            layer: currentLayer,
-            content: content,
-            sourceSession: currentSource,
-            sourceTurnId: currentTurn,
-            agentId: agentId,
-          ),
-        );
-      }
-      body.clear();
-    }
-
-    for (final raw in markdown.split('\n')) {
-      final trimmed = raw.trim();
-
-      if (trimmed.startsWith('## ')) {
-        flush();
-        currentId = trimmed.substring(3).split(' ').first.trim();
-        currentSource = '';
-        currentTurn = '';
-        currentLayer = OxMemoryLayer.l1;
-        continue;
-      }
-
-      if (trimmed.startsWith('- Source:')) {
-        currentSource = trimmed.substring(9).trim();
-        continue;
-      }
-
-      if (trimmed.startsWith('- Turn:')) {
-        currentTurn = trimmed.substring(7).trim();
-        continue;
-      }
-
-      if (trimmed.startsWith('- Layer:')) {
-        currentLayer = OxMemoryLayer.fromKey(trimmed.substring(8).trim());
-        continue;
-      }
-
-      // 旧格式：`- L1: 单行正文`。
-      //
-      // 旧格式里同一个 `## id` 下可以有多行 `- Lx:`，每行是一条独立记录
-      // （同一 id 不同层级）。因此这里立即落一条记录，不并入正文块。
-      if (trimmed.startsWith('- L') && currentId.isNotEmpty) {
-        final colon = trimmed.indexOf(':');
-        if (colon > 2) {
-          final layerKey = trimmed.substring(2, colon).trim();
-          final inline = trimmed.substring(colon + 1).trim();
-          if (inline.isNotEmpty) {
-            records.add(
-              OxMemoryRecord(
-                id: currentId,
-                layer: OxMemoryLayer.fromKey(layerKey),
-                content: inline,
-                sourceSession: currentSource,
-                sourceTurnId: currentTurn,
-                agentId: agentId,
-              ),
-            );
-          }
+        if (item is! Map || item.keys.any((key) => key is! String)) {
+          complete = false;
           continue;
         }
+        final record = OxMemoryRecord.fromJson(Map<String, dynamic>.from(item));
+        if (record.id.isEmpty) {
+          complete = false;
+          continue;
+        }
+        if (item.keys.any((key) => !_recordKeys.contains(key)) ||
+            item.values.any((value) => value != null && value is! String) ||
+            (item['layer'] != null && item['layer'] != record.layer.key)) {
+          complete = false;
+        }
+        records.add(record.copyWith(agentId: agentId));
       }
-
-      // 正文块：缩进 4 格的行（或空行）。
-      if (raw.startsWith('    ')) {
-        body.add(raw.substring(4));
-      } else if (raw.trim().isEmpty) {
-        // 空行：若正文已有内容，作为段落分隔保留；否则忽略。
-        if (body.isNotEmpty) body.add('');
-      }
+      if (records.isNotEmpty) decoded[agentId] = records;
     }
-
-    flush();
-    return records;
+    return (records: decoded, complete: complete);
   }
 
-  void dispose() {
-    _fts.dispose();
-  }
+  void dispose() => _fts.dispose();
 }

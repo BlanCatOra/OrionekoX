@@ -4,6 +4,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/container/ox_container_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'terminal_session_page.dart';
 
 class ContainerManagePage extends StatefulWidget {
   const ContainerManagePage({super.key, this.providers});
@@ -83,25 +84,6 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     }
   }
 
-  /// 按实际运行环境状态说明系统限制。
-  ///
-  /// 安装与恢复不会自动重放用户命令——这是设计保证，不是限制，
-  /// 但用户需要知道「装好之后不会自动跑上次的命令」。
-  String _limitationText(OxContainerState state, bool running) {
-    switch (state) {
-      case OxContainerState.none:
-        return '未安装：容器内命令不可用。安装过程不会执行任何用户命令。';
-      case OxContainerState.installing:
-        return '安装中：此阶段不接受命令，取消后回到未安装。';
-      case OxContainerState.error:
-        return '容器不可用：需重试安装。已保存的终端历史不会被自动重放。';
-      case OxContainerState.ready:
-        return running
-            ? '运行中：恢复会话不会自动重放上次的命令，需手动执行。'
-            : '已就绪但未启动：启动后才能执行容器内命令。';
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -116,12 +98,10 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     final error = service?.error ?? '';
     final diagnostics =
         service?.diagnostics ?? '磁盘占用 1.8 GB · Python 3.12 / Node 22 已就绪';
+    final diskSize = RegExp(r'(?:^|; )size=([^;]+)').firstMatch(diagnostics)?.group(1);
 
     return OxPageScaffold(
-      title: '容器管理',
-      subtitle: providers == null
-          ? 'ghcr.io/orionekox/runtime:v0.9'
-          : '本机隔离沙箱 · proot 运行时',
+      title: providers == null ? '容器管理' : 'Ubuntu 容器',
       children: [
         OxCard(
           highlighted: state.usable && running,
@@ -149,7 +129,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text('沙箱容器状态', style: t.typography.cardTitle),
+                    child: Text('Ubuntu', style: t.typography.cardTitle),
                   ),
                   const SizedBox(width: 8),
                   OxBadge(
@@ -158,53 +138,19 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                   ),
                 ],
               ),
-              SizedBox(height: sp.sm),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: c.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: c.borderDefault,
-                    width: 0.75,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    for (final seg in diagnostics.contains('; ')
-                        ? diagnostics.split('; ')
-                        : <String>[diagnostics])
-                      Text(
-                        seg.trim(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.mono.copyWith(
-                          fontSize: t.typography.sp(11.5, max: 15.9),
-                          height: 1.52,
-                          color: c.contentPrimary,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+              if (state.usable && diskSize != null) ...[
+                SizedBox(height: sp.sm),
+                Text('磁盘占用 $diskSize', style: t.typography.bodyMuted),
+              ],
+              if (providers == null) ...[
+                SizedBox(height: sp.sm),
+                Text(diagnostics, style: t.typography.bodyMuted),
+              ],
               if (error.isNotEmpty) ...[
                 SizedBox(height: sp.xs),
                 Text(
                   error,
                   style: t.typography.bodyMuted.copyWith(color: c.danger),
-                ),
-              ],
-              // 系统限制按实际状态显示。
-              if (providers != null) ...[
-                SizedBox(height: sp.sm),
-                Text(
-                  _limitationText(state, running),
-                  style: t.typography.bodyMuted,
                 ),
               ],
               SizedBox(height: sp.md),
@@ -240,6 +186,19 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                       busy: _busy,
                       onPressed: _busy ? null : _toggleRunning,
                     ),
+                  if (providers != null && state.usable)
+                    OxButton(
+                      label: '打开 Ubuntu 终端',
+                      tone: OxButtonTone.secondary,
+                      onPressed: () => Navigator.of(context).push(
+                        OxPageRoute<void>(
+                          builder: (_) => TerminalSessionPage(
+                            providers: providers,
+                            ubuntu: true,
+                          ),
+                        ),
+                      ),
+                    ),
                   if (providers != null)
                     OxButton(
                       label: '刷新状态',
@@ -259,36 +218,6 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                       ),
                     ),
                 ],
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: sp.md),
-        OxCard(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(
-                  Icons.shield_outlined,
-                  size: 18,
-                  color: c.contentSecondary,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('隔离与挂载策略', style: t.typography.cardTitle),
-                    SizedBox(height: sp.xxs),
-                    Text(
-                      '容器仅挂载当前工作区目录，隔离运行时状态与历史归档相互独立。',
-                      style: t.typography.bodyMuted,
-                    ),
-                  ],
-                ),
               ),
             ],
           ),

@@ -367,7 +367,10 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   OxPageRoute<void>(
-                    builder: (_) => PersonaEditorPage(providers: providers),
+                    builder: (_) => PersonaEditorPage(
+                      providers: providers,
+                      agentId: targetAgentId,
+                    ),
                   ),
                 ),
               ),

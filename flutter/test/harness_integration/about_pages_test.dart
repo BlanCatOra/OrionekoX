@@ -42,8 +42,13 @@ void main() {
 
   group('版本常量', () {
     test('与 pubspec 一致', () {
-      expect(oxAppVersion, '4.5.0');
-      expect(oxAppVersionLabel, 'v4.5.0');
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      final version = RegExp(r'^version:\s*([^\s+]+)', multiLine: true)
+          .firstMatch(pubspec)
+          ?.group(1);
+      expect(version, isNotNull);
+      expect(oxAppVersion, version);
+      expect(oxAppVersionLabel, 'v$version');
     });
 
     test('诊断服务注入真实版本', () {
@@ -54,7 +59,7 @@ void main() {
   group('检查更新页', () {
     testWidgets('显示真实版本而非写死值', (tester) async {
       await pump(tester, const UpdateCheckPage());
-      expect(find.textContaining('v4.5.0'), findsWidgets);
+      expect(find.textContaining(oxAppVersionLabel), findsWidgets);
       // 旧的写死版本不能出现。
       expect(find.textContaining('v0.9.4'), findsNothing);
     });

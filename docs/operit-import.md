@@ -1,8 +1,24 @@
-# 旧版 Android 的 Operit 数据导入
+# Operit 数据导入
 
-下面的路径和步骤适用于旧版 Android 界面中的导入功能。4.5.0 的 Flutter 界面暂未提供此入口。请保留原始备份。
+## Flutter 界面
 
-## Operit (v1)
+1. 打开「设置 → 数据、备份与隐私 → 备份与导入导出」。
+2. 在「Operit 角色卡」中选择文件，核对可导入的角色数量后确认。
+3. 到 Agent 列表查看新增角色。新 Agent 使用 OrionekoX 中配置的服务商。
+
+支持 Operit 和 Operit2 批量角色卡 JSON、带 Operit 扩展的 Tavern v2 单张角色卡 JSON，以及包含这些文件的 ZIP。Operit2 ZIP 快照可读取新版的 `com.operit.character_cards/cards.preferences.json` 与 `tags.preferences.json`，以及旧版的 `character_cards.preferences.json`。
+
+Operit2 中间开发版的 `characters-relational-v2.sqlite` 可从完整数据库文件或 ZIP 快照读取角色与绑定标签。ZIP 中同目录的 `cards.preferences.json` 优先读取。SQLite 角色库与同名 WAL 合计上限为 64 MB。
+
+导入保存名称、角色设定、对话和语音风格及补充提示词，开场白保存在提示词的示例段落。备份中可解析的绑定标签显示在人设页的 Agent 专用模块，保留名称、类别、说明和正文。角色备注保存为停用模块。
+
+重复导入同一角色时保留本地编辑。该流程仅处理角色设定。ZIP 上限为 64 MB，角色卡 JSON 合计上限为 4 MB。
+
+## 旧版 Android 界面
+
+请保留原始备份。
+
+### Operit (v1)
 
 在 Operit 中导出以下内容：
 
@@ -18,7 +34,7 @@ Download/Operit/backup/chat/*.json
 Download/Operit/mcp_plugins/mcp_config.json
 ```
 
-## Operit2
+### Operit2
 
 从 Operit2 导出 ZIP 快照，其中可能含模型服务配置和凭据。
 
@@ -28,7 +44,7 @@ Download/Operit/mcp_plugins/mcp_config.json
 Download/Operit2/backup/*.zip
 ```
 
-## 在 OrionekoX 中执行导入
+### 在 OrionekoX 中执行导入
 
 进入「数据与安全 → 数据迁移与导入」，选择从 Operit / Operit2 导入：
 

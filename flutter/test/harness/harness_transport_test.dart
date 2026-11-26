@@ -386,6 +386,18 @@ void main() {
       );
 
   group('健康探测', () {
+    test('桥接明确关闭 compact 时不展示压缩能力', () {
+      final result = OxHarnessCapability.ready('grok', {
+        'protocolVersion': '1',
+        'supportsCompact': true,
+        'capabilities': {'compact': false, 'resume': true},
+      });
+      expect(result.compact, 'none');
+      expect(result.summary, contains('Grok Build'));
+      expect(result.summary, contains('可续聊'));
+      expect(result.summary, isNot(contains('compact')));
+    });
+
     test('就绪时按握手结果给出能力，并带上鉴权头', () async {
       final transport = OxHarnessTransport();
       final result = await transport.health(configFor());
@@ -412,6 +424,46 @@ void main() {
 
       expect(result.ok, isFalse);
       expect(result.capability.state, OxHarnessCapabilityState.unconfigured);
+      expect(bridge.requests, isEmpty);
+    });
+
+    test('本机 Ubuntu 换端口后使用新连接并保留原配置身份', () async {
+      final restarted = await _FakeBridge.start();
+      addTearDown(restarted.close);
+      var endpoint = bridge.baseUrl;
+      final transport = OxHarnessTransport(
+        resolveContainer: () async => (endpoint: endpoint, token: 'local-token'),
+      );
+      const config = OxHarnessConnectionConfig(
+        harness: 'claude',
+        endpoint: oxContainerHarnessEndpoint,
+        authType: 'none',
+        token: 'remote-token',
+        keyPool: ['remote-token'],
+      );
+      final binding = config.binding;
+
+      expect((await transport.health(config)).ok, isTrue);
+      endpoint = restarted.baseUrl;
+      expect((await transport.health(config)).ok, isTrue);
+      expect(config.binding, binding);
+      expect(bridge.requests.single.headers['authorization'], 'Bearer local-token');
+      expect(restarted.requests.single.headers['authorization'], 'Bearer local-token');
+    });
+
+    test('本机 Ubuntu 拒绝非回环地址', () async {
+      final transport = OxHarnessTransport(
+        resolveContainer: () async =>
+            (endpoint: 'http://localhost:8765', token: 'local-token'),
+      );
+      final result = await transport.health(
+        const OxHarnessConnectionConfig(
+          harness: 'claude',
+          endpoint: oxContainerHarnessEndpoint,
+        ),
+      );
+      expect(result.ok, isFalse);
+      expect(result.message, contains('无效的桥接地址'));
       expect(bridge.requests, isEmpty);
     });
 

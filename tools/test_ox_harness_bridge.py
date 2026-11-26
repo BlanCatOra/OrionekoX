@@ -14,9 +14,12 @@ import urllib.parse
 from unittest import mock
 import json
 import os
+import select
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -28,6 +31,176 @@ spec = importlib.util.spec_from_file_location(
 bridge = importlib.util.module_from_spec(spec)
 sys.modules["ox_harness_bridge"] = bridge
 spec.loader.exec_module(bridge)
+
+
+ACP_FIXTURE = r"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+grok = sys.argv[1:] == ["--no-auto-update", "agent", "stdio"]
+assert grok or sys.argv[1:] == ["acp"]
+
+def send(**fields):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **fields}, ensure_ascii=False) + "\n")
+
+def update(session, kind, **fields):
+    send(method="session/update", params={"sessionId": session,
+         "update": {"sessionUpdate": kind, **fields}})
+
+session = "acp-fixture"
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    params = msg.get("params", {})
+    if method == "initialize":
+        result = {"protocolVersion": 1,
+                  "agentCapabilities": {"sessionCapabilities": {"resume": {}}}}
+        if grok:
+            result["authMethods"] = [{"id": "cached_token"}]
+    elif method == "authenticate":
+        assert grok and params == {"methodId": "cached_token", "_meta": {"headless": True}}
+        authenticated = True
+        result = {}
+    elif method in ("session/new", "session/resume"):
+        assert not grok or authenticated
+        if method == "session/resume":
+            assert params["sessionId"] == session
+            update(session, "agent_message_chunk", content={"type": "text", "text": "旧回放"})
+        result = {"sessionId": session, "configOptions": [
+            {"id": "model", "category": "model", "currentValue": "default"},
+        ]}
+    elif method == "session/set_config_option":
+        assert params == {"sessionId": session, "configId": "model", "value": "fixture-model"}
+        selected = params["value"]
+        result = {}
+    elif method == "session/prompt":
+        assert params["sessionId"] == session
+        assert selected == "fixture-model"
+        prompt = params["prompt"][0]["text"]
+        if prompt == "wait silently":
+            Path("agy-waiting.pid").write_text(str(os.getpid()))
+            assert json.loads(sys.stdin.readline())["method"] == "session/cancel"
+            sys.exit(0)
+        send(id="permission", method="session/request_permission",
+             params={"sessionId": session, "toolCall": {"title": "read", "rawInput": {"path": "demo.txt"}}, "options": [
+                 {"kind": "allow_once", "optionId": "allow"},
+                 {"kind": "reject_once", "optionId": "reject"},
+             ]})
+        sys.stdout.flush()
+        reply = json.loads(sys.stdin.readline())
+        assert reply["id"] == "permission"
+        expected = "allow" if prompt == "approve fixture" else "reject"
+        assert reply["result"] == {"outcome": {"outcome": "selected", "optionId": expected}}
+        update("different-session", "agent_message_chunk",
+               content={"type": "text", "text": "错会话"})
+        update(session, "agent_thought_chunk", content={"type": "text", "text": "核对"})
+        update(session, "agent_message_chunk", content={"type": "text", "text": "你好"})
+        for tool_id in ("call-a", "call-b"):
+            update(session, "tool_call", toolCallId=tool_id, title="read", status="pending")
+        for tool_id in ("call-b", "call-a", "call-b"):
+            update(session, "tool_call_update", toolCallId=tool_id, status="completed",
+                   rawOutput=tool_id)
+        if prompt == "exit without done":
+            sys.stdout.flush()
+            sys.exit(0)
+        result = {"stopReason": "end_turn"}
+        if grok:
+            send(id=msg["id"], result=result)
+            sys.stdout.flush()
+            time.sleep(0.05)
+        update(session, "agent_message_chunk", content={"type": "text", "text": "，世界"})
+        if grok:
+            sys.stdout.flush()
+            continue
+    else:
+        raise AssertionError(msg)
+    send(id=msg["id"], result=result)
+    sys.stdout.flush()
+"""
+
+
+CODEX_FIXTURE = r"""
+import json
+import sys
+
+assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+thread = "codex-thread-fixture"
+
+def send(**fields):
+    print(json.dumps(fields, ensure_ascii=False), flush=True)
+
+def event(method, turn_id=None, **fields):
+    send(method=method, params={"threadId": thread, "turnId": turn_id, **fields})
+
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    assert "jsonrpc" not in msg
+    method, params = msg["method"], msg.get("params", {})
+    if method == "initialize":
+        assert params["clientInfo"]["name"] == "orionekox"
+        result = {"userAgent": "fixture"}
+    elif method == "initialized":
+        assert "id" not in msg
+        continue
+    elif method in ("thread/start", "thread/resume"):
+        assert params["model"] == "fixture-model"
+        assert params["sandbox"] == "workspace-write"
+        if method == "thread/resume":
+            assert params["threadId"] == thread
+            assert params["excludeTurns"] is True
+        result = {"thread": {"id": thread}}
+    elif method == "turn/start":
+        assert params["threadId"] == thread
+        prompt = params["input"][0]["text"]
+        if len(params["input"]) > 1:
+            image = params["input"][1]
+            assert image["type"] == "localImage"
+            assert image["path"].endswith(".png")
+        turn = "turn-fixture"
+        event("item/agentMessage/delta", "old", itemId="old", delta="旧回复")
+        event("item/agentMessage/delta", turn, itemId="reply", delta="Codex ")
+        send(id=msg["id"], result={"turn": {"id": turn}})
+        send(method="turn/completed", params={"threadId": "other", "turn": {
+            "id": turn, "status": "completed",
+        }})
+        event("item/reasoning/summaryTextDelta", turn, itemId="reason", delta="整理")
+        event("item/started", turn, item={"id": "cli-1", "type": "commandExecution",
+              "command": "pwd", "status": "inProgress"})
+        send(method="item/commandExecution/requestApproval", id="approval",
+             params={"threadId": thread, "turnId": turn, "itemId": "cli-1", "command": "pwd"})
+        decision = json.loads(sys.stdin.readline())
+        expected = "accept" if prompt == "codex approval" else "decline"
+        assert decision["id"] == "approval" and decision["result"]["decision"] == expected
+        event("item/completed", turn, item={"id": "cli-1", "type": "commandExecution",
+              "status": "completed" if expected == "accept" else "declined",
+              "aggregatedOutput": expected})
+        event("item/completed", turn, item={"id": "reply", "type": "agentMessage",
+              "text": "Codex 回复"})
+        event("thread/tokenUsage/updated", turn, tokenUsage={
+            "last": {"inputTokens": 80, "outputTokens": 12, "totalTokens": 92},
+            "modelContextWindow": 12345,
+        })
+        status = "failed" if prompt == "provider error" else "completed"
+        event("turn/completed", turn={"id": turn, "status": status,
+              "error": {"message": "fixture failed"} if status == "failed" else None})
+        continue
+    elif method == "thread/compact/start":
+        assert params == {"threadId": thread}
+        event("item/completed", "compact-fixture", item={
+            "id": "compact-item", "type": "contextCompaction",
+        })
+        event("thread/tokenUsage/updated", "compact-fixture", tokenUsage={
+            "last": {"inputTokens": 18}, "modelContextWindow": 12345,
+        })
+        event("turn/completed", turn={"id": "compact-fixture", "status": "completed"})
+        result = {}
+    else:
+        raise AssertionError(msg)
+    send(id=msg["id"], result=result)
+"""
 
 
 class BridgeHttpTest(unittest.TestCase):
@@ -80,6 +253,274 @@ class BridgeHttpTest(unittest.TestCase):
         code, raw = self.request("POST", f"/v1/sessions/{sid}/turns", body, raw=True)
         self.assertEqual(code, 200)
         return [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+
+    def executable_fixture(self, name, script):
+        binary = Path(self.tmp.name) / name
+        binary.write_text(f"#!{sys.executable}\n" + script, encoding="utf-8")
+        binary.chmod(0o700)
+        return mock.patch.object(bridge.shutil, "which", return_value=str(binary))
+
+    def test_acp_turn_and_resume_streams_only_current_events(self):
+        with self.executable_fixture("agy-fixture", ACP_FIXTURE):
+            session = self.create(harness="agy", model="fixture-model")
+            sid = session["session_id"]
+            first = self.turn(sid, "begin")
+            second = self.turn(sid, "continue")
+        self.assertEqual(first[0]["native_session"], "acp-fixture")
+        self.assertEqual(self.bridge.registry.get(sid).native, "acp-fixture")
+        self.assertNotIn("session", [event["type"] for event in second])
+        for events in (first, second):
+            self.assertTrue(all(event["session_id"] == sid for event in events))
+            self.assertEqual([event["text"] for event in events if event["type"] == "text"],
+                             ["你好", "，世界"])
+            self.assertEqual([event["text"] for event in events if event["type"] == "thinking"],
+                             ["核对"])
+            self.assertEqual([event["id"] for event in events if event["type"] == "tool_call"],
+                             ["call-a", "call-b"])
+            self.assertEqual([event["id"] for event in events if event["type"] == "tool_result"],
+                             ["call-b", "call-a"])
+            self.assertEqual([event["state"] for event in events if event["type"] == "status"],
+                             ["permission_denied"])
+            self.assertEqual([event["text"] for event in events if event["type"] == "done"],
+                             ["你好，世界"])
+            self.assertEqual(events[-1]["type"], "done")
+
+    def test_grok_uses_cached_login_and_preserves_stream_chunks_after_prompt_ack(self):
+        with self.executable_fixture("grok-fixture", ACP_FIXTURE):
+            sess = self.create(harness="grok", model="fixture-model")
+            sid = sess["session_id"]
+            events = self.turn(sid, "start")
+            followup = self.turn(sid, "continue")
+        for turn in (events, followup):
+            self.assertEqual(turn[-1]["type"], "done")
+            self.assertEqual(turn[-1]["text"], "你好，世界")
+        self.assertEqual(self.bridge.registry.get(sid).native, "acp-fixture")
+
+    def test_acp_stream_eof_preserves_native_session_without_done(self):
+        with self.executable_fixture("agy-fixture", ACP_FIXTURE):
+            session = self.create(harness="agy", model="fixture-model")
+            sid = session["session_id"]
+            interrupted = self.turn(sid, "exit without done")
+            retry = self.turn(sid, "try again")
+        self.assertNotIn("done", [event["type"] for event in interrupted])
+        self.assertEqual(interrupted[-1]["type"], "error")
+        self.assertEqual(retry[-1]["type"], "done")
+
+    def test_http_disconnect_stops_silent_acp_child(self):
+        with self.executable_fixture("agy-fixture", ACP_FIXTURE):
+            sess = self.create(harness="agy", model="fixture-model")
+            path = f"/v1/sessions/{sess['session_id']}/turns"
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", path, json.dumps({"text": "wait silently"}),
+                         {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+            response = conn.getresponse()
+            try:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.readline())["type"], "session")
+                marker = Path(self.tmp.name) / "agy-waiting.pid"
+                deadline = time.monotonic() + 3
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.025)
+                pid = int(marker.read_text())
+            finally:
+                response.close()
+                conn.close()
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail("closing the HTTP stream left the silent ACP process running")
+
+    def test_acp_decision_is_scoped_and_one_shot(self):
+        with self.executable_fixture("agy-fixture", ACP_FIXTURE):
+            sid = self.create(harness="agy", model="fixture-model")["session_id"]
+            other = self.create(harness="agy", model="fixture-model")["session_id"]
+            for allow in (True, False):
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+                conn.request("POST", f"/v1/sessions/{sid}/turns", json.dumps({
+                    "text": "approve fixture" if allow else "reject fixture",
+                    "interactive_permissions": True,
+                }), {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+                with conn.getresponse() as response:
+                    while True:
+                        row = response.readline()
+                        self.assertTrue(row)
+                        if row.strip() and (event := json.loads(row))["type"] == "permission_request":
+                            break
+                    self.assertIn("demo.txt", event["detail"])
+                    approval = event["approval_id"]
+                    url = f"/v1/sessions/{sid}/permissions/{approval}"
+                    result = {"decision": "allow_once" if allow else "reject"}
+                    with self.assertRaises(urllib.error.HTTPError) as wrong:
+                        self.request("POST", url.replace(sid, other), result)
+                    self.assertEqual(wrong.exception.code, 409)
+                    with self.assertRaises(urllib.error.HTTPError) as unauth:
+                        self.request("POST", url, result, token="wrong-token")
+                    self.assertEqual(unauth.exception.code, 401)
+                    self.assertEqual(self.request("POST", url, result)[0], 200)
+                    with self.assertRaises(urllib.error.HTTPError) as duplicate:
+                        self.request("POST", url, result)
+                    self.assertEqual(duplicate.exception.code, 409)
+                    events = [json.loads(row) for row in response if row.strip()]
+                    self.assertEqual(events[0]["type"], "permission_answered")
+                    self.assertEqual(events[0]["allowed"], allow)
+                    self.assertEqual(events[-1]["type"], "done")
+                conn.close()
+
+    def test_disconnect_revokes_outstanding_approval(self):
+        with self.executable_fixture("agy-fixture", ACP_FIXTURE):
+            sid = self.create(harness="agy", model="fixture-model")["session_id"]
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", f"/v1/sessions/{sid}/turns", json.dumps({
+                "text": "waiting for approval", "interactive_permissions": True,
+            }), {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                while True:
+                    row = response.readline()
+                    self.assertTrue(row)
+                    if row.strip() and (event := json.loads(row))["type"] == "permission_request":
+                        break
+            conn.close()
+            key = (sid, event["approval_id"])
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                with self.bridge.permission_lock:
+                    if key not in self.bridge.pending_permissions:
+                        break
+                time.sleep(0.05)
+            else:
+                self.fail("disconnect left a tool approval pending")
+            with self.assertRaises(urllib.error.HTTPError) as expired:
+                self.request("POST", f"/v1/sessions/{sid}/permissions/{key[1]}", {
+                    "decision": "allow_once",
+                })
+            self.assertEqual(expired.exception.code, 409)
+
+    def test_codex_command_approval_forwards_single_accept(self):
+        with self.executable_fixture("codex-fixture", CODEX_FIXTURE):
+            sid = self.create(harness="codex", model="fixture-model")["session_id"]
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", f"/v1/sessions/{sid}/turns", json.dumps({
+                "text": "codex approval", "interactive_permissions": True,
+            }), {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                while True:
+                    row = response.readline()
+                    self.assertTrue(row)
+                    if row.strip() and (event := json.loads(row))["type"] == "permission_request":
+                        break
+                self.assertEqual(event["title"], "运行命令")
+                self.assertEqual(event["detail"], "pwd")
+                approval_id = event["approval_id"]
+                self.assertEqual(self.request("POST", f"/v1/sessions/{sid}/permissions/{approval_id}",
+                                              {"decision": "allow_once"})[0], 200)
+                events = [json.loads(row) for row in response if row.strip()]
+                self.assertTrue(events[0]["allowed"])
+                self.assertEqual(next(e for e in events if e["type"] == "tool_result")["outcome"], "success")
+                self.assertEqual(events[-1]["type"], "done")
+            conn.close()
+
+    def test_codex_owns_thread_and_turn_streams_summary_tools_and_local_image(self):
+        with self.executable_fixture("codex-fixture", CODEX_FIXTURE):
+            sess = self.create(harness="codex", model="fixture-model")
+            sid = sess["session_id"]
+            key, status, _ = self.small_upload(sid)
+            self.assertEqual(status, 201)
+            first = self.turn(sid, "begin", attachments=[{"id": key}])
+            second = self.turn(sid, "continue")
+            failed = self.turn(sid, "provider error")
+            _, compact = self.request("POST", f"/v1/sessions/{sid}/compact", {})
+            _, context = self.request("GET", f"/v1/sessions/{sid}/context")
+        native = next(event for event in first if event["type"] == "session")
+        self.assertEqual(native["native_session"], "codex-thread-fixture")
+        self.assertNotIn("session", [event["type"] for event in second])
+        for events in (first, second):
+            self.assertEqual([event["text"] for event in events if event["type"] == "text"],
+                             ["Codex "])
+            self.assertEqual([event["text"] for event in events if event["type"] == "thinking"],
+                             ["整理"])
+            self.assertEqual([event["id"] for event in events if event["type"] == "tool_call"],
+                             ["cli-1"])
+            result = next(event for event in events if event["type"] == "tool_result")
+            self.assertEqual(result["id"], "cli-1")
+            self.assertEqual(result["outcome"], "rejected")
+            self.assertEqual(events[-1]["text"], "Codex 回复")
+            self.assertEqual(events[-1]["type"], "done")
+            self.assertEqual(events[-1]["context"]["prompt_tokens"], 80)
+            self.assertEqual(events[-1]["context"]["context_budget"], 12345)
+        self.assertNotIn("done", [event["type"] for event in failed])
+        self.assertEqual(failed[-1]["message"], "fixture failed")
+        self.assertTrue(compact["ok"])
+        self.assertEqual(context["context"]["prompt_tokens"], 18)
+
+    def test_memory_context_is_opt_in_per_turn_and_stays_out_of_registry(self):
+        _, health = self.request("GET", "/v1/health")
+        self.assertEqual(health["memory_context"], 1)
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/turns"
+        memory = {"records": [{"id": "memo-a", "layer": "l0", "content": "合成记忆片段"}]}
+        _, raw = self.request("POST", path, {"text": "yes", "memory_context": memory}, raw=True)
+        with_memory = json.loads(raw.splitlines()[-1])
+        self.assertEqual(with_memory["type"], "done")
+        self.assertIn("合成记忆片段", with_memory["text"])
+        without_memory = self.turn(sid, "no")[-1]
+        self.assertNotIn("合成记忆片段", without_memory["text"])
+        self.assertNotIn("合成记忆片段", self.bridge.registry.path.read_text())
+
+    def test_invalid_memory_context_is_rejected_before_turn_starts(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/turns"
+        valid = {"id": "memo", "layer": "l0", "content": "ok"}
+        for records in (
+            [{**valid, "layer": "l3"}],
+            [{**valid, "content": "中" * 2001}],
+            [{**valid, "id": "invalid\nidentity"}],
+            [{**valid, "path": "extra"}],
+            [valid, valid],
+            [valid] * 9,
+            [{**valid, "id": f"memo-{i}", "content": "字" * 1900} for i in range(3)],
+        ):
+            with self.subTest(records=len(records)):
+                _, raw = self.request("POST", path, {
+                    "text": "test", "memory_context": {"records": records},
+                }, raw=True)
+                self.assertEqual(json.loads(raw.splitlines()[-1])["type"], "error")
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 0)
+
+    def test_cli_announces_ephemeral_port_after_binding(self):
+        with tempfile.TemporaryDirectory() as root:
+            token_file = Path(root) / "token"
+            command = [
+                sys.executable, str(ROOT / "ox-harness-bridge.py"),
+                "--port", "0", "--announce-stdio",
+                "--token-file", str(token_file), "--state-dir", root + "/state",
+                "--workdir", root, "--allow-root", root, "--enable-fake",
+            ]
+            env = dict(os.environ)
+            env.pop("OX_BRIDGE_TOKEN", None)
+            with subprocess.Popen(command, stdout=subprocess.PIPE, env=env) as process:
+                try:
+                    self.assertTrue(select.select([process.stdout], [], [], 5)[0])
+                    address = json.loads(process.stdout.readline())
+                    self.assertEqual(set(address), {"port"})
+                    self.assertGreater(address["port"], 0)
+                    token = token_file.read_text().strip()
+                    self.assertTrue(token)
+                    self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
+                    request = urllib.request.Request(
+                        f"http://127.0.0.1:{address['port']}/v1/health",
+                        headers={"Authorization": "Bearer " + token},
+                    )
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertTrue(json.load(response)["harnesses"]["fake"]["found"])
+                finally:
+                    process.terminate()
+                    process.wait(timeout=5)
 
     def put_upload(self, sid, chunks, size, digest, name="中文图像.png", mime="image/png", kind="image", token=None, message_source=None):
         message_source = message_source or hashlib.sha256(b"test-message").hexdigest()
@@ -553,14 +994,21 @@ class HarnessRegistryTest(unittest.TestCase):
         self.assertEqual("", bridge.CLI_TEMPLATES["generic"]["binary"],
                          "generic 的 binary 应为空，强制用户填路径")
 
-    def test_harness_count_matches_adapter(self):
-        # Adapter 声明 13 个 id，其中 4 个不走 bridge：
-        #   api / lan  → OpenAI 兼容直连
-        #   oxlinux    → 容器内 shell
-        #   device     → 需要传输层
-        # 所以 bridge 应有 13 - 4 + fake = 10 个
-        self.assertEqual(10, len(bridge.HARNESSES),
-                         f"bridge harness 数应为 10，实际 {len(bridge.HARNESSES)}")
+    def test_registered_harnesses_have_adapters_and_capabilities(self):
+        self.assertCountEqual(bridge.HARNESSES, bridge.TURNERS)
+        self.assertCountEqual(bridge.HARNESSES, bridge.CAPABILITIES)
+        self.assertIn("agy", bridge.HARNESSES)
+
+    def test_health_exposes_protocol_and_only_enabled_fake_backend(self):
+        with mock.patch.object(bridge.shutil, "which", return_value=None):
+            normal = bridge.harness_status(enable_fake=False)
+            testing = bridge.harness_status(enable_fake=True)
+        self.assertFalse(normal["fake"]["found"])
+        self.assertTrue(testing["fake"]["found"])
+        self.assertEqual(normal["agy"]["protocolVersion"], str(bridge.PROTOCOL_VERSION))
+        self.assertEqual(normal["agy"]["capabilities"], {
+            "compact": False, "resume": True, "nonTextEvents": True,
+        })
 
     def test_compact_returns_explicit_unsupported(self):
         # 新 harness 没有原生 compact，必须返回明确「不支持」而不是假成功

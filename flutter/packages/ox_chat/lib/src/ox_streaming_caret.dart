@@ -26,13 +26,15 @@ class OxStreamingCaret extends StatefulWidget {
 class _OxStreamingCaretState extends State<OxStreamingCaret>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
+  late final Animation<double> _opacity;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: widget.period,
+    _ctrl = AnimationController(vsync: this, duration: widget.period);
+    _opacity = _ctrl.drive(
+      CurveTween(curve: Curves.easeInOutSine)
+          .chain(Tween<double>(begin: 0.22, end: 1.0)),
     );
   }
 
@@ -73,11 +75,6 @@ class _OxStreamingCaretState extends State<OxStreamingCaret>
     if (!motion.physicsEnabled) {
       return bar;
     }
-    return FadeTransition(
-      opacity: Tween<double>(begin: 0.22, end: 1.0).animate(
-        CurvedAnimation(parent: _ctrl, curve: Curves.easeInOutSine),
-      ),
-      child: bar,
-    );
+    return FadeTransition(opacity: _opacity, child: bar);
   }
 }

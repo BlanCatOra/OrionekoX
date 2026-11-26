@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+
 import 'harness_digest.dart';
 
 /// Harness 桥接调用失败时抛出的异常。
@@ -44,6 +48,7 @@ class OxHarnessCapability {
     this.compact = 'none',
     this.resume = false,
     this.nonTextEvents = false,
+    this.memoryContext = false,
     this.error = '',
   });
 
@@ -71,8 +76,9 @@ class OxHarnessCapability {
   /// 探测成功：能力只从握手结果取，缺省按不支持。
   factory OxHarnessCapability.ready(
     String harness,
-    Map<String, dynamic>? handshake,
-  ) {
+    Map<String, dynamic>? handshake, {
+    bool memoryContext = false,
+  }) {
     var protocolVersion = '';
     var compact = 'none';
     var resume = false;
@@ -81,17 +87,16 @@ class OxHarnessCapability {
       final version = handshake['protocolVersion'];
       if (version is String) protocolVersion = version;
       final caps = handshake['capabilities'];
+      final advertisedCompact = caps is Map ? caps['compact'] : null;
+      if ((advertisedCompact ?? handshake['supportsCompact'] ??
+          handshake['compact']) == true) {
+        compact = 'harness';
+      }
       if (caps is Map) {
-        if (caps['compact'] == true) compact = 'harness';
         resume = caps['resume'] == true;
         nonTextEvents = caps['nonTextEvents'] == true;
       }
-      if (compact == 'none' && handshake['supportsCompact'] == true) {
-        compact = 'harness';
-      }
     }
-    // 本地 compact 不依赖后端，握手成功即可用。
-    if (compact == 'none') compact = 'local';
     return OxHarnessCapability(
       harness: harness,
       state: OxHarnessCapabilityState.ready,
@@ -99,6 +104,7 @@ class OxHarnessCapability {
       compact: compact,
       resume: resume,
       nonTextEvents: nonTextEvents,
+      memoryContext: memoryContext,
     );
   }
 
@@ -108,7 +114,7 @@ class OxHarnessCapability {
   /// 探测到的协议版本；未知为空串。
   final String protocolVersion;
 
-  /// 实际可用的 compact 通道：`local` / `harness` / `none`。
+  /// 实际可用的 compact 通道：`harness` / `none`。
   final String compact;
 
   /// 实际能续轮。
@@ -116,6 +122,9 @@ class OxHarnessCapability {
 
   /// 实际能收非文本事件。
   final bool nonTextEvents;
+
+  /// 连接支持有界的本地记忆上下文。
+  final bool memoryContext;
 
   /// 失败原因；成功为空串。
   final String error;
@@ -125,18 +134,24 @@ class OxHarnessCapability {
 
   /// 给界面和诊断用的一行摘要。
   String get summary {
+    final label = oxHarnessLabel(harness);
     switch (state) {
       case OxHarnessCapabilityState.unconfigured:
-        return '$harness：未配置';
+        return '$label：未配置';
       case OxHarnessCapabilityState.unprobed:
-        return '$harness：已配置，未探测';
+        return '$label：已配置，未探测';
       case OxHarnessCapabilityState.failed:
-        return '$harness：连接失败（$error）';
+        return '$label：连接失败（$error）';
       case OxHarnessCapabilityState.ready:
         final version = protocolVersion.isEmpty ? '未知' : protocolVersion;
-        return '$harness：就绪 · 协议 $version · compact $compact'
-            ' · 续轮 ${resume ? '支持' : '不支持'}'
-            ' · 非文本事件 ${nonTextEvents ? '支持' : '不支持'}';
+        final features = <String>[
+          '$label：就绪',
+          '协议 $version',
+          if (resume) '可续聊',
+          if (compact == 'harness') '支持 compact',
+          if (nonTextEvents) '工具事件',
+        ];
+        return features.join(' · ');
     }
   }
 }
@@ -147,6 +162,9 @@ const Map<String, String> oxHarnessLabels = <String, String>{
   'oxlinux': 'OxLinux',
   'claude': 'Claude Code',
   'opencode': 'OpenCode',
+  'agy': 'Antigravity',
+  'codex': 'Codex',
+  'grok': 'Grok Build',
   'commandcode': 'CommandCode',
   'openclaw': 'OpenClaw',
   'hermes': 'Hermes',
@@ -158,6 +176,8 @@ const Map<String, String> oxHarnessLabels = <String, String>{
   'lan': '局域网服务',
   'fake': 'Fake (tests)',
 };
+
+const String oxContainerHarnessEndpoint = 'ox-container://local';
 
 /// 取后端显示名；未知标识原样返回。
 String oxHarnessLabel(String? harness) {
@@ -173,6 +193,9 @@ const Set<String> oxHarnessBridgeBackends = <String>{
   'claude',
   'commandcode',
   'opencode',
+  'agy',
+  'codex',
+  'grok',
   'openclaw',
   'hermes',
   'codebuddy',
@@ -244,6 +267,8 @@ class OxHarnessConnectionConfig {
   /// 是否已经填写桥接地址。
   bool get isConfigured => endpoint.trim().isNotEmpty;
 
+  bool get usesContainer => endpoint == oxContainerHarnessEndpoint;
+
   /// 复制并替换指定字段。
   OxHarnessConnectionConfig copyWith({
     String? harness,
@@ -299,6 +324,18 @@ class OxHarnessConnectionConfig {
         <String>[harness, bindingEndpoint, token, cwd, model, agent]
             .join('\u0000'),
       );
+
+  /// 记忆授权同时约束请求的鉴权配置。
+  String get memoryBinding => OxHarnessDigest.sha256Hex(
+    jsonEncode([
+      binding,
+      authType,
+      headerName,
+      for (final key in customHeaders.keys.toList()..sort())
+        [key, customHeaders[key]],
+      keyPool,
+    ]),
+  );
 
   /// 是否配置了 compact 模板。
   bool get hasCompactCommand => compactCommand.trim().isNotEmpty;
@@ -521,6 +558,7 @@ class OxHarnessTurnCallbacks {
     this.onSession,
     this.onToolCall,
     this.onToolResult,
+    this.provideMemory,
   });
 
   /// 文本增量。
@@ -545,6 +583,9 @@ class OxHarnessTurnCallbacks {
 
   /// 状态变化。
   final void Function(String state, String message)? onStatus;
+
+  /// 临近发送时读取发起会话仍获准共享的记录。
+  final OxHarnessMemorySnapshot Function()? provideMemory;
 
   /// 远端附件引用。
   final void Function(String url, String kind)? onAttachment;

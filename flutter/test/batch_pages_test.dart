@@ -48,6 +48,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$name 不应抛异常');
+      if (name == 'Provider') {
+        expect(find.text('Provider'), findsOneWidget);
+        expect(find.text('添加 Provider'), findsOneWidget);
+        return;
+      }
       final n = tester.widgetList<Text>(find.byType(Text)).length;
       // ignore: avoid_print
       print('$name: Text=$n');

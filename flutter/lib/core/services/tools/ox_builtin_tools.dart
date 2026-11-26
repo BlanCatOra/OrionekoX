@@ -209,11 +209,13 @@ abstract final class OxBuiltinTools {
     required OxWorkspaceStore workspaceStore,
     required String Function() activeAgentId,
     required void Function() onMutated,
+    void Function()? onMemoryMutated,
   }) {
-    executor.registerHandler('memory_search', (args) async {
+    executor.registerContextHandler('memory_search', (args, context) async {
       final query = (args['query']?.toString() ?? '').trim();
       final limit = ((args['limit'] as num?)?.toInt() ?? 10).clamp(1, 50);
-      final agentId = activeAgentId();
+      final agentId = context?.agentId ?? activeAgentId();
+      if (agentId.isEmpty) throw StateError('缺少记忆库的 Agent 归属');
       if (query.isEmpty) {
         final list = memoryStore.recordsOf(agentId).take(limit).toList();
         if (list.isEmpty) return '当前记忆库为空。';
@@ -263,14 +265,20 @@ abstract final class OxBuiltinTools {
       );
     });
 
-    executor.registerHandler('memory_add', (args) async {
+    executor.registerContextHandler('memory_add', (args, context) async {
       final content = (args['content']?.toString() ?? '').trim();
-      if (content.isEmpty) return '错误：content 不能为空。';
+      if (content.isEmpty) {
+        throw ArgumentError('记忆内容不能为空。');
+      }
       final layerKey = (args['layer']?.toString() ?? 'L1').trim().toUpperCase();
       final layer = OxMemoryLayer.fromKey(layerKey);
-      final agentId = activeAgentId();
+      if (layer == OxMemoryLayer.l0) {
+        throw ArgumentError.value(layerKey, 'layer', '仅支持 L1、L2 和 L3');
+      }
+      final agentId = context?.agentId ?? activeAgentId();
+      if (agentId.isEmpty) throw StateError('缺少记忆库的 Agent 归属');
       final now = DateTime.now();
-      final id = 'mem_${now.millisecondsSinceEpoch}';
+      final id = 'mem_${now.microsecondsSinceEpoch}';
       final stamp =
           '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} '
           '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -280,10 +288,11 @@ abstract final class OxBuiltinTools {
           layer: layer,
           content: content,
           agentId: agentId,
+          sourceSession: context?.sessionId ?? '',
           updatedAt: stamp,
         ),
       );
-      onMutated();
+      (onMemoryMutated ?? onMutated)();
       return '已写入记忆 $id（${layer.key}）：$content';
     });
 

@@ -5,6 +5,7 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/terminal/container_manage_page.dart';
 
 class HarnessConnectionPage extends StatefulWidget {
   const HarnessConnectionPage({
@@ -26,6 +27,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     'claude',
     'commandcode',
     'opencode',
+    'agy',
+    'codex',
+    'grok',
     'openclaw',
     'hermes',
     'codebuddy',
@@ -46,6 +50,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   late OxAgentSummary _savedAgent;
   late String _harness;
   late String _authType;
+  late bool _localContainer;
 
   late final TextEditingController _endpointCtrl;
   late final TextEditingController _tokenCtrl;
@@ -72,18 +77,25 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _savedAgent = widget.providers.resolveAgent(_targetAgentId);
     _harness = _savedAgent.harness;
     _authType = _normalizeAuthType(_savedAgent.harnessAuthType);
+    _localContainer = _savedAgent.harnessEndpoint == oxContainerHarnessEndpoint;
 
-    _endpointCtrl = TextEditingController(text: _savedAgent.harnessEndpoint);
+    _endpointCtrl = TextEditingController(
+      text: _localContainer ? '' : _savedAgent.harnessEndpoint,
+    );
     _tokenCtrl = TextEditingController(text: _savedAgent.harnessToken);
-    _headerNameCtrl = TextEditingController(text: _savedAgent.harnessHeaderName);
-    _customHeadersCtrl =
-        TextEditingController(text: _savedAgent.harnessCustomHeaders);
+    _headerNameCtrl = TextEditingController(
+      text: _savedAgent.harnessHeaderName,
+    );
+    _customHeadersCtrl = TextEditingController(
+      text: _savedAgent.harnessCustomHeaders,
+    );
     _keyPoolCtrl = TextEditingController(text: _savedAgent.harnessKeyPool);
     _cwdCtrl = TextEditingController(text: _savedAgent.harnessCwd);
     _modelCtrl = TextEditingController(text: _savedAgent.harnessModel);
     _harnessAgentCtrl = TextEditingController(text: _savedAgent.harnessAgent);
-    _compactCmdCtrl =
-        TextEditingController(text: _savedAgent.harnessCompactCommand);
+    _compactCmdCtrl = TextEditingController(
+      text: _savedAgent.harnessCompactCommand,
+    );
 
     final initialConfig = _buildDraftConnectionConfig();
     final cached = widget.providers.harnessService.capabilityOf(initialConfig);
@@ -126,7 +138,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   OxAgentSummary _buildDraftAgent() {
     return _savedAgent.copyWith(
       harness: _harness,
-      harnessEndpoint: _endpointCtrl.text.trim(),
+      harnessEndpoint: _localContainer
+          ? oxContainerHarnessEndpoint
+          : _endpointCtrl.text.trim(),
       harnessToken: _tokenCtrl.text.trim(),
       harnessAuthType: _authType,
       harnessHeaderName: _headerNameCtrl.text.trim(),
@@ -263,7 +277,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       setState(() {
         _harness = _savedAgent.harness;
         _authType = _normalizeAuthType(_savedAgent.harnessAuthType);
-        _endpointCtrl.text = _savedAgent.harnessEndpoint;
+        _localContainer =
+            _savedAgent.harnessEndpoint == oxContainerHarnessEndpoint;
+        _endpointCtrl.text = _localContainer ? '' : _savedAgent.harnessEndpoint;
         _tokenCtrl.text = _savedAgent.harnessToken;
         _headerNameCtrl.text = _savedAgent.harnessHeaderName;
         _customHeadersCtrl.text = _savedAgent.harnessCustomHeaders;
@@ -331,9 +347,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text('执行后端', style: t.typography.sectionTitle),
-              ),
+              Expanded(child: Text('执行后端', style: t.typography.sectionTitle)),
               OxBadge(
                 label: _isBridgeBackend ? '宿主桥接' : '直连模式',
                 tone: _isBridgeBackend
@@ -378,7 +392,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final hasEndpoint = config.endpoint.trim().isNotEmpty;
     final matchedCached = hasEndpoint && _lastTestedFingerprint == currentFp;
     final effectiveCap = matchedCached
-        ? (_probeCapability ?? widget.providers.harnessService.capabilityOf(config))
+        ? (_probeCapability ??
+              widget.providers.harnessService.capabilityOf(config))
         : null;
 
     final OxBadgeTone badgeTone;
@@ -425,9 +440,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text('连接状态', style: t.typography.sectionTitle),
-              ),
+              Expanded(child: Text('连接状态', style: t.typography.sectionTitle)),
               OxBadge(label: badgeLabel, tone: badgeTone),
             ],
           ),
@@ -438,9 +451,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           ),
           SizedBox(height: sp.sm),
           if (_testing) ...[
-            const OxBlueFlutedGlassBanner(
-              label: '正在向桥接端点发起健康检查…',
-            ),
+            const OxBlueFlutedGlassBanner(label: '正在向桥接端点发起健康检查…'),
             SizedBox(height: sp.sm),
           ],
           OxButton(
@@ -463,81 +474,112 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         children: [
           Text('连接参数', style: t.typography.sectionTitle),
           SizedBox(height: sp.sm),
-          OxTextField(
-            label: '桥接地址',
-            hint: '127.0.0.1:8765 或 https://host.example.com',
-            controller: _endpointCtrl,
-            mono: true,
-            onChanged: (_) => _onDraftFieldEdited(),
-          ),
-          SizedBox(height: sp.md),
-          Text(
-            '鉴权方式',
-            style: t.typography.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          SizedBox(height: sp.xs),
-          OxChoiceChipGroup<String>(
-            items: _authModes
-                .map(
-                  (mode) => OxSegmentItem<String>(
-                    value: mode['id']!,
-                    label: mode['label']!,
-                  ),
-                )
-                .toList(),
-            selectedValue: _authType,
-            onChanged: (id) {
-              if (_authType == id) return;
+          OxChoiceChipGroup<bool>(
+            items: const [
+              OxSegmentItem<bool>(value: false, label: '远端主机'),
+              OxSegmentItem<bool>(value: true, label: '本机 Ubuntu'),
+            ],
+            selectedValue: _localContainer,
+            onChanged: (local) {
+              if (local == _localContainer) return;
               setState(() {
-                _authType = id;
+                _localContainer = local;
                 _probeErrorMessage = null;
               });
             },
           ),
-          if (_authType == 'header') ...[
+          if (_localContainer) ...[
             SizedBox(height: sp.sm),
-            OxTextField(
-              label: '请求头名称',
-              hint: 'X-API-Key',
-              controller: _headerNameCtrl,
-              mono: true,
-              onChanged: (_) => _onDraftFieldEdited(),
+            OxListTile(
+              title: 'Ubuntu 容器',
+              showChevron: true,
+              onTap: () => Navigator.of(context).push(
+                OxPageRoute<void>(
+                  builder: (_) => ContainerManagePage(
+                    providers: widget.providers,
+                  ),
+                ),
+              ),
             ),
           ],
-          if (_authType == 'bearer' || _authType == 'header') ...[
+          if (!_localContainer) ...[
             SizedBox(height: sp.sm),
             OxTextField(
-              label: '访问令牌 (token)',
-              hint: '输入桥接访问令牌',
-              controller: _tokenCtrl,
-              obscureText: true,
+              label: '桥接地址',
+              hint: '127.0.0.1:8765 或 https://host.example.com',
+              controller: _endpointCtrl,
               mono: true,
               onChanged: (_) => _onDraftFieldEdited(),
             ),
-          ],
-          if (_authType == 'custom') ...[
-            SizedBox(height: sp.sm),
-            OxTextField(
-              label: '自定义请求头 (JSON)',
-              hint: '{"Authorization": "Token ..."}',
-              controller: _customHeadersCtrl,
-              maxLines: 3,
-              mono: true,
-              onChanged: (_) => _onDraftFieldEdited(),
+            SizedBox(height: sp.md),
+            Text(
+              '鉴权方式',
+              style: t.typography.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-          ],
-          if (_authType != 'none') ...[
-            SizedBox(height: sp.sm),
-            OxTextField(
-              label: '多 Key 轮询池（可选）',
-              hint: '逗号或换行分隔多个 token',
-              controller: _keyPoolCtrl,
-              maxLines: 2,
-              mono: true,
-              onChanged: (_) => _onDraftFieldEdited(),
+            SizedBox(height: sp.xs),
+            OxChoiceChipGroup<String>(
+              items: _authModes
+                  .map(
+                    (mode) => OxSegmentItem<String>(
+                      value: mode['id']!,
+                      label: mode['label']!,
+                    ),
+                  )
+                  .toList(),
+              selectedValue: _authType,
+              onChanged: (id) {
+                if (_authType == id) return;
+                setState(() {
+                  _authType = id;
+                  _probeErrorMessage = null;
+                });
+              },
             ),
+            if (_authType == 'header') ...[
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: '请求头名称',
+                hint: 'X-API-Key',
+                controller: _headerNameCtrl,
+                mono: true,
+                onChanged: (_) => _onDraftFieldEdited(),
+              ),
+            ],
+            if (_authType == 'bearer' || _authType == 'header') ...[
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: '访问令牌 (token)',
+                hint: '输入桥接访问令牌',
+                controller: _tokenCtrl,
+                obscureText: true,
+                mono: true,
+                onChanged: (_) => _onDraftFieldEdited(),
+              ),
+            ],
+            if (_authType == 'custom') ...[
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: '自定义请求头 (JSON)',
+                hint: '{"Authorization": "Token ..."}',
+                controller: _customHeadersCtrl,
+                maxLines: 3,
+                mono: true,
+                onChanged: (_) => _onDraftFieldEdited(),
+              ),
+            ],
+            if (_authType != 'none') ...[
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: '多 Key 轮询池（可选）',
+                hint: '逗号或换行分隔多个 token',
+                controller: _keyPoolCtrl,
+                maxLines: 2,
+                mono: true,
+                onChanged: (_) => _onDraftFieldEdited(),
+              ),
+            ],
           ],
         ],
       ),

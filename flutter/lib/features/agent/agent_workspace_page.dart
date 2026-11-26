@@ -9,6 +9,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
 
 enum _AgentTab { list, stats }
 
@@ -445,7 +446,9 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
           SizedBox(height: sp.sm),
           Divider(height: 1, color: t.colors.borderSubtle),
           SizedBox(height: sp.xs),
-          Row(
+          Wrap(
+            spacing: sp.xs,
+            runSpacing: sp.xs,
             children: [
               OxButton(
                 label: '编辑与人设',
@@ -453,14 +456,26 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 size: OxButtonSize.compact,
                 onPressed: () => _openEditPage(agent),
               ),
-              SizedBox(width: sp.xs),
               OxButton(
                 label: '性格测评',
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
                 onPressed: () => _openQuizForAgent(agent),
               ),
-              const Spacer(),
+              if (widget.providers case final providers?)
+                OxButton(
+                  label: 'Harness',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () => Navigator.of(context).push(
+                    OxPageRoute<void>(
+                      builder: (_) => HarnessConnectionPage(
+                        providers: providers,
+                        agentId: agent.id,
+                      ),
+                    ),
+                  ),
+                ),
               if (!agent.builtIn && widget.providers != null)
                 OxButton(
                   label: '归档',

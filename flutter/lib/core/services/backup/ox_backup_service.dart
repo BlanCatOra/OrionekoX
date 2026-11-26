@@ -69,16 +69,20 @@ class OxBackupPreflight {
 /// 事实来源是全局状态容器里的持久化数据；这里只负责选取范围、生成快照
 /// 与核对导入影响，不新增存储层。
 class OxBackupService {
-  OxBackupService({required this.readState});
+  OxBackupService({required this.readState, this.readMemory});
 
   /// 读取当前完整状态；由调用方注入，避免服务自己持有存储。
   final Map<String, dynamic> Function() readState;
+  final Map<String, dynamic> Function()? readMemory;
 
   /// 按范围生成导出快照。
   ///
   /// 设备绑定密文绝不解封为明文导出；若状态中存在未封装明文凭据，导出时一律剥离。
   Map<String, dynamic> exportSnapshot(OxBackupScope scope, {String agentId = ''}) {
     final state = OxStateSecretCodec.sanitizeForBackupExport(readState());
+    if (scope != OxBackupScope.settingsOnly && readMemory != null) {
+      state['memoryStore'] = readMemory!();
+    }
     final snapshot = <String, dynamic>{
       'format': 'orionekox.backup',
       'version': 1,
@@ -192,7 +196,10 @@ class OxBackupService {
   /// 导入：把备份数据合并进当前状态。
   ///
   /// 返回合并后的状态；调用方负责写回。冲突项以备份为准，本地新增保留。
-  Map<String, dynamic> merge(String rawJson) {
+  Map<String, dynamic> merge(String rawJson) => prepareImport(rawJson).state;
+
+  ({Map<String, dynamic> state, Map<String, dynamic>? incomingMemory})
+  prepareImport(String rawJson) {
     final parsed = jsonDecode(rawJson);
     if (parsed is! Map<String, dynamic>) {
       throw const FormatException('备份格式不是对象');
@@ -202,12 +209,21 @@ class OxBackupService {
       throw const FormatException('备份缺少数据段');
     }
     final merged = Map<String, dynamic>.of(readState());
+    final incomingMemory = data['memoryStore'];
+    if (incomingMemory is Map && readMemory != null) {
+      merged['memoryStore'] = readMemory!();
+    }
     for (final entry in data.entries) {
       final key = entry.key.toString();
       final incoming = entry.value;
       merged[key] = _mergeValue(merged[key], incoming, <String>[key]);
     }
-    return merged;
+    return (
+      state: merged,
+      incomingMemory: incomingMemory is Map<String, dynamic>
+          ? incomingMemory
+          : null,
+    );
   }
 
   /// 按对象键合并一个值。

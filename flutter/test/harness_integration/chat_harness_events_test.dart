@@ -30,6 +30,12 @@ class _ScriptedBridge {
   /// 是否在 done 之后保持连接。
   bool holdAfterDone = false;
 
+  bool holdBeforeDone = false;
+  String? requestedModel;
+  static const approvalId = 'abcdabcdabcdabcdabcdabcdabcdabcd';
+  final permission = Completer<String?>();
+  int permissionPosts = 0;
+
   /// 是否在 done 之前断开。
   bool truncateBeforeDone = false;
 
@@ -40,14 +46,24 @@ class _ScriptedBridge {
 
   Future<void> close() async {
     if (!release.isCompleted) release.complete();
+    if (!permission.isCompleted) permission.complete(null);
     await _server.close(force: true);
   }
 
   Future<void> _handle(HttpRequest request) async {
-    await request.fold<List<int>>(<int>[], (b, c) => b..addAll(c));
+    final body = await request.fold<List<int>>(<int>[], (b, c) => b..addAll(c));
     final path = request.uri.path;
 
+    if (path.endsWith('/permissions/$approvalId')) {
+      permissionPosts++;
+      permission.complete((jsonDecode(utf8.decode(body)) as Map)['decision'] as String);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      _json(request, 200, {'ok': true});
+      return;
+    }
+
     if (path == '/v1/sessions' && request.method == 'POST') {
+      requestedModel = (jsonDecode(utf8.decode(body)) as Map)['model'] as String?;
       _counter += 1;
       _json(request, 201, <String, dynamic>{
         'ok': true,
@@ -70,11 +86,21 @@ class _ScriptedBridge {
         payload.putIfAbsent('session_id', () => sessionId);
         request.response.write('${jsonEncode(payload)}\n');
         await request.response.flush();
+        if (event['type'] == 'permission_request') {
+          final choice = await permission.future;
+          if (choice == null) return;
+          request.response.write('${jsonEncode({
+            'type': 'permission_answered', 'session_id': sessionId,
+            'approval_id': approvalId, 'allowed': choice == 'allow_once',
+          })}\n');
+          await request.response.flush();
+        }
       }
       if (truncateBeforeDone) {
         await request.response.close();
         return;
       }
+      if (holdBeforeDone) await release.future;
       request.response.write(
         '${jsonEncode(<String, dynamic>{
           'type': 'done',
@@ -123,6 +149,7 @@ void main() {
         harnessEndpoint: bridge.baseUrl,
         harnessAuthType: 'none',
         harnessCwd: tempDir.path,
+        harnessModel: 'bridge-model',
       ),
     );
     runtime = OxChatRuntimeController(
@@ -140,6 +167,39 @@ void main() {
   });
 
   OxChatMessage replyOf() => runtime.messages.firstWhere((m) => !m.isUser);
+
+  for (final choice in [OxApprovalStatus.approved, OxApprovalStatus.rejected]) {
+    test('Harness 审批归属与流终态：${choice.name}', () async {
+      bridge.events = [
+        {
+          'type': 'permission_request',
+          'approval_id': _ScriptedBridge.approvalId,
+          'title': '读取文件',
+          'detail': 'demo.txt',
+        },
+      ];
+      final owner = runtime.activeSessionId;
+      await runtime.sendMessageWithActiveConfig('问');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final reply = replyOf();
+      expect(runtime.harnessApprovalFor(reply.id)?.detail, 'demo.txt');
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+
+      runtime.createSession('另一会话', agentId: 'h');
+      runtime.resolveApproval(reply.id, choice);
+      expect(runtime.harnessApprovalFor(reply.id), isNull);
+      expect(bridge.permissionPosts, 0);
+      runtime.switchSession(owner);
+      runtime.resolveApproval(reply.id, choice);
+      runtime.resolveApproval(reply.id, choice);
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(bridge.permissionPosts, 1);
+      expect(await bridge.permission.future,
+          choice == OxApprovalStatus.approved ? 'allow_once' : 'reject');
+      expect(reply.approvalStatus, choice);
+      expect(reply.deliveryState, 'sent');
+    });
+  }
 
   group('正文增量与 done', () {
     test('增量拼接与 done 最终文本一致', () async {
@@ -262,6 +322,47 @@ void main() {
   });
 
   group('工具配对', () {
+    test('收到回执前保持等待，停止后只取消等待中的调用', () async {
+      bridge.holdBeforeDone = true;
+      bridge.events = [
+        {'type': 'tool_call', 'id': 'a', 'name': 'read', 'arguments': '{}'},
+        {
+          'type': 'tool_result',
+          'id': 'a',
+          'name': 'read',
+          'content': '已读取',
+        },
+        {'type': 'tool_call', 'id': 'b', 'name': 'list', 'arguments': '{}'},
+      ];
+
+      final waiting = Completer<void>();
+      void observe() {
+        if (waiting.isCompleted || runtime.messages.length < 2) return;
+        if (replyOf().toolChain.length == 2) waiting.complete();
+      }
+
+      runtime.addListener(observe);
+      final sent = runtime.sendMessageWithActiveConfig('查询目录');
+      await waiting.future.timeout(const Duration(seconds: 2));
+      runtime.removeListener(observe);
+      final reply = replyOf();
+      expect(bridge.requestedModel, 'bridge-model');
+      expect(reply.modelLabel, 'bridge-model');
+      expect(OxChatMessage.fromJson(reply.toJson()).modelLabel, 'bridge-model');
+      expect(reply.toolChain.map((tool) => tool.resolvedOutcome), [
+        OxToolCallOutcome.success,
+        OxToolCallOutcome.pending,
+      ]);
+
+      runtime.stopStream();
+      await sent;
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.toolChain.map((tool) => tool.resolvedOutcome), [
+        OxToolCallOutcome.success,
+        OxToolCallOutcome.cancelled,
+      ]);
+    });
+
     test('同名工具的多次调用按调用标识分别配对', () async {
       bridge.events = <Map<String, dynamic>>[
         <String, dynamic>{

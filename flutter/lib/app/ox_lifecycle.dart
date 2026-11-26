@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
@@ -19,6 +20,17 @@ class OxLifecycleCoordinator with WidgetsBindingObserver {
 
   OxBootPhase phase = OxBootPhase.coldStart;
   bool inForeground = true;
+
+  static Future<void> moveAndroidTaskToBack() async {
+    try {
+      await const MethodChannel('orionekox/lifecycle')
+          .invokeMethod<bool>('moveTaskToBack');
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
 
   void attach() {
     WidgetsBinding.instance.addObserver(this);

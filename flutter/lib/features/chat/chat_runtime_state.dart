@@ -5,14 +5,32 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
-import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
+
+class _HarnessPendingApproval {
+  _HarnessPendingApproval({
+    required this.id,
+    required this.messageId,
+    required this.title,
+    required this.detail,
+    required this.submit,
+  });
+
+  final String id;
+  final String messageId;
+  final String title;
+  final String detail;
+  final Future<void> Function(bool) submit;
+  bool submitting = false;
+}
 
 enum OxStreamPhase { idle, streaming, reconnecting, error }
 
@@ -220,7 +238,7 @@ class _RoundToolCall {
 /// 等待用户审批的工具链挂起上下文，用于审批后精确续跑当前轮次。
 class _PendingToolApproval {
   _PendingToolApproval({
-    required this.sessionId,
+    required this.toolContext,
     required this.reply,
     required this.endpoint,
     required this.headers,
@@ -237,7 +255,8 @@ class _PendingToolApproval {
     required this.roundDepth,
   });
 
-  final String sessionId;
+  final OxToolContext toolContext;
+  String get sessionId => toolContext.sessionId;
   final OxChatMessage reply;
   final Uri endpoint;
   final Map<String, String> headers;
@@ -356,6 +375,8 @@ class OxChatSessionMeta {
     required this.agentId,
     required this.updatedAt,
     this.modelOverride = '',
+    this.memoryScope = OxHarnessMemoryScope.off,
+    this.memoryBinding = '',
   });
 
   final String id;
@@ -363,6 +384,8 @@ class OxChatSessionMeta {
   String agentId;
   String updatedAt;
   String modelOverride;
+  OxHarnessMemoryScope memoryScope;
+  String memoryBinding;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
@@ -370,6 +393,8 @@ class OxChatSessionMeta {
     'agentId': agentId,
     'updatedAt': updatedAt,
     'modelOverride': modelOverride,
+    if (memoryScope != OxHarnessMemoryScope.off) 'memoryScope': memoryScope.name,
+    if (memoryBinding.isNotEmpty) 'memoryBinding': memoryBinding,
   };
 
   factory OxChatSessionMeta.fromJson(Map<String, dynamic> json) {
@@ -379,6 +404,10 @@ class OxChatSessionMeta {
       agentId: json['agentId'] as String? ?? 'ox',
       updatedAt: json['updatedAt'] as String? ?? '刚刚',
       modelOverride: json['modelOverride'] as String? ?? '',
+      memoryScope: OxHarnessMemoryScope.fromKey(json['memoryScope']),
+      memoryBinding: json['memoryBinding'] is String
+          ? json['memoryBinding'] as String
+          : '',
     );
   }
 }
@@ -404,6 +433,7 @@ class OxChatMessage {
     this.turnId = '',
     this.nativeSession = '',
     this.backend = '',
+    this.model = '',
     List<Map<String, dynamic>>? harnessEvents,
     List<Map<String, dynamic>>? replayContentBlocks,
   }) : toolChain = toolChain == null
@@ -425,6 +455,7 @@ class OxChatMessage {
   String text;
   String rawMarkdown;
   String thinkingText;
+  String harnessMemoryNotice = '';
   final List<OxToolCallTrace> toolChain;
   final List<OxChatAttachment> attachments;
   OxApprovalStatus? approvalStatus;
@@ -454,6 +485,15 @@ class OxChatMessage {
   /// 产出这条消息的后端标识；空串表示本地 Provider。
   String backend;
 
+  /// 发起本轮请求时选用的模型。旧消息可能没有记录。
+  final String model;
+
+  String get modelLabel {
+    final recordedModel = model.trim();
+    if (recordedModel.isNotEmpty) return recordedModel;
+    return backend.isEmpty ? '' : oxHarnessLabel(backend);
+  }
+
   /// 原始 Harness 事件，按到达顺序保留服务端字段与标识。
   ///
   /// 只做追加，不裁剪不改写，回放与诊断都以它为准。
@@ -482,6 +522,7 @@ class OxChatMessage {
     if (turnId.isNotEmpty) 'turnId': turnId,
     if (nativeSession.isNotEmpty) 'nativeSession': nativeSession,
     if (backend.isNotEmpty) 'backend': backend,
+    if (model.isNotEmpty) 'model': model,
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (replayContentBlocks.isNotEmpty)
       'replayContentBlocks': replayContentBlocks,
@@ -497,6 +538,11 @@ class OxChatMessage {
       );
     }
     final rawDelivery = json['deliveryState'] as String? ?? 'sent';
+    final backend = json['backend'] as String? ?? '';
+    if (rawDelivery == 'streaming' && approval == OxApprovalStatus.pending &&
+        oxHarnessSupports(backend)) {
+      approval = null;
+    }
     return OxChatMessage(
       id: json['id'] as String? ?? '',
       isUser: json['isUser'] as bool? ?? false,
@@ -530,7 +576,8 @@ class OxChatMessage {
       deliveryState: rawDelivery == 'streaming' ? 'interrupted' : rawDelivery,
       turnId: json['turnId'] as String? ?? '',
       nativeSession: json['nativeSession'] as String? ?? '',
-      backend: json['backend'] as String? ?? '',
+      backend: backend,
+      model: json['model'] is String ? json['model'] as String : '',
       harnessEvents:
           (json['harnessEvents'] as List<dynamic>?)
               ?.whereType<Map>()
@@ -681,6 +728,16 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 当前 Harness 轮次对应的回复消息。
   OxChatMessage? _harnessReply;
+  _HarnessPendingApproval? _harnessApproval;
+
+  ({String title, String detail, bool submitting})? harnessApprovalFor(String messageId) {
+    final approval = _harnessApproval;
+    if (approval == null || approval.messageId != messageId ||
+        _harnessSessionId != activeSessionId) {
+      return null;
+    }
+    return (title: approval.title, detail: approval.detail, submitting: approval.submitting);
+  }
 
   OxStreamPhase phase = OxStreamPhase.idle;
   String activeSessionId = 's_main';
@@ -932,12 +989,30 @@ class OxChatRuntimeController extends ChangeNotifier {
     return agent?.name ?? agentId;
   }
 
-  String get activeEffectiveModel {
-    return _appProviders?.resolveEffectiveModel(
-          agentId: activeSession.agentId,
-          modelOverride: activeSession.modelOverride,
-        ) ??
-        activeSession.modelOverride;
+  ({String model, String harness}) get _activeExecutionIdentity {
+    final providers = _appProviders;
+    final session = activeSession;
+    if (providers == null) return (model: session.modelOverride, harness: '');
+    final agent = providers.resolveAgent(session.agentId);
+    if (providers.agentUsesHarness(agent)) {
+      final config = providers.resolveHarnessConfig(agent);
+      return (model: config.model.trim(), harness: config.harness);
+    }
+    return (
+      model: providers.resolveEffectiveModel(
+        agentId: session.agentId,
+        modelOverride: session.modelOverride,
+      ),
+      harness: '',
+    );
+  }
+
+  String get activeEffectiveModel => _activeExecutionIdentity.model;
+
+  String get activeModelLabel {
+    final execution = _activeExecutionIdentity;
+    if (execution.model.isNotEmpty) return execution.model;
+    return execution.harness.isEmpty ? '' : oxHarnessLabel(execution.harness);
   }
 
   /// 当前会话绑定的智能体是否使用外部 Harness 桥接。
@@ -1020,7 +1095,11 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void updateActiveSessionBinding({String? agentId, String? modelOverride}) {
     if (agentId != null && agentId.trim().isNotEmpty) {
-      activeSession.agentId = agentId.trim();
+      if (activeSession.agentId != agentId.trim()) {
+        activeSession.memoryScope = OxHarnessMemoryScope.off;
+        activeSession.memoryBinding = '';
+        activeSession.agentId = agentId.trim();
+      }
       _appProviders?.setAgent(activeSession.agentId);
     }
     if (modelOverride != null) {
@@ -1028,6 +1107,51 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     _persistNow();
     notifyListeners();
+  }
+
+  bool updateSessionMemoryScope(String sessionId, OxHarnessMemoryScope scope) {
+    final session = sessions.where((item) => item.id == sessionId).firstOrNull;
+    if (session == null) return false;
+    String binding = '';
+    if (scope != OxHarnessMemoryScope.off) {
+      final providers = _appProviders;
+      if (providers == null) return false;
+      final agent = providers.resolveAgent(session.agentId);
+      final config = providers.resolveHarnessConfig(agent);
+      if (agent.id != session.agentId ||
+          !providers.agentUsesHarness(agent) ||
+          !config.isConfigured) {
+        return false;
+      }
+      binding = config.memoryBinding;
+    }
+    final previous = session.memoryScope;
+    final previousBinding = session.memoryBinding;
+    if (previous == scope && previousBinding == binding) return true;
+    session.memoryScope = scope;
+    session.memoryBinding = binding;
+    if (!_persistSafely()) {
+      session.memoryScope = previous;
+      session.memoryBinding = previousBinding;
+      notifyListeners();
+      return false;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  OxHarnessMemoryScope effectiveMemoryScope(OxChatSessionMeta session) {
+    final providers = _appProviders;
+    if (providers == null || session.memoryBinding.isEmpty) {
+      return OxHarnessMemoryScope.off;
+    }
+    final agent = providers.resolveAgent(session.agentId);
+    return agent.id == session.agentId &&
+            providers.agentUsesHarness(agent) &&
+            providers.resolveHarnessConfig(agent).memoryBinding ==
+                session.memoryBinding
+        ? session.memoryScope
+        : OxHarnessMemoryScope.off;
   }
 
   void renameActiveSession(String title) {
@@ -1302,21 +1426,13 @@ class OxChatRuntimeController extends ChangeNotifier {
       agentToolPolicy: agent.toolPolicy,
     );
 
-    final systemParts = <String>[
-      if (agent.systemPrompt.trim().isNotEmpty) agent.systemPrompt.trim(),
-      if (providersState.builtinToolsEnabled)
-        OxBuiltinTools.buildOxMdContext(
-          registry: providersState.toolRegistry,
-          memoryCount: providersState.memoryStore.recordsOf(agent.id).length,
-          deskAppCount: providersState.homeAppsStore.apps.length,
-        ),
-    ].where((s) => s.isNotEmpty).toList();
+    final systemPrompt = providersState.composeModularSystemPrompt(agent);
 
     final history = <Map<String, Object?>>[
-      if (systemParts.isNotEmpty)
+      if (systemPrompt.isNotEmpty)
         <String, Object?>{
           'role': 'system',
-          'content': systemParts.join('\n\n'),
+          'content': systemPrompt,
         },
     ];
 
@@ -1451,7 +1567,10 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
-    final originSessionId = activeSessionId;
+    final originSession = activeSession;
+    final originSessionId = originSession.id;
+    final originAgentId = originSession.agentId;
+    final initialMemoryScope = effectiveMemoryScope(originSession);
     final reqToken = ++_streamTokenCounter;
     // 操作令牌在第一处异步等待之前持有：准备、请求、接收、持久化与
     // 结束全过程都由它标识。停止时按令牌取消，准备阶段也立即生效。
@@ -1487,6 +1606,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       text: prompt,
       rawMarkdown: prompt,
       backend: config.harness,
+      model: config.model.trim(),
       attachments: pending,
     );
     list.add(userMessage);
@@ -1500,6 +1620,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       deliveryState: 'streaming',
       turnId: userMessage.id,
       backend: config.harness,
+      model: config.model.trim(),
     );
     list.add(reply);
 
@@ -1606,14 +1727,89 @@ class OxChatRuntimeController extends ChangeNotifier {
         identical(_harnessReply, reply) &&
         _harnessSessionId == originSessionId;
 
+    final conversationText = {for (final row in rows) row.content.trim()};
+    OxHarnessMemorySnapshot readMemory() {
+      final liveAgent = providersState.agents
+          .where((candidate) => candidate.id == originAgentId)
+          .firstOrNull;
+      if (!isCurrent() ||
+          !sessions.contains(originSession) ||
+          originSession.agentId != originAgentId ||
+          liveAgent == null ||
+          agent.id != originAgentId) {
+        return OxHarnessMemorySnapshot(agentId: originSession.agentId);
+      }
+      if (!providersState.agentUsesHarness(liveAgent) ||
+          providersState.resolveHarnessConfig(liveAgent).memoryBinding !=
+              config.memoryBinding) {
+        return OxHarnessMemorySnapshot(
+          agentId: originAgentId,
+          notice: initialMemoryScope == OxHarnessMemoryScope.off
+              ? null
+              : 'Harness 连接已更改，本轮未共享记忆。请在会话设置核对授权。',
+        );
+      }
+      final currentScope = effectiveMemoryScope(originSession);
+      final scope = currentScope.index < initialMemoryScope.index
+          ? currentScope
+          : initialMemoryScope;
+      if (scope == OxHarnessMemoryScope.off) {
+        return OxHarnessMemorySnapshot(
+          agentId: originAgentId,
+          notice: currentScope == OxHarnessMemoryScope.off &&
+                  originSession.memoryScope != OxHarnessMemoryScope.off
+              ? 'Harness 连接已更改，本轮未共享记忆。请在会话设置核对授权。'
+              : null,
+        );
+      }
+
+      final registry = providersState.toolRegistry;
+      if (liveAgent.toolPolicy == 'never' ||
+          (registry.byName('memory_search') != null &&
+              (registry.denyReason('memory_search') != null ||
+                  registry.needsConfirmation('memory_search')))) {
+        return OxHarnessMemorySnapshot(
+          agentId: originAgentId,
+          notice: '记忆读取权限未开放，本轮未共享记忆。',
+        );
+      }
+
+      try {
+        return OxHarnessMemory.select(
+          agentId: originAgentId,
+          sessionId: originSessionId,
+          scope: scope,
+          query: prompt,
+          records: providersState.memoryStore.recordsForHarness(originAgentId),
+          allowedTurns: {
+            for (final session in sessions)
+              if (session.agentId == originAgentId &&
+                  (scope == OxHarnessMemoryScope.agent ||
+                      session.id == originSessionId))
+                session.id: {
+                  for (final row in messagesOf(session.id))
+                    if (row.isUser) row.id,
+                },
+          },
+          conversationText: conversationText,
+        );
+      } on OxMemoryStorageException {
+        return OxHarnessMemorySnapshot(
+          agentId: originAgentId,
+          notice: '本地记忆暂时无法读取，本轮未共享记忆。',
+        );
+      }
+    }
+
     final handle = _harnessService.turn(
       config: config,
       owner: originSessionId,
       userId: userMessage.id,
       rows: rows,
-      system: agent.systemPrompt,
+      system: providersState.composeModularSystemPrompt(agent),
       attachments: attachments,
       callbacks: OxHarnessTurnCallbacks(
+        provideMemory: readMemory,
         onText: (piece) {
           if (!isCurrent()) return;
           if (reply.deliveryState != 'streaming') return;
@@ -1624,6 +1820,52 @@ class OxChatRuntimeController extends ChangeNotifier {
         },
         onEvent: (event) {
           if (!isCurrent()) return;
+          if (event.type == 'permission_request') {
+            final id = event.raw['approval_id'];
+            final title = event.raw['title'];
+            final detail = event.raw['detail'];
+            final session = event.sessionId;
+            if (id is String && title is String && detail is String &&
+                session != null && session.isNotEmpty) {
+              _harnessApproval = _HarnessPendingApproval(
+                id: id,
+                messageId: reply.id,
+                title: title,
+                detail: detail,
+                submit: (allow) => _harnessService.decidePermission(
+                  config, sessionId: session, approvalId: id, allow: allow,
+                ),
+              );
+              reply.approvalStatus = OxApprovalStatus.pending;
+              notifyListeners();
+            }
+            return;
+          }
+          if (event.type == 'permission_expired') {
+            if (_harnessApproval?.id == event.raw['approval_id']) {
+              _closeHarnessApproval(reply, OxApprovalStatus.timeout);
+              notifyListeners();
+            }
+            return;
+          }
+          if (event.type == 'permission_answered') {
+            if (_harnessApproval?.id == event.raw['approval_id']) {
+              _closeHarnessApproval(
+                reply,
+                event.raw['allowed'] == true
+                    ? OxApprovalStatus.approved
+                    : OxApprovalStatus.rejected,
+              );
+              _persistSafely();
+              notifyListeners();
+            }
+            return;
+          }
+          if (event.type == 'thinking') {
+            reply.thinkingText += event.text;
+            notifyListeners();
+            return;
+          }
           // 原始事件原样保留，只追加不裁剪。
           reply.harnessEvents.add(Map<String, dynamic>.from(event.raw));
           notifyListeners();
@@ -1640,8 +1882,9 @@ class OxChatRuntimeController extends ChangeNotifier {
               argsSummary: arguments,
               outputSummary: '',
               durationMs: 0,
-              success: true,
+              success: false,
               callId: _currentToolCallId(reply, name),
+              outcome: OxToolCallOutcome.pending,
             ),
           );
           notifyListeners();
@@ -1697,11 +1940,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         },
         onStatus: (state, message) {
           if (!isCurrent()) return;
-          // 状态只进状态字段，不混进正文。
-          //
-          // 桥接当前只产出 status 事件，没有独立的思考文本事件：因此
-          // thinkingText 保持为空，界面上思考块显示真实空态，而不是用
-          // 状态字符串冒充思考内容。
+          if (state == 'memory_unavailable') {
+            reply.harnessMemoryNotice = message;
+            notifyListeners();
+            return;
+          }
           _lastHarnessStatus = message.isEmpty ? state : '$state · $message';
           notifyListeners();
         },
@@ -1790,6 +2033,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 最近一次后端状态。
   String? get lastHarnessStatus => _lastHarnessStatus;
 
+  String get harnessMemoryNotice =>
+      messages.lastOrNull?.harnessMemoryNotice ?? '';
+
   /// 对当前会话的早期历史执行本地摘要压缩，保留最近 [keepRecent] 条完整消息。
   /// 为重复会话名称自动追加递增编号（如「新会话」→「新会话 (2)」→「新会话 (3)」）。
   String _deduplicateSessionTitle(String base) {
@@ -1836,7 +2082,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
       }
       for (final tc in m.toolChain) {
-        final status = tc.isError || !tc.success ? '失败' : '完成';
+        final status = tc.resolvedOutcome.label;
         toolOps.add('${tc.toolName}（$status）');
       }
     }
@@ -2184,6 +2430,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     _activeHarnessCall = null;
     _harnessSessionId = null;
+    if (_harnessReply case final reply?) {
+      _closeHarnessApproval(reply, OxApprovalStatus.timeout);
+    }
     _harnessReply = null;
     _activeOperationToken = null;
   }
@@ -2218,7 +2467,12 @@ class OxChatRuntimeController extends ChangeNotifier {
       _notifySafely();
       return;
     }
-    final originSessionId = activeSessionId;
+    final originSession = activeSession;
+    final originSessionId = originSession.id;
+    final toolContext = (
+      agentId: originSession.agentId,
+      sessionId: originSessionId,
+    );
     final reqToken = ++_streamTokenCounter;
     // 操作令牌在第一处异步等待之前持有：准备、请求、接收、持久化与
     // 结束全过程都由它标识。停止时按令牌取消，准备阶段也立即生效。
@@ -2234,6 +2488,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       isUser: true,
       text: trimmed,
       rawMarkdown: trimmed,
+      model: model?.trim() ?? '',
       attachments: userAttachments,
     );
     list.add(userMsg);
@@ -2241,6 +2496,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       id: 'a_${now + 1}',
       isUser: false,
       text: '',
+      model: model?.trim() ?? '',
       deliveryState: 'streaming',
     );
     list.add(reply);
@@ -2321,7 +2577,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       requestOptions: requestOptions,
       timeoutSec: timeoutSec,
       conversationMessages: initialMessages,
-      sessionId: originSessionId,
+      toolContext: toolContext,
       operation: operation,
       reqToken: reqToken,
     );
@@ -2337,7 +2593,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxProviderRequestOptions? requestOptions,
     required int? timeoutSec,
     required List<Map<String, dynamic>> conversationMessages,
-    required String sessionId,
+    required OxToolContext toolContext,
     required Object operation,
     required int reqToken,
     int initialRoundDepth = 0,
@@ -2349,6 +2605,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     String resumedAssistantText = '',
     List<Map<String, dynamic>>? resumedContentBlocks,
   }) async {
+    final sessionId = toolContext.sessionId;
     try {
       await _runSseLoop(
         reply: reply,
@@ -2359,7 +2616,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         requestOptions: requestOptions,
         timeoutSec: timeoutSec,
         conversationMessages: conversationMessages,
-        sessionId: sessionId,
+        toolContext: toolContext,
         operation: operation,
         reqToken: reqToken,
         initialRoundDepth: initialRoundDepth,
@@ -2415,7 +2672,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxProviderRequestOptions? requestOptions,
     required int? timeoutSec,
     required List<Map<String, dynamic>> conversationMessages,
-    required String sessionId,
+    required OxToolContext toolContext,
     required Object operation,
     required int reqToken,
     int initialRoundDepth = 0,
@@ -2427,6 +2684,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     String resumedAssistantText = '',
     List<Map<String, dynamic>>? resumedContentBlocks,
   }) async {
+    final sessionId = toolContext.sessionId;
     var depth = initialRoundDepth;
     final messages = <Map<String, dynamic>>[...conversationMessages];
     var skipRequest = skipInitialRequest;
@@ -2639,6 +2897,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final result = await _executeSingleToolCall(
           providers,
           entry,
+          context: toolContext,
           confirmed: confirmed,
         );
 
@@ -2657,7 +2916,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           _pauseForToolApproval(
             operation: operation,
             reqToken: reqToken,
-            sessionId: sessionId,
+            toolContext: toolContext,
             reply: reply,
             endpoint: endpoint,
             headers: headers,
@@ -2791,7 +3050,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _pauseForToolApproval({
     required Object operation,
     required int reqToken,
-    required String sessionId,
+    required OxToolContext toolContext,
     required OxChatMessage reply,
     required Uri endpoint,
     required Map<String, String> headers,
@@ -2810,7 +3069,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     reply.approvalStatus = OxApprovalStatus.pending;
     reply.deliveryState = 'sent';
     _pendingApprovals[reply.id] = _PendingToolApproval(
-      sessionId: sessionId,
+      toolContext: toolContext,
       reply: reply,
       endpoint: endpoint,
       headers: headers,
@@ -2937,8 +3196,9 @@ class OxChatRuntimeController extends ChangeNotifier {
           argsSummary: delta.arguments,
           outputSummary: '',
           durationMs: 0,
-          success: true,
+          success: false,
           callId: placeholder,
+          outcome: OxToolCallOutcome.pending,
         ),
       );
       slot.traceIndex = reply.toolChain.length - 1;
@@ -3156,6 +3416,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   Future<OxToolExecutionResult> _executeSingleToolCall(
     OxAppProviders providers,
     _RoundToolCall entry, {
+    required OxToolContext context,
     bool confirmed = false,
   }) async {
     final trace = entry.trace;
@@ -3192,6 +3453,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       toolName: trace.toolName,
       arguments: parsed.args!,
       confirmed: confirmed,
+      context: context,
     );
   }
 
@@ -3268,6 +3530,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     final harnessReply = _harnessReply;
     if (harnessReply != null && harnessReply.deliveryState == 'streaming') {
       harnessReply.deliveryState = 'interrupted';
+      _closeHarnessApproval(harnessReply, null);
+      _markInFlightToolsCancelled(harnessReply);
     }
     _harnessReply = null;
     _harnessSessionId = null;
@@ -3313,6 +3577,30 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
+  void _closeHarnessApproval(OxChatMessage reply, OxApprovalStatus? status) {
+    if (_harnessApproval?.messageId != reply.id) return;
+    _harnessApproval = null;
+    reply.approvalStatus = status;
+  }
+
+  Future<void> _submitHarnessApproval(
+    _HarnessPendingApproval approval,
+    OxApprovalStatus status,
+  ) async {
+    if (approval.submitting) return;
+    approval.submitting = true;
+    _notifySafely();
+    try {
+      await approval.submit(status == OxApprovalStatus.approved);
+    } catch (error) {
+      if (!identical(_harnessApproval, approval)) return;
+      approval.submitting = false;
+      lastErrorMessage = _describeHarnessError(error);
+    } finally {
+      _notifySafely();
+    }
+  }
+
   void resolveApproval(String msgId, OxApprovalStatus status) {
     final list = _sessionMessages[activeSessionId];
     if (list == null) return;
@@ -3321,6 +3609,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     final msg = list[idx];
     if (msg.approvalStatus != OxApprovalStatus.pending) return;
     if (status == OxApprovalStatus.pending) return;
+
+    final harnessApproval = _harnessApproval;
+    if (harnessApproval?.messageId == msgId && _harnessSessionId == activeSessionId) {
+      if (status == OxApprovalStatus.approved || status == OxApprovalStatus.rejected) {
+        unawaited(_submitHarnessApproval(harnessApproval!, status));
+      }
+      return;
+    }
 
     final pending = _pendingApprovals[msgId];
     if (pending == null) {
@@ -3461,7 +3757,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       requestOptions: pending.requestOptions,
       timeoutSec: pending.timeoutSec,
       conversationMessages: pending.conversationMessages,
-      sessionId: pending.sessionId,
+      toolContext: pending.toolContext,
       operation: operation,
       reqToken: reqToken,
       initialRoundDepth: pending.roundDepth,
@@ -3578,6 +3874,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _streamService.stop();
     _activeHarnessCall?.cancel();
     _activeHarnessCall = null;
+    _harnessApproval = null;
     _pendingApprovals.clear();
     final cancelled = _activeOperationToken;
     if (cancelled != null) _cancelledOperations.add(cancelled);

@@ -1,0 +1,50 @@
+# 连接 CLI 助手
+
+在 Agent 的 Harness 设置里选择后端。OrionekoX 会将这条对话的消息发给该后端，并在聊天里显示回复和工具事件。
+
+## 本机 Ubuntu
+
+在 Agent 的 Harness 设置选择「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」，安装 Python 3 和所选的 CLI，并在容器里完成该 CLI 的登录。返回 Harness 设置，测试连接并保存。桥接在 Android 设备的回环地址启动。留空工作目录时使用容器里的 `/root/workspace`。
+
+## 远端主机
+
+在装有 CLI 的电脑上，从 OrionekoX 源码目录运行以下命令。将路径换成需要开放给该 Agent 的工作区。
+
+```bash
+python3 tools/ox-harness-bridge.py \
+  --workdir "$HOME/agent-workspace" \
+  --allow-root "$HOME/agent-workspace"
+```
+
+桥接默认监听 `127.0.0.1:8765`。使用同样的运行用户读取桥接令牌。
+
+```bash
+python3 tools/ox-harness-bridge.py --print-token
+```
+
+- **Tailscale**。手机和电脑连接到同一个 tailnet，在电脑运行 `tailscale serve 8765`。在 Ox 选择「远端主机」，填写命令输出的 HTTPS 地址和桥接令牌。[Tailscale Serve 文档](https://tailscale.com/docs/features/tailscale-serve)
+- **局域网**。启动桥接时用 `--host` 指定电脑在可信局域网里的 IP。在 Ox 选择「远端主机」，填写电脑的地址、端口和桥接令牌。
+
+桥接的「测试连接」会检查桥接和选中的 CLI。保存后发送一条消息即可验证 CLI 的会员登录和模型访问。
+
+在 Android 上，回复生成中从主页面按返回，可将应用退到后台继续接收回复。主机重启后，Ox 会用已保存的会话继续发送。
+
+## 会话记忆
+
+在「会话设置 → 记忆范围」选择「仅本会话」或「当前 Agent」，即可在这条对话里共享相关记忆。默认关闭。切换桥接地址后，可在会话设置里重新开启。修改或删除先前共享的记录后，Ox 会用新的原生会话继续发送消息。
+
+## Antigravity
+
+在运行桥接的环境里用 `agy acp --login` 登录。Ox 的后端选择「Antigravity」。模型栏留空时使用 Antigravity 的当前模型。聊天可接收正文、思考片段和工具结果，后续消息可继续同一原生会话。
+
+## Codex
+
+在远端主机安装 Codex CLI 并完成登录。在 Ox 选择「Codex」，填写主机桥接地址和令牌。桥接通过 Codex App Server 继续原生会话，将回复、推理摘要与工具事件显示在 Ox 聊天里。上下文页面可以查看 Codex 返回的 token 用量和预算，并触发原生压缩。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+## Grok Build
+
+在运行桥接的环境里安装 `grok`，用 `grok login` 登录。没有浏览器的主机可以使用 `grok login --device-auth`。回到 Ox 的 Harness 设置，选择「Grok Build」。桥接使用 CLI 的 ACP 接口。[Grok Build CLI 文档](https://docs.x.ai/build/cli/headless-scripting)
+
+## 工具审批
+
+Codex、Antigravity 和 Grok Build 发起可审批的工具操作时，聊天会显示操作详情，可允许一次或拒绝。停止回复会撤销正在等待的审批。

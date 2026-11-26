@@ -1,0 +1,215 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+void main() {
+  late HttpServer server;
+  late Directory directory;
+  late OxHarnessService harness;
+  late OxAppProviders providers;
+  late OxChatRuntimeController runtime;
+  late Map<String, List<Map<String, dynamic>>> requests;
+  const module = OxPromptModule(
+    id: 'sources',
+    title: '资料规范',
+    category: '自定义',
+    content: '{{assistant_name}} 为 {{user_nickname}} 整理资料。',
+  );
+  const savedPrompt = '列出每项资料的来源。';
+  const moduleText = '资料助手 为 读者 整理资料。';
+  const agentModule = OxPromptModule(
+    id: 'metadata',
+    title: '资料字段',
+    category: '自定义',
+    content: '记录作者、标题和日期。',
+  );
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('prompt_runtime_');
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    harness = OxHarnessService.withRoot(directory);
+    requests = <String, List<Map<String, dynamic>>>{};
+    server.listen((request) async {
+      final path = request.uri.path;
+      final raw = await utf8.decoder.bind(request).join();
+      final body = raw.isEmpty ? null : jsonDecode(raw);
+      if (body is Map<String, dynamic>) {
+        requests.putIfAbsent(path, () => <Map<String, dynamic>>[]).add(body);
+      }
+      final response = request.response;
+      switch (path) {
+        case '/v1/chat/completions':
+          response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+            charset: 'utf-8',
+          );
+          response.write('data: {"choices":[{"delta":{"content":"已整理"}}]}\n\n');
+          response.write('data: [DONE]\n\n');
+        case '/v1/sessions':
+          response.statusCode = 201;
+          response.headers.contentType = ContentType.json;
+          response.write(
+            '{"ok":true,"session":{"session_id":"oxs_0000000000000001"}}',
+          );
+        case '/v1/sessions/oxs_0000000000000001/turns':
+          response.headers.contentType = ContentType(
+            'application',
+            'x-ndjson',
+            charset: 'utf-8',
+          );
+          response.writeln('{"type":"text","text":"已整理"}');
+          response.writeln('{"type":"done"}');
+        default:
+          response.statusCode = 404;
+      }
+      await response.close();
+    });
+    providers = OxAppProviders(harnessService: harness)..ensureBuiltinTools();
+    providers.updateUserNickname('读者');
+    providers.upsertPromptModule(module);
+    runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+  });
+
+  tearDown(() async {
+    runtime.dispose();
+    providers.dispose();
+    await server.close(force: true);
+    await directory.delete(recursive: true);
+  });
+
+  Future<void> sendAndWait(String userText) async {
+    final delivered = Completer<void>();
+    void observeDelivery() {
+      final message = runtime.messages.lastOrNull;
+      if (message != null &&
+          !message.isUser &&
+          message.deliveryState == 'sent' &&
+          !delivered.isCompleted) {
+        delivered.complete();
+      }
+    }
+
+    runtime.addListener(observeDelivery);
+    try {
+      expect(await runtime.sendMessageWithActiveConfig(userText), isTrue);
+      await delivered.future.timeout(const Duration(seconds: 5));
+    } finally {
+      runtime.removeListener(observeDelivery);
+    }
+  }
+
+  test('API 系统消息与 Agent 预览一致，下一轮反映模块开关', () async {
+    providers.upsertProvider(
+      OxProviderConfig(
+        id: 'local',
+        name: '本地测试端点',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const <String>['local-model'],
+        selectedModel: 'local-model',
+      ),
+    );
+    const agent = OxAgentSummary(
+      id: 'role',
+      name: '资料助手',
+      providerId: 'local',
+      systemPrompt: savedPrompt,
+      promptModules: <OxPromptModule>[agentModule],
+    );
+    providers.upsertAgent(agent);
+    runtime.createSession('资料会话', agentId: agent.id);
+    providers.setAgent('ox');
+    expect(providers.currentAgentId, 'ox');
+
+    await sendAndWait('第一批资料');
+    final first = requests['/v1/chat/completions']!.single;
+    final firstSystem = (first['messages'] as List)
+        .where((message) => message['role'] == 'system')
+        .single['content'];
+    expect(firstSystem, providers.composeModularSystemPrompt(agent));
+    expect(firstSystem, contains(moduleText));
+    expect(firstSystem, contains(agentModule.content));
+    expect(
+      providers.composeModularSystemPrompt(providers.currentAgent),
+      isNot(contains(agentModule.content)),
+    );
+    expect(firstSystem, contains(savedPrompt));
+    expect(firstSystem, contains('# OX.md'));
+
+    providers.togglePromptModule(module.id, false);
+    expect(
+      await providers.saveAgentPromptModule(
+        agent.id,
+        agentModule.copyWith(enabled: false),
+      ),
+      isTrue,
+    );
+    await sendAndWait('第二批资料');
+    final latest = requests['/v1/chat/completions']!.last;
+    final updatedSystem = (latest['messages'] as List).first['content'];
+    expect(
+      updatedSystem,
+      providers.composeModularSystemPrompt(providers.resolveAgent(agent.id)),
+    );
+    expect(updatedSystem, isNot(contains(moduleText)));
+    expect(updatedSystem, isNot(contains(agentModule.content)));
+  });
+
+  test('Harness 创建会话使用合成提示词，续聊传入已修改的模块', () async {
+    final agent = OxAgentSummary(
+      id: 'role',
+      name: '资料助手',
+      systemPrompt: savedPrompt,
+      harness: 'generic',
+      harnessEndpoint: 'http://127.0.0.1:${server.port}',
+      harnessAuthType: 'none',
+      harnessCwd: '/work/library',
+    );
+    providers.upsertAgent(agent);
+    providers.updateAppLanguage('zh_CN');
+    providers.upsertPromptModule(
+      const OxPromptModule(
+        id: 'variables',
+        title: '环境',
+        category: '自定义',
+        content:
+            '{{current_date}} {{user_locale}} {{workspace_root}} {{unknown}}',
+      ),
+    );
+    runtime.createSession('资料会话', agentId: agent.id);
+
+    await sendAndWait('第一批资料');
+    final firstSystem = requests['/v1/sessions']!.single['system'];
+    expect(firstSystem, providers.composeModularSystemPrompt(agent));
+    expect(firstSystem, contains(moduleText));
+    expect(firstSystem, contains(savedPrompt));
+    expect(firstSystem, isNot(contains('OX.md')));
+    expect(
+      firstSystem,
+      matches(RegExp(r'\d{4}-\d{2}-\d{2} zh-CN /work/library \{\{unknown\}\}')),
+    );
+
+    providers.togglePromptModule(module.id, false);
+    await sendAndWait('第二批资料');
+    final text =
+        requests['/v1/sessions/oxs_0000000000000001/turns']!.last['text']
+            as String;
+    final envelope = jsonDecode(
+      text.substring(text.indexOf('\n') + 1),
+    ) as Map<String, dynamic>;
+    expect(
+      envelope['host_context_update'],
+      providers.composeModularSystemPrompt(agent),
+    );
+    expect(envelope['host_context_update'], isNot(contains(moduleText)));
+    expect(requests['/v1/sessions'], hasLength(1));
+  });
+}

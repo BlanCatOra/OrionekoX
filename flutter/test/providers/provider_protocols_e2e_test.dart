@@ -385,7 +385,15 @@ void main() {
         'Bearer synth-responses-credential',
       );
       expect(req1.body['model'], 'synth-responses-model');
-      expect(req1.body['instructions'], 'Follow technical protocol rules.');
+      expect(
+        req1.body['instructions'],
+        allOf(
+          h.providers.composeModularSystemPrompt(
+            h.providers.resolveAgent('agent_proto'),
+          ),
+          contains('Follow technical protocol rules.'),
+        ),
+      );
       expect(req1.body['max_output_tokens'], 2048);
       expect(req1.body['temperature'], 0.5);
       expect(req1.body['top_p'], 0.85);
@@ -537,7 +545,15 @@ void main() {
       expect(req1.headers['x-api-key'], 'synth-anthropic-credential');
       expect(req1.headers['anthropic-version'], '2023-06-01');
       expect(req1.headers.containsKey('authorization'), isFalse);
-      expect(req1.body['system'], 'Follow technical protocol rules.');
+      expect(
+        req1.body['system'],
+        allOf(
+          h.providers.composeModularSystemPrompt(
+            h.providers.resolveAgent('agent_proto'),
+          ),
+          contains('Follow technical protocol rules.'),
+        ),
+      );
       expect(req1.body['max_tokens'], greaterThan(1500));
       expect(req1.body['thinking'], <String, dynamic>{
         'type': 'enabled',
@@ -706,7 +722,12 @@ void main() {
       expect(
         ((req1.body['systemInstruction'] as Map)['parts'] as List)
             .first['text'],
-        'Follow technical protocol rules.',
+        allOf(
+          h.providers.composeModularSystemPrompt(
+            h.providers.resolveAgent('agent_proto'),
+          ),
+          contains('Follow technical protocol rules.'),
+        ),
       );
       final genCfg = req1.body['generationConfig'] as Map<String, dynamic>;
       expect(genCfg['temperature'], 0.6);

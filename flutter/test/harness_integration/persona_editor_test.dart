@@ -75,6 +75,24 @@ void main() {
       expect(providers.promptModules.first.enabled, !before);
     });
 
+    testWidgets('从 Agent 资料进入时预览该 Agent 的提示词', (tester) async {
+      providers.upsertAgent(
+        const OxAgentSummary(id: 'main', name: '默认助手', systemPrompt: '默认内容。'),
+      );
+      providers.upsertAgent(
+        const OxAgentSummary(id: 'library', name: '资料助手', systemPrompt: '资料整理规则。'),
+      );
+      providers.setAgent('main');
+      await pump(tester, PersonaEditorPage(providers: providers, agentId: 'library'));
+      await tester.tap(find.text('预览'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('系统提示词 · 资料助手'), findsOneWidget);
+      expect(find.textContaining('资料整理规则。'), findsOneWidget);
+      expect(find.textContaining('默认内容。'), findsNothing);
+      expect(providers.currentAgentId, 'main');
+    });
+
     testWidgets('新增模块写回 providers 且保留 Agent 其他字段', (tester) async {
       providers.upsertAgent(
         const OxAgentSummary(
@@ -106,6 +124,37 @@ void main() {
       expect(agent.model, 'm1');
       expect(agent.harness, 'claude');
       expect(agent.harnessEndpoint, 'http://127.0.0.1:9000');
+    });
+
+    testWidgets('编辑导入的模块后仅修改所属 Agent', (tester) async {
+      const rule = OxPromptModule(
+        id: 'rules',
+        title: '引用规则',
+        category: 'FUNCTION',
+        content: '列出资料来源。',
+        description: '用于编制参考资料。',
+      );
+      final state = OxAppProviders()
+        ..upsertAgent(const OxAgentSummary(
+          id: 'library',
+          name: '资料助手',
+          promptModules: <OxPromptModule>[rule],
+        ));
+      addTearDown(state.dispose);
+      await pump(tester, PersonaEditorPage(providers: state, agentId: 'library'));
+
+      await tester.scrollUntilVisible(
+        find.text('引用规则'),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.bySemanticsLabel('启用 引用规则'));
+      await tester.pumpAndSettle();
+
+      expect(state.resolveAgent('library').promptModules.single.enabled, isFalse);
+      expect(state.resolveAgent('library').promptModules.single.category, 'FUNCTION');
+      expect(state.currentAgent.promptModules, isEmpty);
+      expect(state.promptModules.every((module) => module.id != rule.id), isTrue);
     });
 
     testWidgets('窄屏与 2 倍字号不溢出', (tester) async {

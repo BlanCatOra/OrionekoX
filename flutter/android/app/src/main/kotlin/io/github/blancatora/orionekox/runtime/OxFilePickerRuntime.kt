@@ -29,6 +29,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
 
     /** 进行中的请求；同一时间只允许一个选择器。 */
     private var pending: MethodChannel.Result? = null
+    private var pendingOperitRoles = false
 
     /** 请求码，避开 MainActivity 已用的。 */
     private val requestCode = 0x0F11
@@ -37,6 +38,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
         when (call.method) {
             "pickFiles" -> pickFiles(call, result)
             "pickImages" -> pickImages(call, result)
+            "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             else -> result.notImplemented()
         }
     }
@@ -87,14 +89,19 @@ class OxFilePickerRuntime(private val activity: Activity) {
         }
     }
 
-    private fun pickFiles(call: MethodCall, result: MethodChannel.Result) {
+    private fun pickFiles(
+        call: MethodCall,
+        result: MethodChannel.Result,
+        operitRoles: Boolean = false,
+    ) {
         if (pending != null) {
             // 已有选择器在前台：不叠开第二个，如实报忙。
             result.error("ALREADY_PICKING", "已有文件选择器在进行中", null)
             return
         }
-        val allowMultiple = call.argument<Boolean>("allowMultiple") ?: true
+        val allowMultiple = !operitRoles && (call.argument<Boolean>("allowMultiple") ?: true)
         pending = result
+        pendingOperitRoles = operitRoles
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -104,6 +111,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             activity.startActivityForResult(intent, requestCode)
         } catch (t: Throwable) {
             pending = null
+            pendingOperitRoles = false
             result.error(
                 "PICKER_UNAVAILABLE",
                 t.message ?: t.javaClass.simpleName,
@@ -120,7 +128,9 @@ class OxFilePickerRuntime(private val activity: Activity) {
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != this.requestCode) return false
         val result = pending ?: return true
+        val operitRoles = pendingOperitRoles
         pending = null
+        pendingOperitRoles = false
 
         if (resultCode != Activity.RESULT_OK || data == null) {
             // 用户取消：返回空列表，Dart 侧映射成 cancelled。
@@ -137,6 +147,10 @@ class OxFilePickerRuntime(private val activity: Activity) {
         }
         if (uris.isEmpty()) {
             result.success(emptyList<String>())
+            return true
+        }
+        if (operitRoles) {
+            readOperitRoleDocuments(uris.first(), result)
             return true
         }
 
@@ -157,6 +171,24 @@ class OxFilePickerRuntime(private val activity: Activity) {
             )
         }
         return true
+    }
+
+    private fun readOperitRoleDocuments(uri: Uri, result: MethodChannel.Result) {
+        Thread({
+            try {
+                val documents = activity.contentResolver.openInputStream(uri)?.use { input ->
+                    OxOperitRoleArchive.read(input, activity.cacheDir, OxOperitRoleDatabase::read)
+                } ?: throw IllegalArgumentException("无法打开所选角色卡文件")
+                activity.runOnUiThread { result.success(documents) }
+            } catch (error: Exception) {
+                val message = when (error) {
+                    is SecurityException -> "无法读取所选文件，请重新选择角色卡"
+                    is IllegalArgumentException -> error.message ?: "所选角色卡格式无效"
+                    else -> "无法读取角色卡，请检查 ZIP、SQLite 或 UTF-8 JSON 文件是否完整"
+                }
+                activity.runOnUiThread { result.error("OPERIT_ROLE_READ_FAILED", message, null) }
+            }
+        }, "ox-operit-role-import").start()
     }
 
     /**

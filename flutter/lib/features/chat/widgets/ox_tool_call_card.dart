@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -181,6 +182,21 @@ String oxApprovalStatusLabel(OxApprovalStatus status) {
   }
 }
 
+OxBadgeTone oxToolOutcomeTone(OxToolCallOutcome outcome) => switch (outcome) {
+  OxToolCallOutcome.pending => OxBadgeTone.accent,
+  OxToolCallOutcome.success => OxBadgeTone.success,
+  OxToolCallOutcome.late => OxBadgeTone.neutral,
+  _ => OxBadgeTone.danger,
+};
+
+Color oxToolOutcomeColor(OxToolCallOutcome outcome, OxColorTokens colors) =>
+    switch (outcome) {
+      OxToolCallOutcome.pending => colors.brandPrimary,
+      OxToolCallOutcome.success => colors.statusSuccess,
+      OxToolCallOutcome.late => colors.contentSecondary,
+      _ => colors.statusError,
+    };
+
 /// 工具调用卡片：语义图标 + 友好标题 + 等宽工具标识 + 结构化输入输出区块 + 一键复制 + 触控热区。
 class OxToolCallCard extends StatelessWidget {
   const OxToolCallCard({
@@ -227,13 +243,17 @@ class OxToolCallCard extends StatelessWidget {
     final first = steps.first;
     final firstPres = OxToolPresentation.resolve(first.toolName);
     final hasFailure = steps.any((s) => s.resolvedOutcome.isFailure);
-    final isPendingApproval = message.approvalStatus == OxApprovalStatus.pending;
-    final allDone = steps.every((s) => s.resolvedOutcome.isTerminal);
+    final isPendingApproval =
+        message.approvalStatus == OxApprovalStatus.pending;
+    final resolvedCount = steps
+        .where((s) => s.resolvedOutcome.isTerminal)
+        .length;
+    final allDone = resolvedCount == steps.length;
     final totalDurationMs = steps.fold<int>(0, (sum, s) => sum + s.durationMs);
 
-    final firstFailure =
-        hasFailure ? steps.firstWhere((s) => s.resolvedOutcome.isFailure) : null;
-    final conciseErr = firstFailure?.outputSummary.trim() ?? '';
+    final firstFailure = hasFailure
+        ? steps.firstWhere((s) => s.resolvedOutcome.isFailure)
+        : null;
     final String statusLabel;
     final Color statusColor;
     final IconData statusGlyph;
@@ -243,11 +263,7 @@ class OxToolCallCard extends StatelessWidget {
       statusColor = c.statusWarning;
       statusGlyph = Icons.shield_outlined;
     } else if (firstFailure != null) {
-      statusLabel = (conciseErr.isNotEmpty &&
-              conciseErr.length <= 16 &&
-              !conciseErr.contains('\n'))
-          ? conciseErr
-          : firstFailure.resolvedOutcome.label;
+      statusLabel = firstFailure.resolvedOutcome.label;
       statusColor = c.statusError;
       statusGlyph = Icons.error_outline_rounded;
     } else if (allDone) {
@@ -344,98 +360,84 @@ class OxToolCallCard extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
-                                  Row(
-                                    children: <Widget>[
-                                      Flexible(
-                                        child: Text(
-                                          titleLabel,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: t.typography.body.copyWith(
-                                            fontSize: titleFontSize,
-                                            height: 1.25,
-                                            fontWeight: FontWeight.w600,
-                                            color: c.contentPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                      if (firstPres.title != first.toolName) ...[
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 1.5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: c.surfaceMuted,
-                                              borderRadius: BorderRadius.circular(5),
-                                            ),
-                                            child: Text(
-                                              first.toolName,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: t.typography.mono.copyWith(
-                                                fontSize: (codeFontSize * 0.92)
-                                                    .clamp(9.5, 14.0),
-                                                color: c.contentSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                                  Text(
+                                    titleLabel,
+                                    style: t.typography.body.copyWith(
+                                      fontSize: titleFontSize,
+                                      height: 1.25,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.contentPrimary,
+                                    ),
                                   ),
-                                  const SizedBox(height: 3),
-                                  Row(
-                                    children: <Widget>[
-                                      Icon(
-                                        statusGlyph,
-                                        size: 13,
-                                        color: statusColor,
+                                  if (firstPres.title != first.toolName)
+                                    Text(
+                                      first.toolName,
+                                      style: t.typography.mono.copyWith(
+                                        fontSize: codeFontSize,
+                                        color: c.contentSecondary,
                                       ),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          statusLabel,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: t.typography.label.copyWith(
-                                            fontSize: subFontSize,
-                                            height: 1.2,
-                                            fontWeight: FontWeight.w500,
+                                    ),
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 3,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            statusGlyph,
+                                            size: 13,
                                             color: statusColor,
                                           ),
-                                        ),
-                                      ),
-                                      if (totalDurationMs > 0) ...<Widget>[
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: Text(
-                                            '${totalDurationMs}ms',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: t.typography.mono.copyWith(
-                                              fontSize: subFontSize,
-                                              color: c.inkMuted,
-                                              fontFeatures: const <FontFeature>[
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                          const SizedBox(width: 4),
+                                          Flexible(
+                                            child: Text(
+                                              statusLabel,
+                                              style: t.typography.label
+                                                  .copyWith(
+                                                    fontSize: subFontSize,
+                                                    color: statusColor,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
                                             ),
                                           ),
+                                        ],
+                                      ),
+                                      if (steps.length > 1)
+                                        Text(
+                                          '$resolvedCount/${steps.length} 步已结束',
+                                          style: t.typography.label.copyWith(
+                                            fontSize: subFontSize,
+                                            color: c.contentSecondary,
+                                          ),
                                         ),
-                                      ],
+                                      if (totalDurationMs > 0)
+                                        Text(
+                                          '${totalDurationMs}ms',
+                                          style: t.typography.mono.copyWith(
+                                            fontSize: subFontSize,
+                                            color: c.inkMuted,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ],
                               ),
                             ),
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
                               child: AnimatedRotation(
                                 turns: expanded ? 0.25 : 0.0,
-                                duration: motion.microDuration,
-                                curve: Curves.easeOutCubic,
+                                duration: motion.expandDuration,
+                                curve: OxMotionSpec.expandCollapseCurve,
                                 child: Icon(
                                   Icons.chevron_right_rounded,
                                   size: 18,
@@ -495,6 +497,16 @@ class OxToolCallCard extends StatelessWidget {
               ],
             ),
           ),
+          if (steps.length > 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: OxSpringProgressBar(
+                value: resolvedCount / steps.length,
+                trackColor: c.borderSubtle,
+                fillColor: statusColor,
+                height: 2,
+              ),
+            ),
           OxCollapsible(
             expanded: expanded,
             child: Container(
@@ -557,79 +569,73 @@ class OxToolCallCard extends StatelessWidget {
     final c = t.colors;
     final pres = OxToolPresentation.resolve(tc.toolName);
     final outcome = tc.resolvedOutcome;
-    final Color stepColor = outcome.isFailure
-        ? c.statusError
-        : (outcome == OxToolCallOutcome.pending
-              ? c.brandPrimary
-              : c.statusSuccess);
+    final stepColor = oxToolOutcomeColor(outcome, c);
 
     final prettyArgs = _prettyPayload(tc.argsSummary);
     final prettyOut = _prettyPayload(tc.outputSummary);
+
+    final marker = Container(
+      width: 20,
+      height: 20,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: stepColor.withValues(alpha: 0.14),
+        border: Border.all(color: stepColor.withValues(alpha: 0.32)),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        outcome.isFailure
+            ? Icons.close_rounded
+            : (outcome == OxToolCallOutcome.pending
+                  ? Icons.more_horiz_rounded
+                  : Icons.check_rounded),
+        size: 12,
+        color: stepColor,
+      ),
+    );
 
     final stepContent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            if (total == 1) ...<Widget>[
-              Container(
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: stepColor.withValues(alpha: 0.14),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  outcome.isFailure
-                      ? Icons.close_rounded
-                      : (outcome == OxToolCallOutcome.pending
-                            ? Icons.more_horiz_rounded
-                            : Icons.check_rounded),
-                  size: 11.5,
-                  color: stepColor,
-                ),
-              ),
-              const SizedBox(width: 8),
-            ],
+            if (total == 1) ...[marker, const SizedBox(width: 8)],
             Expanded(
-              child: Text(
-                total > 1 ? '$index. ${pres.title}' : pres.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.typography.body.copyWith(
-                  fontSize: (subFontSize * 1.06).clamp(12.0, 18.0),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            OxBadge(
-              label: outcome.label,
-              tone: outcome.isFailure
-                  ? OxBadgeTone.danger
-                  : (outcome == OxToolCallOutcome.pending
-                        ? OxBadgeTone.accent
-                        : OxBadgeTone.success),
-            ),
-            if (tc.durationMs > 0) ...<Widget>[
-              const SizedBox(width: 6),
-              Flexible(
-                flex: 0,
-                child: Text(
-                  '${tc.durationMs}ms',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.mono.copyWith(
-                    fontSize: subFontSize,
-                    color: c.inkMuted,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    total > 1 ? '$index. ${pres.title}' : pres.title,
+                    style: t.typography.body.copyWith(
+                      fontSize: (subFontSize * 1.06).clamp(12.0, 18.0),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      OxBadge(
+                        label: outcome.label,
+                        tone: oxToolOutcomeTone(outcome),
+                      ),
+                      if (tc.durationMs > 0)
+                        Text(
+                          '${tc.durationMs}ms',
+                          style: t.typography.mono.copyWith(
+                            fontSize: subFontSize,
+                            color: c.inkMuted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
                     ],
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ],
         ),
         if (prettyArgs.isNotEmpty) ...<Widget>[
@@ -654,59 +660,30 @@ class OxToolCallCard extends StatelessWidget {
 
     if (total <= 1) return stepContent;
 
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          SizedBox(
-            width: 22,
-            child: Column(
-              children: <Widget>[
-                Container(
-                  width: 20,
-                  height: 20,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: stepColor.withValues(alpha: 0.14),
-                    border: Border.all(
-                      color: stepColor.withValues(alpha: 0.36),
-                      width: 0.9,
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    outcome.isFailure
-                        ? Icons.close_rounded
-                        : (outcome == OxToolCallOutcome.pending
-                              ? Icons.more_horiz_rounded
-                              : Icons.check_rounded),
-                    size: 11.5,
-                    color: stepColor,
-                  ),
-                ),
-                if (!isLast)
-                  Expanded(
-                    child: Container(
-                      width: 1.4,
-                      margin: const EdgeInsets.symmetric(vertical: 4),
-                      decoration: BoxDecoration(
-                        color: c.borderDefault.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(1),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+    return Stack(
+      children: [
+        if (!isLast)
+          Positioned(
+            left: 9,
+            top: 24,
+            bottom: 4,
+            width: 1.4,
+            child: ColoredBox(color: c.borderDefault.withValues(alpha: 0.72)),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
-              child: stepContent,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            marker,
+            const SizedBox(width: 8),
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
+                child: stepContent,
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -759,9 +736,7 @@ class _PayloadWellState extends State<_PayloadWell> {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  canExpand
-                      ? '${widget.label}（$lineCount 行）'
-                      : widget.label,
+                  canExpand ? '${widget.label}（$lineCount 行）' : widget.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.label.copyWith(
