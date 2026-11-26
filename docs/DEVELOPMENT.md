@@ -2,7 +2,7 @@
 
 ## 环境
 
-使用 Flutter 3.50.0（Dart 3.14.0）、JDK 17 和 Android SDK 36。Flutter 应用使用自己的 Gradle Wrapper，根目录的 Android 模块使用另一套 Wrapper。
+使用 Flutter 3.50.0（Dart 3.14.0）、JDK 17 和 Android SDK 37。Flutter 应用使用自己的 Gradle Wrapper，根目录的 Android 模块使用另一套 Wrapper。
 
 Android 应用使用 Flutter SDK 指定的 NDK，本项目的终端模块另行固定 NDK 27.2.12479018 和 CMake 3.22.1。安装相应版本后，用 `flutter doctor -v` 核对 SDK 路径。
 

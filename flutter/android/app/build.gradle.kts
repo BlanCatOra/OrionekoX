@@ -83,7 +83,7 @@ androidComponents.onVariants { variant ->
 
 android {
     namespace = "io.github.blancatora.orionekox"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = maxOf(37, flutter.compileSdkVersion)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -182,7 +182,7 @@ kotlin {
 dependencies {
     implementation(project(":terminalnative"))
     implementation("org.hjson:hjson:3.1.0")
-    implementation("org.mozilla:rhino:1.7.15.1")
+    implementation("io.github.dokar3:quickjs-kt-android:1.0.18")
 }
 
 flutter {

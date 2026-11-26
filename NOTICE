@@ -42,7 +42,8 @@ Full texts ship inside the app under assets/oxlicenses/.
 | libandroid-shmem | BSD-3-Clause | System V shared memory on Android |
 | libvterm | MIT | terminal emulator core (liboxterminal) |
 | Hjson for Java | MIT | [Operit metadata parser](https://github.com/hjson/hjson-java/blob/v3.1.0/LICENSE) |
-| Rhino | MPL-2.0 and component licenses | [Operit JavaScript engine](https://github.com/mozilla/rhino/tree/Rhino1_7_15_1_Release) |
+| QuickJS-KT | Apache-2.0 | [Android JavaScript binding](https://github.com/dokar3/quickjs-kt/tree/v1.0.18) |
+| QuickJS and c-vector | MIT | Native JavaScript engine and support library |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
 | Google Play Services Vision | proprietary (Google) | on-device OCR for the ui_ocr tool |
 | org.json | JSON License | JSON parsing in unit tests |
