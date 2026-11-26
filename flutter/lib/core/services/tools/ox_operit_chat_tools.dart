@@ -8,6 +8,35 @@ class OxOperitChatTools {
 
   final OxOperitPackageStore store;
   final OxToolRegistry registry;
+
+  Future<List<OxInstalledOperitPackage>> listPackages() async {
+    final packages = await store.list();
+    _refreshToolMetadata(packages);
+    return packages;
+  }
+
+  void _refreshToolMetadata(Iterable<OxInstalledOperitPackage> packages) {
+    final tools = {
+      for (final package in packages)
+        for (final tool in package.package.tools)
+          '${package.key}:${package.sourceDigest}:${tool.name}': tool,
+    };
+    for (final spec in registry.tools) {
+      if (spec.source != OxToolSource.operit) continue;
+      final tool = tools[spec.server];
+      if (tool != null) {
+        registry.upsert(
+          spec.copyWith(
+            description: tool.description.isEmpty
+                ? tool.name
+                : tool.description,
+            inputSchema: tool.inputSchema,
+          ),
+        );
+      }
+    }
+  }
+
   static bool supports(OxInstalledOperitPackage package) => package
       .package
       .tools
@@ -79,6 +108,7 @@ class OxOperitChatTools {
         registry.remove(spec.name);
       }
     }
+    _refreshToolMetadata(checked.values.nonNulls);
   }
 
   Future<String> execute(OxToolSpec spec, Map<String, dynamic> args) async {

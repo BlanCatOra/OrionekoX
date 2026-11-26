@@ -12,18 +12,22 @@ typedef OxOperitPackageDraft = ({
   String sourceDigest,
 });
 
+const _packageIndexVersion = 1;
+
 class OxInstalledOperitPackage {
   const OxInstalledOperitPackage({
     required this.key,
     required this.package,
     required this.filename,
     required this.sourceDigest,
+    this.indexVersion = _packageIndexVersion,
   });
 
   final String key;
   final OxOperitToolPackage package;
   final String filename;
   final String sourceDigest;
+  final int indexVersion;
 }
 
 /// 每个工具包用独立文件保存。文件头记录预览内容，其后保留原始文件的字节。
@@ -50,12 +54,12 @@ class OxOperitPackageStore {
   Future<List<OxInstalledOperitPackage>> list() async {
     if (!await _directory.exists()) return const [];
     final installed = <OxInstalledOperitPackage>[];
-    await for (final entity in _directory.list(followLinks: false)) {
+    for (final entity in await _directory.list(followLinks: false).toList()) {
       if (entity is! File || !entity.path.endsWith('.oxpkg')) continue;
       final key = entity.uri.pathSegments.last.split('.').first;
       if (!_keyPattern.hasMatch(key)) continue;
       try {
-        installed.add(_readRecord(entity, key));
+        installed.add(await _readForListing(entity, key));
       } on Exception {
         continue;
       } on TypeError {
@@ -63,6 +67,37 @@ class OxOperitPackageStore {
       }
     }
     return installed..sort((a, b) => a.package.name.compareTo(b.package.name));
+  }
+
+  Future<OxInstalledOperitPackage> _readForListing(
+    File file,
+    String key,
+  ) async {
+    final saved = _readRecord(file, key);
+    if (saved.indexVersion >= _packageIndexVersion) return saved;
+    try {
+      final bytes = await readSource(saved);
+      final source = OxPickedFile(
+        path: file.path,
+        name: saved.filename,
+        sizeBytes: bytes.length,
+      );
+      final package = await OxOperitToolPackageReader().read(
+        source,
+        sourceBytes: bytes,
+      );
+      final draft = (
+        file: source,
+        package: package,
+        sourceDigest: saved.sourceDigest,
+      );
+      if (keyFor(draft) == key) {
+        await _write(draft, bytes, replaceDigest: saved.sourceDigest);
+      }
+    } on Exception {
+      // 归档读取器不可用或索引写入失败时，保留已有清单。
+    }
+    return _readRecord(file, key);
   }
 
   String keyFor(OxOperitPackageDraft draft) {
@@ -80,10 +115,19 @@ class OxOperitPackageStore {
     if (OxHarnessDigest.sha256HexBytes(bytes) != draft.sourceDigest) {
       throw const FormatException('文件已更改，请重新预览');
     }
+    await _write(draft, bytes, replaceDigest: replaceDigest);
+  }
+
+  Future<void> _write(
+    OxOperitPackageDraft draft,
+    Uint8List bytes, {
+    required String? replaceDigest,
+  }) async {
     final package = draft.package;
     final key = keyFor(draft);
     final manifest = utf8.encode(
       jsonEncode({
+        'indexVersion': _packageIndexVersion,
         'id': package.id,
         'name': package.name,
         'version': package.version,
@@ -129,7 +173,10 @@ class OxOperitPackageStore {
       if (current?.sourceDigest != replaceDigest) {
         throw const FormatException('工具包已更改，请刷新后重试');
       }
-      if (current?.sourceDigest != draft.sourceDigest) {
+      if (current == null ||
+          current.sourceDigest != draft.sourceDigest ||
+          (current.indexVersion < _packageIndexVersion &&
+              current.filename == draft.file.name)) {
         stage.renameSync(target.path);
       }
     } finally {
@@ -204,6 +251,7 @@ class OxOperitPackageStore {
       }
       return OxInstalledOperitPackage(
         key: key,
+        indexVersion: record['indexVersion'] as int? ?? 0,
         filename: record['filename'] as String,
         sourceDigest: record['digest'] as String,
         package: OxOperitToolPackage(

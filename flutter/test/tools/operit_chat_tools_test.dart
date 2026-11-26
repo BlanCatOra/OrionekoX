@@ -35,7 +35,7 @@ void main() {
         final source = File('${folder.path}/$filename')
           ..writeAsStringSync('''
 /* METADATA
-{"name":"$name","tools":[{"name":"sample"}]}
+{"name":"${filename.split('.').first}","display_name":{"values":{"en":"$name"}},"tools":[{"name":"sample"}]}
 */
 exports.sample = () => 1;
 ''');

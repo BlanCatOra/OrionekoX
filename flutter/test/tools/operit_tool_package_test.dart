@@ -108,6 +108,87 @@ void main() {
     expect(preview.tools.last.advice, isTrue);
   });
 
+  test('安装和旧清单恢复均保留 values 内的名称、工具说明和参数说明', () async {
+    final dir = await Directory.systemTemp.createTemp('ox-package-labels-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/units.js');
+    await file.writeAsString('''/* METADATA
+{
+  "name": "units",
+  "display_name": {"values": {"en": "Units", "zh": "单位换算"}},
+  "tools": [{
+    "name": "scale",
+    "description": {"values": {"zh": " ", "en": "Scale a quantity"}},
+    "parameters": [{
+      "name": "amount", "type": "number", "required": true,
+      "description": {"values": {"en": "Quantity", "zh": "待换算的数量"}}
+    }]
+  }]
+}
+*/
+''');
+    final store = OxOperitPackageStore(statePath: '${dir.path}/state.json');
+    final draft = await store.prepare(
+      OxPickedFile(
+        path: file.path,
+        name: 'units.js',
+        sizeBytes: file.lengthSync(),
+      ),
+    );
+    expect(draft.package.name, '单位换算');
+    await store.install(draft);
+    final saved = (await store.list()).single;
+    expect(saved.package.name, draft.package.name);
+    final registry = OxToolRegistry();
+    OxOperitChatTools(store, registry).enable(saved);
+    final spec = registry.tools.single;
+    expect(spec.description, 'Scale a quantity');
+    expect(spec.inputSchema['properties']['amount']['description'], '待换算的数量');
+    expect(spec.inputSchema['required'], ['amount']);
+    expect(spec.policy, OxToolPolicy.ask);
+
+    final record = File('${dir.path}/operit-packages/${saved.key}.oxpkg');
+    final bytes = await record.readAsBytes();
+    final offset = 4 + ByteData.sublistView(bytes).getUint32(0);
+    final old = jsonDecode(utf8.decode(bytes.sublist(4, offset))) as Map;
+    old.remove('indexVersion');
+    old['name'] = 'units';
+    final oldTool = (old['tools'] as List).single;
+    oldTool['description'] = '';
+    oldTool['inputSchema']['properties']['amount'].remove('description');
+    final oldHeader = utf8.encode(jsonEncode(old));
+    await record.writeAsBytes([
+      ...(ByteData(4)..setUint32(0, oldHeader.length)).buffer.asUint8List(),
+      ...oldHeader,
+      ...bytes.sublist(offset),
+    ]);
+    await file.delete();
+    registry.upsert(
+      spec.copyWith(
+        description: 'scale',
+        inputSchema: oldTool['inputSchema'],
+        enabled: false,
+        policy: OxToolPolicy.deny,
+      ),
+    );
+    final reopened = OxOperitPackageStore(statePath: '${dir.path}/state.json');
+    expect(reopened.find(saved.key)!.package.name, 'units');
+    final restored = (await OxOperitChatTools(
+      reopened,
+      registry,
+    ).listPackages()).single;
+    expect(restored.package.name, '单位换算');
+    expect(reopened.find(saved.key)!.package.name, restored.package.name);
+    expect(restored.sourceDigest, saved.sourceDigest);
+    expect(await reopened.readSource(restored), bytes.sublist(offset));
+    final restoredSpec = registry.tools.single;
+    expect(restoredSpec.server, spec.server);
+    expect(restoredSpec.enabled, isFalse);
+    expect(restoredSpec.policy, OxToolPolicy.deny);
+    expect(restoredSpec.description, spec.description);
+    expect(restoredSpec.inputSchema, spec.inputSchema);
+  });
+
   test('缺少头部声明和重复工具名时报错', () {
     expect(
       () => OxOperitToolPackageReader.parseScript('let x = 1;\n$script'),
@@ -135,7 +216,7 @@ void main() {
           'manifest.json': bytes('''
 {
   "toolpkg_id": "org.example.conversion",
-  "display_name": "换算工具",
+  "display_name": {"values": {"en": "Conversion", "zh": "换算工具"}},
   "subpackages": [{"id": "temp", "entry": "packages/temp.js"}],
   "main": "main.js"
 }

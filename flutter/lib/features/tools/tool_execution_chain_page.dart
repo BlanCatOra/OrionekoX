@@ -59,7 +59,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
   void _refreshOperitPackages() {
     if (!mounted) return;
-    final packages = _operitStore?.list();
+    final packages = widget.providers?.operitChatTools?.listPackages();
     setState(() {
       _operitPackages = packages;
     });
@@ -617,7 +617,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
   Widget _buildExtensionsTab(OxThemeTokens t) {
     final sp = t.spacing;
-    final packagesFuture = _operitPackages ??= _operitStore?.list();
+    final packagesFuture = _operitPackages ??= widget.providers?.operitChatTools?.listPackages();
     final mcpCount = widget.providers?.mcpServers.length ?? 0;
     final mcpTools = widget.providers?.toolRegistry.tools
             .where((tool) => tool.source == OxToolSource.mcp)

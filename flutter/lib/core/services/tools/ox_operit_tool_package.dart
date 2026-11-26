@@ -232,12 +232,16 @@ class OxOperitToolPackageReader {
   static String _label(Object? value, {String fallback = ''}) {
     if (value is String && value.trim().isNotEmpty) return value.trim();
     if (value is Map) {
+      final translations = value.containsKey('values')
+          ? value['values']
+          : value;
+      if (translations is! Map) return fallback;
       for (final text in [
-        value['zh-CN'],
-        value['zh'],
-        value['default'],
-        value['en'],
-        ...value.values,
+        translations['zh-CN'],
+        translations['zh'],
+        translations['default'],
+        translations['en'],
+        ...translations.values,
       ]) {
         if (text is String && text.trim().isNotEmpty) return text.trim();
       }
