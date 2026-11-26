@@ -74,9 +74,14 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "moveTaskToBack" -> result.success(moveTaskToBack(true))
-                    "openDeveloperOptions" -> {
+                    "openDeveloperOptions", "openDeviceInfo" -> {
+                        val action = if (call.method == "openDeviceInfo") {
+                            Settings.ACTION_DEVICE_INFO_SETTINGS
+                        } else {
+                            Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+                        }
                         val opened = try {
-                            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                            startActivity(Intent(action))
                             true
                         } catch (_: ActivityNotFoundException) {
                             false

@@ -261,10 +261,9 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var shouldOpen = false;
-      var opens = 0;
+      final opens = <String>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'openDeveloperOptions');
-        opens++;
+        opens.add(call.method);
         return shouldOpen;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -274,7 +273,8 @@ void main() {
       shouldOpen = true;
       await tapVisible(tester, '打开开发者选项');
       expect(find.textContaining('请在系统设置中手动进入'), findsNothing);
-      expect(opens, 2);
+      await tapVisible(tester, '关于手机');
+      expect(opens, ['openDeveloperOptions', 'openDeveloperOptions', 'openDeviceInfo']);
       expect(providers.wirelessPairing.hasTarget, isFalse);
     });
 

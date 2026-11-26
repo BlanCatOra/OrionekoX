@@ -309,6 +309,7 @@ class _OxButtonState extends State<OxButton>
     );
 
     return Semantics(
+      container: true,
       button: true,
       enabled: enabled,
       onTap: enabled ? () => _handleTap(motion) : null,

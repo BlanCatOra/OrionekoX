@@ -156,16 +156,13 @@ class _OxTextFieldState extends State<OxTextField> {
       );
     }
 
-    return Semantics(
-      textField: true,
-      enabled: widget.enabled,
-      label: widget.label ?? widget.hint,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.label != null) ...[
-            Text(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.label != null) ...[
+          ExcludeSemantics(
+            child: Text(
               widget.label!,
               style: t.typography.label.copyWith(
                 color: c.contentSecondary,
@@ -174,10 +171,13 @@ class _OxTextFieldState extends State<OxTextField> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            SizedBox(height: sp.xs + 1),
-          ],
-          OxErrorShake(
-            shakeEpoch: _errorShakeEpoch,
+          ),
+          SizedBox(height: sp.xs + 1),
+        ],
+        OxErrorShake(
+          shakeEpoch: _errorShakeEpoch,
+          child: Semantics(
+            label: widget.label ?? widget.hint,
             child: TextFormField(
               controller: widget.controller,
               focusNode: widget.focusNode,
@@ -196,13 +196,15 @@ class _OxTextFieldState extends State<OxTextField> {
               maxLines: widget.obscureText ? 1 : widget.maxLines,
               style: widget.mono ? t.typography.mono : t.typography.body,
               decoration: InputDecoration(
-                hintText: widget.hint,
-                hintStyle: (widget.mono
-                        ? t.typography.mono
-                        : t.typography.bodyMuted)
-                    .copyWith(
-                      color: c.contentSecondary.withValues(alpha: 0.80),
-                    ),
+                hintText: widget.label != null ? widget.hint : null,
+                hint: widget.label == null && widget.hint != null
+                    ? ExcludeSemantics(child: Text(widget.hint!))
+                    : null,
+                hintStyle:
+                    (widget.mono ? t.typography.mono : t.typography.bodyMuted)
+                        .copyWith(
+                          color: c.contentSecondary.withValues(alpha: 0.80),
+                        ),
                 prefixIcon: widget.prefixIcon == null
                     ? null
                     : Icon(
@@ -215,7 +217,9 @@ class _OxTextFieldState extends State<OxTextField> {
                     : const BoxConstraints(minWidth: 40, minHeight: 40),
                 errorText: formattedError,
                 errorMaxLines: 3,
-                errorStyle: t.typography.topBarSubtitle.copyWith(color: c.danger),
+                errorStyle: t.typography.topBarSubtitle.copyWith(
+                  color: c.danger,
+                ),
                 isDense: true,
                 filled: true,
                 fillColor: t.brightness == Brightness.light
@@ -232,7 +236,9 @@ class _OxTextFieldState extends State<OxTextField> {
                     color: hasError
                         ? c.statusError
                         : c.borderStrong.withValues(
-                            alpha: t.brightness == Brightness.dark ? 0.52 : 0.45,
+                            alpha: t.brightness == Brightness.dark
+                                ? 0.52
+                                : 0.45,
                           ),
                     width: t.components.borderThin,
                   ),
@@ -261,18 +267,18 @@ class _OxTextFieldState extends State<OxTextField> {
               ),
             ),
           ),
-          if (hasError && widget.errorFixHint != null) ...[
-            SizedBox(height: sp.xs),
-            Text(
-              '修复建议：${widget.errorFixHint!}',
-              style: t.typography.topBarSubtitle.copyWith(color: c.inkSecondary),
-            ),
-          ] else if (widget.helperText != null && !hasError) ...[
-            SizedBox(height: sp.xs),
-            Text(widget.helperText!, style: t.typography.topBarSubtitle),
-          ],
+        ),
+        if (hasError && widget.errorFixHint != null) ...[
+          SizedBox(height: sp.xs),
+          Text(
+            '修复建议：${widget.errorFixHint!}',
+            style: t.typography.topBarSubtitle.copyWith(color: c.inkSecondary),
+          ),
+        ] else if (widget.helperText != null && !hasError) ...[
+          SizedBox(height: sp.xs),
+          Text(widget.helperText!, style: t.typography.topBarSubtitle),
         ],
-      ),
+      ],
     );
   }
 

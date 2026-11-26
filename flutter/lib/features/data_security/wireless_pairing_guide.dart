@@ -15,18 +15,24 @@ class WirelessPairingGuide extends StatefulWidget {
 class _WirelessPairingGuideState extends State<WirelessPairingGuide> {
   static const _channel = MethodChannel('orionekox/lifecycle');
   bool _showManualPath = false;
+  bool _attemptedOpen = false;
 
-  Future<void> _openDeveloperOptions() async {
+  Future<void> _openSettings(String method) async {
     bool opened;
     try {
       opened =
-          await _channel.invokeMethod<bool>('openDeveloperOptions') ?? false;
+          await _channel.invokeMethod<bool>(method) ?? false;
     } on PlatformException {
       opened = false;
     } on MissingPluginException {
       opened = false;
     }
-    if (mounted) setState(() => _showManualPath = !opened);
+    if (mounted) {
+      setState(() {
+        _attemptedOpen = true;
+        _showManualPath = !opened;
+      });
+    }
   }
 
   @override
@@ -45,7 +51,17 @@ class _WirelessPairingGuideState extends State<WirelessPairingGuide> {
             label: '打开开发者选项',
             tone: OxButtonTone.secondary,
             size: OxButtonSize.compact,
-            onPressed: _openDeveloperOptions,
+            onPressed: () => _openSettings('openDeveloperOptions'),
+          ),
+        ],
+        if (_attemptedOpen) ...[
+          SizedBox(height: t.spacing.xs),
+          Text('首次开启时，在「关于手机」连续点按 7 次版本号。', style: t.typography.bodyMuted),
+          OxButton(
+            label: '关于手机',
+            tone: OxButtonTone.ghost,
+            size: OxButtonSize.compact,
+            onPressed: () => _openSettings('openDeviceInfo'),
           ),
         ],
         if (_showManualPath)

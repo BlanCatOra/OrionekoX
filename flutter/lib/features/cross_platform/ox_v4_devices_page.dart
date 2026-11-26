@@ -83,9 +83,11 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
       _verifySuccess = false;
     });
     widget.onPairModeChanged?.call(true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _otpKey.currentState?.focusFirstEmpty();
-    });
+    if (widget.verifier != null && _endpointCtrl.text.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _otpKey.currentState?.focusFirstEmpty();
+      });
+    }
   }
 
   @override
@@ -405,7 +407,18 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
       ],
       const SizedBox(height: 24),
       // 2. 局域网主机发现
-      const OxSectionHeader(title: '局域网发现'),
+      OxSectionHeader(
+        title: '局域网发现',
+        trailing: OxButton(
+          label: '输入地址',
+          tone: OxButtonTone.ghost,
+          size: OxButtonSize.compact,
+          onPressed: () => HarnessConnectionPage.openRemoteDraft(
+            context,
+            widget.providers,
+          ),
+        ),
+      ),
       if (_scanning) ...[
         const OxBlueFlutedGlassBanner(label: '正在扫描局域网 mDNS 服务…'),
         const SizedBox(height: 10),

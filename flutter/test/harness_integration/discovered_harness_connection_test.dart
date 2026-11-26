@@ -158,29 +158,38 @@ void main() {
     });
   }
 
-  testWidgets('手动配置 API Agent 时需先选择 CLI，取消丢弃目标和鉴权', (tester) async {
-    providers.upsertAgent(_agent.copyWith(harness: 'api'));
-    await pump(tester, CrossPlatformPage(providers: providers));
-    expect(find.text('Orion-Workstation'), findsNothing);
-    await tap(tester, '手动输入主机地址');
-    expect(find.byType(HarnessConnectionPage), findsOneWidget);
-    final save = find.byWidgetPredicate(
-      (w) => w is OxButton && w.label == '保存',
-    );
-    expect(tester.widget<OxButton>(save.first).onPressed, isNull);
-    await tap(tester, 'Codex');
-    expect(tester.widget<OxButton>(save.first).onPressed, isNull);
-    expect(textOf(tester, '桥接地址'), isEmpty);
-    await enter(tester, '桥接地址', 'https://desk.example');
-    await enter(tester, '访问令牌 (token)', 'new-sample-token');
-    expect(tester.widget<OxButton>(save.first).onPressed, isNotNull);
-    await tap(tester, '取消');
-    expect(find.byType(HarnessConnectionPage), findsNothing);
-    expect(providers.currentAgent.harness, 'api');
-    expect(providers.currentAgent.harnessToken, _agent.harnessToken);
-    expect(providers.currentAgent.harnessEndpoint, _agent.harnessEndpoint);
-    expect(transport.probes, isEmpty);
-  });
+  for (final overview in [true, false]) {
+    testWidgets('${overview ? '设备首页' : '局域网发现页'}手动配置需先选择 CLI，取消丢弃目标和鉴权', (
+      tester,
+    ) async {
+      providers.upsertAgent(_agent.copyWith(harness: 'api'));
+      await pump(
+        tester,
+        overview
+            ? OxV4DevicesPage(providers: providers)
+            : CrossPlatformPage(providers: providers),
+      );
+      expect(find.text('Orion-Workstation'), findsNothing);
+      await tap(tester, overview ? '输入地址' : '手动输入主机地址');
+      expect(find.byType(HarnessConnectionPage), findsOneWidget);
+      final save = find.byWidgetPredicate(
+        (w) => w is OxButton && w.label == '保存',
+      );
+      expect(tester.widget<OxButton>(save.first).onPressed, isNull);
+      await tap(tester, 'Codex');
+      expect(tester.widget<OxButton>(save.first).onPressed, isNull);
+      expect(textOf(tester, '桥接地址'), isEmpty);
+      await enter(tester, '桥接地址', 'https://desk.example');
+      await enter(tester, '访问令牌 (token)', 'new-sample-token');
+      expect(tester.widget<OxButton>(save.first).onPressed, isNotNull);
+      await tap(tester, '取消');
+      expect(find.byType(HarnessConnectionPage), findsNothing);
+      expect(providers.currentAgent.harness, 'api');
+      expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+      expect(providers.currentAgent.harnessEndpoint, _agent.harnessEndpoint);
+      expect(transport.probes, isEmpty);
+    });
+  }
 
   testWidgets('相同来源保留配置，编辑为不同来源后清除旧主机参数', (tester) async {
     await pump(
