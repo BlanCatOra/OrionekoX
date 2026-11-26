@@ -82,6 +82,7 @@ class _FakeBridge {
           'authorization',
           'accept',
           'content-type',
+          'x-ox-health-harness',
           'x-ox-sha256',
           'x-ox-name',
           'x-ox-mime',
@@ -101,7 +102,7 @@ class _FakeBridge {
     }
 
     final path = request.uri.path;
-    if (path == '/v1/health') {
+    if (path == '/v1/health' && !request.uri.hasQuery) {
       _json(request, 200, <String, dynamic>{
         'ok': true,
         'bridge': 'orionekox-harness-bridge',
@@ -398,7 +399,7 @@ void main() {
       expect(result.summary, isNot(contains('compact')));
     });
 
-    test('就绪时按握手结果给出能力，并带上鉴权头', () async {
+    test('请求当前后端并从旧版桥接的完整响应读取其能力', () async {
       final transport = OxHarnessTransport();
       final result = await transport.health(configFor());
 
@@ -414,6 +415,7 @@ void main() {
       expect(request.path, '/v1/health');
       expect(request.headers['authorization'], 'Bearer secret');
       expect(request.headers['accept'], contains('application/x-ndjson'));
+      expect(request.headers['x-ox-health-harness'], 'claude');
     });
 
     test('未配置地址时不发请求', () async {
@@ -489,6 +491,7 @@ void main() {
 
       expect(result.ok, isFalse);
       expect(result.message, contains('未安装'));
+      expect(bridge.requests.single.headers['x-ox-health-harness'], 'dsh');
     });
 
     test('桥接不认识该后端时明确说明', () async {

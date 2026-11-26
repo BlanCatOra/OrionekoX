@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,9 +8,36 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/harness/harness_transport.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+
+class _PendingHealthTransport extends OxHarnessTransport {
+  final requests = <({String endpoint, Completer<OxHarnessHealthResult> reply})>[];
+
+  @override
+  Future<OxHarnessHealthResult> health(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+    void Function(String)? onConnection,
+  }) {
+    final reply = Completer<OxHarnessHealthResult>();
+    requests.add((endpoint: config.endpoint, reply: reply));
+    return reply.future;
+  }
+
+  void finish(int index, {required bool ready}) {
+    requests[index].reply.complete(OxHarnessHealthResult(
+      ok: ready,
+      message: ready ? '已连接' : '后端未安装',
+      capability: ready
+          ? OxHarnessCapability.ready('codex', null)
+          : OxHarnessCapability.failed('codex', '后端未安装'),
+    ));
+  }
+}
 
 void main() {
   late Directory tempDir;
@@ -175,6 +203,72 @@ void main() {
       expect(agent.harness, 'api');
       expect(providers.agentUsesHarness(agent), isFalse);
     });
+  });
+
+  testWidgets('旧电脑仍在响应时可测试另一台，切换地址显示各自结果', (tester) async {
+    final transport = _PendingHealthTransport();
+    final path = '${tempDir.path}/probe.json';
+    providers = OxAppProviders(
+      persistence: OxPersistenceService(filePath: path),
+      harnessService: OxHarnessService(transport: transport),
+    );
+    const first = 'https://first.example.com';
+    const second = 'https://second.example.com';
+    providers.upsertAgent(const OxAgentSummary(
+      id: 'h', name: 'Harness 助手', harness: 'codex', harnessEndpoint: first,
+    ));
+    tester.view.physicalSize = const Size(440, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPage(tester);
+    Future<void> probe() async {
+      final button = find.text('测试连接');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump();
+    }
+    Future<void> edit(String endpoint) async {
+      final field = find.descendant(
+        of: find.byWidgetPredicate((w) => w is OxTextField && w.label == '桥接地址'),
+        matching: find.byType(EditableText),
+      );
+      await tester.ensureVisible(field);
+      await tester.enterText(field, endpoint);
+      await tester.pump();
+    }
+    await probe();
+    expect(find.text('测试中'), findsOneWidget);
+    await edit(second);
+    expect(find.text('未测试'), findsOneWidget);
+    await probe();
+    expect(transport.requests.map((r) => r.endpoint), [first, second]);
+    transport.finish(1, ready: true);
+    await tester.pump();
+    expect(find.text('就绪'), findsOneWidget);
+    await edit(first);
+    expect(find.text('测试中'), findsOneWidget);
+    await edit(second);
+    transport.finish(0, ready: false);
+    await tester.pump();
+    expect(find.text('就绪'), findsOneWidget);
+    await edit(first);
+    expect(find.text('后端未安装'), findsOneWidget);
+  });
+
+  test('同一配置清除后再次探测，旧响应不能覆盖新结果', () async {
+    final transport = _PendingHealthTransport();
+    final service = OxHarnessService(transport: transport);
+    const config = OxHarnessConnectionConfig(
+      harness: 'codex', endpoint: 'https://host.example.com',
+    );
+    final old = service.health(config);
+    service.forgetCapability(config);
+    final latest = service.health(config);
+    transport.finish(1, ready: true);
+    await latest;
+    transport.finish(0, ready: false);
+    await old;
+    expect(service.capabilityOf(config).state, OxHarnessCapabilityState.ready);
   });
 
   group('保存路径', () {

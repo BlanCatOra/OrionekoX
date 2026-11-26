@@ -86,8 +86,11 @@ class OxHarnessService {
   final Map<String, OxHarnessCapability> _capabilities =
       <String, OxHarnessCapability>{};
 
-  /// 探测序号，按连接指纹递增：只有最后一次探测能写入结果。
-  final Map<String, int> _probeSerial = <String, int>{};
+  final _pendingHealth = <String, Future<OxHarnessHealthResult>>{};
+
+  /// 返回当前连接正在进行的健康检查，供连接页随草稿切换。
+  Future<OxHarnessHealthResult>? pendingHealth(OxHarnessConnectionConfig config) =>
+      _pendingHealth[config.memoryBinding];
 
   /// 读取某次连接已探测到的能力；没探测过返回未探测状态。
   OxHarnessCapability capabilityOf(OxHarnessConnectionConfig config) {
@@ -105,19 +108,28 @@ class OxHarnessService {
   /// 慢探测不会覆盖新结果。
   Future<OxHarnessHealthResult> health(OxHarnessConnectionConfig config) async {
     final key = config.memoryBinding;
-    final serial = (_probeSerial[key] ?? 0) + 1;
-    _probeSerial[key] = serial;
-    final result = await _transport.health(config);
-    if (_probeSerial[key] == serial) {
-      _capabilities[key] = result.capability;
+    final request = _transport.health(config);
+    _pendingHealth[key] = request;
+    try {
+      final result = await request;
+      if (identical(_pendingHealth[key], request)) {
+        _capabilities[key] = result.capability;
+      }
+      return result;
+    } catch (error) {
+      if (identical(_pendingHealth[key], request)) {
+        _capabilities[key] = OxHarnessCapability.failed(config.harness, '$error');
+      }
+      rethrow;
+    } finally {
+      if (identical(_pendingHealth[key], request)) _pendingHealth.remove(key);
     }
-    return result;
   }
 
   /// 丢弃某次连接的探测结果，用于配置被清空或显式重置。
   void forgetCapability(OxHarnessConnectionConfig config) {
     _capabilities.remove(config.memoryBinding);
-    _probeSerial.remove(config.memoryBinding);
+    _pendingHealth.remove(config.memoryBinding);
   }
 
   /// 读取当前对话的桥接会话标识。

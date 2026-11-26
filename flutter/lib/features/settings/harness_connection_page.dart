@@ -64,12 +64,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   late final TextEditingController _harnessAgentCtrl;
   late final TextEditingController _compactCmdCtrl;
 
-  bool _testing = false;
   bool _saving = false;
-  int _probeEpoch = 0;
-  String _lastTestedFingerprint = '';
-  OxHarnessCapability? _probeCapability;
-  String? _probeErrorMessage;
   String? _saveErrorMessage;
   String? _connectionCodeError;
 
@@ -99,19 +94,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _compactCmdCtrl = TextEditingController(
       text: _savedAgent.harnessCompactCommand,
     );
-
-    final initialConfig = _buildDraftConnectionConfig();
-    final cached = widget.providers.harnessService.capabilityOf(initialConfig);
-    if (cached.state != OxHarnessCapabilityState.unconfigured &&
-        cached.state != OxHarnessCapabilityState.unprobed) {
-      _probeCapability = cached;
-      _lastTestedFingerprint = _configFingerprint(initialConfig);
-    }
   }
 
   @override
   void dispose() {
-    _probeEpoch += 1;
     _endpointCtrl.dispose();
     _tokenCtrl.dispose();
     _headerNameCtrl.dispose();
@@ -188,7 +174,6 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
 
   void _onDraftFieldEdited() {
     setState(() {
-      _probeErrorMessage = null;
       _saveErrorMessage = null;
       _connectionCodeError = null;
     });
@@ -205,7 +190,6 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         _authType = 'bearer';
         _keyPoolCtrl.clear();
         _connectionCodeError = null;
-        _probeErrorMessage = null;
         _saveErrorMessage = null;
       });
     } catch (_) {
@@ -214,44 +198,12 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     }
   }
 
-  Future<void> _testConnection() async {
+  void _testConnection() {
     final config = _buildDraftConnectionConfig();
-    if (config.endpoint.trim().isEmpty) {
-      widget.providers.harnessService.forgetCapability(config);
-      setState(() {
-        _testing = false;
-        _probeCapability = null;
-        _probeErrorMessage = null;
-        _lastTestedFingerprint = '';
-      });
-      return;
-    }
-
-    final epoch = ++_probeEpoch;
-    final fingerprint = _configFingerprint(config);
-    setState(() {
-      _testing = true;
-      _probeErrorMessage = null;
-    });
-
-    try {
-      final res = await widget.providers.harnessService.health(config);
-      if (!mounted || epoch != _probeEpoch) return;
-      setState(() {
-        _testing = false;
-        _probeCapability = res.capability;
-        _probeErrorMessage = res.ok ? null : res.message;
-        _lastTestedFingerprint = fingerprint;
-      });
-    } catch (e) {
-      if (!mounted || epoch != _probeEpoch) return;
-      setState(() {
-        _testing = false;
-        _probeCapability = null;
-        _probeErrorMessage = '$e';
-        _lastTestedFingerprint = fingerprint;
-      });
-    }
+    final service = widget.providers.harnessService;
+    if (!config.isConfigured || service.pendingHealth(config) != null) return;
+    service.health(config).ignore();
+    setState(() {});
   }
 
   Future<void> _saveAndClose() async {
@@ -290,7 +242,6 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   void _cancelAndDiscard() {
-    _probeEpoch += 1;
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop(false);
     } else {
@@ -308,8 +259,6 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         _modelCtrl.text = _savedAgent.harnessModel;
         _harnessAgentCtrl.text = _savedAgent.harnessAgent;
         _compactCmdCtrl.text = _savedAgent.harnessCompactCommand;
-        _testing = false;
-        _probeErrorMessage = null;
       });
     }
   }
@@ -389,14 +338,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             selectedValue: _harness,
             onChanged: (id) {
               if (_harness == id) return;
-              _probeEpoch += 1;
-              setState(() {
-                _harness = id;
-                _testing = false;
-                _probeCapability = null;
-                _probeErrorMessage = null;
-                _lastTestedFingerprint = '';
-              });
+              setState(() => _harness = id);
             },
           ),
         ],
@@ -405,50 +347,57 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   Widget _buildHealthCard(OxThemeTokens t) {
+    final config = _buildDraftConnectionConfig();
+    final service = widget.providers.harnessService;
+    return FutureBuilder<OxHarnessHealthResult>(
+      future: service.pendingHealth(config),
+      builder: (context, snapshot) => _buildHealthStatus(
+        t,
+        service.capabilityOf(config),
+        testing: snapshot.connectionState == ConnectionState.waiting,
+      ),
+    );
+  }
+
+  Widget _buildHealthStatus(
+    OxThemeTokens t,
+    OxHarnessCapability capability, {
+    required bool testing,
+  }) {
     final sp = t.spacing;
     final c = t.colors;
-    final config = _buildDraftConnectionConfig();
-    final currentFp = _configFingerprint(config);
-    final hasEndpoint = config.endpoint.trim().isNotEmpty;
-    final matchedCached = hasEndpoint && _lastTestedFingerprint == currentFp;
-    final effectiveCap = matchedCached
-        ? (_probeCapability ??
-              widget.providers.harnessService.capabilityOf(config))
-        : null;
-
+    final hasEndpoint = capability.state != OxHarnessCapabilityState.unconfigured;
     final OxBadgeTone badgeTone;
     final String badgeLabel;
     final String statusDetail;
     final Color detailColor;
 
-    if (_testing) {
+    if (testing) {
       badgeTone = OxBadgeTone.accent;
       badgeLabel = '测试中';
-      statusDetail = '正在向桥接端点发起健康检查…';
+      statusDetail = '正在连接${_localContainer ? '本机 Ubuntu' : '远端主机'}…';
       detailColor = c.inkSecondary;
     } else if (!hasEndpoint) {
       badgeTone = OxBadgeTone.neutral;
       badgeLabel = '未配置';
       statusDetail = '请先填写桥接地址后再测试连接。';
       detailColor = c.inkMuted;
-    } else if (effectiveCap == null ||
-        effectiveCap.state == OxHarnessCapabilityState.unprobed ||
-        effectiveCap.state == OxHarnessCapabilityState.unconfigured) {
+    } else if (capability.state == OxHarnessCapabilityState.unprobed) {
       badgeTone = OxBadgeTone.warning;
       badgeLabel = '未测试';
       statusDetail = '配置已填写，尚未探测当前端点连通性。';
       detailColor = c.inkSecondary;
-    } else if (effectiveCap.state == OxHarnessCapabilityState.ready) {
+    } else if (capability.state == OxHarnessCapabilityState.ready) {
       badgeTone = OxBadgeTone.success;
       badgeLabel = '就绪';
-      statusDetail = effectiveCap.summary;
+      statusDetail = capability.summary;
       detailColor = c.success;
     } else {
       badgeTone = OxBadgeTone.danger;
       badgeLabel = '失败';
-      final err = effectiveCap.error.trim().isNotEmpty
-          ? effectiveCap.error.trim()
-          : (_probeErrorMessage ?? '连接握手失败');
+      final err = capability.error.trim().isNotEmpty
+          ? capability.error.trim()
+          : '连接握手失败';
       statusDetail = err;
       detailColor = c.danger;
     }
@@ -465,21 +414,17 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             ],
           ),
           SizedBox(height: sp.xs + 2),
-          Text(
-            statusDetail,
-            style: t.typography.body.copyWith(color: detailColor),
-          ),
+          if (testing)
+            OxBlueFlutedGlassBanner(label: statusDetail)
+          else
+            Text(statusDetail, style: t.typography.body.copyWith(color: detailColor)),
           SizedBox(height: sp.sm),
-          if (_testing) ...[
-            const OxBlueFlutedGlassBanner(label: '正在向桥接端点发起健康检查…'),
-            SizedBox(height: sp.sm),
-          ],
           OxButton(
-            label: _testing ? '正在测试…' : '测试连接',
+            label: testing ? '正在测试…' : '测试连接',
             tone: OxButtonTone.secondary,
             size: OxButtonSize.compact,
-            busy: _testing,
-            onPressed: hasEndpoint && !_testing ? _testConnection : null,
+            busy: testing,
+            onPressed: hasEndpoint && !testing ? _testConnection : null,
           ),
         ],
       ),
@@ -502,10 +447,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             selectedValue: _localContainer,
             onChanged: (local) {
               if (local == _localContainer) return;
-              setState(() {
-                _localContainer = local;
-                _probeErrorMessage = null;
-              });
+              setState(() => _localContainer = local);
             },
           ),
           if (_localContainer) ...[
@@ -559,10 +501,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               selectedValue: _authType,
               onChanged: (id) {
                 if (_authType == id) return;
-                setState(() {
-                  _authType = id;
-                  _probeErrorMessage = null;
-                });
+                setState(() => _authType = id);
               },
             ),
             if (_authType == 'header') ...[

@@ -4,7 +4,7 @@
 The bridge runs alongside the CLI in the phone's Linux container or on a
 separate host. It exposes an authenticated HTTP/NDJSON protocol:
 
-    GET    /v1/health
+    GET    /v1/health                   optional X-Ox-Health-Harness selects one backend
     POST   /v1/sessions                 {harness, cwd, model, agent, system}
     GET    /v1/sessions/<id>
     PUT    /v1/sessions/<id>/attachments/<id>  raw streaming body + X-Ox-* metadata
@@ -53,7 +53,7 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.8"
+BRIDGE_VERSION = "0.61.9"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -2012,9 +2012,11 @@ CAPABILITIES = {
 }
 
 
-def harness_status(enable_fake: bool) -> dict:
+def harness_status(enable_fake: bool, selected: str | None = None) -> dict:
     out = {}
     for harness in HARNESSES:
+        if selected is not None and harness != selected:
+            continue
         cap = dict(CAPABILITIES[harness])
         binary = {"fake": None}.get(harness, harness)
         found = enable_fake if binary is None else shutil.which(binary) is not None
@@ -2282,13 +2284,14 @@ class Bridge:
                 continue
         raise ValueError(f"working directory is outside allowed roots: {path}")
 
-    def health(self) -> dict:
+    def health(self, selected: str | None = None) -> dict:
         return {
             "ok": True, "bridge": "orionekox-harness-bridge",
             "version": BRIDGE_VERSION, "protocol": PROTOCOL_VERSION,
             "memory_context": 1,
             "started": self.started, "uptime_seconds": int(time.time() - self.started),
-            "sessions": self.registry.count(), "harnesses": harness_status(self.args.enable_fake),
+            "sessions": self.registry.count(),
+            "harnesses": harness_status(self.args.enable_fake, selected),
             "uploads": {"version": 1, "max_image_bytes": MAX_UPLOAD_IMAGE,
                         "max_file_bytes": MAX_UPLOAD_FILE, "max_total_bytes": MAX_UPLOAD_TOTAL,
                         "scope": "session", "checksum": "sha256"},
@@ -2745,7 +2748,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 self.send_json(401, {"ok": False, "error": "unauthorized"})
                 return
-            self.send_json(200, self.bridge.health())
+            self.send_json(200, self.bridge.health(self.headers.get("X-Ox-Health-Harness")))
             return
         m = re.match(r"^/v1/sessions/([^/]+)/context$", self.path)
         if m:

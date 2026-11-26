@@ -139,6 +139,7 @@ class OxHarnessTransport {
         '/v1/health',
         'GET',
         healthReadTimeout,
+        headers: {'X-Ox-Health-Harness': Uri.encodeComponent(config.harness)},
         call: call,
         followRedirects: call == null,
         onConnection: onConnection,
@@ -1058,6 +1059,7 @@ class OxHarnessTransport {
     String method,
     Duration readTimeout, {
     Map<String, dynamic>? body,
+    Map<String, String> headers = const {},
     OxHarnessCall? call,
     bool followRedirects = true,
     void Function(String)? onConnection,
@@ -1076,6 +1078,7 @@ class OxHarnessTransport {
         'application/x-ndjson, application/json',
       );
       request.headers.contentType = ContentType.json;
+      headers.forEach(request.headers.set);
       network.authHeaders().forEach(request.headers.set);
       if (body != null) {
         call?.throwIfCancelled();

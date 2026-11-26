@@ -231,12 +231,13 @@ class BridgeHttpTest(unittest.TestCase):
         bridge.OPENCODE_SERVER.stop_all()
         cls.tmp.cleanup()
 
-    def request(self, method, path, body=None, token=None, raw=False):
+    def request(self, method, path, body=None, token=None, raw=False, headers=None):
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}{path}", data=data, method=method,
             headers={"Content-Type": "application/json",
-                     "Authorization": "Bearer " + (token or self.token)})
+                     "Authorization": "Bearer " + (token or self.token),
+                     **(headers or {})})
         with urllib.request.urlopen(req, timeout=20) as resp:
             payload = resp.read()
             return resp.status, (payload if raw else json.loads(payload or b"{}"))
@@ -1039,8 +1040,26 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         self.assertEqual(code, 200)
         self.assertTrue(obj["ok"])
         self.assertEqual(obj["bridge"], "orionekox-harness-bridge")
-        self.assertIn("fake", obj["harnesses"])
+        self.assertEqual(obj["version"], bridge.BRIDGE_VERSION)
+        self.assertCountEqual(obj["harnesses"], bridge.HARNESSES)
         self.assertTrue(obj["harnesses"]["fake"]["found"])
+
+    def test_health_checks_only_the_requested_backend(self):
+        with mock.patch.object(bridge.shutil, "which", return_value="/bin/codex") as lookup, \
+             mock.patch.object(bridge.subprocess, "run") as version:
+            version.return_value.stdout = "test version\n"
+            _, health = self.request("GET", "/v1/health",
+                                     headers={"X-Ox-Health-Harness": "codex"})
+            _, unknown = self.request("GET", "/v1/health",
+                                      headers={"X-Ox-Health-Harness": "unknown"})
+        self.assertEqual(set(health["harnesses"]), {"codex"})
+        self.assertTrue(health["harnesses"]["codex"]["found"])
+        self.assertEqual(health["harnesses"]["codex"]["version"], "test version")
+        self.assertEqual(health["memory_context"], 1)
+        self.assertEqual(unknown["harnesses"], {})
+        lookup.assert_called_once_with("codex")
+        version.assert_called_once()
+        self.assertEqual(version.call_args.args[0], ["codex", "--version"])
 
     def test_fake_turn_events_and_done(self):
         sess = self.create()
