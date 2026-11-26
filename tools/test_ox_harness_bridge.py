@@ -15,6 +15,7 @@ from unittest import mock
 import json
 import os
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -334,6 +335,64 @@ class BridgeHttpTest(unittest.TestCase):
                 time.sleep(0.05)
             else:
                 self.fail("closing the HTTP stream left the silent ACP process running")
+
+    def test_http_disconnect_stops_stream_json_cli_and_releases_session(self):
+        fixture = """
+import json, os, signal, sys, time
+from pathlib import Path
+session = sys.argv[sys.argv.index('--session-id') + 1] if '--session-id' in sys.argv else None
+if 'wait silently' in sys.argv:
+    assert session
+    Path('claude-waiting.pid').write_text(str(os.getpid()))
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    print(json.dumps({'type':'system','subtype':'init','session_id':session}), flush=True)
+    time.sleep(30)
+else:
+    assert '--resume' in sys.argv
+    print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flush=True)
+"""
+        with self.executable_fixture("claude-stream-fixture", fixture):
+            sid = self.create(harness="claude")["session_id"]
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", f"/v1/sessions/{sid}/turns", '{"text":"wait silently"}',
+                         {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.readline())["state"], "starting")
+                self.assertEqual(json.loads(response.readline())["type"], "session")
+                pid = int((Path(self.tmp.name) / "claude-waiting.pid").read_text())
+            conn.close()
+            try:
+                deadline = time.monotonic() + 4
+                while True:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    if time.monotonic() >= deadline:
+                        self.fail("closing HTTP left the stream-json process running")
+                    time.sleep(0.05)
+                self.assertEqual(self.turn(sid, "resume")[-1]["text"], "resumed")
+            finally:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_stream_json_timeout_with_partial_output_is_an_error(self):
+        session = bridge.Session("fixture", "opencode", self.tmp.name)
+        script = """
+import json, time
+print(json.dumps({'type':'text','part':{'text':'partial'}}, ensure_ascii=False), flush=True)
+time.sleep(30)
+"""
+        started = time.monotonic()
+        events = list(bridge.run_json_lines(
+            session, [sys.executable, "-c", script], 1, "opencode",
+            bridge.parse_opencode_event))
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual([event["type"] for event in events], ["status", "text", "error"])
+        self.assertIn("timed out", events[-1]["message"])
 
     def test_acp_decision_is_scoped_and_one_shot(self):
         with self.executable_fixture("agy-fixture", ACP_FIXTURE):

@@ -50,7 +50,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.0"
+BRIDGE_VERSION = "0.61.1"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -435,7 +435,7 @@ def fake_compact(sess: Session) -> dict:
 # Claude Code: print mode + native session id, stream-json
 
 
-def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int):
+def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
     claude = shutil.which("claude")
     if not claude:
         yield {"type": "error", "message": "claude CLI not found on bridge host"}
@@ -453,7 +453,7 @@ def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: in
         cmd += ["--permission-mode", sess.permission_mode]
     elif os.environ.get("OX_BRIDGE_CLAUDE_PERMISSION"):
         cmd += ["--permission-mode", os.environ["OX_BRIDGE_CLAUDE_PERMISSION"]]
-    yield from run_json_lines(sess, cmd, timeout, "claude", parse_claude_event)
+    yield from run_json_lines(sess, cmd, timeout, "claude", parse_claude_event, on_idle)
 
 
 def parse_claude_event(obj: dict, state: dict):
@@ -570,7 +570,7 @@ def claude_compact(sess: Session, timeout: int) -> dict:
 # CommandCode: -p NDJSON + --resume; native compact through interactive PTY
 
 
-def commandcode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int):
+def commandcode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
     binary = shutil.which("commandcode")
     if not binary:
         yield {"type": "error", "message": "commandcode CLI not found on bridge host"}
@@ -582,7 +582,7 @@ def commandcode_turn(sess: Session, prompt: str, attachments: list[dict], timeou
     if sess.model:
         cmd += ["-m", sess.model]
     yield from run_json_lines(sess, cmd, timeout, "commandcode",
-                              parse_commandcode_event)
+                              parse_commandcode_event, on_idle)
 
 
 def parse_commandcode_event(obj: dict, state: dict):
@@ -744,7 +744,7 @@ def commandcode_compact(sess: Session, timeout: int) -> dict:
 # OpenCode: run --format json + --session; compact through its HTTP session API
 
 
-def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int):
+def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
     binary = shutil.which("opencode")
     if not binary:
         yield {"type": "error", "message": "opencode CLI not found on bridge host"}
@@ -758,7 +758,7 @@ def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: 
         cmd += ["--file", att["path"]]
     cmd += [prompt]
     yield from run_json_lines(sess, cmd, timeout, "opencode",
-                              parse_opencode_event)
+                              parse_opencode_event, on_idle)
 
 
 def parse_opencode_event(obj: dict, state: dict):
@@ -1073,66 +1073,100 @@ def strip_ansi(text: str) -> str:
     return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", text)
 
 
+def process_output(process, timeout, on_idle):
+    deadline = time.monotonic() + timeout
+    next_check = time.monotonic() + 0.5
+    pipes = {process.stdout: True, process.stderr: False}
+    while pipes or process.poll() is None:
+        now = time.monotonic()
+        if now >= deadline:
+            raise TimeoutError("Harness turn timed out")
+        if on_idle and now >= next_check:
+            on_idle()
+            next_check = now + 0.5
+        wait = min(deadline - now, 0.5 if pipes else 0.1)
+        if on_idle:
+            wait = min(wait, next_check - now)
+        ready, _, _ = select.select(list(pipes), [], [], wait)
+        for pipe in ready:
+            chunk = os.read(pipe.fileno(), 65536)
+            if chunk:
+                yield pipes[pipe], chunk
+            else:
+                del pipes[pipe]
+
+
+def close_cli_process(process):
+    try:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=1)
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            pass
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+    finally:
+        process.stdout.close()
+        process.stderr.close()
+
+
 def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
-                   parser):
+                   parser, on_idle=None):
     state = {"session": sess.id, "native": sess.native, "text": "",
              "final": "", "usage": {}, "is_error": False, "error_text": "",
              "result_seen": False, "saw_partial": False,
              "tools_seen": set(), "tool_names": {}}
     yield {"type": "status", "state": "starting", "harness": harness}
     try:
-        p = subprocess.Popen(cmd, cwd=sess.cwd, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, bufsize=1)
+        p = subprocess.Popen(cmd, cwd=sess.cwd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True)
     except Exception as exc:
         yield {"type": "error", "message": f"{type(exc).__name__}: {exc}"}
         return
-    stderr_tail: list[str] = []
+    stderr_tail = bytearray()
+    stdout = bytearray()
 
-    def read_stderr():
-        if p.stderr is None:
-            return
-        for line in p.stderr:
-            stderr_tail.append(line.rstrip())
-            if len(stderr_tail) > 40:
-                del stderr_tail[:20]
-
-    err_thread = threading.Thread(target=read_stderr, daemon=True)
-    err_thread.start()
-    deadline = time.time() + timeout
-    def watchdog():
-        remaining = deadline - time.time()
-        if remaining > 0:
-            time.sleep(remaining)
-        if p.poll() is None:
-            log(f"turn timeout harness={harness} session={sess.id}; killing pid={p.pid}")
-            p.kill()
-    threading.Thread(target=watchdog, daemon=True).start()
-    try:
-        for line in p.stdout or []:
-            if time.time() > deadline:
-                p.kill()
-                break
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except Exception:
-                continue
-            yield from parser(obj, state)
+    def parse_line(line):
         try:
-            p.wait(timeout=max(1, min(30, deadline - time.time() + 5)))
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait(timeout=5)
+            obj = json.loads(line)
+        except ValueError:
+            return
+        if isinstance(obj, dict):
+            yield from parser(obj, state)
+
+    failure = None
+    try:
+        for is_stdout, chunk in process_output(p, timeout, on_idle):
+            if not is_stdout:
+                stderr_tail.extend(chunk)
+                del stderr_tail[:-8192]
+                continue
+            stdout.extend(chunk)
+            start = 0
+            while (end := stdout.find(b"\n", start)) >= 0:
+                if end - start > MAX_BODY:
+                    raise ValueError("Harness frame is too large")
+                yield from parse_line(stdout[start:end])
+                start = end + 1
+            if start:
+                del stdout[:start]
+            if len(stdout) > MAX_BODY:
+                raise ValueError("Harness frame is too large")
+        if stdout:
+            yield from parse_line(stdout)
+    except TimeoutError:
+        failure = f"{harness} turn timed out"
+    except (OSError, ValueError) as exc:
+        failure = clip(exc, 1000)
     finally:
-        err_thread.join(timeout=2)
-        for stream in (p.stdout, p.stderr):
-            try:
-                if stream:
-                    stream.close()
-            except Exception:
-                pass
+        close_cli_process(p)
+    if failure:
+        yield {"type": "error", "message": failure}
+        return
     if state["native"] and state["native"] != sess.native:
         sess.native = state["native"]
     if state["is_error"] and state["error_text"]:
@@ -1140,8 +1174,8 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
         return
     if not state["result_seen"] and not state["final"]:
         state["final"] = state["text"]
-    if not state["final"] and p.returncode not in (0, None):
-        tail = strip_ansi("\n".join(stderr_tail))[-1500:]
+    if p.returncode:
+        tail = strip_ansi(stderr_tail.decode("utf-8", "replace"))[-1500:].strip()
         yield {"type": "error",
                "message": clip(tail or f"{harness} exit {p.returncode}", 2000)}
         return
@@ -1151,7 +1185,7 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
 
 
 def generic_cli_turn(sess: Session, prompt: str, attachments: list[dict],
-                     timeout: int):
+                     timeout: int, on_idle=None):
     """Harness protocol behavior."""
     harness = sess.harness
     tpl = CLI_TEMPLATES.get(harness)
@@ -1216,7 +1250,7 @@ def generic_cli_turn(sess: Session, prompt: str, attachments: list[dict],
         return
 
     # jsonl / json：用通用解析器
-    yield from run_json_lines(sess, cmd, timeout, harness, parse_generic_event)
+    yield from run_json_lines(sess, cmd, timeout, harness, parse_generic_event, on_idle)
 
 
 def parse_generic_event(obj: dict, state: dict):
@@ -2312,7 +2346,7 @@ class Bridge:
             sess.last_used = int(time.time())
             self.registry.save()
             turner = TURNERS[sess.harness]
-            options = {"on_idle": on_idle} if native_rpc else {}
+            options = {"on_idle": on_idle} if sess.harness not in ("fake", "openclaw") else {}
             if native_rpc and body.get("interactive_permissions") is True:
                 options["approve"] = lambda title, detail, deadline: self.request_permission(
                     sess, on_idle, title, detail, deadline)
@@ -2322,8 +2356,7 @@ class Bridge:
                     if event.get("type") == "session" and event.get("native_session"):
                         sess.native = event["native_session"]
                         sess.native_ready = True
-                        if native_rpc:
-                            self.registry.save()
+                        self.registry.save()
                     if event.get("type") == "status" and (
                             event.get("state") == "context" or event.get("usage")):
                         ctx = dict(sess.last_context)
@@ -2335,6 +2368,7 @@ class Bridge:
                         ctx["updated_at"] = int(time.time())
                         sess.last_context = ctx
                     elif event.get("type") == "done":
+                        sess.native_ready = bool(sess.native)
                         ctx = dict(sess.last_context)
                         if event.get("usage"):
                             ctx["usage"] = event["usage"]
@@ -2344,7 +2378,6 @@ class Bridge:
                         event["context"] = ctx
                     yield event
             sess.last_used = int(time.time())
-            sess.native_ready = bool(sess.native)
             self.registry.save()
 
     def context(self, sess: Session) -> dict:
