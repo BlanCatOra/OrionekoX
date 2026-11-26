@@ -1046,6 +1046,52 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         ctx.exception.close()
 
 
+class ContainerBridgeLeaseTest(unittest.TestCase):
+    def test_closing_launcher_pipe_stops_bridge_and_restart_keeps_session(self):
+        with tempfile.TemporaryDirectory() as temp:
+            command = [
+                sys.executable, str(ROOT / "ox-harness-bridge.py"),
+                "--host", "127.0.0.1", "--port", "0", "--announce-stdio",
+                "--stop-on-stdin-eof", "--enable-fake",
+                "--workdir", temp, "--allow-root", temp,
+                "--state-dir", temp + "/state", "--token-file", temp + "/token",
+            ]
+
+            def request(port, token, path, body=None):
+                payload = json.dumps(body).encode() if body is not None else None
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}", data=payload,
+                    headers={"Authorization": "Bearer " + token,
+                             "Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=3) as response:
+                    return response.read()
+
+            for launch in range(2):
+                with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL,
+                                      env={**os.environ, "OX_BRIDGE_TOKEN": ""}) as process:
+                    try:
+                        self.assertTrue(select.select([process.stdout], [], [], 3)[0])
+                        port = json.loads(process.stdout.readline())["port"]
+                        token = Path(temp, "token").read_text().strip()
+                        if launch == 0:
+                            first_token = token
+                            body = json.loads(request(port, token, "/v1/sessions", {"harness": "fake"}))
+                            sid = body["session"]["session_id"]
+                        else:
+                            self.assertEqual(token, first_token)
+                            body = json.loads(request(port, token, f"/v1/sessions/{sid}"))
+                            self.assertEqual(body["session"]["turn_count"], 1)
+                        rows = request(port, token, f"/v1/sessions/{sid}/turns", {"text": "hello"})
+                        self.assertEqual(json.loads(rows.splitlines()[-1])["type"], "done")
+                        process.stdin.close()
+                        self.assertEqual(process.wait(timeout=3), 0)
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+
+
 class ParserTest(unittest.TestCase):
     def state(self, sid="oxs_0123456789abcdef", native=""):
         return {"session": sid, "native": native, "text": "", "final": "",

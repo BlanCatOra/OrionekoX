@@ -6,6 +6,8 @@
 
 在 Agent 的 Harness 设置选择「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」，安装 Python 3 和所选的 CLI，并在容器里完成该 CLI 的登录。返回 Harness 设置，测试连接并保存。桥接在 Android 设备的回环地址启动。留空工作目录时使用容器里的 `/root/workspace`。
 
+App 退出后本机桥接会停止。重新打开 App 发消息或测试连接时，Ox 会启动内置桥接，并继续使用容器里已有的会话。
+
 ## 远端主机
 
 在装有 CLI 的电脑上，从 OrionekoX 源码目录运行以下命令。将路径换成需要开放给该 Agent 的工作区。

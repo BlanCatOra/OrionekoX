@@ -1,6 +1,7 @@
 package io.github.blancatora.orionekox.runtime
 
 import android.content.Context
+import android.system.Os
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
@@ -34,15 +35,13 @@ internal class OxContainerHarnessBridge(
             if (!runtimeDir.isDirectory && !runtimeDir.mkdirs()) {
                 return mapOf("error" to "无法创建 Harness 运行目录")
             }
-            val script = File(runtimeDir, "bridge.py")
-            context.assets.open("ox-harness-bridge.py").use { source ->
-                script.outputStream().use { target -> source.copyTo(target) }
-            }
+            installBundledScript(runtimeDir)
             val prefix = "/root/.orionekox-harness"
             val started = processBuilder(
                 listOf(
                     "/usr/bin/python3", "$prefix/bridge.py",
                     "--host", "127.0.0.1", "--port", "0", "--announce-stdio",
+                    "--stop-on-stdin-eof",
                     "--workdir", "/root/workspace", "--allow-root", "/root",
                     "--state-dir", "$prefix/state", "--token-file", "$prefix/bridge-token",
                 ),
@@ -73,14 +72,33 @@ internal class OxContainerHarnessBridge(
         return mapOf("endpoint" to "http://127.0.0.1:$port", "token" to token)
     }
 
+    private fun installBundledScript(directory: File) {
+        val script = File(directory, "bridge.py")
+        val staged = File.createTempFile("bridge-", ".py", directory)
+        try {
+            context.assets.open("ox-harness-bridge.py").use { source ->
+                staged.outputStream().use { target ->
+                    source.copyTo(target)
+                    target.fd.sync()
+                }
+            }
+            Os.rename(staged.absolutePath, script.absolutePath)
+        } finally {
+            staged.delete()
+        }
+    }
+
     private fun stopProcess() {
-        process?.destroy()
+        process?.let {
+            runCatching { it.outputStream.close() }
+            it.destroy()
+        }
         process = null
         port = null
     }
 
     override fun close() {
         closed = true
-        process?.destroy()
+        process?.let { runCatching { it.outputStream.close() } }
     }
 }

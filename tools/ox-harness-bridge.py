@@ -50,7 +50,7 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.4"
+BRIDGE_VERSION = "0.61.5"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -2755,6 +2755,8 @@ def parse_args(argv=None):
                         help="print the resolved token to stdout and exit")
     parser.add_argument("--announce-stdio", action="store_true",
                         help="write the bound port as JSON to stdout after startup")
+    parser.add_argument("--stop-on-stdin-eof", action="store_true",
+                        help="stop when the launcher's stdin pipe closes")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
     args.workdir = str(Path(args.workdir).expanduser())
@@ -2779,6 +2781,16 @@ def main(argv=None) -> int:
         f"state={args.state_dir} fake={args.enable_fake}")
     if args.announce_stdio:
         print(json.dumps({"port": server.server_port}), flush=True)
+    if args.stop_on_stdin_eof:
+        def watch_launcher():
+            try:
+                while sys.stdin.buffer.read(4096):
+                    pass
+            finally:
+                server.shutdown()
+
+        threading.Thread(target=watch_launcher, name="bridge-launcher",
+                         daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
