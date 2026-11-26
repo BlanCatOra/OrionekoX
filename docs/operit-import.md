@@ -52,3 +52,9 @@ Download/Operit2/backup/*.zip
 - 导入流程会扫描上述目录，解析角色卡、历史对话、MCP 服务与本地记忆。
 - 若 Operit2 快照包含可用的服务地址与密钥配置，会为对应 Agent 建立 OpenAI 兼容 Provider 并同步上下文长度配置。
 - 重复执行导入会自动对已有会话与同 URL 的 MCP 服务去重。
+
+## Operit 工具包
+
+在「设置 → 工具与 MCP → MCP 与技能」选择「预览 Operit 工具包」。打开 `.js`、`.ts` 或 `.toolpkg` 文件，核对工具清单后保存。
+
+Android 上，已保存的独立 `.js` 工具支持「试运行」和「在对话中启用」。工具采用同步 CommonJS 导出，可通过 `return` 或 `complete` 返回结果。通过 API Provider 对话时，模型可以选择已启用的工具，工具按当前授权策略执行，结果随对话发回。替换脚本后可重新启用新版本。

@@ -1,0 +1,93 @@
+import 'package:orionekox/core/services/harness/harness_digest.dart';
+import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_script_runner.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+
+class OxOperitChatTools {
+  const OxOperitChatTools(this.store, this.registry);
+
+  final OxOperitPackageStore store;
+  final OxToolRegistry registry;
+  static final _exportName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
+
+  static bool supports(OxInstalledOperitPackage package) =>
+      package.filename.toLowerCase().endsWith('.js') &&
+      package.package.tools.any(
+        (tool) => !tool.advice && _exportName.hasMatch(tool.name),
+      );
+
+  Iterable<OxToolSpec> _specsFor(String key) => registry.tools.where(
+    (spec) =>
+        spec.source == OxToolSource.operit && spec.server.startsWith('$key:'),
+  );
+
+  bool isEnabled(OxInstalledOperitPackage package) =>
+      _specsFor(package.key).any(
+        (spec) =>
+            spec.enabled &&
+            spec.server.startsWith('${package.key}:${package.sourceDigest}:'),
+      );
+
+  void enable(OxInstalledOperitPackage package) {
+    if (!supports(package) ||
+        store.find(package.key)?.sourceDigest != package.sourceDigest) {
+      throw const FormatException('工具包已更改，请重新打开');
+    }
+    disable(package.key);
+    for (final tool in package.package.tools) {
+      if (tool.advice || !_exportName.hasMatch(tool.name)) continue;
+      final binding = '${package.key}:${package.sourceDigest}:${tool.name}';
+      final digest = OxHarnessDigest.sha256Hex(binding).substring(0, 16);
+      final label = tool.name.length <= 36
+          ? tool.name
+          : tool.name.substring(0, 36);
+      registry.upsert(
+        OxToolSpec(
+          name: 'operit_${label}_$digest',
+          description: tool.description.isEmpty ? tool.name : tool.description,
+          source: OxToolSource.operit,
+          server: binding,
+          inputSchema: tool.inputSchema,
+        ),
+      );
+    }
+  }
+
+  void disable(String key) {
+    for (final spec in _specsFor(key)) {
+      registry.remove(spec.name);
+    }
+  }
+
+  void prune() {
+    final checked = <String, OxInstalledOperitPackage?>{};
+    for (final spec in registry.tools) {
+      if (spec.source != OxToolSource.operit) continue;
+      final parts = spec.server.split(':');
+      final saved = checked.putIfAbsent(
+        parts.first,
+        () => store.find(parts.first),
+      );
+      if (parts.length != 3 || saved?.sourceDigest != parts[1]) {
+        registry.remove(spec.name);
+      }
+    }
+  }
+
+  Future<String> execute(OxToolSpec spec, Map<String, dynamic> args) async {
+    final parts = spec.server.split(':');
+    final saved = parts.length == 3 ? store.find(parts[0]) : null;
+    if (saved == null || saved.sourceDigest != parts[1]) {
+      throw const FormatException('工具包已移除或更改');
+    }
+    final tool = saved.package.tools
+        .where((tool) => tool.name == parts[2] && !tool.advice)
+        .firstOrNull;
+    if (tool == null) throw const FormatException('工具已移除');
+    final missing = spec.requiredParameters
+        .where((field) => args[field] == null)
+        .toList();
+    if (missing.isNotEmpty) throw FormatException('缺少参数：${missing.join('、')}');
+    return OxOperitScriptRunner(store).run(saved, tool, args);
+  }
+}

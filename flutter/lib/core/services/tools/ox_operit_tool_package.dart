@@ -9,6 +9,7 @@ typedef OxOperitTool = ({
   String name,
   String description,
   List<String> parameters,
+  Map<String, dynamic> inputSchema,
   bool advice,
 });
 
@@ -223,13 +224,36 @@ class OxOperitToolPackageReader {
         () {
           final name = _requiredName(tool['name'], '工具名称');
           if (!names.add(name)) throw FormatException('工具名称重复：$name');
+          final properties = <String, dynamic>{};
+          final required = <String>[];
+          for (final parameter in _objects(tool['parameters'])) {
+            final key = _requiredName(parameter['name'], '参数名称');
+            final type = parameter['type'];
+            final description = _label(parameter['description']);
+            properties[key] = <String, dynamic>{
+              if (const [
+                'string',
+                'integer',
+                'number',
+                'boolean',
+                'object',
+                'array',
+              ].contains(type))
+                'type': type,
+              if (type == 'array') 'items': <String, dynamic>{},
+              if (description.isNotEmpty) 'description': description,
+            };
+            if (parameter['required'] == true) required.add(key);
+          }
           return (
             name: prefix == null ? name : '$prefix:$name',
             description: _label(tool['description']),
-            parameters: [
-              for (final parameter in _objects(tool['parameters']))
-                _requiredName(parameter['name'], '参数名称'),
-            ],
+            parameters: properties.keys.toList(growable: false),
+            inputSchema: <String, dynamic>{
+              'type': 'object',
+              'properties': properties,
+              if (required.isNotEmpty) 'required': required,
+            },
             advice: tool['advice'] == true,
           );
         }(),

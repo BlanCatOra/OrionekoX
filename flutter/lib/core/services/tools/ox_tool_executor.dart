@@ -67,11 +67,14 @@ class OxToolExecutor {
   OxToolExecutor({
     required OxToolRegistry registry,
     OxMcpProcessService? mcpService,
+    Future<String> Function(OxToolSpec, Map<String, dynamic>)? operitHandler,
   })  : _registry = registry,
-        _mcp = mcpService;
+        _mcp = mcpService,
+        _operit = operitHandler;
 
   final OxToolRegistry _registry;
   final OxMcpProcessService? _mcp;
+  final Future<String> Function(OxToolSpec, Map<String, dynamic>)? _operit;
 
   /// 内置工具处理器：工具名 → 执行函数。
   final _handlers =
@@ -162,7 +165,17 @@ class OxToolExecutor {
       );
     }
 
-    final handler = _handlers[toolName];
+    if (spec.source == OxToolSource.operit && _operit == null) {
+      return OxToolExecutionResult(
+        callId: callId,
+        toolName: toolName,
+        ok: false,
+        error: 'Operit 工具执行环境未就绪',
+      );
+    }
+    final handler = spec.source == OxToolSource.operit
+        ? (Map<String, dynamic> args, OxToolContext? _) => _operit!(spec, args)
+        : _handlers[toolName];
     if (handler != null) {
       try {
         final out = await handler(arguments, context);

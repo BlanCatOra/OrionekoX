@@ -37,6 +37,8 @@ import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
+import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
@@ -792,6 +794,9 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 工具注册表：保存工具清单、授权策略与启用状态。
   final OxToolRegistry toolRegistry = OxToolRegistry();
+  late final OxOperitChatTools? operitChatTools = persistence == null
+      ? null
+      : OxOperitChatTools(OxOperitPackageStore(statePath: persistence!.filePath), toolRegistry);
 
   bool _builtinToolsEnabled = false;
 
@@ -823,6 +828,7 @@ class OxAppProviders extends ChangeNotifier {
   late final OxToolExecutor toolExecutor = OxToolExecutor(
     registry: toolRegistry,
     mcpService: mcpProcessService,
+    operitHandler: operitChatTools?.execute,
   );
 
   /// MCP 进程服务：JSON-RPC 请求/响应与超时。
@@ -1947,6 +1953,7 @@ class OxAppProviders extends ChangeNotifier {
     } else if (rawTools is String) {
       toolRegistry.restoreFromString(rawTools);
     }
+    operitChatTools?.prune();
 
     _onboardingCompleted = data['onboardingCompleted'] == true;
 

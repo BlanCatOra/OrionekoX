@@ -96,6 +96,7 @@ class OxOperitPackageStore {
                 'name': tool.name,
                 'description': tool.description,
                 'parameters': tool.parameters,
+                'inputSchema': tool.inputSchema,
                 'advice': tool.advice,
               },
             )
@@ -175,6 +176,17 @@ class OxOperitPackageStore {
     return File('${_directory.path}${Platform.pathSeparator}$key.oxpkg');
   }
 
+  OxInstalledOperitPackage? find(String key) {
+    if (!_keyPattern.hasMatch(key)) return null;
+    try {
+      return _readRecord(_recordFile(key), key);
+    } on Exception {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+
   static OxInstalledOperitPackage _readRecord(File file, String key) {
     final input = file.openSync();
     try {
@@ -207,6 +219,15 @@ class OxOperitPackageStore {
                 parameters: List<String>.unmodifiable(
                   tool['parameters'] as List,
                 ),
+                inputSchema: tool['inputSchema'] is Map<String, dynamic>
+                    ? tool['inputSchema'] as Map<String, dynamic>
+                    : <String, dynamic>{
+                        'type': 'object',
+                        'properties': <String, dynamic>{
+                          for (final name in tool['parameters'] as List)
+                            name as String: <String, dynamic>{},
+                        },
+                      },
                 advice: tool['advice'] as bool,
               ),
           ]),

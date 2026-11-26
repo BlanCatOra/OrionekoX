@@ -21,8 +21,18 @@ class OxToolPresentation {
   final IconData icon;
   final String category;
 
+  static final _operitName = RegExp(r'^operit_(.+)_[0-9a-f]{16}$');
+
   static OxToolPresentation resolve(String rawToolName) {
     final name = rawToolName.trim().toLowerCase();
+    final operit = _operitName.firstMatch(rawToolName.trim());
+    if (operit != null) {
+      return OxToolPresentation(
+        title: _humanize(operit.group(1)!),
+        icon: Icons.extension_outlined,
+        category: 'Operit',
+      );
+    }
     switch (name) {
       case 'memory_search':
       case 'search_memory':
@@ -369,7 +379,8 @@ class OxToolCallCard extends StatelessWidget {
                                       color: c.contentPrimary,
                                     ),
                                   ),
-                                  if (firstPres.title != first.toolName)
+                                  if (firstPres.title != first.toolName &&
+                                      !OxToolPresentation._operitName.hasMatch(first.toolName))
                                     Text(
                                       first.toolName,
                                       style: t.typography.mono.copyWith(

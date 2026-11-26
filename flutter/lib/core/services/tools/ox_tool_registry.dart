@@ -26,7 +26,8 @@ enum OxToolPolicy {
 enum OxToolSource {
   builtin('内置'),
   mcp('MCP'),
-  skill('Skill');
+  skill('Skill'),
+  operit('Operit');
 
   const OxToolSource(this.label);
 
