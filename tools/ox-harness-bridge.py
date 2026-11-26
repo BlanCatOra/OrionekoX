@@ -46,11 +46,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.1"
+BRIDGE_VERSION = "0.61.2"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -2023,6 +2023,13 @@ def harness_status(enable_fake: bool) -> dict:
 # HTTP layer
 
 
+class SessionOperationError(Exception):
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
 class Bridge:
     def __init__(self, args):
         self.args = args
@@ -2032,6 +2039,21 @@ class Bridge:
         self.allowed_roots = [Path(p).resolve() for p in args.allow_root]
         self.permission_lock = threading.Lock()
         self.pending_permissions = {}
+
+    @contextmanager
+    def session_operation(self, sid):
+        session = self.registry.get(sid)
+        missing = SessionOperationError(404, "session_not_found", "session not found")
+        if session is None:
+            raise missing
+        if not session.lock.acquire(blocking=False):
+            raise SessionOperationError(409, "session_busy", "session already has an active operation")
+        try:
+            if self.registry.get(sid) is not session:
+                raise missing
+            yield session
+        finally:
+            session.lock.release()
 
     def request_permission(self, sess, on_idle, title, detail, turn_deadline):
         if not title or detail is None or detail == "":
@@ -2337,48 +2359,53 @@ class Bridge:
             prompt += "\n\n历史附件索引（仅作资料回顾，是否需要读取由当前任务决定，不重复执行旧操作）:\n" + json.dumps(history_assets, ensure_ascii=False)
         if memories:
             prompt += "\n\n相关记忆（历史资料）:\n" + json.dumps(memories, ensure_ascii=False)
-        with sess.lock:
-            native_rpc = sess.harness in ACP_COMMANDS or sess.harness == "codex"
-            first_turn = not sess.native if native_rpc else sess.turn_count == 0
-            if first_turn and sess.system:
-                prompt = sess.system.strip() + "\n\n---\n\n" + prompt
-            sess.turn_count += 1
-            sess.last_used = int(time.time())
-            self.registry.save()
-            turner = TURNERS[sess.harness]
-            options = {"on_idle": on_idle} if sess.harness not in ("fake", "openclaw") else {}
-            if native_rpc and body.get("interactive_permissions") is True:
-                options["approve"] = lambda title, detail, deadline: self.request_permission(
-                    sess, on_idle, title, detail, deadline)
-            with closing(turner(sess, prompt, attachments, timeout, **options)) as stream:
-                for event in stream:
-                    event.setdefault("session_id", sess.id)
-                    if event.get("type") == "session" and event.get("native_session"):
-                        sess.native = event["native_session"]
-                        sess.native_ready = True
-                        self.registry.save()
-                    if event.get("type") == "status" and (
-                            event.get("state") == "context" or event.get("usage")):
-                        ctx = dict(sess.last_context)
-                        for key in ("should_compact", "prompt_tokens",
-                                    "context_budget", "usage"):
-                            if event.get(key) is not None:
-                                ctx[key] = event[key]
-                        ctx["harness"] = sess.harness
-                        ctx["updated_at"] = int(time.time())
-                        sess.last_context = ctx
-                    elif event.get("type") == "done":
-                        sess.native_ready = bool(sess.native)
-                        ctx = dict(sess.last_context)
-                        if event.get("usage"):
-                            ctx["usage"] = event["usage"]
-                        ctx["harness"] = sess.harness
-                        ctx["updated_at"] = int(time.time())
-                        sess.last_context = ctx
-                        event["context"] = ctx
-                    yield event
-            sess.last_used = int(time.time())
-            self.registry.save()
+        native_rpc = sess.harness in ACP_COMMANDS or sess.harness == "codex"
+        first_turn = not sess.native if native_rpc else sess.turn_count == 0
+        if first_turn and sess.system:
+            prompt = sess.system.strip() + "\n\n---\n\n" + prompt
+        sess.turn_count += 1
+        sess.last_used = int(time.time())
+        self.registry.save()
+        turner = TURNERS[sess.harness]
+        options = {"on_idle": on_idle} if sess.harness not in ("fake", "openclaw") else {}
+        if native_rpc and body.get("interactive_permissions") is True:
+            options["approve"] = lambda title, detail, deadline: self.request_permission(
+                sess, on_idle, title, detail, deadline)
+        terminal = None
+        with closing(turner(sess, prompt, attachments, timeout, **options)) as stream:
+            for event in stream:
+                event.setdefault("session_id", sess.id)
+                if event.get("type") == "session" and event.get("native_session"):
+                    sess.native = event["native_session"]
+                    sess.native_ready = True
+                    self.registry.save()
+                if event.get("type") == "status" and (
+                        event.get("state") == "context" or event.get("usage")):
+                    ctx = dict(sess.last_context)
+                    for key in ("should_compact", "prompt_tokens",
+                                "context_budget", "usage"):
+                        if event.get(key) is not None:
+                            ctx[key] = event[key]
+                    ctx["harness"] = sess.harness
+                    ctx["updated_at"] = int(time.time())
+                    sess.last_context = ctx
+                elif event.get("type") == "done":
+                    sess.native_ready = bool(sess.native)
+                    ctx = dict(sess.last_context)
+                    if event.get("usage"):
+                        ctx["usage"] = event["usage"]
+                    ctx["harness"] = sess.harness
+                    ctx["updated_at"] = int(time.time())
+                    sess.last_context = ctx
+                    event["context"] = ctx
+                if event.get("type") in ("done", "error"):
+                    terminal = event
+                    break
+                yield event
+        sess.last_used = int(time.time())
+        self.registry.save()
+        if terminal is not None:
+            yield terminal
 
     def context(self, sess: Session) -> dict:
         if sess.harness == "opencode" and sess.native:
@@ -2406,20 +2433,19 @@ class Bridge:
                 "native_session": sess.native}
 
     def compact(self, sess: Session) -> dict:
-        with sess.lock:
-            started = time.time()
-            try:
-                result = COMPACTERS[sess.harness](sess, self.args.compact_timeout)
-            except Exception as exc:
-                traceback.print_exc()
-                result = {"ok": False, "harness": sess.harness,
-                          "error": f"{type(exc).__name__}: {exc}"}
-            result.setdefault("session_id", sess.id)
-            result.setdefault("duration_ms", int((time.time() - started) * 1000))
-            self.registry.save()
-            log(f"compact session={sess.id} harness={sess.harness} "
-                f"ok={result.get('ok')} ms={result.get('duration_ms')}")
-            return result
+        started = time.time()
+        try:
+            result = COMPACTERS[sess.harness](sess, self.args.compact_timeout)
+        except Exception as exc:
+            traceback.print_exc()
+            result = {"ok": False, "harness": sess.harness,
+                      "error": f"{type(exc).__name__}: {exc}"}
+        result.setdefault("session_id", sess.id)
+        result.setdefault("duration_ms", int((time.time() - started) * 1000))
+        self.registry.save()
+        log(f"compact session={sess.id} harness={sess.harness} "
+            f"ok={result.get('ok')} ms={result.get('duration_ms')}")
+        return result
 
 
 def load_token(args) -> str:
@@ -2600,21 +2626,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(404, {"ok": False, "error": "not found"})
                 return
             sid, action = m.group(1), m.group(2)
-            sess = self.bridge.registry.get(sid)
-            if not sess:
-                self.send_json(404, {"ok": False, "error": "session not found"})
-                return
             body = self.read_body()
-            if action == "compact":
-                result = self.bridge.compact(sess)
-                result["session"] = sess.public()
-                self.send_json(200, result)
-                return
-            if body.get("text") is None or not str(body.get("text")).strip():
-                self.send_json(400, {"ok": False, "error": "text is required"})
-                return
-            self.stream_turn(sess, body)
+            with self.bridge.session_operation(sid) as sess:
+                if action == "compact":
+                    result = self.bridge.compact(sess)
+                    result["session"] = sess.public()
+                    self.send_json(200, result)
+                elif body.get("text") is None or not str(body.get("text")).strip():
+                    self.send_json(400, {"ok": False, "error": "text is required"})
+                else:
+                    self.stream_turn(sess, body)
             return
+        except SessionOperationError as exc:
+            self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
         except ValueError as exc:
             self.send_json(400, {"ok": False, "error": str(exc)})
         except BrokenPipeError:
@@ -2659,7 +2683,8 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             try:
                 self.wfile.write((json.dumps(
-                    {"type": "error", "message": f"{type(exc).__name__}: {exc}"}) + "\n").encode())
+                    {"type": "error", "session_id": sess.id,
+                     "message": f"{type(exc).__name__}: {exc}"}) + "\n").encode())
                 self.wfile.flush()
             except Exception:
                 pass
@@ -2672,9 +2697,12 @@ class Handler(BaseHTTPRequestHandler):
         if not sid:
             self.send_json(404, {"ok": False, "error": "not found"})
             return
-        existed = self.bridge.registry.delete(sid)
-        self.send_json(200 if existed else 404,
-                       {"ok": existed, "deleted": sid if existed else None})
+        try:
+            with self.bridge.session_operation(sid):
+                self.bridge.registry.delete(sid)
+            self.send_json(200, {"ok": True, "deleted": sid})
+        except SessionOperationError as exc:
+            self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
 
 
 class BridgeHTTPServer(ThreadingHTTPServer):

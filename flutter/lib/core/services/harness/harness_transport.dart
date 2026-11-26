@@ -510,6 +510,9 @@ class OxHarnessTransport {
               turnReadTimeout,
               call: call,
             );
+            if (_isSessionBusy(code, detail)) {
+              throw OxHarnessException(_sessionBusyMessage);
+            }
             throw OxHarnessException(
               '桥接 HTTP $code: ${oxHarnessClip(detail, 600)}',
             );
@@ -694,6 +697,7 @@ class OxHarnessTransport {
       final raw = await _readAll(response, compactReadTimeout);
       final label = oxHarnessLabel(config.harness);
       if (code != 200) {
+        if (_isSessionBusy(code, raw)) return _sessionBusyMessage;
         return '「$label」compact 请求失败：HTTP $code · '
             '${oxHarnessClip(raw, 600)}';
       }
@@ -1036,6 +1040,18 @@ class OxHarnessTransport {
     } finally {
       if (cancelToken != null) call?.detachCancelHook(cancelToken);
       await subscription.cancel();
+    }
+  }
+
+  static const _sessionBusyMessage = '此会话正在执行另一项操作，请等待完成后重试。';
+
+  static bool _isSessionBusy(int status, String body) {
+    if (status != 409) return false;
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map && decoded['code'] == 'session_busy';
+    } on FormatException {
+      return false;
     }
   }
 

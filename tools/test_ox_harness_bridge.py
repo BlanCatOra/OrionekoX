@@ -394,6 +394,90 @@ time.sleep(30)
         self.assertEqual([event["type"] for event in events], ["status", "text", "error"])
         self.assertIn("timed out", events[-1]["message"])
 
+    def test_active_turn_rejects_remote_turn_compact_and_delete(self):
+        sid = self.create()["session_id"]
+        other = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", path + "/turns", '{"text":"slow first turn"}',
+                     {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+        with conn.getresponse() as active:
+            self.assertEqual(active.status, 200)
+            self.assertEqual(json.loads(active.readline())["type"], "session")
+            for method, suffix in (("POST", "/turns"), ("POST", "/compact"), ("DELETE", "")):
+                with self.subTest(method=method, suffix=suffix):
+                    client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=0.5)
+                    try:
+                        client.request(method, path + suffix, '{"text":"second turn"}' if method == "POST" else None,
+                                       {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+                        with client.getresponse() as busy:
+                            self.assertEqual(busy.status, 409)
+                            self.assertEqual(json.load(busy)["code"], "session_busy")
+                    finally:
+                        client.close()
+            self.assertEqual(self.turn(other, "independent")[-1]["type"], "done")
+            rows = [json.loads(line) for line in active if line.strip()]
+            self.assertEqual(rows[-1]["type"], "done")
+        conn.close()
+        session = self.bridge.registry.get(sid)
+        self.assertIsNotNone(session)
+        self.assertEqual(session.turn_count, 1)
+        self.assertEqual(self.turn(sid, "retry intentionally")[-1]["type"], "done")
+
+    def test_active_compact_rejects_remote_turn_until_completion(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}"
+        started = threading.Event()
+        release = threading.Event()
+        results = []
+
+        def compact(session, _timeout):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("fixture did not release compact")
+            return bridge.fake_compact(session)
+
+        def request_compact():
+            results.append(self.request("POST", path + "/compact", {}))
+
+        with mock.patch.dict(bridge.COMPACTERS, {"fake": compact}):
+            worker = threading.Thread(target=request_compact)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(3))
+                with self.assertRaises(urllib.error.HTTPError) as response:
+                    self.request("POST", path + "/turns", {"text": "during compact"})
+                with response.exception as busy:
+                    self.assertEqual(busy.code, 409)
+                    self.assertEqual(json.load(busy)["code"], "session_busy")
+            finally:
+                release.set()
+                worker.join(timeout=5)
+
+        self.assertEqual(results[0][0], 200)
+        self.assertTrue(results[0][1]["ok"])
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 0)
+        self.assertEqual(self.turn(sid, "after compact")[-1]["type"], "done")
+
+    def test_turn_sends_one_error_if_final_save_fails(self):
+        sid = self.create()["session_id"]
+        persist = self.bridge.registry.save
+        calls = 0
+
+        def save():
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                raise OSError("fixture final save failed")
+            persist()
+
+        with mock.patch.object(self.bridge.registry, "save", side_effect=save):
+            rows = self.turn(sid, "check final state")
+        terminals = [event["type"] for event in rows if event["type"] in ("done", "error")]
+        self.assertEqual(terminals, ["error"])
+        self.assertEqual(rows[-1]["session_id"], sid)
+        self.assertEqual(self.turn(sid, "retry")[-1]["type"], "done")
+
     def test_acp_decision_is_scoped_and_one_shot(self):
         with self.executable_fixture("agy-fixture", ACP_FIXTURE):
             sid = self.create(harness="agy", model="fixture-model")["session_id"]

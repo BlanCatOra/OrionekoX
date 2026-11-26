@@ -27,6 +27,8 @@ class _FaultBridge {
   /// 建会话返回 500。
   bool serverError = false;
 
+  bool sessionBusy = false;
+
   /// 轮次流返回畸形 NDJSON。
   bool malformedStream = false;
 
@@ -78,6 +80,13 @@ class _FaultBridge {
 
     final turn = RegExp(r'^/v1/sessions/([^/]+)/turns$').firstMatch(path);
     if (turn != null) {
+      if (sessionBusy) {
+        _json(request, 409, <String, dynamic>{
+          'ok': false,
+          'code': 'session_busy',
+        });
+        return;
+      }
       final sessionId = turn.group(1)!;
       if (headerDelay > Duration.zero) {
         await Future<void>.delayed(headerDelay);
@@ -180,6 +189,30 @@ void main() {
   });
 
   group('连接拒绝与认证', () {
+    test('远端会话忙时提示占用，重新发送仍用原桥接会话', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.sessionBusy = true;
+      await runtime.sendMessageWithActiveConfig('忙时发送');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(runtime.lastErrorMessage, contains('此会话正在执行另一项操作'));
+      expect(
+        runtime.messages.firstWhere((m) => !m.isUser).deliveryState,
+        'failed',
+      );
+      expect(bridge._counter, 1);
+
+      bridge.sessionBusy = false;
+      expect(await runtime.sendMessageWithActiveConfig('再次发送'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(
+        runtime.messages.where((m) => !m.isUser).last.deliveryState,
+        'sent',
+      );
+      expect(bridge._counter, 1);
+    });
+
     test('地址不可达时按失败上报，草稿保留', () async {
       final bridge = await setUpBridge();
       await bridge.close();
