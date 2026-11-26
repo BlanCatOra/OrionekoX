@@ -1,207 +1,211 @@
 package io.github.blancatora.orionekox.runtime
 
 import android.content.Context
+import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.ChecksSdkIntAtLeast
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.net.Inet6Address
 import java.net.InetAddress
-import java.util.Collections
+import java.util.ArrayDeque
 
-/**
- * 局域网设备发现。
- *
- * 对应 Dart 侧 `ox_device_discovery.dart` 的 `orionekox/discovery`。
- *
- * ## 为什么在这里重写
- *
- * 原生 `org.telegram.ox.OxDeviceDiscovery` 在 `TMessagesProj` 模块里，
- * 而 Flutter 工程的 `settings.gradle` 只 include 了 `:terminalnative`
- * （`TMessagesProj_Terminal`）。那个类在编译时不可见。
- *
- * 本类按原生实现逐条对齐：同样的服务类型、同样的 NSD 流程、
- * 同样的 host 解析（API 34 起 `getHost()` 废弃，改用 `getHostAddresses()`）、
- * 同样的失败不抛异常。
- *
- * ## 能力
- *
- * 只做一次有界扫描：4 秒后统一返回，避免无限等待。
- * 不支持 NSD 时 `isSupported` 返回 false，`discover` 返回空列表——
- * 不伪造设备。
- */
-class OxDeviceDiscoveryRuntime(private val context: Context) {
+/** 通过 Android DNS-SD 查找 Harness 服务，每次扫描最多等待四秒。 */
+class OxDeviceDiscoveryRuntime internal constructor(
+    private val nsd: NsdManager?,
+    private val main: Handler,
+    private val sdkInt: Int,
+) {
+    constructor(context: Context) : this(
+        nsdFor(context), Handler(Looper.getMainLooper()), Build.VERSION.SDK_INT,
+    )
 
-    private val nsd: NsdManager? = try {
-        context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
-    } catch (t: Throwable) {
-        null
+    data class Device(val name: String, val host: String, val port: Int)
+
+    private data class ServiceKey(val name: String, val network: Network?)
+    private class Service(val key: ServiceKey, val info: NsdServiceInfo) {
+        var device: Device? = null
     }
 
-    private val main = Handler(Looper.getMainLooper())
-    private val found = LinkedHashMap<String, Device>()
-    private var discovery: NsdManager.DiscoveryListener? = null
-    private var running = false
-
-    /** 发现到的一台设备。 */
-    data class Device(val name: String, val host: String, val port: Int)
+    private var active: Scan? = null
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "isSupported" -> result.success(nsd != null)
-            "discover" -> discover(result)
+            "discover" -> {
+                active?.finish()
+                if (nsd == null) {
+                    result.success(emptyList<Map<String, Any>>())
+                } else {
+                    val scan = Scan(nsd, result)
+                    active = scan
+                    scan.start()
+                }
+            }
             else -> result.notImplemented()
         }
     }
 
-    /**
-     * 一次有界扫描。
-     *
-     * 4 秒后无论发现多少都返回；期间收集到的设备按名字排序。
-     * 重复调用会先停掉上一次。
-     */
-    private fun discover(result: MethodChannel.Result) {
-        stop()
-        if (nsd == null) {
-            result.success(emptyList<Map<String, Any>>())
-            return
+    private inner class Scan(
+        private val manager: NsdManager,
+        private val result: MethodChannel.Result,
+    ) : NsdManager.DiscoveryListener {
+        private val services = linkedMapOf<ServiceKey, Service>()
+        private val pending = ArrayDeque<Service>()
+        private var resolving: Resolution? = null
+        private val deadline = Runnable { finish() }
+        private var waitingForResolver = false
+        private val retry = Runnable {
+            waitingForResolver = false
+            resolveNext()
         }
-        found.clear()
-        running = true
-        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        val done = Runnable {
-            if (finished.compareAndSet(false, true)) {
-                stop()
-                result.success(deviceMaps())
+        fun start() {
+            main.postDelayed(deadline, SCAN_TIMEOUT_MS)
+            try {
+                manager.discoverServices(SERVICE_TYPE.removeSuffix("."), NsdManager.PROTOCOL_DNS_SD, this)
+            } catch (_: RuntimeException) {
+                finish(stopDiscovery = false)
             }
         }
-        main.postDelayed(done, SCAN_TIMEOUT_MS)
 
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) {}
+        // NSD 回调和定时器在主线程按扫描归属处理。
+        private fun onMain(action: () -> Unit) {
+            main.post { if (active === this) action() }
+        }
 
-            override fun onServiceFound(info: NsdServiceInfo) {
-                if (SERVICE_TYPE != info.serviceType) return
-                resolve(info)
+        override fun onDiscoveryStarted(serviceType: String) = Unit
+
+        override fun onServiceFound(info: NsdServiceInfo) = onMain {
+            val key = serviceKey(info) ?: return@onMain
+            if (key in services) return@onMain
+            val service = Service(key, info)
+            services[key] = service
+            pending.addLast(service)
+            resolveNext()
+        }
+
+        override fun onServiceLost(info: NsdServiceInfo) = onMain {
+            val key = serviceKey(info) ?: return@onMain
+            services.remove(key)?.let(pending::remove)
+        }
+
+        override fun onDiscoveryStopped(serviceType: String) = onMain { finish(stopDiscovery = false) }
+
+        override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) =
+            onMain { finish(stopDiscovery = false) }
+
+        override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+
+        @Suppress("DEPRECATION")
+        private fun resolveNext() {
+            if (active !== this || resolving != null || waitingForResolver) return
+            val service = pending.pollFirst() ?: return
+            val lookup = Resolution(service)
+            resolving = lookup
+            try {
+                manager.resolveService(service.info, lookup)
+            } catch (_: RuntimeException) {
+                lookup.onResolveFailed(service.info, NsdManager.FAILURE_INTERNAL_ERROR)
             }
+        }
 
-            override fun onServiceLost(info: NsdServiceInfo) {
-                main.post { found.remove(info.serviceName) }
-            }
+        private inner class Resolution(private val service: Service) : NsdManager.ResolveListener {
+            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) =
+                complete(null, errorCode)
 
-            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onServiceResolved(info: NsdServiceInfo) = complete(info, null)
 
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                running = false
-                // 启动失败：提前返回已收集的（通常为空），不等满 4 秒。
-                main.post {
-                    if (finished.compareAndSet(false, true)) {
-                        main.removeCallbacks(done)
-                        result.success(deviceMaps())
+            private fun complete(info: NsdServiceInfo?, error: Int?) = onMain {
+                if (resolving !== this) return@onMain
+                resolving = null
+                if (services[service.key] === service) {
+                    if (error == NsdManager.FAILURE_ALREADY_ACTIVE) {
+                        // 旧版 Android 在上一轮的解析结束前只接受一个请求。
+                        pending.addFirst(service)
+                        waitingForResolver = true
+                        main.postDelayed(retry, RESOLVE_RETRY_MS)
+                        return@onMain
                     }
+                    service.device = info?.let { deviceOf(service.key.name, it) }
+                    if (service.device == null) services.remove(service.key)
+                }
+                resolveNext()
+            }
+        }
+
+        fun finish(stopDiscovery: Boolean = true) {
+            if (active !== this) return
+            active = null
+            main.removeCallbacks(deadline)
+            main.removeCallbacks(retry)
+            if (stopDiscovery) {
+                try {
+                    manager.stopServiceDiscovery(this)
+                } catch (_: RuntimeException) {
+                    // 系统已释放本轮发现监听器。
                 }
             }
-
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                running = false
-            }
-        }
-        discovery = listener
-        try {
-            nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
-        } catch (t: Throwable) {
-            running = false
-            if (finished.compareAndSet(false, true)) {
-                main.removeCallbacks(done)
-                result.success(emptyList<Map<String, Any>>())
-            }
-        }
-    }
-
-    /** 解析一个服务，拿到 host 与 port。失败静默——设备可能在忙。 */
-    private fun resolve(info: NsdServiceInfo) {
-        val manager = nsd ?: return
-        try {
-            manager.resolveService(info, object : NsdManager.ResolveListener {
-                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                    // 解析失败不报错，下次发现会重试。
+            val lookup = resolving
+            if (isAtLeast(34) && lookup != null) {
+                try {
+                    manager.stopServiceResolution(lookup)
+                } catch (_: RuntimeException) {
+                    // 解析可能已结束，回调仍在排队。
                 }
-
-                override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                    val host = hostOf(serviceInfo) ?: return
-                    if (serviceInfo.port <= 0) return
-                    val device = Device(serviceInfo.serviceName, host, serviceInfo.port)
-                    main.post { found[device.name] = device }
-                }
-            })
-        } catch (t: Throwable) {
-            // 解析异常不影响其他设备。
-        }
-    }
-
-    /**
-     * 从 NsdServiceInfo 取主机地址。
-     *
-     * API 34 起 `getHost()` 废弃，用 `getHostAddresses()`。
-     */
-    private fun hostOf(info: NsdServiceInfo): String? {
-        if (Build.VERSION.SDK_INT >= 34) {
-            try {
-                val addrs: List<InetAddress>? = info.hostAddresses
-                val first = addrs?.firstOrNull()
-                val h = first?.hostAddress
-                if (!h.isNullOrEmpty()) return h
-            } catch (t: Throwable) {
-                // 落到旧 API
             }
-        }
-        try {
-            val a = info.host
-            val h = a?.hostAddress
-            if (!h.isNullOrEmpty()) return h
-        } catch (t: Throwable) {
-            // 没有地址
-        }
-        return null
-    }
-
-    /** 当前发现的设备，按名字排序。 */
-    private fun deviceMaps(): List<Map<String, Any>> {
-        val list = found.values.toMutableList()
-        Collections.sort(list) { a, b -> a.name.compareTo(b.name) }
-        return list.map {
-            mapOf(
-                "name" to it.name,
-                "host" to it.host,
-                "port" to it.port,
-            )
+            resolving = null
+            val devices = services.values.mapNotNull { it.device }.distinct().sortedBy { it.name }
+            services.clear()
+            pending.clear()
+            result.success(devices.map { mapOf("name" to it.name, "host" to it.host, "port" to it.port) })
         }
     }
 
-    /** 停止发现。 */
-    private fun stop() {
-        running = false
-        val d = discovery
-        discovery = null
-        if (nsd != null && d != null) {
-            try {
-                nsd.stopServiceDiscovery(d)
-            } catch (t: Throwable) {
-                // 已经停了
-            }
-        }
+    private fun serviceKey(info: NsdServiceInfo): ServiceKey? {
+        val name = info.serviceName?.takeIf { it.isNotBlank() } ?: return null
+        if (!isHarnessType(info.serviceType)) return null
+        return ServiceKey(name, if (isAtLeast(33)) info.network else null)
     }
+
+    @Suppress("DEPRECATION")
+    private fun deviceOf(name: String, info: NsdServiceInfo): Device? {
+        // Android 的解析回调可能在服务类型前加点。
+        val type = info.serviceType
+        if (!type.isNullOrEmpty() && !isHarnessType(type.removePrefix("."))) return null
+        if (!name.equals(info.serviceName, ignoreCase = true) || info.port !in 1..65535) return null
+        val host = if (isAtLeast(34)) {
+            info.hostAddresses.firstOrNull(::isUsableAddress)
+        } else {
+            info.host?.takeIf(::isUsableAddress)
+        }
+        return Device(name, host?.hostAddress ?: return null, info.port)
+    }
+
+    @ChecksSdkIntAtLeast(parameter = 0)
+    private fun isAtLeast(api: Int): Boolean = sdkInt >= api
 
     companion object {
         const val CHANNEL = "orionekox/discovery"
-
-        /** bridge 侧注册的服务类型。 */
-        const val SERVICE_TYPE = "_orionekox-harness._tcp."
-
-        /** 有界扫描时长。 */
+        const val SERVICE_TYPE = "_ox-harness._tcp."
         const val SCAN_TIMEOUT_MS = 4000L
+        private const val RESOLVE_RETRY_MS = 200L
+
+        private fun isHarnessType(type: String?): Boolean =
+            SERVICE_TYPE.removeSuffix(".").equals(type?.removeSuffix("."), ignoreCase = true)
+
+        private fun isUsableAddress(address: InetAddress): Boolean =
+            !address.isAnyLocalAddress && !address.isMulticastAddress &&
+                (address !is Inet6Address || !address.isLinkLocalAddress || address.scopeId > 0)
+
+        private fun nsdFor(context: Context): NsdManager? = try {
+            context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 }

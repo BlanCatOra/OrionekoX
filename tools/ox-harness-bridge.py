@@ -20,8 +20,8 @@ Each harness keeps its own native session: Claude/CommandCode use
 session id. The bridge never invents a successful turn or compact. Errors
 from the CLI/provider are returned as error events with the CLI's own text.
 
-Only the Python standard library is required. Bind to loopback by default;
-use --host 0.0.0.0 only on a trusted LAN and always keep a token.
+The bridge binds to loopback and uses the Python standard library by default.
+LAN discovery requires zeroconf and an explicit --host IPv4 address.
 """
 
 from __future__ import annotations
@@ -30,9 +30,9 @@ import argparse
 import base64
 import hmac
 import hashlib
+import ipaddress
 import json
 import os
-import pty
 import re
 import select
 import shutil
@@ -49,12 +49,13 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.9"
+BRIDGE_VERSION = "0.61.10"
 PROTOCOL_VERSION = 1
+LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
     "hermes", "codebuddy", "dsh", "pi", "generic", "agy", "codex", "grok",
@@ -685,6 +686,11 @@ def commandcode_compact(sess: Session, timeout: int) -> dict:
     if not sess.native:
         return {"ok": False, "harness": "commandcode",
                 "error": "no native CommandCode session yet"}
+    try:
+        import pty
+    except ImportError:
+        return {"ok": False, "harness": "commandcode",
+                "error": "CommandCode compaction requires a POSIX pseudo-terminal"}
     cmd = [binary, "--resume", sess.native, "--skip-onboarding", "--no-auto-update"]
     if sess.model:
         cmd += ["-m", sess.model]
@@ -2622,8 +2628,9 @@ class Bridge:
 
 
 def load_token(args) -> str:
-    if args.token:
-        return args.token.strip()
+    explicit_token = (args.token or "").strip()
+    if explicit_token:
+        return explicit_token
     env = os.environ.get("OX_BRIDGE_TOKEN", "").strip()
     if env:
         return env
@@ -2946,11 +2953,44 @@ class Handler(BaseHTTPRequestHandler):
 
 class BridgeHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = os.name != "nt"
+    allow_reuse_port = False
 
     def __init__(self, addr, bridge: Bridge):
         super().__init__(addr, Handler)
         self.bridge = bridge
+
+
+@contextmanager
+def advertise_lan(address: str, port: int):
+    try:
+        import ifaddr
+        from zeroconf import IPVersion, ServiceInfo, Zeroconf
+    except ImportError as exc:
+        raise RuntimeError(
+            "install zeroconf for --advertise-lan with 'python -m pip install zeroconf'"
+        ) from exc
+
+    if not any(ip.ip == address for adapter in ifaddr.get_adapters() for ip in adapter.ips):
+        raise ValueError("--host must be assigned to a local network interface")
+    packed_address = socket.inet_aton(address)
+    # A disconnected adapter can keep its address. UDP connect checks the multicast route.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+        route.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, packed_address)
+        route.connect(("224.0.0.251", 5353))
+    instance = f"{address.replace('.', '-')}-{port}"
+    service = ServiceInfo(
+        LAN_SERVICE_TYPE, f"Ox Host {instance}.{LAN_SERVICE_TYPE}",
+        addresses=[packed_address], port=port, properties={},
+        server=f"ox-harness-{instance}.local.",
+    )
+    with Zeroconf(interfaces=[address], ip_version=IPVersion.V4Only) as publisher:
+        publisher.register_service(service, allow_name_change=True)
+        try:
+            log(f"DNS-SD registered {service.name} at {address}:{port}")
+            yield
+        finally:
+            publisher.unregister_service(service)
 
 
 def parse_args(argv=None):
@@ -2958,7 +2998,9 @@ def parse_args(argv=None):
         description="OrionekoX host-side harness bridge for Claude Code, "
                     "CommandCode, OpenCode and OpenClaw.")
     parser.add_argument("--host", default="127.0.0.1",
-                        help="bind address (default loopback; use 0.0.0.0 for emulator/LAN)")
+                        help="bind address (default 127.0.0.1)")
+    parser.add_argument("--advertise-lan", action="store_true",
+                        help="announce the bridge using DNS-SD on the IPv4 interface selected by --host")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--workdir", default=str(Path.home() / "orionekox-harness"),
                         help="default working directory")
@@ -2983,6 +3025,14 @@ def parse_args(argv=None):
                         help="stop when the launcher's stdin pipe closes")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
+    if args.advertise_lan:
+        try:
+            address = ipaddress.IPv4Address(args.host)
+        except ipaddress.AddressValueError:
+            parser.error("--advertise-lan requires --host with an explicit LAN IPv4 address")
+        if (address.is_loopback or address.is_multicast or address.is_reserved
+                or address in ipaddress.IPv4Network("0.0.0.0/8")):
+            parser.error("--advertise-lan requires --host with a unicast LAN IPv4 address")
     args.workdir = str(Path(args.workdir).expanduser())
     if not args.allow_root:
         args.allow_root = [str(Path.home())]
@@ -3007,27 +3057,52 @@ def main(argv=None) -> int:
     if args.print_token:
         print(bridge.token)
         return 0
-    server = BridgeHTTPServer((args.host, args.port), bridge)
-    log(f"bridge {BRIDGE_VERSION} listening on {args.host}:{server.server_port} "
-        f"state={args.state_dir} fake={args.enable_fake}")
-    if args.announce_stdio:
-        print(json.dumps({"port": server.server_port}), flush=True)
-    if args.stop_on_stdin_eof:
-        def watch_launcher():
-            try:
-                while sys.stdin.buffer.read(4096):
-                    pass
-            finally:
-                server.shutdown()
+    stopping = False
 
-        threading.Thread(target=watch_launcher, name="bridge-launcher",
-                         daemon=True).start()
+    def request_stop(*_):
+        nonlocal stopping
+        stopping = True
+
+    def watch_launcher():
+        try:
+            while os.read(sys.stdin.fileno(), 4096):
+                pass
+        finally:
+            request_stop()
+
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
+        with ExitStack() as resources:
+            try:
+                server = resources.enter_context(BridgeHTTPServer((args.host, args.port), bridge))
+            except OSError as exc:
+                log(f"cannot listen on {args.host}:{args.port}: {exc}")
+                return 2
+            for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
+                signum = getattr(signal, name, None)
+                if signum is not None and signal.getsignal(signum) != signal.SIG_IGN:
+                    previous = signal.signal(signum, request_stop)
+                    resources.callback(signal.signal, signum, previous)
+            if args.stop_on_stdin_eof:
+                threading.Thread(target=watch_launcher, name="bridge-launcher", daemon=True).start()
+            if args.advertise_lan:
+                try:
+                    resources.enter_context(advertise_lan(*server.server_address))
+                except Exception as exc:
+                    log(f"DNS-SD registration on {args.host} (UDP 5353) failed: {exc}")
+                    return 2
+            if stopping:
+                return 0
+            log(f"bridge {BRIDGE_VERSION} listening on {args.host}:{server.server_port} "
+                f"state={args.state_dir} fake={args.enable_fake}")
+            if args.announce_stdio:
+                print(json.dumps({"port": server.server_port}), flush=True)
+            server.timeout = 0.5
+            while not stopping:
+                server.handle_request()
+    except Exception as exc:
+        log(f"bridge failed: {exc}")
+        return 2
     finally:
-        server.server_close()
         OPENCODE_SERVER.stop_all()
         log("bridge stopped")
     return 0

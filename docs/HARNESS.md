@@ -45,6 +45,21 @@ python3 tools/ox-harness-bridge.py --connection-code https://host.example.com
 
 编辑 Agent 系统提示词或启停 Prompt 模块后，下次发送会创建新的原生会话，使用当前提示词和 Ox 保留的聊天记录继续。日期等变量变化会在原会话中更新。
 
+### 在手机上发现局域网主机
+
+手机和电脑连接同一个可信局域网。在电脑上为桥接创建 Python 虚拟环境，安装可选的 `zeroconf`。将示例中的 `192.0.2.41` 换成电脑连接该网络的 Wi-Fi 或以太网 IPv4 地址。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install zeroconf
+.venv/bin/python tools/ox-harness-bridge.py --host 192.0.2.41 --advertise-lan \
+  --workdir "$HOME/agent-workspace" --allow-root "$HOME/agent-workspace"
+```
+
+Ox Host 0.61.10 起支持 `--advertise-lan`。桥接在所选网卡发布 `_ox-harness._tcp.local.`，使用监听地址和实际端口为实例命名。同一台电脑上的多个桥接可以分别发现。默认端口是 `8765`，使用 `--port 0` 时由系统分配。按 Ctrl+C 停止桥接会撤销公告。[python-zeroconf](https://github.com/python-zeroconf/python-zeroconf)
+
+在手机「局域网发现」点「扫描局域网」，选中主机后点「配置连接」。核对地址，填入电脑用 `--print-token` 显示的桥接令牌，测试连接并保存。若扫描结果为空，请检查 Wi-Fi 是否允许设备互访、电脑防火墙是否允许该网卡的 mDNS 流量（UDP 5353）。连接测试还需要放行所选的 TCP 端口。
+
 ## 会话记忆
 
 在「会话设置 → 记忆范围」选择「仅本会话」或「当前 Agent」，即可在这条对话里共享相关记忆。默认关闭。切换桥接地址后，可在会话设置里重新开启。修改或删除先前共享的记录后，Ox 会用新的原生会话继续发送消息。

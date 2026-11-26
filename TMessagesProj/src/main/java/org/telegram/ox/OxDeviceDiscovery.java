@@ -19,7 +19,7 @@ import java.util.Map;
 public final class OxDeviceDiscovery {
 
     /** 服务类型。bridge 侧注册这个类型。 */
-    public static final String SERVICE_TYPE = "_orionekox-harness._tcp.";
+    public static final String SERVICE_TYPE = "_ox-harness._tcp.";
 
     /** 发现到的一台设备。 */
     public static final class Device {

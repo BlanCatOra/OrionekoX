@@ -11,8 +11,7 @@ public class OxDeviceDiscoveryTest {
 
     @Test
     public void serviceTypeIsStable() {
-        // bridge 侧要按这个类型注册，改了就是破坏协议
-        assertEquals("_orionekox-harness._tcp.", OxDeviceDiscovery.SERVICE_TYPE);
+        assertEquals("_ox-harness._tcp.", OxDeviceDiscovery.SERVICE_TYPE);
     }
 
     @Test
@@ -53,11 +52,8 @@ public class OxDeviceDiscoveryTest {
 
     @Test
     public void serviceTypeIsDnsSdFormat() {
-        // mDNS 服务类型格式：_name._proto.
         String t = OxDeviceDiscovery.SERVICE_TYPE;
-        assertTrue("应以 _ 开头", t.startsWith("_"));
-        assertTrue("应含 ._tcp.", t.contains("._tcp."));
-        assertTrue("应以 . 结尾", t.endsWith("."));
+        assertTrue(t.matches("_[a-z][a-z0-9-]{0,14}\\._tcp\\."));
     }
 
     @Test

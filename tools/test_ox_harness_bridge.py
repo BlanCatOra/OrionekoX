@@ -15,7 +15,9 @@ import urllib.parse
 from unittest import mock
 import json
 import os
+import queue
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -25,6 +27,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import ExitStack
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -1150,6 +1153,120 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
             self.request("GET", f"/v1/sessions/{sess['session_id']}")
         self.assertEqual(ctx.exception.code, 404)
         ctx.exception.close()
+
+
+class LanDiscoveryTest(unittest.TestCase):
+    def test_default_and_interface_selection(self):
+        default = bridge.parse_args([])
+        self.assertFalse(default.advertise_lan)
+        self.assertEqual(default.host, "127.0.0.1")
+        with mock.patch("sys.stderr"):
+            for host in ("0.0.0.0", "127.0.0.2", "224.0.0.251", "255.255.255.255",
+                         "localhost", "::", "::1", "fe80::1"):
+                with self.subTest(host=host), self.assertRaises(SystemExit):
+                    bridge.parse_args(["--advertise-lan", "--host", host])
+        selected = bridge.parse_args(["--advertise-lan", "--host", "192.0.2.41"])
+        self.assertTrue(selected.advertise_lan)
+
+    def test_advertisement_requires_optional_dependency(self):
+        with mock.patch.dict(sys.modules, {"zeroconf": None}):
+            with self.assertRaisesRegex(RuntimeError, "pip install zeroconf"):
+                with bridge.advertise_lan("192.0.2.41", 8765):
+                    self.fail("registered without zeroconf")
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("unshare") and shutil.which("ip")
+                         and importlib.util.find_spec("zeroconf"), "requires zeroconf and Linux network namespaces")
+    def test_discovery_and_withdrawal_in_private_network(self):
+        probe = subprocess.run(["unshare", "-Urn", "true"], capture_output=True)
+        if probe.returncode:
+            self.skipTest("unprivileged network namespaces unavailable")
+        subprocess.run([
+            "unshare", "-Urn", sys.executable, "-c",
+            "from test_ox_harness_bridge import LanDiscoveryTest; "
+            "LanDiscoveryTest().check_isolated_network()",
+        ], cwd=ROOT, check=True, timeout=35)
+
+    def check_isolated_network(self):
+        from zeroconf import IPVersion, ServiceBrowser, ServiceStateChange, Zeroconf
+
+        self.assertEqual({name for _, name in socket.if_nameindex()}, {"lo"})
+        address = "192.0.2.41"
+        for args in (["link", "set", "lo", "up"], ["link", "add", "ox-test", "type", "dummy"],
+                     ["addr", "add", address + "/24", "dev", "ox-test"]):
+            subprocess.run(["ip", *args], check=True)
+        added = queue.Queue()
+        removed = queue.Queue()
+
+        def observe(zeroconf, service_type, name, state_change):
+            if state_change is ServiceStateChange.Added:
+                added.put(name)
+            elif state_change is ServiceStateChange.Removed:
+                removed.put(name)
+
+        with ExitStack() as resources:
+            directory = resources.enter_context(tempfile.TemporaryDirectory())
+            token_file = Path(directory, "token")
+            command = [
+                sys.executable, str(ROOT / "ox-harness-bridge.py"), "--advertise-lan",
+                "--host", address, "--port", "0", "--announce-stdio", "--enable-fake",
+                "--token", " ",
+                "--token-file", str(token_file), "--state-dir", directory + "/state",
+                "--workdir", directory, "--allow-root", directory,
+            ]
+            env = {**os.environ, "OX_BRIDGE_TOKEN": ""}
+            offline = subprocess.run(command, capture_output=True, env=env, timeout=5)
+            self.assertEqual(offline.returncode, 2)
+            self.assertEqual(offline.stdout, b"")
+            self.assertIn(b"DNS-SD registration", offline.stderr)
+            subprocess.run(["ip", "link", "set", "ox-test", "up"], check=True)
+            resolver = resources.enter_context(Zeroconf(interfaces=[address], ip_version=IPVersion.V4Only))
+            watcher = ServiceBrowser(resolver, "_ox-harness._tcp.local.", handlers=[observe])
+            resources.callback(watcher.cancel)
+
+            def launch():
+                process = resources.enter_context(subprocess.Popen(
+                    [*command, "--stop-on-stdin-eof"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
+                ))
+                resources.callback(process.kill)
+                self.assertTrue(select.select([process.stdout], [], [], 10)[0])
+                port = json.loads(process.stdout.readline())["port"]
+                service_type = "_ox-harness._tcp.local."
+                name = added.get(timeout=5)
+                self.assertEqual(name, f"Ox Host 192-0-2-41-{port}.{service_type}")
+                info = resolver.get_service_info(service_type, name, timeout=3000)
+                self.assertIsNotNone(info)
+                self.assertEqual(info.parsed_addresses(), [address])
+                self.assertEqual(info.port, port)
+                self.assertEqual(info.properties, {})
+                self.assertEqual(info.server, f"ox-harness-192-0-2-41-{port}.local.")
+                return process, info
+
+            first, first_info = launch()
+            second, info = launch()
+            self.assertNotEqual(first_info.name, info.name)
+            duplicate = subprocess.run(command + ["--port", str(first_info.port)],
+                                       capture_output=True, env=env, timeout=5)
+            self.assertEqual(duplicate.returncode, 2)
+            self.assertEqual(duplicate.stdout, b"")
+            self.assertIn(f"cannot listen on {address}:{first_info.port}".encode(), duplicate.stderr)
+            first.terminate()
+            self.assertEqual(first.wait(timeout=5), 0)
+            self.assertEqual(removed.get(timeout=5), first_info.name)
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            health = f"http://{info.parsed_addresses()[0]}:{info.port}/v1/health"
+            with self.assertRaises(urllib.error.HTTPError) as denied:
+                opener.open(health, timeout=3)
+            self.assertEqual(denied.exception.code, 401)
+            denied.exception.close()
+            req = urllib.request.Request(health, headers={
+                "Authorization": "Bearer " + token_file.read_text().strip(),
+                "X-Ox-Health-Harness": "fake",
+            })
+            with opener.open(req, timeout=3) as response:
+                self.assertTrue(json.load(response)["harnesses"]["fake"]["found"])
+            second.send_signal(signal.SIGINT)
+            self.assertEqual(second.wait(timeout=5), 0)
+            self.assertEqual(removed.get(timeout=5), info.name)
 
 
 class ContainerBridgeLeaseTest(unittest.TestCase):

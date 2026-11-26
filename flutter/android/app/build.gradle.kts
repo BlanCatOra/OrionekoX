@@ -183,6 +183,8 @@ dependencies {
     implementation(project(":terminalnative"))
     implementation("org.hjson:hjson:3.1.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.18")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.20.0")
 }
 
 flutter {
