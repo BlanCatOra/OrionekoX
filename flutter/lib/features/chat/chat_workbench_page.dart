@@ -771,7 +771,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   child: _buildErrorBanner(
                     t,
                     _runtime.lastErrorMessage!,
-                    showProviderAction: hasMessages || !showProviderSetup,
+                    showProviderAction: !_runtime.activeAgentUsesHarness &&
+                        (hasMessages || !showProviderSetup),
                   ),
                 ),
               if (_streamingThisSession &&
@@ -933,7 +934,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     required bool showProviderAction,
   }) {
     final sp = t.spacing;
-    final hasRetryableUserMsg = _runtime.messages.any((m) => m.isUser);
+    final canResend = !_requestInFlight &&
+        _runtime.retryableFailedMessage != null;
     return Container(
       width: double.infinity,
       padding: EdgeInsets.symmetric(
@@ -965,18 +967,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             spacing: sp.xs,
             runSpacing: sp.xs,
             children: [
-              if (hasRetryableUserMsg)
+              if (canResend)
                 OxButton(
-                  label: '重试',
+                  label: '重新发送',
                   tone: OxButtonTone.tintedCapsule,
                   size: OxButtonSize.compact,
-                  onPressed: () {
-                    final lastUser = _runtime.messages.lastWhere(
-                      (m) => m.isUser,
-                    );
-                    _runtime.lastErrorMessage = null;
-                    _runtime.sendMessageWithActiveConfig(lastUser.text);
-                  },
+                  onPressed: _runtime.resendFailedMessage,
                 ),
               if (showProviderAction && widget.onOpenProviders != null)
                 OxButton(

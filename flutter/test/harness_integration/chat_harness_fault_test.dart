@@ -37,6 +37,7 @@ class _FaultBridge {
   bool resumeEvents = false;
   bool holdResume = false;
   int turnPosts = 0;
+  final turnPrompts = <String>[];
   int? resumedAfter;
   final resumeRequested = Completer<void>();
   final remoteStopped = Completer<void>();
@@ -63,7 +64,7 @@ class _FaultBridge {
   }
 
   Future<void> _handle(HttpRequest request) async {
-    await request.fold<List<int>>(<int>[], (b, c) => b..addAll(c));
+    final body = await request.fold<List<int>>(<int>[], (b, c) => b..addAll(c));
     final path = request.uri.path;
 
     if (path == '/v1/sessions' && request.method == 'POST') {
@@ -127,6 +128,7 @@ class _FaultBridge {
     final turn = RegExp(r'^/v1/sessions/([^/]+)/turns$').firstMatch(path);
     if (turn != null) {
       turnPosts++;
+      turnPrompts.add((jsonDecode(utf8.decode(body)) as Map)['text'] as String);
       if (sessionBusy) {
         _json(request, 409, <String, dynamic>{
           'ok': false,
@@ -360,6 +362,67 @@ void main() {
   });
 
   group('畸形流与断流', () {
+    test('后台会话失败只显示在原对话，重新发送使用原输入', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.holdStream = true;
+      bridge.truncate = true;
+      final owner = runtime.activeSessionId;
+      expect(await runtime.sendMessageWithActiveConfig('原始问题'), isTrue);
+      runtime.createSession('另一条会话', agentId: 'h');
+      final other = runtime.activeSessionId;
+      runtime.lastErrorMessage = '另一条会话的提示';
+
+      final failed = Completer<void>();
+      void watchFailure() {
+        if (runtime.messagesOf(owner).last.deliveryState == 'failed' &&
+            !failed.isCompleted) {
+          failed.complete();
+        }
+      }
+      runtime.addListener(watchFailure);
+      bridge.release.complete();
+      await failed.future.timeout(const Duration(seconds: 4));
+      runtime.removeListener(watchFailure);
+
+      expect(runtime.lastErrorMessage, '另一条会话的提示');
+      expect(await runtime.resendFailedMessage(), isFalse);
+      expect(runtime.messagesOf(other), isEmpty);
+
+      runtime.switchSession(owner);
+      expect(runtime.lastErrorMessage, contains('done 之前结束'));
+      expect(runtime.retryableFailedMessage?.text, '原始问题');
+      runtime.saveDraft('新的草稿');
+      expect(await runtime.resendFailedMessage(), isFalse);
+      expect(runtime.currentDraft, '新的草稿');
+      runtime.saveDraft('');
+
+      bridge.holdStream = false;
+      bridge.truncate = false;
+      final sent = Completer<void>();
+      void watchSuccess() {
+        if (runtime.messagesOf(owner).last.deliveryState == 'sent' &&
+            !sent.isCompleted) {
+          sent.complete();
+        }
+      }
+      runtime.addListener(watchSuccess);
+      expect(await runtime.resendFailedMessage(), isTrue);
+      await sent.future.timeout(const Duration(seconds: 4));
+      runtime.removeListener(watchSuccess);
+
+      expect(bridge.turnPrompts, hasLength(2));
+      expect(bridge.turnPrompts.last, contains('原始问题'));
+      expect(bridge.turnPrompts.last, isNot(contains('新的草稿')));
+      expect(
+        runtime.messagesOf(owner).lastWhere((message) => message.isUser).text,
+        '原始问题',
+      );
+      expect(runtime.lastErrorMessage, isNull);
+      runtime.switchSession(other);
+      expect(runtime.lastErrorMessage, '另一条会话的提示');
+    });
+
     test('同一远端轮次续接正文和工具回执，只发送一次请求', () async {
       final bridge = await setUpBridge();
       addTearDown(bridge.close);

@@ -769,7 +769,46 @@ class OxChatRuntimeController extends ChangeNotifier {
   int _messageRevealEpoch = 0;
 
   int get messageRevealEpoch => _messageRevealEpoch;
-  String? lastErrorMessage;
+  final Map<String, ({String message, String? userMessageId})> _sessionErrors =
+      {};
+
+  String? get lastErrorMessage => _sessionErrors[activeSessionId]?.message;
+
+  set lastErrorMessage(String? message) {
+    if (message == null) {
+      _sessionErrors.remove(activeSessionId);
+    } else {
+      _setSessionError(activeSessionId, message);
+    }
+  }
+
+  void _setSessionError(String sessionId, String message, {String? userMessageId}) {
+    _sessionErrors[sessionId] = (message: message, userMessageId: userMessageId);
+  }
+
+  OxChatMessage? get retryableFailedMessage {
+    if (_activeOperationToken != null ||
+        _activeCompactToken != null ||
+        currentDraft.trim().isNotEmpty ||
+        pendingAttachments.isNotEmpty) {
+      return null;
+    }
+    final id = _sessionErrors[activeSessionId]?.userMessageId;
+    if (id == null) return null;
+    return messages
+        .where((row) =>
+            row.id == id &&
+            row.isUser &&
+            row.attachments.isEmpty &&
+            row.text.trim().isNotEmpty)
+        .firstOrNull;
+  }
+
+  Future<bool> resendFailedMessage() async {
+    final message = retryableFailedMessage;
+    if (message == null) return false;
+    return sendMessageWithActiveConfig(message.text);
+  }
   bool multiSelect = false;
   final Set<String> selectedIds = <String>{};
   final Map<String, String> _drafts = <String, String>{};
@@ -1241,6 +1280,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     sessions.removeWhere((s) => s.id == id);
     _sessionMessages.remove(id);
     _drafts.remove(id);
+    _sessionErrors.remove(id);
     // 会话被删除时一并清掉它的待发送附件引用（原文件按现有所有权保留）。
     _pendingAttachments.remove(id);
     // 会话被删除时一并清掉它在所有连接下的上下文与刷新序号。
@@ -1270,6 +1310,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     sessions.clear();
     _sessionMessages.clear();
     _drafts.clear();
+    _sessionErrors.clear();
     _pendingAttachments.clear();
     _harnessContexts.clear();
     _harnessContextSerial.clear();
@@ -2392,7 +2433,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     reply.deliveryState = 'failed';
     reply._closePendingToolResults();
     if (reply.text.isEmpty) reply.text = message;
-    lastErrorMessage = message;
+    _setSessionError(sessionId, message, userMessageId: reply.turnId);
     if (operation != null) {
       _releaseOperation(operation);
     } else {
@@ -2452,7 +2493,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       reply.deliveryState = 'failed';
     }
     if (reply.text.isEmpty) reply.text = message;
-    lastErrorMessage = message;
+    _setSessionError(sessionId, message);
     // 附件与草稿保留：失败后用户可直接重发。
     if (restoreAttachments != null && restoreAttachments.isNotEmpty) {
       _pendingAttachments[sessionId] = List<OxChatAttachment>.of(
@@ -2521,6 +2562,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final originSession = activeSession;
     final originSessionId = originSession.id;
+    _sessionErrors.remove(originSessionId);
     final toolContext = (
       agentId: originSession.agentId,
       sessionId: originSessionId,
@@ -2550,6 +2592,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       text: '',
       model: model?.trim() ?? '',
       deliveryState: 'streaming',
+      turnId: userMsg.id,
     );
     list.add(reply);
     _drafts.remove(originSessionId);
@@ -3074,9 +3117,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       streamingSessionId = null;
       _streamingTarget = null;
       phase = isActiveSession ? OxStreamPhase.error : OxStreamPhase.idle;
-      if (isActiveSession) {
-        lastErrorMessage = error;
-      }
+      _setSessionError(sessionId, error, userMessageId: reply.turnId);
     }
     _clearContentBlockBuffers();
     if (identical(_activeOperationToken, operation)) {
