@@ -745,6 +745,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   int _streamTokenCounter = 0;
   int? _activeStreamToken;
   String? highlightedMessageId;
+  int _messageRevealEpoch = 0;
+
+  int get messageRevealEpoch => _messageRevealEpoch;
   String? lastErrorMessage;
   bool multiSelect = false;
   final Set<String> selectedIds = <String>{};
@@ -3855,6 +3858,12 @@ class OxChatRuntimeController extends ChangeNotifier {
   void highlightMessage(String msgId) {
     highlightedMessageId = msgId;
     notifyListeners();
+  }
+
+  void revealMessage(String msgId) {
+    if (!messages.any((message) => message.id == msgId)) return;
+    _messageRevealEpoch += 1;
+    highlightMessage(msgId);
   }
 
   String exportMessages(OxExportFormat format, {bool selectedOnly = false}) {

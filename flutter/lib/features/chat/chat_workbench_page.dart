@@ -55,7 +55,7 @@ class ChatWorkbenchPage extends StatefulWidget {
 class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   late final OxChatRuntimeController _runtime;
   late final bool _ownsRuntime;
-  final ScrollController _scrollCtrl = ScrollController();
+  final ScrollController _scrollCtrl = ScrollController(keepScrollOffset: false);
   final FocusNode _inputFocusNode = FocusNode();
   late final TextEditingController _inputCtrl;
   final Set<String> _expandedThinking = <String>{};
@@ -73,6 +73,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   bool _scrollFollowScheduled = false;
   String? _lastLiveSessionId;
   String _boundSessionId = '';
+  int _lastRevealEpoch = 0;
+  ({String session, String message, int index})? _searchAnchor;
   ({
     String messageId,
     String sessionId,
@@ -101,6 +103,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           seedInitialDemo: false,
         );
     _boundSessionId = _runtime.activeSessionId;
+    _lastRevealEpoch = _runtime.messageRevealEpoch;
     _initialMessageIds.addAll(_runtime.messages.map((m) => m.id));
     _inputCtrl = TextEditingController(text: _runtime.currentDraft);
     _runtime.addListener(_onRuntimeTick);
@@ -111,6 +114,22 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   void _onRuntimeTick() {
     final sessionId = _runtime.activeSessionId;
+    if (_lastRevealEpoch != _runtime.messageRevealEpoch) {
+      _lastRevealEpoch = _runtime.messageRevealEpoch;
+      final message = _runtime.highlightedMessageId;
+      final index = _runtime.messages.indexWhere((row) => row.id == message);
+      if (message != null && index >= 0) {
+        setState(() {
+          _searchAnchor = (session: sessionId, message: message, index: index);
+          _scrolledAwayFromBottom = true;
+          _initialMessageIds.addAll(_runtime.messages.map((row) => row.id));
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _handleScroll();
+        });
+        return;
+      }
+    }
     final live = _streamingThisSession;
     final shouldFollow = live || _lastLiveSessionId == sessionId;
     _lastLiveSessionId = live ? sessionId : null;
@@ -313,7 +332,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _syncDraftInputOnSessionChange() {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
-    _scrolledAwayFromBottom = false;
+    if (_searchAnchor?.session != _boundSessionId) _searchAnchor = null;
+    _scrolledAwayFromBottom = _searchAnchor != null;
     _jumpFabExpanded = true;
     if (_runtime.messages.isNotEmpty) _scheduleFollowLatest();
     _initialMessageIds
@@ -335,17 +355,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   void _jumpToMessage(String msgId) {
-    final index = _runtime.messages.indexWhere((m) => m.id == msgId);
-    if (index == -1) return;
-    _runtime.highlightMessage(msgId);
+    _runtime.revealMessage(msgId);
     setState(() => _showSearch = false);
-    if (_scrollCtrl.hasClients) {
-      _scrollCtrl.animateTo(
-        (index * 160.0).clamp(0.0, _scrollCtrl.position.maxScrollExtent),
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOut,
-      );
-    }
   }
 
   void _setPendingQuote(OxChatMessage m) {
@@ -532,11 +543,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                 );
                               },
                             )
-                          : ListView.builder(
-                              controller: _scrollCtrl,
-                              keyboardDismissBehavior:
-                                  ScrollViewKeyboardDismissBehavior.onDrag,
-                              padding: EdgeInsets.fromLTRB(
+                          : _buildMessageList(
+                              t,
+                              msgs,
+                              EdgeInsets.fromLTRB(
                                 sp.pageHorizontal,
                                 0,
                                 sp.pageHorizontal,
@@ -547,42 +557,6 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                     (_pendingQuote != null ? 76 : 0) +
                                     (_resolveFollowUpAction() != null ? 52 : 0),
                               ),
-                              itemCount: msgs.length + 1,
-                              itemBuilder: (ctx, index) {
-                                if (index == 0) {
-                                  return _buildThreadHeader(
-                                    t,
-                                    hasMessages: true,
-                                  );
-                                }
-                                final msg = msgs[index - 1];
-                                final previous = index > 1 ? msgs[index - 2] : null;
-                                final prevSameSender = previous?.isUser == msg.isUser &&
-                                    (msg.isUser || previous?.modelLabel == msg.modelLabel);
-                                final item = _buildMessageItem(
-                                  t,
-                                  msg,
-                                  showSenderHeader: !prevSameSender,
-                                );
-                                final double turnGap =
-                                    switch (widget.providers.chatDensity) {
-                                      'compact' => 10.0,
-                                      'relaxed' => 22.0,
-                                      _ => 16.0,
-                                    };
-                                return RepaintBoundary(
-                                  child: Padding(
-                                    padding: EdgeInsets.only(bottom: turnGap),
-                                    child: _initialMessageIds.contains(msg.id)
-                                        ? item
-                                        : _ChatMessageEntrance(
-                                            key: ValueKey<String>(
-                                                'enter_${msg.id}'),
-                                            child: item,
-                                          ),
-                                  ),
-                                );
-                              },
                             ),
                       ),
                     ),
@@ -1080,6 +1054,87 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildMessageList(
+    OxThemeTokens tokens,
+    List<OxChatMessage> messages,
+    EdgeInsets padding,
+  ) {
+    Widget messageAt(BuildContext context, int index) {
+      if (index == 0) return _buildThreadHeader(tokens, hasMessages: true);
+      final message = messages[index - 1];
+      final previous = index > 1 ? messages[index - 2] : null;
+      final sameSender = previous?.isUser == message.isUser &&
+          (message.isUser || previous?.modelLabel == message.modelLabel);
+      final item = _buildMessageItem(tokens, message, showSenderHeader: !sameSender);
+      final gap = switch (widget.providers.chatDensity) {
+        'compact' => 10.0,
+        'relaxed' => 22.0,
+        _ => 16.0,
+      };
+      return RepaintBoundary(
+        child: Padding(
+          padding: EdgeInsets.only(bottom: gap),
+          child: _initialMessageIds.contains(message.id)
+              ? item
+              : _ChatMessageEntrance(
+                  key: ValueKey<String>('enter_${message.id}'),
+                  child: item,
+                ),
+        ),
+      );
+    }
+
+    final anchor = _searchAnchor;
+    final anchorIndex = anchor == null
+        ? -1
+        : (anchor.index < messages.length &&
+                  messages[anchor.index].id == anchor.message
+              ? anchor.index
+              : messages.indexWhere((message) => message.id == anchor.message));
+    if (anchorIndex < 0) {
+      return ListView.builder(
+        controller: _scrollCtrl,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: padding,
+        itemCount: messages.length + 1,
+        itemBuilder: messageAt,
+      );
+    }
+
+    // 命中行是零偏移处的首项，两边按滚动方向惰性布局。
+    const targetSliver = ValueKey('search-target');
+    return CustomScrollView(
+      key: ValueKey((_boundSessionId, _lastRevealEpoch)),
+      controller: _scrollCtrl,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      center: targetSliver,
+      semanticChildCount: messages.length + 1,
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.only(left: padding.left, right: padding.right),
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => messageAt(context, anchorIndex - index),
+              childCount: anchorIndex + 1,
+              semanticIndexCallback: (_, index) => anchorIndex - index,
+            ),
+          ),
+        ),
+        SliverPadding(
+          key: targetSliver,
+          padding: padding,
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => messageAt(context, anchorIndex + 1 + index),
+              childCount: messages.length - anchorIndex,
+              semanticIndexOffset: anchorIndex + 1,
+            ),
+          ),
+        ),
+      ],
     );
   }
 

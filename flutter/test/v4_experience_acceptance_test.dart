@@ -15,6 +15,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
+import 'package:orionekox/features/search/search_page.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,6 +66,64 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();
       providers.dispose();
+    });
+
+    testWidgets('全局搜索进入另一长会话并定位未挂载的消息', (tester) async {
+      final router = OxRouter();
+      final providers = OxAppProviders()
+        ..updateMotion(const OxMotionConfig(reduceMotion: true));
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(
+        MaterialApp(home: OxShell(router: router, providers: providers)),
+      );
+      await tester.pumpAndSettle();
+      final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage));
+      final runtime = chat.runtime!;
+      runtime.createSession('异高消息', agentId: 'ox');
+      final targetSession = runtime.activeSessionId;
+      const phrase = '搜索准确定位验收';
+      for (var i = 0; i < 90; i++) {
+        runtime.messages.add(OxChatMessage(
+          id: 'search-$i',
+          isUser: true,
+          text: i == 20
+              ? phrase
+              : List.filled(i.isEven ? 2 : 11, '普通条目 $i').join('\n'),
+        ));
+      }
+      runtime.createSession('当前会话', agentId: 'ox');
+      await tester.pumpAndSettle();
+
+      router.pushSubRoute(OxSubRouteId.search);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(of: find.byType(SearchPage), matching: find.byType(TextField)),
+        phrase,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(SearchPage),
+        matching: find.text('异高消息'),
+      ).first);
+      await tester.pumpAndSettle();
+
+      expect(runtime.activeSessionId, targetSession);
+      expect(runtime.highlightedMessageId, 'search-20');
+      expect(find.text(phrase).hitTestable(), findsOneWidget);
+      final list = find.descendant(
+        of: find.byType(ChatWorkbenchPage),
+        matching: find.byType(Scrollable),
+      ).first;
+      tester.state<ScrollableState>(list).position.jumpTo(-360);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('普通条目 19').hitTestable(), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('chat_scroll_to_latest_fab')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('普通条目 89').hitTestable(), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('终端打开期间收到流式回复，返回时仍定位原工具卡', (tester) async {
@@ -197,6 +256,46 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();
       providers.dispose();
+    });
+
+    testWidgets('会话内搜索反复打开同一条消息都能定位', (tester) async {
+      final providers = OxAppProviders();
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        seedInitialDemo: false,
+      );
+      addTearDown(providers.dispose);
+      addTearDown(runtime.dispose);
+      const phrase = '定位会话内的消息';
+      for (var i = 0; i < 40; i++) {
+        runtime.messages.add(OxChatMessage(
+          id: 'local-search-$i',
+          isUser: true,
+          text: i == 8 ? phrase : List.filled(i.isEven ? 2 : 8, '消息 $i').join('\n'),
+        ));
+      }
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: providers.themeController,
+            child: ChatWorkbenchPage(providers: providers, runtime: runtime),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await tester.tap(find.text('搜索'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, phrase);
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('点击跳转定位'));
+        await tester.pumpAndSettle();
+        expect(find.text(phrase).hitTestable(), findsOneWidget);
+        final list = find.byType(Scrollable).first;
+        tester.state<ScrollableState>(list).position.jumpTo(720);
+        await tester.pumpAndSettle();
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
     });
   });
 

@@ -2707,7 +2707,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 if (hit.sessionId.isNotEmpty) {
                   _chatRuntime.switchSession(hit.sessionId);
                   if (hit.messageId.isNotEmpty) {
-                    _chatRuntime.highlightMessage(hit.messageId);
+                    _chatRuntime.revealMessage(hit.messageId);
                   }
                 }
                 widget.router.switchTab(OxMainTab.chat);
