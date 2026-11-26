@@ -189,6 +189,40 @@ void main() {
       expect((bodies[3]['messages'] as List).last['content'], '找到目录记录');
     });
 
+    test('从不调用的 Agent 可以聊天，Provider 要求调用时仍按 Agent 设置执行', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final owners = <String>[];
+      final h = await createHarness((request, index, body) async {
+        bodies.add(body);
+        await replyToTurn(request, index, body);
+      });
+      final p = h.providers.providers.singleWhere((p) => p.id == 'p_test');
+      h.providers.upsertProvider(p.copyWith(toolChoice: 'required'));
+      final first = h.providers.activeAgentById('agent_a')!;
+      h.providers.upsertAgent(first.copyWith(toolPolicy: 'never'));
+      h.providers.ensureBuiltinTools();
+      register(h.providers, OxToolPolicy.auto, owners);
+
+      expect(await h.runtime.sendMessageWithActiveConfig('查目录'), isTrue);
+      expect(owners, isEmpty);
+      expect(h.runtime.messages.last.text, '已处理');
+      expect(h.runtime.messages.last.toolChain.single.resolvedOutcome,
+          OxToolCallOutcome.rejected);
+      for (final body in bodies) {
+        expect(body, isNot(contains('tools')));
+        expect(body['tool_choice'], isNot('required'));
+        final messages = body['messages'] as List;
+        expect(messages.where((m) => m['role'] == 'system').map((m) => m['content']).join(),
+            isNot(contains('`$toolName`')));
+      }
+
+      h.providers.upsertAgent(second);
+      h.runtime.createSession('有工具的对话', agentId: second.id);
+      expect(await h.runtime.sendMessageWithActiveConfig('查目录'), isTrue);
+      expect(owners, [second.id]);
+      expect(bodies.last['tool_choice'], 'required');
+    });
+
     test('审批期间停用后再次检查发起 Agent，本轮回传拒绝结果', () async {
       final owners = <String>[];
       final continuation = Completer<Map<String, dynamic>>();

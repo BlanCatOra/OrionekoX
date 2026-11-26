@@ -176,6 +176,29 @@ void main() {
     expect(ask.needsConfirmation, isTrue);
   });
 
+  testWidgets('从不调用时保留逐项开关，恢复自动后继续使用原设置', (tester) async {
+    app.upsertAgent(a.copyWith(toolPolicy: 'never', disabledTools: {'memory_add'}));
+    await tester.pumpWidget(MaterialApp(
+      home: OxThemeHost(
+        controller: app.themeController,
+        child: AgentWorkspacePage(providers: app),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await open(tester);
+    expect(tester.widget<OxSwitch>(toggle('memory_search')).value, isFalse);
+    expect(tester.widget<OxSwitch>(toggle('memory_search')).onChanged, isNull);
+    expect(app.buildAgentOxMdContext(app.activeAgentById(a.id)!), isEmpty);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final saved = app.activeAgentById(a.id)!;
+    expect(saved.disabledTools, {'memory_add'});
+    app.upsertAgent(saved.copyWith(toolPolicy: 'auto'));
+    final available = app.buildAgentOxMdContext(app.activeAgentById(a.id)!);
+    expect(available, contains('`memory_search`'));
+    expect(available, isNot(contains('`memory_add`')));
+  });
+
   test('两个编辑器逐工具合并并独立恢复，归档与已删除的 Agent 都不能重新保存', () async {
     final edits = await Future.wait([
       app.saveAgentProfile(a, a.copyWith(disabledTools: {'memory_search'})),

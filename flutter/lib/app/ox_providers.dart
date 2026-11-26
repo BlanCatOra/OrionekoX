@@ -218,12 +218,12 @@ class OxProviderConfig {
         if (part.trim().isNotEmpty) part.trim(),
     ];
     final explicitChoice = toolChoice.trim().toLowerCase();
-    final resolvedToolChoice =
-        (explicitChoice.isNotEmpty && explicitChoice != 'auto')
-        ? explicitChoice
-        : (agentToolPolicy == 'always'
-              ? 'required'
-              : (agentToolPolicy == 'never' ? 'none' : 'auto'));
+    final resolvedToolChoice = switch (agentToolPolicy) {
+      'never' => 'none',
+      _ when explicitChoice.isNotEmpty && explicitChoice != 'auto' => explicitChoice,
+      'always' => 'required',
+      _ => 'auto',
+    };
     return OxProviderRequestOptions(
       temperature: temperature,
       topP: topP,
@@ -554,6 +554,8 @@ class OxAgentSummary {
   /// 工具策略：auto / always / never，与原生编辑器一致。
   final String toolPolicy;
 
+  bool get allowsAppToolCalls => toolPolicy != 'never';
+
   /// 这个 Agent 是否走宿主桥接。
   bool get usesHarness => harness != oxHarnessApiBackend;
 
@@ -854,6 +856,7 @@ class OxAppProviders extends ChangeNotifier {
         return legacyMemory ? null : '发起调用的 Agent 已不可用';
       }
       if (agent.archived) return 'Agent 已归档，无法调用工具';
+      if (!agent.allowsAppToolCalls) return '此 Agent 的工具策略为「从不调用」';
       return agent.disabledTools.contains(name)
           ? '此 Agent 已停用工具：$name'
           : null;
@@ -1156,6 +1159,7 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   String buildAgentOxMdContext(OxAgentSummary agent) {
+    if (!agent.allowsAppToolCalls) return '';
     return OxBuiltinTools.buildOxMdContext(
       registry: toolRegistry,
       disabledTools: agent.disabledTools,
@@ -1172,7 +1176,7 @@ class OxAppProviders extends ChangeNotifier {
     final variables = promptVariablesForAgent(agent);
     // 日期用于更新当轮上下文，避免自然跨日时重建原生会话。
     if (keepDateVariable) variables.remove('{{current_date}}');
-    final localTools = _builtinToolsEnabled && !agentUsesHarness(agent)
+    final localTools = _builtinToolsEnabled && agent.allowsAppToolCalls && !agentUsesHarness(agent)
         ? toolRegistry.availableTo(agent.disabledTools)
         : const <OxToolSpec>[];
     final hasDesktopTools = localTools.any(

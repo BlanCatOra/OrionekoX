@@ -373,8 +373,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     final lockReason = switch ((tool.enabled, tool.policy)) {
       (false, _) => '全局已停用',
       (_, OxToolPolicy.deny) => '全局策略禁止使用',
-      _ when harnessMemory && widget.agent?.toolPolicy == 'never' =>
-        '此 Agent 的工具策略禁止共享记忆',
+      _ when widget.agent?.allowsAppToolCalls == false => '此 Agent 已设为「从不调用」',
       (_, OxToolPolicy.ask) when harnessMemory => '全局要求逐次确认，无法自动共享记忆',
       _ => null,
     };

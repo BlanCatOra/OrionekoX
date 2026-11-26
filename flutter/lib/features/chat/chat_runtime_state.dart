@@ -1861,7 +1861,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
 
       final registry = providersState.toolRegistry;
-      if (liveAgent.toolPolicy == 'never' ||
+      if (!liveAgent.allowsAppToolCalls ||
           liveAgent.disabledTools.contains('memory_search') ||
           (registry.byName('memory_search') != null &&
               (registry.denyReason('memory_search') != null ||
@@ -3512,7 +3512,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   List<Map<String, dynamic>> _toolDeclarations(String agentId) {
     final providers = _appProviders;
     final agent = providers?.activeAgentById(agentId);
-    if (providers == null || agent == null) return const [];
+    if (providers == null || agent == null || !agent.allowsAppToolCalls) {
+      return const [];
+    }
     return <Map<String, dynamic>>[
       for (final t in providers.toolRegistry.availableTo(agent.disabledTools))
         <String, dynamic>{
