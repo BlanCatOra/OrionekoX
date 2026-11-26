@@ -3,14 +3,14 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 void main() {
   group('终态枚举', () {
-    test('七种终态齐全', () {
-      expect(OxToolCallOutcome.values.length, 7);
+    test('工具状态的标签可以区分无回执与失败', () {
       expect(OxToolCallOutcome.pending.label, '等待结果');
       expect(OxToolCallOutcome.success.label, '成功');
       expect(OxToolCallOutcome.failed.label, '失败');
       expect(OxToolCallOutcome.rejected.label, '已拒绝');
       expect(OxToolCallOutcome.cancelled.label, '已取消');
       expect(OxToolCallOutcome.timeout.label, '超时');
+      expect(OxToolCallOutcome.unconfirmed.label, '未收到结果');
       expect(OxToolCallOutcome.late.label, '晚回');
     });
 
@@ -31,11 +31,16 @@ void main() {
           reason: '晚回只是来晚了，不是失败');
       expect(OxToolCallOutcome.success.isFailure, isFalse);
       expect(OxToolCallOutcome.pending.isFailure, isFalse);
+      expect(OxToolCallOutcome.unconfirmed.isFailure, isFalse);
     });
 
     test('fromKey 还原，未知回退 pending', () {
       expect(OxToolCallOutcome.fromKey('rejected'), OxToolCallOutcome.rejected);
       expect(OxToolCallOutcome.fromKey('timeout'), OxToolCallOutcome.timeout);
+      expect(
+        OxToolCallOutcome.fromKey('unconfirmed'),
+        OxToolCallOutcome.unconfirmed,
+      );
       expect(OxToolCallOutcome.fromKey('乱写'), OxToolCallOutcome.pending);
       expect(OxToolCallOutcome.fromKey(null), OxToolCallOutcome.pending);
     });

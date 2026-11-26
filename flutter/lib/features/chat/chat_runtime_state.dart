@@ -150,6 +150,9 @@ enum OxToolCallOutcome {
   /// 超时。
   timeout('超时'),
 
+  /// 轮次已经结束，桥接未返回此调用的结果。
+  unconfirmed('未收到结果'),
+
   /// 结果在本轮结束后才到达。
   late('晚回');
 
@@ -502,6 +505,15 @@ class OxChatMessage {
   /// 最终回复轮的签名内容块快照（Anthropic `thinking`+`signature` / Gemini `thoughtSignature`）。
   final List<Map<String, dynamic>> replayContentBlocks;
 
+  void _closePendingToolResults() {
+    for (var i = 0; i < toolChain.length; i++) {
+      final trace = toolChain[i];
+      if (trace.resolvedOutcome == OxToolCallOutcome.pending) {
+        toolChain[i] = trace.copyWith(outcome: OxToolCallOutcome.unconfirmed);
+      }
+    }
+  }
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'isUser': isUser,
@@ -543,7 +555,7 @@ class OxChatMessage {
         oxHarnessSupports(backend)) {
       approval = null;
     }
-    return OxChatMessage(
+    final message = OxChatMessage(
       id: json['id'] as String? ?? '',
       isUser: json['isUser'] as bool? ?? false,
       text: json['text'] as String? ?? '',
@@ -591,6 +603,8 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
+    if (oxHarnessSupports(backend)) message._closePendingToolResults();
+    return message;
   }
 }
 
@@ -1917,12 +1931,15 @@ class OxChatRuntimeController extends ChangeNotifier {
               ? -1
               : reply.toolChain.lastIndexWhere(
                   (trace) =>
-                      trace.callId == callId && trace.outputSummary.isEmpty,
+                      trace.callId == callId &&
+                      trace.resolvedOutcome == OxToolCallOutcome.pending,
                 );
           if (index < 0 && callId.isEmpty) {
             // 只有结果本身没有标识时才退回「同名且尚无结果」。
             index = reply.toolChain.lastIndexWhere(
-              (trace) => trace.toolName == name && trace.outputSummary.isEmpty,
+              (trace) =>
+                  trace.toolName == name &&
+                  trace.resolvedOutcome == OxToolCallOutcome.pending,
             );
           }
           if (index >= 0) {
@@ -1991,6 +2008,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
           reply.nativeSession = native;
           reply.deliveryState = 'sent';
+          reply._closePendingToolResults();
           _lastHarnessStatus = null;
           _clearHarnessTurn(reqToken);
           _persistSafely();
@@ -2354,6 +2372,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     if (reply.deliveryState != 'streaming') return;
     reply.deliveryState = 'failed';
+    reply._closePendingToolResults();
     if (reply.text.isEmpty) reply.text = message;
     lastErrorMessage = message;
     if (operation != null) {

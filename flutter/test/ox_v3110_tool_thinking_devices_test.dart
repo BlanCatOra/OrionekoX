@@ -11,6 +11,42 @@ import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 
 void main() {
   group('v3.11.0 多步工具时间轴与展开、长思考全屏阅读及设备页大字零溢出回归', () {
+    testWidgets('断流后的工具卡显示未收到结果', (tester) async {
+      final message = OxChatMessage(
+        id: 'incomplete-tool',
+        isUser: false,
+        text: '已收到的正文',
+        deliveryState: 'interrupted',
+        toolChain: const [
+          OxToolCallTrace(
+            id: 'call1',
+            toolName: 'shell_exec',
+            argsSummary: '{}',
+            outputSummary: '',
+            durationMs: 0,
+            success: false,
+            outcome: OxToolCallOutcome.unconfirmed,
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxToolCallCard(
+              message: message,
+              expanded: false,
+              highlighted: false,
+              onToggle: () {},
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('未收到结果'), findsOneWidget);
+      expect(find.text('执行中'), findsNothing);
+      expect(find.text('已完成'), findsNothing);
+    });
+
     testWidgets('流式追加工具步骤时保留当前展开的结果', (tester) async {
       final output = List.generate(10, (index) => '输出 ${index + 1}').join('\n');
       final message = OxChatMessage(

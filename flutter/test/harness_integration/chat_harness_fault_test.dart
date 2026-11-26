@@ -122,6 +122,16 @@ class _FaultBridge {
         })}\n',
       );
       await request.response.flush();
+      if (truncate || holdStream) {
+        request.response.writeln(jsonEncode(<String, dynamic>{
+          'type': 'tool_call',
+          'session_id': sessionId,
+          'id': 'call1',
+          'name': 'read',
+          'arguments': '{}',
+        }));
+        await request.response.flush();
+      }
       if (holdStream) await release.future;
       if (truncate) {
         await request.response.close();
@@ -295,7 +305,7 @@ void main() {
       await bridge.close();
     });
 
-    test('done 之前断流按失败上报', () async {
+    test('断流后保留正文并结束未收到结果的工具卡', () async {
       final bridge = await setUpBridge();
       bridge.truncate = true;
 
@@ -305,7 +315,39 @@ void main() {
       final reply = runtime.messages.firstWhere((m) => !m.isUser);
       expect(reply.deliveryState, 'failed');
       expect(reply.text, '首段');
+      expect(
+        reply.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.unconfirmed,
+      );
+      expect(reply.harnessEvents.single['id'], 'call1');
       await bridge.close();
+    });
+
+    test('重启时恢复正文和未收到结果的工具状态', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.holdStream = true;
+
+      await runtime.sendMessageWithActiveConfig('正在执行工具');
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.toolChain.single.resolvedOutcome, OxToolCallOutcome.pending);
+      runtime.checkpointActiveReply();
+
+      final restored = OxChatRuntimeController(
+        appProviders: providers,
+        persistence: providers.persistence,
+        seedInitialDemo: false,
+      );
+      addTearDown(restored.dispose);
+      final snapshot = restored.messages.firstWhere((m) => !m.isUser);
+      expect(snapshot.deliveryState, 'interrupted');
+      expect(snapshot.text, '首段');
+      expect(
+        snapshot.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.unconfirmed,
+      );
+      expect(reply.toolChain.single.resolvedOutcome, OxToolCallOutcome.pending);
     });
 
     test('error 事件按失败上报', () async {

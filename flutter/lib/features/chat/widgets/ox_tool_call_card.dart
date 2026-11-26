@@ -196,6 +196,7 @@ OxBadgeTone oxToolOutcomeTone(OxToolCallOutcome outcome) => switch (outcome) {
   OxToolCallOutcome.pending => OxBadgeTone.accent,
   OxToolCallOutcome.success => OxBadgeTone.success,
   OxToolCallOutcome.late => OxBadgeTone.neutral,
+  OxToolCallOutcome.unconfirmed => OxBadgeTone.warning,
   _ => OxBadgeTone.danger,
 };
 
@@ -204,6 +205,7 @@ Color oxToolOutcomeColor(OxToolCallOutcome outcome, OxColorTokens colors) =>
       OxToolCallOutcome.pending => colors.brandPrimary,
       OxToolCallOutcome.success => colors.statusSuccess,
       OxToolCallOutcome.late => colors.contentSecondary,
+      OxToolCallOutcome.unconfirmed => colors.statusWarning,
       _ => colors.statusError,
     };
 
@@ -259,6 +261,9 @@ class OxToolCallCard extends StatelessWidget {
         .where((s) => s.resolvedOutcome.isTerminal)
         .length;
     final allDone = resolvedCount == steps.length;
+    final hasUnconfirmed = steps.any(
+      (s) => s.resolvedOutcome == OxToolCallOutcome.unconfirmed,
+    );
     final totalDurationMs = steps.fold<int>(0, (sum, s) => sum + s.durationMs);
 
     final firstFailure = hasFailure
@@ -276,6 +281,10 @@ class OxToolCallCard extends StatelessWidget {
       statusLabel = firstFailure.resolvedOutcome.label;
       statusColor = c.statusError;
       statusGlyph = Icons.error_outline_rounded;
+    } else if (allDone && hasUnconfirmed) {
+      statusLabel = OxToolCallOutcome.unconfirmed.label;
+      statusColor = c.statusWarning;
+      statusGlyph = Icons.help_outline_rounded;
     } else if (allDone) {
       statusLabel = '已完成';
       statusColor = c.statusSuccess;
@@ -600,11 +609,11 @@ class OxToolCallCard extends StatelessWidget {
       ),
       alignment: Alignment.center,
       child: Icon(
-        outcome.isFailure
-            ? Icons.close_rounded
-            : (outcome == OxToolCallOutcome.pending
-                  ? Icons.more_horiz_rounded
-                  : Icons.check_rounded),
+        switch (outcome) {
+          OxToolCallOutcome.pending => Icons.more_horiz_rounded,
+          OxToolCallOutcome.unconfirmed => Icons.question_mark_rounded,
+          _ => outcome.isFailure ? Icons.close_rounded : Icons.check_rounded,
+        },
         size: 12,
         color: stepColor,
       ),

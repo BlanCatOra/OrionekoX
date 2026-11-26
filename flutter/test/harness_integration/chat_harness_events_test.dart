@@ -522,6 +522,47 @@ void main() {
       expect(chain[0].outputSummary, '第一次');
       expect(chain[1].outputSummary, '第二次');
     });
+
+    test('空结果保持成功，重复结果不能覆盖已完成的调用', () async {
+      bridge.events = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'type': 'tool_call',
+          'id': 'dup',
+          'name': 'echo',
+          'arguments': '{}',
+        },
+        <String, dynamic>{
+          'type': 'tool_result',
+          'id': 'dup',
+          'name': 'echo',
+          'content': '',
+          'is_error': false,
+        },
+        <String, dynamic>{
+          'type': 'tool_result',
+          'id': 'dup',
+          'name': 'echo',
+          'content': '重复结果',
+          'is_error': true,
+        },
+        <String, dynamic>{
+          'type': 'tool_call',
+          'id': 'awaiting',
+          'name': 'echo',
+          'arguments': '{}',
+        },
+      ];
+      await runtime.sendMessageWithActiveConfig('问');
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+
+      final chain = replyOf().toolChain;
+      expect(chain, hasLength(3));
+      expect(chain[0].resolvedOutcome, OxToolCallOutcome.success);
+      expect(chain[0].outputSummary, isEmpty);
+      expect(chain[1].resolvedOutcome, OxToolCallOutcome.late);
+      expect(chain[1].outputSummary, '重复结果');
+      expect(chain[2].resolvedOutcome, OxToolCallOutcome.unconfirmed);
+    });
   });
 
   group('单一终态', () {
