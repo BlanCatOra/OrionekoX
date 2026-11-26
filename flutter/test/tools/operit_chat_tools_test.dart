@@ -101,6 +101,14 @@ exports.convert = function (args) { return {centimetres: args.value * 100}; };
       expect(providers.toolRegistry.tools, hasLength(1));
       final spec = providers.toolRegistry.tools.single;
       expect(spec.policy, OxToolPolicy.ask);
+      final invalid = await providers.toolExecutor.execute(
+        callId: 'invalid-parameter',
+        toolName: spec.name,
+        arguments: {'value': '2.5'},
+        confirmed: true,
+      );
+      expect(invalid.error, contains('参数「value」需要数字'));
+      expect(calls, 0);
       providers.upsertProvider(
         OxProviderConfig(
           id: 'fixture',

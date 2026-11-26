@@ -92,10 +92,6 @@ class OxOperitChatTools {
         .where((tool) => tool.name == name && !tool.advice)
         .firstOrNull;
     if (tool == null) throw const FormatException('工具已移除');
-    final missing = spec.requiredParameters
-        .where((field) => args[field] == null)
-        .toList();
-    if (missing.isNotEmpty) throw FormatException('缺少参数：${missing.join('、')}');
     return OxOperitScriptRunner(store).run(saved, tool, args);
   }
 }

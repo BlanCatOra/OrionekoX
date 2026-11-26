@@ -28,13 +28,14 @@ class OxOperitScriptRunner {
     OxOperitTool tool,
     Map<String, dynamic> arguments,
   ) async {
-    if (!canRun(installed, tool) ||
-        !installed.package.tools.any(
-          (item) => item.name == tool.name && !item.advice,
-        )) {
+    final registered = installed.package.tools
+        .where((item) => item.name == tool.name && !item.advice)
+        .firstOrNull;
+    if (registered == null || !canRun(installed, registered)) {
       throw const FormatException('工具清单没有可执行的同名工具');
     }
-    final parts = tool.name.split(':');
+    _validateArguments(registered, arguments);
+    final parts = registered.name.split(':');
     final bytes = await store.readSource(installed);
     final subpackage = parts.length == 1
         ? null
@@ -61,6 +62,41 @@ class OxOperitScriptRunner {
       throw FormatException(error.message ?? 'Operit 工具执行失败');
     } on MissingPluginException {
       throw const FormatException('当前设备没有 Operit 执行环境');
+    }
+  }
+
+  static void _validateArguments(
+    OxOperitTool tool,
+    Map<String, dynamic> arguments,
+  ) {
+    final required = tool.inputSchema['required'];
+    if (required is List) {
+      final missing = required.whereType<String>().where(
+        (name) => arguments[name] == null,
+      );
+      if (missing.isNotEmpty) {
+        throw FormatException('缺少参数：${missing.join('、')}');
+      }
+    }
+    final properties = tool.inputSchema['properties'];
+    if (properties is! Map) return;
+    for (final entry in arguments.entries) {
+      final property = properties[entry.key];
+      if (property is! Map) continue;
+      final value = entry.value;
+      final expected = switch (property['type']) {
+        'string' when value is! String => '字符串',
+        'boolean' when value is! bool => '布尔值',
+        'object' when value is! Map<String, dynamic> => 'JSON 对象',
+        'array' when value is! List => '数组',
+        'number' when value is! num || !value.isFinite => '数字',
+        'integer' when value is! num || !value.isFinite || value % 1 != 0 =>
+          '整数',
+        _ => null,
+      };
+      if (expected != null) {
+        throw FormatException('参数「${entry.key}」需要$expected');
+      }
     }
   }
 }

@@ -106,4 +106,78 @@ exports.convert = ({value}) => value * 100;
     );
     expect(calls, 1);
   });
+
+  test('试运行按已保存清单验证必填字段和 JSON 类型', () async {
+    await source.writeAsString('''
+/* METADATA
+{"name":"units","tools":[{"name":"convert","parameters":[
+  {"name":"quantity","type":"integer","required":true},
+  {"name":"scale","type":"number"},
+  {"name":"label","type":"string"},
+  {"name":"round","type":"boolean"},
+  {"name":"options","type":"object"},
+  {"name":"values","type":"array"},
+  {"name":"extension"}
+]}]}
+*/
+exports.convert = (args) => args.quantity;
+''');
+    await store.install(await store.prepare(selected()));
+    final saved = (await store.list()).single;
+    final tool = saved.package.tools.single;
+    final runner = OxOperitScriptRunner(store);
+    const channel = MethodChannel('orionekox/operit_script');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      calls++;
+      return '2';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await expectLater(
+      runner.run(saved, tool, const {}),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          contains('缺少参数：quantity'),
+        ),
+      ),
+    );
+    for (final (name, value, expected) in <(String, Object, String)>[
+      ('quantity', 2.5, '整数'),
+      ('scale', '2', '数字'),
+      ('label', 2, '字符串'),
+      ('round', 'true', '布尔值'),
+      ('options', [], 'JSON 对象'),
+      ('values', {}, '数组'),
+    ]) {
+      await expectLater(
+        runner.run(saved, tool, {'quantity': 2, name: value}),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            '参数「$name」需要$expected',
+          ),
+        ),
+      );
+    }
+    expect(calls, 0);
+    expect(
+      await runner.run(saved, tool, {
+        'quantity': 2.0,
+        'scale': 0.5,
+        'label': 'sample',
+        'round': false,
+        'options': <String, dynamic>{},
+        'values': const [],
+        'extension': null,
+      }),
+      '2',
+    );
+    expect(calls, 1);
+  });
 }
