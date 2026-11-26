@@ -182,6 +182,7 @@ kotlin {
 dependencies {
     implementation(project(":terminalnative"))
     implementation("org.hjson:hjson:3.1.0")
+    implementation("org.mozilla:rhino:1.7.15.1")
 }
 
 flutter {

@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_script_runner.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -29,6 +32,7 @@ class ToolExecutionChainPage extends StatefulWidget {
 class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   _ToolViewTab _viewTab = _ToolViewTab.builtin;
   bool _readingOperitPackage = false;
+  bool _runningOperitTool = false;
   OxOperitPackageStore? _operitStore;
   Future<List<OxInstalledOperitPackage>>? _operitPackages;
 
@@ -448,6 +452,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   Future<bool> _showOperitPackage(
     OxOperitToolPackage package, {
     String? action,
+    OxInstalledOperitPackage? runnable,
   }) async {
       final t = OxThemeScope.of(context);
       return await OxSheet.show<bool>(
@@ -480,6 +485,13 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                           maxLines: 3, overflow: TextOverflow.ellipsis),
                     if (tool.parameters.isNotEmpty)
                       Text(tool.parameters.join(' · '), style: t.typography.bodyMuted),
+                    if (runnable != null && !tool.advice)
+                      OxButton(
+                        label: '试运行',
+                        tone: OxButtonTone.secondary,
+                        size: OxButtonSize.compact,
+                        onPressed: () => _tryOperitTool(sheetContext, runnable, tool),
+                      ),
                   ],
                 ),
               ),
@@ -489,7 +501,12 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   }
 
   Future<void> _openSavedOperitPackage(OxInstalledOperitPackage installed) async {
-    if (!await _showOperitPackage(installed.package, action: '移除工具包') || !mounted) return;
+    final canRun = Theme.of(context).platform == TargetPlatform.android &&
+        installed.filename.toLowerCase().endsWith('.js');
+    if (!await _showOperitPackage(installed.package, action: '移除工具包',
+          runnable: canRun ? installed : null) || !mounted) {
+      return;
+    }
     if (!await OxDialog.confirm(context, title: '移除工具包',
           message: installed.package.name, confirmLabel: '移除', destructive: true) || !mounted) {
       return;
@@ -502,6 +519,42 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         setState(() => _operitPackages = _operitStore!.list());
         OxToast.show(context, '工具包已更改，请重试');
       }
+    }
+  }
+
+  Future<void> _tryOperitTool(
+    BuildContext sheetContext,
+    OxInstalledOperitPackage installed,
+    OxOperitTool tool,
+  ) async {
+    if (_runningOperitTool) return;
+    _runningOperitTool = true;
+    try {
+      final raw = await OxDialog.prompt(
+        sheetContext,
+        title: tool.name,
+        label: '参数 JSON',
+        initialValue: '{}',
+        confirmLabel: '运行',
+      );
+      if (raw == null || !sheetContext.mounted) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('参数需要是 JSON 对象');
+      }
+      final output = await OxOperitScriptRunner(_operitStore!).run(installed, tool, decoded);
+      if (!sheetContext.mounted) return;
+      await OxSheet.show<void>(sheetContext, title: '工具结果', child: SelectableText(output));
+    } on FormatException catch (error) {
+      if (sheetContext.mounted) {
+        await OxSheet.show<void>(sheetContext, title: '运行失败', child: Text(error.message));
+      }
+    } on Exception {
+      if (sheetContext.mounted) {
+        await OxSheet.show<void>(sheetContext, title: '运行失败', child: const Text('无法运行所选工具'));
+      }
+    } finally {
+      _runningOperitTool = false;
     }
   }
 

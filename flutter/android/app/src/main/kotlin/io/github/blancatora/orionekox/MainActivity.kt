@@ -19,6 +19,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.github.blancatora.orionekox.runtime.OxContainerRuntime
 import io.github.blancatora.orionekox.runtime.OxDeviceDiscoveryRuntime
 import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
+import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
 import io.github.blancatora.orionekox.runtime.OxVaultRuntime
 import org.telegram.ox.terminalnative.TerminalPty
 import java.io.File
@@ -137,6 +138,11 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             picker.handle(call, result)
         }
+        val operitScripts = OxOperitScriptRuntime(applicationContext)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            OxOperitScriptRuntime.CHANNEL,
+        ).setMethodCallHandler(operitScripts::handle)
 
         // AndroidKeyStore AES-GCM 凭据加密桥接。
         vaultRuntime?.release()
