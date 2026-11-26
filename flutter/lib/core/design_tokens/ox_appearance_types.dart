@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_motion/ox_motion.dart' show OxMotionConfig;
 
 import 'ox_skin_document.dart';
 import 'ox_themes.dart';
@@ -211,6 +212,19 @@ class OxAppearanceConfig {
   final double motionScale;
   final Map<String, dynamic> extensions;
 
+  OxMotionConfig motionConfig({bool hapticsEnabled = true}) => OxMotionConfig(
+    enabled: motionEnabled,
+    reduceMotion: reduceMotion,
+    durationScale: motionScale,
+    hapticsEnabled: hapticsEnabled,
+  );
+
+  OxAppearanceConfig withMotion(OxMotionConfig motion) => copyWith(
+    motionEnabled: motion.enabled,
+    reduceMotion: motion.reduceMotion,
+    motionScale: motion.durationScale,
+  );
+
   OxAppearanceConfig copyWith({
     double? customRadius,
     double? customSpacingScale,
@@ -359,6 +373,7 @@ class OxAppearanceConfig {
     final tierName = json['glassTier']?.toString() ?? '';
     final shaderName = json['shader']?.toString() ?? '';
     final rawExt = json['extensions'];
+    final motionScale = _numDouble(json['motionScale'], defaults.motionScale);
     final parsedExt = rawExt is Map
         ? <String, dynamic>{
             for (final e in rawExt.entries) e.key.toString(): e.value,
@@ -462,10 +477,9 @@ class OxAppearanceConfig {
       reduceMotion: json['reduceMotion'] is bool
           ? json['reduceMotion'] as bool
           : defaults.reduceMotion,
-      motionScale: _numDouble(
-        json['motionScale'],
-        defaults.motionScale,
-      ).clamp(0.5, 2.0),
+      motionScale: motionScale.isFinite && motionScale >= 0
+          ? motionScale
+          : defaults.motionScale,
       extensions: Map<String, dynamic>.unmodifiable(
         OxSkinMerger.deepCopyMap(parsedExt),
       ),

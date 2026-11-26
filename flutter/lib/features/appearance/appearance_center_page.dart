@@ -98,6 +98,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       _savedSnapshot = svc.effectiveSaved(
         fallbackVariant: widget.themeController.value,
         fallbackFontScale: widget.initialFontScale,
+        fallbackMotion: widget.providers?.motion ?? const OxMotionConfig(),
       );
     }
 
@@ -273,13 +274,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     });
     widget.onFontScaleChanged?.call(committed.config.fontScale);
     widget.onConfigCommitted?.call(committed.config);
-    widget.onMotionChanged?.call(
-      OxMotionConfig(
-        enabled: committed.config.motionEnabled,
-        durationScale: committed.config.motionScale,
-        reduceMotion: committed.config.reduceMotion,
-      ),
-    );
+    widget.onMotionChanged?.call(_motionFor(committed.config));
     OxToast.show(toastContext, '外观方案已生效');
   }
 
@@ -329,8 +324,12 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     });
     widget.onFontScaleChanged?.call(fresh.config.fontScale);
     widget.onConfigCommitted?.call(fresh.config);
-    widget.onMotionChanged?.call(const OxMotionConfig());
+    widget.onMotionChanged?.call(_motionFor(fresh.config));
   }
+
+  OxMotionConfig _motionFor(OxAppearanceConfig config) => config.motionConfig(
+    hapticsEnabled: widget.providers?.motion.hapticsEnabled ?? true,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -339,11 +338,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       baseVariant: _draftVariant,
       draftDocument: _draftDocument,
     );
-    final previewMotion = OxMotionConfig(
-      enabled: _draftConfig.motionEnabled,
-      durationScale: _draftConfig.motionScale,
-      reduceMotion: _draftConfig.reduceMotion,
-    );
+    final previewMotion = _motionFor(_draftConfig);
 
     final overlayStyle = previewTokens.brightness == Brightness.dark
         ? SystemUiOverlayStyle.light

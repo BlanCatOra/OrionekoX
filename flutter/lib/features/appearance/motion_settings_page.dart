@@ -76,7 +76,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
   void _apply(OxMotionConfig next) {
     final providers = widget.providers;
     if (providers != null) {
-      providers.updateMotion(next);
+      if (!providers.updateMotion(next)) OxToast.show(context, '动效设置保存失败');
       return;
     }
     setState(() => _demo = next);

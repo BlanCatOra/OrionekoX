@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
@@ -765,6 +766,7 @@ class OxAppProviders extends ChangeNotifier {
   final OxPersistenceService? persistence;
 
   bool _disposed = false;
+  bool _suppressThemeSave = false;
   String? _lastCredentialError;
 
   /// 最近一次凭据加解密、密文校验或持久化失败原因；正常时为 null。
@@ -918,6 +920,7 @@ class OxAppProviders extends ChangeNotifier {
     readState: () {
       final state = persistence?.loadForBackupExportSync() ??
           OxStateSecretCodec.sanitizeForBackupExport(_composeStateMap());
+      if (themeController.hasCommittedSkin) state['motion'] = _motionState(_motion);
       OxMemoryStore.removeInternalStateFromBackup(state);
       return state;
     },
@@ -1805,6 +1808,11 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void _handleThemeChanged() {
+    final skin = themeController.committedConfig;
+    if (skin != null) {
+      _motion = skin.motionConfig(hapticsEnabled: _motion.hapticsEnabled);
+    }
+    if (_suppressThemeSave) return;
     persistNow();
     notifyListeners();
   }
@@ -1813,11 +1821,7 @@ class OxAppProviders extends ChangeNotifier {
     final svc = persistence;
     final data = svc?.loadSync();
     memoryStore.loadFromDisk(state: data);
-    if (data == null || data.isEmpty) {
-      themeSkinService.restore(controller: themeController);
-      return;
-    }
-    _applyLoadedData(data);
+    _restoreSettings(data);
     _lastCredentialError = svc?.lastVaultError;
     if (!_disposed) notifyListeners();
     if (svc != null && svc.hasPendingUnlock) {
@@ -1831,9 +1835,7 @@ class OxAppProviders extends ChangeNotifier {
     if (svc == null) return;
     final data = await svc.load();
     memoryStore.loadFromDisk(state: data);
-    if (data.isNotEmpty) {
-      _applyLoadedData(data);
-    }
+    _restoreSettings(data);
     _lastCredentialError = svc.lastVaultError;
     if (!_disposed) notifyListeners();
   }
@@ -1912,6 +1914,28 @@ class OxAppProviders extends ChangeNotifier {
           env: cur.env.isEmpty && parsed.env.isNotEmpty ? parsed.env : null,
         );
       }
+    }
+  }
+
+  void _restoreSettings(Map<String, dynamic>? data, {bool motionOnly = false}) {
+    _suppressThemeSave = true;
+    try {
+      if (!motionOnly && data != null && data.isNotEmpty) _applyLoadedData(data);
+      final motion = data?['motion'];
+      if (motion is Map<String, dynamic>) {
+        final scale = motion['durationScale'];
+        _motion = OxMotionConfig(
+          enabled: motion['enabled'] != false,
+          reduceMotion: motion['reduceMotion'] == true,
+          durationScale: scale is num && scale.isFinite && scale >= 0
+              ? scale.toDouble()
+              : 1.0,
+          hapticsEnabled: motion['hapticsEnabled'] != false,
+        );
+      }
+      themeSkinService.restore(controller: themeController);
+    } finally {
+      _suppressThemeSave = false;
     }
   }
 
@@ -2234,7 +2258,6 @@ class OxAppProviders extends ChangeNotifier {
     if (data['notifyQuietHours'] is bool) {
       _notifyQuietHours = data['notifyQuietHours'] as bool;
     }
-    themeSkinService.restore(controller: themeController);
   }
 
   Map<String, dynamic> _composeStateMap({
@@ -2258,6 +2281,7 @@ class OxAppProviders extends ChangeNotifier {
       'agentId': _currentAgentId,
       'sessionId': _currentSessionId,
       'fontScale': _fontScale,
+      'motion': _motionState(_motion),
       'highContrast': _highContrast,
       'semanticLabels': _semanticLabels,
       'wallpaperPreset': _wallpaperPreset,
@@ -2382,7 +2406,7 @@ class OxAppProviders extends ChangeNotifier {
       if (rawMemory is Map<String, dynamic>) {
         memoryStore.restore(rawMemory);
       }
-      _applyLoadedData(hydrated);
+      _restoreSettings(hydrated);
       if (!_disposed) notifyListeners();
       return const OxVaultImportResult(skippedUnreadableSecrets: 0);
     });
@@ -2722,9 +2746,69 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateMotion(OxMotionConfig next) {
+  static Map<String, dynamic> _motionState(OxMotionConfig value) => {
+    'enabled': value.enabled,
+    'reduceMotion': value.reduceMotion,
+    'durationScale': value.durationScale,
+    'hapticsEnabled': value.hapticsEnabled,
+  };
+
+  bool _writeMotionPreference(OxMotionConfig value) {
+    final svc = persistence;
+    if (svc == null) return true;
+    try {
+      svc.saveMotionPreferenceSync(_motionState(value));
+      return true;
+    } on OxVaultException catch (e) {
+      _handleVaultErrorChanged(e.message);
+      return false;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  bool updateMotion(OxMotionConfig next) {
+    if (persistence != null &&
+        OxThemeSkinService.ofController(themeController) == null) {
+      _restoreSettings(persistence!.loadSync(), motionOnly: true);
+    }
+    if (_motion == next) return true;
+    if (!next.durationScale.isFinite || next.durationScale < 0) return false;
+    final previous = _motion;
+    final skin = themeController.committedConfig;
+    if (skin == null ||
+        skin.motionConfig(hapticsEnabled: next.hapticsEnabled) == next) {
+      if (!_writeMotionPreference(next)) return false;
+    } else {
+      final hapticsChanged = previous.hapticsEnabled != next.hapticsEnabled;
+      final staged = previous.copyWith(hapticsEnabled: next.hapticsEnabled);
+      if (hapticsChanged && !_writeMotionPreference(staged)) return false;
+      final service = OxThemeSkinService.ofController(themeController) ??
+          themeSkinService;
+      _suppressThemeSave = true;
+      try {
+        final saved = service.saveCommitted(
+          variant: themeController.value,
+          config: skin.withMotion(next),
+          document: themeController.committedDocument,
+          controller: themeController,
+        );
+        if (!saved.ok) {
+          if (hapticsChanged && !_writeMotionPreference(previous)) {
+            _motion = staged;
+            notifyListeners();
+          }
+          return false;
+        }
+      } finally {
+        _suppressThemeSave = false;
+      }
+    }
     _motion = next;
     notifyListeners();
+    return true;
   }
 
   void updateFontScale(double scale) {

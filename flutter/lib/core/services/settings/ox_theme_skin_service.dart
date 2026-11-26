@@ -9,6 +9,7 @@ import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:ox_motion/ox_motion.dart' show OxMotionConfig;
 
 enum OxSkinLoadStatus { found, missing, corrupted }
 
@@ -431,13 +432,14 @@ class OxThemeSkinService extends ChangeNotifier {
   OxSkinSavedSnapshot effectiveSaved({
     OxThemeVariant fallbackVariant = OxThemeVariant.paperInk,
     double fallbackFontScale = 1.0,
+    OxMotionConfig fallbackMotion = const OxMotionConfig(),
   }) {
     final snap = _savedSnapshot;
     if (snap != null) return snap;
     final cfg = OxAppearanceConfig.forVariant(
       fallbackVariant,
       fontScale: fallbackFontScale,
-    );
+    ).withMotion(fallbackMotion);
     final doc = OxSkinProjection.syncConfigToDocument(
       cfg,
       baseVariant: fallbackVariant,

@@ -216,6 +216,16 @@ class OxPersistenceService {
     return _hydrateFromDiskMap(raw, scheduleMigrationIfNeeded: true);
   }
 
+  /// 原子更新动效偏好，保留磁盘中的其他字段和正在加密的凭据修订。
+  void saveMotionPreferenceSync(Map<String, dynamic> value) {
+    final raw = _readRawDiskMapSync(strict: true);
+    _ensureDiskStateInitializedSync(raw);
+    raw['motion'] = value;
+    _writeAtomicSync(raw);
+    _committedLogicalBase['motion'] = OxStateSecretCodec.deepCopyMap(value);
+    _keyRevision['motion'] = ++_revision;
+  }
+
   /// 读取供备份导出的磁盘状态副本：保留设备绑定密文，剥离任何未加密明文，不解封密文。
   Map<String, dynamic> loadForBackupExportSync() {
     final raw = _readRawDiskMapSync();
@@ -357,7 +367,7 @@ class OxPersistenceService {
       );
 
       try {
-        await _writeAtomicAsync(diskState);
+        _writeAtomicSync(diskState);
       } catch (e) {
         _lastQueueError = e;
         rethrow;
@@ -763,10 +773,10 @@ class OxPersistenceService {
 
   // ---------------------------------------------------------------- 内部实现
 
-  void _ensureDiskStateInitializedSync() {
+  void _ensureDiskStateInitializedSync([Map<String, dynamic>? existing]) {
     if (_diskInitialized) return;
     _diskInitialized = true;
-    final raw = _readRawDiskMapSync();
+    final raw = existing ?? _readRawDiskMapSync();
     if (raw.isEmpty) return;
 
     final diskSlots = OxStateSecretCodec.extractSlots(raw);
@@ -1106,16 +1116,21 @@ class OxPersistenceService {
     return _readRawDiskMapSync();
   }
 
-  Map<String, dynamic> _readRawDiskMapSync() {
+  Map<String, dynamic> _readRawDiskMapSync({bool strict = false}) {
     try {
-      final file = File(_filePath);
-      if (!file.existsSync()) return <String, dynamic>{};
-      final raw = file.readAsStringSync();
-      if (raw.trim().isEmpty) return <String, dynamic>{};
+      final raw = File(_filePath).readAsStringSync();
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) return decoded;
+      throw const FormatException('应用状态应为 JSON 对象');
+    } on PathNotFoundException {
+      if (strict &&
+          FileSystemEntity.typeSync(_filePath, followLinks: false) !=
+              FileSystemEntityType.notFound) {
+        rethrow;
+      }
       return <String, dynamic>{};
     } catch (_) {
+      if (strict) rethrow;
       return <String, dynamic>{};
     }
   }

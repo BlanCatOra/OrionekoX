@@ -2054,7 +2054,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   Widget _buildSettingsHub(BuildContext context, OxThemeTokens t) {
     final sp = t.spacing;
     final motion = widget.providers.motion;
-    final reduceMotion = !motion.enabled || motion.reduceMotion;
     final activeProvider = widget.providers.activeProvider;
     final providerReady = widget.providers.hasConfiguredProvider;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -2155,12 +2154,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.appearanceMotion),
                         trailing: OxSwitch(
-                          value: reduceMotion,
+                          value: motion.reduceMotion,
                           semanticLabel: '减弱动效',
                           onChanged: (v) {
-                            widget.providers.updateMotion(
-                              motion.copyWith(reduceMotion: v, enabled: true),
+                            final saved = widget.providers.updateMotion(
+                              motion.copyWith(reduceMotion: v),
                             );
+                            if (!saved) OxToast.show(context, '动效设置保存失败');
                           },
                         ),
                       ),
