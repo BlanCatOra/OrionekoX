@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -128,6 +129,46 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       // 演示设备不能出现。
       expect(find.textContaining('Office-Desktop'), findsNothing);
+    });
+
+    testWidgets('扫描期间系统减弱动效后仍显示阶段，发现结果到达后结束等待', (tester) async {
+      const channel = MethodChannel('test/pending_discovery');
+      final result = Completer<List<Object?>>();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'isSupported') return true;
+        if (call.method == 'discover') return result.future;
+        return null;
+      });
+      final dispatcher = tester.platformDispatcher;
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      await pump(
+        tester,
+        CrossPlatformPage(
+          providers: providers,
+          discovery: OxDeviceDiscoveryService(channel: channel),
+        ),
+      );
+      await tester.tap(find.text('重新扫描'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('正在扫描局域网服务'), findsOneWidget);
+      expect(tester.binding.hasScheduledFrame, isTrue);
+
+      dispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('广播 _orionekox._tcp.local'), findsOneWidget);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      result.complete([
+        {'name': '工作站', 'host': '192.0.2.1', 'port': 8080},
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('正在扫描局域网服务'), findsNothing);
+      expect(find.text('发现 1 台主机。'), findsOneWidget);
+      expect(find.text('重新扫描'), findsOneWidget);
     });
 
     testWidgets('扫描不支持时如实说明', (tester) async {

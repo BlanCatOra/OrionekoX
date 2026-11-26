@@ -414,16 +414,18 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             ],
           ),
           SizedBox(height: sp.xs + 2),
-          if (testing)
-            OxBlueFlutedGlassBanner(label: statusDetail)
-          else
-            Text(statusDetail, style: t.typography.body.copyWith(color: detailColor)),
+          Semantics(
+            container: true,
+            liveRegion: true,
+            child: testing
+                ? OxBlueFlutedGlassBanner(label: statusDetail)
+                : Text(statusDetail, style: t.typography.body.copyWith(color: detailColor)),
+          ),
           SizedBox(height: sp.sm),
           OxButton(
-            label: testing ? '正在测试…' : '测试连接',
+            label: '测试连接',
             tone: OxButtonTone.secondary,
             size: OxButtonSize.compact,
-            busy: testing,
             onPressed: hasEndpoint && !testing ? _testConnection : null,
           ),
         ],

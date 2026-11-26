@@ -245,10 +245,12 @@ class _OxButtonState extends State<OxButton>
             SizedBox(
               width: 13,
               height: 13,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.8,
-                valueColor: AlwaysStoppedAnimation<Color>(fg),
-              ),
+              child: motion.isReduced
+                  ? Icon(Icons.hourglass_empty_rounded, size: 13, color: fg)
+                  : CircularProgressIndicator(
+                      strokeWidth: 1.8,
+                      valueColor: AlwaysStoppedAnimation<Color>(fg),
+                    ),
             ),
             SizedBox(width: sp.xs + 2),
           ] else if (widget.icon != null) ...<Widget>[
@@ -311,6 +313,7 @@ class _OxButtonState extends State<OxButton>
       enabled: enabled,
       onTap: enabled ? () => _handleTap(motion) : null,
       label: widget.semanticLabel ?? widget.label,
+      value: widget.busy ? '处理中' : null,
       child: ExcludeSemantics(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,

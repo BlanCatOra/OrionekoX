@@ -238,6 +238,11 @@ void main() {
     }
     await probe();
     expect(find.text('测试中'), findsOneWidget);
+    expect(find.text('正在连接远端主机…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.tap(find.text('测试连接'));
+    await tester.pump();
+    expect(transport.requests, hasLength(1));
     await edit(second);
     expect(find.text('未测试'), findsOneWidget);
     await probe();

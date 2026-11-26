@@ -405,7 +405,17 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
     _sweepCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1500),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (OxMotionScope.of(context).isReduced) {
+      _sweepCtrl.stop();
+    } else if (!_sweepCtrl.isAnimating) {
+      _sweepCtrl.repeat();
+    }
   }
 
   @override
@@ -418,12 +428,7 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
   Widget build(BuildContext context) {
     final motion = OxMotionScope.of(context);
     final t = OxThemeScope.of(context);
-    final reduce = !motion.enabled || motion.reduceMotion;
-    if (reduce && _sweepCtrl.isAnimating) {
-      _sweepCtrl.stop();
-    } else if (!reduce && !_sweepCtrl.isAnimating) {
-      _sweepCtrl.repeat();
-    }
+    final reduce = motion.isReduced;
 
     final c = t.colors;
     final isDark = t.brightness == Brightness.dark;
@@ -436,10 +441,7 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
     final borderColor = isDark
         ? c.brandPrimary.withValues(alpha: 0.42)
         : const Color(0x8C9ABCD6);
-    final spinnerColor = isDark ? c.accentInk : const Color(0xFF3B6E9C);
-    final spinnerTrack = isDark
-        ? c.accentInk.withValues(alpha: 0.24)
-        : const Color(0x403F709A);
+    final iconColor = isDark ? c.accentInk : const Color(0xFF3B6E9C);
     final labelColor = isDark ? c.contentPrimary : const Color(0xFF2D4356);
 
     final box = Container(
@@ -486,15 +488,7 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(spinnerColor),
-                      backgroundColor: spinnerTrack,
-                    ),
-                  ),
+                  Icon(Icons.hourglass_empty_rounded, size: 16, color: iconColor),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -513,15 +507,17 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
       ),
     );
 
-    if (!oxGlassEnabled || t.glass.blurSigma <= 0) {
-      return box;
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: box,
-      ),
+    return Semantics(
+      role: ui.SemanticsRole.loadingSpinner,
+      child: oxGlassEnabled && t.glass.blurSigma > 0
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                child: box,
+              ),
+            )
+          : box,
     );
   }
 }

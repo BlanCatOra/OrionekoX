@@ -691,10 +691,9 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
       ),
       const SizedBox(height: 12),
       OxButton(
-        label: _verifying ? '正在校验…' : '验证',
+        label: '验证',
         tone: OxButtonTone.primary,
         expanded: true,
-        busy: _verifying,
         onPressed: _verifying ? null : _submitVerification,
       ),
       const SizedBox(height: 12),
