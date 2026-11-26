@@ -3497,14 +3497,15 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (tools.isEmpty) return const <Map<String, dynamic>>[];
     return <Map<String, dynamic>>[
       for (final t in tools)
-        <String, dynamic>{
-          'type': 'function',
-          'function': <String, dynamic>{
-            'name': t.name,
-            if (t.description.isNotEmpty) 'description': t.description,
-            'parameters': t.toParametersSchema(),
+        if (providers.toolRegistry.denyReason(t.name) == null)
+          <String, dynamic>{
+            'type': 'function',
+            'function': <String, dynamic>{
+              'name': t.name,
+              if (t.description.isNotEmpty) 'description': t.description,
+              'parameters': t.toParametersSchema(),
+            },
           },
-        },
     ];
   }
 

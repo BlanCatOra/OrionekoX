@@ -30,7 +30,10 @@ class OxOperitChatTools {
         store.find(package.key)?.sourceDigest != package.sourceDigest) {
       throw const FormatException('工具包已更改，请重新打开');
     }
-    disable(package.key);
+    final previous = {
+      for (final spec in _specsFor(package.key)) spec.server: spec,
+    };
+    forget(package.key);
     for (final tool in package.package.tools) {
       if (!OxOperitScriptRunner.canRun(package, tool)) continue;
       final binding = '${package.key}:${package.sourceDigest}:${tool.name}';
@@ -42,6 +45,7 @@ class OxOperitChatTools {
           name: 'operit_${label}_$digest',
           description: tool.description.isEmpty ? tool.name : tool.description,
           source: OxToolSource.operit,
+          policy: previous[binding]?.policy ?? OxToolPolicy.ask,
           server: binding,
           inputSchema: tool.inputSchema,
         ),
@@ -50,6 +54,13 @@ class OxOperitChatTools {
   }
 
   void disable(String key) {
+    for (final spec in _specsFor(key)) {
+      registry.setEnabled(spec.name, false);
+    }
+  }
+
+  /// 移除已安装版本时撤下注册信息及该版本的授权策略。
+  void forget(String key) {
     for (final spec in _specsFor(key)) {
       registry.remove(spec.name);
     }

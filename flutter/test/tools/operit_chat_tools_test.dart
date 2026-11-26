@@ -4,16 +4,39 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 
 class _LoopbackHttpOverrides extends HttpOverrides {}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('切换内置权限预设不激活 Operit 包或改写策略', (tester) async {
+    final providers = OxAppProviders()..ensureBuiltinTools();
+    addTearDown(providers.dispose);
+    const spec = OxToolSpec(
+      name: 'operit_inactive',
+      description: '示例扩展',
+      source: OxToolSource.operit,
+      enabled: false,
+      policy: OxToolPolicy.deny,
+    );
+    providers.toolRegistry.upsert(spec);
+    await tester.pumpWidget(
+      MaterialApp(home: ToolExecutionChainPage(providers: providers)),
+    );
+    await tester.tap(find.text('完全'));
+    await tester.pumpAndSettle();
+
+    expect(providers.toolPermissionMode, OxToolPermissionMode.full);
+    expect(providers.toolRegistry.byName(spec.name), same(spec));
+  });
 
   test(
     '已启用的 Operit 工具进入模型 Schema，经审批执行并回传结果',
@@ -159,13 +182,36 @@ exports.convert = function (args) { return {centimetres: args.value * 100}; };
       expect(response['tool_call_id'], 'call-convert');
       expect(response['content'], contains('250'));
 
+      providers.toolRegistry.setPolicy(spec.name, OxToolPolicy.deny);
+      addon.disable(saved.key);
+      expect(addon.isEnabled(saved), isFalse);
+      expect(providers.toolRegistry.byName(spec.name)?.enabled, isFalse);
+      expect(providers.toolRegistry.byName(spec.name)?.policy, OxToolPolicy.deny);
+
       providers.persistNow();
       final reopened = OxAppProviders(
         persistence: OxPersistenceService(filePath: statePath),
       );
       addTearDown(reopened.dispose);
       reopened.restoreFromDisk();
-      expect(reopened.toolRegistry.byName(spec.name), isNotNull);
+      expect(reopened.toolRegistry.byName(spec.name)?.enabled, isFalse);
+      final reopenedTools = reopened.operitChatTools!;
+      reopenedTools.enable(saved);
+      expect(reopened.toolRegistry.byName(spec.name)?.policy, OxToolPolicy.deny);
+      final denied = await reopened.toolExecutor.execute(
+        callId: 'denied-after-enabling',
+        toolName: spec.name,
+        arguments: {'value': 2.5},
+        confirmed: true,
+      );
+      expect(denied.ok, isFalse);
+      expect(calls, 1);
+
+      addon.enable(saved);
+      expect(await runtime.sendMessageWithActiveConfig('再次换算'), isTrue);
+      expect(requests.last, isNot(contains('tools')));
+
+      reopened.toolRegistry.setPolicy(spec.name, OxToolPolicy.auto);
       version = 2;
       await savePackage(replaceDigest: saved.sourceDigest);
       final stale = await reopened.toolExecutor.execute(
@@ -175,9 +221,16 @@ exports.convert = function (args) { return {centimetres: args.value * 100}; };
         confirmed: true,
       );
       expect(stale.ok, isFalse);
+      expect(stale.error, contains('工具包已移除或更改'));
       expect(calls, 1);
-      reopened.operitChatTools!.prune();
+      reopenedTools.prune();
       expect(reopened.toolRegistry.byName(spec.name), isNull);
+      final updated = (await reopenedTools.store.list()).single;
+      expect(reopenedTools.isEnabled(updated), isFalse);
+      reopenedTools.enable(updated);
+      final updatedSpec = reopened.toolRegistry.tools.single;
+      expect(updatedSpec.name, isNot(spec.name));
+      expect(updatedSpec.policy, OxToolPolicy.ask);
     }, _LoopbackHttpOverrides()),
   );
 }

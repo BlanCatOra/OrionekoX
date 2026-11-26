@@ -134,8 +134,9 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     if (p == null) return;
     p.setToolPermissionMode(mode);
     final reg = p.toolRegistry;
+    final tools = reg.tools.where((spec) => spec.source != OxToolSource.operit);
     if (mode == OxToolPermissionMode.readOnly) {
-      for (final spec in reg.tools) {
+      for (final spec in tools) {
         final isRead = spec.name.contains('read') ||
             spec.name.contains('list') ||
             spec.name.contains('search') ||
@@ -149,7 +150,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         );
       }
     } else if (mode == OxToolPermissionMode.workspaceFull) {
-      for (final spec in reg.tools) {
+      for (final spec in tools) {
         final isShell = spec.name.contains('shell') ||
             spec.name.contains('exec') ||
             spec.name.contains('terminal');
@@ -161,7 +162,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         );
       }
     } else if (mode == OxToolPermissionMode.full) {
-      for (final spec in reg.tools) {
+      for (final spec in tools) {
         reg.upsert(spec.copyWith(enabled: true, policy: OxToolPolicy.auto));
       }
     }
@@ -539,7 +540,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   }
 
   void _removeOperitChatTools(String key) {
-    widget.providers?.operitChatTools?.disable(key);
+    widget.providers?.operitChatTools?.forget(key);
     widget.providers?.persistNow();
   }
 
