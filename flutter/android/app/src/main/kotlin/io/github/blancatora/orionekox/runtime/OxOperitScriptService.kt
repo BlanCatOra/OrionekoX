@@ -9,9 +9,14 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
+import java.util.PriorityQueue
+import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.ContextFactory
+import org.mozilla.javascript.Function
+import org.mozilla.javascript.Scriptable
 import org.mozilla.javascript.ScriptableObject
+import org.mozilla.javascript.Undefined
 
 /** 执行独立 Operit JavaScript 工具。脚本作用域仅接收当前调用的参数。 */
 class OxOperitScriptService : Service() {
@@ -27,6 +32,8 @@ class OxOperitScriptService : Service() {
             Bundle().apply { putString("output", evaluate(source, tool, arguments)) }
         } catch (_: ScriptDeadline) {
             Bundle().apply { putString("error", "Operit 工具执行超时") }
+        } catch (_: ScriptRejected) {
+            Bundle().apply { putString("error", "Operit 工具返回了 Promise 拒绝") }
         } catch (_: StackOverflowError) {
             Bundle().apply { putString("error", "Operit 脚本调用层级过深") }
         } catch (_: Exception) {
@@ -58,17 +65,59 @@ class OxOperitScriptService : Service() {
         }
         return factory.call { context ->
             val scope = context.initSafeStandardObjects()
-            ScriptableObject.putProperty(scope, "oxToolName", tool)
-            ScriptableObject.putProperty(scope, "oxToolArguments", arguments)
-            context.evaluateString(scope, BOOTSTRAP, "bootstrap", 1, null)
+            val tasks = PriorityQueue(compareBy<Delay> { it.readyAt })
+            val schedule = object : BaseFunction() {
+                override fun call(
+                    cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>,
+                ): Any {
+                    val seconds = Context.toNumber(args.getOrNull(0))
+                    val callback = args.getOrNull(1) as? Function
+                    if (!seconds.isFinite() || seconds < 0 || callback == null || tasks.size >= 256) {
+                        throw Context.reportRuntimeError("Invalid delay")
+                    }
+                    val now = System.nanoTime()
+                    val duration = (seconds * 1_000_000_000).toLong().coerceAtMost((deadline - now).coerceAtLeast(0))
+                    tasks.add(Delay(now + duration, callback))
+                    return Undefined.instance
+                }
+            }
+            val bootstrap = context.evaluateString(scope, BOOTSTRAP, "bootstrap", 1, null) as Function
+            val invoke = bootstrap.call(context, scope, scope, arrayOf(schedule)) as Function
             context.evaluateString(scope, source, "tool", 1, null)
-            val result = context.evaluateString(scope, INVOKE, "invoke", 1, null).toString()
+            val poll = invoke.call(context, scope, scope, arrayOf(tool, arguments)) as Function
+            val result = awaitResult(context, scope, poll, tasks, deadline)
             require(result.length <= MAX_JSON)
             result
         }
     }
 
+    private fun awaitResult(
+        context: Context, scope: Scriptable, poll: Function,
+        tasks: PriorityQueue<Delay>, deadline: Long,
+    ): String {
+        while (true) {
+            if (System.nanoTime() >= deadline) throw ScriptDeadline()
+            context.processMicrotasks()
+            val (status, output) = poll.call(context, scope, scope, emptyArray()).toString()
+                .let { it.first() to it.substring(1) }
+            when (status) {
+                'v' -> return output
+                'e' -> throw ScriptRejected()
+                'n' -> if (tasks.isEmpty()) return "null"
+            }
+            val wakeAt = tasks.peek()?.readyAt ?: deadline
+            val waitNanos = wakeAt - System.nanoTime()
+            if (waitNanos > 0) {
+                Thread.sleep(waitNanos / 1_000_000L, (waitNanos % 1_000_000L).toInt())
+            }
+            if (System.nanoTime() >= deadline) throw ScriptDeadline()
+            tasks.poll()?.callback?.call(context, scope, scope, emptyArray())
+        }
+    }
+
+    private data class Delay(val readyAt: Long, val callback: Function)
     private class ScriptDeadline : Error()
+    private class ScriptRejected : Exception()
 
     companion object {
         const val RUN_TOOL = 1
@@ -77,25 +126,43 @@ class OxOperitScriptService : Service() {
         private val TOOL_NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,63}")
 
         private val BOOTSTRAP = """
-            var exports = Object.create(null);
-            var module = {exports: exports};
-            var oxCompleted = false;
-            var oxResult;
-            function complete(value) { oxCompleted = true; oxResult = value; }
-            function fail(value) { throw new Error(String(value)); }
-        """.trimIndent()
-
-        private val INVOKE = """
-            (function () {
-              var provider = module.exports;
-              var handler = provider && Object.prototype.hasOwnProperty.call(provider, oxToolName)
-                  ? provider[oxToolName] : exports[oxToolName];
-              if (typeof handler !== 'function') throw new Error('Missing export');
-              var value = handler(JSON.parse(oxToolArguments));
-              if (oxCompleted) value = oxResult;
-              if (value && typeof value.then === 'function') throw new Error('Async export');
-              return JSON.stringify(value === undefined ? null : value);
-            })();
+            (function (schedule) {
+              var global = this;
+              var owns = Function.call.bind(Object.prototype.hasOwnProperty);
+              var stringify = JSON.stringify;
+              var parse = JSON.parse;
+              var PromiseType = Promise;
+              global.exports = Object.create(null);
+              global.module = {exports: global.exports};
+              var settled = false;
+              var rejected = false;
+              var result;
+              function complete(value) {
+                if (!settled) { settled = true; result = value; }
+              }
+              global.complete = complete;
+              global.fail = function (value) { throw new Error(String(value)); };
+              global.Tools = {System: {sleep: function (seconds) {
+                return new PromiseType(function (resolve) { schedule(seconds, resolve); });
+              }}};
+              return function (name, args) {
+                var provider = global.module.exports;
+                var handler = provider && owns(provider, name) ? provider[name] : global.exports[name];
+                if (typeof handler !== 'function' && owns(global, name)) handler = global[name];
+                if (typeof handler !== 'function') throw new Error('Missing export');
+                var value = handler(parse(args));
+                var async = value && typeof value.then === 'function';
+                if (async) value.then(complete, function () {
+                  if (!settled) { settled = true; rejected = true; }
+                });
+                else if (value !== undefined) complete(value);
+                return function () {
+                  if (rejected) return 'e';
+                  if (settled) return 'v' + (stringify(result) || 'null');
+                  return async ? 'p' : 'n';
+                };
+              };
+            })
         """.trimIndent()
     }
 }
