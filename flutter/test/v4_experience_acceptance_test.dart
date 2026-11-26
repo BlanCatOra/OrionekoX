@@ -67,7 +67,7 @@ void main() {
       providers.dispose();
     });
 
-    testWidgets('对话工具卡进入终端后返回原卡片且保持滚动偏移', (tester) async {
+    testWidgets('终端打开期间收到流式回复，返回时仍定位原工具卡', (tester) async {
       tester.view.physicalSize = const Size(1170, 2532);
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -129,7 +129,14 @@ void main() {
       await tester.pumpAndSettle();
 
       final scrollState = tester.state<ScrollableState>(scrollableFinder.first);
+      await tester.tap(find.text('检查节点状态'));
+      await tester.pumpAndSettle();
+      expect(find.text('执行结果'), findsOneWidget);
+      scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
+      await tester.pumpAndSettle();
       final offsetBefore = scrollState.position.pixels;
+      final originalCard = find.text('终端 ↗');
+      final cardTop = tester.getTopLeft(originalCard).dy;
       expect(offsetBefore, greaterThan(50));
 
       // 点击工具卡上的「终端 ↗」进入全黑终端页
@@ -140,13 +147,52 @@ void main() {
       expect(find.text('‹ 对话'), findsOneWidget);
       expect(find.text('‹ 回到工具卡'), findsOneWidget);
 
+      runtime.phase = OxStreamPhase.streaming;
+      runtime.streamingSessionId = runtime.activeSessionId;
+      final preceding = runtime.messages.firstWhere((m) => m.id == 'm_pad_7');
+      preceding.text += '\n\n迟到的详情。\n\n该段落更新了页面高度。';
+      preceding.rawMarkdown = preceding.text;
+      runtime.messages.add(
+        OxChatMessage(
+          id: 'm_background_reply',
+          isUser: false,
+          text: List.generate(32, (i) => '后台回复第 $i 行').join('\n\n'),
+          deliveryState: 'streaming',
+        ),
+      );
+      runtime.notifyListeners();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
       // 点击浮动「‹ 回到工具卡」回到原对话并保持滚动位置与高亮态
       await tester.tap(find.text('‹ 回到工具卡'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       expect(router.activeSubEntry, isNull);
       expect(runtime.highlightedMessageId, 'm_tool_origin');
-      expect(scrollState.position.pixels, closeTo(offsetBefore, 1.0));
+      expect(tester.getTopLeft(originalCard).dy, closeTo(cardTop, 1.0));
+      expect(find.text('执行结果'), findsOneWidget);
+      final restored = scrollState.position.pixels;
+      expect(restored, greaterThan(offsetBefore));
+      runtime.notifyListeners();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(scrollState.position.pixels, closeTo(restored, 1.0));
+
+      runtime.phase = OxStreamPhase.idle;
+      runtime.streamingSessionId = null;
+      runtime.messages.last.deliveryState = 'sent';
+      runtime.notifyListeners();
+      await tester.pumpAndSettle();
+      await tester.tap(originalCard);
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.terminal);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry, isNull);
+      expect(tester.getTopLeft(originalCard).dy, closeTo(cardTop, 1.0));
+      expect(find.text('执行结果'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();

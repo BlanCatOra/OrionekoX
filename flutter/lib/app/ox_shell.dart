@@ -671,7 +671,12 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _openTerminalFromToolCard(String messageId, String sessionId) {
-    final activeAgentName = widget.providers.currentAgent.name;
+    final sourceSession = _chatRuntime.sessions
+        .where((session) => session.id == sessionId)
+        .firstOrNull;
+    final activeAgentName = widget.providers.resolveAgent(
+      sourceSession?.agentId ?? _chatRuntime.activeSession.agentId,
+    ).name;
     if (_terminalController.sessions.isEmpty &&
         _terminalController.isPlatformSupported) {
       unawaited(
@@ -1107,7 +1112,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                             0.0,
                                             1.0,
                                           );
-                                          if (rawV >= 0.999) return bodyChild!;
                                           final v = const Cubic(
                                             0.22,
                                             1.0,
@@ -1174,6 +1178,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                           ),
                                                           onOpenTerminalFromToolCard:
                                                               _openTerminalFromToolCard,
+                                                          terminalOriginMessageId:
+                                                              _isTerminalFromToolCard
+                                                                  ? activeSub?.params['messageId']
+                                                                  : null,
                                                           onOpenDevices: () =>
                                                               widget.router
                                                                   .pushSubRoute(

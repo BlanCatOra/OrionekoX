@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -28,6 +29,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenToolChain,
     this.onOpenSessionSettings,
     this.onOpenTerminalFromToolCard,
+    this.terminalOriginMessageId,
     this.onOpenDevices,
     this.showTopBar = true,
     this.focusInputEpoch = 0,
@@ -41,6 +43,7 @@ class ChatWorkbenchPage extends StatefulWidget {
   final VoidCallback? onOpenSessionSettings;
   final void Function(String messageId, String sessionId)?
       onOpenTerminalFromToolCard;
+  final String? terminalOriginMessageId;
   final VoidCallback? onOpenDevices;
   final bool showTopBar;
   final int focusInputEpoch;
@@ -70,6 +73,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   bool _scrollFollowScheduled = false;
   String? _lastLiveSessionId;
   String _boundSessionId = '';
+  ({
+    String messageId,
+    String sessionId,
+    double pixels,
+    double? cardTop,
+    BuildContext? card,
+  })? _terminalOrigin;
   ({String author, String excerpt, String timestamp})? _pendingQuote;
 
   bool get _requestInFlight =>
@@ -110,6 +120,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _scheduleFollowLatest() {
     if (!mounted ||
         _scrolledAwayFromBottom ||
+        widget.terminalOriginMessageId != null ||
         _scrollFollowScheduled) {
       return;
     }
@@ -119,6 +130,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       if (!mounted ||
           _runtime.activeSessionId != _boundSessionId ||
           _scrolledAwayFromBottom ||
+          widget.terminalOriginMessageId != null ||
           !_scrollCtrl.hasClients) {
         return;
       }
@@ -133,6 +145,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   @override
   void didUpdateWidget(covariant ChatWorkbenchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.terminalOriginMessageId != null &&
+        widget.terminalOriginMessageId == null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _restoreTerminalOrigin(),
+      );
+    }
     if (widget.focusInputEpoch != oldWidget.focusInputEpoch &&
         widget.focusInputEpoch > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -141,6 +159,53 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         }
       });
     }
+  }
+
+  double? _toolCardLayoutOffset(BuildContext? card) {
+    if (card == null || !card.mounted) return null;
+    final render = card.findRenderObject();
+    if (render == null || !render.attached) return null;
+    return RenderAbstractViewport.maybeOf(render)
+        ?.getOffsetToReveal(render, 0)
+        .offset;
+  }
+
+  void _openTerminalFromMessage(String messageId, {BuildContext? card}) {
+    final sessionId = _runtime.activeSessionId;
+    if (_scrollCtrl.hasClients) {
+      final pixels = _scrollCtrl.position.pixels;
+      final layoutOffset = _toolCardLayoutOffset(card);
+      _terminalOrigin = (
+        messageId: messageId,
+        sessionId: sessionId,
+        pixels: pixels,
+        cardTop: layoutOffset == null ? null : layoutOffset - pixels,
+        card: card,
+      );
+    }
+    widget.onOpenTerminalFromToolCard?.call(messageId, sessionId);
+  }
+
+  void _restoreTerminalOrigin() {
+    if (!mounted || widget.terminalOriginMessageId != null) return;
+    final origin = _terminalOrigin;
+    _terminalOrigin = null;
+    if (origin == null ||
+        origin.sessionId != _runtime.activeSessionId ||
+        origin.messageId != _runtime.highlightedMessageId ||
+        !_scrollCtrl.hasClients) {
+      return;
+    }
+    final position = _scrollCtrl.position;
+    if (!position.hasContentDimensions) return;
+    final currentCard = _toolCardLayoutOffset(origin.card);
+    final cardTop = origin.cardTop;
+    final target = (currentCard != null && cardTop != null
+            ? currentCard - cardTop
+            : origin.pixels)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((target - position.pixels).abs() > 0.5) position.jumpTo(target);
+    _handleScroll();
   }
 
   void _handleFocusChange() {
@@ -1607,22 +1672,21 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     required bool highlighted,
     required VoidCallback onToggle,
   }) {
-    return _OriginPulseWrapper(
+    return Builder(
       key: const ValueKey('tool-card'),
-      highlighted: highlighted,
-      accent: t.colors.accent,
-      child: OxToolCallCard(
-        message: m,
-        expanded: expanded,
+      builder: (cardContext) => _OriginPulseWrapper(
         highlighted: highlighted,
-        onToggle: onToggle,
-        onOpenTerminal: widget.onOpenTerminalFromToolCard == null
-            ? null
-            : () => widget.onOpenTerminalFromToolCard!(
-                m.id,
-                _runtime.activeSessionId,
-              ),
-        onOpenToolChain: widget.onOpenToolChain,
+        accent: t.colors.accent,
+        child: OxToolCallCard(
+          message: m,
+          expanded: expanded,
+          highlighted: highlighted,
+          onToggle: onToggle,
+          onOpenTerminal: widget.onOpenTerminalFromToolCard == null
+              ? null
+              : () => _openTerminalFromMessage(m.id, card: cardContext),
+          onOpenToolChain: widget.onOpenToolChain,
+        ),
       ),
     );
   }
@@ -2298,10 +2362,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       if (widget.onOpenTerminalFromToolCard != null) {
         return (
           label: '在终端排查',
-          onTap: () => widget.onOpenTerminalFromToolCard!(
-            m.id,
-            _runtime.activeSessionId,
-          ),
+          onTap: () => _openTerminalFromMessage(m.id),
         );
       }
       return null;
@@ -3627,7 +3688,6 @@ class _ChatMessageEntrance extends StatelessWidget {
 /// 从终端返回对话原工具卡时播放双次柔光脉冲高亮（对应 v4 cardPulse）。
 class _OriginPulseWrapper extends StatefulWidget {
   const _OriginPulseWrapper({
-    super.key,
     required this.highlighted,
     required this.accent,
     required this.child,
@@ -3687,22 +3747,23 @@ class _OriginPulseWrapperState extends State<_OriginPulseWrapper>
         final v = _ctrl.value;
         final wave = _ctrl.isAnimating ? math.sin(v * math.pi * 2).abs() : 0.0;
         final halo = widget.highlighted ? math.max(wave, 0.28) : 0.0;
-        if (halo <= 0.01) return childWidget!;
         return DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(13),
-            boxShadow: [
-              BoxShadow(
-                color: widget.accent.withValues(alpha: 0.24 * halo),
-                blurRadius: 0,
-                spreadRadius: 2.2 * halo,
-              ),
-              BoxShadow(
-                color: widget.accent.withValues(alpha: 0.16 * halo),
-                blurRadius: 14 * halo,
-                spreadRadius: 1.0 * halo,
-              ),
-            ],
+            boxShadow: halo <= 0.01
+                ? null
+                : [
+                    BoxShadow(
+                      color: widget.accent.withValues(alpha: 0.24 * halo),
+                      blurRadius: 0,
+                      spreadRadius: 2.2 * halo,
+                    ),
+                    BoxShadow(
+                      color: widget.accent.withValues(alpha: 0.16 * halo),
+                      blurRadius: 14 * halo,
+                      spreadRadius: 1.0 * halo,
+                    ),
+                  ],
           ),
           child: childWidget,
         );
