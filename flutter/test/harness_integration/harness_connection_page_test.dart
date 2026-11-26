@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 
 void main() {
@@ -97,6 +100,60 @@ void main() {
   });
 
   group('已保存配置的读取', () {
+    testWidgets('连接码填入远端草稿，凭据遮蔽，错误时保留原草稿', (tester) async {
+      providers.upsertAgent(
+        const OxAgentSummary(
+          id: 'h',
+          name: 'Harness 助手',
+          harness: 'codex',
+          harnessEndpoint: 'http://old.example.com',
+          harnessAuthType: 'custom',
+          harnessKeyPool: 'old-key-pool',
+        ),
+      );
+      tester.view.physicalSize = const Size(440, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final code = base64Url
+          .encode(utf8.encode(jsonEncode({
+            'endpoint': 'https://host.example.com/ox',
+            'token': 'connection-code-fixture',
+          })))
+          .replaceAll('=', '');
+      var clipboard = 'oxh1:$code';
+      final messenger = TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData'
+            ? {'text': clipboard}
+            : null,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await pumpPage(tester);
+      final paste = find.text('粘贴连接码');
+      await tester.ensureVisible(paste);
+      await tester.tap(paste);
+      await tester.pump();
+
+      OxTextField field(String label) => tester.widget<OxTextField>(
+        find.byWidgetPredicate((widget) => widget is OxTextField && widget.label == label),
+      );
+      expect(field('桥接地址').controller!.text, 'https://host.example.com/ox');
+      final token = field('访问令牌 (token)');
+      expect(token.controller!.text, 'connection-code-fixture');
+      expect(token.obscureText, isTrue);
+      expect(field('多 Key 轮询池（可选）').controller!.text, isEmpty);
+      expect(providers.resolveAgent('h').harnessEndpoint, 'http://old.example.com');
+
+      clipboard = 'oxh1:invalid';
+      await tester.ensureVisible(paste);
+      await tester.tap(paste);
+      await tester.pump();
+      expect(field('桥接地址').controller!.text, 'https://host.example.com/ox');
+      expect(field('桥接地址').errorText, contains('连接码无效'));
+    });
+
     testWidgets('已保存地址出现在页面中', (tester) async {
       providers.upsertAgent(
         const OxAgentSummary(

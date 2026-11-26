@@ -7,6 +7,7 @@ fed recorded event shapes.
 """
 
 import importlib.util
+import base64
 import hashlib
 import http.client
 import socket
@@ -1093,6 +1094,26 @@ class ContainerBridgeLeaseTest(unittest.TestCase):
 
 
 class ParserTest(unittest.TestCase):
+    def test_connection_code_cli_uses_existing_token_and_validates_endpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            token_file = Path(directory, "token")
+            token_file.write_text("fixture-connection-token\n")
+            command = [sys.executable, str(ROOT / "ox-harness-bridge.py"),
+                       "--token-file", str(token_file), "--connection-code"]
+            environment = {**os.environ, "OX_BRIDGE_TOKEN": ""}
+            endpoint = "https://desktop.example.com/ox"
+            code = subprocess.check_output(command + [endpoint], env=environment, text=True).strip()
+            self.assertTrue(code.startswith("oxh1:"))
+            decoded = json.loads(base64.urlsafe_b64decode(code[5:] + "=" * (-len(code[5:]) % 4)))
+            self.assertEqual(decoded, {"endpoint": endpoint, "token": "fixture-connection-token"})
+            for invalid in ("ftp://host.example.com", "https://a@host.example.com", "http://host:0", "https://host/?token=x"):
+                with self.subTest(invalid=invalid):
+                    result = subprocess.run(command + [invalid], env=environment,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertNotIn("fixture-connection-token", result.stderr)
+
     def state(self, sid="oxs_0123456789abcdef", native=""):
         return {"session": sid, "native": native, "text": "", "final": "",
                 "usage": {}, "is_error": False, "error_text": "",

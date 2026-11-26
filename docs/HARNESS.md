@@ -27,6 +27,14 @@ python3 tools/ox-harness-bridge.py --print-token
 - **Tailscale**。手机和电脑连接到同一个 tailnet，在电脑运行 `tailscale serve 8765`。在 Ox 选择「远端主机」，填写命令输出的 HTTPS 地址和桥接令牌。[Tailscale Serve 文档](https://tailscale.com/docs/features/tailscale-serve)
 - **局域网**。启动桥接时用 `--host` 指定电脑在可信局域网里的 IP。在 Ox 选择「远端主机」，填写电脑的地址、端口和桥接令牌。
 
+也可以在电脑生成连接码。将命令中的 URL 换成手机访问的桥接地址。
+
+```bash
+python3 tools/ox-harness-bridge.py --connection-code https://host.example.com
+```
+
+复制输出，在「Harness 连接配置 → 远端主机」点「粘贴连接码」，核对地址后测试并保存。连接码含桥接令牌，请像令牌一样保管。如果桥接使用了自定义令牌文件，生成连接码时也使用同一个 `--token-file`。
+
 桥接的「测试连接」会检查桥接和选中的 CLI。保存后发送一条消息即可验证 CLI 的会员登录和模型访问。
 
 在 Android 上，回复生成中从主页面按返回，可将应用退到后台继续接收回复。主机重启后，Ox 会用已保存的会话继续发送。

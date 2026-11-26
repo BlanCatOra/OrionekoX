@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -69,6 +71,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   OxHarnessCapability? _probeCapability;
   String? _probeErrorMessage;
   String? _saveErrorMessage;
+  String? _connectionCodeError;
 
   @override
   void initState() {
@@ -157,12 +160,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     return widget.providers.resolveHarnessConfig(_buildDraftAgent());
   }
 
-  /// 配置身份直接用服务层的连接指纹。
-  ///
-  /// 服务层指纹覆盖后端、地址、令牌、工作目录、模型与 agent 名，是探测
-  /// 缓存与游标共用的同一份规则。这里不再自己维护一份不完整的副本，
-  /// 否则改了运行参数仍会显示旧探测为就绪。
-  String _configFingerprint(OxHarnessConnectionConfig cfg) => cfg.binding;
+  /// 使用服务层包含完整鉴权配置的探测指纹。
+  String _configFingerprint(OxHarnessConnectionConfig cfg) => cfg.memoryBinding;
 
   /// 该后端是否走宿主桥接。
   ///
@@ -191,7 +190,28 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     setState(() {
       _probeErrorMessage = null;
       _saveErrorMessage = null;
+      _connectionCodeError = null;
     });
+  }
+
+  Future<void> _pasteConnectionCode() async {
+    try {
+      final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted || _localContainer || !_isBridgeBackend) return;
+      final entry = parseOxHarnessConnectionCode(clipboard?.text ?? '');
+      setState(() {
+        _endpointCtrl.text = entry.endpoint;
+        _tokenCtrl.text = entry.token;
+        _authType = 'bearer';
+        _keyPoolCtrl.clear();
+        _connectionCodeError = null;
+        _probeErrorMessage = null;
+        _saveErrorMessage = null;
+      });
+    } catch (_) {
+      if (!mounted || _localContainer || !_isBridgeBackend) return;
+      setState(() => _connectionCodeError = '连接码无效，请重新从电脑复制。');
+    }
   }
 
   Future<void> _testConnection() async {
@@ -504,10 +524,18 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           ],
           if (!_localContainer) ...[
             SizedBox(height: sp.sm),
+            OxButton(
+              label: '粘贴连接码',
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: _pasteConnectionCode,
+            ),
+            SizedBox(height: sp.sm),
             OxTextField(
               label: '桥接地址',
               hint: '127.0.0.1:8765 或 https://host.example.com',
               controller: _endpointCtrl,
+              errorText: _connectionCodeError,
               mono: true,
               onChanged: (_) => _onDraftFieldEdited(),
             ),

@@ -50,7 +50,7 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.5"
+BRIDGE_VERSION = "0.61.6"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -2487,6 +2487,18 @@ def load_token(args) -> str:
     return token
 
 
+def connection_code(endpoint: str, token: str) -> str:
+    uri = urllib.parse.urlsplit(endpoint)
+    if (uri.scheme not in ("http", "https") or not uri.hostname
+            or "@" in uri.netloc or "?" in endpoint or "#" in endpoint
+            or (uri.port is not None and not 1 <= uri.port <= 65535)
+            or not re.fullmatch(r"[!-~]{1,2048}", endpoint)
+            or not re.fullmatch(r"[!-~]{1,2048}", token)):
+        raise ValueError("connection code requires an HTTP(S) address and a Bearer token")
+    data = json.dumps({"endpoint": endpoint, "token": token}, separators=(",", ":"))
+    return "oxh1:" + base64.urlsafe_b64encode(data.encode()).decode().rstrip("=")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "OrionekoXHarnessBridge/" + BRIDGE_VERSION
     protocol_version = "HTTP/1.1"
@@ -2753,6 +2765,8 @@ def parse_args(argv=None):
                         help="enable the deterministic fake harness (tests only)")
     parser.add_argument("--print-token", action="store_true",
                         help="print the resolved token to stdout and exit")
+    parser.add_argument("--connection-code", metavar="URL",
+                        help="print a connection code for the phone and exit")
     parser.add_argument("--announce-stdio", action="store_true",
                         help="write the bound port as JSON to stdout after startup")
     parser.add_argument("--stop-on-stdin-eof", action="store_true",
@@ -2767,6 +2781,13 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.connection_code:
+        try:
+            print(connection_code(args.connection_code, load_token(args)))
+            return 0
+        except (OSError, ValueError):
+            log("cannot create connection code: check the advertised address and token")
+            return 2
     try:
         Path(args.workdir).mkdir(parents=True, exist_ok=True)
     except Exception as exc:

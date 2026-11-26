@@ -94,7 +94,7 @@ class OxHarnessService {
     if (!config.isConfigured) {
       return OxHarnessCapability.unconfigured(config.harness);
     }
-    return _capabilities[config.binding] ??
+    return _capabilities[config.memoryBinding] ??
         OxHarnessCapability.unprobed(config.harness);
   }
 
@@ -104,7 +104,7 @@ class OxHarnessService {
   /// 读到。同一指纹上的并发探测只有最后发起的那次能写入，先发后到的
   /// 慢探测不会覆盖新结果。
   Future<OxHarnessHealthResult> health(OxHarnessConnectionConfig config) async {
-    final key = config.binding;
+    final key = config.memoryBinding;
     final serial = (_probeSerial[key] ?? 0) + 1;
     _probeSerial[key] = serial;
     final result = await _transport.health(config);
@@ -116,8 +116,8 @@ class OxHarnessService {
 
   /// 丢弃某次连接的探测结果，用于配置被清空或显式重置。
   void forgetCapability(OxHarnessConnectionConfig config) {
-    _capabilities.remove(config.binding);
-    _probeSerial.remove(config.binding);
+    _capabilities.remove(config.memoryBinding);
+    _probeSerial.remove(config.memoryBinding);
   }
 
   /// 读取当前对话的桥接会话标识。

@@ -134,6 +134,15 @@ void main() {
       );
     });
 
+    test('相同地址改用其他鉴权方式时需要重新探测', () async {
+      final service = OxHarnessService();
+      final first = _config(bridge.baseUrl);
+      await service.health(first);
+      final second = first.copyWith(authType: 'bearer');
+      expect(second.binding, first.binding);
+      expect(service.capabilityOf(second).state, OxHarnessCapabilityState.unprobed);
+    });
+
     test('慢探测结果不覆盖后发起的探测', () async {
       // 第一次探测慢 300ms，第二次快。
       bridge.delays
