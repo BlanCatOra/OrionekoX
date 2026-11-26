@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -25,6 +27,7 @@ class ToolExecutionChainPage extends StatefulWidget {
 
 class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   _ToolViewTab _viewTab = _ToolViewTab.builtin;
+  bool _readingOperitPackage = false;
 
   @override
   void initState() {
@@ -400,6 +403,61 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     );
   }
 
+  Future<void> _previewOperitPackage() async {
+    if (_readingOperitPackage) return;
+    _readingOperitPackage = true;
+    try {
+      final selection = await OxFilePickerService().pickFiles(allowMultiple: false);
+      if (!mounted) return;
+      if (selection.files.isEmpty) {
+        if (selection.outcome != OxPickOutcome.cancelled) {
+          OxToast.show(context, selection.message ?? '无法读取所选文件');
+        }
+        return;
+      }
+      final package = await OxOperitToolPackageReader().read(selection.files.first);
+      if (!mounted) return;
+      final t = OxThemeScope.of(context);
+      await OxSheet.show<void>(
+        context,
+        title: package.name,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              [if (package.version.isNotEmpty) package.version, '${package.tools.length} 个工具']
+                  .join(' · '),
+              style: t.typography.bodyMuted,
+            ),
+            if (package.tools.isEmpty) Text('清单未声明工具', style: t.typography.bodyMuted),
+            for (final tool in package.tools)
+              Padding(
+                padding: EdgeInsets.only(top: t.spacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(tool.advice ? '${tool.name} · 说明' : tool.name,
+                        style: t.typography.sectionTitle),
+                    if (tool.description.isNotEmpty)
+                      Text(tool.description, style: t.typography.body,
+                          maxLines: 3, overflow: TextOverflow.ellipsis),
+                    if (tool.parameters.isNotEmpty)
+                      Text(tool.parameters.join(' · '), style: t.typography.bodyMuted),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+    } on FormatException catch (error) {
+      if (mounted) OxToast.show(context, error.message);
+    } on Exception {
+      if (mounted) OxToast.show(context, '无法读取所选工具包');
+    } finally {
+      _readingOperitPackage = false;
+    }
+  }
+
   Widget _buildExtensionsTab(OxThemeTokens t) {
     final sp = t.spacing;
     final mcpCount = widget.providers?.mcpServers.length ?? 0;
@@ -446,13 +504,20 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                   style: t.typography.bodyMuted,
                 ),
                 showChevron: true,
-                showDivider: false,
                 onTap: () => Navigator.of(context).push(
                   OxPageRoute<void>(
                     builder: (_) =>
                         SkillsManagePage(providers: widget.providers),
                   ),
                 ),
+              ),
+              OxListTile(
+                leading: Icon(Icons.inventory_2_outlined, size: 20,
+                    color: t.colors.contentSecondary),
+                title: '预览 Operit 工具包',
+                showChevron: true,
+                showDivider: false,
+                onTap: _previewOperitPackage,
               ),
             ],
           ),

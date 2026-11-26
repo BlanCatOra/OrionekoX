@@ -1,0 +1,224 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+
+typedef OxOperitTool = ({
+  String name,
+  String description,
+  List<String> parameters,
+  bool advice,
+});
+
+class OxOperitToolPackage {
+  const OxOperitToolPackage({
+    required this.name,
+    required this.version,
+    required this.tools,
+  });
+
+  final String name;
+  final String version;
+  final List<OxOperitTool> tools;
+}
+
+/// 读取脚本声明和 ZIP 中显式列出的子包。预览阶段无需启动脚本运行时。
+class OxOperitToolPackageReader {
+  static const _channel = MethodChannel('orionekox/file_picker');
+  static const _maxScriptBytes = 2 * 1024 * 1024;
+  static final _metadata = RegExp(r'^\s*/\*\s*METADATA\b([\s\S]*?)\*/');
+
+  Future<OxOperitToolPackage> read(OxPickedFile selected) async {
+    final filename = selected.name.toLowerCase();
+    if (filename.endsWith('.toolpkg')) return _readArchive(selected.path);
+    if (!filename.endsWith('.js') && !filename.endsWith('.ts')) {
+      throw const FormatException('请选择 Operit 的 JS、TS 或 ToolPkg 文件');
+    }
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in File(
+      selected.path,
+    ).openRead(0, _maxScriptBytes + 1)) {
+      buffer.add(chunk);
+      if (buffer.length > _maxScriptBytes) {
+        throw const FormatException('脚本超过 2 MB');
+      }
+    }
+    final source = utf8.decode(buffer.takeBytes());
+    return _packageFromMetadata(await _decodeManifest(_scriptMetadata(source)));
+  }
+
+  Future<OxOperitToolPackage> _readArchive(String path) async {
+    final root = await _readEntries(path, ['manifest.json', 'manifest.hjson']);
+    final content = root['manifest.json'] ?? root['manifest.hjson'];
+    if (content == null) {
+      throw const FormatException('工具包缺少 manifest.json 或 manifest.hjson');
+    }
+    final manifest = await _decodeManifest(utf8.decode(content));
+    final id = _requiredName(manifest['toolpkg_id'], '工具包 ID');
+    final subpackages = _objects(manifest['subpackages']);
+    if (subpackages.length > 32) {
+      throw const FormatException('一次最多预览 32 个子包');
+    }
+    final paths = <String>{};
+    final ids = <String>{};
+    final scripts = <(String, String)>[];
+    for (final subpackage in subpackages) {
+      final subId = _requiredName(subpackage['id'], '子包 ID');
+      final entry = _requiredName(subpackage['entry'], '子包入口');
+      if (!ids.add(subId) ||
+          !paths.add(entry) ||
+          !entry.endsWith('.js') ||
+          entry.contains('\\') ||
+          entry
+              .split('/')
+              .any((part) => part.isEmpty || part == '.' || part == '..')) {
+        throw const FormatException('工具包包含无效或重复的子包入口');
+      }
+      scripts.add((subId, entry));
+    }
+    final documents = paths.isEmpty
+        ? const <String, Uint8List>{}
+        : await _readEntries(path, paths.toList());
+    final tools = <OxOperitTool>[];
+    for (final (subId, entry) in scripts) {
+      final source = documents[entry];
+      if (source == null) throw FormatException('子包缺少入口文件：$entry');
+      tools.addAll(
+        _parseTools(
+          await _decodeManifest(_scriptMetadata(utf8.decode(source))),
+          prefix: subId,
+        ),
+      );
+      if (tools.length > 200) throw const FormatException('工具包超过 200 个工具');
+    }
+    return OxOperitToolPackage(
+      name: _label(manifest['display_name'], fallback: id),
+      version: _label(manifest['version']),
+      tools: List.unmodifiable(tools),
+    );
+  }
+
+  Future<Map<String, Uint8List>> _readEntries(
+    String path,
+    List<String> entries,
+  ) async {
+    try {
+      return await _channel.invokeMapMethod<String, Uint8List>(
+            'readOperitToolPackage',
+            {'path': path, 'entries': entries},
+          ) ??
+          const {};
+    } on MissingPluginException {
+      throw const FormatException('此设备支持预览独立脚本，ToolPkg 预览可在 Android 上使用');
+    } on PlatformException catch (error) {
+      throw FormatException(error.message ?? '无法读取 ToolPkg');
+    }
+  }
+
+  Future<Map<String, dynamic>> _decodeManifest(String source) async {
+    try {
+      return _decodeObject(source);
+    } on FormatException {
+      try {
+        final normalized = await _channel.invokeMethod<String>(
+          'decodeOperitHjson',
+          {'source': _withoutBom(source)},
+        );
+        return _decodeObject(normalized ?? '');
+      } on MissingPluginException {
+        throw const FormatException('HJSON 清单可在 Android 上预览');
+      } on PlatformException catch (error) {
+        throw FormatException(error.message ?? '工具包声明无效');
+      }
+    }
+  }
+
+  static OxOperitToolPackage parseScript(String source) =>
+      _packageFromMetadata(_decodeObject(_scriptMetadata(source)));
+
+  static OxOperitToolPackage _packageFromMetadata(
+    Map<String, dynamic> metadata,
+  ) {
+    final id = _requiredName(metadata['name'], '脚本名称');
+    return OxOperitToolPackage(
+      name: _label(metadata['display_name'], fallback: id),
+      version: _label(metadata['version']),
+      tools: List.unmodifiable(_parseTools(metadata)),
+    );
+  }
+
+  static String _scriptMetadata(String source) {
+    final header = _metadata.firstMatch(_withoutBom(source));
+    if (header == null) throw const FormatException('脚本开头缺少 METADATA 声明');
+    return header.group(1)!;
+  }
+
+  static Map<String, dynamic> _decodeObject(String source) {
+    try {
+      final data = jsonDecode(_withoutBom(source));
+      if (data is Map<String, dynamic>) return data;
+    } on FormatException {
+      throw const FormatException('预览需要有效的 JSON 清单');
+    }
+    throw const FormatException('清单必须是 JSON 对象');
+  }
+
+  static String _withoutBom(String source) =>
+      source.startsWith('\uFEFF') ? source.substring(1) : source;
+
+  static String _requiredName(Object? value, String field) {
+    if (value is String && value.trim().isNotEmpty) return value.trim();
+    throw FormatException('清单缺少$field');
+  }
+
+  static String _label(Object? value, {String fallback = ''}) {
+    if (value is String && value.trim().isNotEmpty) return value.trim();
+    if (value is Map) {
+      for (final text in [
+        value['zh-CN'],
+        value['zh'],
+        value['default'],
+        value['en'],
+        ...value.values,
+      ]) {
+        if (text is String && text.trim().isNotEmpty) return text.trim();
+      }
+    }
+    return fallback;
+  }
+
+  static List<Map<String, dynamic>> _objects(Object? value) {
+    if (value == null) return const [];
+    if (value is List && value.every((item) => item is Map<String, dynamic>)) {
+      return value.cast<Map<String, dynamic>>();
+    }
+    throw const FormatException('工具清单条目格式无效');
+  }
+
+  static List<OxOperitTool> _parseTools(
+    Map<String, dynamic> metadata, {
+    String? prefix,
+  }) {
+    final declarations = _objects(metadata['tools']);
+    if (declarations.length > 200) throw const FormatException('工具包超过 200 个工具');
+    final names = <String>{};
+    return [
+      for (final tool in declarations)
+        () {
+          final name = _requiredName(tool['name'], '工具名称');
+          if (!names.add(name)) throw FormatException('工具名称重复：$name');
+          return (
+            name: prefix == null ? name : '$prefix:$name',
+            description: _label(tool['description']),
+            parameters: [
+              for (final parameter in _objects(tool['parameters']))
+                _requiredName(parameter['name'], '参数名称'),
+            ],
+            advice: tool['advice'] == true,
+          );
+        }(),
+    ];
+  }
+}

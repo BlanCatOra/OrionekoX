@@ -181,6 +181,7 @@ kotlin {
 
 dependencies {
     implementation(project(":terminalnative"))
+    implementation("org.hjson:hjson:3.1.0")
 }
 
 flutter {

@@ -41,6 +41,7 @@ Full texts ship inside the app under assets/oxlicenses/.
 | talloc | LGPL-3.0-or-later | PRoot's allocator |
 | libandroid-shmem | BSD-3-Clause | System V shared memory on Android |
 | libvterm | MIT | terminal emulator core (liboxterminal) |
+| Hjson for Java | MIT | [Operit metadata parser](https://github.com/hjson/hjson-java/blob/v3.1.0/LICENSE) |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
 | Google Play Services Vision | proprietary (Google) | on-device OCR for the ui_ocr tool |
 | org.json | JSON License | JSON parsing in unit tests |

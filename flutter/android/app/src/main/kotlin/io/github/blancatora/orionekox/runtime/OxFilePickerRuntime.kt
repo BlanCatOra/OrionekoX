@@ -8,7 +8,10 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.ZipFile
+import org.hjson.JsonValue
 
 /**
  * 文件选择器通道。
@@ -39,8 +42,67 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "pickFiles" -> pickFiles(call, result)
             "pickImages" -> pickImages(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
+            "readOperitToolPackage" -> readOperitToolPackage(call, result)
+            "decodeOperitHjson" -> decodeOperitHjson(call, result)
             else -> result.notImplemented()
         }
+    }
+
+    private fun decodeOperitHjson(call: MethodCall, result: MethodChannel.Result) {
+        Thread {
+            try {
+                val source = call.argument<String>("source") ?: ""
+                require(source.length <= 2 * 1024 * 1024)
+                val decoded = JsonValue.readHjson(source).asObject().toString()
+                activity.runOnUiThread { result.success(decoded) }
+            } catch (_: Exception) {
+                activity.runOnUiThread { result.error("OPERIT_METADATA_INVALID", "工具包的 JSON 或 HJSON 声明无效", null) }
+            } catch (_: StackOverflowError) {
+                activity.runOnUiThread { result.error("OPERIT_METADATA_INVALID", "工具包声明层级过深", null) }
+            }
+        }.start()
+    }
+
+    private fun readOperitToolPackage(call: MethodCall, result: MethodChannel.Result) {
+        Thread {
+            try {
+                val path = call.argument<String>("path") ?: throw IllegalArgumentException("未选择工具包")
+                val names = call.argument<List<String>>("entries").orEmpty().toSet()
+                val picked = File(activity.cacheDir, "picked").canonicalFile
+                val source = File(path).canonicalFile
+                require(source.parentFile == picked && source.isFile && source.length() <= 16L * 1024 * 1024) {
+                    "无法读取所选工具包"
+                }
+                require(names.size in 1..32) { "工具包子包数量超过上限" }
+                val documents = linkedMapOf<String, ByteArray>()
+                var remaining = 2 * 1024 * 1024
+                ZipFile(source).use { zip ->
+                    require(zip.size() <= 2048) { "工具包文件数量超过上限" }
+                    val entries = zip.entries().asSequence().filter { it.name in names }
+                    for (entry in entries) {
+                        require(!entry.isDirectory && entry.name !in documents && entry.size in 0..remaining.toLong()) {
+                            "工具包包含重复或过大的清单文件"
+                        }
+                        val bytes = ByteArrayOutputStream()
+                        zip.getInputStream(entry).use { input ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                remaining -= count
+                                require(remaining >= 0) { "工具包清单超过读取上限" }
+                                bytes.write(buffer, 0, count)
+                            }
+                        }
+                        documents[entry.name] = bytes.toByteArray()
+                    }
+                }
+                activity.runOnUiThread { result.success(documents) }
+            } catch (error: Exception) {
+                val message = if (error is IllegalArgumentException) error.message else "无法读取 ToolPkg 压缩包"
+                activity.runOnUiThread { result.error("OPERIT_TOOL_PACKAGE_READ_FAILED", message, null) }
+            }
+        }.start()
     }
 
     private fun pickImages(call: MethodCall, result: MethodChannel.Result) {
