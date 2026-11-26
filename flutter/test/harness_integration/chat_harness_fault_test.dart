@@ -35,8 +35,11 @@ class _FaultBridge {
   /// 轮次流在 done 之前断开。
   bool truncate = false;
   bool resumeEvents = false;
+  bool holdResume = false;
   int turnPosts = 0;
   int? resumedAfter;
+  final resumeRequested = Completer<void>();
+  final remoteStopped = Completer<void>();
   static const turnId = '0123456789abcdef0123456789abcdef';
 
   /// 轮次流发送 error 事件。
@@ -55,6 +58,7 @@ class _FaultBridge {
 
   Future<void> close() async {
     if (!release.isCompleted) release.complete();
+    if (!remoteStopped.isCompleted) remoteStopped.complete();
     await _server.close(force: true);
   }
 
@@ -85,8 +89,19 @@ class _FaultBridge {
     final resumed = RegExp(
       '^/v1/sessions/([^/]+)/turns/$turnId\$',
     ).firstMatch(path);
+    if (resumed != null && request.method == 'DELETE') {
+      _json(request, 200, {'ok': true});
+      if (!remoteStopped.isCompleted) remoteStopped.complete();
+      return;
+    }
     if (resumed != null && request.method == 'GET') {
       resumedAfter = int.parse(request.uri.queryParameters['after']!);
+      if (!resumeRequested.isCompleted) resumeRequested.complete();
+      if (holdResume) {
+        await remoteStopped.future;
+        await request.response.close();
+        return;
+      }
       request.response.bufferOutput = false;
       request.response.headers.set('x-ox-turn-id', turnId);
       void send(int sequence, Map<String, dynamic> event) {
@@ -350,7 +365,11 @@ void main() {
       addTearDown(bridge.close);
       bridge.resumeEvents = true;
       final finished = Completer<void>();
+      final phases = <OxStreamPhase>[];
       runtime.addListener(() {
+        if (phases.isEmpty || phases.last != runtime.phase) {
+          phases.add(runtime.phase);
+        }
         if (runtime.messages.any((m) => !m.isUser && m.deliveryState == 'sent') &&
             !finished.isCompleted) {
           finished.complete();
@@ -365,6 +384,33 @@ void main() {
       expect(reply.toolChain.single.callId, 'call1');
       expect(bridge.turnPosts, 1);
       expect(bridge.resumedAfter, 2);
+      expect(phases, [
+        OxStreamPhase.streaming,
+        OxStreamPhase.reconnecting,
+        OxStreamPhase.streaming,
+        OxStreamPhase.idle,
+      ]);
+    });
+
+    test('等待重连时仍能停止原远端轮次', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.resumeEvents = true;
+      bridge.holdResume = true;
+      await runtime.sendMessageWithActiveConfig('读取示例');
+      await bridge.resumeRequested.future.timeout(const Duration(seconds: 4));
+      expect(runtime.isHarnessReconnecting, isTrue);
+
+      runtime.stopStream();
+      await bridge.remoteStopped.future.timeout(const Duration(seconds: 4));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.text, '首段');
+      expect(runtime.isHarnessReconnecting, isFalse);
+      expect(runtime.phase, OxStreamPhase.idle);
+      expect(runtime.lastErrorMessage, isNull);
+      expect(bridge.turnPosts, 1);
     });
 
     test('畸形事件按失败上报，保留已收到内容', () async {

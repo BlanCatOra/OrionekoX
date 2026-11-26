@@ -580,6 +580,7 @@ class OxHarnessTransport {
             binding: turnConnection,
             stream: stream,
             call: call,
+            onReconnectingChanged: callbacks.onReconnectingChanged,
           );
           // 取消会强制断开连接，此时流是被我们自己关掉的，不能判成断流。
           call.throwIfCancelled();
@@ -646,9 +647,11 @@ class OxHarnessTransport {
     required String? binding,
     required OxHarnessEventStream stream,
     required OxHarnessCall call,
+    required void Function(bool reconnecting)? onReconnectingChanged,
   }) async {
     HttpClientResponse? response = initial;
     Object? connectionError;
+    var reconnecting = false;
     const heartbeatTimeout = Duration(seconds: 8);
     final readTimeout = replayId != null && turnReadTimeout > heartbeatTimeout
         ? heartbeatTimeout
@@ -683,6 +686,8 @@ class OxHarnessTransport {
             throw OxHarnessException('无法续接原远端轮次。');
           }
           response = resumed;
+          reconnecting = false;
+          onReconnectingChanged?.call(false);
         }
         await _readStream(
           response,
@@ -700,6 +705,10 @@ class OxHarnessTransport {
         connectionError = error;
       }
       if (replayId == null) break;
+      if (!reconnecting) {
+        reconnecting = true;
+        onReconnectingChanged?.call(true);
+      }
       response = null;
     }
     if (connectionError != null) throw connectionError;

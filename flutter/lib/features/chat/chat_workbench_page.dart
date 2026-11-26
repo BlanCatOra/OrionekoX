@@ -462,6 +462,14 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             if (widget.showTopBar) _buildTopBar(t),
             if (_showSearch) _buildSearchPanel(t),
             if (_runtime.multiSelect) _buildBatchBar(t),
+            OxAnimatedSize(
+              duration: OxMotionSpec.microDuration,
+              curve: OxMotionSpec.microCurve,
+              alignment: Alignment.topCenter,
+              child: _streamingThisSession && _runtime.isHarnessReconnecting
+                  ? _buildHarnessReconnectStatus(t)
+                  : const SizedBox.shrink(),
+            ),
             Expanded(
               child: Stack(
                 children: [
@@ -766,7 +774,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     showProviderAction: hasMessages || !showProviderSetup,
                   ),
                 ),
-              if (_runtime.phase == OxStreamPhase.reconnecting)
+              if (_streamingThisSession &&
+                  _runtime.phase == OxStreamPhase.reconnecting &&
+                  !_runtime.isHarnessReconnecting)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _buildReconnectBanner(t),
@@ -987,6 +997,28 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildHarnessReconnectStatus(OxThemeTokens t) {
+    final sp = t.spacing;
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: sp.pageHorizontal,
+        vertical: sp.xs,
+      ),
+      child: Semantics(
+        liveRegion: true,
+        child: Row(
+          children: [
+            Icon(Icons.sync_rounded, size: 16, color: t.colors.contentSecondary),
+            SizedBox(width: sp.xs),
+            Expanded(
+              child: Text('正在重连远端…', style: t.typography.bodyMuted),
+            ),
+          ],
+        ),
       ),
     );
   }

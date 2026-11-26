@@ -553,6 +553,7 @@ class OxHarnessTurnCallbacks {
     this.onText,
     this.onEvent,
     this.onStatus,
+    this.onReconnectingChanged,
     this.onAttachment,
     this.onContext,
     this.onSession,
@@ -583,6 +584,9 @@ class OxHarnessTurnCallbacks {
 
   /// 状态变化。
   final void Function(String state, String message)? onStatus;
+
+  /// 远端事件流断开或成功续接。
+  final void Function(bool reconnecting)? onReconnectingChanged;
 
   /// 临近发送时读取发起会话仍获准共享的记录。
   final OxHarnessMemorySnapshot Function()? provideMemory;

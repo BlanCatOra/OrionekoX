@@ -1363,6 +1363,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void reconnectStream() {
+    if (isHarnessReconnecting) return;
     if (phase != OxStreamPhase.reconnecting || _streamingTarget == null) return;
     _runStreamLoop();
   }
@@ -1839,6 +1840,13 @@ class OxChatRuntimeController extends ChangeNotifier {
       attachments: attachments,
       callbacks: OxHarnessTurnCallbacks(
         provideMemory: readMemory,
+        onReconnectingChanged: (reconnecting) {
+          if (!isCurrent()) return;
+          phase = reconnecting
+              ? OxStreamPhase.reconnecting
+              : OxStreamPhase.streaming;
+          notifyListeners();
+        },
         onText: (piece) {
           if (!isCurrent()) return;
           if (reply.deliveryState != 'streaming') return;
@@ -2065,6 +2073,9 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 最近一次后端状态。
   String? get lastHarnessStatus => _lastHarnessStatus;
+
+  bool get isHarnessReconnecting =>
+      _harnessSessionId != null && phase == OxStreamPhase.reconnecting;
 
   String get harnessMemoryNotice =>
       messages.lastOrNull?.harnessMemoryNotice ?? '';
