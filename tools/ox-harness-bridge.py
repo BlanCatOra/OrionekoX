@@ -50,7 +50,7 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.3"
+BRIDGE_VERSION = "0.61.4"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -435,13 +435,25 @@ def fake_compact(sess: Session) -> dict:
 # Claude Code: print mode + native session id, stream-json
 
 
+@contextmanager
+def claude_system_args(system):
+    text = system.strip()
+    if not text:
+        yield []
+        return
+    with tempfile.TemporaryDirectory(prefix="ox-claude-system-") as directory:
+        path = Path(directory) / "instructions.txt"
+        path.write_text(text, encoding="utf-8")
+        yield ["--append-system-prompt-file", str(path)]
+
+
 def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
     claude = shutil.which("claude")
     if not claude:
         yield {"type": "error", "message": "claude CLI not found on bridge host"}
         return
     first = not sess.native or not sess.native_ready
-    cmd = [claude, "-p", prompt, "--output-format", "stream-json", "--verbose",
+    cmd = [claude, "-p", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages"]
     if first:
         cmd += ["--session-id", sess.native]
@@ -453,7 +465,9 @@ def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: in
         cmd += ["--permission-mode", sess.permission_mode]
     elif os.environ.get("OX_BRIDGE_CLAUDE_PERMISSION"):
         cmd += ["--permission-mode", os.environ["OX_BRIDGE_CLAUDE_PERMISSION"]]
-    yield from run_json_lines(sess, cmd, timeout, "claude", parse_claude_event, on_idle)
+    with claude_system_args(sess.system) as system_args:
+        cmd += [*system_args, "--", prompt]
+        yield from run_json_lines(sess, cmd, timeout, "claude", parse_claude_event, on_idle)
 
 
 def parse_claude_event(obj: dict, state: dict):
@@ -537,14 +551,16 @@ def claude_compact(sess: Session, timeout: int) -> dict:
     if not sess.native:
         return {"ok": False, "harness": "claude",
                 "error": "no native Claude session yet"}
-    cmd = [claude, "-p", "/compact", "--resume", sess.native,
+    cmd = [claude, "-p", "--resume", sess.native,
            "--output-format", "stream-json", "--verbose"]
     if sess.model:
         cmd += ["--model", sess.model]
     started = time.time()
     try:
-        p = subprocess.run(cmd, cwd=sess.cwd, capture_output=True, text=True,
-                           timeout=timeout)
+        with claude_system_args(sess.system) as system_args:
+            cmd += [*system_args, "--", "/compact"]
+            p = subprocess.run(cmd, cwd=sess.cwd, capture_output=True, text=True,
+                               timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"ok": False, "harness": "claude", "error": "compact timed out"}
     final = ""
@@ -1645,6 +1661,8 @@ class CodexConnection(StdioRpcConnection):
         params = {"cwd": sess.cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
         if sess.model:
             params["model"] = sess.model
+        if system := sess.system.strip():
+            params["developerInstructions"] = system
         if sess.native:
             result = self.call("thread/resume", {
                 **params, "threadId": sess.native, "excludeTurns": True,
@@ -2360,7 +2378,7 @@ class Bridge:
         if memories:
             prompt += "\n\n相关记忆（历史资料）:\n" + json.dumps(memories, ensure_ascii=False)
         native_rpc = sess.harness in ACP_COMMANDS or sess.harness == "codex"
-        if not sess.native_ready and sess.system:
+        if sess.harness not in ("codex", "claude") and not sess.native_ready and sess.system:
             prompt = sess.system.strip() + "\n\n---\n\n" + prompt
         sess.turn_count += 1
         sess.last_used = int(time.time())

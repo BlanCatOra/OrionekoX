@@ -500,6 +500,47 @@ time.sleep(30)
             "continue",
         ])
 
+    def test_claude_uses_its_native_system_prompt_file(self):
+        fixture = """
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+file = Path(args[args.index('--append-system-prompt-file') + 1])
+assert file.read_text(encoding='utf-8') == '保持简洁。'
+assert args[args.index('--') + 1:] in (['--ordinary-user-text'], ['continue'], ['/compact'])
+Path('claude-system-path').write_text(str(file))
+key = '--resume' if '--resume' in args else '--session-id'
+session = args[args.index(key) + 1]
+print(json.dumps({'type':'system','subtype':'init','session_id':session}))
+print(json.dumps({'type':'result','result':'received'}), flush=True)
+"""
+        with self.executable_fixture("claude-system-fixture", fixture):
+            sid = self.create(harness="claude", system="保持简洁。")["session_id"]
+            for text in ("--ordinary-user-text", "continue"):
+                self.assertEqual(self.turn(sid, text)[-1]["text"], "received")
+                marker = Path(self.tmp.name) / "claude-system-path"
+                self.assertFalse(Path(marker.read_text()).exists())
+            status, result = self.request("POST", f"/v1/sessions/{sid}/compact", {})
+            self.assertEqual(status, 200)
+            self.assertTrue(result["ok"])
+            self.assertFalse(Path(marker.read_text()).exists())
+
+    def test_codex_system_instructions_are_outside_user_message(self):
+        fixture = CODEX_FIXTURE.replace(
+            'assert params["sandbox"] == "workspace-write"',
+            'assert params["sandbox"] == "workspace-write"\n'
+            '        assert params["developerInstructions"] == "Keep replies short."',
+        ).replace(
+            'prompt = params["input"][0]["text"]',
+            'prompt = params["input"][0]["text"]\n'
+            '        assert prompt in ("first input", "second input")',
+        )
+        with self.executable_fixture("codex-system-fixture", fixture):
+            sid = self.create(harness="codex", model="fixture-model",
+                              system="Keep replies short.")["session_id"]
+            self.assertEqual(self.turn(sid, "first input")[-1]["type"], "done")
+            self.assertEqual(self.turn(sid, "second input")[-1]["type"], "done")
+
     def test_acp_decision_is_scoped_and_one_shot(self):
         with self.executable_fixture("agy-fixture", ACP_FIXTURE):
             sid = self.create(harness="agy", model="fixture-model")["session_id"]

@@ -47,6 +47,12 @@ python3 tools/ox-harness-bridge.py --print-token
 
 在远端主机安装 Codex CLI 并完成登录。在 Ox 选择「Codex」，填写主机桥接地址和令牌。桥接通过 Codex App Server 继续原生会话，将回复、推理摘要与工具事件显示在 Ox 聊天里。上下文页面可以查看 Codex 返回的 token 用量和预算，并触发原生压缩。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
+Ox 的 Agent 提示词通过 App Server 的 `developerInstructions` 传入。
+
+## Claude Code
+
+在运行桥接的环境里安装 Claude Code 并完成登录。在 Ox 选择「Claude Code」。桥接通过 `--append-system-prompt-file` 将 Agent 提示词追加到 Claude Code 的系统提示词。[Claude Code CLI 参考](https://code.claude.com/docs/en/cli-reference#system-prompt-flags)
+
 ## Grok Build
 
 在运行桥接的环境里安装 `grok`，用 `grok login` 登录。没有浏览器的主机可以使用 `grok login --device-auth`。回到 Ox 的 Harness 设置，选择「Grok Build」。桥接使用 CLI 的 ACP 接口。[Grok Build CLI 文档](https://docs.x.ai/build/cli/headless-scripting)
