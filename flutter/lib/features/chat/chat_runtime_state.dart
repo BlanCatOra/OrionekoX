@@ -30,6 +30,7 @@ class _HarnessPendingApproval {
   final String detail;
   final Future<void> Function(bool) submit;
   bool submitting = false;
+  String? error;
 }
 
 enum OxStreamPhase { idle, streaming, reconnecting, error }
@@ -744,13 +745,19 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxChatMessage? _harnessReply;
   _HarnessPendingApproval? _harnessApproval;
 
-  ({String title, String detail, bool submitting})? harnessApprovalFor(String messageId) {
+  ({String title, String detail, bool submitting, String? error})?
+  harnessApprovalFor(String messageId) {
     final approval = _harnessApproval;
     if (approval == null || approval.messageId != messageId ||
         _harnessSessionId != activeSessionId) {
       return null;
     }
-    return (title: approval.title, detail: approval.detail, submitting: approval.submitting);
+    return (
+      title: approval.title,
+      detail: approval.detail,
+      submitting: approval.submitting,
+      error: approval.error,
+    );
   }
 
   OxStreamPhase phase = OxStreamPhase.idle;
@@ -3634,13 +3641,21 @@ class OxChatRuntimeController extends ChangeNotifier {
   ) async {
     if (approval.submitting) return;
     approval.submitting = true;
+    approval.error = null;
     _notifySafely();
     try {
       await approval.submit(status == OxApprovalStatus.approved);
+      if (!identical(_harnessApproval, approval)) return;
+      if (_harnessReply case final reply?) {
+        _closeHarnessApproval(reply, status);
+        _persistSafely();
+      }
     } catch (error) {
       if (!identical(_harnessApproval, approval)) return;
       approval.submitting = false;
-      lastErrorMessage = _describeHarnessError(error);
+      approval.error = error is OxHarnessException
+          ? error.message
+          : '暂未收到审批回执，请重试。';
     } finally {
       _notifySafely();
     }

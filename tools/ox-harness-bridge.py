@@ -53,7 +53,7 @@ from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.7"
+BRIDGE_VERSION = "0.61.8"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -2129,6 +2129,7 @@ class Bridge:
         self.allowed_roots = [Path(p).resolve() for p in args.allow_root]
         self.permission_lock = threading.Lock()
         self.pending_permissions = {}
+        self.permission_receipts = {}
         self.replay_lock = threading.Lock()
         self.replays = {}
 
@@ -2243,12 +2244,25 @@ class Bridge:
                 self.pending_permissions.pop(key, None)
 
     def decide_permission(self, sess, approval_id, choice):
+        key = (sess.id, approval_id)
+        allowed = choice == "allow_once"
         with self.permission_lock:
-            pending = self.pending_permissions.get((sess.id, approval_id))
+            now = time.monotonic()
+            while self.permission_receipts:
+                oldest = next(iter(self.permission_receipts))
+                if self.permission_receipts[oldest][1] > now:
+                    break
+                del self.permission_receipts[oldest]
+            if key in self.permission_receipts:
+                return self.permission_receipts[key][0] == allowed
+            pending = self.pending_permissions.get(key)
             if (pending is None or pending["value"] is not None
-                    or pending["deadline"] <= time.monotonic()):
+                    or pending["deadline"] <= now):
                 return False
-            pending["value"] = choice == "allow_once"
+            if len(self.permission_receipts) >= 256:
+                del self.permission_receipts[next(iter(self.permission_receipts))]
+            self.permission_receipts[key] = (allowed, now + 120)
+            pending["value"] = allowed
             pending["event"].set()
             return True
 
@@ -2787,6 +2801,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized():
+            self.close_connection = True
             self.send_json(401, {"ok": False, "error": "unauthorized"})
             return
         try:
@@ -2794,6 +2809,7 @@ class Handler(BaseHTTPRequestHandler):
             if permission:
                 sess = self.bridge.registry.get(permission[1])
                 if sess is None:
+                    self.close_connection = True
                     self.send_json(404, {"ok": False, "error": "session not found"})
                     return
                 choice = self.read_body().get("decision")

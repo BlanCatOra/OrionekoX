@@ -1595,6 +1595,21 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       Text(harnessApproval.title, style: t.typography.label),
                       const SizedBox(height: 4),
                       SelectableText(harnessApproval.detail, style: t.typography.mono),
+                      if (harnessApproval.submitting ||
+                          harnessApproval.error != null) ...[
+                        SizedBox(height: t.spacing.xs),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            harnessApproval.error ?? '正在提交…',
+                            style: t.typography.bodyMuted.copyWith(
+                              color: harnessApproval.error == null
+                                  ? c.contentSecondary
+                                  : c.statusError,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                     const SizedBox(height: 10),
                     Wrap(

@@ -35,6 +35,8 @@ class _ScriptedBridge {
   static const approvalId = 'abcdabcdabcdabcdabcdabcdabcdabcd';
   final permission = Completer<String?>();
   int permissionPosts = 0;
+  int permissionFailures = 0;
+  bool emitPermissionEvent = true;
 
   /// 是否在 done 之前断开。
   bool truncateBeforeDone = false;
@@ -56,6 +58,10 @@ class _ScriptedBridge {
 
     if (path.endsWith('/permissions/$approvalId')) {
       permissionPosts++;
+      if (permissionPosts <= permissionFailures) {
+        _json(request, 503, {'ok': false});
+        return;
+      }
       permission.complete((jsonDecode(utf8.decode(body)) as Map)['decision'] as String);
       await Future<void>.delayed(const Duration(milliseconds: 150));
       _json(request, 200, {'ok': true});
@@ -89,11 +95,13 @@ class _ScriptedBridge {
         if (event['type'] == 'permission_request') {
           final choice = await permission.future;
           if (choice == null) return;
-          request.response.write('${jsonEncode({
-            'type': 'permission_answered', 'session_id': sessionId,
-            'approval_id': approvalId, 'allowed': choice == 'allow_once',
-          })}\n');
-          await request.response.flush();
+          if (emitPermissionEvent) {
+            request.response.write('${jsonEncode({
+              'type': 'permission_answered', 'session_id': sessionId,
+              'approval_id': approvalId, 'allowed': choice == 'allow_once',
+            })}\n');
+            await request.response.flush();
+          }
         }
       }
       if (truncateBeforeDone) {
@@ -200,6 +208,54 @@ void main() {
       expect(reply.deliveryState, 'sent');
     });
   }
+
+  test('审批失败留在原卡，重试成功后先按 HTTP 回执确认', () async {
+    bridge.permissionFailures = 1;
+    bridge.emitPermissionEvent = false;
+    bridge.holdBeforeDone = true;
+    bridge.events = [
+      {
+        'type': 'permission_request',
+        'approval_id': _ScriptedBridge.approvalId,
+        'title': '读取文件',
+        'detail': 'demo.txt',
+      },
+    ];
+
+    Future<void> until(bool Function() ready) async {
+      final observed = Completer<void>();
+      void check() {
+        if (ready() && !observed.isCompleted) observed.complete();
+      }
+
+      runtime.addListener(check);
+      try {
+        check();
+        await observed.future.timeout(const Duration(seconds: 3));
+      } finally {
+        runtime.removeListener(check);
+      }
+    }
+
+    await runtime.sendMessageWithActiveConfig('读取示例');
+    await until(() => replyOf().approvalStatus == OxApprovalStatus.pending);
+    final reply = replyOf();
+    runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+    await until(() => runtime.harnessApprovalFor(reply.id)?.error != null);
+    expect(runtime.harnessApprovalFor(reply.id)?.error, contains('503'));
+    expect(runtime.harnessApprovalFor(reply.id)?.submitting, isFalse);
+    expect(runtime.lastErrorMessage, isNull);
+
+    runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+    await until(() => reply.approvalStatus == OxApprovalStatus.approved);
+    expect(runtime.harnessApprovalFor(reply.id), isNull);
+    expect(reply.deliveryState, 'streaming');
+    expect(bridge.permissionPosts, 2);
+    expect(await bridge.permission.future, 'allow_once');
+
+    bridge.release.complete();
+    await until(() => reply.deliveryState == 'sent');
+  });
 
   group('正文增量与 done', () {
     test('增量拼接与 done 最终文本一致', () async {

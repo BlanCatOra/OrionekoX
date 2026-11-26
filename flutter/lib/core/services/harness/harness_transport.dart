@@ -46,19 +46,26 @@ class OxHarnessTransport {
         !RegExp(r'^[a-f0-9]{32}$').hasMatch(approvalId)) {
       throw OxHarnessException('审批标识无效');
     }
-    final client = HttpClient()..connectionTimeout = connectTimeout;
+    const maxApprovalWait = Duration(seconds: 8);
+    final timeout = requestReadTimeout < maxApprovalWait
+        ? requestReadTimeout
+        : maxApprovalWait;
+    final client = HttpClient()
+      ..connectionTimeout = connectTimeout < timeout ? connectTimeout : timeout;
     try {
       final response = await _open(
         client,
         config,
         '/v1/sessions/$sessionId/permissions/$approvalId',
         'POST',
-        requestReadTimeout,
+        timeout,
         body: {'decision': allow ? 'allow_once' : 'reject'},
         followRedirects: false,
       );
-      final raw = await _readAll(response, requestReadTimeout);
-      if (response.statusCode == 409) throw OxHarnessException('审批已结束');
+      final raw = await _readAll(response, timeout);
+      if (response.statusCode == 409) {
+        throw OxHarnessException('审批已结束或已收到其他决定。');
+      }
       final decoded = response.statusCode == 200 ? jsonDecode(raw) : null;
       if (decoded is! Map || decoded['ok'] != true) {
         throw OxHarnessException('审批提交失败 HTTP ${response.statusCode}');

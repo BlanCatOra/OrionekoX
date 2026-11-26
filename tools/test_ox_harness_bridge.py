@@ -645,17 +645,23 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
                     with self.assertRaises(urllib.error.HTTPError) as wrong:
                         self.request("POST", url.replace(sid, other), result)
                     self.assertEqual(wrong.exception.code, 409)
+                    wrong.exception.close()
                     with self.assertRaises(urllib.error.HTTPError) as unauth:
                         self.request("POST", url, result, token="wrong-token")
                     self.assertEqual(unauth.exception.code, 401)
+                    unauth.exception.close()
                     self.assertEqual(self.request("POST", url, result)[0], 200)
-                    with self.assertRaises(urllib.error.HTTPError) as duplicate:
-                        self.request("POST", url, result)
-                    self.assertEqual(duplicate.exception.code, 409)
+                    self.assertEqual(self.request("POST", url, result)[0], 200)
+                    with self.assertRaises(urllib.error.HTTPError) as conflict:
+                        self.request("POST", url, {"decision": "reject" if allow else "allow_once"})
+                    self.assertEqual(conflict.exception.code, 409)
+                    conflict.exception.close()
                     events = [json.loads(row) for row in response if row.strip()]
                     self.assertEqual(events[0]["type"], "permission_answered")
                     self.assertEqual(events[0]["allowed"], allow)
+                    self.assertEqual(sum(e["type"] == "permission_answered" for e in events), 1)
                     self.assertEqual(events[-1]["type"], "done")
+                    self.assertEqual(self.request("POST", url, result)[0], 200)
                 conn.close()
 
     def test_disconnect_revokes_outstanding_approval(self):
