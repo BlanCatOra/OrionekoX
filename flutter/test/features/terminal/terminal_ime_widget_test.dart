@@ -3,8 +3,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
+import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
 
@@ -142,6 +144,74 @@ class _CtrlCTestBridge extends _WidgetFakeTerminalBridge {
 }
 
 void main() {
+  testWidgets('扩展快捷栏在键盘上方滚动，终端和返回按钮保持可用', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 500);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = OxTerminalController(bridge: bridge);
+    final providers = OxAppProviders();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(providers.dispose);
+    providers.updateTerminalShortcuts([
+      ...OxTerminalShortcutItem.defaults(),
+      for (var i = 0; i < 24; i++)
+        OxTerminalShortcutItem(
+          id: 'extra-$i',
+          label: 'F${i + 1}',
+          sequence: 'x',
+          primary: false,
+        ),
+    ]);
+    await controller.createNewSession();
+    var returns = 0;
+    await tester.pumpWidget(
+      OxThemeHost(
+        controller: providers.themeController,
+        child: MaterialApp(
+          home: TerminalSessionPage(
+            providers: providers,
+            controller: controller,
+            v4ShellMode: true,
+            onReturnToOriginCard: () => returns++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final canvas = find.byType(OxTerminalCanvas);
+    final collapsedHeight = tester.getSize(canvas).height;
+    await tester.tap(find.text('···'));
+    await tester.pumpAndSettle();
+
+    final returnButton = find.text('‹ 回到工具卡');
+    final extraKeys = find.byType(SingleChildScrollView);
+    expect(tester.getSize(canvas).height, lessThan(collapsedHeight));
+    expect(tester.getSize(canvas).height, greaterThan(50));
+    expect(
+      tester.getBottomLeft(canvas).dy,
+      lessThan(tester.getTopLeft(returnButton).dy),
+    );
+    expect(
+      tester.getBottomLeft(returnButton).dy,
+      lessThan(tester.getTopLeft(extraKeys).dy),
+    );
+    expect(tester.getBottomLeft(find.text('Ctrl')).dy, lessThan(280));
+    await tester.drag(extraKeys, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('F24').hitTestable(), findsOneWidget);
+    await tester.tap(returnButton);
+    expect(returns, 1);
+    await tester.tap(find.text('收起'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(canvas).height, collapsedHeight);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('隐藏 IME 中文组合仅 commit 一次，切会话后旧连接不写新会话且无可见 TextField', (
     tester,
   ) async {

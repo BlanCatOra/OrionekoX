@@ -46,7 +46,8 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   void initState() {
     super.initState();
     _ownsController = widget.controller == null;
-    _controller = widget.controller ??
+    _controller =
+        widget.controller ??
         OxTerminalController(
           bridge: widget.bridge,
           defaultShell: widget.ubuntu ? 'ox-container' : '/system/bin/sh',
@@ -212,10 +213,9 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     final media = MediaQuery.of(context);
     final safeBottom = media.padding.bottom;
     final keyboardBottom = media.viewInsets.bottom;
-    final effectiveBottom =
-        keyboardBottom > safeBottom ? keyboardBottom : safeBottom;
-    final floatingBarClearance =
-        (_v4ExtraKeysExpanded ? 114.0 : 64.0) + effectiveBottom;
+    final effectiveBottom = keyboardBottom > safeBottom
+        ? keyboardBottom
+        : safeBottom;
     final merged = Listenable.merge(<Listenable?>[
       _controller,
       widget.providers,
@@ -227,50 +227,59 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         final sessions = _controller.sessions;
         final current = _controller.activeSession;
         final occupiedBy = current?.occupiedByAgentName;
+        final shortcuts = _configuredShortcuts
+            .where((key) => key.enabled)
+            .toList();
 
         return ColoredBox(
           color: const Color(0xFF0B0C0B),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Padding(
-                padding: EdgeInsets.only(bottom: floatingBarClearance),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (occupiedBy != null && occupiedBy.isNotEmpty)
-                      _buildV4OccupancyBanner(t, occupiedBy),
-                    if (sessions.length > 1)
-                      _buildV4DarkSessionStrip(t, sessions),
-                    Expanded(
-                      child: current == null
-                          ? _buildV4DarkEmptyState(t)
-                          : RepaintBoundary(
-                              child: OxTerminalCanvas(
-                                key: ValueKey<String>(
-                                  'tty_v4_${current.id}_${_controller.inputEpoch}',
-                                ),
-                                controller: _controller,
-                                v4FullBleed: true,
+          child: Padding(
+            padding: EdgeInsets.only(bottom: effectiveBottom),
+            child: LayoutBuilder(
+              builder: (context, constraints) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (occupiedBy != null && occupiedBy.isNotEmpty)
+                    _buildV4OccupancyBanner(t, occupiedBy),
+                  if (sessions.length > 1)
+                    _buildV4DarkSessionStrip(t, sessions),
+                  Expanded(
+                    child: current == null
+                        ? _buildV4DarkEmptyState(t)
+                        : RepaintBoundary(
+                            child: OxTerminalCanvas(
+                              key: ValueKey<String>(
+                                'tty_v4_${current.id}_${_controller.inputEpoch}',
                               ),
+                              controller: _controller,
+                              v4FullBleed: true,
                             ),
+                          ),
+                  ),
+                  if (widget.onReturnToOriginCard != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(13, 4, 13, 6),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: _buildV4ReturnOriginPill(t),
+                      ),
                     ),
-                  ],
-                ),
+                  if (shortcuts.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 2, 10, 14),
+                      child: _buildV4FloatingGlassKeys(
+                        shortcuts,
+                        maxExpandedHeight: (constraints.maxHeight * 0.35).clamp(
+                          0.0,
+                          144.0,
+                        ),
+                      ),
+                    ),
+                ],
               ),
-              if (widget.onReturnToOriginCard != null)
-                Positioned(
-                  left: 13,
-                  bottom: (_v4ExtraKeysExpanded ? 124.0 : 76.0) + effectiveBottom,
-                  child: _buildV4ReturnOriginPill(t),
-                ),
-              Positioned(
-                left: 10,
-                right: 10,
-                bottom: 14 + effectiveBottom,
-                child: _buildV4FloatingGlassKeys(t, current),
-              ),
-            ],
+            ),
           ),
         );
       },
@@ -538,7 +547,6 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: const Color(0xFF6D5A47)),
       ),
-      alignment: Alignment.center,
       child: Text(
         '‹ 回到工具卡',
         style: t.typography.resolvedBodyReading.copyWith(
@@ -580,17 +588,16 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   }
 
   Widget _buildV4FloatingGlassKeys(
-    OxThemeTokens t,
-    OxPtySessionEntry? current,
-  ) {
+    List<OxTerminalShortcutItem> shortcuts, {
+    required double maxExpandedHeight,
+  }) {
     final ctrlActive = _controller.ctrlState != OxModifierState.off;
     final ctrlLocked = _controller.ctrlState == OxModifierState.locked;
     final altActive = _controller.altState != OxModifierState.off;
     final altLocked = _controller.altState == OxModifierState.locked;
     final motion = OxMotionScope.of(context);
-    final configured = _configuredShortcuts.where((k) => k.enabled).toList();
-    final primaryKeys = configured.where((k) => k.primary).toList();
-    final expandedKeys = configured.where((k) => !k.primary).toList();
+    final primaryKeys = shortcuts.where((k) => k.primary).toList();
+    final expandedKeys = shortcuts.where((k) => !k.primary).toList();
 
     Widget buildKey(OxTerminalShortcutItem item) {
       final isCtrl = item.sequence == '__CTRL__';
@@ -598,8 +605,8 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       final label = isCtrl
           ? (ctrlLocked ? 'Ctrl·锁' : item.label)
           : isAlt
-              ? (altLocked ? 'Alt·锁' : item.label)
-              : item.label;
+          ? (altLocked ? 'Alt·锁' : item.label)
+          : item.label;
       return _V4DarkKeyButton(
         label: label,
         tooltip: item.label,
@@ -623,27 +630,35 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
             curve: OxMotionSpec.inPageMoveCurve,
             alignment: Alignment.bottomCenter,
             child: (_v4ExtraKeysExpanded && expandedKeys.isNotEmpty)
-                ? Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var start = 0;
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxExpandedHeight),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (
+                            var start = 0;
                             start < expandedKeys.length;
-                            start += 6) ...[
-                          if (start > 0) const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              for (var i = start;
+                            start += 6
+                          ) ...[
+                            if (start > 0) const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                for (
+                                  var i = start;
                                   i < expandedKeys.length && i < start + 6;
-                                  i++) ...[
-                                if (i > start) const SizedBox(width: 4),
-                                Expanded(child: buildKey(expandedKeys[i])),
+                                  i++
+                                ) ...[
+                                  if (i > start) const SizedBox(width: 4),
+                                  Expanded(child: buildKey(expandedKeys[i])),
+                                ],
                               ],
-                            ],
-                          ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   )
                 : const SizedBox.shrink(),
@@ -660,8 +675,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                   width: 48,
                   child: _V4DarkKeyButton(
                     label: _v4ExtraKeysExpanded ? '收起' : '···',
-                    semanticLabel:
-                        _v4ExtraKeysExpanded ? '收起扩展快捷键' : '展开扩展快捷键',
+                    semanticLabel: _v4ExtraKeysExpanded ? '收起扩展快捷键' : '展开扩展快捷键',
                     tooltip: '展开或收起扩展快捷键栏',
                     subtleActive: _v4ExtraKeysExpanded,
                     onTap: () => setState(
