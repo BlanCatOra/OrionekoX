@@ -10,6 +10,8 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     PUT    /v1/sessions/<id>/attachments/<id>  raw streaming body + X-Ox-* metadata
     GET    /v1/sessions/<id>/attachments/<id>  -> verified session-owned receipt
     POST   /v1/sessions/<id>/turns      {text, attachments, memory_context}  -> NDJSON
+    GET    /v1/sessions/<id>/turns/<turn>?after=<sequence>
+    DELETE /v1/sessions/<id>/turns/<turn>
     POST   /v1/sessions/<id>/compact
     DELETE /v1/sessions/<id>
 
@@ -46,11 +48,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import deque
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.6"
+BRIDGE_VERSION = "0.61.7"
 PROTOCOL_VERSION = 1
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -2048,6 +2051,75 @@ class SessionOperationError(Exception):
         self.code = code
 
 
+class TurnReplay:
+    retention = 60
+    disconnect_grace = 30
+    byte_limit = 4 * 1024 * 1024
+
+    def __init__(self):
+        self.id = uuid.uuid4().hex
+        self.changed = threading.Condition()
+        self.lines = deque()
+        self.sequence = 0
+        self.size = 0
+        self.listeners = 0
+        self.detached_at = time.monotonic()
+        self.finished_at = None
+        self.cancelled = False
+
+    def check_running(self):
+        with self.changed:
+            if self.cancelled or (
+                not self.listeners
+                and time.monotonic() - self.detached_at >= self.disconnect_grace
+            ):
+                raise ClientDisconnected
+
+    def publish(self, event):
+        with self.changed:
+            self.sequence += 1
+            line = (json.dumps({**event, "event_seq": self.sequence},
+                               ensure_ascii=False) + "\n").encode()
+            self.lines.append(line)
+            self.size += len(line)
+            while (self.size > self.byte_limit and len(self.lines) > 1 or
+                   len(self.lines) > 8192):
+                self.size -= len(self.lines.popleft())
+            self.changed.notify_all()
+
+    @contextmanager
+    def listen(self, after):
+        with self.changed:
+            if not self.sequence - len(self.lines) <= after <= self.sequence:
+                raise SessionOperationError(409, "replay_unavailable",
+                                            "turn events are no longer available at this position")
+            self.listeners += 1
+        try:
+            yield self._read(after)
+        finally:
+            with self.changed:
+                self.listeners -= 1
+                if not self.listeners:
+                    self.detached_at = time.monotonic()
+
+    def _read(self, after):
+        while True:
+            with self.changed:
+                idx = after - (self.sequence - len(self.lines))
+                if idx < 0:
+                    return
+                if idx < len(self.lines):
+                    line = self.lines[idx]
+                    after += 1
+                elif self.finished_at is not None:
+                    return
+                elif self.changed.wait(timeout=1):
+                    continue
+                else:
+                    line = b"\n"
+            yield line
+
+
 class Bridge:
     def __init__(self, args):
         self.args = args
@@ -2057,6 +2129,73 @@ class Bridge:
         self.allowed_roots = [Path(p).resolve() for p in args.allow_root]
         self.permission_lock = threading.Lock()
         self.pending_permissions = {}
+        self.replay_lock = threading.Lock()
+        self.replays = {}
+
+    def start_replay(self, sid, body):
+        operation = self.session_operation(sid)
+        sess = operation.__enter__()
+        try:
+            with self.replay_lock:
+                now = time.monotonic()
+                for key, value in list(self.replays.items()):
+                    if value.finished_at is not None and now - value.finished_at > value.retention:
+                        del self.replays[key]
+                if len(self.replays) >= 24:
+                    finished = [key for key, turn in self.replays.items()
+                                if turn.finished_at is not None]
+                    if not finished:
+                        raise SessionOperationError(503, "bridge_busy",
+                                                    "too many active turns")
+                    del self.replays[finished[0]]
+                replay = TurnReplay()
+                key = (sid, replay.id)
+                self.replays[key] = replay
+                worker = threading.Thread(target=self._run_replay,
+                                          args=(operation, sess, body, replay),
+                                          daemon=True)
+                try:
+                    worker.start()
+                except Exception:
+                    del self.replays[key]
+                    raise
+        except BaseException:
+            operation.__exit__(*sys.exc_info())
+            raise
+        return replay
+
+    def replay(self, sid, turn_id):
+        with self.replay_lock:
+            result = self.replays.get((sid, turn_id))
+            if result is not None and (
+                    self.registry.get(sid) is None or
+                    (result.finished_at is not None and
+                     time.monotonic() - result.finished_at > result.retention)):
+                del self.replays[(sid, turn_id)]
+                return None
+            return result
+
+    def _run_replay(self, operation, sess, body, replay):
+        terminal = {"type": "error", "session_id": sess.id,
+                    "message": "turn ended before reporting a result"}
+        try:
+            with closing(self.run_turn(sess, body, on_idle=replay.check_running)) as events:
+                for event in events:
+                    replay.check_running()
+                    if event["type"] in ("done", "error"):
+                        terminal = event
+                        break
+                    replay.publish(event)
+        except ClientDisconnected:
+            terminal["message"] = "turn stopped"
+        except Exception as exc:
+            terminal["message"] = f"{type(exc).__name__}: {exc}"
+        finally:
+            operation.__exit__(None, None, None)
+            with replay.changed:
+                replay.publish(terminal)
+                replay.finished_at = time.monotonic()
+                replay.changed.notify_all()
 
     @contextmanager
     def session_operation(self, sid):
@@ -2549,6 +2688,25 @@ class Handler(BaseHTTPRequestHandler):
         return m.group(1)
 
     def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        turn = re.fullmatch(r"/v1/sessions/([^/]+)/turns/([a-f0-9]{32})", url.path)
+        if turn:
+            if not self.authorized():
+                self.send_json(401, {"ok": False, "error": "unauthorized"})
+                return
+            replay = self.bridge.replay(*turn.groups())
+            if replay is None:
+                self.send_json(404, {"ok": False, "error": "turn not found"})
+                return
+            cursor = re.fullmatch(r"after=([0-9]{1,12})", url.query)
+            if cursor is None:
+                self.send_json(400, {"ok": False, "error": "invalid event cursor"})
+                return
+            try:
+                self.stream_replay(replay, int(cursor[1]))
+            except SessionOperationError as exc:
+                self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
+            return
         upload = re.fullmatch(r"/v1/sessions/([^/]+)/attachments/([0-9a-f]{64})", self.path)
         if upload:
             if not self.authorized():
@@ -2656,6 +2814,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             sid, action = m.group(1), m.group(2)
             body = self.read_body()
+            if (action == "turns" and body.get("resume_event_stream") is True and
+                    body.get("text") is not None and str(body["text"]).strip()):
+                replay = self.bridge.start_replay(sid, body)
+                self.stream_replay(replay, 0)
+                return
             with self.bridge.session_operation(sid) as sess:
                 if action == "compact":
                     result = self.bridge.compact(sess)
@@ -2678,6 +2841,24 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
             except Exception:
                 pass
+
+    def stream_replay(self, replay, after):
+        with replay.listen(after) as lines:
+            try:
+                self.connection.settimeout(5)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("Connection", "close")
+                self.send_header("X-Ox-Turn-Id", replay.id)
+                self.end_headers()
+                self.close_connection = True
+                for line in lines:
+                    self.wfile.write(line)
+                    self.wfile.flush()
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True
 
     def stream_turn(self, sess: Session, body: dict) -> None:
         self.send_response(200)
@@ -2721,6 +2902,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if not self.authorized():
             self.send_json(401, {"ok": False, "error": "unauthorized"})
+            return
+        turn = re.fullmatch(r"/v1/sessions/([^/]+)/turns/([a-f0-9]{32})", self.path)
+        if turn:
+            replay = self.bridge.replay(*turn.groups())
+            if replay is None:
+                self.send_json(404, {"ok": False, "error": "turn not found"})
+                return
+            with replay.changed:
+                replay.cancelled = True
+            self.send_json(200, {"ok": True})
             return
         sid = self.path_id()
         if not sid:

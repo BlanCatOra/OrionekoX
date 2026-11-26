@@ -337,6 +337,86 @@ class BridgeHttpTest(unittest.TestCase):
             else:
                 self.fail("closing the HTTP stream left the silent ACP process running")
 
+    def test_turn_replay_continues_same_process_and_requires_session_and_token(self):
+        fixture = """
+import json, sys, time
+from pathlib import Path
+session = sys.argv[sys.argv.index('--session-id') + 1]
+print(json.dumps({'type':'system','subtype':'init','session_id':session}), flush=True)
+while not Path('replay-release').exists():
+    time.sleep(.025)
+print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flush=True)
+"""
+        release = Path(self.tmp.name) / "replay-release"
+        with self.executable_fixture("claude-stream-fixture", fixture):
+            sid = self.create(harness="claude")["session_id"]
+            path = f"/v1/sessions/{sid}/turns"
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", path, json.dumps({"text": "test", "resume_event_stream": True}),
+                         {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+            try:
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    turn = response.getheader("X-Ox-Turn-Id")
+                    first = json.loads(response.readline())
+                    self.assertEqual(first["event_seq"], 1)
+                    self.assertEqual(json.loads(response.readline())["type"], "session")
+                conn.close()
+                with self.assertRaises(urllib.error.HTTPError) as busy:
+                    self.request("POST", path, {"text": "do not start a second process"})
+                self.assertEqual(busy.exception.code, 409)
+                busy.exception.close()
+                with self.assertRaises(urllib.error.HTTPError) as denied:
+                    self.request("GET", f"{path}/{turn}?after=2", token="invalid")
+                self.assertEqual(denied.exception.code, 401)
+                denied.exception.close()
+                other = self.create()["session_id"]
+                with self.assertRaises(urllib.error.HTTPError) as missing:
+                    self.request("GET", f"/v1/sessions/{other}/turns/{turn}?after=2")
+                self.assertEqual(missing.exception.code, 404)
+                missing.exception.close()
+                release.touch()
+                code, replayed = self.request("GET", f"{path}/{turn}?after=2", raw=True)
+                self.assertEqual(code, 200)
+                events = [json.loads(line) for line in replayed.splitlines() if line]
+                self.assertEqual([e["event_seq"] for e in events],
+                                 list(range(3, 3 + len(events))))
+                self.assertEqual(events[-1]["text"], "resumed")
+                self.assertEqual(events[-1]["type"], "done")
+                self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+            finally:
+                conn.close()
+                release.touch()
+
+    def test_turn_replay_can_stop_a_silent_process(self):
+        marker = Path(self.tmp.name) / "agy-waiting.pid"
+        marker.unlink(missing_ok=True)
+        with self.executable_fixture("agy-fixture", ACP_FIXTURE):
+            sid = self.create(harness="agy", model="fixture-model")["session_id"]
+            path = f"/v1/sessions/{sid}/turns"
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=6)
+            conn.request("POST", path, json.dumps({
+                "text": "wait silently", "resume_event_stream": True,
+            }), {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+            try:
+                with conn.getresponse() as response:
+                    turn = response.getheader("X-Ox-Turn-Id")
+                    first = json.loads(response.readline())
+                    self.assertEqual(first["type"], "session")
+                    deadline = time.monotonic() + 3
+                    while not marker.exists() and time.monotonic() < deadline:
+                        time.sleep(0.025)
+                    pid = int(marker.read_text())
+                    self.assertEqual(self.request("DELETE", f"{path}/{turn}")[0], 200)
+                    remaining = [json.loads(line) for line in response if line.strip()]
+                    self.assertEqual(remaining[-1]["type"], "error")
+                    self.assertEqual(remaining[-1]["message"], "turn stopped")
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+                self.assertEqual(self.turn(sid, "continue")[-1]["type"], "done")
+            finally:
+                conn.close()
+
     def test_http_disconnect_stops_stream_json_cli_and_releases_session(self):
         fixture = """
 import json, os, signal, sys, time

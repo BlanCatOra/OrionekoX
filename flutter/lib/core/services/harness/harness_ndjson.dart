@@ -116,6 +116,7 @@ class OxHarnessEventStream {
     required this.sessionId,
     required this.callbacks,
     this.onNativeSession,
+    this.sequenced = false,
   });
 
   /// 本轮所属桥接会话标识。
@@ -125,8 +126,16 @@ class OxHarnessEventStream {
 
   /// 原生会话标识变化时的持久化回调（可为空）。
   final void Function(String nativeSession)? onNativeSession;
+  final bool sequenced;
 
-  final OxNdjsonLineDecoder _decoder = OxNdjsonLineDecoder();
+  OxNdjsonLineDecoder _decoder = OxNdjsonLineDecoder();
+  int _lastEvent = 0;
+
+  /// 补收从最后一条完整事件之后开始，丢弃断线时留下的半行。
+  int resetInputForReconnect() {
+    _decoder = OxNdjsonLineDecoder();
+    return _lastEvent;
+  }
 
   String _nativeSession = '';
   bool _finished = false;
@@ -198,6 +207,16 @@ class OxHarnessEventStream {
       _outcome = OxHarnessStreamOutcome.failed;
       callbacks.onError('Harness 事件会话归属不匹配');
       return;
+    }
+
+    if (sequenced) {
+      if (eventSession != sessionId || decoded['event_seq'] != _lastEvent + 1) {
+        _finished = true;
+        _outcome = OxHarnessStreamOutcome.failed;
+        callbacks.onError('Harness 事件顺序或会话归属不匹配');
+        return;
+      }
+      _lastEvent++;
     }
 
     switch (event.type) {

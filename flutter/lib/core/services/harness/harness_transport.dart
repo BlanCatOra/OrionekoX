@@ -437,6 +437,7 @@ class OxHarnessTransport {
           'text': prepared.prompt,
           'timeout': 600,
           if (interactive) 'interactive_permissions': true,
+          if (!config.usesContainer) 'resume_event_stream': true,
         };
         final attached = <Map<String, dynamic>>[];
         final historyAttachments = <Map<String, dynamic>>[];
@@ -467,6 +468,8 @@ class OxHarnessTransport {
         }
 
         final client = HttpClient()..connectionTimeout = connectTimeout;
+        String? replayId;
+        String? turnConnection;
         try {
           final response = await _open(
             client,
@@ -476,6 +479,7 @@ class OxHarnessTransport {
             turnReadTimeout,
             body: body,
             call: call,
+            onConnection: (binding) => turnConnection = binding,
             followRedirects: !interactive && prepared.memory.isEmpty,
             beforeBody: memory == null
                 ? null
@@ -522,6 +526,13 @@ class OxHarnessTransport {
             );
           }
 
+          final advertised = response.headers.value('x-ox-turn-id');
+          if (advertised != null &&
+              response.redirects.isEmpty &&
+              RegExp(r'^[a-f0-9]{32}$').hasMatch(advertised)) {
+            replayId = advertised;
+          }
+
           // done 与 error 都先记下来，等流结束、持久化完成后再上报终态：
           // 先报 done 再因为回执写盘失败报 error，会让上层看到两个终态。
           String? doneText;
@@ -531,6 +542,7 @@ class OxHarnessTransport {
 
           final stream = OxHarnessEventStream(
             sessionId: bridge,
+            sequenced: replayId != null,
             callbacks: OxHarnessTurnCallbacks(
               onText: callbacks.onText,
               onEvent: callbacks.onEvent,
@@ -559,14 +571,15 @@ class OxHarnessTransport {
             },
           );
 
-          await _readStream(
+          await _readTurnEvents(
+            client,
+            config,
             response,
-            turnReadTimeout,
+            bridge: bridge,
+            replayId: replayId,
+            binding: turnConnection,
+            stream: stream,
             call: call,
-            onChunk: (chunk) {
-              stream.addBytes(chunk);
-              return !stream.isFinished;
-            },
           );
           // 取消会强制断开连接，此时流是被我们自己关掉的，不能判成断流。
           call.throwIfCancelled();
@@ -609,6 +622,9 @@ class OxHarnessTransport {
           return;
         } finally {
           client.close(force: true);
+          if (call.isCancelled && replayId != null) {
+            unawaited(_stopRemoteTurn(config, bridge, replayId, turnConnection));
+          }
         }
       }
     } on OxHarnessCancelledException {
@@ -618,6 +634,123 @@ class OxHarnessTransport {
       if (!call.isCancelled) {
         callbacks.onError(_describe(error));
       }
+    }
+  }
+
+  Future<void> _readTurnEvents(
+    HttpClient client,
+    OxHarnessConnectionConfig config,
+    HttpClientResponse initial, {
+    required String bridge,
+    required String? replayId,
+    required String? binding,
+    required OxHarnessEventStream stream,
+    required OxHarnessCall call,
+  }) async {
+    HttpClientResponse? response = initial;
+    Object? connectionError;
+    const heartbeatTimeout = Duration(seconds: 8);
+    final readTimeout = replayId != null && turnReadTimeout > heartbeatTimeout
+        ? heartbeatTimeout
+        : turnReadTimeout;
+    const reconnectDelays = [
+      Duration.zero,
+      Duration(milliseconds: 350),
+      Duration(seconds: 1),
+      Duration(seconds: 2),
+      Duration(seconds: 4),
+      Duration(seconds: 6),
+    ];
+    for (final delay in reconnectDelays) {
+      call.throwIfCancelled();
+      try {
+        if (response == null) {
+          final after = stream.resetInputForReconnect();
+          await _waitToReconnect(delay, call);
+          client.connectionTimeout = const Duration(seconds: 4);
+          final resumed = await _open(
+            client,
+            config,
+            '/v1/sessions/$bridge/turns/$replayId?after=$after',
+            'GET',
+            const Duration(seconds: 4),
+            call: call,
+            followRedirects: false,
+            onConnection: (current) => _checkReplayConnection(binding, current),
+          );
+          if (resumed.statusCode != 200 ||
+              resumed.headers.value('x-ox-turn-id') != replayId) {
+            throw OxHarnessException('无法续接原远端轮次。');
+          }
+          response = resumed;
+        }
+        await _readStream(
+          response,
+          readTimeout,
+          call: call,
+          onChunk: (chunk) {
+            stream.addBytes(chunk);
+            return !stream.isFinished;
+          },
+        );
+        if (stream.isFinished || replayId == null) return;
+      } on IOException catch (error) {
+        connectionError = error;
+      } on TimeoutException catch (error) {
+        connectionError = error;
+      }
+      if (replayId == null) break;
+      response = null;
+    }
+    if (connectionError != null) throw connectionError;
+  }
+
+  static Future<void> _waitToReconnect(
+    Duration delay,
+    OxHarnessCall call,
+  ) async {
+    final ready = Completer<void>();
+    final timer = Timer(delay, ready.complete);
+    final hook = call.attachCancelHook(() {
+      timer.cancel();
+      if (!ready.isCompleted) ready.complete();
+    });
+    try {
+      await ready.future;
+      call.throwIfCancelled();
+    } finally {
+      call.detachCancelHook(hook);
+    }
+  }
+
+  static void _checkReplayConnection(String? expected, String current) {
+    if (current != expected) {
+      throw OxHarnessException('桥接连接已更改，无法续接原远端轮次。');
+    }
+  }
+
+  Future<void> _stopRemoteTurn(
+    OxHarnessConnectionConfig config,
+    String bridge,
+    String replayId,
+    String? binding,
+  ) async {
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/$bridge/turns/$replayId',
+        'DELETE',
+        const Duration(seconds: 4),
+        followRedirects: false,
+        onConnection: (current) => _checkReplayConnection(binding, current),
+      );
+      await _readAll(response, const Duration(seconds: 4));
+    } catch (_) {
+      // 失联时桥接会在续接窗口到期后停止本轮。
+    } finally {
+      client.close(force: true);
     }
   }
 

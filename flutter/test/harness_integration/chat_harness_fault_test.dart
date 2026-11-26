@@ -34,6 +34,10 @@ class _FaultBridge {
 
   /// 轮次流在 done 之前断开。
   bool truncate = false;
+  bool resumeEvents = false;
+  int turnPosts = 0;
+  int? resumedAfter;
+  static const turnId = '0123456789abcdef0123456789abcdef';
 
   /// 轮次流发送 error 事件。
   bool errorEvent = false;
@@ -78,8 +82,36 @@ class _FaultBridge {
       return;
     }
 
+    final resumed = RegExp(
+      '^/v1/sessions/([^/]+)/turns/$turnId\$',
+    ).firstMatch(path);
+    if (resumed != null && request.method == 'GET') {
+      resumedAfter = int.parse(request.uri.queryParameters['after']!);
+      request.response.bufferOutput = false;
+      request.response.headers.set('x-ox-turn-id', turnId);
+      void send(int sequence, Map<String, dynamic> event) {
+        request.response.writeln(jsonEncode({
+          'session_id': resumed.group(1),
+          'event_seq': sequence,
+          ...event,
+        }));
+      }
+
+      send(3, {'type': 'text', 'text': '续接正文'});
+      send(4, {
+        'type': 'tool_result',
+        'id': 'call1',
+        'name': 'read',
+        'content': '已读',
+      });
+      send(5, {'type': 'done', 'native_session': 'n1'});
+      await request.response.close();
+      return;
+    }
+
     final turn = RegExp(r'^/v1/sessions/([^/]+)/turns$').firstMatch(path);
     if (turn != null) {
+      turnPosts++;
       if (sessionBusy) {
         _json(request, 409, <String, dynamic>{
           'ok': false,
@@ -94,6 +126,28 @@ class _FaultBridge {
       request.response.bufferOutput = false;
       request.response.headers.contentType =
           ContentType('application', 'x-ndjson', charset: 'utf-8');
+
+      if (resumeEvents) {
+        request.response.headers.set('x-ox-turn-id', turnId);
+        request.response.writeln(jsonEncode({
+          'session_id': sessionId,
+          'event_seq': 1,
+          'type': 'text',
+          'text': '首段',
+        }));
+        request.response.writeln(jsonEncode({
+          'session_id': sessionId,
+          'event_seq': 2,
+          'type': 'tool_call',
+          'id': 'call1',
+          'name': 'read',
+        }));
+        // 断在第 3 条事件的半行中。续接时应该丢掉半行并重读第 3 条。
+        final partial = utf8.encode('{"type":"text","text":"续');
+        request.response.add(partial.sublist(0, partial.length - 1));
+        await request.response.close();
+        return;
+      }
 
       if (malformedStream) {
         request.response.write('{"type":"text","text":"ok"}\n');
@@ -291,6 +345,28 @@ void main() {
   });
 
   group('畸形流与断流', () {
+    test('同一远端轮次续接正文和工具回执，只发送一次请求', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.resumeEvents = true;
+      final finished = Completer<void>();
+      runtime.addListener(() {
+        if (runtime.messages.any((m) => !m.isUser && m.deliveryState == 'sent') &&
+            !finished.isCompleted) {
+          finished.complete();
+        }
+      });
+      await runtime.sendMessageWithActiveConfig('读取示例');
+      await finished.future.timeout(const Duration(seconds: 4));
+
+      final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.text, '首段续接正文');
+      expect(reply.toolChain.single.outputSummary, '已读');
+      expect(reply.toolChain.single.callId, 'call1');
+      expect(bridge.turnPosts, 1);
+      expect(bridge.resumedAfter, 2);
+    });
+
     test('畸形事件按失败上报，保留已收到内容', () async {
       final bridge = await setUpBridge();
       bridge.malformedStream = true;
