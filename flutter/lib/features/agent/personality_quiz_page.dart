@@ -42,6 +42,7 @@ class PersonalityQuizPage extends StatefulWidget {
 class _PersonalityQuizPageState extends State<PersonalityQuizPage> {
   _QuizPack _pack = _QuizPack.mbti;
   final Map<int, String> _answers = <int, String>{};
+  bool _saving = false;
 
   static const Map<_QuizPack, List<_QuizQuestion>> _packs =
       <_QuizPack, List<_QuizQuestion>>{
@@ -250,7 +251,8 @@ class _PersonalityQuizPageState extends State<PersonalityQuizPage> {
     );
   }
 
-  void _applyResult() {
+  Future<void> _applyResult() async {
+    if (_saving) return;
     final result = _evaluateResult();
     if (widget.onResultGenerated != null) {
       widget.onResultGenerated!(result);
@@ -262,11 +264,18 @@ class _PersonalityQuizPageState extends State<PersonalityQuizPage> {
     if (providers != null) {
       final targetId = widget.agentId ?? providers.currentAgentId;
       final agent = providers.resolveAgent(targetId);
-      final section = '## ${result.title}\n${result.body}';
-      final existing = agent.systemPrompt.trim();
-      final nextPrompt =
-          existing.isEmpty ? section : '$existing\n\n$section';
-      providers.upsertAgent(agent.copyWith(systemPrompt: nextPrompt));
+      setState(() => _saving = true);
+      final saved = await providers.saveAgentPromptModule(
+        targetId,
+        OxPromptModule.persona(title: result.title, content: result.body),
+      );
+      if (!mounted) return;
+      setState(() => _saving = false);
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (!saved) {
+        OxToast.show(context, '无法保存测评结果，请重试');
+        return;
+      }
       OxToast.show(context, '已写入「${agent.name}」人设：${result.title}');
     }
 
@@ -376,7 +385,7 @@ class _PersonalityQuizPageState extends State<PersonalityQuizPage> {
         OxButton(
           label: '生成测评结果并写入人设',
           expanded: true,
-          onPressed: _applyResult,
+          onPressed: _saving ? null : _applyResult,
         ),
       ],
     );

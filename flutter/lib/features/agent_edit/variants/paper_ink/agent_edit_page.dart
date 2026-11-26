@@ -6,20 +6,6 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 
-class _PersonaPlugin {
-  _PersonaPlugin({
-    required this.id,
-    required this.title,
-    required this.content,
-    this.enabled = true,
-  });
-
-  final String id;
-  String title;
-  String content;
-  bool enabled;
-}
-
 class PaperInkAgentEditPage extends StatefulWidget {
   const PaperInkAgentEditPage({
     super.key,
@@ -30,6 +16,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
     this.initialModel = '',
     this.availableModels = const <String>[],
     this.providers,
+    this.agent,
     this.agentId,
     this.onSave,
     this.onCancel,
@@ -42,6 +29,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
   final String initialModel;
   final List<String> availableModels;
   final OxAppProviders? providers;
+  final OxAgentSummary? agent;
   final String? agentId;
   final void Function(Map<String, dynamic> draft)? onSave;
   final VoidCallback? onCancel;
@@ -55,7 +43,8 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   late final TextEditingController _promptController;
   late String _avatarSpec;
   late String _selectedModel;
-  final List<_PersonaPlugin> _plugins = <_PersonaPlugin>[];
+  late final List<OxPromptModule> _plugins;
+  bool _saving = false;
 
   static const List<({String title, String placeholder})> _pluginPresets =
       <({String title, String placeholder})>[
@@ -68,12 +57,16 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.initialName);
-    _avatarSpec = widget.initialAvatar;
-    _selectedModel = widget.initialModel;
-    final parsed = _parsePromptAndPlugins(widget.initialPrompt);
-    _promptController = TextEditingController(text: parsed.basePrompt);
-    _plugins.addAll(parsed.plugins);
+    final agent = widget.agent;
+    _nameController = TextEditingController(
+      text: agent?.name ?? widget.initialName,
+    );
+    _avatarSpec = agent?.avatar ?? widget.initialAvatar;
+    _selectedModel = agent?.model ?? widget.initialModel;
+    _promptController = TextEditingController(
+      text: agent?.systemPrompt ?? widget.initialPrompt,
+    );
+    _plugins = List<OxPromptModule>.of(agent?.promptModules ?? const []);
   }
 
   @override
@@ -81,68 +74,6 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     _nameController.dispose();
     _promptController.dispose();
     super.dispose();
-  }
-
-  ({String basePrompt, List<_PersonaPlugin> plugins}) _parsePromptAndPlugins(
-    String raw,
-  ) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) {
-      return (basePrompt: '', plugins: <_PersonaPlugin>[]);
-    }
-    final lines = trimmed.split('\n');
-    final baseBuf = <String>[];
-    final plugins = <_PersonaPlugin>[];
-    String? currentTitle;
-    final currentBody = <String>[];
-
-    void flushPlugin() {
-      if (currentTitle == null) return;
-      plugins.add(
-        _PersonaPlugin(
-          id: 'plg_${plugins.length}_${currentTitle.hashCode}',
-          title: currentTitle!,
-          content: currentBody.join('\n').trim(),
-          enabled: true,
-        ),
-      );
-      currentTitle = null;
-      currentBody.clear();
-    }
-
-    for (final line in lines) {
-      if (line.startsWith('## ')) {
-        flushPlugin();
-        currentTitle = line.substring(3).trim();
-      } else if (currentTitle != null) {
-        currentBody.add(line);
-      } else {
-        baseBuf.add(line);
-      }
-    }
-    flushPlugin();
-
-    return (basePrompt: baseBuf.join('\n').trim(), plugins: plugins);
-  }
-
-  String _compilePrompt() {
-    final parts = <String>[];
-    final base = _promptController.text.trim();
-    if (base.isNotEmpty) {
-      parts.add(base);
-    }
-    for (final p in _plugins) {
-      if (!p.enabled) continue;
-      final body = p.content.trim();
-      final title = p.title.trim();
-      if (title.isEmpty && body.isEmpty) continue;
-      if (title.isNotEmpty) {
-        parts.add('## $title\n$body'.trim());
-      } else {
-        parts.add(body);
-      }
-    }
-    return parts.join('\n\n');
   }
 
   List<String> get _resolvedModels {
@@ -168,7 +99,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     return out.toList();
   }
 
-  Future<void> _openPluginEditor({_PersonaPlugin? existing}) async {
+  Future<void> _openPluginEditor({OxPromptModule? existing}) async {
     await OxSheet.show<void>(
       context,
       title: existing == null ? '添加人设插件' : '编辑人设插件',
@@ -221,7 +152,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
               SizedBox(height: sp.md),
               Row(
                 children: [
-                  if (existing != null)
+                  if (existing != null && !existing.builtIn)
                     OxButton(
                       label: '删除',
                       tone: OxButtonTone.danger,
@@ -247,12 +178,14 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                       }
                       setState(() {
                         if (existing != null) {
-                          existing.title = title.isEmpty ? '自定义模块' : title;
-                          existing.content = content;
+                          final index = _plugins.indexOf(existing);
+                          _plugins[index] = existing.copyWith(
+                            title: title.isEmpty ? '自定义模块' : title,
+                            content: content,
+                          );
                         } else {
                           _plugins.add(
-                            _PersonaPlugin(
-                              id: 'plg_${DateTime.now().microsecondsSinceEpoch}',
+                            OxPromptModule.persona(
                               title: title.isEmpty ? '自定义模块' : title,
                               content: content,
                             ),
@@ -276,13 +209,12 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       OxPageRoute<void>(
         builder: (_) => PersonalityQuizPage(
           providers: widget.providers,
-          agentId: widget.agentId,
+          agentId: widget.agent?.id ?? widget.agentId,
           onResultGenerated: (res) {
             if (!mounted) return;
             setState(() {
               _plugins.add(
-                _PersonaPlugin(
-                  id: 'quiz_${DateTime.now().microsecondsSinceEpoch}',
+                OxPromptModule.persona(
                   title: res.title,
                   content: res.body,
                 ),
@@ -295,12 +227,40 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     );
   }
 
-  void _handleSave() {
+  Future<void> _handleSave() async {
+    if (_saving) return;
+    final name = _nameController.text.trim();
+    final modules = List<OxPromptModule>.unmodifiable(_plugins);
+    final agent = widget.agent;
+    final providers = widget.providers;
+    if (agent != null && providers != null) {
+      setState(() => _saving = true);
+      final saved = await providers.saveAgentProfile(
+        agent,
+        agent.copyWith(
+          name: name.isEmpty ? null : name,
+          avatar: _avatarSpec,
+          model: _selectedModel,
+          systemPrompt: _promptController.text,
+          promptModules: modules,
+        ),
+      );
+      if (!mounted) return;
+      setState(() => _saving = false);
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (!saved) {
+        OxToast.show(context, '无法保存 Agent 资料，请重试');
+        return;
+      }
+      Navigator.of(context).pop();
+      return;
+    }
     widget.onSave?.call(<String, dynamic>{
-      'name': _nameController.text.trim(),
+      'name': name,
       'avatar': _avatarSpec,
       'role': widget.initialRole,
-      'prompt': _compilePrompt(),
+      'prompt': _promptController.text,
+      'promptModules': modules,
       'model': _selectedModel,
     });
   }
@@ -328,14 +288,14 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     final reg = widget.providers?.toolRegistry;
     final tools = reg?.tools ?? const <OxToolSpec>[];
 
-    return OxPageScaffold(
+    final page = OxPageScaffold(
       title: '编辑智能体',
       onBack: widget.onCancel,
       trailing: OxButton(
         label: '保存',
         tone: OxButtonTone.primary,
         size: OxButtonSize.compact,
-        onPressed: _handleSave,
+        onPressed: _saving ? null : _handleSave,
       ),
       children: [
         OxCard(
@@ -479,8 +439,9 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                         trailing: OxSwitch(
                           value: _plugins[i].enabled,
                           semanticLabel: _plugins[i].title,
-                          onChanged: (v) =>
-                              setState(() => _plugins[i].enabled = v),
+                          onChanged: (v) => setState(() {
+                            _plugins[i] = _plugins[i].copyWith(enabled: v);
+                          }),
                         ),
                         onTap: () => _openPluginEditor(existing: _plugins[i]),
                       ),
@@ -535,5 +496,6 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
         ],
       ],
     );
+    return AbsorbPointer(absorbing: _saving, child: page);
   }
 }

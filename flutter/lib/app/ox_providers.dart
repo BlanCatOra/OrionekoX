@@ -2558,43 +2558,107 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 异步确认保存 Agent 配置（含 Harness 令牌、自定义鉴权头与多 Key 池）：
   /// 原生加密与原子落盘成功前不确认保存、不覆盖既有有效数据。
-  Future<bool> saveAgent(OxAgentSummary agent) =>
-      _enqueueConfirmedMutation<bool>(() => _saveAgentLocked(agent));
+  Future<bool> saveAgent(OxAgentSummary agent) => _enqueueConfirmedMutation(
+    () => _saveAgentLocked(agent.id, (_) => agent, editCredentials: true),
+  );
 
-  Future<bool> _saveAgentLocked(OxAgentSummary agent) async {
-    final idx = _agents.indexWhere((a) => a.id == agent.id);
-    final old = idx >= 0 ? _agents[idx] : null;
-    final deleted = _deletedAgentSlots(old, agent);
-    final nextAgents = List<OxAgentSummary>.of(_agents);
-    if (idx >= 0) {
-      nextAgents[idx] = agent;
-    } else {
-      nextAgents.add(agent);
-    }
-
-    final svc = persistence;
-    if (svc != null) {
-      try {
-        await svc.saveConfirmed(
-          _composeStateMap(agentsOverride: nextAgents),
-          deletedSlots: deleted,
+  /// 保存编辑器改过的资料，保留打开页面以后从其他入口写入的配置与模块。
+  Future<bool> saveAgentProfile(
+    OxAgentSummary original,
+    OxAgentSummary edited,
+  ) {
+    return _enqueueConfirmedMutation(
+      () => _saveAgentLocked(original.id, (current) {
+        if (current == null || current.archived || edited.id != original.id) {
+          return null;
+        }
+        List<OxPromptModule>? modules;
+        if (!listEquals(original.promptModules, edited.promptModules)) {
+          final merged = {
+            for (final module in current.promptModules) module.id: module,
+          };
+          final edits = {
+            for (final module in edited.promptModules) module.id: module,
+          };
+          for (final before in original.promptModules) {
+            final after = edits.remove(before.id);
+            final latest = merged[before.id];
+            if (after == null) {
+              if (!before.builtIn) merged.remove(before.id);
+            } else if (latest != null && !identical(before, after)) {
+              merged[before.id] = latest.copyWith(
+                title: after.title == before.title ? null : after.title,
+                category: after.category == before.category
+                    ? null
+                    : after.category,
+                content: after.content == before.content ? null : after.content,
+                description: after.description == before.description
+                    ? null
+                    : after.description,
+                enabled: after.enabled == before.enabled ? null : after.enabled,
+              );
+            }
+          }
+          merged.addAll(edits);
+          modules = List<OxPromptModule>.unmodifiable(merged.values);
+        }
+        return current.copyWith(
+          name: edited.name == original.name ? null : edited.name,
+          avatar: edited.avatar == original.avatar ? null : edited.avatar,
+          model: edited.model == original.model ? null : edited.model,
+          temperature: edited.temperature == original.temperature
+              ? null
+              : edited.temperature,
+          systemPrompt: edited.systemPrompt == original.systemPrompt
+              ? null
+              : edited.systemPrompt,
+          promptModules: modules,
         );
-      } catch (e) {
-        _lastCredentialError = _describeVaultError(e);
-        if (!_disposed) notifyListeners();
-        return false;
-      }
-    }
+      }),
+    );
+  }
 
-    final commitIdx = _agents.indexWhere((a) => a.id == agent.id);
-    if (commitIdx >= 0) {
-      _agents[commitIdx] = agent;
-    } else {
-      _agents.add(agent);
+  Future<bool> _saveAgentLocked(
+    String id,
+    OxAgentSummary? Function(OxAgentSummary? current) update, {
+    bool editCredentials = false,
+  }) async {
+    while (true) {
+      final original = List<OxAgentSummary>.of(_agents);
+      final idx = original.indexWhere((agent) => agent.id == id);
+      final current = idx < 0 ? null : original[idx];
+      final agent = update(current);
+      if (agent == null) return false;
+      final next = List<OxAgentSummary>.of(original);
+      if (idx < 0) {
+        next.add(agent);
+      } else {
+        next[idx] = agent;
+      }
+
+      final svc = persistence;
+      if (svc != null) {
+        try {
+          await svc.saveConfirmed(
+            _composeStateMap(agentsOverride: next),
+            deletedSlots: editCredentials
+                ? _deletedAgentSlots(current, agent)
+                : const {},
+          );
+        } catch (error) {
+          _lastCredentialError = _describeVaultError(error);
+          if (!_disposed) notifyListeners();
+          return false;
+        }
+        if (!listEquals(original, _agents)) continue;
+      }
+      _agents
+        ..clear()
+        ..addAll(next);
+      _lastCredentialError = svc?.lastVaultError;
+      if (!_disposed) notifyListeners();
+      return true;
     }
-    _lastCredentialError = persistence?.lastVaultError;
-    if (!_disposed) notifyListeners();
-    return true;
   }
 
   Future<bool> saveAgentPromptModule(
@@ -2628,30 +2692,41 @@ class OxAppProviders extends ChangeNotifier {
     required String? agentId,
     required OxPromptModule? Function(OxPromptModule? current) update,
   }) {
-    return _enqueueConfirmedMutation<bool>(() async {
-      final agent = _agents.where((agent) => agent.id == agentId).firstOrNull;
-      if (agentId != null && (agent == null || agent.archived)) return false;
-      final modules = List<OxPromptModule>.of(agent?.promptModules ?? _promptModules);
+    List<OxPromptModule>? apply(List<OxPromptModule> source) {
+      final modules = List<OxPromptModule>.of(source);
       final index = modules.indexWhere((entry) => entry.id == id);
       final current = index < 0 ? null : modules[index];
       final module = update(current);
       if (module == null) {
-        if (current == null || current.builtIn) return false;
+        if (current == null || current.builtIn) return null;
         modules.removeAt(index);
       } else if (index < 0) {
         modules.add(module);
       } else {
         modules[index] = module;
       }
-      if (agent != null) {
-        return _saveAgentLocked(
-          agent.copyWith(promptModules: List<OxPromptModule>.unmodifiable(modules)),
-        );
+      return modules;
+    }
+
+    return _enqueueConfirmedMutation<bool>(() async {
+      if (agentId != null) {
+        return _saveAgentLocked(agentId, (agent) {
+          if (agent == null || agent.archived) return null;
+          final modules = apply(agent.promptModules);
+          if (modules == null) return null;
+          return agent.copyWith(
+            promptModules: List<OxPromptModule>.unmodifiable(modules),
+          );
+        });
       }
+      final modules = apply(_promptModules);
+      if (modules == null) return false;
       try {
         final svc = persistence;
         if (svc != null) {
-          await svc.saveConfirmed(_composeStateMap(promptModulesOverride: modules));
+          await svc.saveConfirmed(
+            _composeStateMap(promptModulesOverride: modules),
+          );
         }
       } catch (error) {
         _lastCredentialError = _describeVaultError(error);

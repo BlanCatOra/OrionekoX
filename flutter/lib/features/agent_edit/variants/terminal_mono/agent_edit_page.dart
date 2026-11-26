@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -8,6 +10,9 @@ class TerminalMonoAgentEditPage extends StatefulWidget {
     this.initialName = 'researcher_v2',
     this.initialRole = 'web_search + citation_verify',
     this.initialPrompt = 'Verify primary sources first. Return structured output with source URLs.',
+    this.initialModel,
+    this.initialTemperature,
+    this.availableModels,
     this.onSave,
     this.onCancel,
   });
@@ -15,7 +20,10 @@ class TerminalMonoAgentEditPage extends StatefulWidget {
   final String initialName;
   final String initialRole;
   final String initialPrompt;
-  final void Function(Map<String, dynamic> draft)? onSave;
+  final String? initialModel;
+  final double? initialTemperature;
+  final List<String>? availableModels;
+  final FutureOr<void> Function(Map<String, dynamic> draft)? onSave;
   final VoidCallback? onCancel;
 
   @override
@@ -28,8 +36,9 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
   late final TextEditingController _roleController;
   late final TextEditingController _promptController;
 
-  String _selectedModel = 'gemini-4-neon';
-  double _temperature = 0.2;
+  late String _selectedModel;
+  late double _temperature;
+  bool _saving = false;
   bool _allowWebSearch = true;
   bool _allowWorkspace = false;
 
@@ -45,6 +54,8 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
     _nameController = TextEditingController(text: widget.initialName);
     _roleController = TextEditingController(text: widget.initialRole);
     _promptController = TextEditingController(text: widget.initialPrompt);
+    _selectedModel = widget.initialModel ?? 'gemini-4-neon';
+    _temperature = widget.initialTemperature ?? 0.2;
   }
 
   @override
@@ -55,16 +66,22 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
     super.dispose();
   }
 
-  void _handleSave() {
-    widget.onSave?.call(<String, dynamic>{
-      'name': _nameController.text.trim(),
-      'role': _roleController.text.trim(),
-      'prompt': _promptController.text.trim(),
-      'model': _selectedModel,
-      'temperature': _temperature,
-      'allowWebSearch': _allowWebSearch,
-      'allowWorkspace': _allowWorkspace,
-    });
+  Future<void> _handleSave() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await widget.onSave?.call(<String, dynamic>{
+        'name': _nameController.text.trim(),
+        'role': _roleController.text.trim(),
+        'prompt': _promptController.text,
+        'model': _selectedModel,
+        'temperature': _temperature,
+        'allowWebSearch': _allowWebSearch,
+        'allowWorkspace': _allowWorkspace,
+      });
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -73,7 +90,7 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
     final c = t.colors;
     final sp = t.spacing;
 
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: c.canvas,
       body: SafeArea(
         child: Column(
@@ -116,7 +133,8 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
                         Wrap(
                           spacing: sp.sm,
                           runSpacing: sp.sm,
-                          children: _models.map((model) {
+                          children: (widget.availableModels ?? _models).map((model) {
+                            final label = model.isEmpty ? '跟随默认' : model;
                             final selected = model == _selectedModel;
                             return GestureDetector(
                               behavior: HitTestBehavior.opaque,
@@ -134,7 +152,7 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
                                   ),
                                 ),
                                 child: Text(
-                                  selected ? '> $model' : model,
+                                  selected ? '> $label' : label,
                                   style: t.typography.label.copyWith(
                                     color: selected ? c.accent : c.inkSecondary,
                                   ),
@@ -161,10 +179,10 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
                           ],
                         ),
                         Slider(
-                          value: _temperature,
+                          value: _temperature.clamp(0.0, 2.0),
                           min: 0.0,
-                          max: 1.0,
-                          divisions: 20,
+                          max: 2.0,
+                          divisions: 40,
                           activeColor: c.accent,
                           inactiveColor: c.border,
                           onChanged: (v) => setState(() => _temperature = v),
@@ -202,6 +220,7 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
         ),
       ),
     );
+    return AbsorbPointer(absorbing: _saving, child: page);
   }
 
   Widget _buildTopBar(OxThemeTokens t) {

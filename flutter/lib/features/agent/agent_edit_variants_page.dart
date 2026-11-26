@@ -33,28 +33,39 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
   String get _targetId =>
       widget.agentId ?? _providers?.currentAgentId ?? '';
 
-  OxAgentSummary? get _agent => _providers?.resolveAgent(_targetId);
+  OxAgentSummary? get _agent => _providers?.agents
+      .where((agent) => agent.id == _targetId && !agent.archived)
+      .firstOrNull;
 
-  /// 把变体返回的草稿写回当前 Agent，其余字段保持不变。
-  void _save(Map<String, dynamic> draft) {
+  Future<void> _save(
+    BuildContext editorContext,
+    OxAgentSummary? agent,
+    Map<String, dynamic> draft,
+  ) async {
     final providers = _providers;
-    final agent = _agent;
     if (providers == null || agent == null) return;
 
     final name = (draft['name'] as String?)?.trim() ?? '';
-    final prompt = (draft['prompt'] as String?)?.trim() ?? '';
-    final model = (draft['model'] as String?)?.trim() ?? '';
     final temperature = draft['temperature'];
 
-    providers.upsertAgent(
+    final saved = await providers.saveAgentProfile(
+      agent,
       agent.copyWith(
         name: name.isEmpty ? null : name,
-        systemPrompt: prompt.isEmpty ? null : prompt,
-        model: model.isEmpty ? null : model,
+        systemPrompt: draft['prompt'] as String?,
+        model: (draft['model'] as String?)?.trim(),
         temperature: temperature is num ? temperature.toDouble() : null,
       ),
     );
-    if (mounted) Navigator.of(context).pop();
+    if (!editorContext.mounted ||
+        ModalRoute.of(editorContext)?.isCurrent != true) {
+      return;
+    }
+    if (!saved) {
+      OxToast.show(editorContext, '无法保存 Agent 资料，请重试');
+      return;
+    }
+    Navigator.of(editorContext).pop();
   }
 
   @override
@@ -64,9 +75,15 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
     final agent = _agent;
     final name = agent?.name ?? '文献与综述助手';
     final role = agent?.model.isNotEmpty == true ? agent!.model : '深度检索 · 结构化摘要';
-    final prompt = agent?.systemPrompt.isNotEmpty == true
-        ? agent!.systemPrompt
-        : '请优先核验一手来源，输出结构化结论并保留出处链接。';
+    final prompt = agent?.systemPrompt ?? '请优先核验一手来源，输出结构化结论并保留出处链接。';
+    final availableModels = agent == null
+        ? null
+        : <String>{
+            '',
+            agent.model,
+            for (final provider in _providers!.providers.where((p) => p.isConfigured))
+              ...provider.models,
+          }.toList();
 
     return OxPageScaffold(
       title: '编辑 Agent',
@@ -92,11 +109,13 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
           swatchBg: OxPalette.paperCanvas,
           swatchDot: OxPalette.paperAccent,
           onTap: () => _open(
-            PaperInkAgentEditPage(
+            (_) => PaperInkAgentEditPage(
+              agent: agent,
+              providers: _providers,
               initialName: name,
               initialRole: role,
               initialPrompt: prompt,
-              onSave: _save,
+              availableModels: availableModels ?? const [],
               onCancel: () => Navigator.of(context).pop(),
             ),
             OxThemeVariant.paperInk,
@@ -109,11 +128,14 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
           swatchBg: OxPalette.obsidianCanvas,
           swatchDot: OxPalette.obsidianAccent,
           onTap: () => _open(
-            ObsidianGlassAgentEditPage(
+            (ctx) => ObsidianGlassAgentEditPage(
               initialName: name,
               initialRole: role,
               initialPrompt: prompt,
-              onSave: _save,
+              initialModel: agent?.model,
+              initialTemperature: agent?.temperature,
+              availableModels: availableModels,
+              onSave: (draft) => _save(ctx, agent, draft),
               onCancel: () => Navigator.of(context).pop(),
             ),
             OxThemeVariant.obsidianGlass,
@@ -126,11 +148,14 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
           swatchBg: OxPalette.terminalCanvas,
           swatchDot: OxPalette.terminalAccent,
           onTap: () => _open(
-            TerminalMonoAgentEditPage(
+            (ctx) => TerminalMonoAgentEditPage(
               initialName: name,
               initialRole: role,
               initialPrompt: prompt,
-              onSave: _save,
+              initialModel: agent?.model,
+              initialTemperature: agent?.temperature,
+              availableModels: availableModels,
+              onSave: (draft) => _save(ctx, agent, draft),
               onCancel: () => Navigator.of(context).pop(),
             ),
             OxThemeVariant.terminalMono,
@@ -140,10 +165,10 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
     );
   }
 
-  void _open(Widget page, OxThemeVariant variant) {
+  Future<void> _open(WidgetBuilder buildPage, OxThemeVariant variant) async {
     final tokens = OxThemes.of(variant);
     final isDark = tokens.brightness == Brightness.dark;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       OxPageRoute<void>(
         builder: (ctx) => AnnotatedRegion<SystemUiOverlayStyle>(
           value: isDark
@@ -155,11 +180,15 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               scaffoldBackgroundColor: tokens.colors.canvas,
               extensions: <ThemeExtension<dynamic>>[tokens],
             ),
-            child: OxThemeScope(tokens: tokens, child: page),
+            child: OxThemeScope(
+              tokens: tokens,
+              child: Builder(builder: buildPage),
+            ),
           ),
         ),
       ),
     );
+    if (mounted) setState(() {});
   }
 }
 

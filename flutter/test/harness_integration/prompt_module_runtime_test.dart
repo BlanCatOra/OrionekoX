@@ -298,6 +298,57 @@ void main() {
     expect(creates, hasLength(3));
   });
 
+  for (final useHarness in [false, true]) {
+    final backend = useHarness ? 'Harness' : 'API';
+    test('$backend 请求反映资料编辑器保存的模块状态', () async {
+      final endpoint = 'http://127.0.0.1:${server.port}';
+      providers.upsertProvider(
+        OxProviderConfig(
+          id: 'local',
+          name: '测试服务',
+          endpoint: '$endpoint/v1',
+          models: const ['test-model'],
+          selectedModel: 'test-model',
+        ),
+      );
+      final agent = OxAgentSummary(
+        id: 'catalog',
+        name: '目录助手',
+        providerId: 'local',
+        harness: useHarness ? 'generic' : 'api',
+        harnessEndpoint: useHarness ? endpoint : '',
+        harnessAuthType: 'none',
+        systemPrompt: '索引。\n\n## 原目录\n保留顺序。',
+        promptModules: const [agentModule],
+      );
+      providers.upsertAgent(agent);
+      runtime.createSession('馆藏', agentId: agent.id);
+
+      for (final enabled in [false, true]) {
+        final before = providers.resolveAgent(agent.id);
+        final edited = before.copyWith(
+          promptModules: [agentModule.copyWith(enabled: enabled)],
+        );
+        expect(await providers.saveAgentProfile(before, edited), isTrue);
+        await sendAndWait(enabled ? '补录藏品' : '整理目录');
+        final String system;
+        if (useHarness) {
+          system = requests['/v1/sessions']!.last['system'] as String;
+        } else {
+          final messages =
+              requests['/v1/chat/completions']!.last['messages'] as List;
+          system = messages.first['content'] as String;
+        }
+        final saved = providers.resolveAgent(agent.id);
+        expect(system, providers.composeModularSystemPrompt(saved));
+        expect(system, contains(agent.systemPrompt));
+        expect(system.split(agentModule.content), hasLength(enabled ? 2 : 1));
+        expect(saved.promptModules.single.content, agentModule.content);
+      }
+      if (useHarness) expect(requests['/v1/sessions'], hasLength(2));
+    });
+  }
+
   test('全局模块落盘后才生效，排队的开关保留新正文', () async {
     final path = '${directory.path}/prompt-state.json';
     final storage = _PromptPersistence(filePath: path);

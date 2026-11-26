@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -10,6 +12,9 @@ class ObsidianGlassAgentEditPage extends StatefulWidget {
     this.initialName = '文献与综述助手',
     this.initialRole = '深度检索 · 结构化摘要',
     this.initialPrompt = '请优先核验一手来源，输出结构化结论并保留出处链接。',
+    this.initialModel,
+    this.initialTemperature,
+    this.availableModels,
     this.onSave,
     this.onCancel,
   });
@@ -17,7 +22,10 @@ class ObsidianGlassAgentEditPage extends StatefulWidget {
   final String initialName;
   final String initialRole;
   final String initialPrompt;
-  final void Function(Map<String, dynamic> draft)? onSave;
+  final String? initialModel;
+  final double? initialTemperature;
+  final List<String>? availableModels;
+  final FutureOr<void> Function(Map<String, dynamic> draft)? onSave;
   final VoidCallback? onCancel;
 
   @override
@@ -31,8 +39,9 @@ class _ObsidianGlassAgentEditPageState
   late final TextEditingController _roleController;
   late final TextEditingController _promptController;
 
-  String _selectedModel = 'Gemini 2.5 Pro';
-  double _temperature = 0.3;
+  late String _selectedModel;
+  late double _temperature;
+  bool _saving = false;
   bool _allowWebSearch = true;
   bool _allowWorkspace = true;
 
@@ -48,6 +57,8 @@ class _ObsidianGlassAgentEditPageState
     _nameController = TextEditingController(text: widget.initialName);
     _roleController = TextEditingController(text: widget.initialRole);
     _promptController = TextEditingController(text: widget.initialPrompt);
+    _selectedModel = widget.initialModel ?? 'Gemini 2.5 Pro';
+    _temperature = widget.initialTemperature ?? 0.3;
   }
 
   @override
@@ -58,16 +69,22 @@ class _ObsidianGlassAgentEditPageState
     super.dispose();
   }
 
-  void _handleSave() {
-    widget.onSave?.call(<String, dynamic>{
-      'name': _nameController.text.trim(),
-      'role': _roleController.text.trim(),
-      'prompt': _promptController.text.trim(),
-      'model': _selectedModel,
-      'temperature': _temperature,
-      'allowWebSearch': _allowWebSearch,
-      'allowWorkspace': _allowWorkspace,
-    });
+  Future<void> _handleSave() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await widget.onSave?.call(<String, dynamic>{
+        'name': _nameController.text.trim(),
+        'role': _roleController.text.trim(),
+        'prompt': _promptController.text,
+        'model': _selectedModel,
+        'temperature': _temperature,
+        'allowWebSearch': _allowWebSearch,
+        'allowWorkspace': _allowWorkspace,
+      });
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -76,7 +93,7 @@ class _ObsidianGlassAgentEditPageState
     final c = t.colors;
     final sp = t.spacing;
 
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: c.canvas,
       body: Stack(
         children: [
@@ -130,7 +147,8 @@ class _ObsidianGlassAgentEditPageState
                             Wrap(
                               spacing: sp.sm,
                               runSpacing: sp.sm,
-                              children: _models.map((model) {
+                              children: (widget.availableModels ?? _models).map((model) {
+                                final label = model.isEmpty ? '跟随默认' : model;
                                 final selected = model == _selectedModel;
                                 return GestureDetector(
                                   behavior: HitTestBehavior.opaque,
@@ -148,7 +166,7 @@ class _ObsidianGlassAgentEditPageState
                                       ),
                                     ),
                                     child: Text(
-                                      model,
+                                      label,
                                       style: t.typography.label.copyWith(
                                         color: selected ? c.accent : c.inkSecondary,
                                       ),
@@ -175,10 +193,10 @@ class _ObsidianGlassAgentEditPageState
                               ],
                             ),
                             Slider(
-                              value: _temperature,
+                              value: _temperature.clamp(0.0, 2.0),
                               min: 0.0,
-                              max: 1.0,
-                              divisions: 20,
+                              max: 2.0,
+                              divisions: 40,
                               activeColor: c.accent,
                               inactiveColor: c.border,
                               onChanged: (v) => setState(() => _temperature = v),
@@ -221,6 +239,7 @@ class _ObsidianGlassAgentEditPageState
         ],
       ),
     );
+    return AbsorbPointer(absorbing: _saving, child: page);
   }
 
   Widget _buildTopBar(OxThemeTokens t) {

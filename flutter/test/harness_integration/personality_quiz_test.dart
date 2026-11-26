@@ -69,7 +69,7 @@ void main() {
 
   testWidgets('传入 providers 时写回当前 Agent 人设', (tester) async {
     providers.upsertAgent(
-      const OxAgentSummary(id: 'a1', name: '保留名', model: 'm1'),
+      const OxAgentSummary(id: 'a1', name: '保留名', model: 'm1', systemPrompt: '整理资料。'),
     );
     providers.setAgent('a1');
     await pump(tester, PersonalityQuizPage(providers: providers));
@@ -80,7 +80,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     final agent = providers.resolveAgent('a1');
-    expect(agent.systemPrompt, contains('MBTI 人格倾向'));
+    expect(agent.systemPrompt, '整理资料。');
+    final module = agent.promptModules.single;
+    expect(module.title, contains('MBTI 人格倾向'));
+    expect(module.enabled, isTrue);
+    expect(providers.composeModularSystemPrompt(agent), contains(module.content));
     expect(agent.name, '保留名');
     expect(agent.model, 'm1');
   });

@@ -144,13 +144,9 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     Navigator.of(context).push(
       OxPageRoute<void>(
         builder: (_) => PaperInkAgentEditPage(
-          initialName: agent.name,
-          initialAvatar: agent.avatar,
-          initialPrompt: agent.systemPrompt,
-          initialModel: agent.model,
+          agent: agent,
           availableModels: _availableModels(),
           providers: widget.providers,
-          agentId: agent.id,
           onSave: (draft) {
             final nextName = (draft['name']?.toString() ?? '').trim();
             final nextAvatar = (draft['avatar']?.toString() ?? '').trim();
@@ -160,17 +156,11 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               name: nextName.isEmpty ? agent.name : nextName,
               avatar: nextAvatar,
               systemPrompt: nextPrompt,
+              promptModules: draft['promptModules'] as List<OxPromptModule>?,
               model: nextModel,
             );
-            if (widget.providers != null) {
-              widget.providers!.upsertAgent(updated);
-              widget.providers!.persistNow();
-            } else {
-              final idx = _fallbackAgents.indexWhere((a) => a.id == agent.id);
-              if (idx >= 0) {
-                setState(() => _fallbackAgents[idx] = updated);
-              }
-            }
+            final idx = _fallbackAgents.indexWhere((a) => a.id == agent.id);
+            if (idx >= 0) setState(() => _fallbackAgents[idx] = updated);
             Navigator.of(context).maybePop();
           },
           onCancel: () => Navigator.of(context).maybePop(),

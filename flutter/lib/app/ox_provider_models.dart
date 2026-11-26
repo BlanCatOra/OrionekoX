@@ -185,6 +185,18 @@ class OxPromptModule {
   final bool enabled;
   final bool builtIn;
 
+  factory OxPromptModule.persona({
+    required String title,
+    required String content,
+  }) {
+    return OxPromptModule(
+      id: 'mod_persona_${DateTime.now().microsecondsSinceEpoch}',
+      title: title,
+      category: '人设',
+      content: content,
+    );
+  }
+
   OxPromptModule copyWith({
     String? title,
     String? category,
