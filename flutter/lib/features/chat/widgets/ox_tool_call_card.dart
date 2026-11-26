@@ -305,7 +305,7 @@ class OxToolCallCard extends StatelessWidget {
                     : c.borderDefault));
 
     return AnimatedContainer(
-      duration: motion.scale(const Duration(milliseconds: 220)),
+      duration: motion.scale(OxMotionSpec.microDuration),
       curve: OxMotionSpec.standardCurve,
       decoration: BoxDecoration(
         color: cardBg,
@@ -508,8 +508,9 @@ class OxToolCallCard extends StatelessWidget {
               ],
             ),
           ),
-          if (steps.length > 1)
-            Padding(
+          OxCollapsible(
+            expanded: steps.length > 1,
+            child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
               child: OxSpringProgressBar(
                 value: resolvedCount / steps.length,
@@ -518,6 +519,7 @@ class OxToolCallCard extends StatelessWidget {
                 height: 2,
               ),
             ),
+          ),
           OxCollapsible(
             expanded: expanded,
             child: Container(
@@ -537,14 +539,17 @@ class OxToolCallCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   for (var i = 0; i < steps.length; i++)
-                    _buildStepBlock(
-                      context,
-                      steps[i],
-                      index: i + 1,
-                      total: steps.length,
-                      isLast: i == steps.length - 1,
-                      codeFontSize: codeFontSize,
-                      subFontSize: subFontSize,
+                    KeyedSubtree(
+                      key: ValueKey((steps[i].id, i)),
+                      child: _buildStepBlock(
+                        context,
+                        steps[i],
+                        index: i + 1,
+                        total: steps.length,
+                        isLast: i == steps.length - 1,
+                        codeFontSize: codeFontSize,
+                        subFontSize: subFontSize,
+                      ),
                     ),
                   if (onOpenToolChain != null) ...<Widget>[
                     const SizedBox(height: 8),
@@ -608,45 +613,32 @@ class OxToolCallCard extends StatelessWidget {
     final stepContent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            if (total == 1) ...[marker, const SizedBox(width: 8)],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    total > 1 ? '$index. ${pres.title}' : pres.title,
-                    style: t.typography.body.copyWith(
-                      fontSize: (subFontSize * 1.06).clamp(12.0, 18.0),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      OxBadge(
-                        label: outcome.label,
-                        tone: oxToolOutcomeTone(outcome),
-                      ),
-                      if (tc.durationMs > 0)
-                        Text(
-                          '${tc.durationMs}ms',
-                          style: t.typography.mono.copyWith(
-                            fontSize: subFontSize,
-                            color: c.inkMuted,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+        Text(
+          total > 1 ? '$index. ${pres.title}' : pres.title,
+          style: t.typography.body.copyWith(
+            fontSize: (subFontSize * 1.06).clamp(12.0, 18.0),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OxBadge(
+              label: outcome.label,
+              tone: oxToolOutcomeTone(outcome),
             ),
+            if (tc.durationMs > 0)
+              Text(
+                '${tc.durationMs}ms',
+                style: t.typography.mono.copyWith(
+                  fontSize: subFontSize,
+                  color: c.inkMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
           ],
         ),
         if (prettyArgs.isNotEmpty) ...<Widget>[
@@ -657,19 +649,21 @@ class OxToolCallCard extends StatelessWidget {
             fontSize: codeFontSize,
           ),
         ],
-        if (prettyOut.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 6),
-          _PayloadWell(
-            label: outcome.isFailure ? '错误输出' : '执行结果',
-            content: prettyOut,
-            fontSize: codeFontSize,
-            isError: outcome.isFailure,
+        OxCollapsible(
+          key: const ValueKey('tool-output'),
+          expanded: prettyOut.isNotEmpty,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: _PayloadWell(
+              label: outcome.isFailure ? '错误输出' : '执行结果',
+              content: prettyOut,
+              fontSize: codeFontSize,
+              isError: outcome.isFailure,
+            ),
           ),
-        ],
+        ),
       ],
     );
-
-    if (total <= 1) return stepContent;
 
     return Stack(
       children: [
@@ -682,6 +676,7 @@ class OxToolCallCard extends StatelessWidget {
             child: ColoredBox(color: c.borderDefault.withValues(alpha: 0.72)),
           ),
         Row(
+          key: const ValueKey('step-content'),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             marker,

@@ -11,6 +11,90 @@ import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 
 void main() {
   group('v3.11.0 多步工具时间轴与展开、长思考全屏阅读及设备页大字零溢出回归', () {
+    testWidgets('流式追加工具步骤时保留当前展开的结果', (tester) async {
+      final output = List.generate(10, (index) => '输出 ${index + 1}').join('\n');
+      final message = OxChatMessage(
+        id: 'streaming-tools',
+        isUser: false,
+        text: '',
+        toolChain: [
+          OxToolCallTrace(
+            id: 'first',
+            toolName: 'memory_search',
+            argsSummary: '查询',
+            outputSummary: output,
+            durationMs: 18,
+            success: true,
+          ),
+        ],
+      );
+      var reduced = false;
+      late StateSetter update;
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            update = setState;
+            return OxMotionScope(
+              config: OxMotionConfig(reduceMotion: reduced),
+              child: MaterialApp(
+                home: Scaffold(
+                  body: SingleChildScrollView(
+                    child: OxToolCallCard(
+                      message: message,
+                      expanded: true,
+                      highlighted: false,
+                      onToggle: () {},
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('展开全部（共 10 行）'));
+      await tester.pumpAndSettle();
+      expect(find.text('收起内容'), findsOneWidget);
+
+      update(() {
+        message.toolChain.add(const OxToolCallTrace(
+          id: 'second',
+          toolName: 'shell_exec',
+          argsSummary: '',
+          outputSummary: '',
+          durationMs: 0,
+          success: false,
+        ));
+      });
+      await tester.pump();
+      expect(find.text('收起内容'), findsOneWidget);
+      expect(find.text('2. 执行终端命令'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      final card = find.byType(OxToolCallCard);
+      final before = tester.getSize(card).height;
+      update(() {
+        message.toolChain[1] = message.toolChain[1].copyWith(
+          outputSummary: '编译完成。\n已写入执行结果。\n可继续操作。',
+          success: true,
+        );
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      final intermediate = tester.getSize(card).height;
+      expect(intermediate, greaterThan(before));
+
+      update(() => reduced = true);
+      await tester.pump();
+      final completed = tester.getSize(card).height;
+      expect(completed, greaterThan(intermediate));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(tester.getSize(card).height, completed);
+      expect(find.text('收起内容'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('OxToolCallCard 多步调用展示垂直时间轴并支持超长载荷展开/收起', (
       tester,
     ) async {

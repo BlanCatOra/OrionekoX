@@ -53,6 +53,14 @@ class _OxCollapsibleState extends State<OxCollapsible>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (OxMotionScope.of(context).expandDuration == Duration.zero) {
+      _ctrl.value = widget.expanded ? 1.0 : 0.0;
+    }
+  }
+
+  @override
   void didUpdateWidget(OxCollapsible oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.expanded == oldWidget.expanded) return;
@@ -79,10 +87,6 @@ class _OxCollapsibleState extends State<OxCollapsible>
 
   @override
   Widget build(BuildContext context) {
-    final motion = OxMotionScope.of(context);
-    if (motion.isReduced) {
-      return widget.expanded ? widget.child : const SizedBox.shrink();
-    }
     if (!widget.expanded && _ctrl.isDismissed) {
       return const SizedBox.shrink();
     }
