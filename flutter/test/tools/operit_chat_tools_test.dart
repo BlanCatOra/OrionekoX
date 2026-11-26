@@ -17,6 +17,71 @@ class _LoopbackHttpOverrides extends HttpOverrides {}
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('移除已安装的工具包后，同页不再显示该条目', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('ox-package-ui-');
+    final providers = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${folder.path}/state.json'),
+    );
+    addTearDown(() {
+      providers.dispose();
+      folder.deleteSync(recursive: true);
+    });
+    final store = providers.operitChatTools!.store;
+    await tester.runAsync(() async {
+      for (final (name, filename) in [
+        ('Widget sample', 'widget-sample.js'),
+        ('Second sample', 'second-sample.js'),
+      ]) {
+        final source = File('${folder.path}/$filename')
+          ..writeAsStringSync('''
+/* METADATA
+{"name":"$name","tools":[{"name":"sample"}]}
+*/
+exports.sample = () => 1;
+''');
+        final draft = await store.prepare(OxPickedFile(
+          path: source.path,
+          name: filename,
+          sizeBytes: source.lengthSync(),
+        ));
+        await store.install(draft);
+      }
+    });
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(home: ToolExecutionChainPage(providers: providers)),
+      );
+      await tester.tap(find.text('MCP 与技能'));
+      await tester.pumpAndSettle();
+      // 等待原生文件系统完成异步目录读取，再刷新已安装列表。
+      for (var attempt = 0; attempt < 30; attempt++) {
+        if (find.text('Widget sample').evaluate().isNotEmpty) return;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    expect(find.text('Widget sample'), findsOneWidget);
+    await tester.tap(find.text('Widget sample'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除工具包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      for (var attempt = 0; attempt < 30; attempt++) {
+        if (find.text('Second sample').evaluate().isNotEmpty) return;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+
+    expect(find.text('Widget sample'), findsNothing);
+    expect(find.text('Second sample'), findsOneWidget);
+    expect(find.text('MCP 与技能'), findsOneWidget);
+    expect((await tester.runAsync(store.list))!.single.package.name, 'Second sample');
+  });
+
   testWidgets('切换内置权限预设不激活 Operit 包或改写策略', (tester) async {
     final providers = OxAppProviders()..ensureBuiltinTools();
     addTearDown(providers.dispose);

@@ -40,8 +40,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   @override
   void initState() {
     super.initState();
-    final statePath = widget.providers?.persistence?.filePath;
-    if (statePath != null) _operitStore = OxOperitPackageStore(statePath: statePath);
+    _operitStore = widget.providers?.operitChatTools?.store;
     widget.providers?.ensureBuiltinTools();
     widget.providers?.addListener(_onChanged);
     widget.runtime?.addListener(_onChanged);
@@ -56,6 +55,14 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
   void _onChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _refreshOperitPackages() {
+    if (!mounted) return;
+    final packages = _operitStore?.list();
+    setState(() {
+      _operitPackages = packages;
+    });
   }
 
   List<OxToolSpec> get _builtinTools =>
@@ -442,7 +449,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         _removeOperitChatTools(existing.key);
       }
       if (mounted) {
-        setState(() => _operitPackages = store.list());
+        _refreshOperitPackages();
         OxToast.show(context, '已保存工具包');
       }
     } on FormatException catch (error) {
@@ -528,12 +535,14 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       return;
     }
     try {
-      await _operitStore!.remove(installed);
+      final store = _operitStore!;
+      await store.remove(installed);
+      _refreshOperitPackages();
       _removeOperitChatTools(installed.key);
-      if (mounted) setState(() => _operitPackages = _operitStore!.list());
+      if (mounted) OxToast.show(context, '已移除工具包');
     } on Exception {
       if (mounted) {
-        setState(() => _operitPackages = _operitStore!.list());
+        _refreshOperitPackages();
         OxToast.show(context, '工具包已更改，请重试');
       }
     }
@@ -608,6 +617,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
   Widget _buildExtensionsTab(OxThemeTokens t) {
     final sp = t.spacing;
+    final packagesFuture = _operitPackages ??= _operitStore?.list();
     final mcpCount = widget.providers?.mcpServers.length ?? 0;
     final mcpTools = widget.providers?.toolRegistry.tools
             .where((tool) => tool.source == OxToolSource.mcp)
@@ -670,9 +680,10 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
             ],
           ),
         ),
-        if (_operitStore != null)
+        if (packagesFuture != null)
           FutureBuilder<List<OxInstalledOperitPackage>>(
-            future: _operitPackages ??= _operitStore!.list(),
+            key: ObjectKey(packagesFuture),
+            future: packagesFuture,
             builder: (context, snapshot) {
               final packages = snapshot.data;
               if (packages == null || packages.isEmpty) return const SizedBox.shrink();
