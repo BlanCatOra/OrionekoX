@@ -1915,7 +1915,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final streaming = _streamingThisSession;
     const hint = '输入消息…';
 
-    final capsuleBg = t.glass.blurSigma > 0 ? c.glassTint : c.surface;
+    final liveGlass = oxGlassEnabled &&
+        t.glass.blurSigma > 0 &&
+        !widget.providers.highContrast &&
+        !MediaQuery.highContrastOf(context);
+    final capsuleBg = liveGlass
+        ? c.glassTint.withValues(alpha: c.glassTint.a * (isLight ? 0.80 : 0.86))
+        : c.glassFallback.withAlpha(255);
     final capsuleBorder = _composerFocused
         ? c.brandPrimary.withValues(alpha: isLight ? 0.42 : 0.52)
         : (_scrolledAwayFromBottom ? c.borderStrong : c.borderDefault);
@@ -2108,13 +2114,14 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       ),
     );
 
-    final blurredCapsule = (oxGlassEnabled && t.glass.blurSigma > 0)
+    final blurSigma = math.min(t.glass.blurSigma, isLight ? 5.5 : 7.5);
+    final blurredCapsule = liveGlass
         ? ClipRRect(
             borderRadius: capsuleRadius,
             child: BackdropFilter(
               filter: ui.ImageFilter.blur(
-                sigmaX: isLight ? 5.5 : 7.5,
-                sigmaY: isLight ? 5.5 : 7.5,
+                sigmaX: blurSigma,
+                sigmaY: blurSigma,
               ),
               child: capsuleContent,
             ),
@@ -2141,24 +2148,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final slashMatches = _matchingSlashCommands();
     final charCount = _inputCtrl.text.trim().length;
 
-    return Container(
+    return Padding(
       padding: EdgeInsets.fromLTRB(
         t.spacing.pageHorizontal,
         10,
         t.spacing.pageHorizontal,
         14,
-      ),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            c.canvas.withValues(alpha: 0.0),
-            c.canvas.withValues(alpha: isLight ? 0.80 : 0.84),
-            c.canvas.withValues(alpha: isLight ? 0.96 : 0.96),
-          ],
-          stops: const [0.0, 0.38, 0.78],
-        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -2192,13 +2187,22 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               padding: const EdgeInsets.only(bottom: 5, right: 10),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: Text(
-                  '$charCount 字',
-                  style: t.typography.mono.copyWith(
-                    color: c.inkMuted,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: c.glassFallback.withAlpha(255),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    child: Text(
+                      '$charCount 字',
+                      style: t.typography.mono.copyWith(
+                        color: c.inkMuted,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
