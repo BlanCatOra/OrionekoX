@@ -246,7 +246,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
           builder: (context, constraints) {
             final horizontalPad = isV4 ? 15.0 : 12.0;
             final topPad = isV4 ? 12.0 : 10.0;
-            final bottomPad = isV4 ? 82.0 : 10.0;
+            const bottomPad = 10.0;
             final innerW = (constraints.maxWidth - horizontalPad * 2).clamp(
               16.0,
               double.infinity,
