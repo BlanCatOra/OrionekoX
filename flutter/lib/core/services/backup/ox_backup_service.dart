@@ -80,8 +80,15 @@ class OxBackupService {
   /// 设备绑定密文绝不解封为明文导出；若状态中存在未封装明文凭据，导出时一律剥离。
   Map<String, dynamic> exportSnapshot(OxBackupScope scope, {String agentId = ''}) {
     final state = OxStateSecretCodec.sanitizeForBackupExport(readState());
-    if (scope != OxBackupScope.settingsOnly && readMemory != null) {
-      state['memoryStore'] = readMemory!();
+    if (scope != OxBackupScope.settingsOnly) {
+      if (readMemory != null) state['memoryStore'] = readMemory!();
+      final agents = state['agents'];
+      if (agents is List) {
+        // 新快照显式记录空列表，恢复时可区分空配置与旧版缺失的字段。
+        for (final agent in agents.whereType<Map<String, dynamic>>()) {
+          agent.putIfAbsent('promptModules', () => const <Object?>[]);
+        }
+      }
     }
     final snapshot = <String, dynamic>{
       'format': 'orionekox.backup',
@@ -260,7 +267,7 @@ class OxBackupService {
           if (isEntityWithSecrets &&
               byKey[k] is Map &&
               item is Map) {
-            byKey[k] = _mergeEntityPreservingSecrets(
+            byKey[k] = _mergeEntity(
               path.single,
               Map<String, dynamic>.from(byKey[k] as Map),
               Map<String, dynamic>.from(item),
@@ -312,12 +319,17 @@ class OxBackupService {
     };
   }
 
-  Map<String, dynamic> _mergeEntityPreservingSecrets(
+  Map<String, dynamic> _mergeEntity(
     String collection,
     Map<String, dynamic> existing,
     Map<String, dynamic> incoming,
   ) {
     final merged = Map<String, dynamic>.of(incoming);
+    if (collection == 'agents' &&
+        !incoming.containsKey('promptModules') &&
+        existing['promptModules'] is List) {
+      merged['promptModules'] = existing['promptModules'];
+    }
     final secretKeys = switch (collection) {
       'providers' => const <String>['apiKey', 'customHeaders'],
       'agents' => const <String>[

@@ -222,5 +222,101 @@ void main() {
       final result = providers.backupService.preflight(json);
       expect(result.ok, isTrue);
     });
+
+    const agent = OxAgentSummary(id: 'catalog', name: '目录助手');
+    const catalogRule = OxPromptModule(
+      id: 'catalog-order',
+      title: '目录顺序',
+      category: '资料',
+      description: '默认排列方式',
+      content: '按出版年份排序。',
+    );
+    const draftRule = OxPromptModule(
+      id: 'catalog-notes',
+      title: '附注',
+      category: '资料',
+      content: '列出馆藏数量。',
+      enabled: false,
+    );
+
+    Future<OxAgentSummary> reopenAgent() async {
+      final fresh = OxAppProviders(
+        persistence: OxPersistenceService(
+          filePath: providers.persistence!.filePath,
+        ),
+      );
+      addTearDown(fresh.dispose);
+      await fresh.restoreFromDiskAsync();
+      return fresh.resolveAgent(agent.id);
+    }
+
+    test('旧备份缺少模块字段时恢复角色设定并保留已保存的模块', () async {
+      providers.upsertAgent(agent);
+      expect(
+        await providers.saveAgentPromptModule(agent.id, catalogRule),
+        isTrue,
+      );
+      expect(await providers.saveAgentPromptModule(agent.id, draftRule), isTrue);
+      final legacy = jsonEncode({
+        'format': 'orionekox.backup',
+        'version': 1,
+        'scope': 'selectedAgent',
+        'agentId': agent.id,
+        'data': {
+          'agents': [
+            {'id': agent.id, 'name': '归档助手', 'systemPrompt': '整理馆藏。'},
+          ],
+        },
+      });
+
+      expect(providers.backupService.preflight(legacy).conflicts, 1);
+      await providers.importBackupJson(legacy);
+      final restored = await reopenAgent();
+      expect(restored.name, '归档助手');
+      expect(restored.systemPrompt, '整理馆藏。');
+      expect(restored.promptModules.map((m) => m.toJson()), [
+        catalogRule.toJson(),
+        draftRule.toJson(),
+      ]);
+    });
+
+    for (final scope in [OxBackupScope.all, OxBackupScope.selectedAgent]) {
+      test('备份范围「${scope.label}」可恢复空列表和指定模块列表', () async {
+        providers.upsertAgent(agent);
+        String export() =>
+            providers.backupService.exportJson(scope, agentId: agent.id);
+
+        final empty = export();
+        final emptyData = jsonDecode(empty)['data']['agents'] as List;
+        final archived = emptyData.singleWhere((a) => a['id'] == agent.id);
+        expect(archived['promptModules'], <Object?>[]);
+
+        expect(
+          await providers.saveAgentPromptModule(agent.id, draftRule),
+          isTrue,
+        );
+        final populated = export();
+        expect(
+          await providers.setPromptModuleEnabled(
+            draftRule.id,
+            true,
+            agentId: agent.id,
+          ),
+          isTrue,
+        );
+        expect(
+          await providers.saveAgentPromptModule(agent.id, catalogRule),
+          isTrue,
+        );
+        await providers.importBackupJson(populated);
+        expect(
+          (await reopenAgent()).promptModules.single.toJson(),
+          draftRule.toJson(),
+        );
+
+        await providers.importBackupJson(empty);
+        expect((await reopenAgent()).promptModules, isEmpty);
+      });
+    }
   });
 }
