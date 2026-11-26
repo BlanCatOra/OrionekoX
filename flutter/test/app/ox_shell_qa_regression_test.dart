@@ -17,6 +17,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
+import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -342,6 +343,37 @@ void main() {
         ).runtime!.activeSession.id,
         conversation,
       );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('弹层景深动画保留下层页面与当前标签', (tester) async {
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      router.pushSubRoute(OxSubRouteId.toolChain);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('MCP 与技能'));
+      await tester.pumpAndSettle();
+      expect(find.text('预览 Operit 工具包'), findsOneWidget);
+      final page = find.byType(ToolExecutionChainPage);
+      final state = tester.state(page);
+      final closed = OxSheet.show<bool>(
+        tester.element(page),
+        title: '预览',
+        child: Builder(builder: (context) => OxButton(
+          label: '保存预览',
+          onPressed: () => Navigator.of(context).pop(true),
+        )),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.state(page), same(state));
+      await tester.tap(find.text('保存预览'));
+      await tester.pumpAndSettle();
+      expect(await closed, isTrue);
+      expect(tester.state(page), same(state));
+      expect(find.text('预览 Operit 工具包'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

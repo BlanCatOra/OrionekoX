@@ -110,6 +110,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   final GlobalKey<OxV4DevicesPageState> _devicesPageKey =
       GlobalKey<OxV4DevicesPageState>();
+  final GlobalKey _sheetBackdropStageKey = GlobalKey();
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   final ValueNotifier<bool> _navOverlayVisible = ValueNotifier(false);
   final ValueNotifier<bool> _runningFromRoot = ValueNotifier(false);
@@ -858,8 +859,12 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             valueListenable: OxSheet.backdropOf(backdropCtx),
                             builder: (ctx, sp, shellStage) {
                               final motion = OxMotionScope.of(ctx);
+                              final stage = KeyedSubtree(
+                                key: _sheetBackdropStageKey,
+                                child: shellStage!,
+                              );
                               if (!motion.physicsEnabled || sp <= 0.001) {
-                                return shellStage!;
+                                return stage;
                               }
                               final scale = 1.0 - 0.08 * sp;
                               final cornerR = 18.0 * sp;
@@ -876,7 +881,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                             .withValues(alpha: 0.14 * sp),
                                         BlendMode.darken,
                                       ),
-                                      child: shellStage,
+                                      child: stage,
                                     ),
                                   ),
                                 ),
