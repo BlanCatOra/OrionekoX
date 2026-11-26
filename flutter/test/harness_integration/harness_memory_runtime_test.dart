@@ -3,15 +3,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/memory/memory_workbench_page.dart';
 
 void main() {
+  _HarnessMemoryTestBinding();
   const timeout = Duration(seconds: 5);
   late Directory directory;
   late HttpServer server;
@@ -253,6 +257,102 @@ void main() {
     );
   });
 
+  testWidgets('编辑记忆改为 L3 后，已授权会话重建桥接并保留本地新正文', (tester) async {
+    final owner = runtime.activeSessionId;
+    providers.setAgent(agent.id);
+    put('location', 'orchard meeting point', sessionId: owner);
+    put(
+      'location',
+      'lighthouse schedule',
+      sessionId: owner,
+      layer: OxMemoryLayer.l1,
+    );
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+    await tester.runAsync(() => send('orchard'));
+    final originalBridge = turns.single.bridge;
+    expect(
+      records(turns.single.body).single['content'],
+      'orchard meeting point',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: MemoryWorkbenchPage(providers: providers),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('召回测试'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'orchard');
+    await tester.tap(find.text('检索'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('meeting point'), findsOneWidget);
+    await tester.tap(find.text('记忆库'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('orchard meeting point'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('L3'));
+    await tester.enterText(
+      find.byType(TextField).first,
+      'harbor meeting point',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() => send('orchard harbor'));
+    expect(turns.last.bridge, isNot(originalBridge));
+    expect(records(turns.last.body), isEmpty);
+    expect(
+      jsonEncode(turns.last.body),
+      isNot(contains('orchard meeting point')),
+    );
+    expect(
+      jsonEncode(turns.last.body),
+      isNot(contains('harbor meeting point')),
+    );
+    runtime.createSession('Next conversation', agentId: agent.id);
+    expect(
+      runtime.updateSessionMemoryScope(
+        runtime.activeSessionId,
+        OxHarnessMemoryScope.agent,
+      ),
+      isTrue,
+    );
+    await tester.runAsync(() => send('orchard harbor'));
+    expect(records(turns.last.body), isEmpty);
+
+    final reopened = OxMemoryStore.withStateFile(
+      '${directory.path}/state.json',
+      () => {},
+    );
+    addTearDown(reopened.dispose);
+    reopened.rebuildIndex(agent.id);
+    expect(reopened.search(agent.id, 'orchard'), isEmpty);
+    expect(reopened.search(agent.id, 'harbor').single.layer, 'L3');
+    expect(reopened.search(agent.id, 'lighthouse').single.layer, 'L1');
+    expect(reopened.exportMarkdown(agent.id), isNot(contains('orchard')));
+    expect(jsonEncode(reopened.backupSnapshot()), isNot(contains('orchard')));
+    expect(providers.memoryStore.search(agent.id, 'orchard'), isEmpty);
+
+    await tester.tap(find.text('召回测试'));
+    await tester.pumpAndSettle();
+    expect(find.text('未命中相关记忆'), findsOneWidget);
+    await tester.tap(find.text('记忆库'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('harbor meeting point'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(reopened.search(agent.id, 'harbor'), isEmpty);
+    expect(reopened.recordsOf(agent.id).single.content, 'lighthouse schedule');
+  });
+
   test('跨会话范围只读当前 Agent，删除记录或关闭后不续用旧的桥接', () async {
     final owner = runtime.activeSessionId;
     runtime.createSession('Other conversation', agentId: 'a');
@@ -490,4 +590,10 @@ void main() {
     expect(healthCount, 1);
     expect(turns, isEmpty);
   });
+}
+
+/// 界面测试通过本文件的回环 HTTP 服务验证实际发出的轮次。
+class _HarnessMemoryTestBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
 }

@@ -122,6 +122,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     final providers = widget.providers;
     final agentId = existing?.agentId ?? _agentId;
     var layer = existing?.layer ?? OxMemoryLayer.l2;
+    String? writeError;
     await OxSheet.show<void>(
       context,
       title: existing == null ? '新增记忆' : '编辑记忆',
@@ -137,6 +138,21 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             builder: (ctx, setSheetState) {
               final t = OxThemeScope.of(ctx);
               final sp = t.spacing;
+              void submit(VoidCallback write) {
+                if (!mounted || !identical(widget.providers, providers)) return;
+                try {
+                  write();
+                } on OxMemoryStorageException catch (error) {
+                  setSheetState(() => writeError = error.message);
+                  return;
+                }
+                providers?.notifyMemoryChanged();
+                if (agentId == _agentId && _recallCtrl.text.trim().isNotEmpty) {
+                  _runRecall();
+                }
+                Navigator.of(ctx).pop();
+              }
+
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -151,7 +167,10 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                       OxSegmentItem(value: OxMemoryLayer.l3, label: 'L3'),
                     ],
                     selectedValue: layer,
-                    onChanged: (next) => setSheetState(() => layer = next),
+                    onChanged: (next) => setSheetState(() {
+                      layer = next;
+                      writeError = null;
+                    }),
                   ),
                   SizedBox(height: sp.md),
                   OxTextField(
@@ -161,10 +180,19 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                     maxLines: 4,
                   ),
                   SizedBox(height: sp.sm),
-                  OxTextField(
-                    label: '来源标注',
-                    controller: sourceCtrl,
-                  ),
+                  OxTextField(label: '来源标注', controller: sourceCtrl),
+                  if (writeError != null) ...[
+                    SizedBox(height: sp.sm),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        writeError!,
+                        style: t.typography.body.copyWith(
+                          color: t.colors.statusError,
+                        ),
+                      ),
+                    ),
+                  ],
                   SizedBox(height: sp.md),
                   Row(
                     children: [
@@ -173,20 +201,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                           label: '删除',
                           tone: OxButtonTone.danger,
                           size: OxButtonSize.compact,
-                          onPressed: () {
-                            if (!mounted ||
-                                !identical(widget.providers, providers)) {
-                              return;
-                            }
-                            final saved = _writeMemory(providers, () {
-                              providers?.memoryStore.remove(
-                                existing.agentId,
-                                existing.id,
-                                existing.layer,
-                              );
-                            });
-                            if (saved) Navigator.of(ctx).pop();
-                          },
+                          onPressed: () => submit(() {
+                            providers?.memoryStore.remove(
+                              existing.agentId,
+                              existing.id,
+                              existing.layer,
+                            );
+                          }),
                         ),
                       const Spacer(),
                       OxButton(
@@ -194,44 +215,38 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                         tone: OxButtonTone.primary,
                         size: OxButtonSize.compact,
                         onPressed: () {
-                          if (!mounted ||
-                              !identical(widget.providers, providers)) {
-                            return;
-                          }
                           final content = contentCtrl.text.trim();
                           if (content.isEmpty) {
                             Navigator.of(ctx).pop();
                             return;
                           }
-                          final store = providers?.memoryStore;
-                          if (store != null) {
-                            final source = sourceCtrl.text.trim();
-                            final sourceSession = source.isEmpty
-                                ? '手动录入'
-                                : source;
-                            final saved = _writeMemory(providers, () {
-                              store.upsert(
-                                OxMemoryRecord(
-                                  id: existing?.id ??
-                                      'mem_${DateTime.now().microsecondsSinceEpoch}',
-                                  agentId: agentId,
-                                  layer: layer,
-                                  content: content,
-                                  sourceSession: sourceSession,
-                                  sourceTurnId: existing != null &&
-                                          sourceSession == existing.sourceSession
-                                      ? existing.sourceTurnId
-                                      : '',
-                                  updatedAt: DateTime.now()
-                                      .toIso8601String()
-                                      .substring(0, 16)
-                                      .replaceFirst('T', ' '),
-                                ),
-                              );
-                            });
-                            if (!saved) return;
-                          }
-                          Navigator.of(ctx).pop();
+                          final source = sourceCtrl.text.trim();
+                          final sourceSession = source.isEmpty
+                              ? '手动录入'
+                              : source;
+                          submit(() {
+                            providers?.memoryStore.upsert(
+                              OxMemoryRecord(
+                                id:
+                                    existing?.id ??
+                                    'mem_${DateTime.now().microsecondsSinceEpoch}',
+                                agentId: agentId,
+                                layer: layer,
+                                content: content,
+                                sourceSession: sourceSession,
+                                sourceTurnId:
+                                    existing != null &&
+                                        sourceSession == existing.sourceSession
+                                    ? existing.sourceTurnId
+                                    : '',
+                                updatedAt: DateTime.now()
+                                    .toIso8601String()
+                                    .substring(0, 16)
+                                    .replaceFirst('T', ' '),
+                              ),
+                              replacing: existing,
+                            );
+                          });
                         },
                       ),
                     ],
@@ -243,17 +258,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         },
       ),
     );
-  }
-
-  bool _writeMemory(OxAppProviders? providers, VoidCallback write) {
-    try {
-      write();
-    } on OxMemoryStorageException catch (error) {
-      OxToast.show(context, error.message);
-      return false;
-    }
-    providers?.notifyMemoryChanged();
-    return true;
   }
 
   void _runRecall() {

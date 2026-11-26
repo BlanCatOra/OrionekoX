@@ -132,15 +132,34 @@ class OxMemoryStore {
     return List.unmodifiable(_byAgent.values.expand((records) => records));
   }
 
-  void upsert(OxMemoryRecord record) {
+  /// 编辑时用 [replacing] 指定打开的记录，层级与正文在同一份快照中提交。
+  void upsert(OxMemoryRecord record, {OxMemoryRecord? replacing}) {
     if (record.id.isEmpty || record.content.trim().isEmpty) return;
     _beforeWrite();
     final records = List<OxMemoryRecord>.of(
       _byAgent[record.agentId] ?? const [],
     );
+    final previousLayer = replacing?.layer ?? record.layer;
     final index = records.indexWhere(
-      (r) => r.id == record.id && r.layer == record.layer,
+      (r) => r.id == record.id && r.layer == previousLayer,
     );
+    if (replacing != null) {
+      final saved = index < 0 ? null : records[index];
+      if (saved == null ||
+          saved.agentId != replacing.agentId ||
+          saved.id != replacing.id ||
+          saved.content != replacing.content ||
+          saved.sourceSession != replacing.sourceSession ||
+          saved.sourceTurnId != replacing.sourceTurnId ||
+          saved.updatedAt != replacing.updatedAt) {
+        throw const OxMemoryStorageException('原记忆已更改或删除。请重新打开记忆。');
+      }
+    }
+    final moving = previousLayer != record.layer;
+    if (moving &&
+        records.any((r) => r.id == record.id && r.layer == record.layer)) {
+      throw OxMemoryStorageException('${record.layer.key} 已有同一标识的记忆。请选择其他层级。');
+    }
     if (index >= 0) {
       records[index] = record;
     } else {
@@ -149,7 +168,9 @@ class OxMemoryStore {
     _setAgentRecords(
       record.agentId,
       records,
-      updateIndex: () => _indexRecord(record),
+      updateIndex: moving
+          ? () => _fts.replaceAgentRecords(record.agentId, records)
+          : () => _indexRecord(record),
     );
   }
 

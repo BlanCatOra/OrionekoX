@@ -239,6 +239,34 @@ void main() {
       expect(store.recordsOf('a1'), hasLength(2));
     });
 
+    test('记忆更新或删除后提交旧编辑稿会保留最新状态', () {
+      final store = OxMemoryStore();
+      addTearDown(store.dispose);
+      const original = OxMemoryRecord(
+        id: 'note',
+        agentId: 'a1',
+        layer: OxMemoryLayer.l1,
+        content: 'orchard',
+      );
+      final draft = original.copyWith(
+        layer: OxMemoryLayer.l3,
+        content: 'ridge',
+      );
+      store.upsert(original);
+      store.upsert(original.copyWith(content: 'harbor'));
+      expect(
+        () => store.upsert(draft, replacing: original),
+        throwsA(isA<OxMemoryStorageException>()),
+      );
+      expect(store.recordsOf('a1').single.content, 'harbor');
+      store.remove('a1', original.id, original.layer);
+      expect(
+        () => store.upsert(draft, replacing: original),
+        throwsA(isA<OxMemoryStorageException>()),
+      );
+      expect(store.recordsOf('a1'), isEmpty);
+    });
+
     test('删除记录', () {
       final store = OxMemoryStore();
       addTearDown(store.dispose);
@@ -544,6 +572,92 @@ void main() {
         providers.memoryStore.recordsOf('a2').single.content,
         'original mountain',
       );
+    });
+
+    testWidgets('改层遇到同 ID 记录时保留两条原文和编辑稿', (tester) async {
+      final store = providers.memoryStore;
+      final original = OxMemoryRecord(
+        id: 'trail',
+        agentId: providers.currentAgentId,
+        layer: OxMemoryLayer.l2,
+        content: 'orchard path',
+      );
+      store.upsert(original);
+      await pump(tester, MemoryWorkbenchPage(providers: providers));
+      await tester.tap(find.text(original.content));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('L3'));
+      await tester.enterText(find.byType(TextField).first, 'ridge path');
+
+      final other = OxMemoryStore.withStateFile(
+        '${dir.path}/state.json',
+        () => {},
+      );
+      addTearDown(other.dispose);
+      other.upsert(
+        original.copyWith(layer: OxMemoryLayer.l3, content: 'harbor path'),
+      );
+      final markdown = File(store.markdownPath!);
+      final saved = markdown.readAsStringSync();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('编辑记忆'), findsOneWidget);
+      expect(find.text('ridge path'), findsOneWidget);
+      expect(find.textContaining('同一标识'), findsOneWidget);
+      expect(markdown.readAsStringSync(), saved);
+      expect(store.search(original.agentId, 'orchard').single.layer, 'L2');
+      expect(store.search(original.agentId, 'harbor').single.layer, 'L3');
+
+      await tester.tap(find.text('L1'));
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(other.search(original.agentId, 'ridge').single.layer, 'L1');
+      expect(other.search(original.agentId, 'orchard'), isEmpty);
+      expect(other.search(original.agentId, 'harbor').single.layer, 'L3');
+    });
+
+    testWidgets('改层写入失败后保留原文和编辑稿，恢复存储后可重试', (tester) async {
+      final original = OxMemoryRecord(
+        id: 'trail',
+        agentId: providers.currentAgentId,
+        layer: OxMemoryLayer.l2,
+        content: 'orchard path',
+      );
+      final state = File('${dir.path}/state.json');
+      state.writeAsStringSync(
+        jsonEncode({
+          'memoryStore': {
+            'agents': {
+              original.agentId: [original.toJson()],
+            },
+          },
+        }),
+      );
+      final blocker = File('${state.path}.memory')
+        ..writeAsStringSync('occupied');
+      providers.restoreFromDisk();
+      final store = providers.memoryStore;
+      await pump(tester, MemoryWorkbenchPage(providers: providers));
+      await tester.tap(find.text(original.content));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('L3'));
+      await tester.enterText(find.byType(TextField).first, 'ridge path');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('编辑记忆'), findsOneWidget);
+      expect(find.text('ridge path'), findsOneWidget);
+      expect(
+        store.recordsOf(original.agentId).single.toJson(),
+        original.toJson(),
+      );
+      expect(store.search(original.agentId, 'ridge'), isEmpty);
+
+      blocker.deleteSync();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('编辑记忆'), findsNothing);
+      expect(store.search(original.agentId, 'orchard'), isEmpty);
+      expect(store.search(original.agentId, 'ridge').single.layer, 'L3');
     });
   });
 
