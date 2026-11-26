@@ -1161,11 +1161,11 @@ class OxAppProviders extends ChangeNotifier {
   /// 生成对话发送与人设预览共用的系统提示词。
   String composeModularSystemPrompt(
     OxAgentSummary agent, {
-    bool expandVariables = true,
+    bool keepDateVariable = false,
   }) {
-    final variables = expandVariables
-        ? promptVariablesForAgent(agent)
-        : const <String, String>{};
+    final variables = promptVariablesForAgent(agent);
+    // 日期用于更新当轮上下文，避免自然跨日时重建原生会话。
+    if (keepDateVariable) variables.remove('{{current_date}}');
     final hasLocalTools = _builtinToolsEnabled && !agentUsesHarness(agent);
     final parts = <String>[];
     for (final mod in <OxPromptModule>[..._promptModules, ...agent.promptModules]) {

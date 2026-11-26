@@ -391,6 +391,28 @@ void main() {
       expect(conversation.bridge, 'oxs_aaaaaaaaaaaaaaaa');
       expect(conversation.previous, isEmpty);
     });
+
+    test('升级提示词版本指纹时，相同系统消息继续原生会话', () {
+      const current = '为读者整理资料，日期 2026-11-27';
+      const revision = '为读者整理资料，日期 {{current_date}}';
+      final conversation =
+          OxHarnessConversation(owner: 'chat-1', binding: 'b' * 64)
+            ..bridge = 'oxs_aaaaaaaaaaaaaaaa'
+            ..systemHash = OxHarnessDigest.sha256Hex(current)
+            ..systemRevision = OxHarnessDigest.sha256Hex(
+              '为{{user_nickname}}整理资料，日期 {{current_date}}',
+            );
+
+      final prompt = conversation.prepare(
+        rows: [_row('m1', 'user', '继续')],
+        userId: 'm1',
+        system: current,
+        systemTemplate: revision,
+      );
+      expect(prompt, '继续');
+      expect(conversation.bridge, 'oxs_aaaaaaaaaaaaaaaa');
+      expect(conversation.systemRevision, OxHarnessDigest.sha256Hex(revision));
+    });
   });
 
   group('会话记录持久化', () {

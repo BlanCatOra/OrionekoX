@@ -196,9 +196,8 @@ class OxHarnessConversation {
         ? systemHash
         : (pending?['system'] as String?) ?? OxHarnessDigest.sha256Hex('');
     final promptChanged = bridge.isNotEmpty &&
-        (systemRevision.isNotEmpty
-            ? systemRevision != nextRevision
-            : boundSystem != nextSystem);
+        boundSystem != nextSystem &&
+        (systemRevision.isEmpty || systemRevision != nextRevision);
     if (changed || promptChanged || (memory != null && _memoryRevoked(memory))) {
       if (bridge.isNotEmpty) {
         previous.add(<String, dynamic>{

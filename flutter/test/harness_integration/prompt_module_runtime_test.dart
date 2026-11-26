@@ -227,4 +227,54 @@ void main() {
       '第三批资料',
     );
   });
+
+  test('发送后修改昵称或语言只影响下一轮的 Harness 提示词', () async {
+    final agent = OxAgentSummary(
+      id: 'role',
+      name: '资料助手',
+      harness: 'codex',
+      harnessEndpoint: 'http://127.0.0.1:${server.port}',
+      harnessAuthType: 'none',
+      promptModules: const [
+        OxPromptModule(
+          id: 'environment',
+          title: '环境',
+          category: '自定义',
+          content: '日期 {{current_date}}，语言 {{user_locale}}。',
+        ),
+      ],
+    );
+    providers.upsertAgent(agent);
+    providers.updateAppLanguage('zh_CN');
+    runtime.createSession('资料会话', agentId: agent.id);
+    void changeNickname() {
+      if (runtime.phase != OxStreamPhase.streaming) return;
+      runtime.removeListener(changeNickname);
+      providers.updateUserNickname('研究员');
+    }
+
+    runtime.addListener(changeNickname);
+    await sendAndWait('第一轮');
+    final creates = requests['/v1/sessions']!;
+    expect(creates.single['system'], contains('资料助手 为 读者 整理资料。'));
+    expect(creates.single['system'], contains('语言 zh-CN'));
+
+    await sendAndWait('第二轮');
+    expect(creates, hasLength(2));
+    expect(creates.last['system'], contains('资料助手 为 研究员 整理资料。'));
+    expect(creates.last['system'], isNot(contains('为 读者')));
+
+    providers.updateAppLanguage('en_US');
+    await sendAndWait('第三轮');
+    expect(creates, hasLength(3));
+    expect(creates.last['system'], contains('语言 en-US'));
+    expect(creates.last['system'], isNot(contains('语言 zh-CN')));
+    expect(
+      providers.composeModularSystemPrompt(agent, keepDateVariable: true),
+      contains('日期 {{current_date}}，语言 en-US'),
+    );
+
+    await sendAndWait('第四轮');
+    expect(creates, hasLength(3));
+  });
 }

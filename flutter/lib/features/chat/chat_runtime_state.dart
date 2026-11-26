@@ -1645,6 +1645,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     final originSessionId = originSession.id;
     final originAgentId = originSession.agentId;
     final initialMemoryScope = effectiveMemoryScope(originSession);
+    final systemPrompt = providersState.composeModularSystemPrompt(agent);
+    final systemRevision = providersState.composeModularSystemPrompt(
+      agent,
+      keepDateVariable: true,
+    );
     final reqToken = ++_streamTokenCounter;
     // 操作令牌在第一处异步等待之前持有：准备、请求、接收、持久化与
     // 结束全过程都由它标识。停止时按令牌取消，准备阶段也立即生效。
@@ -1880,11 +1885,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       owner: originSessionId,
       userId: userMessage.id,
       rows: rows,
-      system: providersState.composeModularSystemPrompt(agent),
-      systemTemplate: providersState.composeModularSystemPrompt(
-        agent,
-        expandVariables: false,
-      ),
+      system: systemPrompt,
+      systemTemplate: systemRevision,
       attachments: attachments,
       callbacks: OxHarnessTurnCallbacks(
         provideMemory: readMemory,
