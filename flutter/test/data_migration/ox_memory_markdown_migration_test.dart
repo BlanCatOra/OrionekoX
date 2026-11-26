@@ -194,6 +194,55 @@ void main() {
     expect(third.memoryStore.search('a', 'workshop').single.id, 'imported');
   });
 
+  test('中文短语命中连续正文，并在搜索时同步原文修改和删除', () {
+    final writer = open();
+    writer.memoryStore.upsert(
+      _orchard.copyWith(content: '🐈本周的星河计划正式启动，工作区用 Codex 编辑。'),
+    );
+    writer.memoryStore.upsert(
+      _mountain.copyWith(content: '另一位的星河计划在上海。'),
+    );
+    final reader = open();
+    expect(
+      reader.memoryStore.search('a', '星河').single.snippet,
+      contains('星河计划'),
+    );
+    expect(reader.memoryStore.search('a', '星河计划').single.snippet, isNot(contains('上海')));
+    expect(reader.memoryStore.search('a', '用 Codex').single.id, 'shared');
+    expect(reader.memoryStore.search('a', '星正式'), isEmpty);
+
+    writer.memoryStore.upsert(_orchard.copyWith(content: '本周改为月影计划。'));
+    expect(reader.memoryStore.search('a', '星河'), isEmpty);
+    expect(reader.memoryStore.search('a', '月影计划').single.id, 'shared');
+    writer.memoryStore.remove('a', 'shared', OxMemoryLayer.l2);
+    expect(reader.memoryStore.search('a', '月影'), isEmpty);
+    expect(reader.memoryStore.search('b', '星河计划').single.id, 'shared');
+  });
+
+  test('旧版持久 FTS 在首次中文查询时原位升级', () {
+    final path = '${root.path}/legacy-fts.sqlite';
+    final previous = sqlite3.open(path);
+    previous.execute('''
+      CREATE VIRTUAL TABLE memory_fts USING fts5(
+        id UNINDEXED, layer UNINDEXED, content, source_session UNINDEXED
+      );
+    ''');
+    previous.execute(
+      'INSERT INTO memory_fts VALUES (?, ?, ?, ?);',
+      ['row', 'L2', '之前已经保存了深色主题偏好。', 'source'],
+    );
+    previous.close();
+
+    final fts = OxMemoryFtsService(dbPath: path);
+    addTearDown(fts.dispose);
+    final hit = fts.query('深色').single;
+    expect(hit.id, 'row');
+    expect(hit.sourceSession, 'source');
+    expect(hit.snippet, contains('深色'));
+    fts.removeRecord('', 'row', 'L2');
+    expect(fts.query('深色'), isEmpty);
+  });
+
   test('索引增量更新失败后从已提交正文重建', () {
     final index = _FailOnceFts();
     final store = OxMemoryStore.withStateFile(state.path, () => {}, fts: index);

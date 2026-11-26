@@ -29,6 +29,10 @@ class OxMemoryFtsService {
   static const _defaultTable = 'memory_fts';
   static const _agentTablePrefix = 'memory_fts_agent_';
   static final _agentTablePattern = RegExp(r'^memory_fts_agent_[0-9a-f]+$');
+  static final _han = RegExp(
+    r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]+',
+    unicode: true,
+  );
 
   final Database _db;
 
@@ -56,7 +60,13 @@ class OxMemoryFtsService {
     _transaction(() {
       _ensureTable(table);
       _deleteRecord(table, id, layer);
-      _db.execute(_insertSql(table), [id, layer, content, sourceSession]);
+      _db.execute(_insertSql(table), [
+        id,
+        layer,
+        content,
+        sourceSession,
+        _indexedTerms(content),
+      ]);
     });
   }
 
@@ -105,33 +115,80 @@ class OxMemoryFtsService {
 
     final table = _tableName(agentId);
     if (!_tableExists(table)) return const <OxMemoryFtsHit>[];
+    final hanRuns = _han
+        .allMatches(sanitized)
+        .map((match) => match[0]!)
+        .toList();
+    final useTerms = hanRuns.isNotEmpty;
+    if (useTerms && !_hasTermsColumn(table)) {
+      _transaction(() => _ensureTable(table));
+    }
+    final column = useTerms ? 'han_terms' : 'content';
+    final phrase = useTerms ? _splitHan(sanitized) : sanitized;
+    final excerpt = useTerms
+        ? 'content'
+        : "snippet($table, 2, '[', ']', '…', 12) AS snippet";
+    final literal = hanRuns.length == 1 && hanRuns.single == sanitized
+        ? sanitized
+        : null;
 
     final rows = _db.select(
       '''
       SELECT
         id,
         layer,
-        snippet($table, 2, '[', ']', '…', 12) AS snippet,
+        $excerpt,
         source_session,
         bm25($table) AS rank
       FROM $table
       WHERE $table MATCH ?
+      ${literal == null ? '' : 'AND instr(content, ?) > 0'}
       ORDER BY rank, id, layer
       LIMIT ?;
       ''',
-      ['"$sanitized"', limit],
+      ['$column:"$phrase"', ?literal, limit],
     );
     return [
       for (final row in rows)
         OxMemoryFtsHit(
           id: row['id'] as String,
           layer: row['layer'] as String,
-          snippet: row['snippet'] as String,
+          snippet: useTerms
+              ? _hanSnippet(row['content'] as String, [sanitized, ...hanRuns])
+              : row['snippet'] as String,
           sourceSession: row['source_session'] as String,
           rank: (row['rank'] as num).toDouble(),
         ),
     ];
   }
+
+  static String _splitHan(String content) => content.replaceAllMapped(
+    _han,
+    (match) => ' ${match[0]!.runes.map(String.fromCharCode).join(' ')} ',
+  );
+
+  static String _indexedTerms(String content) =>
+      _han.hasMatch(content) ? _splitHan(content) : '';
+
+  static String _hanSnippet(String content, List<String> phrases) {
+    for (final phrase in phrases) {
+      final position = content.indexOf(phrase);
+      if (position < 0) continue;
+      final matchEnd = position + phrase.length;
+      var start = (position - 40).clamp(0, content.length);
+      var end = (matchEnd + 56).clamp(0, content.length);
+      if (start > 0 && _lowSurrogate(content.codeUnitAt(start))) start--;
+      if (end < content.length && _lowSurrogate(content.codeUnitAt(end))) end++;
+      return [
+        if (start > 0) '…',
+        content.substring(start, end),
+        if (end < content.length) '…',
+      ].join();
+    }
+    return String.fromCharCodes(content.runes.take(96));
+  }
+
+  static bool _lowSurrogate(int code) => code >= 0xdc00 && code <= 0xdfff;
 
   static String _tableName(String agentId) {
     if (agentId.isEmpty) return _defaultTable;
@@ -144,12 +201,46 @@ class OxMemoryFtsService {
   }
 
   void _ensureTable(String table) {
+    if (!_tableExists(table)) {
+      _createTable(table);
+      return;
+    }
+    if (_hasTermsColumn(table)) return;
+
+    final previous = _db.select(
+      'SELECT id, layer, content, source_session FROM $table;',
+    );
+    _db.execute('DROP TABLE $table;');
+    _createTable(table);
+    final insert = _db.prepare(_insertSql(table));
+    try {
+      for (final row in previous) {
+        final content = row['content'] as String;
+        insert.execute([
+          row['id'],
+          row['layer'],
+          content,
+          row['source_session'],
+          _indexedTerms(content),
+        ]);
+      }
+    } finally {
+      insert.close();
+    }
+  }
+
+  bool _hasTermsColumn(String table) => _db
+      .select('PRAGMA table_info($table);')
+      .any((row) => row['name'] == 'han_terms');
+
+  void _createTable(String table) {
     _db.execute('''
-      CREATE VIRTUAL TABLE IF NOT EXISTS $table USING fts5(
+      CREATE VIRTUAL TABLE $table USING fts5(
         id UNINDEXED,
         layer UNINDEXED,
         content,
-        source_session UNINDEXED
+        source_session UNINDEXED,
+        han_terms
       );
     ''');
   }
@@ -160,7 +251,7 @@ class OxMemoryFtsService {
   ).isNotEmpty;
 
   String _insertSql(String table) =>
-      'INSERT INTO $table (id, layer, content, source_session) VALUES (?, ?, ?, ?);';
+      'INSERT INTO $table (id, layer, content, source_session, han_terms) VALUES (?, ?, ?, ?, ?);';
 
   void _deleteRecord(String table, String id, String layer) {
     _db.execute('DELETE FROM $table WHERE id = ? AND layer = ?;', [id, layer]);
@@ -181,6 +272,7 @@ class OxMemoryFtsService {
           record.layer.key,
           record.content,
           record.sourceSession,
+          _indexedTerms(record.content),
         ]);
       }
     } finally {

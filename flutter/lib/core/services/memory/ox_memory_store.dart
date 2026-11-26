@@ -355,6 +355,7 @@ class OxMemoryStore {
     int limit = 20,
   }) {
     _ensureLoaded();
+    _refreshMarkdown();
     if (!_byAgent.containsKey(agentId)) return const [];
     if (_indexDirty) _repairIndex();
     try {
