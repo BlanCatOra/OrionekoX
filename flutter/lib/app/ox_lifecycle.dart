@@ -11,12 +11,14 @@ class OxLifecycleCoordinator with WidgetsBindingObserver {
     required this.providers,
     this.onSaveSnapshot,
     this.onRestoreSnapshot,
+    this.onBackground,
   });
 
   final OxRouter router;
   final OxAppProviders providers;
   final void Function(Map<String, String> snapshot)? onSaveSnapshot;
   final Map<String, String>? Function()? onRestoreSnapshot;
+  final VoidCallback? onBackground;
 
   OxBootPhase phase = OxBootPhase.coldStart;
   bool inForeground = true;
@@ -75,6 +77,7 @@ class OxLifecycleCoordinator with WidgetsBindingObserver {
         state == AppLifecycleState.inactive) {
       inForeground = false;
       persistNow();
+      if (state == AppLifecycleState.paused) onBackground?.call();
     } else if (state == AppLifecycleState.resumed) {
       inForeground = true;
     }

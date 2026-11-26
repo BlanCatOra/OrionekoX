@@ -172,6 +172,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       providers: widget.providers,
       onSaveSnapshot: widget.onSaveSnapshot,
       onRestoreSnapshot: widget.onRestoreSnapshot,
+      onBackground: _chatRuntime.checkpointActiveReply,
     )..attach();
   }
 

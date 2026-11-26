@@ -862,6 +862,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     service.saveSync(existing);
   }
 
+  /// 应用退到后台时保存已经收到的回复。恢复后按中断的消息显示。
+  void checkpointActiveReply() {
+    if (phase == OxStreamPhase.streaming ||
+        phase == OxStreamPhase.reconnecting) {
+      _persistSafely();
+    }
+  }
+
   void _syncSelectionToAppProviders() {
     if (sessions.isEmpty) return;
     _appProviders?.setSession(activeSessionId);

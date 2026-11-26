@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,9 +10,11 @@ import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/main.dart';
@@ -19,6 +23,50 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('OxShell QA 回归契约', () {
+    testWidgets('退到后台时保存已收到的流式正文', (tester) async {
+      final messenger = TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger;
+      Future<void> lifecycle(AppLifecycleState state) async {
+        await messenger.handlePlatformMessage(
+          SystemChannels.lifecycle.name,
+          const StringCodec().encodeMessage(state.toString()),
+          null,
+        );
+      }
+
+      final directory = Directory.systemTemp.createTempSync('ox-chat-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final statePath = '${directory.path}/state.json';
+      final router = OxRouter();
+      final providers = OxAppProviders(
+        persistence: OxPersistenceService(filePath: statePath),
+      );
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      final runtime = tester
+          .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+          .runtime!;
+
+      runtime.sendStreaming('后台保存');
+      await tester.pump(const Duration(milliseconds: 175));
+      final received = runtime.messages.last.text;
+      expect(received, isNotEmpty);
+      await lifecycle(AppLifecycleState.paused);
+      expect(runtime.messages.last.deliveryState, 'streaming');
+
+      final restored = OxChatRuntimeController(
+        persistence: OxPersistenceService(filePath: statePath),
+      );
+      addTearDown(restored.dispose);
+      expect(restored.messages.last.text, received);
+      expect(restored.messages.last.deliveryState, 'interrupted');
+      await lifecycle(AppLifecycleState.resumed);
+      runtime.stopStream();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('运行中返回先关闭抽屉，再将 Android 任务退到后台', (tester) async {
       const channel = MethodChannel('orionekox/lifecycle');
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
