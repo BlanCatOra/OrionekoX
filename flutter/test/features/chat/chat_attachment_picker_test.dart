@@ -1,0 +1,224 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('orionekox/file_picker');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final requests = <({MethodCall call, Completer<List<String>?> result})>[];
+  late Directory directory;
+  late OxPersistenceService persistence;
+  late OxAppProviders providers;
+  late OxChatRuntimeController runtime;
+
+  setUp(() {
+    directory = Directory.systemTemp.createTempSync('chat_picker_');
+    persistence = OxPersistenceService(
+      filePath: '${directory.path}/state.json',
+    );
+    providers = OxAppProviders();
+    runtime = OxChatRuntimeController(
+      persistence: persistence,
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    messenger.setMockMethodCallHandler(channel, (call) {
+      final result = Completer<List<String>?>();
+      requests.add((call: call, result: result));
+      return result.future;
+    });
+  });
+
+  tearDown(() {
+    messenger.setMockMethodCallHandler(channel, null);
+    for (final request in requests) {
+      if (!request.result.isCompleted) request.result.complete(null);
+    }
+    requests.clear();
+    runtime.dispose();
+    providers.dispose();
+    directory.deleteSync(recursive: true);
+  });
+
+  Future<void> showChat(WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      OxMotionScope(
+        config: const OxMotionConfig(reduceMotion: true),
+        child: OxThemeScope(
+          tokens: OxThemes.paperInk,
+          child: MaterialApp(
+            home: Scaffold(
+              body: ChatWorkbenchPage(
+                providers: providers,
+                runtime: runtime,
+                filePicker: OxFilePickerService(useDesktopPicker: false),
+                showTopBar: false,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openTray(WidgetTester tester) async {
+    if (find.text('本地文件').evaluate().isNotEmpty) return;
+    await tester.tap(find.bySemanticsLabel('添加附件'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> pick(WidgetTester tester, String label) async {
+    await openTray(tester);
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  for (final image in [false, true]) {
+    final label = image ? '相册图片' : '本地文件';
+    testWidgets('$label 多选后切回发起会话可见附件，当前会话保留自己的面板和草稿', (tester) async {
+      await showChat(tester);
+      final origin = runtime.activeSessionId;
+      await pick(tester, label);
+      expect(requests.single.call.method, image ? 'pickImages' : 'pickFiles');
+      expect(requests.single.call.arguments, {'allowMultiple': true});
+
+      runtime.createSession('另一个会话');
+      runtime.saveDraft('继续编辑');
+      const existing = OxChatAttachment(
+        id: 'existing',
+        name: 'existing.txt',
+        path: 'existing.txt',
+        kind: OxAttachmentKind.file,
+        sizeLabel: '3 B',
+      );
+      runtime.addPendingAttachment(existing);
+      await tester.pumpAndSettle();
+      await openTray(tester);
+      await tester.tap(find.text(image ? '本地文件' : '相册图片'));
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(1));
+      final names = image ? ['scan.png', 'photo'] : ['note.txt', 'clip.ogg'];
+      final bytes = image
+          ? base64Decode(
+              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+            )
+          : [1, 2, 3];
+      final paths = [
+        for (final name in names)
+          (File('${directory.path}/$name')..writeAsBytesSync(bytes)).path,
+      ];
+      requests.single.result.complete(paths);
+      await tester.pumpAndSettle();
+      expect(runtime.pendingAttachments, [same(existing)]);
+      expect(runtime.currentDraft, '继续编辑');
+      expect(find.text('相册图片'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      runtime.switchSession(origin);
+      await tester.pumpAndSettle();
+      final pending = runtime.pendingAttachments;
+      expect(pending.map((a) => a.path), paths);
+      expect(pending.map((a) => a.bytes), [bytes.length, bytes.length]);
+      expect(
+        pending.map((a) => a.kind),
+        image
+            ? [OxAttachmentKind.image, OxAttachmentKind.image]
+            : [OxAttachmentKind.file, OxAttachmentKind.audio],
+      );
+      for (final name in names) {
+        expect(find.text(name), findsOneWidget);
+      }
+      final restored = OxChatRuntimeController(persistence: persistence);
+      addTearDown(restored.dispose);
+      expect(restored.pendingAttachments.map((a) => a.path), paths);
+    });
+  }
+
+  for (final clearAll in [false, true]) {
+    testWidgets('${clearAll ? '清空全部会话' : '删除发起会话'}后丢弃返回的附件', (tester) async {
+      await showChat(tester);
+      final origin = runtime.activeSession;
+      await pick(tester, '本地文件');
+      if (clearAll) {
+        runtime.clearAllSessions();
+        expect(runtime.activeSessionId, origin.id);
+        expect(runtime.activeSession, isNot(same(origin)));
+      } else {
+        runtime.createSession('保留的会话');
+        runtime.deleteSession(origin.id);
+      }
+      requests.single.result.complete(['${directory.path}/note.txt']);
+      await tester.pumpAndSettle();
+      expect(runtime.pendingAttachments, isEmpty);
+      expect(persistence.loadSync()['chatPendingAttachments'], isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+  }
+
+  testWidgets('相册和文件共用一次系统选择，取消后可以重新选择文件', (tester) async {
+    await showChat(tester);
+    await pick(tester, '相册图片');
+    await tester.tap(find.text('相册图片'));
+    await tester.tap(find.text('本地文件'));
+    await tester.pumpAndSettle();
+    expect(requests.map((r) => r.call.method), ['pickImages']);
+    expect(find.text('本地文件'), findsOneWidget);
+    requests.single.result.complete(null);
+    await tester.pumpAndSettle();
+    expect(runtime.pendingAttachments, isEmpty);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('本地文件'), findsOneWidget);
+
+    await pick(tester, '本地文件');
+    expect(requests.map((r) => r.call.method), ['pickImages', 'pickFiles']);
+    expect(find.text('本地文件'), findsNothing);
+    requests.last.result.complete(['${directory.path}/note.txt']);
+    await tester.pumpAndSettle();
+    expect(find.text('已添加 1 个附件'), findsOneWidget);
+    expect(runtime.pendingAttachments.single.name, 'note.txt');
+  });
+
+  testWidgets('取消原因和成功提示只在发起会话显示', (tester) async {
+    await showChat(tester);
+    final origin = runtime.activeSessionId;
+    await pick(tester, '相册图片');
+    runtime.createSession('另一个会话');
+    requests.single.result.completeError(MissingPluginException());
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(runtime.pendingAttachments, isEmpty);
+
+    runtime.switchSession(origin);
+    await tester.pumpAndSettle();
+    await pick(tester, '相册图片');
+    requests.last.result.completeError(MissingPluginException());
+    await tester.pumpAndSettle();
+    expect(find.text('当前运行环境未注册原生相册选择器桥接。'), findsOneWidget);
+    expect(find.text('相册图片'), findsOneWidget);
+
+    await pick(tester, '相册图片');
+    requests.last.result.complete(['${directory.path}/scan.png']);
+    await tester.pumpAndSettle();
+    expect(find.text('已添加 1 张图片'), findsOneWidget);
+    expect(find.text('相册图片'), findsNothing);
+    expect(runtime.pendingAttachments.single.kind, OxAttachmentKind.image);
+  });
+}

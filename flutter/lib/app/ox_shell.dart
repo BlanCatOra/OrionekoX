@@ -113,6 +113,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final GlobalKey _sheetBackdropStageKey = GlobalKey();
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   final ValueNotifier<bool> _navOverlayVisible = ValueNotifier(false);
+  final ValueNotifier<bool> _chatAttachmentTrayOpen = ValueNotifier(false);
   final ValueNotifier<bool> _runningFromRoot = ValueNotifier(false);
   bool _moreMenuOpen = false;
   bool _drawerRequestedOpen = false;
@@ -188,6 +189,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _handleRouterChanged() {
     if (!mounted) return;
+    if (!_isChatRoot) _chatAttachmentTrayOpen.value = false;
     final motion = _effectiveMotion;
     final reduce = !motion.enabled || motion.reduceMotion;
 
@@ -280,6 +282,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _destFadeCtrl.dispose();
     _moreMenuCtrl.dispose();
     _navOverlayVisible.dispose();
+    _chatAttachmentTrayOpen.dispose();
     _chatRuntime.removeListener(_updateRunningFromRoot);
     _runningFromRoot.dispose();
     _terminalController.dispose();
@@ -304,6 +307,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   bool get _isDrawerVisible =>
       _drawerRequestedOpen || _drawerCtrl.value > 0.001;
   bool get _isMoreMenuVisible => _moreMenuOpen || _moreMenuCtrl.value > 0.001;
+  bool get _isChatRoot =>
+      widget.router.tab == OxMainTab.chat && !widget.router.hasSubRoute;
 
   void _updateNavOverlayVisibility() {
     _navOverlayVisible.value = _isDrawerVisible || _isMoreMenuVisible;
@@ -764,14 +769,23 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 }
 
                 return ListenableBuilder(
-                  listenable: Listenable.merge([_navOverlayVisible, _runningFromRoot]),
+                  listenable: Listenable.merge([
+                    _navOverlayVisible,
+                    _chatAttachmentTrayOpen,
+                    _runningFromRoot,
+                  ]),
                   builder: (context, child) {
                     final overlayVisible = _navOverlayVisible.value;
+                    final trayVisible =
+                        _isChatRoot && _chatAttachmentTrayOpen.value;
                     final backgroundTurn = !kIsWeb &&
                         defaultTargetPlatform == TargetPlatform.android &&
                         _runningFromRoot.value && !shellCanPop;
                     return PopScope<Object?>(
-                      canPop: !overlayVisible && !shellCanPop && !backgroundTurn,
+                      canPop: !overlayVisible &&
+                          !trayVisible &&
+                          !shellCanPop &&
+                          !backgroundTurn,
                       onPopInvokedWithResult: (didPop, _) {
                         if (didPop) return;
                         if (_isMoreMenuVisible) {
@@ -780,6 +794,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         }
                         if (_isDrawerVisible) {
                           _closeDrawer();
+                          return;
+                        }
+                        if (_isChatRoot && _chatAttachmentTrayOpen.value) {
+                          _chatAttachmentTrayOpen.value = false;
                           return;
                         }
                         if (backgroundTurn) {
@@ -1167,6 +1185,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                           providers:
                                                               widget.providers,
                                                           runtime: _chatRuntime,
+                                                          attachmentTrayOpen:
+                                                              _chatAttachmentTrayOpen,
                                                           showTopBar: false,
                                                           focusInputEpoch:
                                                               _focusChatEpoch,

@@ -67,6 +67,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(distanceToLatest(), lessThan(3));
 
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      final fullViewport = position.viewportDimension;
+      await tester.tap(find.bySemanticsLabel('添加附件'));
+      await tester.pumpAndSettle();
+      expect(fullViewport - position.viewportDimension, greaterThan(200));
+      expect(distanceToLatest(), lessThan(3));
+
       final historyBounds = tester.getRect(history);
       for (var i = 0; i < 2; i++) {
         await tester.dragFrom(
@@ -77,6 +85,12 @@ void main() {
       }
       expect(distanceToLatest(), greaterThan(140));
       final offset = position.pixels;
+      await tester.tap(find.bySemanticsLabel('收起附件面板'));
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(offset, 2));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 285);
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(offset, 2));
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
       expect(position.pixels, closeTo(offset, 2));

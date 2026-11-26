@@ -11,10 +11,14 @@ class OxCollapsible extends StatefulWidget {
   const OxCollapsible({
     super.key,
     required this.expanded,
+    this.animateExpansion = true,
     required this.child,
   });
 
   final bool expanded;
+
+  /// 接替已占用的空间时可直接展开，收起仍使用折叠动效。
+  final bool animateExpansion;
   final Widget child;
 
   @override
@@ -66,7 +70,7 @@ class _OxCollapsibleState extends State<OxCollapsible>
     if (widget.expanded == oldWidget.expanded) return;
     final motion = OxMotionScope.of(context);
     final dur = motion.expandDuration;
-    if (dur == Duration.zero) {
+    if (dur == Duration.zero || (widget.expanded && !widget.animateExpansion)) {
       _ctrl.value = widget.expanded ? 1.0 : 0.0;
     } else if (widget.expanded) {
       _ctrl.duration = dur;

@@ -704,20 +704,34 @@ class OxChatRuntimeController extends ChangeNotifier {
         _pendingAttachments[activeSessionId] ?? const <OxChatAttachment>[],
       );
 
-  /// 添加一个待发送附件。同一路径重复选择时替换而不是重复追加。
+  /// 在当前会话添加一个待发送附件。
   void addPendingAttachment(OxChatAttachment attachment) {
+    addPendingAttachments([attachment], session: activeSession);
+  }
+
+  /// 将同次选择的附件存入发起会话。同一路径更新原项，已删除的会话忽略结果。
+  bool addPendingAttachments(
+    List<OxChatAttachment> attachments, {
+    required OxChatSessionMeta session,
+  }) {
+    if (_disposed || attachments.isEmpty || !sessions.contains(session)) {
+      return false;
+    }
     final list = _pendingAttachments.putIfAbsent(
-      activeSessionId,
+      session.id,
       () => <OxChatAttachment>[],
     );
-    final index = list.indexWhere((item) => item.path == attachment.path);
-    if (index >= 0) {
-      list[index] = attachment;
-    } else {
-      list.add(attachment);
+    for (final attachment in attachments) {
+      final index = list.indexWhere((item) => item.path == attachment.path);
+      if (index >= 0) {
+        list[index] = attachment;
+      } else {
+        list.add(attachment);
+      }
     }
     _persistNow();
     notifyListeners();
+    return true;
   }
 
   /// 移除一个待发送附件。
