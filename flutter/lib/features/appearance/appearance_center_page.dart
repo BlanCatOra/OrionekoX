@@ -555,6 +555,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                               onDeleteCustomPreset:
                                                   _deleteCustomPreset,
                                               onImportJson: _handleImportJson,
+                                              onPickImportFile: () => _service.pickImportJson(
+                                                widget.filePicker ?? OxFilePickerService(),
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(height: 16),

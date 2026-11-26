@@ -9,6 +9,7 @@ import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:ox_motion/ox_motion.dart' show OxMotionConfig;
 
 enum OxSkinLoadStatus { found, missing, corrupted }
@@ -506,6 +507,36 @@ class OxThemeSkinService extends ChangeNotifier {
         }
     }
     notifyListeners();
+  }
+
+  Future<String?> pickImportJson(OxFilePickerService picker) async {
+    final result = await picker.pickFiles(allowMultiple: false);
+    if (result.outcome == OxPickOutcome.cancelled && result.message == null) {
+      return null;
+    }
+    if (result.outcome != OxPickOutcome.selected || result.files.length != 1) {
+      throw OxSkinImportException(result.message ?? '未能读取所选文件');
+    }
+    try {
+      final input = await File(result.files.single.path).open();
+      try {
+        final size = await input.length();
+        if (size > OxFilePickerService.maxAttachmentBytes) {
+          throw const OxSkinImportException('主题文件超过 16 MB');
+        }
+        final bytes = await input.read(size + 1);
+        if (bytes.length != size) {
+          throw const OxSkinImportException('文件在读取期间发生变化，请重新选择');
+        }
+        return utf8.decode(bytes);
+      } finally {
+        await input.close();
+      }
+    } on FormatException {
+      throw const OxSkinImportException('请选择 UTF-8 编码的 JSON 文件');
+    } on FileSystemException {
+      throw const OxSkinImportException('无法读取主题文件，请重新选择');
+    }
   }
 
   /// 只读导入并构建预览草稿：不修改已保存皮肤，也不写入磁盘。

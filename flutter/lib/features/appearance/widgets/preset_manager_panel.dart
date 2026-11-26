@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
@@ -17,6 +18,7 @@ class PresetManagerPanel extends StatelessWidget {
     required this.onSaveAsCustomPreset,
     required this.onDeleteCustomPreset,
     required this.onImportJson,
+    this.onPickImportFile,
     this.activeVariant,
     this.onSelectVariant,
     this.exportJsonBuilder,
@@ -38,6 +40,7 @@ class PresetManagerPanel extends StatelessWidget {
 
   /// 解析并导入 JSON；成功返回 null，输入损坏或非法时返回错误说明文本。
   final String? Function(String jsonText) onImportJson;
+  final Future<String?> Function()? onPickImportFile;
 
   String _resolvedExportJson() =>
       exportJsonBuilder?.call() ?? currentConfig.exportJson(pretty: true);
@@ -498,6 +501,7 @@ class PresetManagerPanel extends StatelessWidget {
 
   Future<void> _openImportSheet(BuildContext context) async {
     String? errorText;
+    var picking = false;
     await OxSheet.show<void>(
       context,
       title: '导入预设 JSON',
@@ -508,6 +512,35 @@ class PresetManagerPanel extends StatelessWidget {
           return StatefulBuilder(
             builder: (sheetCtx, setSheetState) {
               final sheetTokens = OxThemeScope.of(sheetCtx);
+              void preview(String json) {
+                final error = onImportJson(json);
+                if (error == null) {
+                  Navigator.of(sheetCtx).pop();
+                } else {
+                  setSheetState(() => errorText = error);
+                }
+              }
+
+              Future<void> pickFile() async {
+                if (picking) return;
+                setSheetState(() => picking = true);
+                String? json;
+                try {
+                  json = await onPickImportFile!();
+                } on OxSkinImportException catch (error) {
+                  if (sheetCtx.mounted) {
+                    setSheetState(() => errorText = error.message);
+                  }
+                } finally {
+                  if (sheetCtx.mounted) setSheetState(() => picking = false);
+                }
+                if (sheetCtx.mounted &&
+                    ModalRoute.of(sheetCtx)?.isCurrent == true &&
+                    json != null) {
+                  preview(json);
+                }
+              }
+
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -530,17 +563,28 @@ class PresetManagerPanel extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  OxButton(
-                    label: '解析并应用',
-                    expanded: true,
-                    onPressed: () {
-                      final err = onImportJson(ctrl.text);
-                      if (err != null) {
-                        setSheetState(() => errorText = err);
-                        return;
-                      }
-                      Navigator.of(sheetCtx).pop();
-                    },
+                  Row(
+                    children: [
+                      if (onPickImportFile != null) ...[
+                        Expanded(
+                          child: OxButton(
+                            label: '选择文件',
+                            tone: OxButtonTone.secondary,
+                            expanded: true,
+                            busy: picking,
+                            onPressed: picking ? null : pickFile,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: OxButton(
+                          label: '解析并应用',
+                          expanded: true,
+                          onPressed: picking ? null : () => preview(ctrl.text),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               );
