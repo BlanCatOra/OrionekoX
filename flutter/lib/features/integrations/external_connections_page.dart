@@ -47,6 +47,7 @@ class _ExternalConnectionsPageState extends State<ExternalConnectionsPage> {
       case OxWirelessState.off:
         return OxBadgeTone.warning;
       case OxWirelessState.notPaired:
+      case OxWirelessState.unverified:
         return OxBadgeTone.neutral;
     }
   }
@@ -131,14 +132,13 @@ class _ExternalConnectionsPageState extends State<ExternalConnectionsPage> {
                       Text('状态来源', style: t.typography.cardTitle),
                       SizedBox(height: sp.xxs),
                       Text(
-                        '这里显示的是本应用自己的记录，不是系统权威状态。'
-                        '在系统设置里取消配对时，本应用不会自动知道。',
+                        '配对回执保存在本机。可在系统的「无线调试」中查看或撤销已配对的设备。',
                         style: t.typography.bodyMuted,
                       ),
                       if (record.hasTarget) ...[
                         SizedBox(height: sp.sm),
                         OxButton(
-                          label: '清除配对记录',
+                          label: record.hasVerifiedPairing ? '清除配对记录' : '清除地址记录',
                           tone: OxButtonTone.secondary,
                           size: OxButtonSize.compact,
                           onPressed: () => providers.clearWirelessPairing(),

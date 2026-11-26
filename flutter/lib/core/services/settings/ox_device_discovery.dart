@@ -16,8 +16,8 @@ class OxDiscoveredHost {
   final String host;
   final int port;
 
-  /// 可连接的端点文本，形如 `host:port`。
-  String get endpoint => '$host:$port';
+  /// 主机与端口，IPv6 地址使用方括号并保留网络接口标识。
+  String get endpoint => Uri(host: host, port: port).authority;
 
   /// 从平台通道返回的映射还原；字段异常时返回 null。
   static OxDiscoveredHost? fromMap(Object? raw) {
@@ -26,14 +26,19 @@ class OxDiscoveredHost {
     final host = raw['host'];
     final port = raw['port'];
     if (name is! String || host is! String || port is! int) return null;
-    if (host.trim().isEmpty || port <= 0) return null;
-    return OxDiscoveredHost(name: name, host: host, port: port);
+    if (host.trim().isEmpty || port < 1 || port > 65535) return null;
+    try {
+      final address = Uri(host: host.trim(), port: port);
+      return OxDiscoveredHost(name: name, host: address.host, port: port);
+    } on FormatException {
+      return null;
+    }
   }
 }
 
 /// 设备发现服务。
 ///
-/// 原生侧用 NSD 监听 `_orionekox-harness._tcp.`；本类只做通道封装。
+/// 通过 Android NSD 查找局域网中的 Ox Host。
 /// 平台不支持或未注册通道时返回空列表并给出原因，不伪造设备。
 class OxDeviceDiscoveryService {
   OxDeviceDiscoveryService({MethodChannel? channel})

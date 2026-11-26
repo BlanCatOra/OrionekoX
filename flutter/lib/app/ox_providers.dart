@@ -2559,8 +2559,135 @@ class OxAppProviders extends ChangeNotifier {
   /// 异步确认保存 Agent 配置（含 Harness 令牌、自定义鉴权头与多 Key 池）：
   /// 原生加密与原子落盘成功前不确认保存、不覆盖既有有效数据。
   Future<bool> saveAgent(OxAgentSummary agent) => _enqueueConfirmedMutation(
-    () => _saveAgentLocked(agent.id, (_) => agent, editCredentials: true),
+    () => _saveAgentLocked(
+      agent.id,
+      (_) => agent,
+      deletedCredentials: _deletedAgentSlots,
+    ),
   );
+
+  static String? harnessEndpointOrigin(String raw) {
+    final address = raw.trim();
+    if (address.isEmpty) return null;
+    try {
+      final uri = Uri.parse(
+        address.contains('://') ? address : 'http://$address',
+      );
+      if ((uri.scheme != 'http' && uri.scheme != 'https') ||
+          uri.host.isEmpty ||
+          uri.authority.contains('@') ||
+          uri.hasQuery ||
+          uri.hasFragment ||
+          uri.port < 1 ||
+          uri.port > 65535) {
+        return null;
+      }
+      return uri.origin;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static bool _sameHarnessAuth(OxAgentSummary a, OxAgentSummary b) =>
+      a.harnessToken == b.harnessToken &&
+      a.harnessAuthType == b.harnessAuthType &&
+      a.harnessHeaderName == b.harnessHeaderName &&
+      a.harnessCustomHeaders == b.harnessCustomHeaders &&
+      a.harnessKeyPool == b.harnessKeyPool;
+
+  static bool sameHarnessSettings(OxAgentSummary a, OxAgentSummary b) =>
+      a.harness == b.harness &&
+      a.harnessEndpoint == b.harnessEndpoint &&
+      _sameHarnessAuth(a, b) &&
+      a.harnessTransport == b.harnessTransport &&
+      a.harnessCwd == b.harnessCwd &&
+      a.harnessModel == b.harnessModel &&
+      a.harnessAgent == b.harnessAgent &&
+      a.harnessCompactCommand == b.harnessCompactCommand;
+
+  /// 按打开时的配置合并本次连接编辑，主机切换同时清理旧鉴权。
+  Future<OxAgentSummary> saveHarnessConnection(
+    OxAgentSummary original,
+    OxAgentSummary edited,
+  ) => _enqueueConfirmedMutation(() async {
+    String host(OxAgentSummary agent) =>
+        harnessEndpointOrigin(agent.harnessEndpoint) ??
+        agent.harnessEndpoint.trim();
+    final changedHost = host(original) != host(edited);
+    final conflict = OxHarnessException('连接配置已在其他页面更改。请重新打开后核对。');
+    late OxAgentSummary previous;
+    late OxAgentSummary saved;
+    final ok = await _saveAgentLocked(
+      original.id,
+      (current) {
+        if (current == null || current.archived || edited.id != original.id) {
+          throw OxHarnessException('此助手已删除或归档。');
+        }
+        previous = current;
+        // 更换主机或后端时，保留属于同一个目标的一组运行参数。
+        if ((changedHost ||
+                host(original) != host(current) ||
+                original.harness != edited.harness ||
+                original.harness != current.harness) &&
+            !sameHarnessSettings(original, current) &&
+            !sameHarnessSettings(original, edited) &&
+            !sameHarnessSettings(current, edited)) {
+          throw conflict;
+        }
+        if ((original.harnessAuthType != edited.harnessAuthType ||
+                original.harnessAuthType != current.harnessAuthType) &&
+            !_sameHarnessAuth(original, current) &&
+            !_sameHarnessAuth(original, edited) &&
+            !_sameHarnessAuth(current, edited)) {
+          throw conflict;
+        }
+
+        String merge(String Function(OxAgentSummary) read) {
+          final before = read(original);
+          final draft = read(edited);
+          final latest = read(current);
+          if (draft == before) return latest;
+          if (latest != before && latest != draft) throw conflict;
+          return draft;
+        }
+
+        return saved = current.copyWith(
+          harness: merge((a) => a.harness),
+          harnessEndpoint: merge((a) => a.harnessEndpoint),
+          harnessToken: merge((a) => a.harnessToken),
+          harnessAuthType: merge((a) => a.harnessAuthType),
+          harnessHeaderName: merge((a) => a.harnessHeaderName),
+          harnessCustomHeaders: merge((a) => a.harnessCustomHeaders),
+          harnessKeyPool: merge((a) => a.harnessKeyPool),
+          harnessTransport: merge((a) => a.harnessTransport),
+          harnessCwd: merge((a) => a.harnessCwd),
+          harnessModel: merge((a) => a.harnessModel),
+          harnessAgent: merge((a) => a.harnessAgent),
+          harnessCompactCommand: merge((a) => a.harnessCompactCommand),
+        );
+      },
+      deletedCredentials: (_, next) => {
+        if (next.harnessToken.isEmpty &&
+            (changedHost || original.harnessToken != edited.harnessToken))
+          OxStateSecretCodec.agentHarnessTokenSlot(original.id),
+        if (next.harnessCustomHeaders.isEmpty &&
+            (changedHost ||
+                original.harnessCustomHeaders != edited.harnessCustomHeaders))
+          OxStateSecretCodec.agentCustomHeadersSlot(original.id),
+        if (next.harnessKeyPool.isEmpty &&
+            (changedHost || original.harnessKeyPool != edited.harnessKeyPool))
+          OxStateSecretCodec.agentKeyPoolSlot(original.id),
+      },
+    );
+    if (!ok) throw OxHarnessException(_lastCredentialError ?? '保存连接配置失败。');
+    final oldConfig = resolveHarnessConfig(previous);
+    final newConfig = resolveHarnessConfig(saved);
+    if (newConfig.endpoint.trim().isEmpty ||
+        oldConfig.memoryBinding != newConfig.memoryBinding) {
+      harnessService.forgetCapability(oldConfig);
+    }
+    return saved;
+  });
 
   /// 保存编辑器改过的资料，保留打开页面以后从其他入口写入的配置与模块。
   Future<bool> saveAgentProfile(
@@ -2621,7 +2748,7 @@ class OxAppProviders extends ChangeNotifier {
   Future<bool> _saveAgentLocked(
     String id,
     OxAgentSummary? Function(OxAgentSummary? current) update, {
-    bool editCredentials = false,
+    Set<String> Function(OxAgentSummary?, OxAgentSummary)? deletedCredentials,
   }) async {
     while (true) {
       final original = List<OxAgentSummary>.of(_agents);
@@ -2641,9 +2768,7 @@ class OxAppProviders extends ChangeNotifier {
         try {
           await svc.saveConfirmed(
             _composeStateMap(agentsOverride: next),
-            deletedSlots: editCredentials
-                ? _deletedAgentSlots(current, agent)
-                : const {},
+            deletedSlots: deletedCredentials?.call(current, agent) ?? const {},
           );
         } catch (error) {
           _lastCredentialError = _describeVaultError(error);
@@ -3027,10 +3152,14 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 记下配对成功。
+  /// 收到配对客户端的成功回执后保存目标。
   void markWirelessPaired(String host, int port) {
     final h = host.trim();
-    if (h.isEmpty || port <= 0) return;
+    if (h.isEmpty || port <= 0 || port > 65535) return;
+    if (_wirelessPairing.hasVerifiedPairing &&
+        _wirelessPairing.host == h && _wirelessPairing.port == port) {
+      return;
+    }
     _wirelessPairing = OxWirelessPairingRecord(
       state: OxWirelessState.paired,
       host: h,
@@ -3040,13 +3169,12 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 记下已连接。
+  /// 收到独立的调试连接回执后更新本次运行的状态。
   void markWirelessConnected() {
-    if (_wirelessPairing.state == OxWirelessState.connected) return;
+    if (_wirelessPairing.state != OxWirelessState.paired) return;
     _wirelessPairing = _wirelessPairing.copyWith(
       state: OxWirelessState.connected,
     );
-    persistNow();
     notifyListeners();
   }
 

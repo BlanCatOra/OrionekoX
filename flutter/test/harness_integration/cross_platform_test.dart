@@ -159,7 +159,7 @@ void main() {
           const FakeAccessibilityFeatures(disableAnimations: true);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('广播 _orionekox._tcp.local'), findsOneWidget);
+      expect(find.text('正在查找同一网络中的 Ox Host'), findsOneWidget);
       expect(tester.binding.hasScheduledFrame, isFalse);
 
       result.complete([

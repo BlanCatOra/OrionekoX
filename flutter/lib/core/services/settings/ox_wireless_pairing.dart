@@ -1,41 +1,68 @@
-/// 无线调试配对状态。
-///
-/// 与原生 `OxAdbLevel.Wireless` 一一对应：OFF 表示系统没开无线调试，
-/// NOT_PAIRED 表示开了但没配对，PAIRED 表示已配对未连接，
-/// CONNECTED 表示已连接。
 enum OxWirelessState {
   off('未开启'),
   notPaired('未配对'),
+  unverified('待验证'),
   paired('已配对'),
   connected('已连接');
 
   const OxWirelessState(this.label);
-
-  /// 可读状态名。
   final String label;
-
-  /// 从持久化键还原；未知值按未配对处理。
-  static OxWirelessState fromKey(String? key) {
-    switch ((key ?? '').trim().toLowerCase()) {
-      case 'off':
-        return OxWirelessState.off;
-      case 'paired':
-        return OxWirelessState.paired;
-      case 'connected':
-        return OxWirelessState.connected;
-      default:
-        return OxWirelessState.notPaired;
-    }
-  }
-
-  /// 持久化键。
-  String get key => name;
 }
 
-/// 一条无线配对记录。
-///
-/// 只记录本应用自己的观察结果：用户在系统设置里取消配对时应用不会知道，
-/// 因此界面必须说明状态来源，不能让用户以为这是系统权威状态。
+/// 配对客户端返回的校验结果。成功表示对端已经接受本客户端的配对凭据。
+class OxPairVerifyResult {
+  const OxPairVerifyResult({required this.ok, required this.message});
+
+  final bool ok;
+  final String message;
+}
+
+typedef OxPairHandshakeVerifier = Future<OxPairVerifyResult> Function({
+  required String host,
+  required int port,
+  required String code,
+});
+
+const oxWirelessPairingUnavailable = '本应用当前无法校验 ADB 配对码。';
+
+Future<OxPairVerifyResult> verifyWirelessPairing(
+  OxPairHandshakeVerifier? verifier, {
+  required String host,
+  required int port,
+  required String code,
+}) async {
+  if (verifier == null) {
+    return const OxPairVerifyResult(
+      ok: false,
+      message: oxWirelessPairingUnavailable,
+    );
+  }
+  try {
+    return await verifier(host: host, port: port, code: code);
+  } catch (_) {
+    return const OxPairVerifyResult(ok: false, message: '未收到配对回执，请重新校验。');
+  }
+}
+
+/// 从用户输入读取配对端口，与当前调试连接使用的端口分别处理。
+Uri? parseWirelessPairingTarget(String raw) {
+  final value = raw.trim();
+  final uri = Uri.tryParse('//$value');
+  if (uri == null ||
+      uri.host.isEmpty ||
+      !uri.hasPort ||
+      uri.port < 1 ||
+      uri.port > 65535 ||
+      uri.userInfo.isNotEmpty ||
+      uri.path.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      RegExp(r'\s').hasMatch(value)) {
+    return null;
+  }
+  return uri;
+}
+
 class OxWirelessPairingRecord {
   const OxWirelessPairingRecord({
     this.state = OxWirelessState.notPaired,
@@ -43,61 +70,73 @@ class OxWirelessPairingRecord {
     this.port = 0,
   });
 
-  /// 当前状态。
   final OxWirelessState state;
-
-  /// 配对主机；空串表示没有记录。
   final String host;
-
-  /// 配对端口；0 表示没有记录。
   final int port;
 
-  /// 是否有配对记录。
-  bool get hasTarget => host.trim().isNotEmpty;
+  bool get hasTarget => host.isNotEmpty && port > 0 && port <= 65535;
+  bool get hasVerifiedPairing =>
+      hasTarget &&
+      (state == OxWirelessState.paired || state == OxWirelessState.connected);
+  String get target => hasTarget ? Uri(host: host, port: port).authority : '';
 
-  /// 目标文本，形如 `host:port`；无记录时为空串。
-  String get target => hasTarget ? '$host:$port' : '';
-
-  /// 状态说明；与原生 `OxWirelessPairing.note` 语义一致。
   String get note {
     switch (state) {
       case OxWirelessState.connected:
-        return '本应用记录为已连接（$target）。系统层面取消配对时应用不会自动知道。';
+        return '本应用已建立调试连接。';
       case OxWirelessState.paired:
-        return '本应用记录为已配对（$target），尚未建立连接。';
+        return '本应用已收到配对回执，当前尚未建立调试连接。';
+      case OxWirelessState.unverified:
+        return '已保留上次填写的地址，配对状态待验证。';
       case OxWirelessState.off:
-        return '系统未开启无线调试。到系统设置 › 开发者选项 › 无线调试里开启。';
+        return '系统未开启无线调试。可在开发者选项中开启。';
       case OxWirelessState.notPaired:
-        return '还没有配对记录。在「开发者选项 › 无线调试」开启配对并填入配对码。';
+        return '还没有配对记录。';
     }
   }
 
-  OxWirelessPairingRecord copyWith({
-    OxWirelessState? state,
-    String? host,
-    int? port,
-  }) {
-    return OxWirelessPairingRecord(
-      state: state ?? this.state,
-      host: host ?? this.host,
-      port: port ?? this.port,
-    );
-  }
+  OxWirelessPairingRecord copyWith({required OxWirelessState state}) =>
+      OxWirelessPairingRecord(state: state, host: host, port: port);
 
+  /// 配对回执可以保存，调试连接只在本次运行中有效。
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'state': state.key,
-        if (host.isNotEmpty) 'host': host,
-        if (port > 0) 'port': port,
-      };
+    'state': hasVerifiedPairing ? OxWirelessState.paired.name : state.name,
+    if (hasVerifiedPairing) 'pairingVerified': true,
+    if (hasTarget) 'host': host,
+    if (hasTarget) 'port': port,
+  };
 
-  /// 从持久记录还原；字段异常时回退到未配对。
   factory OxWirelessPairingRecord.fromJson(Map<String, dynamic> json) {
     final rawHost = json['host'];
     final rawPort = json['port'];
+    final key = json['state'];
+    final state = key is String ? key.trim().toLowerCase() : '';
+    if (rawHost is! String ||
+        rawHost.trim().isEmpty ||
+        rawPort is! int ||
+        rawPort <= 0 ||
+        rawPort > 65535) {
+      return OxWirelessPairingRecord(
+        state: state == 'off' ? OxWirelessState.off : OxWirelessState.notPaired,
+      );
+    }
+    final host = rawHost.trim();
+    final bracketHost = host.contains(':') && !host.startsWith('[');
+    final address = parseWirelessPairingTarget(
+      bracketHost ? '[$host]:$rawPort' : '$host:$rawPort',
+    );
+    if (address == null) return const OxWirelessPairingRecord();
+    final verified =
+        json['pairingVerified'] == true &&
+        (state == 'paired' || state == 'connected');
     return OxWirelessPairingRecord(
-      state: OxWirelessState.fromKey(json['state'] as String?),
-      host: rawHost is String ? rawHost : '',
-      port: rawPort is num ? rawPort.toInt() : 0,
+      state: switch (state) {
+        'off' => OxWirelessState.off,
+        _ when verified => OxWirelessState.paired,
+        _ => OxWirelessState.unverified,
+      },
+      host: address.host,
+      port: address.port,
     );
   }
 }

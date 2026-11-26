@@ -1,38 +1,20 @@
-import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
+import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/data_security/wireless_pairing_guide.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:ox_glass/ox_glass.dart';
 
-/// 设备配对实时校验结果。
-class OxPairVerifyResult {
-  const OxPairVerifyResult({
-    required this.ok,
-    required this.message,
-  });
+export 'package:orionekox/core/services/settings/ox_wireless_pairing.dart'
+    show OxPairHandshakeVerifier, OxPairVerifyResult;
 
-  final bool ok;
-  final String message;
-}
-
-typedef OxPairHandshakeVerifier = Future<OxPairVerifyResult> Function({
-  required String host,
-  required int port,
-  required String code,
-});
-
-/// v4 设备管理与 6 位配对页：
-/// 真实展示本机终端/容器状态、应用内无线调试与 Shizuku 并列入口、局域网 mDNS 发现，
-/// 以及带整串粘贴、错误微震保留与蓝色棱纹玻璃通道反馈的 6 位验证码配对流程。
-///
-/// 不预置任何假主机或假通过逻辑；日志与持久化不保存明文验证码。
+/// 本机设备、局域网 Harness 发现和无线调试配对。
 class OxV4DevicesPage extends StatefulWidget {
   const OxV4DevicesPage({
     super.key,
@@ -70,6 +52,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
   bool _verifyError = false;
   bool _verifySuccess = false;
   int _shakeEpoch = 0;
+  int _verificationId = 0;
 
   bool get isInPairView => _inPairView;
 
@@ -78,6 +61,8 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
     setState(() {
       _inPairView = false;
       _verifying = false;
+      _verificationId++;
+      _otpCode = '';
     });
     widget.onPairModeChanged?.call(false);
   }
@@ -91,6 +76,8 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
     }
     setState(() {
       _inPairView = true;
+      _verificationId++;
+      _verifying = false;
       _verifyFeedback = '';
       _verifyError = false;
       _verifySuccess = false;
@@ -125,8 +112,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
   }
 
   Future<void> _scanLanHosts() async {
-    final service = widget.discovery;
-    if (service == null) return;
+    final service = widget.discovery ?? OxDeviceDiscoveryService();
     setState(() {
       _scanning = true;
       _scanMessage = '';
@@ -138,7 +124,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
         setState(() {
           _scanning = false;
           _discovered = const <OxDiscoveredHost>[];
-          _scanMessage = '当前运行环境不支持局域网 mDNS 扫描，可手动填写主机与端口配对。';
+          _scanMessage = '当前运行环境不支持局域网 mDNS 扫描。';
         });
         return;
       }
@@ -148,8 +134,8 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
         _scanning = false;
         _discovered = hosts;
         _scanMessage = hosts.isEmpty
-            ? '未发现广播中的局域网主机。请确认对端服务已开启，或直接输入地址与配对端口。'
-            : '发现 ${hosts.length} 个可连接节点';
+            ? '未发现 Harness 主机。请确认电脑端已启动桥接服务并开启局域网发现。'
+            : '发现 ${hosts.length} 台 Harness 主机';
       });
     } catch (e) {
       if (!mounted) return;
@@ -161,60 +147,20 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
     }
   }
 
-  ({String host, int port})? _parseEndpoint(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return null;
-    final colon = trimmed.lastIndexOf(':');
-    if (colon <= 0 || colon == trimmed.length - 1) return null;
-    final host = trimmed.substring(0, colon).trim();
-    final port = int.tryParse(trimmed.substring(colon + 1).trim());
-    if (host.isEmpty || port == null || port <= 0 || port > 65535) {
-      return null;
-    }
-    return (host: host, port: port);
-  }
-
-  static Future<OxPairVerifyResult> _defaultTcpHandshakeVerifier({
-    required String host,
-    required int port,
-    required String code,
-  }) async {
-    Socket? socket;
-    try {
-      socket = await Socket.connect(
-        host,
-        port,
-        timeout: const Duration(seconds: 3),
-      );
-      await socket.close();
-      return OxPairVerifyResult(
-        ok: true,
-        message: '已连通 $host:$port 并更新本地配对记录',
-      );
-    } on SocketException catch (e) {
-      final detail = e.osError?.message ?? e.message;
-      return OxPairVerifyResult(
-        ok: false,
-        message: '无法连接 $host:$port（$detail）。请核对设备显示的配对端口与 6 位验证码后重试。',
-      );
-    } on TimeoutException {
-      return OxPairVerifyResult(
-        ok: false,
-        message: '连接 $host:$port 超时。请确认手机与目标主机处于同一网络且配对窗口仍处于打开状态。',
-      );
-    } catch (e) {
-      return OxPairVerifyResult(
-        ok: false,
-        message: '配对校验异常：$e',
-      );
-    } finally {
-      socket?.destroy();
-    }
+  void _clearVerificationFeedback() {
+    if (_verifyFeedback.isEmpty && !_verifying) return;
+    setState(() {
+      _verificationId++;
+      _verifying = false;
+      _verifyError = false;
+      _verifySuccess = false;
+      _verifyFeedback = '';
+    });
   }
 
   Future<void> _submitVerification() async {
     if (_verifying) return;
-    final parsed = _parseEndpoint(_endpointCtrl.text);
+    final parsed = parseWirelessPairingTarget(_endpointCtrl.text);
     if (parsed == null) {
       setState(() {
         _verifyError = true;
@@ -236,55 +182,47 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
       return;
     }
 
+    final verificationId = ++_verificationId;
     setState(() {
       _verifying = true;
       _verifyError = false;
       _verifySuccess = false;
-      _verifyFeedback = '正在与 ${parsed.host}:${parsed.port} 校验通道…';
+      _verifyFeedback = '正在校验 ${parsed.authority} 的配对码…';
     });
 
-    final verifier = widget.verifier ?? _defaultTcpHandshakeVerifier;
-    final res = await verifier(
+    final res = await verifyWirelessPairing(
+      widget.verifier,
       host: parsed.host,
       port: parsed.port,
       code: code,
     );
-    if (!mounted) return;
+    if (!mounted || !_inPairView || verificationId != _verificationId) return;
 
-    if (res.ok) {
-      widget.providers.markWirelessPaired(parsed.host, parsed.port);
-      widget.providers.markWirelessConnected();
-      setState(() {
-        _verifying = false;
-        _verifyError = false;
-        _verifySuccess = true;
-        _verifyFeedback = res.message;
-      });
-    } else {
-      // 失败时保留已输入的验证码，触发微震并给出明确报错，禁止伪造成功。
-      setState(() {
-        _verifying = false;
-        _verifyError = true;
-        _verifySuccess = false;
-        _verifyFeedback = res.message;
-        _shakeEpoch += 1;
-      });
-    }
+    if (res.ok) widget.providers.markWirelessPaired(parsed.host, parsed.port);
+    setState(() {
+      _verifying = false;
+      _verifyError = !res.ok;
+      _verifySuccess = res.ok;
+      _verifyFeedback = res.message;
+      if (!res.ok) _shakeEpoch++;
+    });
   }
 
   Future<void> _pasteFromClipboard() async {
+    final input = _otpKey.currentState;
+    if (input == null) return;
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted || !_inPairView || !identical(input, _otpKey.currentState)) return;
     final raw = data?.text ?? '';
     final digits = raw.replaceAll(RegExp(r'\D'), '');
     if (digits.isEmpty) {
-      if (!mounted) return;
       setState(() {
         _verifyError = true;
         _verifyFeedback = '剪贴板中未找到数字验证码';
       });
       return;
     }
-    _otpKey.currentState?.setCode(digits);
+    input.setCode(digits);
   }
 
   @override
@@ -524,7 +462,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '扫描同一局域网内可配对的终端节点',
+                          '查找同一局域网内的 Harness 主机',
                           style: t.typography.bodyMuted.copyWith(
                             color: c.contentSecondary,
                           ),
@@ -577,17 +515,30 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                 ),
                 const SizedBox(width: 8),
                 OxButton(
-                  label: '配对',
+                  label: '配置连接',
                   tone: OxButtonTone.secondary,
                   size: OxButtonSize.compact,
-                  onPressed: () =>
-                      enterPairView(presetEndpoint: host.endpoint),
+                  onPressed: () => HarnessConnectionPage.openRemoteDraft(
+                    context,
+                    widget.providers,
+                    endpoint: 'http://${host.endpoint}',
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 10),
         ],
+      if (_discovered != null && !_scanning)
+        Align(
+          alignment: Alignment.centerRight,
+          child: OxButton(
+            label: '重新扫描',
+            tone: OxButtonTone.secondary,
+            size: OxButtonSize.compact,
+            onPressed: _scanLanHosts,
+          ),
+        ),
     ];
   }
 
@@ -646,14 +597,19 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
             OxTextField(
               controller: _endpointCtrl,
               hint: '例如 192.0.2.10:37000',
+              onChanged: (_) => _clearVerificationFeedback(),
               mono: true,
             ),
           ],
         ),
       ),
       const SizedBox(height: 14),
+      if (widget.verifier == null) ...[
+        const WirelessPairingGuide(),
+        const SizedBox(height: 14),
+      ],
       if (_verifying) ...[
-        const OxBlueFlutedGlassBanner(label: '正在建立加密通道…'),
+        const OxBlueFlutedGlassBanner(label: '正在校验配对码…'),
         const SizedBox(height: 14),
       ],
       Text(
@@ -668,9 +624,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
         hasError: _verifyError,
         onChanged: (val) {
           _otpCode = val;
-          if (_verifyError && val.length == 6) {
-            setState(() => _verifyError = false);
-          }
+          _clearVerificationFeedback();
         },
         onSubmitted: (_) => _submitVerification(),
       ),

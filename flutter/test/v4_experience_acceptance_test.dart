@@ -10,6 +10,7 @@ import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart' show OxWirelessState;
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -485,6 +486,7 @@ void main() {
                   required int port,
                   required String code,
                 }) async {
+                  expect(code, '482916');
                   if (!shouldSucceed) {
                     return const OxPairVerifyResult(
                       ok: false,
@@ -518,6 +520,7 @@ void main() {
       await tester.tap(find.text('验证'));
       await tester.pumpAndSettle();
       expect(providers.wirelessPairing.target, '192.0.2.10:37129');
+      expect(providers.wirelessPairing.state, OxWirelessState.paired);
 
       final files = tempDir.listSync().whereType<File>();
       for (final f in files) {

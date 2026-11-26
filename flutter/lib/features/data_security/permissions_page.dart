@@ -1,17 +1,17 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/data_security/wireless_pairing_guide.dart';
 
 class PermissionsPage extends StatefulWidget {
-  const PermissionsPage({super.key, this.providers});
+  const PermissionsPage({super.key, this.providers, this.verifier});
 
   /// 共享状态；传入后读写真实权限开关与系统通道状态。
   final OxAppProviders? providers;
+  final OxPairHandshakeVerifier? verifier;
 
   @override
   State<PermissionsPage> createState() => _PermissionsPageState();
@@ -71,125 +71,13 @@ class _PermissionsPageState extends State<PermissionsPage> {
 
   Future<void> _openWirelessAdbSheet() async {
     final p = widget.providers;
-    final initial = p?.wirelessPairing.hasTarget == true
-        ? p!.wirelessPairing.target
-        : '';
     await OxSheet.show<void>(
       context,
       title: '无线调试配对',
-      child: OxModalControllers(
-        create: () => [
-          TextEditingController(text: initial),
-          TextEditingController(),
-        ],
-        builder: (ctx, ctrls) {
-          final endpointCtrl = ctrls[0];
-          final codeCtrl = ctrls[1];
-          var busy = false;
-          String feedback = '';
-          bool isErr = false;
-          return StatefulBuilder(
-            builder: (ctx, setSheetState) {
-              final t = OxThemeScope.of(ctx);
-              final sp = t.spacing;
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '在系统「开发者选项 → 无线调试 → 使用配对码配对设备」中查看本机 IP:端口 与 6 位配对码。',
-                    style: t.typography.bodyMuted,
-                  ),
-                  SizedBox(height: sp.sm),
-                  OxTextField(
-                    label: 'IP 地址与端口',
-                    hint: '例如 127.0.0.1:37123 或本机局域网 IP:端口',
-                    controller: endpointCtrl,
-                    mono: true,
-                  ),
-                  SizedBox(height: sp.sm),
-                  OxTextField(
-                    label: '6 位无线调试配对码',
-                    hint: '6 位数字',
-                    controller: codeCtrl,
-                    mono: true,
-                    keyboardType: TextInputType.number,
-                  ),
-                  if (feedback.isNotEmpty) ...[
-                    SizedBox(height: sp.xs),
-                    Text(
-                      feedback,
-                      style: t.typography.bodyMuted.copyWith(
-                        color: isErr ? t.colors.danger : t.colors.success,
-                      ),
-                    ),
-                  ],
-                  SizedBox(height: sp.md),
-                  OxButton(
-                    label: busy ? '正在校验…' : '验证并保存配对',
-                    expanded: true,
-                    busy: busy,
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            final raw = endpointCtrl.text.trim();
-                            final colon = raw.lastIndexOf(':');
-                            final host = colon > 0 ? raw.substring(0, colon).trim() : '';
-                            final port = colon > 0
-                                ? int.tryParse(raw.substring(colon + 1).trim())
-                                : null;
-                            final code = codeCtrl.text.trim();
-                            if (host.isEmpty ||
-                                port == null ||
-                                port <= 0 ||
-                                port > 65535) {
-                              setSheetState(() {
-                                isErr = true;
-                                feedback = '请按 IP:端口 格式输入有效地址';
-                              });
-                              return;
-                            }
-                            if (!RegExp(r'^\d{6}$').hasMatch(code)) {
-                              setSheetState(() {
-                                isErr = true;
-                                feedback = '请输入完整的 6 位数字配对码';
-                              });
-                              return;
-                            }
-                            setSheetState(() {
-                              busy = true;
-                              isErr = false;
-                              feedback = '正在连接 $host:$port…';
-                            });
-                            Socket? sock;
-                            try {
-                              sock = await Socket.connect(
-                                host,
-                                port,
-                                timeout: const Duration(seconds: 3),
-                              );
-                              await sock.close();
-                              p?.markWirelessPaired(host, port);
-                              p?.markWirelessConnected();
-                              if (ctx.mounted) {
-                                Navigator.of(ctx).pop();
-                              }
-                            } catch (e) {
-                              setSheetState(() {
-                                busy = false;
-                                isErr = true;
-                                feedback = '无法连通 $host:$port，请确认无线调试窗口处于打开状态。';
-                              });
-                            } finally {
-                              sock?.destroy();
-                            }
-                          },
-                  ),
-                ],
-              );
-            },
-          );
-        },
+      child: _WirelessPairingForm(
+        initialTarget: p?.wirelessPairing.target ?? '',
+        verifier: widget.verifier,
+        onPaired: p?.markWirelessPaired,
       ),
     );
   }
@@ -320,7 +208,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
                 title: '无线调试配对',
                 subtitle: pairing?.hasTarget == true
                     ? '${pairing!.target} · ${pairing.state.label}'
-                    : '通过系统无线调试配对码建立本机调试通道',
+                    : '查看系统配对方式与本应用的配对记录',
                 showChevron: true,
                 onTap: _openWirelessAdbSheet,
               ),
@@ -353,6 +241,116 @@ class _PermissionsPageState extends State<PermissionsPage> {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+class _WirelessPairingForm extends StatefulWidget {
+  const _WirelessPairingForm({
+    required this.initialTarget,
+    required this.verifier,
+    required this.onPaired,
+  });
+
+  final String initialTarget;
+  final OxPairHandshakeVerifier? verifier;
+  final void Function(String, int)? onPaired;
+
+  @override
+  State<_WirelessPairingForm> createState() => _WirelessPairingFormState();
+}
+
+class _WirelessPairingFormState extends State<_WirelessPairingForm> {
+  late final _endpoint = TextEditingController(text: widget.initialTarget);
+  final _code = TextEditingController();
+  bool _busy = false;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _endpoint.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _verify() async {
+    if (_busy) return;
+    final endpoint = parseWirelessPairingTarget(_endpoint.text);
+    if (endpoint == null) {
+      setState(() => _error = '请按 IP:端口 格式输入有效地址');
+      return;
+    }
+    final code = _code.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      setState(() => _error = '请输入完整的 6 位数字配对码');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final result = await verifyWirelessPairing(
+      widget.verifier,
+      host: endpoint.host,
+      port: endpoint.port,
+      code: code,
+    );
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (result.ok) {
+      widget.onPaired?.call(endpoint.host, endpoint.port);
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _error = result.message;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.verifier == null)
+          const WirelessPairingGuide()
+        else
+          Text(
+            '在系统「开发者选项 → 无线调试 → 使用配对码配对设备」中查看配对地址和六位配对码。',
+            style: t.typography.bodyMuted,
+          ),
+        SizedBox(height: sp.sm),
+        OxTextField(
+          label: 'IP 地址与端口',
+          hint: '例如 192.0.2.10:37123',
+          controller: _endpoint,
+          enabled: !_busy,
+          mono: true,
+        ),
+        SizedBox(height: sp.sm),
+        OxTextField(
+          label: '6 位无线调试配对码',
+          hint: '6 位数字',
+          controller: _code,
+          enabled: !_busy,
+          mono: true,
+          keyboardType: TextInputType.number,
+        ),
+        if (_error.isNotEmpty) ...[
+          SizedBox(height: sp.xs),
+          Text(_error, style: t.typography.bodyMuted.copyWith(color: t.colors.danger)),
+        ],
+        SizedBox(height: sp.md),
+        OxButton(
+          label: _busy ? '正在校验…' : '验证配对码',
+          expanded: true,
+          busy: _busy,
+          onPressed: _busy ? null : _verify,
+        ),
       ],
     );
   }

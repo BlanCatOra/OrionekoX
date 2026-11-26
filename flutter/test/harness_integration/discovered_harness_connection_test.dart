@@ -1,0 +1,244 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/harness/harness_transport.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
+import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
+import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
+
+class _Discovery extends OxDeviceDiscoveryService {
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<List<OxDiscoveredHost>> discover({
+    Duration timeout = const Duration(seconds: 5),
+  }) async => const [
+    OxDiscoveredHost(name: 'Sample Bridge', host: '2001:db8::31', port: 8765),
+  ];
+}
+
+class _Transport extends OxHarnessTransport {
+  final probes = <OxHarnessConnectionConfig>[];
+
+  @override
+  Future<OxHarnessHealthResult> health(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+    void Function(String)? onConnection,
+  }) async {
+    probes.add(config);
+    return OxHarnessHealthResult(
+      ok: true,
+      message: '',
+      capability: OxHarnessCapability.ready(config.harness, null),
+    );
+  }
+}
+
+const _agent = OxAgentSummary(
+  id: 'workspace',
+  name: 'Workspace',
+  harness: 'codex',
+  harnessEndpoint: 'https://previous.example',
+  harnessToken: 'sample-previous-token',
+  harnessAuthType: 'custom',
+  harnessHeaderName: 'X-Sample',
+  harnessCustomHeaders: '{"X-Sample":"previous"}',
+  harnessKeyPool: 'first,second',
+  harnessTransport: 'http',
+  harnessCwd: '/workspace/previous',
+  harnessModel: 'previous-model',
+  harnessAgent: 'previous-agent',
+  harnessCompactCommand: 'previous-compact',
+);
+const _endpoint = 'http://[2001:db8::31]:8765';
+
+void main() {
+  late OxAppProviders providers;
+  late _Transport transport;
+
+  setUp(() {
+    transport = _Transport();
+    providers =
+        OxAppProviders(harnessService: OxHarnessService(transport: transport))
+          ..upsertAgent(_agent)
+          ..setAgent(_agent.id);
+  });
+  tearDown(() => providers.dispose());
+
+  Future<void> pump(WidgetTester tester, Widget page) async {
+    tester.view.physicalSize = const Size(600, 2100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) =>
+            OxThemeHost(controller: providers.themeController, child: child!),
+        home: Scaffold(body: page),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester tester, String label) async {
+    final target = find.text(label).first;
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  Finder field(String label) => find.byWidgetPredicate(
+    (widget) => widget is OxTextField && widget.label == label,
+  );
+
+  Future<void> enter(WidgetTester tester, String label, String text) async {
+    final target = find.descendant(
+      of: field(label),
+      matching: find.byType(TextField),
+    );
+    await tester.ensureVisible(target);
+    await tester.enterText(target, text);
+    await tester.pumpAndSettle();
+  }
+
+  String textOf(WidgetTester tester, String label) =>
+      tester.widget<OxTextField>(field(label)).controller!.text;
+
+  for (final legacy in [false, true]) {
+    testWidgets('${legacy ? '跨端' : '设备'}页选择发现的 IPv6 主机后显式测试并保存', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        legacy
+            ? CrossPlatformPage(providers: providers, discovery: _Discovery())
+            : OxV4DevicesPage(providers: providers, discovery: _Discovery()),
+      );
+      expect(find.text('Orion-Workstation'), findsNothing);
+      expect(find.text('Sample Bridge'), findsNothing);
+      await tap(tester, legacy ? '重新扫描' : '扫描局域网');
+      expect(find.textContaining('[2001:db8::31]:8765'), findsOneWidget);
+      await tap(tester, '配置连接');
+      expect(find.byType(HarnessConnectionPage), findsOneWidget);
+      expect(textOf(tester, '桥接地址'), _endpoint);
+      expect(textOf(tester, '访问令牌 (token)'), isEmpty);
+      expect(textOf(tester, '多 Key 轮询池（可选）'), isEmpty);
+      expect(textOf(tester, '工作目录'), isEmpty);
+      expect(providers.currentAgent.harnessEndpoint, _agent.harnessEndpoint);
+      expect(providers.wirelessPairing.hasTarget, isFalse);
+      expect(transport.probes, isEmpty);
+
+      await tap(tester, '测试连接');
+      final config = transport.probes.single;
+      expect(config.endpoint, _endpoint);
+      expect(config.harness, 'codex');
+      expect(config.token, isEmpty);
+      expect(config.authType, 'bearer');
+      expect(config.headerName, isEmpty);
+      expect(config.customHeaders, isEmpty);
+      expect(config.keyPool, isEmpty);
+      expect(config.cwd, isEmpty);
+      expect(config.model, isEmpty);
+      expect(config.agent, isEmpty);
+      expect(config.compactCommand, isEmpty);
+      expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+      await tap(tester, '保存');
+      expect(find.byType(HarnessConnectionPage), findsNothing);
+      expect(providers.currentAgent.harnessEndpoint, _endpoint);
+      expect(providers.currentAgent.harnessTransport, isEmpty);
+      expect(providers.currentAgent.harnessCustomHeaders, isEmpty);
+      expect(providers.currentAgent.harnessToken, isEmpty);
+      expect(providers.wirelessPairing.hasTarget, isFalse);
+    });
+  }
+
+  testWidgets('手动配置 API Agent 时需先选择 CLI，取消丢弃目标和鉴权', (tester) async {
+    providers.upsertAgent(_agent.copyWith(harness: 'api'));
+    await pump(tester, CrossPlatformPage(providers: providers));
+    expect(find.text('Orion-Workstation'), findsNothing);
+    await tap(tester, '手动输入主机地址');
+    expect(find.byType(HarnessConnectionPage), findsOneWidget);
+    final save = find.byWidgetPredicate(
+      (w) => w is OxButton && w.label == '保存',
+    );
+    expect(tester.widget<OxButton>(save.first).onPressed, isNull);
+    await tap(tester, 'Codex');
+    expect(tester.widget<OxButton>(save.first).onPressed, isNull);
+    expect(textOf(tester, '桥接地址'), isEmpty);
+    await enter(tester, '桥接地址', 'https://desk.example');
+    await enter(tester, '访问令牌 (token)', 'new-sample-token');
+    expect(tester.widget<OxButton>(save.first).onPressed, isNotNull);
+    await tap(tester, '取消');
+    expect(find.byType(HarnessConnectionPage), findsNothing);
+    expect(providers.currentAgent.harness, 'api');
+    expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+    expect(providers.currentAgent.harnessEndpoint, _agent.harnessEndpoint);
+    expect(transport.probes, isEmpty);
+  });
+
+  testWidgets('相同来源保留配置，编辑为不同来源后清除旧主机参数', (tester) async {
+    await pump(
+      tester,
+      HarnessConnectionPage(
+        providers: providers,
+        agentId: _agent.id,
+        remoteEndpointDraft: 'https://previous.example:443/',
+      ),
+    );
+    expect(textOf(tester, '自定义请求头 (JSON)'), _agent.harnessCustomHeaders);
+    expect(textOf(tester, '工作目录'), _agent.harnessCwd);
+    await enter(tester, '桥接地址', 'http://previous.example');
+    expect(textOf(tester, '访问令牌 (token)'), isEmpty);
+    expect(textOf(tester, '工作目录'), isEmpty);
+    await tap(tester, '测试连接');
+    expect(transport.probes.single.token, isEmpty);
+    expect(transport.probes.single.customHeaders, isEmpty);
+    expect(transport.probes.single.keyPool, isEmpty);
+    expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+  });
+
+  testWidgets('发现页的 API Agent 确认 CLI 后只写入打开时的 Agent', (tester) async {
+    providers.upsertAgent(_agent.copyWith(harness: 'api'));
+    final other = providers.resolveAgent('ox');
+    await pump(
+      tester,
+      CrossPlatformPage(providers: providers, discovery: _Discovery()),
+    );
+    await tap(tester, '重新扫描');
+    await tap(tester, '配置连接');
+    expect(find.textContaining(_endpoint), findsOneWidget);
+    expect(transport.probes, isEmpty);
+    providers.setAgent(other.id);
+    await tap(tester, 'Codex');
+    expect(textOf(tester, '桥接地址'), _endpoint);
+    await enter(tester, '访问令牌 (token)', 'sample-new-token');
+    await tap(tester, '保存');
+    expect(providers.resolveAgent(_agent.id).harness, 'codex');
+    expect(providers.resolveAgent(_agent.id).harnessToken, 'sample-new-token');
+    expect(providers.currentAgent.harnessEndpoint, other.harnessEndpoint);
+    expect(transport.probes, isEmpty);
+  });
+
+  test('发现结果处理带网络接口的 IPv6 及无效端口', () {
+    final scoped = OxDiscoveredHost.fromMap({
+      'name': 'Bridge',
+      'host': 'fe80::20%wlan0',
+      'port': 8765,
+    });
+    expect(scoped!.endpoint, '[fe80::20%25wlan0]:8765');
+    expect(
+      OxDiscoveredHost.fromMap({
+        'name': 'Bridge',
+        'host': 'host.example',
+        'port': 70000,
+      }),
+      isNull,
+    );
+  });
+}

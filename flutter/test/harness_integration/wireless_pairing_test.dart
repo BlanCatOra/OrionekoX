@@ -1,11 +1,19 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
+import 'package:orionekox/core/widgets/ox_v4_effects.dart';
+import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
+import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart'
+    show OxV4DevicesPage;
+import 'package:orionekox/features/data_security/permissions_page.dart';
 import 'package:orionekox/features/integrations/external_connections_page.dart';
 
 void main() {
@@ -31,12 +39,33 @@ void main() {
       MaterialApp(
         home: OxThemeHost(
           controller: providers.themeController,
-          child: Builder(builder: (context) => page),
+          child: Scaffold(body: page),
         ),
       ),
     );
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 200));
+  }
+
+  Future<void> openPermissionForm(
+    WidgetTester tester, {
+    OxPairHandshakeVerifier? verifier,
+  }) async {
+    await pump(
+      tester,
+      PermissionsPage(providers: providers, verifier: verifier),
+    );
+    final tile = find.text('无线调试配对');
+    await tester.ensureVisible(tile);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tapVisible(WidgetTester tester, String label) async {
+    final target = find.text(label);
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
   }
 
   group('模型', () {
@@ -56,14 +85,15 @@ void main() {
       expect(r.target, '192.0.2.30:5555');
     });
 
-    test('序列化往返保留字段', () {
+    test('保存配对回执，重新加载时调试连接尚未建立', () {
       const r = OxWirelessPairingRecord(
         state: OxWirelessState.connected,
         host: 'h',
         port: 1,
       );
       final back = OxWirelessPairingRecord.fromJson(r.toJson());
-      expect(back.state, OxWirelessState.connected);
+      expect(back.state, OxWirelessState.paired);
+      expect(back.hasVerifiedPairing, isTrue);
       expect(back.host, 'h');
       expect(back.port, 1);
     });
@@ -81,9 +111,55 @@ void main() {
         host: 'h',
         port: 1,
       );
-      expect(connected.note, contains('不会自动知道'));
+      expect(connected.note, contains('已建立调试连接'));
       const off = OxWirelessPairingRecord(state: OxWirelessState.off);
       expect(off.note, contains('系统未开启无线调试'));
+    });
+
+    test('旧配对和连接记录仅恢复地址，可再次保存', () {
+      for (final oldState in ['paired', 'connected']) {
+        final record = OxWirelessPairingRecord.fromJson({
+          'state': oldState,
+          'host': '2001:db8::1',
+          'port': 37213,
+        });
+        expect(record.state, OxWirelessState.unverified);
+        expect(record.target, '[2001:db8::1]:37213');
+        expect(record.hasVerifiedPairing, isFalse);
+        expect(
+          OxWirelessPairingRecord.fromJson(record.toJson()).state,
+          OxWirelessState.unverified,
+        );
+      }
+    });
+
+    test('损坏的配对记录不阻断状态恢复', () {
+      for (final raw in [
+        {'state': 2, 'host': 'adb', 'port': 36},
+        {
+          'state': 'paired',
+          'host': 'adb',
+          'port': 70000,
+          'pairingVerified': true,
+        },
+        {
+          'state': 'connected',
+          'host': '/',
+          'port': 34,
+          'pairingVerified': true,
+        },
+        {
+          'state': 'connected',
+          'host': 'adb',
+          'port': 34,
+          'pairingVerified': 'true',
+        },
+      ]) {
+        expect(
+          OxWirelessPairingRecord.fromJson(raw).hasVerifiedPairing,
+          isFalse,
+        );
+      }
     });
   });
 
@@ -102,6 +178,8 @@ void main() {
     });
 
     test('标记连接与清除', () {
+      providers.markWirelessConnected();
+      expect(providers.wirelessPairing.state, OxWirelessState.notPaired);
       providers.markWirelessPaired('h', 1);
       providers.markWirelessConnected();
       expect(providers.wirelessPairing.state, OxWirelessState.connected);
@@ -116,7 +194,7 @@ void main() {
       );
       first.markWirelessPaired('192.0.2.30', 5555);
       first.markWirelessConnected();
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await first.flushPersistence();
       first.dispose();
 
       final second = OxAppProviders(
@@ -124,12 +202,158 @@ void main() {
       );
       addTearDown(second.dispose);
       second.restoreFromDisk();
-      expect(second.wirelessPairing.state, OxWirelessState.connected);
+      expect(second.wirelessPairing.state, OxWirelessState.paired);
       expect(second.wirelessPairing.target, '192.0.2.30:5555');
     });
   });
 
   group('页面', () {
+    testWidgets('两处入口在校验通道不可用时均保留输入，无 TCP 请求', (tester) async {
+      var attempts = 0;
+      await IOOverrides.runZoned(
+        () async {
+          await openPermissionForm(tester);
+          await tester.enterText(
+            find.byType(TextField).first,
+            '192.0.2.10:37123',
+          );
+          await tester.enterText(find.byType(TextField).last, '123456');
+          await tapVisible(tester, '验证配对码');
+          expect(find.text(oxWirelessPairingUnavailable), findsOneWidget);
+          expect(
+            tester
+                .widget<TextField>(find.byType(TextField).last)
+                .controller
+                ?.text,
+            '123456',
+          );
+          expect(providers.wirelessPairing.hasTarget, isFalse);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+
+          await pump(
+            tester,
+            OxV4DevicesPage(providers: providers, initialPairMode: true),
+          );
+          await tester.enterText(
+            find.byType(TextField).first,
+            '192.0.2.10:37123',
+          );
+          final otp = tester.state<OxOtpCapsuleInputState>(
+            find.byType(OxOtpCapsuleInput),
+          );
+          otp.setCode('123456');
+          await tapVisible(tester, '验证');
+          expect(find.text(oxWirelessPairingUnavailable), findsOneWidget);
+          expect(otp.currentCode, '123456');
+          expect(providers.wirelessPairing.hasTarget, isFalse);
+        },
+        socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+          attempts++;
+          throw StateError('unexpected TCP connection');
+        },
+      );
+      expect(attempts, 0);
+    });
+
+    testWidgets('开发者选项跳转失败有手动路径，跳转成功也不写配对记录', (tester) async {
+      const channel = MethodChannel('orionekox/lifecycle');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var shouldOpen = false;
+      var opens = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'openDeveloperOptions');
+        opens++;
+        return shouldOpen;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await openPermissionForm(tester);
+      await tapVisible(tester, '打开开发者选项');
+      expect(find.textContaining('请在系统设置中手动进入'), findsOneWidget);
+      shouldOpen = true;
+      await tapVisible(tester, '打开开发者选项');
+      expect(find.textContaining('请在系统设置中手动进入'), findsNothing);
+      expect(opens, 2);
+      expect(providers.wirelessPairing.hasTarget, isFalse);
+    });
+
+    testWidgets('权限页收到配对成功回执时只保存已配对', (tester) async {
+      await openPermissionForm(
+        tester,
+        verifier: ({required host, required port, required code}) async {
+          expect(host, '192.0.2.10');
+          expect(port, 37123);
+          expect(code, '123456');
+          return const OxPairVerifyResult(ok: true, message: '配对成功');
+        },
+      );
+      await tester.enterText(find.byType(TextField).first, '192.0.2.10:37123');
+      await tester.enterText(find.byType(TextField).last, '123456');
+      await tapVisible(tester, '验证配对码');
+      expect(providers.wirelessPairing.state, OxWirelessState.paired);
+      expect(find.textContaining('192.0.2.10:37123 · 已配对'), findsOneWidget);
+    });
+
+    testWidgets('已取消的校验晚回不覆盖新表单', (tester) async {
+      final result = Completer<OxPairVerifyResult>();
+      await pump(
+        tester,
+        OxV4DevicesPage(
+          providers: providers,
+          initialPairMode: true,
+          verifier: ({required host, required port, required code}) =>
+              result.future,
+        ),
+      );
+      await tester.enterText(find.byType(TextField).first, '192.0.2.10:37123');
+      tester
+          .state<OxOtpCapsuleInputState>(find.byType(OxOtpCapsuleInput))
+          .setCode('123456');
+      await tester.tap(find.text('验证'));
+      await tester.pump();
+      await tapVisible(tester, '‹ 返回设备');
+      await tapVisible(tester, '配对设备');
+      result.complete(const OxPairVerifyResult(ok: true, message: '配对成功'));
+      await tester.pumpAndSettle();
+      expect(providers.wirelessPairing.hasTarget, isFalse);
+      expect(find.text('配对成功'), findsNothing);
+    });
+
+    testWidgets('旧连接记录可预填地址，跨端已配对列表只显示有回执的设备', (tester) async {
+      File(statePath).writeAsStringSync(
+        jsonEncode({
+          'wirelessPairing': {
+            'host': '192.0.2.10',
+            'port': 37123,
+            'state': 'connected',
+          },
+        }),
+      );
+      providers.restoreFromDisk();
+      providers.markWirelessConnected();
+      expect(providers.wirelessPairing.state, OxWirelessState.unverified);
+      await pump(tester, ExternalConnectionsPage(providers: providers));
+      expect(find.text('待验证'), findsOneWidget);
+      await openPermissionForm(tester);
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller?.text,
+        '192.0.2.10:37123',
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await pump(tester, CrossPlatformPage(providers: providers));
+      await tapVisible(tester, '已配对设备');
+      expect(find.text('暂无已配对设备'), findsOneWidget);
+      expect(find.text('192.0.2.10:37123'), findsNothing);
+      providers.markWirelessPaired('192.0.2.10', 37123);
+      await tester.pumpAndSettle();
+      expect(find.text('已配对'), findsOneWidget);
+      expect(find.text('未连接'), findsOneWidget);
+      expect(find.text('断线重连'), findsNothing);
+      expect(find.text('清除本地记录'), findsOneWidget);
+    });
+
     testWidgets('无记录时显示尚未配对', (tester) async {
       await pump(tester, ExternalConnectionsPage(providers: providers));
       expect(find.text('尚未配对'), findsOneWidget);
@@ -145,9 +369,9 @@ void main() {
       expect(find.text('已配对'), findsOneWidget);
     });
 
-    testWidgets('说明状态来源不是系统权威', (tester) async {
+    testWidgets('说明本地回执及系统撤销入口', (tester) async {
       await pump(tester, ExternalConnectionsPage(providers: providers));
-      expect(find.textContaining('不是系统权威状态'), findsOneWidget);
+      expect(find.textContaining('配对回执保存在本机'), findsOneWidget);
     });
 
     testWidgets('清除按钮移除记录', (tester) async {
