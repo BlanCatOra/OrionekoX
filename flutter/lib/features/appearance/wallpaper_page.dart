@@ -3,8 +3,10 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/appearance/widgets/wallpaper_preview.dart';
 
 class WallpaperPage extends StatefulWidget {
   const WallpaperPage({
@@ -28,6 +30,10 @@ class _WallpaperPageState extends State<WallpaperPage> {
   double _localIntensity = 1.0;
   String _localPreset = '纸张纹理';
   String _localCustomPath = '';
+  OxWallpaperPhoto? _pending;
+  bool _picking = false;
+  int _choiceRevision = 0;
+  bool _saving = false;
   final Map<String, double> _localPageIntensities = <String, double>{
     'chat': 1.0,
     'apps': 1.0,
@@ -148,18 +154,56 @@ class _WallpaperPageState extends State<WallpaperPage> {
     setState(() => _localCustomPath = path);
   }
 
+  void _discardPending() {
+    setState(() {
+      _choiceRevision++;
+      _pending = null;
+    });
+  }
+
   Future<void> _pickWallpaperImage() async {
-    final picker = widget.filePicker ?? OxFilePickerService();
-    final res = await picker.pickFiles();
-    if (!mounted) return;
-    if (res.outcome == OxPickOutcome.selected && res.files.isNotEmpty) {
-      final path = res.files.first.path;
-      if (path.trim().isNotEmpty) {
-        _setCustomPath(path);
-        OxToast.show(context, '已应用自定义壁纸：${res.files.first.name}');
+    if (_picking) return;
+    final revision = _choiceRevision;
+    setState(() => _picking = true);
+    try {
+      final next = await OxWallpaperPhoto.pick(
+        widget.filePicker ?? OxFilePickerService(),
+      );
+      if (mounted && next != null && revision == _choiceRevision) {
+        setState(() => _pending = next);
       }
-    } else if (res.message != null && res.message!.isNotEmpty) {
-      OxToast.show(context, res.message!);
+    } on FormatException catch (error) {
+      if (mounted) OxToast.show(context, error.message);
+    } catch (_) {
+      if (mounted) OxToast.show(context, '无法读取所选图片。');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _applyImage() async {
+    final photo = _pending;
+    final providers = widget.providers;
+    if (photo == null || _saving) return;
+    setState(() => _saving = true);
+    try {
+      await photo.apply(
+        providers?.persistence?.filePath,
+        () =>
+            mounted &&
+            identical(widget.providers, providers) &&
+            identical(_pending, photo),
+        (path) {
+          _setCustomPath(path);
+          setState(() => _pending = null);
+          OxToast.show(context, '已应用自定义壁纸');
+          return true;
+        },
+      );
+    } catch (_) {
+      if (mounted) OxToast.show(context, '壁纸图片保存失败，请重试。');
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -201,7 +245,8 @@ class _WallpaperPageState extends State<WallpaperPage> {
                         Text('全局壁纸来源', style: t.typography.cardTitle),
                         SizedBox(height: sp.xxs),
                         Text(
-                          hasCustom ? _customPath : '当前使用内置预设：$_presetName',
+                          _pending?.name ??
+                              (hasCustom ? '自定义图片' : '当前使用内置预设：$_presetName'),
                           style: t.typography.bodyMuted,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -211,23 +256,42 @@ class _WallpaperPageState extends State<WallpaperPage> {
                   ),
                 ],
               ),
+              if (_pending != null || hasCustom) ...[
+                SizedBox(height: sp.sm),
+                WallpaperPreview(bytes: _pending?.bytes, path: _customPath),
+              ],
               SizedBox(height: sp.sm),
               Wrap(
                 spacing: sp.sm,
                 runSpacing: sp.sm,
                 children: [
                   OxButton(
-                    label: '上传自定义壁纸',
-                    icon: Icons.upload_file_outlined,
+                    label: '选择壁纸图片',
+                    icon: Icons.image_outlined,
                     size: OxButtonSize.compact,
-                    onPressed: _pickWallpaperImage,
+                    onPressed: _picking || _saving ? null : _pickWallpaperImage,
                   ),
-                  if (hasCustom)
+                  if (_pending != null) ...[
+                    OxButton(
+                      label: '应用',
+                      size: OxButtonSize.compact,
+                      onPressed: _saving || _picking ? null : _applyImage,
+                    ),
+                    OxButton(
+                      label: '取消',
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: _discardPending,
+                    ),
+                  ] else if (hasCustom)
                     OxButton(
                       label: '清除自定义图',
                       tone: OxButtonTone.secondary,
                       size: OxButtonSize.compact,
-                      onPressed: () => _setCustomPath(''),
+                      onPressed: () {
+                        _discardPending();
+                        _setCustomPath('');
+                      },
                     ),
                 ],
               ),
@@ -335,6 +399,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
+                  _discardPending();
                   if (hasCustom) _setCustomPath('');
                   _setPreset(preset.name);
                 },

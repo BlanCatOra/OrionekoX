@@ -1,0 +1,163 @@
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:crypto/crypto.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+
+/// 已解码验证的选图草稿。选择与预览期间仅持有原文件的只读字节。
+class OxWallpaperPhoto {
+  OxWallpaperPhoto._(this.sourcePath, this.name, this.bytes);
+
+  final String sourcePath;
+  final String name;
+  final Uint8List bytes;
+
+  static const maxBytes = OxFilePickerService.maxAttachmentBytes;
+  static const maxSide = 8192;
+  static const maxPixels = 12 * 1024 * 1024;
+  static const _maxAnimatedPixels = 64 * 1024 * 1024;
+
+  static Future<OxWallpaperPhoto?> pick(OxFilePickerService picker) async {
+    final result = await picker.pickImages(allowMultiple: false);
+    if (result.outcome == OxPickOutcome.cancelled &&
+        (result.message == null || result.message!.isEmpty)) {
+      return null;
+    }
+    if (result.outcome == OxPickOutcome.overSizeLimit) {
+      throw const FormatException('壁纸图片不能超过 16 MiB。');
+    }
+    if (result.outcome != OxPickOutcome.selected || result.files.isEmpty) {
+      throw FormatException(result.message ?? '无法打开所选图片。');
+    }
+    final source = result.files.first;
+    final file = File(source.path);
+    if (await FileSystemEntity.type(file.path) != FileSystemEntityType.file) {
+      throw const FormatException('所选图片已不可读取。');
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final block in file.openRead(0, maxBytes + 1)) {
+      if (builder.length + block.length > maxBytes) {
+        throw const FormatException('壁纸图片不能超过 16 MiB。');
+      }
+      builder.add(block);
+    }
+    final bytes = builder.takeBytes().asUnmodifiableView();
+    await validate(bytes);
+    return OxWallpaperPhoto._(source.path, source.name, bytes);
+  }
+
+  static Future<void> validate(Uint8List bytes) async {
+    if (bytes.length > maxBytes) {
+      throw const FormatException('壁纸图片不能超过 16 MiB。');
+    }
+    if (!OxSkinAssetAuditor.looksLikeWallpaper(bytes)) {
+      throw const FormatException('请选择 PNG、JPEG、WebP、GIF 或 BMP 图片。');
+    }
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    try {
+      buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final w = descriptor.width;
+      final h = descriptor.height;
+      if (w <= 0 || h <= 0 || w > maxSide || h > maxSide || w * h > maxPixels) {
+        throw const FormatException('壁纸尺寸过大，请缩小图片后再选择。');
+      }
+      codec = await descriptor.instantiateCodec();
+      final frames = codec.frameCount;
+      if (frames < 1 || frames > 360 || w * h * frames > _maxAnimatedPixels) {
+        throw const FormatException('动画壁纸过大，请缩短动画或选择静态图片。');
+      }
+      for (var i = 0; i < frames; i++) {
+        (await codec.getNextFrame()).image.dispose();
+      }
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('图片无法解码，请检查文件是否完整。');
+    } finally {
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer?.dispose();
+    }
+  }
+
+  /// 备份恢复与设置页共用相同的原始字节、摘要和目标目录。
+  static Future<String> persist(String statePath, Uint8List bytes) async {
+    if (bytes.length > maxBytes) {
+      throw const FormatException('壁纸图片不能超过 16 MiB。');
+    }
+    final copy = Uint8List.fromList(bytes);
+    await validate(copy);
+    return (await _write(statePath, copy, () => true))!;
+  }
+
+  /// 检查草稿仍属于当前页面，再将图片和对应的设置一起提交。
+  Future<String?> apply(
+    String? statePath,
+    bool Function() current,
+    bool Function(String) publish,
+  ) async {
+    if (statePath == null && Platform.isAndroid) {
+      final dir = await OxPersistenceService.queryNativeFilesDir();
+      if (dir == null) throw const FileSystemException('壁纸目录不可用。');
+      statePath = '$dir/orionekox_state.json';
+    }
+    return _write(
+      statePath ?? OxPersistenceService.resolveDefaultStatePath(),
+      bytes,
+      current,
+      publish,
+    );
+  }
+
+  static Future<String?> _write(
+    String statePath,
+    Uint8List bytes,
+    bool Function() current, [
+    bool Function(String)? publish,
+  ]) async {
+    if (statePath.isEmpty) throw const FileSystemException('壁纸目录不可用。');
+    if (!current()) return null;
+    final hash = await Isolate.run(() => sha256.convert(bytes).toString());
+    if (!current()) return null;
+    final root = Directory('$statePath.wallpapers');
+    await root.create(recursive: true);
+    if (await FileSystemEntity.type(root.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw const FileSystemException('壁纸目录不可用。');
+    }
+    final output = File('${root.path}${Platform.pathSeparator}$hash.img');
+    final type = await FileSystemEntity.type(output.path, followLinks: false);
+    if (type == FileSystemEntityType.file &&
+        await output.length() == bytes.length) {
+      final existing = await sha256
+          .bind(output.openRead(0, bytes.length + 1))
+          .first;
+      if (existing.toString() == hash) {
+        return current() && (publish?.call(output.path) ?? true)
+            ? output.path
+            : null;
+      }
+    }
+    if (!current()) return null;
+    final temp = await root.createTemp('.wallpaper-');
+    try {
+      final staged = File('${temp.path}${Platform.pathSeparator}image');
+      await staged.writeAsBytes(bytes, flush: true);
+      if (!current()) return null;
+      final created = !output.existsSync();
+      staged.renameSync(output.path);
+      final accepted = publish?.call(output.path) ?? true;
+      if (!accepted && created) output.deleteSync();
+      return accepted ? output.path : null;
+    } finally {
+      if (temp.existsSync()) temp.deleteSync(recursive: true);
+    }
+  }
+}

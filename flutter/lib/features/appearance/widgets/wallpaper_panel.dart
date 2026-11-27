@@ -2,20 +2,33 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
+import 'package:orionekox/features/appearance/widgets/wallpaper_preview.dart';
 
-class WallpaperPanel extends StatelessWidget {
+class WallpaperPanel extends StatefulWidget {
   const WallpaperPanel({
     super.key,
     required this.config,
     required this.onChanged,
     this.filePicker,
+    this.photo,
+    this.onPhoto,
   });
 
   final OxAppearanceConfig config;
   final void Function(OxAppearanceConfig next) onChanged;
   final OxFilePickerService? filePicker;
+  final OxWallpaperPhoto? photo;
+  final ValueChanged<OxWallpaperPhoto>? onPhoto;
+
+  @override
+  State<WallpaperPanel> createState() => _WallpaperPanelState();
+}
+
+class _WallpaperPanelState extends State<WallpaperPanel> {
+  bool _picking = false;
 
   static const List<String> _presets = <String>[
     '纸张纹理',
@@ -33,48 +46,48 @@ class WallpaperPanel extends StatelessWidget {
     };
   }
 
-  Future<void> _pickWallpaperImage(BuildContext context) async {
-    final picker = filePicker ?? OxFilePickerService(useDesktopPicker: false);
-    final result = await picker.pickImages(allowMultiple: false);
-    if (!context.mounted) return;
-
-    switch (result.outcome) {
-      case OxPickOutcome.selected:
-        if (result.files.isEmpty) return;
-        final pickedPath = result.files.first.path;
-        final check = OxSkinAssetAuditor.checkWallpaperFile(pickedPath);
-        if (!check.available) {
-          OxToast.show(context, check.message);
-          return;
-        }
-        onChanged(
-          config.copyWith(
+  Future<void> _pickWallpaperImage() async {
+    if (_picking) return;
+    final draft = widget.config;
+    setState(() => _picking = true);
+    try {
+      final picked = await OxWallpaperPhoto.pick(
+        widget.filePicker ?? OxFilePickerService(),
+      );
+      if (!mounted || picked == null || !identical(widget.config, draft)) {
+        return;
+      }
+      final select = widget.onPhoto;
+      if (select != null) {
+        select(picked);
+      } else {
+        widget.onChanged(
+          draft.copyWith(
             wallpaperPreset: '相册自选',
-            customWallpaperPath: pickedPath,
-            extensions: <String, dynamic>{
-              ...config.extensions,
-              'unavailableWallpaperImage': null,
-            },
+            customWallpaperPath: picked.sourcePath,
           ),
         );
-      case OxPickOutcome.cancelled:
-        if (result.message != null && result.message!.isNotEmpty) {
-          OxToast.show(context, result.message!);
-        }
-      case OxPickOutcome.permissionDenied:
-      case OxPickOutcome.overSizeLimit:
-      case OxPickOutcome.error:
-        OxToast.show(context, result.message ?? '选择背景图片失败');
+      }
+    } on FormatException catch (error) {
+      if (mounted) OxToast.show(context, error.message);
+    } catch (_) {
+      if (mounted) OxToast.show(context, '无法读取所选图片。');
+    } finally {
+      if (mounted) setState(() => _picking = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final config = widget.config;
+    final onChanged = widget.onChanged;
+    final photo = widget.photo;
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
 
     final customPath = config.customWallpaperPath;
-    final customNotice = (customPath != null && customPath.isNotEmpty)
+    final customNotice =
+        (photo == null && customPath != null && customPath.isNotEmpty)
         ? OxSkinAssetAuditor.checkWallpaperFile(customPath)
         : null;
     final unavailableImportedWallpaper = config
@@ -91,7 +104,7 @@ class WallpaperPanel extends StatelessWidget {
               OxButton(
                 label: '从相册选图',
                 tone: OxButtonTone.ghost,
-                onPressed: () => _pickWallpaperImage(context),
+                onPressed: _picking ? null : _pickWallpaperImage,
               ),
             ],
           ),
@@ -205,12 +218,21 @@ class WallpaperPanel extends StatelessWidget {
               ],
             ],
           ),
-          if (customNotice != null) ...[
+          if (photo != null || customNotice?.available == true) ...[
+            SizedBox(height: sp.sm),
+            WallpaperPreview(bytes: photo?.bytes, path: customPath),
+          ],
+          if (photo != null) ...[
             SizedBox(height: sp.xs),
             Text(
-              customNotice.available
-                  ? '已选图片：${customNotice.requested}'
-                  : customNotice.message,
+              '已选图片：${photo.name}',
+              key: const ValueKey('ox_wallpaper_file_status'),
+              style: t.typography.topBarSubtitle,
+            ),
+          ] else if (customNotice != null) ...[
+            SizedBox(height: sp.xs),
+            Text(
+              customNotice.available ? '自定义图片' : customNotice.message,
               key: const ValueKey<String>('ox_wallpaper_file_status'),
               style: t.typography.topBarSubtitle.copyWith(
                 color: customNotice.available

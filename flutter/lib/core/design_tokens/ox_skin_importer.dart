@@ -270,7 +270,7 @@ abstract final class OxSkinAssetAuditor {
         );
       }
       final header = _readHeader(file, 12);
-      if (!_looksLikeImage(header)) {
+      if (!looksLikeWallpaper(header)) {
         return OxSkinAssetNotice(
           kind: OxSkinAssetKind.wallpaper,
           requested: path,
@@ -342,7 +342,7 @@ abstract final class OxSkinAssetAuditor {
     return false;
   }
 
-  static bool _looksLikeImage(List<int> b) {
+  static bool looksLikeWallpaper(List<int> b) {
     if (b.length < 4) return false;
     // PNG
     if (b.length >= 8 &&

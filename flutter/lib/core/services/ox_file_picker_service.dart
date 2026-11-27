@@ -53,11 +53,7 @@ class OxFilePickerService {
   OxFilePickerService({bool? useDesktopPicker})
     : _useDesktopPicker = useDesktopPicker ?? Platform.isLinux;
 
-  /// 是否走桌面选择器（zenity）。
-  ///
-  /// 默认按 [Platform.isLinux] 判断，但可注入：
-  /// - 测试里必须能关掉，否则会去跑 zenity 并在无显示环境挂住
-  /// - 桌面端在无 X11/Wayland 时也应能关掉，避免卡死
+  /// Linux 旧版宿主可用外部桌面选择器。无图形环境的调用方可关闭它。
   final bool _useDesktopPicker;
 
   static const MethodChannel _channel = MethodChannel('orionekox/file_picker');
@@ -68,30 +64,39 @@ class OxFilePickerService {
     bool avatar = false,
   }) async {
     try {
-      if (_useDesktopPicker) {
+      List<String>? paths;
+      try {
+        paths = await _channel.invokeListMethod<String>(
+          'pickImages',
+          <String, dynamic>{
+            'allowMultiple': allowMultiple,
+            if (avatar && !_useDesktopPicker) 'avatar': true,
+          },
+        );
+      } on MissingPluginException {
+        if (!_useDesktopPicker) rethrow;
         final result = await Process.run('zenity', <String>[
           '--file-selection',
           if (allowMultiple) '--multiple',
-          '--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif',
-          '--separator=|',
+          '--file-filter=Images | *.png *.PNG *.jpg *.JPG *.jpeg *.JPEG *.webp *.WEBP *.gif *.GIF *.bmp *.BMP',
+          if (allowMultiple) '--separator=|',
         ]);
+        if (result.exitCode == 1) {
+          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+        }
         if (result.exitCode != 0) {
-          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+          return const OxFilePickResult(
+            outcome: OxPickOutcome.error,
+            message: '系统图片选择器无法打开。',
+          );
         }
-        final raw = (result.stdout as String).trim();
-        if (raw.isEmpty) {
-          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
-        }
-        return _validatePaths(raw.split('|'));
+        final raw = (result.stdout as String).replaceFirst(RegExp(r'\n$'), '');
+        paths = raw.isEmpty
+            ? const []
+            : allowMultiple
+            ? raw.split('|')
+            : [raw];
       }
-
-      final paths = await _channel.invokeListMethod<String>(
-        'pickImages',
-        <String, dynamic>{
-          'allowMultiple': allowMultiple,
-          if (avatar) 'avatar': true,
-        },
-      );
       if (paths == null || paths.isEmpty) {
         return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
       }

@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -61,6 +62,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   late OxAppearanceConfig _draftConfig;
   late OxSkinDocument _draftDocument;
   bool _hasUnsavedDraft = false;
+  OxWallpaperPhoto? _pendingWallpaper;
+  bool _savingWallpaper = false;
   String? _importNotice;
   bool _importNoticeIsWarning = false;
 
@@ -156,6 +159,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   }
 
   void _selectDraftVariant(OxThemeVariant nextVariant) {
+    _pendingWallpaper = null;
     final nextConfig = OxAppearanceConfig.forVariant(
       nextVariant,
       fontScale: _draftConfig.fontScale,
@@ -173,7 +177,24 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     });
   }
 
+  void _selectWallpaper(OxWallpaperPhoto photo) {
+    _pendingWallpaper = photo;
+    _updateDraft(
+      _draftConfig.copyWith(
+        wallpaperPreset: '相册自选',
+        customWallpaperPath: photo.sourcePath,
+        extensions: {
+          ..._draftConfig.extensions,
+          'unavailableWallpaperImage': null,
+        },
+      ),
+    );
+  }
+
   void _updateDraft(OxAppearanceConfig next) {
+    if (next.customWallpaperPath != _pendingWallpaper?.sourcePath) {
+      _pendingWallpaper = null;
+    }
     final nextDoc = OxSkinProjection.syncConfigToDocument(
       next,
       baseVariant: _draftVariant,
@@ -187,6 +208,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   }
 
   void _applyCustomPreset(OxAppearancePreset preset) {
+    _pendingWallpaper = null;
     final nextVariant = preset.baseVariant;
     final nextDoc =
         preset.document?.copy() ??
@@ -204,23 +226,58 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     });
   }
 
-  void _saveAsCustomPreset(String name) {
+  Future<void> _withWallpaper(bool Function(OxAppearanceConfig) save) async {
+    final photo = _pendingWallpaper;
+    final draft = _draftConfig;
+    if (photo == null) {
+      save(draft);
+      return;
+    }
+    if (_savingWallpaper) return;
+    setState(() => _savingWallpaper = true);
+    try {
+      await photo.apply(
+        widget.providers?.persistence?.filePath,
+        () =>
+            mounted &&
+            identical(_pendingWallpaper, photo) &&
+            identical(_draftConfig, draft),
+        (path) => save(draft.copyWith(customWallpaperPath: path)),
+      );
+    } catch (_) {
+      if (mounted) OxToast.show(context, '壁纸图片保存失败，请重试。');
+    } finally {
+      if (mounted) setState(() => _savingWallpaper = false);
+    }
+  }
+
+  Future<void> _saveAsCustomPreset(String name) => _withWallpaper((config) {
     final saved = _service.saveRevisionAsPreset(
       name: name,
       variant: _draftVariant,
-      config: _draftConfig,
+      config: config,
       document: _draftDocument,
     );
     if (saved == null) {
       OxToast.show(context, '保存预设失败');
-      return;
+      return false;
     }
     setState(() {
       _importNotice = '已将当前改版存为预设「${saved.name}」';
       _importNoticeIsWarning = false;
+      if (_pendingWallpaper != null) {
+        _pendingWallpaper = null;
+        _draftConfig = config;
+        _draftDocument = OxSkinProjection.syncConfigToDocument(
+          config,
+          baseVariant: _draftVariant,
+          baseDocument: _draftDocument,
+        );
+      }
     });
     OxToast.show(context, '已保存预设「${saved.name}」');
-  }
+    return true;
+  });
 
   void _deleteCustomPreset(String id) {
     _service.deletePreset(id);
@@ -234,6 +291,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
         fallbackVariant: _draftVariant,
         baseDocument: _draftDocument,
       );
+      _pendingWallpaper = null;
       final importRes = previewDraft.importResult;
       final isWarn =
           (importRes != null &&
@@ -266,37 +324,41 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     );
   }
 
-  void _commitSave(BuildContext toastContext) {
-    final res = _service.saveCommitted(
-      variant: _draftVariant,
-      config: _draftConfig,
-      document: _draftDocument,
-      controller: widget.themeController,
-    );
-    if (!res.ok || res.snapshot == null) {
-      final err = res.error ?? '保存失败';
-      setState(() {
-        _importNotice = err;
-        _importNoticeIsWarning = true;
+  Future<void> _commitSave(BuildContext toastContext) =>
+      _withWallpaper((config) {
+        final res = _service.saveCommitted(
+          variant: _draftVariant,
+          config: config,
+          document: _draftDocument,
+          controller: widget.themeController,
+        );
+        if (!res.ok || res.snapshot == null) {
+          final err = res.error ?? '保存失败';
+          setState(() {
+            _importNotice = err;
+            _importNoticeIsWarning = true;
+          });
+          OxToast.show(toastContext, err);
+          return false;
+        }
+        final committed = res.snapshot!;
+        setState(() {
+          _pendingWallpaper = null;
+          _savedSnapshot = committed;
+          _draftVariant = committed.baseVariant;
+          _draftConfig = committed.config;
+          _draftDocument = committed.document.copy();
+          _hasUnsavedDraft = false;
+        });
+        widget.onFontScaleChanged?.call(committed.config.fontScale);
+        widget.onConfigCommitted?.call(committed.config);
+        widget.onMotionChanged?.call(_motionFor(committed.config));
+        OxToast.show(toastContext, '外观方案已生效');
+        return true;
       });
-      OxToast.show(toastContext, err);
-      return;
-    }
-    final committed = res.snapshot!;
-    setState(() {
-      _savedSnapshot = committed;
-      _draftVariant = committed.baseVariant;
-      _draftConfig = committed.config;
-      _draftDocument = committed.document.copy();
-      _hasUnsavedDraft = false;
-    });
-    widget.onFontScaleChanged?.call(committed.config.fontScale);
-    widget.onConfigCommitted?.call(committed.config);
-    widget.onMotionChanged?.call(_motionFor(committed.config));
-    OxToast.show(toastContext, '外观方案已生效');
-  }
 
   void _cancelDraft() {
+    _pendingWallpaper = null;
     setState(() {
       _draftVariant = _savedSnapshot.baseVariant;
       _draftConfig = _savedSnapshot.config;
@@ -321,6 +383,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   }
 
   void _resetInherited(BuildContext toastContext) {
+    _pendingWallpaper = null;
     final targetVariant = _savedSnapshot.baseVariant;
     final ok = _service.resetToInherited(
       variant: targetVariant,
@@ -585,6 +648,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                           const SizedBox(height: 16),
                                           WallpaperPanel(
                                             config: _draftConfig,
+                                            photo: _pendingWallpaper,
+                                            onPhoto: _selectWallpaper,
                                             filePicker: widget.filePicker,
                                             onChanged: _updateDraft,
                                           ),
@@ -709,8 +774,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                     label: '保存方案',
                                     tone: OxButtonTone.primary,
                                     size: OxButtonSize.compact,
-                                    onPressed: () =>
-                                        _commitSave(previewContext),
+                                    onPressed: _savingWallpaper
+                                        ? null
+                                        : () => _commitSave(previewContext),
                                   ),
                                 ] else
                                   Row(
