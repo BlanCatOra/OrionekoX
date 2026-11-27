@@ -137,6 +137,12 @@ void main() {
       expect(msg.text, '分支一');
     });
 
+    testWidgets('已删除消息显示真实空态', (tester) async {
+      await pump(tester, MessageBranchesPage(runtime: runtime, messageId: 'gone'));
+      expect(find.text('当前消息没有可比较的回复。'), findsOneWidget);
+      expect(find.textContaining('精简版重构方案'), findsNothing);
+    });
+
     testWidgets('未传运行时保持演示分支', (tester) async {
       await pump(tester, const MessageBranchesPage());
       expect(find.textContaining('精简版重构方案'), findsOneWidget);

@@ -43,37 +43,54 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
     if (mounted) setState(() {});
   }
 
-  /// 目标消息；没有 runtime 或找不到时为空。
-  OxChatMessage? get _message {
-    final runtime = widget.runtime;
-    final id = widget.messageId;
-    if (runtime == null || id == null) return null;
-    final idx = runtime.messages.indexWhere((m) => m.id == id);
-    return idx == -1 ? null : runtime.messages[idx];
-  }
-
-  /// 分支列表：有真实消息时用它的分支，否则用演示数据。
-  List<String> get _branches => _message?.branches ?? _demoBranches;
-
+  String? _selectedId;
   int _demoActiveBranch = 1;
 
-  /// 当前分支下标。
-  int get _activeBranch => _message?.branchIndex ?? _demoActiveBranch;
+  String? get _messageId => _selectedId ?? widget.messageId;
 
-  /// 切换分支：有真实消息时写回 runtime。
-  void _selectBranch(int index) {
+  List<OxReplyVersion> get _versions =>
+      widget.runtime?.replyVersions(_messageId ?? '') ??
+      [
+        for (var i = 0; i < _demoBranches.length; i++)
+          (
+            agentId: '',
+            sessionId: '',
+            messageId: '',
+            legacyIndex: i,
+            deliveryState: 'sent',
+            text: _demoBranches[i],
+            selected: i == _demoActiveBranch,
+          ),
+      ];
+
+  @override
+  void didUpdateWidget(covariant MessageBranchesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime != widget.runtime) {
+      oldWidget.runtime?.removeListener(_onRuntimeChanged);
+      widget.runtime?.addListener(_onRuntimeChanged);
+    }
+    if (oldWidget.runtime != widget.runtime ||
+        oldWidget.messageId != widget.messageId) {
+      _selectedId = null;
+    }
+  }
+
+  void _selectBranch(
+    String owner,
+    String? id,
+    OxReplyVersion selected,
+    int index,
+  ) {
     final runtime = widget.runtime;
-    final id = widget.messageId;
-    if (runtime != null && id != null) {
-      runtime.selectBranch(id, index);
+    if (runtime != null) {
+      if (id == null || !runtime.selectReplyVersion(owner, id, selected)) {
+        return;
+      }
+      setState(() => _selectedId = selected.messageId);
     } else {
       setState(() => _demoActiveBranch = index);
     }
-    OxToast.show(
-      context,
-      '已切换至版本 ${String.fromCharCode(65 + index)}',
-      tone: OxToastTone.info,
-    );
   }
 
   @override
@@ -81,20 +98,23 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
+    final owner = widget.runtime?.activeSessionId ?? '';
+    final id = _messageId;
+    final versions = _versions;
 
     return OxPageScaffold(
       title: '消息分支对比',
-      subtitle: '共 ${_branches.length} 个重新生成版本',
       children: [
-        ...List<Widget>.generate(_branches.length, (i) {
-          final active = i == _activeBranch;
-          final label = '版本 ${String.fromCharCode(65 + i)}';
-          final text = _branches[i];
+        if (versions.isEmpty) const Text('当前消息没有可比较的回复。'),
+        ...List<Widget>.generate(versions.length, (i) {
+          final active = versions[i].selected;
+          final label = '版本 ${i + 1}';
+          final text = versions[i].text;
           return Padding(
             padding: EdgeInsets.only(bottom: sp.sm),
             child: OxCard(
               highlighted: active,
-              onTap: () => _selectBranch(i),
+              onTap: () => _selectBranch(owner, id, versions[i], i),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -128,7 +148,7 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
                       borderRadius: BorderRadius.circular(t.radius.sm),
                       border: Border.all(color: c.borderSubtle),
                     ),
-                    child: Text(text, style: t.typography.body),
+                    child: Text(versions[i].preview, style: t.typography.body),
                   ),
                   SizedBox(height: sp.xs),
                   Align(
@@ -138,14 +158,18 @@ class _MessageBranchesPageState extends State<MessageBranchesPage> {
                       icon: Icons.copy_rounded,
                       tone: OxButtonTone.ghost,
                       size: OxButtonSize.compact,
-                      onPressed: () {
-                        unawaited(Clipboard.setData(ClipboardData(text: text)));
-                        OxToast.show(
-                          context,
-                          '已复制$label',
-                          tone: OxToastTone.success,
-                        );
-                      },
+                      onPressed: text.isEmpty
+                          ? null
+                          : () {
+                              unawaited(
+                                Clipboard.setData(ClipboardData(text: text)),
+                              );
+                              OxToast.show(
+                                context,
+                                '已复制$label',
+                                tone: OxToastTone.success,
+                              );
+                            },
                     ),
                   ),
                 ],

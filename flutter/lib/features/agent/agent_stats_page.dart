@@ -42,13 +42,14 @@ class _AgentStatsPageState extends State<AgentStatsPage> {
       return const OxAgentStats();
     }
     final agentId = providers.currentAgentId;
+    final counted = <(String, String)>{};
     final service = OxAgentStatsService(
       sessionsOf: (id) => runtime.sessions
           .where((s) => s.agentId == id)
           .map((s) => s.id)
           .toList(),
       messagesOf: (sessionId) => runtime
-          .messagesOf(sessionId)
+          .uniqueActivityOf(sessionId, counted)
           .map(
             (m) => (
               isUser: m.isUser,

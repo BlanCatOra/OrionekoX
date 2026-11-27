@@ -1498,6 +1498,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
 
+    final versions = _runtime.versionsForReply(m);
     final metaTokens = <String>[
       if (m.deliveryState == 'interrupted') '已停止生成',
       if (widget.providers.showChatTokenStats && m.latencyMs > 0)
@@ -1770,13 +1771,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     : OxBadgeTone.warning,
               ),
             ],
-            if (m.branches.length > 1) ...[
+            if (versions.length > 1) ...[
               const SizedBox(height: 8),
               OxPressScale(
                 pressedScale: 0.95,
                 onTap: () => _openBranchesSheet(m),
                 child: OxBadge(
-                  label: '分支 ${m.branchIndex + 1}/${m.branches.length} · 对比',
+                  label: '分支 ${versions.indexWhere((v) => v.selected) + 1}/${versions.length} · 对比',
                   tone: OxBadgeTone.accent,
                 ),
               ),
@@ -3287,7 +3288,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               title: '重新生成',
               onTap: () {
                 Navigator.of(context).pop();
-                _runtime.regenerateMessage(m.id);
+                if (_runtime.activeSessionId == origin.sessionId) {
+                  unawaited(_runtime.regenerateMessage(m.id));
+                }
               },
             ),
           OxListTile(
@@ -3537,29 +3540,38 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   Future<void> _openBranchesSheet(OxChatMessage m) async {
+    final owner = _runtime.activeSessionId;
+    final versions = _runtime.replyVersions(m.id);
+    if (versions.length < 2) return;
     final t = OxThemeScope.of(context);
     final c = t.colors;
     await OxSheet.show<void>(
       context,
-      title: '消息分支对比（${m.branches.length} 个版本）',
+      title: '消息分支对比（${versions.length} 个版本）',
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 460),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: List<Widget>.generate(m.branches.length, (i) {
-              final active = i == m.branchIndex;
-              final text = m.branches[i];
+            children: List<Widget>.generate(versions.length, (i) {
+              final version = versions[i];
+              final active = version.selected;
+              final text = version.text;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: OxCard(
                   highlighted: active,
                   onTap: () {
-                    _runtime.selectBranch(m.id, i);
+                    final switched = _runtime.selectReplyVersion(
+                      owner,
+                      m.id,
+                      version,
+                    );
                     Navigator.of(context).pop();
+                    if (!switched) return;
                     OxToast.show(
                       context,
-                      '已切换至版本 ${String.fromCharCode(65 + i)}',
+                      '已切换至版本 ${i + 1}',
                       tone: OxToastTone.info,
                     );
                   },
@@ -3570,7 +3582,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         children: [
                           Expanded(
                             child: Text(
-                              '版本 ${String.fromCharCode(65 + i)} · ${text.length} 字',
+                              '版本 ${i + 1} · ${text.length} 字',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.cardTitle,
@@ -3580,16 +3592,20 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             label: '复制',
                             tone: OxButtonTone.ghost,
                             size: OxButtonSize.compact,
-                            onPressed: () {
-                              unawaited(
-                                Clipboard.setData(ClipboardData(text: text)),
-                              );
-                              OxToast.show(
-                                context,
-                                '已复制版本 ${String.fromCharCode(65 + i)}',
-                                tone: OxToastTone.success,
-                              );
-                            },
+                            onPressed: text.isEmpty
+                                ? null
+                                : () {
+                                    unawaited(
+                                      Clipboard.setData(
+                                        ClipboardData(text: text),
+                                      ),
+                                    );
+                                    OxToast.show(
+                                      context,
+                                      '已复制版本 ${i + 1}',
+                                      tone: OxToastTone.success,
+                                    );
+                                  },
                           ),
                           const SizedBox(width: 4),
                           OxBadge(
@@ -3610,7 +3626,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                           border: Border.all(color: c.borderSubtle),
                         ),
                         child: Text(
-                          text,
+                          version.preview,
                           maxLines: 5,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.bodyMuted,

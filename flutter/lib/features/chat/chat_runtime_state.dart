@@ -378,6 +378,63 @@ class OxToolCallTrace {
   }
 }
 
+typedef OxReplyVersion = ({
+  String agentId,
+  String sessionId,
+  String messageId,
+  int legacyIndex,
+  String deliveryState,
+  String text,
+  bool selected,
+});
+
+extension OxReplyVersionDisplay on OxReplyVersion {
+  String get preview {
+    if (text.isNotEmpty) return text;
+    return switch (deliveryState) {
+      'streaming' => '正在生成…',
+      'failed' => '生成失败',
+      'interrupted' => '已停止生成',
+      _ => '此回复没有正文',
+    };
+  }
+}
+
+class _ReplyFork {
+  const _ReplyFork(
+    this.agent,
+    this.sourceSession,
+    this.sourceReply,
+    this.question,
+  );
+
+  final String agent;
+  final String sourceSession;
+  final String sourceReply;
+  final String question;
+
+  Map<String, String> toJson() => {
+    'agent': agent,
+    'session': sourceSession,
+    'reply': sourceReply,
+    'question': question,
+  };
+
+  static _ReplyFork? read(Object? value) {
+    if (value
+        case {
+          'agent': String agent,
+          'session': String session,
+          'reply': String reply,
+          'question': String question,
+        }
+        when session.isNotEmpty && reply.isNotEmpty && question.isNotEmpty) {
+      return _ReplyFork(agent, session, reply, question);
+    }
+    return null;
+  }
+}
+
 class OxChatSessionMeta {
   OxChatSessionMeta({
     required this.id,
@@ -396,6 +453,7 @@ class OxChatSessionMeta {
   String modelOverride;
   OxHarnessMemoryScope memoryScope;
   String memoryBinding;
+  _ReplyFork? _fork;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
@@ -405,6 +463,7 @@ class OxChatSessionMeta {
     'modelOverride': modelOverride,
     if (memoryScope != OxHarnessMemoryScope.off) 'memoryScope': memoryScope.name,
     if (memoryBinding.isNotEmpty) 'memoryBinding': memoryBinding,
+    if (_fork != null) 'replyFork': _fork!.toJson(),
   };
 
   factory OxChatSessionMeta.fromJson(Map<String, dynamic> json) {
@@ -418,7 +477,7 @@ class OxChatSessionMeta {
       memoryBinding: json['memoryBinding'] is String
           ? json['memoryBinding'] as String
           : '',
-    );
+    ).._fork = _ReplyFork.read(json['replyFork']);
   }
 }
 
@@ -463,6 +522,7 @@ class OxChatMessage {
        createdAtMs = createdAtMs ?? DateTime.now().millisecondsSinceEpoch;
 
   final String id;
+  (String, String)? _activitySource;
   final bool isUser;
   String text;
   String rawMarkdown;
@@ -550,6 +610,7 @@ class OxChatMessage {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
+    if (_activitySource case (final owner, final row)) 'activitySource': [owner, row],
     'isUser': isUser,
     'text': text,
     'rawMarkdown': rawMarkdown,
@@ -643,6 +704,10 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
+    if (json['activitySource'] case [String owner, String row]
+        when owner.isNotEmpty && row.isNotEmpty) {
+      message._activitySource = (owner, row);
+    }
     if (oxHarnessSupports(backend)) {
       message._closePendingToolResults();
       if (json['harnessError'] case final String error) {
@@ -1160,6 +1225,13 @@ class OxChatRuntimeController extends ChangeNotifier {
   List<OxChatMessage> messagesOf(String sessionId) =>
       _sessionMessages[sessionId] ?? <OxChatMessage>[];
 
+  /// 分支中继承的消息与原记录共用一次活动计数。删除原会话后仍可从存留的分支统计。
+  Iterable<OxChatMessage> uniqueActivityOf(String sessionId, Set<(String, String)> counted) sync* {
+    for (final row in messagesOf(sessionId)) {
+      if (counted.add(row._activitySource ?? (sessionId, row.id))) yield row;
+    }
+  }
+
   bool memorySourceAvailable(OxMemoryRecord record) {
     if (record.sourceSession.isEmpty && record.sourceTurnId.isNotEmpty) {
       return sessions.where((session) =>
@@ -1248,12 +1320,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 会话标识生成序号：同一毫秒内连续创建时保证唯一。
   int _sessionIdSeq = 0;
 
-  void createSession(
-    String title, {
-    String? agentId,
-    String modelOverride = '',
-  }) {
-    flushDraftNow();
+  String _allocateSessionId() {
     // 毫秒时间戳单独不足以区分同一毫秒内的连续创建：追加递增序号，
     // 并在冲突时继续递增，避免后建的会话覆盖先建的。
     String candidate;
@@ -1261,7 +1328,16 @@ class OxChatRuntimeController extends ChangeNotifier {
       _sessionIdSeq++;
       candidate = 's_${DateTime.now().millisecondsSinceEpoch}_$_sessionIdSeq';
     } while (sessions.any((s) => s.id == candidate));
-    final id = candidate;
+    return candidate;
+  }
+
+  void createSession(
+    String title, {
+    String? agentId,
+    String modelOverride = '',
+  }) {
+    flushDraftNow();
+    final id = _allocateSessionId();
     final targetAgentId = agentId ?? _appProviders?.currentAgentId ?? 'ox';
     final baseTitle = title.trim().isEmpty ? '新会话' : title.trim();
     final uniqueTitle = _deduplicateSessionTitle(baseTitle);
@@ -1575,7 +1651,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final trimmed = prompt.trim();
     final session = activeSession;
     final pendingNow = List<OxChatAttachment>.of(
-      _pendingAttachments[session.id] ?? const <OxChatAttachment>[],
+      retry?.attachments ?? _pendingAttachments[session.id] ?? const <OxChatAttachment>[],
     );
     if (trimmed.isEmpty && pendingNow.isEmpty) return false;
     final effectivePrompt = trimmed.isNotEmpty ? trimmed : '请查看我发送的附件。';
@@ -1699,7 +1775,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       'content': effectivePrompt,
       if (pendingNow.isNotEmpty) '_attachments': pendingNow,
     });
-    if (pendingNow.isNotEmpty) {
+    if (retry == null && pendingNow.isNotEmpty) {
       _pendingAttachments.remove(session.id);
     }
 
@@ -1837,7 +1913,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 附件时直接拒绝：草稿、待发送列表与历史都不动，用户可移除多余附件
     // 后重发，后续纯文字消息也不会被这条失败记录阻断。
     final pending = List<OxChatAttachment>.of(
-      _pendingAttachments[originSessionId] ?? const <OxChatAttachment>[],
+      retry?.attachments ?? _pendingAttachments[originSessionId] ?? const <OxChatAttachment>[],
     );
     final pendingUsable = pending.where((a) => a.hasLocalFile).toList();
     if (pendingUsable.length > 1) {
@@ -1862,7 +1938,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         );
     if (retry == null) list.add(userMessage);
     // 附件已绑定到消息，待发送列表清空。
-    if (pending.isNotEmpty) _pendingAttachments.remove(originSessionId);
+    if (retry == null && pending.isNotEmpty) _pendingAttachments.remove(originSessionId);
 
     final reply = OxChatMessage(
       id: 'a_${now + 1}',
@@ -4397,32 +4473,207 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void regenerateMessage(String msgId) {
-    final idx = messages.indexWhere((m) => m.id == msgId);
-    if (idx == -1) return;
-    final msg = messages[idx];
-    final nextVersion =
-        '重新生成版本 #${msg.branches.length + 1}：已基于当前上下文重算结论，耗时 1.12s。';
-    msg.branches = <String>[...msg.branches, nextVersion];
-    msg.branchIndex = msg.branches.length - 1;
-    msg.replySegments = const [];
-    msg.text = nextVersion;
-    msg.rawMarkdown = nextVersion;
-    _persistNow();
-    notifyListeners();
+  _ReplyFork? _forkFor(OxChatSessionMeta session, OxChatMessage reply) {
+    final fork = session._fork;
+    if (fork == null ||
+        fork.agent != session.agentId ||
+        reply.isUser ||
+        reply.turnId != fork.question) {
+      return null;
+    }
+    return fork;
+  }
+
+  /// 同一问题的不同版本保留各自的会话、工具记录与后续消息。
+  /// 旧存档只有正文版本时，仍按原顺序展示。
+  List<OxReplyVersion> replyVersions(String messageId) {
+    final current = messages.where((m) => m.id == messageId).firstOrNull;
+    return current == null ? const [] : versionsForReply(current);
+  }
+
+  List<OxReplyVersion> versionsForReply(OxChatMessage current) {
+    if (current.isUser) return const [];
+    final session = activeSession;
+    final origin = _forkFor(session, current);
+    final rootSession = origin?.sourceSession ?? session.id;
+    final rootReply = origin?.sourceReply ?? current.id;
+    final versions = <OxReplyVersion>[];
+    void add(String owner, OxChatMessage row) {
+      final legacy = row.branches.length > 1;
+      final selectedIndex = legacy
+          ? row.branchIndex.clamp(0, row.branches.length - 1)
+          : 0;
+      for (var i = 0; i < (legacy ? row.branches.length : 1); i++) {
+        final selectedText = i == selectedIndex;
+        versions.add((
+          agentId: session.agentId,
+          sessionId: owner,
+          messageId: row.id,
+          legacyIndex: i,
+          deliveryState: row.deliveryState,
+          text: selectedText ? row.text : row.branches[i],
+          selected: owner == session.id && row.id == current.id && selectedText,
+        ));
+      }
+    }
+
+    if (origin == null) {
+      add(session.id, current);
+    } else if (sessions.any(
+      (s) => s.id == rootSession && s.agentId == session.agentId,
+    )) {
+      final original = messagesOf(rootSession)
+          .where((m) => m.id == rootReply && !m.isUser)
+          .firstOrNull;
+      if (original != null) add(rootSession, original);
+    }
+    for (final sibling in sessions.reversed) {
+      final fork = sibling._fork;
+      if (fork == null ||
+          sibling.agentId != session.agentId ||
+          fork.agent != session.agentId ||
+          fork.sourceSession != rootSession ||
+          fork.sourceReply != rootReply) {
+        continue;
+      }
+      final reply = sibling.id == session.id && origin != null
+          ? current
+          : messagesOf(sibling.id)
+                .where((m) => !m.isUser && m.turnId == fork.question)
+                .lastOrNull;
+      if (reply != null) add(sibling.id, reply);
+    }
+    return versions;
+  }
+
+  Future<bool> regenerateMessage(String msgId) async {
+    final idx = messages.indexWhere((m) => m.id == msgId && !m.isUser);
+    if (idx < 0) return false;
+    final source = activeSession;
+    final target = messages[idx];
+    bool reject(String reason) {
+      _setSessionError(source.id, reason);
+      _notifySafely();
+      return false;
+    }
+
+    if (_activeOperationToken != null ||
+        _activeCompactToken != null ||
+        target.deliveryState == 'streaming') {
+      return reject('当前请求结束后可重新生成。');
+    }
+    final questionIndex = messages
+        .take(idx)
+        .toList()
+        .lastIndexWhere(
+          (m) => m.isUser && (target.turnId.isEmpty || target.turnId == m.id),
+        );
+    if (questionIndex < 0) return reject('这条回复的原始提问已移除。');
+    if (messages[questionIndex].attachments.any(
+      (a) => !a.hasLocalFile || !File(a.path).existsSync(),
+    )) {
+      return reject('原提问的附件已不可读取，请重新添加附件后发送。');
+    }
+
+    final originalFork = _forkFor(source, target);
+    final id = _allocateSessionId();
+    final history = <OxChatMessage>[];
+    final ids = <String, String>{};
+    for (var i = 0; i <= questionIndex; i++) {
+      final row = messages[i];
+      final newId = '${id}_$i';
+      final clone = OxChatMessage.fromJson({
+        ...row.toJson(),
+        'id': newId,
+        'turnId': ids[row.turnId] ?? '',
+      });
+      clone._activitySource = row._activitySource ?? (source.id, row.id);
+      ids[row.id] = newId;
+      if (clone.approvalStatus == OxApprovalStatus.pending) {
+        clone.approvalStatus = OxApprovalStatus.timeout;
+      }
+      clone._closePendingToolResults();
+      history.add(clone);
+    }
+    final question = history.last;
+    final rootSession = originalFork?.sourceSession ?? source.id;
+    final rootTitle = sessions
+        .where((s) => s.id == rootSession && s.agentId == source.agentId)
+        .firstOrNull
+        ?.title;
+    final fork =
+        OxChatSessionMeta(
+            id: id,
+            title: _deduplicateSessionTitle(
+              '${rootTitle ?? source.title} · 分支',
+            ),
+            agentId: source.agentId,
+            modelOverride: source.modelOverride,
+            updatedAt: '刚刚',
+          )
+          .._fork = _ReplyFork(
+            source.agentId,
+            rootSession,
+            originalFork?.sourceReply ?? target.id,
+            question.id,
+          );
+    sessions.insert(0, fork);
+    _sessionMessages[id] = history;
+    activeSessionId = id;
+    highlightedMessageId = null;
+    multiSelect = false;
+    selectedIds.clear();
+    // 发送路径将分支、历史快照和新回复一并落盘。原对话的草稿、附件和工具授权留在原处。
+    final sent = await _sendConfiguredMessage(question.text, retry: question);
+    if (!sent && history.lastOrNull == question && sessions.contains(fork)) {
+      final reason = _sessionErrors.remove(id)?.message ?? '无法为当前 Agent 生成回复。';
+      sessions.remove(fork);
+      _sessionMessages.remove(id);
+      if (activeSessionId == id && sessions.contains(source)) {
+        activeSessionId = source.id;
+      }
+      if (!sessions.any((s) => s.id == activeSessionId)) {
+        activeSessionId = sessions.first.id;
+      }
+      if (sessions.contains(source)) _setSessionError(source.id, reason);
+      _persistSafely();
+      _notifySafely();
+    }
+    return sent;
+  }
+
+  bool selectReplyVersion(
+    String owner,
+    String messageId,
+    OxReplyVersion version,
+  ) {
+    if (activeSessionId != owner || activeSession.agentId != version.agentId) {
+      return false;
+    }
+    final available = replyVersions(messageId).any(
+      (v) =>
+          v.sessionId == version.sessionId &&
+          v.messageId == version.messageId &&
+          v.legacyIndex == version.legacyIndex,
+    );
+    if (!available) return false;
+    switchSession(version.sessionId);
+    final row = messages.firstWhere((m) => m.id == version.messageId);
+    if (row.branches.length > 1 && row.branchIndex != version.legacyIndex) {
+      row.branchIndex = version.legacyIndex;
+      row.replySegments = const [];
+      row.text = row.branches[version.legacyIndex];
+      row.rawMarkdown = row.text;
+      _persistNow();
+    }
+    revealMessage(row.id);
+    return true;
   }
 
   void selectBranch(String msgId, int index) {
-    final idx = messages.indexWhere((m) => m.id == msgId);
-    if (idx == -1) return;
-    final msg = messages[idx];
-    if (index < 0 || index >= msg.branches.length) return;
-    msg.branchIndex = index;
-    msg.replySegments = const [];
-    msg.text = msg.branches[index];
-    msg.rawMarkdown = msg.text;
-    _persistNow();
-    notifyListeners();
+    final versions = replyVersions(msgId);
+    if (index < 0 || index >= versions.length) return;
+    selectReplyVersion(activeSessionId, msgId, versions[index]);
   }
 
   void _stopDeletedHarnessTurn(Set<String> ids) {

@@ -107,11 +107,12 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   OxAgentStats _statsFor(String agentId) {
     final rt = widget.runtime;
     if (rt == null) return const OxAgentStats();
+    final counted = <(String, String)>{};
     final service = OxAgentStatsService(
       sessionsOf: (id) =>
           rt.sessions.where((s) => s.agentId == id).map((s) => s.id).toList(),
       messagesOf: (sessionId) => rt
-          .messagesOf(sessionId)
+          .uniqueActivityOf(sessionId, counted)
           .map(
             (m) => (
               isUser: m.isUser,
@@ -130,8 +131,9 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     final buckets = List<int>.filled(8, 0);
     final rt = widget.runtime;
     if (rt == null) return buckets;
+    final counted = <(String, String)>{};
     for (final s in rt.sessions.where((s) => s.agentId == agentId)) {
-      for (final m in rt.messagesOf(s.id)) {
+      for (final m in rt.uniqueActivityOf(s.id, counted)) {
         if (m.createdAtMs <= 0) continue;
         final hour = DateTime.fromMillisecondsSinceEpoch(m.createdAtMs).hour;
         final idx = (hour ~/ 3).clamp(0, 7);

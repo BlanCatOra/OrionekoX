@@ -70,8 +70,9 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
     if (runtime != null) {
       sessions = runtime.sessions.length;
       var count = 0;
+      final counted = <(String, String)>{};
       for (final session in runtime.sessions) {
-        for (final message in runtime.messagesOf(session.id)) {
+        for (final message in runtime.uniqueActivityOf(session.id, counted)) {
           count += message.attachments.length;
         }
       }
