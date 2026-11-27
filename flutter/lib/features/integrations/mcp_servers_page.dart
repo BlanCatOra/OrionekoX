@@ -1,405 +1,565 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
-import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:ox_glass/ox_glass.dart';
 
-/// MCP 服务器管理。
-///
-/// 配置来自全局状态并持久化；进程句柄按配置 id 懒创建、退出时回收。
-/// 未传 providers 时退回内置演示条目，不写回任何状态。
 class McpServersPage extends StatefulWidget {
   const McpServersPage({super.key, this.providers});
-
-  /// 共享状态；传入后读写真实 MCP 配置。
   final OxAppProviders? providers;
-
   @override
   State<McpServersPage> createState() => _McpServersPageState();
 }
 
 class _McpServersPageState extends State<McpServersPage> {
-  /// 演示条目：仅在没有 providers 时使用。
-  static const List<OxMcpServerConfig> _demo = <OxMcpServerConfig>[
-    OxMcpServerConfig(
-      id: 'fetch-server',
-      name: 'fetch-server',
-      description: 'stdio · 网页抓取与正文提取工具',
-      command: 'uvx',
-      arguments: <String>['mcp-server-fetch'],
-    ),
-    OxMcpServerConfig(
-      id: 'sqlite-inspector',
-      name: 'sqlite-inspector',
-      description: 'stdio · 本地 SQLite 只读查询工具',
-      command: 'sqlite3',
-      arguments: <String>['--version'],
-    ),
-  ];
+  final _busy = <String>{};
+  Future<void> _edit(OxAppProviders app, [OxMcpServerConfig? initial]) =>
+      OxSheet.show<void>(
+        context,
+        title: initial == null ? '添加 MCP 服务器' : '编辑 MCP 服务器',
+        child: _Editor(app: app, initial: initial),
+      );
 
-  /// 按配置 id 缓存的进程句柄。
-  final Map<String, OxMcpProcessService> _processes =
-      <String, OxMcpProcessService>{};
+  Future<void> _action(
+    OxAppProviders app,
+    OxMcpServerConfig cfg,
+    Future<bool> Function() run,
+  ) async {
+    if (_busy.contains(cfg.id)) return;
+    setState(() => _busy.add(cfg.id));
+    try {
+      final saved = await run();
+      if (!saved && mounted && widget.providers == app) {
+        final reason =
+            app.mcpChatTools.blockReason?.call(cfg.id) ??
+            app.mcpChatTools.catalog(cfg.id)?.failure ??
+            app.lastCredentialError ??
+            '配置已变更，请重新打开后重试';
+        OxToast.show(context, reason);
+      }
+    } finally {
+      if (mounted) setState(() => _busy.remove(cfg.id));
+    }
+  }
 
-  @override
-  void initState() {
-    super.initState();
-    widget.providers?.addListener(_onChanged);
+  Future<void> _enable(OxAppProviders app, OxMcpServerConfig cfg) async {
+    if (cfg.agentIds.isEmpty) {
+      await _edit(app, cfg);
+      return;
+    }
+    final owners = app.agents
+        .where((a) => cfg.agentIds.contains(a.id))
+        .map((a) => a.name)
+        .join('、');
+    final accepted = await OxDialog.confirm(
+      context,
+      title: '运行这个 MCP 服务器？',
+      message:
+          '${cfg.command} ${jsonEncode(cfg.arguments)}'
+          '${cfg.env.isEmpty ? '' : '\n环境变量 · ${cfg.env.keys.join('、')}'}'
+          '\n\n授权给 $owners。之后这些 Agent 聊天时可以启动此程序，每次调用工具都需要确认。',
+      confirmLabel: '启用并连接',
+    );
+    if (!accepted || !mounted || widget.providers != app) return;
+    await _action(app, cfg, () async {
+      if (!await app.saveMcpServer(
+        cfg.copyWith(enabled: true),
+        expected: cfg,
+        approveLaunch: true,
+      )) {
+        return false;
+      }
+      return app.mcpChatTools.connect(cfg.id, retry: true);
+    });
+  }
+
+  Future<void> _remove(OxAppProviders app, OxMcpServerConfig cfg) async {
+    final ok = await OxDialog.confirm(
+      context,
+      title: '删除 MCP 服务器？',
+      message: cfg.name,
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !mounted || widget.providers != app) return;
+    await _action(
+      app,
+      cfg,
+      () => app.removeMcpServerAsync(cfg.id, expected: cfg),
+    );
+  }
+
+  Future<void> _test(
+    BuildContext sheet,
+    OxAppProviders app,
+    OxToolSpec tool,
+    OxAgentSummary owner,
+  ) async {
+    final entered = await OxDialog.prompt(
+      sheet,
+      title: '运行 ${tool.displayName}',
+      label: 'JSON 参数 · ${owner.name}',
+      initialValue: '{}',
+      confirmLabel: '运行工具',
+    );
+    if (entered == null || !sheet.mounted) return;
+    final Object? args;
+    try {
+      args = jsonDecode(entered);
+    } on FormatException {
+      OxToast.show(sheet, '参数需要使用 JSON 对象');
+      return;
+    }
+    if (args is! Map<String, dynamic>) {
+      OxToast.show(sheet, '参数需要使用 JSON 对象');
+      return;
+    }
+    final result = await app.toolExecutor.execute(
+      callId: 'mcp-test-${DateTime.now().microsecondsSinceEpoch}',
+      toolName: tool.name,
+      context: (agentId: owner.id, sessionId: ''),
+      arguments: args,
+      confirmed: true,
+    );
+    if (!sheet.mounted) return;
+    await OxSheet.show<void>(
+      sheet,
+      title: result.ok ? '工具结果' : '工具执行失败',
+      child: SelectableText(result.ok ? result.output : result.error),
+    );
+  }
+
+  Future<void> _tools(OxAppProviders app, OxMcpServerConfig cfg) async {
+    final catalog = app.mcpChatTools.catalog(cfg.id);
+    if (catalog == null || !catalog.ready) return;
+    final tools = catalog.tools.values.toList();
+    final owner = app.activeAgentById(app.currentAgentId);
+    await OxSheet.show<void>(
+      context,
+      title: cfg.name,
+      child: Builder(
+        builder: (sheet) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'MCP ${catalog.process.protocolVersion} · ${tools.length} 项工具',
+            ),
+            for (final tool in tools)
+              OxListTile(
+                title: tool.displayName,
+                subtitle: [
+                  tool.description,
+                  if (tool.requiredParameters.isNotEmpty)
+                    '必填参数 · ${tool.requiredParameters.join('、')}',
+                ].where((s) => s.isNotEmpty).join('\n'),
+                showChevron: owner != null && cfg.agentIds.contains(owner.id),
+                onTap: owner != null && cfg.agentIds.contains(owner.id)
+                    ? () => _test(sheet, app, tool, owner)
+                    : null,
+              ),
+            if (tools.isNotEmpty &&
+                (owner == null || !cfg.agentIds.contains(owner.id)))
+              const Text('切换到已授权的 Agent 即可测试工具。'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _content(OxAppProviders? app) {
+    final t = OxThemeScope.of(context);
+    final configs = app?.mcpServers ?? const [];
+    return OxPageScaffold(
+      title: 'MCP 服务器管理',
+      children: [
+        if (app != null)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OxButton(
+                label: '添加服务器',
+                icon: Icons.add_rounded,
+                onPressed: () => _edit(app),
+              ),
+              if (Platform.isAndroid)
+                OxButton(
+                  label: '管理 Ubuntu',
+                  tone: OxButtonTone.secondary,
+                  onPressed: () => Navigator.of(context).push(
+                    OxPageRoute<void>(
+                      builder: (_) => ContainerManagePage(providers: app),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        if (configs.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 22),
+            child: Text('还没有 MCP 服务器', style: t.typography.bodyMuted),
+          ),
+        for (final cfg in configs)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _serverCard(app!, cfg),
+          ),
+      ],
+    );
+  }
+
+  Widget _serverCard(OxAppProviders app, OxMcpServerConfig cfg) {
+    final t = OxThemeScope.of(context);
+    final cat = app.mcpChatTools.catalog(cfg.id);
+    final busy = _busy.contains(cfg.id);
+    final failed = app.mcpChatTools.blockReason?.call(cfg.id) ?? cat?.failure;
+    final ready = cat?.ready == true;
+    final status = !cfg.enabled
+        ? '已停用'
+        : !cfg.approved
+        ? '待确认'
+        : failed != null
+        ? '连接失败'
+        : ready
+        ? '已连接 · ${cat!.tools.length} 项工具'
+        : cat?.process.status == OxMcpProcessStatus.starting ||
+              cat?.pending != null
+        ? '正在连接'
+        : '尚未连接';
+    final owners = app.agents
+        .where((a) => cfg.agentIds.contains(a.id))
+        .map((a) => a.name)
+        .join('、');
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(cfg.name, style: t.typography.cardTitle),
+          Text(status, style: t.typography.label),
+          if (cfg.description.isNotEmpty)
+            Text(cfg.description, style: t.typography.bodyMuted),
+          const SizedBox(height: 6),
+          SelectableText(
+            [cfg.command, ...cfg.arguments.map(jsonEncode)].join(' '),
+            style: t.typography.mono,
+          ),
+          if (owners.isNotEmpty)
+            Text('Agent · $owners', style: t.typography.bodyMuted),
+          if (failed != null) Text(failed, style: t.typography.bodyMuted),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              if (!cfg.approved)
+                OxButton(
+                  label: cfg.agentIds.isEmpty ? '选择 Agent' : '启用并连接',
+                  onPressed: busy ? null : () => _enable(app, cfg),
+                ),
+              if (cfg.approved)
+                OxButton(
+                  label: ready
+                      ? '测试连接'
+                      : failed != null
+                      ? '重试连接'
+                      : '连接服务器',
+                  onPressed: busy
+                      ? null
+                      : () => _action(
+                          app,
+                          cfg,
+                          () => app.mcpChatTools.connect(cfg.id, retry: true),
+                        ),
+                ),
+              if (ready)
+                OxButton(
+                  label: '查看工具',
+                  tone: OxButtonTone.secondary,
+                  onPressed: () => _tools(app, cfg),
+                ),
+              if (cfg.approved)
+                OxButton(
+                  label: '停用',
+                  tone: OxButtonTone.secondary,
+                  onPressed: busy
+                      ? null
+                      : () => _action(
+                          app,
+                          cfg,
+                          () => app.saveMcpServer(
+                            cfg.copyWith(enabled: false),
+                            expected: cfg,
+                          ),
+                        ),
+                ),
+              OxButton(
+                label: '编辑',
+                tone: OxButtonTone.ghost,
+                onPressed: busy ? null : () => _edit(app, cfg),
+              ),
+              OxButton(
+                label: '删除',
+                tone: OxButtonTone.ghost,
+                onPressed: busy ? null : () => _remove(app, cfg),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   @override
+  Widget build(BuildContext context) {
+    final app = widget.providers;
+    return app == null
+        ? _content(null)
+        : ListenableBuilder(listenable: app, builder: (_, _) => _content(app));
+  }
+}
+
+class _Editor extends StatefulWidget {
+  const _Editor({required this.app, this.initial});
+  final OxAppProviders app;
+  final OxMcpServerConfig? initial;
+  @override
+  State<_Editor> createState() => _EditorState();
+}
+
+class _EditorState extends State<_Editor> {
+  late final name = TextEditingController(text: widget.initial?.name);
+  late final command = TextEditingController(text: widget.initial?.command);
+  late final arguments = TextEditingController(
+    text: jsonEncode(widget.initial?.arguments ?? []),
+  );
+  late final env = TextEditingController(
+    text: jsonEncode(widget.initial?.env ?? {}),
+  );
+  late final owners = Set<String>.of(
+    widget.initial?.agentIds.isNotEmpty == true
+        ? widget.initial!.agentIds
+        : {widget.app.currentAgentId},
+  );
+  String? error;
+  bool busy = false;
+  @override
   void dispose() {
-    widget.providers?.removeListener(_onChanged);
-    for (final svc in _processes.values) {
-      svc.stop();
+    for (final c in [name, command, arguments, env]) {
+      c.dispose();
     }
     super.dispose();
   }
 
-  void _onChanged() {
-    if (mounted) setState(() {});
-  }
-
-  /// 当前配置；没有 providers 时用演示条目。
-  List<OxMcpServerConfig> get _configs =>
-      widget.providers?.mcpServers ?? _demo;
-
-  /// 取或建该配置对应的进程句柄。
-  OxMcpProcessService _processFor(OxMcpServerConfig config) {
-    return _processes.putIfAbsent(
-      config.id,
-      () => OxMcpProcessService(
-        command: config.command,
-        arguments: config.arguments,
-        environment: config.env,
-      ),
+  Future<void> _pasteConfig() async {
+    final raw = await OxDialog.prompt(
+      context,
+      title: '粘贴 stdio 配置',
+      label: 'MCP 服务器 JSON',
+      confirmLabel: '填入表单',
     );
-  }
-
-  OxBadgeTone _statusTone(OxMcpProcessStatus s) {
-    switch (s) {
-      case OxMcpProcessStatus.running:
-        return OxBadgeTone.success;
-      case OxMcpProcessStatus.starting:
-        return OxBadgeTone.accent;
-      case OxMcpProcessStatus.stopped:
-        return OxBadgeTone.neutral;
-      case OxMcpProcessStatus.crashed:
-        return OxBadgeTone.danger;
+    if (raw == null || !mounted) return;
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is! Map<String, dynamic>) {
+        throw const FormatException('需要 MCP 服务器 JSON 对象');
+      }
+      final servers = parsed['mcpServers'];
+      var label = '';
+      var spec = parsed;
+      if (servers != null) {
+        if (servers is! Map<String, dynamic> || servers.isEmpty) {
+          throw const FormatException('mcpServers 需要包含服务器名称和配置');
+        }
+        if (servers.length == 1) {
+          label = servers.keys.single;
+        } else {
+          final chosen = await OxSheet.show<String>(
+            context,
+            title: '选择服务器',
+            child: Builder(
+              builder: (sheet) => Column(
+                children: [
+                  for (final key in servers.keys)
+                    OxListTile(
+                      title: key,
+                      showChevron: true,
+                      onTap: () => Navigator.of(sheet).pop(key),
+                    ),
+                ],
+              ),
+            ),
+          );
+          if (!mounted || chosen == null) return;
+          label = chosen;
+        }
+        final entry = servers[label];
+        if (entry is! Map<String, dynamic>) {
+          throw const FormatException('服务器配置需要使用 JSON 对象');
+        }
+        spec = entry;
+      }
+      final program = spec['command'],
+          args = spec['args'] ?? [],
+          vars = spec['env'] ?? {};
+      if (program is! String ||
+          program.trim().isEmpty ||
+          (spec['type'] != null && spec['type'] != 'stdio') ||
+          spec.containsKey('url')) {
+        throw const FormatException('请选择包含 command 的本地 stdio 服务器');
+      }
+      if (args is! List ||
+          !args.every((a) => a is String) ||
+          vars is! Map ||
+          !vars.entries.every((e) => e.key is String && e.value is String)) {
+        throw const FormatException('args 需为字符串数组，env 需为字符串键值对象');
+      }
+      setState(() {
+        if (label.isNotEmpty || name.text.trim().isEmpty) {
+          name.text = label.isEmpty ? program : label;
+        }
+        command.text = program;
+        arguments.text = jsonEncode(args);
+        env.text = jsonEncode(vars);
+        error = null;
+      });
+    } on FormatException catch (e) {
+      if (mounted) {
+        setState(() => error = e.source == null ? e.message : '请检查 JSON 格式');
+      }
     }
   }
 
-  String _statusLabel(OxMcpProcessStatus s) {
-    switch (s) {
-      case OxMcpProcessStatus.running:
-        return '运行中';
-      case OxMcpProcessStatus.starting:
-        return '启动中';
-      case OxMcpProcessStatus.stopped:
-        return '已停止';
-      case OxMcpProcessStatus.crashed:
-        return '异常退出';
+  Future<void> _save() async {
+    if (busy) return;
+    try {
+      final args = jsonDecode(
+        arguments.text.trim().isEmpty ? '[]' : arguments.text,
+      );
+      final vars = jsonDecode(env.text.trim().isEmpty ? '{}' : env.text);
+      if (name.text.trim().isEmpty || command.text.trim().isEmpty) {
+        throw const FormatException('请填写名称和程序');
+      }
+      if (args is! List ||
+          args.any((a) => a is! String || a.contains('\u0000'))) {
+        throw const FormatException('参数需使用 JSON 字符串数组');
+      }
+      if (vars is! Map<String, dynamic> ||
+          vars.entries.any(
+            (e) =>
+                e.value is! String ||
+                e.key.isEmpty ||
+                e.key.contains('=') ||
+                e.key.contains('\u0000') ||
+                (e.value as String).contains('\u0000'),
+          )) {
+        throw const FormatException('环境变量需使用 JSON 键值对象，键和值均为文本');
+      }
+      if (owners.isEmpty) throw const FormatException('请选择允许使用工具的 Agent');
+      setState(() {
+        busy = true;
+        error = null;
+      });
+      final old = widget.initial;
+      final draft =
+          (old ??
+                  OxMcpServerConfig(
+                    id: 'mcp-${OxMcpServerConfig.newGrant()}',
+                    name: '',
+                    command: '',
+                    enabled: false,
+                  ))
+              .copyWith(
+                name: name.text.trim(),
+                command: command.text.trim(),
+                arguments: args.cast<String>(),
+                env: vars.cast<String, String>(),
+                agentIds: owners,
+              );
+      final saved = await widget.app.saveMcpServer(
+        draft,
+        expected: old,
+        createOnly: old == null,
+      );
+      if (!mounted) return;
+      if (!saved) {
+        setState(() {
+          busy = false;
+          error = widget.app.lastCredentialError ?? '配置已变更，请重新打开后重试';
+        });
+        return;
+      }
+      Navigator.of(context).pop();
+    } on FormatException catch (e) {
+      if (mounted) {
+        setState(() => error = e.source == null ? e.message : '请检查 JSON 格式');
+      }
     }
-  }
-
-  /// 新增一条配置；命令为空时不写入。
-  Future<void> _addServer() async {
-    final providers = widget.providers;
-    if (providers == null) return;
-    final id = 'mcp-${DateTime.now().millisecondsSinceEpoch}';
-    await providers.saveMcpServer(
-      OxMcpServerConfig(
-        id: id,
-        name: '新服务器',
-        description: 'stdio · 待填写启动命令',
-        command: 'uvx',
-        arguments: const <String>['mcp-server-fetch'],
-      ),
-    );
-  }
-
-  /// 删除配置并停掉它的进程。
-  Future<void> _removeServer(OxMcpServerConfig config) async {
-    final svc = _processes.remove(config.id);
-    await svc?.stop();
-    await widget.providers?.removeMcpServerAsync(config.id);
-    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final sp = t.spacing;
-    final configs = _configs;
-    final hasLive = widget.providers != null;
-    final runningCount = configs.where((cfg) {
-      final svc = _processes[cfg.id];
-      return svc?.status == OxMcpProcessStatus.running;
-    }).length;
-    final sectionStyle = t.typography.label.copyWith(
-      fontSize: t.typography.sp(12.5, max: 17.2),
-      fontWeight: FontWeight.w600,
-      color: c.contentSecondary,
-    );
-
-    return OxPageScaffold(
-      title: 'MCP 服务器管理',
-      subtitle: configs.isEmpty
-          ? '模型上下文协议 · 本地 stdio 与 SSE 端点'
-          : '运行中 $runningCount / ${configs.length}',
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (hasLive) ...[
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: c.surfaceMuted,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        Icons.hub_outlined,
-                        size: 19,
-                        color: c.contentPrimary,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('服务器配置', style: t.typography.cardTitle),
-                          SizedBox(height: sp.xxs),
-                          Text(
-                            '配置保存在本地，重启后保留。停用的服务器不会被启动。',
-                            style: t.typography.bodyMuted,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: sp.md),
-                OxButton(
-                  label: '添加服务器',
-                  icon: Icons.add_rounded,
-                  tone: OxButtonTone.primary,
-                  expanded: true,
-                  onPressed: _addServer,
-                ),
-              ],
+        if (widget.initial == null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OxButton(
+              label: '粘贴配置',
+              tone: OxButtonTone.ghost,
+              onPressed: busy ? null : _pasteConfig,
             ),
           ),
-          SizedBox(height: sp.md),
-        ],
-        if (configs.isEmpty)
-          OxDashedBorderBox(
-            borderColor: c.borderStrong.withValues(alpha: 0.45),
-            borderRadius: t.radius.cardBorderRadius,
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: c.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: c.borderDefault, width: 0.9),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.dns_outlined,
-                    size: 20,
-                    color: c.contentSecondary,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '还没有 MCP 服务器',
-                  textAlign: TextAlign.center,
-                  style: t.typography.cardTitle,
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  '支持本地 stdio 进程与 SSE 模型上下文协议端点，添加后可按需启停。',
-                  textAlign: TextAlign.center,
-                  style: t.typography.bodyMuted,
-                ),
-              ],
+        OxTextField(label: '名称', controller: name),
+        OxTextField(
+          label: '服务器程序',
+          controller: command,
+          hint: '程序名或绝对路径',
+          mono: true,
+        ),
+        OxTextField(
+          label: '参数',
+          controller: arguments,
+          helperText: '按顺序填写 JSON 字符串数组',
+          mono: true,
+          maxLines: 3,
+        ),
+        OxTextField(
+          label: '环境变量',
+          controller: env,
+          helperText: 'JSON 对象，单独保存到凭据库',
+          obscureText: true,
+          mono: true,
+        ),
+        const SizedBox(height: 8),
+        Text('允许使用的 Agent', style: t.typography.cardTitle),
+        for (final agent in widget.app.agents)
+          OxListTile(
+            title: agent.name,
+            trailing: OxSwitch(
+              value: owners.contains(agent.id),
+              semanticLabel: agent.name,
+              onChanged: busy
+                  ? null
+                  : (allowed) => setState(() {
+                      if (allowed) {
+                        owners.add(agent.id);
+                      } else {
+                        owners.remove(agent.id);
+                      }
+                    }),
             ),
-          )
-        else ...[
-          Text('已配置节点', style: sectionStyle),
-          SizedBox(height: sp.xs),
-          ...configs.map((config) {
-            final svc = _processFor(config);
-            final cmdLine = config.arguments.isEmpty
-                ? config.command
-                : '${config.command} ${config.arguments.join(' ')}';
-            return Padding(
-              padding: EdgeInsets.only(bottom: sp.sm),
-              child: OxCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.terminal_rounded,
-                          size: 18,
-                          color: config.enabled
-                              ? c.contentPrimary
-                              : c.contentSecondary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            config.name,
-                            style: t.typography.cardTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        OxBadge(
-                          label: config.enabled
-                              ? _statusLabel(svc.status)
-                              : '已停用',
-                          tone: config.enabled
-                              ? _statusTone(svc.status)
-                              : OxBadgeTone.neutral,
-                        ),
-                      ],
-                    ),
-                    if (config.description.isNotEmpty) ...[
-                      SizedBox(height: sp.xs),
-                      Text(
-                        config.description,
-                        style: t.typography.bodyMuted,
-                      ),
-                    ],
-                    SizedBox(height: sp.xs),
-                    OxMaterialBevelFrame(
-                      backgroundColor: c.surfaceSubtle,
-                      borderRadius: 9,
-                      isDark: t.brightness == Brightness.dark,
-                      padding: const EdgeInsets.fromLTRB(10, 5, 4, 5),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '\$ $cmdLine',
-                              style: t.typography.mono.copyWith(
-                                fontSize: t.typography.sp(11.5, max: 15.9),
-                                color: c.contentPrimary,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          OxCopyFeedbackButton.clipboard(
-                            textToCopy: cmdLine,
-                            copiedLabel: '已复制命令',
-                            badgeBackgroundColor: c.contentPrimary,
-                            badgeTextColor: c.surface,
-                            idleIcon: Icon(
-                              Icons.copy_rounded,
-                              size: 14.5,
-                              color: c.contentSecondary,
-                            ),
-                            copiedIcon: Icon(
-                              Icons.check_rounded,
-                              size: 15.0,
-                              color: c.statusSuccess,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (svc.lastError != null) ...[
-                      SizedBox(height: sp.xs),
-                      Text(
-                        svc.lastError!,
-                        style: t.typography.topBarSubtitle
-                            .copyWith(color: c.danger),
-                      ),
-                    ],
-                    SizedBox(height: sp.sm),
-                    Wrap(
-                      spacing: sp.xs + 2,
-                      runSpacing: sp.xs + 2,
-                      children: [
-                        OxButton(
-                          label: svc.status == OxMcpProcessStatus.running
-                              ? '停止'
-                              : '启动',
-                          tone: OxButtonTone.tintedCapsule,
-                          size: OxButtonSize.compact,
-                          onPressed: config.enabled
-                              ? () async {
-                                  if (svc.status ==
-                                      OxMcpProcessStatus.running) {
-                                    await svc.stop();
-                                  } else {
-                                    await svc.start();
-                                  }
-                                  if (mounted) setState(() {});
-                                }
-                              : null,
-                        ),
-                        OxButton(
-                          label: '重启',
-                          tone: OxButtonTone.secondary,
-                          size: OxButtonSize.compact,
-                          onPressed: config.enabled
-                              ? () async {
-                                  await svc.restart();
-                                  if (mounted) setState(() {});
-                                }
-                              : null,
-                        ),
-                        OxButton(
-                          label: config.enabled ? '停用' : '启用',
-                          tone: OxButtonTone.secondary,
-                          size: OxButtonSize.compact,
-                          onPressed: hasLive
-                              ? () {
-                                  widget.providers!.setMcpServerEnabled(
-                                    config.id,
-                                    !config.enabled,
-                                  );
-                                }
-                              : null,
-                        ),
-                        if (hasLive)
-                          OxButton(
-                            label: '删除',
-                            tone: OxButtonTone.ghost,
-                            size: OxButtonSize.compact,
-                            onPressed: () => _removeServer(config),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-        ],
+          ),
+        if (error != null) Text(error!, style: t.typography.bodyMuted),
+        OxButton(label: '保存配置', onPressed: busy ? null : _save),
       ],
     );
   }

@@ -254,7 +254,7 @@ class _ToolsPageState extends State<ToolsPage> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      tool.source == OxToolSource.operit
+                                      tool.source == OxToolSource.operit || tool.mcpLabel.isNotEmpty
                                           ? tool.displayName
                                           : [
                                               tool.name,
@@ -311,7 +311,7 @@ class _ToolsPageState extends State<ToolsPage> {
                                             policy: _nextPolicy(tool.policy),
                                           ),
                                   ),
-                                  if (tool.source == OxToolSource.operit)
+                                  if (tool.source == OxToolSource.operit || tool.mcpLabel.isNotEmpty)
                                     OxButton(
                                       label: '调用信息',
                                       tone: OxButtonTone.ghost,

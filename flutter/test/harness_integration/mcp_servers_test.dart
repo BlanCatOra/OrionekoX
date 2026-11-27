@@ -155,12 +155,65 @@ void main() {
       expect(find.textContaining('mcp-server-fetch'), findsOneWidget);
     });
 
-    testWidgets('点击添加写入真实配置', (tester) async {
+    testWidgets('添加需自行填写程序，保存后在本机明确启用', (tester) async {
       await pump(tester, McpServersPage(providers: providers));
       await tester.tap(find.text('添加服务器'));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(providers.mcpServers.length, 1);
-      expect(providers.mcpServers.first.name, '新服务器');
+      await tester.pumpAndSettle();
+      expect(providers.mcpServers, isEmpty);
+      final fields = find.byType(EditableText);
+      await tester.enterText(fields.at(0), '本机公历');
+      await tester.enterText(fields.at(1), 'calendar-server');
+      await tester.enterText(fields.at(2), '["one argument", "second"]');
+      await tester.ensureVisible(find.text('保存配置'));
+      await tester.tap(find.text('保存配置'));
+      await tester.runAsync(() => providers.flushPersistence());
+      await tester.pumpAndSettle();
+      final cfg = providers.mcpServers.single;
+      expect(cfg.name, '本机公历');
+      expect(cfg.arguments, ['one argument', 'second']);
+      expect(cfg.approved, isFalse);
+      expect(providers.mcpChatTools.catalog(cfg.id), isNull);
+      await tester.tap(find.text('启用并连接'));
+      await tester.pumpAndSettle();
+      expect(find.text('运行这个 MCP 服务器？'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(providers.mcpServers.single.approved, isFalse);
+    });
+
+    testWidgets('窄屏大字号从多服务器 JSON 选中一条，只填写草稿', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 720);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pump(tester, McpServersPage(providers: providers));
+      await tester.tap(find.text('添加服务器'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('粘贴配置'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(EditableText).last,
+        '{"mcpServers":{"时钟":{"command":"clock"},"日历":{"command":"calendar","args":["one argument"],"enabled":true,"launchGrant":"foreign","agentIds":["foreign"]}}}',
+      );
+      await tester.tap(find.text('填入表单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('日历').last);
+      await tester.pumpAndSettle();
+      expect(providers.mcpServers, isEmpty);
+      await tester.ensureVisible(find.text('保存配置'));
+      await tester.tap(find.text('保存配置'));
+      await tester.runAsync(() => providers.flushPersistence());
+      await tester.pumpAndSettle();
+      final saved = providers.mcpServers.single;
+      expect(saved.name, '日历');
+      expect(saved.command, 'calendar');
+      expect(saved.arguments, ['one argument']);
+      expect(saved.agentIds, {providers.currentAgentId});
+      expect(saved.approved, isFalse);
+      expect(providers.mcpChatTools.catalog(saved.id), isNull);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('停用后状态显示已停用', (tester) async {
@@ -182,14 +235,16 @@ void main() {
       );
       await pump(tester, McpServersPage(providers: providers));
       await tester.tap(find.text('删除'));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除').last);
+      await tester.runAsync(() => providers.flushPersistence());
+      await tester.pumpAndSettle();
       expect(providers.mcpServers, isEmpty);
     });
 
-    testWidgets('未传 providers 时用演示条目且不写回', (tester) async {
+    testWidgets('未连接应用状态时显示空态', (tester) async {
       await pump(tester, const McpServersPage());
-      expect(find.text('fetch-server'), findsOneWidget);
-      expect(find.text('sqlite-inspector'), findsOneWidget);
+      expect(find.textContaining('还没有 MCP 服务器'), findsOneWidget);
       expect(find.text('添加服务器'), findsNothing);
       expect(tester.takeException(), isNull);
     });

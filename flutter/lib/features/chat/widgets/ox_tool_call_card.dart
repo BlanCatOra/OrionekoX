@@ -23,8 +23,26 @@ class OxToolPresentation {
 
   static final _operitName = RegExp(r'^operit_(.+)_[0-9a-f]{16}$');
 
-  static OxToolPresentation resolve(String rawToolName) {
+  static final _mcpName = RegExp(r'^mcp_([A-Za-z0-9_-]+)_[0-9a-f]{24}$');
+
+  static OxToolPresentation forTrace(OxToolCallTrace trace) =>
+      resolve(trace.toolName, mcpLabel: trace.mcpLabel);
+
+  bool showIdentifier(String name) =>
+      category != 'MCP' && !_operitName.hasMatch(name) && title != name;
+
+  String detailTitle(String name) => showIdentifier(name) ? '$title（$name）' : title;
+
+  static OxToolPresentation resolve(String rawToolName, {String mcpLabel = ''}) {
     final name = rawToolName.trim().toLowerCase();
+    final mcp = _mcpName.firstMatch(rawToolName.trim());
+    if (mcpLabel.isNotEmpty || mcp != null) {
+      return OxToolPresentation(
+        title: mcpLabel.isNotEmpty ? mcpLabel : mcp!.group(1)!,
+        icon: Icons.extension_outlined,
+        category: 'MCP',
+      );
+    }
     final operit = _operitName.firstMatch(rawToolName.trim());
     if (operit != null) {
       return OxToolPresentation(
@@ -253,7 +271,7 @@ class OxToolCallCard extends StatelessWidget {
     if (steps.isEmpty) return const SizedBox.shrink();
 
     final first = steps.first;
-    final firstPres = OxToolPresentation.resolve(first.toolName);
+    final firstPres = OxToolPresentation.forTrace(first);
     final hasFailure = steps.any((s) => s.resolvedOutcome.isFailure);
     final isPendingApproval =
         message.approvalStatus == OxApprovalStatus.pending;
@@ -388,8 +406,7 @@ class OxToolCallCard extends StatelessWidget {
                                       color: c.contentPrimary,
                                     ),
                                   ),
-                                  if (firstPres.title != first.toolName &&
-                                      !OxToolPresentation._operitName.hasMatch(first.toolName))
+                                  if (firstPres.showIdentifier(first.toolName))
                                     Text(
                                       first.toolName,
                                       style: t.typography.mono.copyWith(
@@ -471,7 +488,7 @@ class OxToolCallCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (onOpenTerminal != null) ...<Widget>[
+                if (onOpenTerminal != null && steps.any((s) => OxToolPresentation.forTrace(s).category != 'MCP')) ...<Widget>[
                   const SizedBox(width: 4),
                   OxSpringPress(
                     pressedScale: 0.94,
@@ -592,7 +609,7 @@ class OxToolCallCard extends StatelessWidget {
   }) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final pres = OxToolPresentation.resolve(tc.toolName);
+    final pres = OxToolPresentation.forTrace(tc);
     final outcome = tc.resolvedOutcome;
     final stepColor = oxToolOutcomeColor(outcome, c);
 

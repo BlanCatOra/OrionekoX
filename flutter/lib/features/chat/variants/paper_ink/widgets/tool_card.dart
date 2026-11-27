@@ -87,10 +87,16 @@ class _PaperToolCardState extends State<PaperToolCard> {
 
   Widget _buildCallCard() {
     final (label, color) = switch (widget.status!) {
+      PaperToolStatus.queued => ('等待执行', _inkMuted),
       PaperToolStatus.running => ('执行中', _pineBlue),
       PaperToolStatus.success => ('已完成', const Color(0xFF3A6B4C)),
       PaperToolStatus.failed => ('失败', _cinnabar),
-      PaperToolStatus.pendingApproval => ('待核准', _cinnabar),
+      PaperToolStatus.pendingApproval => ('等待审批', _pineBlue),
+      PaperToolStatus.unconfirmed => ('未收到结果', _inkMuted),
+      PaperToolStatus.late => ('晚回', _inkMuted),
+      PaperToolStatus.cancelled => ('已取消', _inkMuted),
+      PaperToolStatus.rejected => ('已拒绝', _cinnabar),
+      PaperToolStatus.timeout => ('已过期', _inkMuted),
     };
 
     return Container(
@@ -217,6 +223,7 @@ class _PaperToolCardState extends State<PaperToolCard> {
       PaperApprovalState.pending => '需人工核准',
       PaperApprovalState.approved => '已核准执行',
       PaperApprovalState.rejected => '已驳回',
+      PaperApprovalState.timeout => '已过期',
     };
 
     return Container(
@@ -260,32 +267,36 @@ class _PaperToolCardState extends State<PaperToolCard> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: _paperBgFallback,
-              borderRadius: BorderRadius.circular(2),
-            ),
-            child: Text(
-              widget.command,
-              style: const TextStyle(
-                fontSize: 12,
-                fontFamily: 'monospace',
-                color: _inkPrimary,
+          if (widget.command.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: _paperBgFallback,
+                borderRadius: BorderRadius.circular(2),
+              ),
+              child: Text(
+                widget.command,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                  color: _inkPrimary,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            widget.impact,
-            style: const TextStyle(
-              fontSize: 12.5,
-              height: 1.45,
-              color: _inkMuted,
+          ],
+          if (widget.impact.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              widget.impact,
+              style: const TextStyle(
+                fontSize: 12.5,
+                height: 1.45,
+                color: _inkMuted,
+              ),
             ),
-          ),
+          ],
           if (isPending) ...[
             const SizedBox(height: 10),
             Row(

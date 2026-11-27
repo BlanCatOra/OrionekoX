@@ -15,6 +15,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -236,10 +237,11 @@ class _MutableContentBlock {
 
 /// 单轮工具调用在 `reply.toolChain` 中的位置与调用快照。
 class _RoundToolCall {
-  const _RoundToolCall({required this.traceIndex, required this.trace});
+  const _RoundToolCall({required this.traceIndex, required this.trace, required this.declared});
 
   final int traceIndex;
   final OxToolCallTrace trace;
+  final bool declared;
 }
 
 typedef _SseConversation = ({
@@ -296,12 +298,14 @@ class OxToolCallTrace {
     required this.durationMs,
     required this.success,
     this.callId = '',
+    this.mcpLabel = '',
     this.isError = false,
     this.outcome,
   });
 
   final String id;
   final String toolName;
+  final String mcpLabel;
   final String argsSummary;
   final String outputSummary;
   final int durationMs;
@@ -342,6 +346,7 @@ class OxToolCallTrace {
     return OxToolCallTrace(
       id: id,
       toolName: toolName,
+      mcpLabel: mcpLabel,
       argsSummary: argsSummary,
       outputSummary: outputSummary ?? this.outputSummary,
       durationMs: durationMs ?? this.durationMs,
@@ -355,6 +360,7 @@ class OxToolCallTrace {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'toolName': toolName,
+    if (mcpLabel.isNotEmpty) 'mcpLabel': mcpLabel,
     'argsSummary': argsSummary,
     'outputSummary': outputSummary,
     'durationMs': durationMs,
@@ -369,6 +375,7 @@ class OxToolCallTrace {
     return OxToolCallTrace(
       id: json['id'] as String? ?? '',
       toolName: json['toolName'] as String? ?? '',
+      mcpLabel: json['mcpLabel'] is String ? json['mcpLabel'] as String : '',
       argsSummary: json['argsSummary'] as String? ?? '',
       outputSummary: json['outputSummary'] as String? ?? '',
       durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
@@ -697,20 +704,18 @@ class OxChatMessage {
   };
 
   factory OxChatMessage.fromJson(Map<String, dynamic> json) {
-    final approvalName = json['approvalStatus'] as String?;
-    OxApprovalStatus? approval;
-    if (approvalName != null) {
-      approval = OxApprovalStatus.values.firstWhere(
-        (s) => s.name == approvalName,
-        orElse: () => OxApprovalStatus.pending,
-      );
-    }
+    final rawApproval = OxApprovalStatus.values
+        .where((status) => status.name == json['approvalStatus'])
+        .firstOrNull;
     final rawDelivery = json['deliveryState'] as String? ?? 'sent';
     final backend = json['backend'] as String? ?? '';
-    if (rawDelivery == 'streaming' && approval == OxApprovalStatus.pending &&
-        oxHarnessSupports(backend)) {
-      approval = null;
-    }
+    final harness = oxHarnessSupports(backend);
+    final expiredLocalApproval = !harness && rawApproval == OxApprovalStatus.pending;
+    final approval = expiredLocalApproval
+        ? OxApprovalStatus.timeout
+        : harness && rawDelivery == 'streaming' && rawApproval == OxApprovalStatus.pending
+            ? null
+            : rawApproval;
     final message = OxChatMessage(
       id: json['id'] as String? ?? '',
       isUser: json['isUser'] as bool? ?? false,
@@ -774,11 +779,25 @@ class OxChatMessage {
         when owner.isNotEmpty && row.isNotEmpty) {
       message._activitySource = (owner, row);
     }
-    if (oxHarnessSupports(backend)) {
-      message._closePendingToolResults();
-      if (json['harnessError'] case final String error) {
-        message.harnessError = error;
+    if (expiredLocalApproval) {
+      // 工具按声明顺序执行。第一个未完成的调用正在等审批，后续调用尚未轮到。
+      final index = message.toolChain.indexWhere(
+        (trace) => trace.resolvedOutcome == OxToolCallOutcome.pending,
+      );
+      if (index >= 0) {
+        message.toolChain[index] = message.toolChain[index].copyWith(
+          success: false,
+          isError: true,
+          outcome: OxToolCallOutcome.timeout,
+          outputSummary: '审批已过期',
+        );
       }
+    }
+    if (harness || expiredLocalApproval || rawDelivery == 'streaming') {
+      message._closePendingToolResults();
+    }
+    if (harness) {
+      if (json['harnessError'] case final String error) message.harnessError = error;
     }
     if (json['attachmentCaption'] case bool caption) message._suppliedAttachmentCaption = caption;
     if (json['dreamingRegistration'] case [String agent, String epoch]) {
@@ -3584,6 +3603,11 @@ class OxChatRuntimeController extends ChangeNotifier {
             return;
           }
         }
+        final mcpPreparation = providers?.prepareMcpTools(toolContext.agentId);
+        if (mcpPreparation != null) {
+          await mcpPreparation;
+          if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
+        }
         final renderPrompt = conversation.systemPrompt;
         final agent = providers?.activeAgentById(toolContext.agentId);
         if ((renderPrompt != null || conversation.turnPrompt != null) &&
@@ -3609,9 +3633,10 @@ class OxChatRuntimeController extends ChangeNotifier {
             ? null
             : renderPrompt?.call(agent);
         final supportsToolCalls = prepared?.supportsToolCalls ?? true;
-        final declarations = supportsToolCalls
-            ? _toolDeclarations(toolContext.agentId)
-            : const <Map<String, dynamic>>[];
+        final offeredTools = <String, OxToolSpec>{
+          if (supportsToolCalls && agent != null && agent.allowsAppToolCalls)
+            for (final tool in providers!.toolsForAgent(agent)) tool.name: tool,
+        };
         var unsupportedToolCall = false;
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
@@ -3619,7 +3644,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (prompt != null && prompt.isNotEmpty) {'role': 'system', 'content': prompt},
             ...messages,
           ],
-          tools: declarations,
+          tools: _toolDeclarations(offeredTools.values),
           stream: true,
           options: requestOptions,
         );
@@ -3683,7 +3708,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               unsupportedToolCall = true;
               return;
             }
-            _applyToolCallDelta(reply, delta, roundDepth: depth);
+            _applyToolCallDelta(reply, delta, roundDepth: depth, offeredTools: offeredTools);
             _notifySafely();
           },
           onContentBlock: (targetSid, delta) {
@@ -3755,7 +3780,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         roundCalls = <_RoundToolCall>[
           for (var i = roundStartTraceIndex; i < reply.toolChain.length; i++)
-            _RoundToolCall(traceIndex: i, trace: reply.toolChain[i]),
+            _RoundToolCall(
+              traceIndex: i,
+              trace: reply.toolChain[i],
+              declared: offeredTools.containsKey(reply.toolChain[i].toolName),
+            ),
         ];
         roundContentBlocks = _finalizeRoundContentBlocks(roundCalls);
         if (roundCalls.isEmpty) {
@@ -4078,7 +4107,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _applyToolCallDelta(
     OxChatMessage reply,
     OxStreamToolCallDelta delta, {
-    int roundDepth = 0,
+    required Map<String, OxToolSpec> offeredTools,
+    required int roundDepth,
   }) {
     late final _ToolCallSlot slot;
     if (delta.hasExplicitIndex) {
@@ -4122,6 +4152,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     if (delta.id.isNotEmpty) slot.callId = delta.id;
     if (delta.name.isNotEmpty) slot.name = delta.name;
+    final mcpLabel = offeredTools[slot.name]?.mcpLabel ?? '';
 
     if (slot.traceIndex < 0) {
       final placeholder = slot.callId.isNotEmpty
@@ -4136,6 +4167,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         OxToolCallTrace(
           id: 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}',
           toolName: slot.name.isEmpty ? 'tool' : slot.name,
+          mcpLabel: mcpLabel,
           argsSummary: delta.arguments,
           outputSummary: '',
           durationMs: 0,
@@ -4155,6 +4187,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     reply.toolChain[slot.traceIndex] = OxToolCallTrace(
       id: existing.id,
       toolName: slot.name.isEmpty ? existing.toolName : slot.name,
+      mcpLabel: mcpLabel,
       argsSummary: nextArgs,
       outputSummary: existing.outputSummary,
       durationMs: existing.durationMs,
@@ -4201,6 +4234,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (delta.id.isNotEmpty) slot.id = delta.id;
       if (delta.hasExplicitId) slot.hasExplicitId = true;
       if (delta.name.isNotEmpty) slot.name = delta.name;
+
+
       if (delta.hasTextField) slot.hasTextField = true;
       if (delta.replaceArguments) {
         slot.arguments = delta.arguments;
@@ -4338,14 +4373,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   ///
   /// 携带工具在注册表中的完整参数 Schema（含 `properties` 与 `required`）；
   /// 没有可用工具时返回空列表，调用方据此不发 `tools` 字段。
-  List<Map<String, dynamic>> _toolDeclarations(String agentId) {
-    final providers = _appProviders;
-    final agent = providers?.activeAgentById(agentId);
-    if (providers == null || agent == null || !agent.allowsAppToolCalls) {
-      return const [];
-    }
+  List<Map<String, dynamic>> _toolDeclarations(Iterable<OxToolSpec> tools) {
     return <Map<String, dynamic>>[
-      for (final t in providers.toolRegistry.availableTo(agent.disabledTools))
+      for (final t in tools)
         <String, dynamic>{
           'type': 'function',
           'function': <String, dynamic>{
@@ -4383,7 +4413,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         error: '工具未登记：${trace.toolName}',
       );
     }
-    final deny = providers.toolRegistry.denyReason(trace.toolName);
+    final deny = providers.toolRegistry.denyReason(trace.toolName) ??
+        (entry.declared ? null : providers.toolExecutor.agentDenyReason?.call(trace.toolName, context) ??
+            '此工具未列入本轮请求');
     if (deny != null && deny.isNotEmpty) {
       return OxToolExecutionResult(
         callId: trace.callId,
@@ -4428,14 +4460,9 @@ class OxChatRuntimeController extends ChangeNotifier {
                   : (r.denied
                         ? OxToolCallOutcome.rejected
                         : OxToolCallOutcome.failed)));
-    reply.toolChain[traceIndex] = OxToolCallTrace(
-      id: old.id,
-      toolName: old.toolName,
-      argsSummary: old.argsSummary,
+    reply.toolChain[traceIndex] = old.copyWith(
       outputSummary: r.ok ? r.output : r.error,
-      durationMs: old.durationMs,
       success: r.ok,
-      callId: old.callId,
       isError: outcome.isFailure,
       outcome: outcome,
     );

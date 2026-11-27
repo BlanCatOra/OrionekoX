@@ -156,6 +156,32 @@ void main() {
       });
     }
 
+    test('请求发出后才启用的工具从下一轮声明开始可用', () async {
+      final received = Completer<void>();
+      final release = Completer<void>();
+      final bodies = <Map<String, dynamic>>[];
+      final executed = <String>[];
+      final h = await createHarness((request, index, body) async {
+        bodies.add(body);
+        if (index == 1) {
+          received.complete();
+          await release.future;
+        }
+        await replyToTurn(request, index, body);
+      });
+      final firstTurn = h.runtime.sendMessageWithActiveConfig('查看目录');
+      await received.future.timeout(const Duration(seconds: 3));
+      register(h.providers, OxToolPolicy.auto, executed);
+      release.complete();
+      expect(await firstTurn, isTrue);
+      expect(executed, isEmpty);
+      expect(h.runtime.messages.last.toolChain.single.resolvedOutcome, OxToolCallOutcome.rejected);
+      expect((bodies.first['tools'] as List? ?? []).any((t) => t['function']['name'] == toolName), isFalse);
+      expect(await h.runtime.sendMessageWithActiveConfig('现在查看目录'), isTrue);
+      expect(executed, ['agent_a']);
+      expect((bodies[2]['tools'] as List).any((t) => t['function']['name'] == toolName), isTrue);
+    });
+
     test('切句保持工具调用参数与回执，下一轮普通回复只记录一份', () async {
       final captured = <Map<String, dynamic>>[];
       const text = '前言。\n```json\n{"文":"甲。乙！"}\n```\n结尾。';
@@ -1347,9 +1373,8 @@ void main() {
         const OxToolSpec(
           name: 'search_docs',
           description: 'Search documents',
-          source: OxToolSource.mcp,
+          source: OxToolSource.builtin,
           policy: OxToolPolicy.auto,
-          server: 'docs',
           inputSchema: <String, dynamic>{
             'type': 'object',
             'properties': <String, dynamic>{

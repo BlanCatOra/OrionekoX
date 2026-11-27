@@ -44,7 +44,7 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
-import 'package:orionekox/core/services/ox_mcp_process_service.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -1021,13 +1021,9 @@ class OxAppProviders extends ChangeNotifier {
     _builtinToolsEnabled = true;
   }
 
-  /// 工具执行链：把模型给出的工具调用接到真实执行上。
-  ///
-  /// 策略判定用 [toolRegistry]，MCP 工具走 [mcpProcessService]。
-  /// 未登记的工具不执行；无执行通道时如实报错。
   late final OxToolExecutor toolExecutor = OxToolExecutor(
     registry: toolRegistry,
-    mcpService: mcpProcessService,
+    mcpTools: mcpChatTools,
     operitHandler: operitChatTools?.execute,
     agentDenyReason: (name, context) {
       final id = context?.agentId ?? currentAgentId;
@@ -1047,10 +1043,26 @@ class OxAppProviders extends ChangeNotifier {
     },
   );
 
-  /// MCP 进程服务：JSON-RPC 请求/响应与超时。
-  ///
-  /// 未启动时 [OxToolExecutor] 会把它当作「无可用通道」，不假装能调。
-  OxMcpProcessService? mcpProcessService;
+  late final mcpChatTools = OxMcpChatTools(toolRegistry, configs: () => mcpServers,
+    onChanged: () { if (!_disposed) notifyListeners(); },
+    blockReason: (id) => OxStateSecretCodec.slotsForMcpServer(id).any(corruptedCredentialSlots.containsKey)
+        ? '此服务器的凭据无法读取，请编辑配置后重试'
+        : persistence?.hasPendingUnlock == true ? '正在读取已保存的凭据' : null);
+  Future<void>? _unlockingCredentials;
+
+  Iterable<OxToolSpec> registeredForAgent(String id) =>
+      toolRegistry.tools.where((t) => mcpChatTools.available(t, id));
+  Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent) =>
+      toolRegistry.availableTo(agent.disabledTools).where((t) => mcpChatTools.available(t, agent.id));
+
+  Future<void>? prepareMcpTools(String owner) {
+    if (activeAgentById(owner)?.allowsAppToolCalls != true || !mcpChatTools.hasOwner(owner)) return null;
+    final unlocking = _unlockingCredentials;
+    if (unlocking == null) return mcpChatTools.prepare(owner);
+    return unlocking.then((_) async {
+      if (!_disposed && activeAgentById(owner)?.allowsAppToolCalls == true) await mcpChatTools.prepare(owner);
+    });
+  }
 
   /// 技能存储：已安装技能包与启用状态。
   final OxSkillStore skillStore = OxSkillStore();
@@ -1487,7 +1499,7 @@ class OxAppProviders extends ChangeNotifier {
       if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
       final tools =
           _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
-          ? toolRegistry.availableTo(current.disabledTools)
+          ? toolsForAgent(current)
           : const <OxToolSpec>[];
       final hasDesktopTools = tools.any(
         (tool) =>
@@ -1952,21 +1964,34 @@ class OxAppProviders extends ChangeNotifier {
   void upsertMcpServer(OxMcpServerConfig config) {
     final index = _mcpServers.indexWhere((s) => s.id == config.id);
     final old = index >= 0 ? _mcpServers[index] : null;
+    config = _mcpDraft(config, old);
     final deleted = _deletedMcpSlots(old, config);
     if (index >= 0) {
       _mcpServers[index] = config;
     } else {
       _mcpServers.add(config);
     }
+    mcpChatTools.configurationChanged();
     persistNow(deletedSlots: deleted);
     notifyListeners();
   }
 
   /// 异步确认保存 MCP 服务器配置：原生加密与原子落盘成功前不提交新凭据。
-  Future<bool> saveMcpServer(OxMcpServerConfig config) {
+  OxMcpServerConfig _mcpDraft(OxMcpServerConfig draft, OxMcpServerConfig? old) {
+    final retain = old != null && old.approved && draft.enabled && old.sameProgram(draft) && setEquals(old.agentIds, draft.agentIds);
+    return draft.copyWith(launchGrant: retain ? old.launchGrant : '');
+  }
+
+  Future<bool> saveMcpServer(OxMcpServerConfig draft, {OxMcpServerConfig? expected, bool approveLaunch = false, bool createOnly = false}) {
     return _enqueueConfirmedMutation<bool>(() async {
-      final index = _mcpServers.indexWhere((s) => s.id == config.id);
+      final index = _mcpServers.indexWhere((s) => s.id == draft.id);
       final old = index >= 0 ? _mcpServers[index] : null;
+      if ((createOnly && old != null) || (expected != null && !identical(expected, old))) return false;
+      if (approveLaunch && (!draft.enabled || draft.command.trim().isEmpty || draft.agentIds.isEmpty ||
+          draft.agentIds.any((id) => activeAgentById(id) == null))) {
+        return false;
+      }
+      final config = approveLaunch ? draft.copyWith(launchGrant: OxMcpServerConfig.newGrant()) : _mcpDraft(draft, old);
       final deleted = _deletedMcpSlots(old, config);
       final nextList = List<OxMcpServerConfig>.of(_mcpServers);
       if (index >= 0) {
@@ -1995,6 +2020,7 @@ class OxAppProviders extends ChangeNotifier {
       } else {
         _mcpServers.add(config);
       }
+      mcpChatTools.configurationChanged();
       _lastCredentialError = persistence?.lastVaultError;
       if (!_disposed) notifyListeners();
       return true;
@@ -2006,13 +2032,15 @@ class OxAppProviders extends ChangeNotifier {
     final before = _mcpServers.length;
     _mcpServers.removeWhere((s) => s.id == id);
     if (_mcpServers.length == before) return;
+    mcpChatTools.configurationChanged();
     persistNow(deletedSlots: OxStateSecretCodec.slotsForMcpServer(id));
     notifyListeners();
   }
 
   /// 异步确认删除一条 MCP 服务器配置及其关联凭据槽位。
-  Future<bool> removeMcpServerAsync(String id) {
+  Future<bool> removeMcpServerAsync(String id, {OxMcpServerConfig? expected}) {
     return _enqueueConfirmedMutation<bool>(() async {
+      if (expected != null && !_mcpServers.any((v) => identical(expected, v))) return false;
       final nextList = _mcpServers.where((s) => s.id != id).toList();
       if (nextList.length == _mcpServers.length) return true;
       final deleted = OxStateSecretCodec.slotsForMcpServer(id);
@@ -2030,6 +2058,7 @@ class OxAppProviders extends ChangeNotifier {
         }
       }
       _mcpServers.removeWhere((s) => s.id == id);
+      mcpChatTools.configurationChanged();
       _lastCredentialError = persistence?.lastVaultError;
       if (!_disposed) notifyListeners();
       return true;
@@ -2041,7 +2070,8 @@ class OxAppProviders extends ChangeNotifier {
     final index = _mcpServers.indexWhere((s) => s.id == id);
     if (index < 0) return;
     if (_mcpServers[index].enabled == enabled) return;
-    _mcpServers[index] = _mcpServers[index].copyWith(enabled: enabled);
+    _mcpServers[index] = _mcpServers[index].copyWith(enabled: enabled, launchGrant: '');
+    mcpChatTools.configurationChanged();
     persistNow();
     notifyListeners();
   }
@@ -2322,7 +2352,7 @@ class OxAppProviders extends ChangeNotifier {
     _lastCredentialError = svc?.lastVaultError;
     if (!_disposed) notifyListeners();
     if (svc != null && svc.hasPendingUnlock) {
-      unawaited(_unlockPendingCredentialsAndRefresh());
+      _unlockingCredentials = _unlockPendingCredentialsAndRefresh().whenComplete(() { _unlockingCredentials = null; });
     }
   }
 
@@ -2404,6 +2434,7 @@ class OxAppProviders extends ChangeNotifier {
         final idx = _mcpServers.indexWhere((s) => s.id == parsed.id);
         if (idx < 0) continue;
         final cur = _mcpServers[idx];
+        if (cur.launchGrant != parsed.launchGrant || cur.command != parsed.command || !listEquals(cur.arguments, parsed.arguments)) continue;
         _mcpServers[idx] = cur.copyWith(
           headers: cur.headers.isEmpty && parsed.headers.isNotEmpty
               ? parsed.headers
@@ -2455,6 +2486,7 @@ class OxAppProviders extends ChangeNotifier {
       toolRegistry.restoreFromString(rawTools);
     }
 
+    mcpChatTools.configurationChanged();
     _onboardingCompleted = data['onboardingCompleted'] == true;
     _firstSetupPending = data['firstSetupPending'] == true;
     _firstSetupProgress = OxFirstSetupProgress.fromJson(data['firstSetupProgress']);
@@ -3821,6 +3853,7 @@ class OxAppProviders extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    mcpChatTools.dispose();
     if (identical(persistence?.onVaultErrorChanged, _handleVaultErrorChanged)) {
       persistence?.onVaultErrorChanged = null;
     }

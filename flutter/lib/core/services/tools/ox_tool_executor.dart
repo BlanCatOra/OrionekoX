@@ -1,7 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:orionekox/core/services/ox_mcp_process_service.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 /// 发起工具调用的会话归属，由应用提供。
@@ -56,7 +55,7 @@ class OxToolExecutionResult {
 ///
 /// 职责边界：
 /// - 策略判定（拒绝 / 需确认）用 [OxToolRegistry]，不自己维护一份规则
-/// - MCP 工具走 [OxMcpProcessService.sendRequest]，真实 JSON-RPC
+/// - MCP 工具走 [OxMcpChatTools.call]，真实 JSON-RPC
 /// - 内置工具走注册表里登记的处理器
 ///
 /// 不执行未登记的工具，也不把「找不到处理器」当成成功。
@@ -66,16 +65,16 @@ class OxToolExecutionResult {
 class OxToolExecutor {
   OxToolExecutor({
     required OxToolRegistry registry,
-    OxMcpProcessService? mcpService,
+    OxMcpChatTools? mcpTools,
     Future<String> Function(OxToolSpec, Map<String, dynamic>)? operitHandler,
     this.agentDenyReason,
   })  : _registry = registry,
-        _mcp = mcpService,
+        _mcp = mcpTools,
         _operit = operitHandler;
 
   final OxToolRegistry _registry;
   final String? Function(String toolName, OxToolContext? context)? agentDenyReason;
-  final OxMcpProcessService? _mcp;
+  final OxMcpChatTools? _mcp;
   final Future<String> Function(OxToolSpec, Map<String, dynamic>)? _operit;
 
   /// 内置工具处理器：工具名 → 执行函数。
@@ -97,29 +96,10 @@ class OxToolExecutor {
     _handlers[toolName] = handler;
   }
 
-  /// 列出可用的 MCP 工具（`tools/list`）。
-  ///
-  /// MCP 未连接时返回空列表，不抛异常——调用方据此决定要不要展示工具面板。
-  Future<List<Map<String, dynamic>>> listMcpTools() async {
-    final mcp = _mcp;
-    if (mcp == null || mcp.status != OxMcpProcessStatus.running) {
-      return const <Map<String, dynamic>>[];
-    }
-    try {
-      final resp = await mcp.sendRequest('tools/list');
-      final result = resp['result'];
-      if (result is! Map) return const <Map<String, dynamic>>[];
-      final tools = result['tools'];
-      if (tools is! List) return const <Map<String, dynamic>>[];
-      return <Map<String, dynamic>>[
-        for (final t in tools)
-          if (t is Map) Map<String, dynamic>.from(t),
-      ];
-    } catch (_) {
-      // 协议错误或超时：当作没有可用工具，不让异常穿透到聊天链路。
-      return const <Map<String, dynamic>>[];
-    }
-  }
+  Future<List<Map<String, dynamic>>> listMcpTools({String? agentId}) async =>
+      [for (final spec in _registry.tools)
+        if (agentId != null && spec.source == OxToolSource.mcp && (_mcp?.available(spec, agentId) ?? false))
+          spec.toJson()];
 
   /// 执行一次工具调用。
   ///
@@ -158,7 +138,12 @@ class OxToolExecutor {
       );
     }
 
-    if (_registry.needsConfirmation(toolName) && !confirmed) {
+    if (spec.source == OxToolSource.mcp && (context == null || !(_mcp?.available(spec, context.agentId) ?? false))) {
+      const reason = '此 Agent 没有可用的 MCP 连接';
+      return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: reason, deniedReason: reason);
+    }
+
+    if ((spec.source == OxToolSource.mcp || _registry.needsConfirmation(toolName)) && !confirmed) {
       return OxToolExecutionResult(
         callId: callId,
         toolName: toolName,
@@ -179,7 +164,7 @@ class OxToolExecutor {
     final handler = spec.source == OxToolSource.operit
         ? (Map<String, dynamic> args, OxToolContext? _) => _operit!(spec, args)
         : _handlers[toolName];
-    if (handler != null) {
+    if (handler != null && spec.source != OxToolSource.mcp) {
       try {
         final out = await handler(arguments, context);
         return OxToolExecutionResult(
@@ -198,76 +183,15 @@ class OxToolExecutor {
       }
     }
 
-    final mcp = _mcp;
-    if (mcp == null || mcp.status != OxMcpProcessStatus.running) {
-      return OxToolExecutionResult(
-        callId: callId,
-        toolName: toolName,
-        ok: false,
-        error: '工具 $toolName 没有可用执行通道（MCP 未连接）',
-      );
+    if (spec.source != OxToolSource.mcp) {
+      return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: '工具 $toolName 没有可用执行通道');
     }
-
     try {
-      final resp = await mcp.sendRequest(
-        'tools/call',
-        params: <String, dynamic>{
-          'name': toolName,
-          'arguments': arguments,
-        },
-        timeout: const Duration(seconds: 30),
-      );
-      final err = resp['error'];
-      if (err is Map) {
-        return OxToolExecutionResult(
-          callId: callId,
-          toolName: toolName,
-          ok: false,
-          error: err['message']?.toString() ?? 'MCP 返回错误',
-        );
-      }
-      final result = resp['result'];
-      return OxToolExecutionResult(
-        callId: callId,
-        toolName: toolName,
-        ok: true,
-        output: _flattenMcpContent(result),
-      );
+      final result = await _mcp!.call(spec, arguments, context!.agentId);
+      return OxToolExecutionResult(callId: callId, toolName: toolName, ok: !result.isError,
+        output: result.isError ? '' : result.content, error: result.isError ? 'MCP 工具报告错误：${result.content}' : '');
     } catch (e) {
-      return OxToolExecutionResult(
-        callId: callId,
-        toolName: toolName,
-        ok: false,
-        error: 'MCP 调用失败：$e',
-      );
+      return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: 'MCP 调用失败：$e');
     }
-  }
-
-  /// 把 MCP 的 content 数组压成纯文本。
-  ///
-  /// MCP 结果形状是 `{content: [{type: 'text', text: '...'}, ...]}`；
-  /// 非文本块保留类型标记，不静默丢弃。
-  String _flattenMcpContent(dynamic result) {
-    if (result == null) return '';
-    if (result is String) return result;
-    if (result is! Map) return jsonEncode(result);
-    final content = result['content'];
-    if (content is! List) {
-      return jsonEncode(result);
-    }
-    final parts = <String>[];
-    for (final block in content) {
-      if (block is Map) {
-        final type = block['type']?.toString() ?? '';
-        if (type == 'text') {
-          parts.add(block['text']?.toString() ?? '');
-        } else {
-          parts.add('[$type] ${jsonEncode(block)}');
-        }
-      } else {
-        parts.add(block.toString());
-      }
-    }
-    return parts.join('\n');
   }
 }

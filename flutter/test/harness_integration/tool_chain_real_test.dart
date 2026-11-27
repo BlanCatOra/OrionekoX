@@ -6,6 +6,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 
 void main() {
@@ -60,18 +61,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('MCP 来源工具归到 MCP 与技能分类', (tester) async {
+  testWidgets('MCP 分类展示当前 Agent 的实际清单，手工登记同服务器标识不能伪造工具', (tester) async {
+    final cfg = OxMcpServerConfig(
+      id: 'calendar',
+      name: '公历',
+      command: 'python3',
+      arguments: [
+        File('test/fixtures/mcp/calendar_server.py').absolute.path,
+        'modern',
+        '${dir.path}/events',
+      ],
+      agentIds: {providers.currentAgentId},
+    );
+    await tester.runAsync(() async {
+      expect(await providers.saveMcpServer(cfg, approveLaunch: true), isTrue);
+      expect(await providers.mcpChatTools.connect(cfg.id), isTrue);
+    });
     providers.toolRegistry.upsert(
       const OxToolSpec(
-        name: 'mcp_tool',
-        description: '来自 MCP',
+        name: 'invented_weekday',
+        remoteName: 'invented_weekday',
+        server: 'calendar',
+        description: '未由服务器声明',
         source: OxToolSource.mcp,
       ),
     );
     await pump(tester, ToolExecutionChainPage(providers: providers));
     await tester.tap(find.text('MCP 与技能'));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('mcp_tool'), findsOneWidget);
+    expect(find.text('公历 · weekday'), findsOneWidget);
+    expect(find.text('公历 · edition'), findsOneWidget);
+    expect(find.textContaining('invented_weekday'), findsNothing);
   });
 
   testWidgets('未传 providers 时显示诚实空态无假工具', (tester) async {

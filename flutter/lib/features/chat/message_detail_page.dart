@@ -312,7 +312,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                   Builder(
                     builder: (_) {
                       final trace = msg.toolChain[i];
-                      final pres = OxToolPresentation.resolve(trace.toolName);
+                      final pres = OxToolPresentation.forTrace(trace);
                       final outcome = trace.resolvedOutcome;
                       final dur = trace.durationMs > 0
                           ? ' · ${trace.durationMs}ms'
@@ -333,7 +333,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                             color: oxToolOutcomeColor(outcome, c),
                           ),
                         ),
-                        title: '${pres.title}（${trace.toolName}）$dur',
+                        title: '${pres.detailTitle(trace.toolName)}$dur',
                         subtitle: trace.outputSummary.isEmpty
                             ? (trace.argsSummary.isEmpty
                                 ? '尚无输出摘要'

@@ -113,6 +113,21 @@ class OxContainerRuntime internal constructor(
                 call.argument<Number>("owner")?.toLong()?.let(diagnosticRequests::cancel)
                 result.success(null)
             }
+            "prepareMcpStdio" -> {
+                val command = call.argument<String>("command")
+                val arguments = call.argument<List<String>>("arguments") ?: emptyList()
+                if (released.get() || !isRootfsReady() || !isProotAvailable()) {
+                    result.error("UBUNTU_UNAVAILABLE", "请先在设置中安装 Ubuntu 容器", null)
+                } else if (command.isNullOrBlank()) {
+                    result.error("MISSING_COMMAND", "请填写 Ubuntu 中的服务器程序", null)
+                } else {
+                    val builder = harnessProcessBuilder(listOf("/usr/bin/env", "--", command) + arguments)
+                    val runtimeKeys = setOf("PATH", "HOME", "TERM", "LANG", "TMPDIR", "LD_LIBRARY_PATH",
+                        "PROOT_LOADER", "PROOT_LOADER_32", "PROOT_TMP_DIR", "PROOT_NO_SECCOMP")
+                    result.success(mapOf("command" to builder.command(), "environment" to
+                        builder.environment().filterKeys { it in runtimeKeys }))
+                }
+            }
             "ensureHarnessBridge" -> Thread {
                 val outcome = when {
                     released.get() -> mapOf("error" to "容器运行时已释放")

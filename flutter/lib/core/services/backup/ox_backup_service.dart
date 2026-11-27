@@ -80,6 +80,9 @@ class OxBackupService {
   /// 设备绑定密文绝不解封为明文导出；若状态中存在未封装明文凭据，导出时一律剥离。
   Map<String, dynamic> exportSnapshot(OxBackupScope scope, {String agentId = ''}) {
     final state = OxStateSecretCodec.sanitizeForBackupExport(readState());
+    if (state['mcpServers'] case final List servers) {
+      state['mcpServers'] = [for (final s in servers.whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')];
+    }
     if (scope != OxBackupScope.settingsOnly) {
       if (readMemory != null) state['memoryStore'] = readMemory!();
       final agents = state['agents'];
@@ -229,7 +232,9 @@ class OxBackupService {
     }
     for (final entry in data.entries) {
       final key = entry.key.toString();
-      final incoming = entry.value;
+      final incoming = key == 'mcpServers' && entry.value is List
+          ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]
+          : entry.value;
       merged[key] = _mergeValue(merged[key], incoming, <String>[key]);
     }
     return (
@@ -350,6 +355,10 @@ class OxBackupService {
           merged[key] = existing[key];
         }
       }
+    }
+    if (collection == 'mcpServers' &&
+        (incoming['command'] != existing['command'] || jsonEncode(incoming['arguments'] ?? []) != jsonEncode(existing['arguments'] ?? []))) {
+      return merged..remove('headers')..remove('env');
     }
     final secretKeys = switch (collection) {
       'providers' => const <String>['apiKey', 'customHeaders'],

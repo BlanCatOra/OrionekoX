@@ -52,6 +52,7 @@ class OxToolSpec {
     this.permissions = const <String>[],
     this.server = '',
     this.packageName = '',
+    this.remoteName = '',
     this.inputSchema = const <String, dynamic>{},
   });
 
@@ -60,15 +61,24 @@ class OxToolSpec {
 
   /// Operit 的界面名称使用原始导出名，调用与诊断仍使用 [name]。
   String get displayName {
+    if (source == OxToolSource.mcp && remoteName.isNotEmpty) return remoteName;
     if (source != OxToolSource.operit) return name;
     final binding = server.split(':');
     return binding.length < 3 ? name : binding.skip(2).join(':');
   }
 
   final String packageName;
+  final String remoteName;
+
+  String get mcpLabel => source == OxToolSource.mcp && remoteName.isNotEmpty
+      ? [if (packageName.isNotEmpty) packageName, remoteName].join(' · ')
+      : '';
 
   /// Agent 的 Operit 工具偏好以包和导出名称为准，调用名称仍绑定已安装版本。
   String get agentPreferenceKey {
+    if (source == OxToolSource.mcp && remoteName.isNotEmpty) {
+      return 'mcp:${jsonEncode([server, remoteName])}';
+    }
     if (source != OxToolSource.operit) return name;
     final packageEnd = server.indexOf(':');
     if (packageEnd <= 0) return name;
@@ -155,6 +165,7 @@ class OxToolSpec {
     List<String>? permissions,
     String? server,
     String? packageName,
+    String? remoteName,
     Map<String, dynamic>? inputSchema,
   }) {
     return OxToolSpec(
@@ -166,6 +177,7 @@ class OxToolSpec {
       permissions: permissions ?? this.permissions,
       server: server ?? this.server,
       packageName: packageName ?? this.packageName,
+      remoteName: remoteName ?? this.remoteName,
       inputSchema: inputSchema ?? this.inputSchema,
     );
   }
@@ -178,6 +190,7 @@ class OxToolSpec {
     'enabled': enabled,
     'permissions': permissions,
     'server': server,
+    if (remoteName.isNotEmpty) 'remoteName': remoteName,
     if (packageName.isNotEmpty) 'packageName': packageName,
     if (inputSchema.isNotEmpty) 'inputSchema': _copyJsonMap(inputSchema),
   };
@@ -196,6 +209,7 @@ class OxToolSpec {
               .toList() ??
           const <String>[],
       server: json['server']?.toString() ?? '',
+      remoteName: json['remoteName']?.toString() ?? '',
       packageName: json['packageName']?.toString() ?? '',
       inputSchema: rawSchema is Map
           ? _copyJsonMap(rawSchema)
@@ -263,7 +277,8 @@ class OxToolRegistry {
   void setPolicy(String name, OxToolPolicy policy) {
     final existing = _tools[name];
     if (existing == null) return;
-    _tools[name] = existing.copyWith(policy: policy);
+    _tools[name] = existing.copyWith(policy: existing.source == OxToolSource.mcp && policy == OxToolPolicy.auto
+        ? OxToolPolicy.ask : policy);
   }
 
   /// 设置启用状态。
@@ -288,7 +303,7 @@ class OxToolRegistry {
   bool needsConfirmation(String name) {
     final tool = _tools[name];
     if (tool == null) return true;
-    return tool.policy == OxToolPolicy.ask;
+    return tool.source == OxToolSource.mcp || tool.policy == OxToolPolicy.ask;
   }
 
   /// 序列化为可持久化的结构。

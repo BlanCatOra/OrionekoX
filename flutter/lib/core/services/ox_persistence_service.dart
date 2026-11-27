@@ -688,12 +688,24 @@ class OxPersistenceService {
     return _enqueueSerial<OxVaultImportResult>(() async {
       await _unlockAndMigrateOnDisk();
 
-      final incomingSlots = OxStateSecretCodec.extractSlots(snapshot);
+      final deletedSlots = <String>{};
+      final previousServers = _committedLogicalBase['mcpServers'], incomingServers = snapshot['mcpServers'];
+      if (previousServers is List && incomingServers is List) {
+        final old = {for (final s in previousServers.whereType<Map>()) s['id']: s};
+        for (final s in incomingServers.whereType<Map>()) {
+          final previous = old[s['id']];
+          if (previous != null && (s['command'] != previous['command'] ||
+              jsonEncode(s['arguments'] ?? []) != jsonEncode(previous['arguments'] ?? []))) {
+            deletedSlots.addAll(OxStateSecretCodec.slotsForMcpServer(s['id'].toString()));
+          }
+        }
+      }
+      final incomingSlots = OxStateSecretCodec.extractSlots(snapshot)..removeWhere((key, _) => deletedSlots.contains(key));
       final wrappedToVerify = <String, String>{};
       final plainToWrap = <String, String>{};
 
       for (final entry in _legacyUnmigratedOnDisk.entries) {
-        if (entry.value.isNotEmpty) {
+        if (!deletedSlots.contains(entry.key) && entry.value.isNotEmpty) {
           plainToWrap[entry.key] = entry.value;
         }
       }
@@ -735,8 +747,8 @@ class OxPersistenceService {
         }
       }
 
-      final nextCommitted = Map<String, String>.of(_committedWrapped);
-      final nextUnlocked = Map<String, String>.of(_unlockedSecrets);
+      final nextCommitted = Map<String, String>.of(_committedWrapped)..removeWhere((key, _) => deletedSlots.contains(key));
+      final nextUnlocked = Map<String, String>.of(_unlockedSecrets)..removeWhere((key, _) => deletedSlots.contains(key));
 
       for (final entry in incomingSlots.entries) {
         final slot = entry.key;
@@ -769,6 +781,15 @@ class OxPersistenceService {
         resolveDiskValue: (slot, _) => nextCommitted[slot] ?? '',
       );
       await _writeAtomicAsync(diskState);
+      for (final slot in deletedSlots) {
+        _wrappedCache.remove(slot);
+        _legacyUnmigratedOnDisk.remove(slot);
+        _sessionUnpersistedSecrets.remove(slot);
+        _slotWrapPending.remove(slot);
+        _corruptedSlots.remove(slot);
+        _pendingUnlockSlots.remove(slot);
+        _slotRevision[slot] = importRev;
+      }
 
       _committedWrapped
         ..clear()

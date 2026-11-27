@@ -3,6 +3,8 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'ox_tool_call_card.dart';
+
 class ChatToolChainCard extends StatelessWidget {
   const ChatToolChainCard({
     super.key,
@@ -55,15 +57,15 @@ class ChatToolChainCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '${tc.toolName} (${tc.durationMs}ms)',
+                      '${OxToolPresentation.forTrace(tc).title} (${tc.durationMs}ms)',
                       style: t.typography.mono,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   OxBadge(
-                    label: tc.success ? 'OK' : 'FAIL',
-                    tone: tc.success ? OxBadgeTone.success : OxBadgeTone.danger,
+                    label: tc.resolvedOutcome.label,
+                    tone: oxToolOutcomeTone(tc.resolvedOutcome),
                   ),
                 ],
               ),

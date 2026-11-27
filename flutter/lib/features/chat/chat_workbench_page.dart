@@ -3849,7 +3849,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 for (final tc in m.toolChain)
                   Builder(
                     builder: (_) {
-                      final pres = OxToolPresentation.resolve(tc.toolName);
+                      final pres = OxToolPresentation.forTrace(tc);
                       final status = tc.resolvedOutcome;
                       return Container(
                         width: double.infinity,
@@ -3877,7 +3877,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${pres.title}（${tc.toolName}）${tc.durationMs > 0 ? ' · ${tc.durationMs}ms' : ''}',
+                                    '${pres.detailTitle(tc.toolName)}${tc.durationMs > 0 ? ' · ${tc.durationMs}ms' : ''}',
                                     style: t.typography.body.copyWith(
                                       fontWeight: FontWeight.w600,
                                     ),

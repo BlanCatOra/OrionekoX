@@ -18,9 +18,9 @@ enum PaperMessageKind {
   systemEvent,
 }
 
-enum PaperToolStatus { running, success, failed, pendingApproval }
+enum PaperToolStatus { running, queued, success, failed, pendingApproval, unconfirmed, late, cancelled, rejected, timeout }
 
-enum PaperApprovalState { pending, approved, rejected }
+enum PaperApprovalState { pending, approved, rejected, timeout }
 
 @immutable
 class PaperChatMessage {
@@ -267,6 +267,17 @@ class _PaperInkChatPageState extends State<PaperInkChatPage> {
   }
 
   void _handleApproval(String messageId, bool approved) {
+    final runtime = widget.runtime;
+    if (runtime != null) {
+      const suffix = '__approval';
+      if (messageId.endsWith(suffix)) {
+        runtime.resolveApproval(
+          messageId.substring(0, messageId.length - suffix.length),
+          approved ? OxApprovalStatus.approved : OxApprovalStatus.rejected,
+        );
+      }
+      return;
+    }
     setState(() {
       _messages = _messages.map((m) {
         if (m.id != messageId) return m;

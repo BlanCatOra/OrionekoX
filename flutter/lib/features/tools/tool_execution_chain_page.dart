@@ -162,7 +162,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     if (p == null) return;
     p.setToolPermissionMode(mode);
     final reg = p.toolRegistry;
-    final tools = reg.tools.where((spec) => spec.source != OxToolSource.operit);
+    final tools = reg.tools.where((spec) => spec.source != OxToolSource.operit && spec.source != OxToolSource.mcp);
     if (mode == OxToolPermissionMode.readOnly) {
       for (final spec in tools) {
         final isRead = spec.name.contains('read') ||
@@ -342,7 +342,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
             Builder(
               builder: (_) {
                 final spec = tools[i];
-                final pres = OxToolPresentation.resolve(spec.name);
+                final pres = OxToolPresentation.resolve(spec.name, mcpLabel: spec.mcpLabel);
                 final isOn = spec.enabled && spec.policy != OxToolPolicy.deny;
                 return OxCard(
                   child: Column(
@@ -390,7 +390,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                                         )
                                       : t.typography.cardTitle,
                                 ),
-                                if (pres.title != spec.name) ...[
+                                if (pres.showIdentifier(spec.name)) ...[
                                   const SizedBox(height: 2),
                                   Text(
                                     spec.name,
@@ -407,7 +407,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                           const SizedBox(width: 8),
                           OxSwitch(
                             value: isOn,
-                            semanticLabel: spec.name,
+                            semanticLabel: pres.title,
                             onChanged: (v) => _toggleTool(spec, v),
                           ),
                         ],
@@ -421,10 +421,11 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                       OxChoiceChipGroup<OxToolPolicy>(
                         scrollable: false,
                         compact: true,
-                        items: const <OxSegmentItem<OxToolPolicy>>[
-                          OxSegmentItem(value: OxToolPolicy.auto, label: '自动允许'),
-                          OxSegmentItem(value: OxToolPolicy.ask, label: '执行前询问'),
-                          OxSegmentItem(value: OxToolPolicy.deny, label: '禁止'),
+                        items: <OxSegmentItem<OxToolPolicy>>[
+                          if (spec.source != OxToolSource.mcp)
+                            const OxSegmentItem(value: OxToolPolicy.auto, label: '自动允许'),
+                          const OxSegmentItem(value: OxToolPolicy.ask, label: '执行前询问'),
+                          const OxSegmentItem(value: OxToolPolicy.deny, label: '禁止'),
                         ],
                         selectedValue:
                             spec.enabled ? spec.policy : OxToolPolicy.deny,
@@ -702,7 +703,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     final sp = t.spacing;
     final packagesFuture = _operitPackages ??= widget.providers?.operitChatTools?.listPackages();
     final mcpCount = widget.providers?.mcpServers.length ?? 0;
-    final mcpTools = widget.providers?.toolRegistry.tools
+    final providers = widget.providers;
+    final mcpTools = providers?.registeredForAgent(providers.currentAgentId)
             .where((tool) => tool.source == OxToolSource.mcp)
             .toList() ??
         const <OxToolSpec>[];
@@ -803,7 +805,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          mcpTools[i].name,
+                          [mcpTools[i].packageName, mcpTools[i].displayName].where((s) => s.isNotEmpty).join(' · '),
                           style: t.typography.mono.copyWith(
                             fontWeight: FontWeight.w600,
                             color: t.colors.contentPrimary,
@@ -822,7 +824,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                   OxSwitch(
                     value: mcpTools[i].enabled &&
                         mcpTools[i].policy != OxToolPolicy.deny,
-                    semanticLabel: mcpTools[i].name,
+                    semanticLabel: mcpTools[i].displayName,
                     onChanged: (v) => _toggleTool(mcpTools[i], v),
                   ),
                 ],
@@ -856,7 +858,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           Builder(
             builder: (_) {
               final log = logs[i];
-              final pres = OxToolPresentation.resolve(log.toolName);
+              final pres = OxToolPresentation.forTrace(log);
               final c = t.colors;
               final outcome = log.resolvedOutcome;
               final statusColor = oxToolOutcomeColor(outcome, c);
@@ -898,7 +900,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                                         fontWeight: FontWeight.w600,
                                       ),
                               ),
-                              if (pres.title != log.toolName)
+                              if (pres.showIdentifier(log.toolName))
                                 Text(
                                   log.toolName,
                                   maxLines: 1,

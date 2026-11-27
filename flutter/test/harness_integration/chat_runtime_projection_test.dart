@@ -92,6 +92,36 @@ void main() {
   });
 
   group('投影：工具卡', () {
+    test('流式、等审批和冷启动使用工具各自的状态与名称', () {
+      final completed = tool(name: 'ready', output: 'saved');
+      final held = OxToolCallTrace(
+        id: 'call', callId: 'wire', toolName: 'mcp_weekday_0123456789abcdef01234567',
+        mcpLabel: '公历 · weekday', argsSummary: '{"day":"2024-02-29"}',
+        outputSummary: '', durationMs: 0, success: false, outcome: OxToolCallOutcome.pending,
+      );
+      final queued = tool(name: 'next', success: false);
+      final live = msg(id: 'm', approval: OxApprovalStatus.pending, tools: [completed, held, queued]);
+      final active = projectRuntimeMessages([live]);
+      expect(active[1].toolStatus, PaperToolStatus.pendingApproval);
+      expect(active[1].toolName, '公历 · weekday');
+      expect(active[2].toolStatus, PaperToolStatus.queued);
+      expect(active.last.approvalCommand, held.argsSummary);
+      final restored = OxChatMessage.fromJson(live.toJson());
+      expect(restored.toolChain.map((t) => t.resolvedOutcome), [
+        OxToolCallOutcome.success, OxToolCallOutcome.timeout, OxToolCallOutcome.unconfirmed,
+      ]);
+      expect(restored.toolChain[0].outputSummary, 'saved');
+      expect(restored.toolChain[1].callId, 'wire');
+      expect(restored.toolChain[1].argsSummary, held.argsSummary);
+      final after = projectRuntimeMessages([restored]);
+      expect(after[1].toolStatus, PaperToolStatus.timeout);
+      expect(after[2].toolStatus, PaperToolStatus.unconfirmed);
+      expect(after.last.approvalState, PaperApprovalState.timeout);
+      final old = OxToolCallTrace.fromJson({...held.toJson(), 'mcpLabel': 42});
+      expect(projectRuntimeMessages([msg(id: 'old', tools: [old])]).single.toolName, 'weekday');
+      expect(OxChatMessage.fromJson({...live.toJson(), 'approvalStatus': 'unknown'}).approvalStatus, isNull);
+    });
+
     test('成功的工具调用投影为 toolCall', () {
       final out = projectRuntimeMessages([
         msg(id: 'm1', tools: [tool(name: 'read_file', args: 'a.txt', output: '内容')]),
@@ -104,7 +134,7 @@ void main() {
 
     test('失败的工具调用投影为 toolResult 且状态 failed', () {
       final out = projectRuntimeMessages([
-        msg(id: 'm1', tools: [tool(name: 'run', success: false)]),
+        msg(id: 'm1', tools: [tool(name: 'run', success: false, isError: true)]),
       ]);
       expect(out.single.kind, PaperMessageKind.toolResult);
       expect(out.single.toolStatus, PaperToolStatus.failed);
@@ -159,11 +189,11 @@ void main() {
       expect(r.approvalState, PaperApprovalState.rejected);
     });
 
-    test('timeout 归为 rejected（不再等待）', () {
+    test('已过期的审批显示超时终态', () {
       final out = projectRuntimeMessages([
         msg(id: 'm1', text: 'x', approval: OxApprovalStatus.timeout),
       ]).firstWhere((e) => e.kind == PaperMessageKind.approval);
-      expect(out.approvalState, PaperApprovalState.rejected);
+      expect(out.approvalState, PaperApprovalState.timeout);
     });
   });
 
