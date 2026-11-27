@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
 /// 统一列表行控件：语义令牌着色、150ms 微交互反馈、标准长按菜单回调与危险操作高亮。
@@ -154,6 +155,14 @@ class _OxListTileState extends State<OxListTile> {
       ),
     );
 
+    void activate() {
+      OxHaptics.trigger(
+        widget.destructive ? OxHapticKind.danger : OxHapticKind.tap,
+        enabled: motion.hapticsEnabled,
+      );
+      widget.onTap?.call();
+    }
+
     final Widget wrapped = !hasTap
         ? rowContent
         : GestureDetector(
@@ -162,21 +171,11 @@ class _OxListTileState extends State<OxListTile> {
             onTapUp: (_) => setState(() => _pressed = false),
             onTapCancel: () => setState(() => _pressed = false),
             onLongPress: widget.onLongPress,
-            onTap: widget.onTap == null
-                ? null
-                : () {
-                    OxHaptics.trigger(
-                      widget.destructive
-                          ? OxHapticKind.danger
-                          : OxHapticKind.tap,
-                      enabled: motion.hapticsEnabled,
-                    );
-                    widget.onTap?.call();
-                  },
+            onTap: widget.onTap == null ? null : activate,
             child: rowContent,
           );
 
-    return Semantics(
+    final control = Semantics(
       button: widget.onTap != null,
       selected: widget.selected,
       explicitChildNodes: widget.trailing != null,
@@ -185,5 +184,8 @@ class _OxListTileState extends State<OxListTile> {
           : '${widget.title}，${widget.subtitle}',
       child: wrapped,
     );
+    return widget.onTap == null
+        ? control
+        : OxKeyboardAction(onActivate: activate, child: control);
   }
 }

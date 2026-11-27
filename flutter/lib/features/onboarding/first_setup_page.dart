@@ -4,6 +4,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_first_setup_progress.dart';
+import 'package:orionekox/features/onboarding/onboarding_step_transition.dart';
 import 'package:orionekox/features/onboarding/variants/paper_ink/onboarding_page.dart';
 
 class FirstSetupPage extends StatefulWidget {
@@ -50,21 +51,32 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    if (_configuring) {
-      return PaperInkOnboardingPage(
-        providers: widget.providers,
-        initialSnapshot: _initialSnapshot,
-        onPersist: (value) => _remember(OxFirstSetupProgress.fromJson(value)),
-        onSkip: _finish,
-        onComplete: (_) => _finish(),
-        saveError: _error,
-        onReturnToWelcome: () {
-          _initialSnapshot = null;
-          _configuring = false;
-          _remember(null);
-        },
-      );
-    }
+    return ColoredBox(
+      color: t.colors.canvas,
+      child: OnboardingStepTransition(
+        step: _configuring ? 1 : 0,
+        child: _configuring
+            ? PaperInkOnboardingPage(
+                providers: widget.providers,
+                initialSnapshot: _initialSnapshot,
+                onPersist: (value) =>
+                    _remember(OxFirstSetupProgress.fromJson(value)),
+                onSkip: _finish,
+                onComplete: (_) => _finish(),
+                saveError: _error,
+                onReturnToWelcome: () {
+                  _initialSnapshot = null;
+                  _configuring = false;
+                  _remember(null);
+                },
+              )
+            : _welcome(context),
+      ),
+    );
+  }
+
+  Widget _welcome(BuildContext context) {
+    final t = OxThemeScope.of(context);
     return Scaffold(
       backgroundColor: t.colors.canvas,
       body: SafeArea(

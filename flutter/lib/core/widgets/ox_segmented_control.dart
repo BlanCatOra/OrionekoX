@@ -4,6 +4,7 @@ import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
 /// 分段控件单项定义。
@@ -128,7 +129,7 @@ class OxSegmentedControl<T> extends StatelessWidget {
           child: Container(
             width: totalWidth,
             height: visualTrackH + trackPad * 2 + borderW * 2,
-            padding: const EdgeInsets.all(trackPad),
+            padding: const EdgeInsets.symmetric(horizontal: trackPad),
             decoration: BoxDecoration(
               color: isDark
                   ? c.surfaceMuted
@@ -149,8 +150,8 @@ class OxSegmentedControl<T> extends StatelessWidget {
                   builder: (context, span) {
                     return Positioned(
                       left: span.start,
-                      top: 0,
-                      bottom: 0,
+                      top: trackPad,
+                      bottom: trackPad,
                       width: span.extent,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -238,10 +239,11 @@ class _SegmentSlotButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    return Semantics(
+    final control = Semantics(
       button: true,
       selected: selected,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -282,6 +284,7 @@ class _SegmentSlotButton extends StatelessWidget {
         ),
       ),
     );
+    return OxKeyboardAction(onActivate: onTap, child: control);
   }
 }
 
@@ -520,23 +523,23 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
         ? (isDark ? c.accentOn : c.surface)
         : c.contentPrimary;
 
-    return Semantics(
+    void press() {
+      OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
+      widget.onTap();
+    }
+
+    final control = Semantics(
       button: true,
       selected: widget.selected,
       label: widget.label,
+      onTap: press,
       child: ExcludeSemantics(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: (_) => _pressDown(motion),
           onTapUp: (_) => _release(motion),
           onTapCancel: () => _release(motion),
-          onTap: () {
-            OxHaptics.trigger(
-              OxHapticKind.select,
-              enabled: motion.hapticsEnabled,
-            );
-            widget.onTap();
-          },
+          onTap: press,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44.0),
             child: Center(
@@ -601,5 +604,6 @@ class _ChoiceChipItemState extends State<_ChoiceChipItem>
         ),
       ),
     );
+    return OxKeyboardAction(onActivate: press, child: control);
   }
 }

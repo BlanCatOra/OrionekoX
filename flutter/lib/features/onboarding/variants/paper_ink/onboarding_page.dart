@@ -14,6 +14,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/onboarding/onboarding_state.dart';
+import 'package:orionekox/features/onboarding/onboarding_step_transition.dart';
 
 class PaperInkOnboardingPage extends StatefulWidget {
   const PaperInkOnboardingPage({
@@ -124,23 +125,36 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                       fillColor: c.accent,
                     ),
                   ),
-                  if (draft.resumedFromDisk) _buildResumeBanner(t),
+                  OxCollapsible(
+                    expanded: draft.resumedFromDisk,
+                    child: ExcludeSemantics(
+                      excluding: !draft.resumedFromDisk,
+                      child: _buildResumeBanner(t),
+                    ),
+                  ),
                   Expanded(
-                    child: ListView(
-                      key: ValueKey(draft.currentStep),
-                      padding: EdgeInsets.all(sp.pageHorizontal),
-                      children: [
-                        _buildStepBody(t, draft),
-                        if (widget.saveError != null)
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              widget.saveError!,
-                              style: t.typography.body,
+                    child: OnboardingStepTransition(
+                      step: draft.currentStep.index,
+                      onBack:
+                          _controller.canGoBack ||
+                              widget.onReturnToWelcome != null
+                          ? _back
+                          : null,
+                      child: ListView(
+                        padding: EdgeInsets.all(sp.pageHorizontal),
+                        children: [
+                          _buildStepBody(t, draft),
+                          if (widget.saveError != null)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                widget.saveError!,
+                                style: t.typography.body,
+                              ),
                             ),
-                          ),
-                        SizedBox(height: sp.xl),
-                      ],
+                          SizedBox(height: sp.xl),
+                        ],
+                      ),
                     ),
                   ),
                   _buildBottomBar(t, draft),
@@ -438,7 +452,6 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
   Widget _buildConnectionSettings(OxThemeTokens t, OnboardingDraft draft) {
     final providers = widget.providers!;
     final sp = t.spacing;
-    final current = providers.activeProvider;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -463,6 +476,24 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           ),
           SizedBox(height: sp.md),
         ],
+        OnboardingStepTransition(
+          step: draft.lanModelApi ? 1 : 0,
+          child: _connectionActions(t, draft, providers),
+        ),
+      ],
+    );
+  }
+
+  Widget _connectionActions(
+    OxThemeTokens t,
+    OnboardingDraft draft,
+    OxAppProviders providers,
+  ) {
+    final sp = t.spacing;
+    final current = providers.activeProvider;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         if (draft.usesModelApi) ...[
           OxCard(
             padding: EdgeInsets.zero,
@@ -733,26 +764,29 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
       label: title,
       checked: checked,
       onTap: onToggle,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onToggle,
-        child: Container(
-          padding: EdgeInsets.all(sp.cardPadding),
-          decoration: BoxDecoration(
-            color: checked ? c.accentSoft : c.surfaceElevated,
-            borderRadius: t.radius.cardBorderRadius,
-            border: Border.all(color: checked ? c.accent : c.border),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                checked ? Icons.check_box : Icons.check_box_outline_blank,
-                size: 20,
-                color: checked ? c.accent : c.inkMuted,
-              ),
-              SizedBox(width: sp.sm),
-              Expanded(child: Text(title, style: t.typography.body)),
-            ],
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onToggle,
+          borderRadius: t.radius.cardBorderRadius,
+          child: Ink(
+            padding: EdgeInsets.all(sp.cardPadding),
+            decoration: BoxDecoration(
+              color: checked ? c.accentSoft : c.surfaceElevated,
+              borderRadius: t.radius.cardBorderRadius,
+              border: Border.all(color: checked ? c.accent : c.border),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  checked ? Icons.check_box : Icons.check_box_outline_blank,
+                  size: 20,
+                  color: checked ? c.accent : c.inkMuted,
+                ),
+                SizedBox(width: sp.sm),
+                Expanded(child: Text(title, style: t.typography.body)),
+              ],
+            ),
           ),
         ),
       ),
@@ -778,44 +812,43 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
       checked: selected,
       inMutuallyExclusiveGroup: true,
       onTap: select,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
+      child: AnimatedContainer(
+        duration: OxMotionScope.of(context).scale(OxMotionSpec.microDuration),
+        curve: OxMotionSpec.microCurve,
+        decoration: BoxDecoration(
+          color: selected ? c.accentSoft : c.surface,
           borderRadius: t.radius.cardBorderRadius,
-          onTap: select,
-          child: Container(
-            padding: EdgeInsets.all(sp.cardPadding),
-            decoration: BoxDecoration(
-              color: selected ? c.accentSoft : c.surface,
-              borderRadius: t.radius.cardBorderRadius,
-              border: Border.all(color: selected ? c.accent : c.border),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  selected
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_off,
-                  size: 20,
-                  color: selected ? c.accent : c.inkMuted,
-                ),
-                SizedBox(width: sp.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: t.typography.cardTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      SizedBox(height: sp.xs),
-                      Text(subtitle, style: t.typography.bodyMuted),
-                    ],
+          border: Border.all(color: selected ? c.accent : c.border),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: t.radius.cardBorderRadius,
+            onTap: select,
+            child: Padding(
+              padding: EdgeInsets.all(sp.cardPadding),
+              child: Row(
+                children: [
+                  Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_off,
+                    size: 20,
+                    color: selected ? c.accent : c.inkMuted,
                   ),
-                ),
-              ],
+                  SizedBox(width: sp.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: t.typography.cardTitle),
+                        SizedBox(height: sp.xs),
+                        Text(subtitle, style: t.typography.bodyMuted),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

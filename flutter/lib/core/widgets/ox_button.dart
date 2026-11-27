@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_action_guard.dart';
 import 'package:orionekox/core/widgets/ox_chamfer.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
 enum OxButtonTone {
@@ -308,23 +309,27 @@ class _OxButtonState extends State<OxButton>
       ),
     );
 
+    final VoidCallback? activate = enabled ? () => _handleTap(motion) : null;
     return Semantics(
       container: true,
       button: true,
       enabled: enabled,
-      onTap: enabled ? () => _handleTap(motion) : null,
+      onTap: activate,
       label: widget.semanticLabel ?? widget.label,
       value: widget.busy ? '处理中' : null,
-      child: ExcludeSemantics(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: enabled ? (_) => _pressDown(motion) : null,
-          onTapUp: enabled ? (_) => _release(motion) : null,
-          onTapCancel: enabled ? () => _release(motion) : null,
-          onTap: enabled ? () => _handleTap(motion) : null,
-          child: widget.expanded
-              ? SizedBox(width: double.infinity, child: hitZone)
-              : hitZone,
+      child: OxKeyboardAction(
+        onActivate: activate,
+        child: ExcludeSemantics(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: enabled ? (_) => _pressDown(motion) : null,
+            onTapUp: enabled ? (_) => _release(motion) : null,
+            onTapCancel: enabled ? () => _release(motion) : null,
+            onTap: activate,
+            child: widget.expanded
+                ? SizedBox(width: double.infinity, child: hitZone)
+                : hitZone,
+          ),
         ),
       ),
     );
