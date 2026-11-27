@@ -79,7 +79,7 @@ class OxHarnessService {
         final cap = await _transport.nativeSessionRequest(config, 'capabilities', {}, call: call);
         if (cap['backend'] != config.harness || cap['state'] != 'available' ||
             cap['list'] != true || cap['load'] != true) {
-          throw OxHarnessException(oxNativeSessionNotice(cap['state']));
+          throw OxHarnessException(oxNativeSessionNotice(cap['state'], config.harness));
         }
       } else if (!oxNativeHandle(cursor)) {
         throw const FormatException();

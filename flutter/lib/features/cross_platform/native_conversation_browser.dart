@@ -8,10 +8,11 @@ class OxNativeConversationBrowser extends StatefulWidget {
   const OxNativeConversationBrowser({
     super.key,
     required this.agentId,
+    required this.cliName,
     required this.chat,
     required this.onBack,
   });
-  final String agentId;
+  final String agentId, cliName;
   final OxChatRuntimeController chat;
   final VoidCallback onBack;
   @override
@@ -111,6 +112,17 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
     super.dispose();
   }
 
+  String? _updatedAtLabel(String timestamp) {
+    final local = DateTime.tryParse(timestamp)?.toLocal();
+    if (local == null) return null;
+    final labels = MaterialLocalizations.of(context);
+    final time = labels.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return '${labels.formatMediumDate(local)} · $time';
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context), p = _preview, busy = _call != null;
@@ -126,7 +138,9 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
             children: [
               Expanded(
                 child: Text(
-                  p == null ? 'AGY 会话' : (p.title.isEmpty ? '会话预览' : p.title),
+                  p == null
+                      ? '${widget.cliName} 会话'
+                      : (p.title.isEmpty ? '会话预览' : p.title),
                   style: t.typography.sectionTitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -146,12 +160,15 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
             if (_loaded && _entries.isEmpty)
               Padding(
                 padding: EdgeInsets.symmetric(vertical: t.spacing.md),
-                child: Text('这个工作目录还没有 AGY 会话。', style: t.typography.body),
+                child: Text(
+                  '这个工作目录还没有 ${widget.cliName} 会话。',
+                  style: t.typography.body,
+                ),
               ),
             for (final e in _entries)
               OxListTile(
                 title: e.title.isEmpty ? e.id : e.title,
-                subtitle: e.updatedAt.isEmpty ? null : e.updatedAt,
+                subtitle: _updatedAtLabel(e.updatedAt),
                 onTap: busy ? null : () => _select(e),
               ),
             if (_next.isNotEmpty)
@@ -171,7 +188,7 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
               if (p.messages.length > 1) p.messages.last,
             ])
               OxListTile(
-                title: msg.isUser ? '用户' : 'AGY',
+                title: msg.isUser ? '用户' : widget.cliName,
                 subtitle: msg.text.characters.take(160).join(),
                 showChevron: false,
               ),

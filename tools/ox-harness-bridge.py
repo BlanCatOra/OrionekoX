@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import functools
 import hmac
 import http.client
 import hashlib
@@ -64,7 +65,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.24"
+BRIDGE_VERSION = "0.61.25"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -1758,6 +1759,10 @@ class ClientDisconnected(Exception):
     pass
 
 
+class RpcFrameLimit(ValueError):
+    pass
+
+
 class StdioRpcConnection:
     """Line-delimited RPC over a subprocess with a single turn deadline."""
 
@@ -1806,7 +1811,7 @@ class StdioRpcConnection:
             line_end = self.buffer.find(b"\n")
             if line_end >= 0:
                 if line_end > self.frame_limit:
-                    raise ValueError("Harness frame is too large")
+                    raise RpcFrameLimit("Harness frame is too large")
                 line = bytes(self.buffer[:line_end])
                 del self.buffer[:line_end + 1]
                 msg = json.loads(line)
@@ -1814,7 +1819,7 @@ class StdioRpcConnection:
                     raise ValueError("invalid Harness message")
                 return msg
             if len(self.buffer) > self.frame_limit:
-                raise ValueError("Harness frame is too large")
+                raise RpcFrameLimit("Harness frame is too large")
             wait = min(remaining, 0.5) if self.on_idle else remaining
             ready, _, _ = select.select([self.proc.stdout], [], [], wait)
             if not ready:
@@ -1948,7 +1953,7 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                 require_native_capabilities(sess.harness, hello)
                 connection.frame_limit = 8 * 1024 * 1024
                 try:
-                    find_native_row(connection, sess.cwd, sess.native)
+                    find_native_row(connection, sess.harness, sess.cwd, sess.native)
                 finally:
                     connection.frame_limit = MAX_BODY
             params["sessionId"] = sess.native
@@ -2109,6 +2114,7 @@ class CodexConnection(StdioRpcConnection):
     def __init__(self, binary, cwd, timeout, on_idle=None):
         super().__init__([binary, "app-server", "--listen", "stdio://"], cwd, timeout,
                          jsonrpc=False, on_idle=on_idle)
+        self.binary = binary
 
     def initialize(self):
         self.call("initialize", {
@@ -2118,6 +2124,22 @@ class CodexConnection(StdioRpcConnection):
 
     def open_thread(self, sess: Session) -> str:
         self.initialize()
+        if sess.native_adopted:
+            capability = codex_workspace_capabilities(self.binary)
+            require_workspace_capability(capability)
+            self.frame_limit = 8 * 1024 * 1024
+            try:
+                find_native_row(self, "codex", sess.cwd, sess.native)
+                before = codex_read_source(self, sess.cwd, sess.native, turns=False)
+                result = self.call("thread/resume", {"threadId": sess.native, "excludeTurns": True})
+                verified_codex_thread(result, sess.cwd, sess.native)
+                if (result.get("cwd") != sess.cwd or not before.get("model") or not before.get("modelProvider")
+                        or result.get("model") != before["model"] or result.get("modelProvider") != before["modelProvider"]):
+                    raise SessionOperationError(409, "native_settings_changed", "Codex could not restore the original workspace and model")
+                sess.model = codex_model_id(result["model"])
+                return sess.native
+            finally:
+                self.frame_limit = MAX_BODY
         params = {"cwd": sess.cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
         if sess.model:
             params["model"] = sess.model
@@ -2393,8 +2415,13 @@ def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int
                                "is_error": state in ("failed", "declined", "interrupted"),
                                "outcome": {"declined": "rejected", "interrupted": "cancelled"}.get(
                                    state, "failed" if state == "failed" else "success")}
+    except SessionOperationError as exc:
+        yield {"type": "error", "code": exc.code, "message": str(exc)}
     except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        yield {"type": "error", "message": clip(exc, 1000)}
+        if sess.native_adopted:
+            yield {"type": "error", "code": "native_cli_error", "message": "Codex could not continue this native session"}
+        else:
+            yield {"type": "error", "message": clip(exc, 1000)}
     finally:
         if connection:
             if active:
@@ -2850,35 +2877,113 @@ def native_capabilities(harness, hello):
 
 
 def require_native_capabilities(harness, hello):
-    state = native_capabilities(harness, hello)["state"]
+    require_workspace_capability(native_capabilities(harness, hello))
+
+
+def require_workspace_capability(capabilities):
+    state = capabilities["state"]
     if state != "available":
         raise SessionOperationError(409, "native_" + state, "workspace-scoped native history is unavailable")
 
 
-def native_list_page(connection, cwd, cursor):
+@functools.lru_cache(maxsize=4)
+def codex_workspace_schema(binary, identity):
+    # Some older servers silently ignore an unknown list filter. Inspect the installed
+    # executable's schema before allowing its first workspace history request.
+    with tempfile.TemporaryDirectory(prefix="ox-codex-schema-") as directory:
+        result = subprocess.run([binary, "app-server", "generate-json-schema", "--out", directory],
+                                cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=12, check=False)
+        if result.returncode:
+            return False, False, False
+        def schema(name):
+            file = Path(directory) / "v2" / (name + ".json")
+            if not file.is_file() or file.stat().st_size > 1024 * 1024:
+                return {}
+            value = json.loads(file.read_text())
+            return value if isinstance(value, dict) else {}
+
+        listing = set(schema("ThreadListParams").get("properties", {}))
+        lists = "cursor" in listing
+        load = {"threadId", "includeTurns"} <= set(schema("ThreadReadParams").get("properties", {}))
+        resume = {"threadId", "excludeTurns"} <= set(schema("ThreadResumeParams").get("properties", {}))
+        scoped = {"cwd", "sourceKinds", "currentAccountOnly", "archived", "modelProviders", "limit"} <= listing
+        for name in ("ThreadListResponse", "ThreadReadResponse"):
+            thread = schema(name).get("definitions", {}).get("Thread", {})
+            scoped = scoped and {"id", "cwd", "source", "ephemeral"} <= set(thread.get("properties", {}))
+        return lists, load, scoped and resume
+
+
+def codex_workspace_capabilities(binary):
+    stat = os.stat(binary)
+    try:
+        lists, load, scoped = codex_workspace_schema(
+            binary, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, int(time.monotonic() // 600)))
+    except subprocess.TimeoutExpired:
+        raise SessionOperationError(504, "native_timeout", "Codex protocol lookup timed out")
+    if not lists or not load:
+        state = "unsupported"
+    elif not scoped:
+        state = "unverified_scope"
+    else:
+        state = "available"
+    return {"state": state, "list": lists, "load": load}
+
+
+def codex_source_in_workspace(thread, cwd):
+    return (isinstance(thread, dict) and thread.get("cwd") == cwd
+            and thread.get("source") in ("cli", "exec") and thread.get("ephemeral") is False
+            and thread.get("parentThreadId") is None and thread.get("attachedToThreadId") is None
+            and thread.get("threadSource") in (None, "user") and thread.get("canAcceptDirectInput") is not False)
+
+
+def verified_codex_thread(reply, cwd, native):
+    thread = reply.get("thread")
+    if not codex_source_in_workspace(thread, cwd) or thread.get("id") != native:
+        raise SessionOperationError(409, "native_selection_changed", "Codex returned a different thread or workspace")
+    status = thread.get("status") or {}
+    if status.get("type") == "active":
+        raise SessionOperationError(409, "native_busy", "the native Codex thread is active")
+    return thread
+
+
+def codex_read_source(connection, cwd, native, *, turns):
+    reply = connection.call("thread/read", {"threadId": native, "includeTurns": turns})
+    return verified_codex_thread(reply, cwd, native)
+
+
+def native_list_page(connection, backend, cwd, cursor):
     params = {"cwd": cwd}
     if cursor:
         params["cursor"] = cursor
-    reply = connection.call("session/list", params)
-    records = reply.get("sessions")
+    if backend == "codex":
+        params.update(sourceKinds=["cli", "exec"], currentAccountOnly=True, archived=False, modelProviders=[], limit=25)
+        reply = connection.call("thread/list", params)
+        records = reply.get("data")
+    else:
+        reply = connection.call("session/list", params)
+        records = reply.get("sessions")
     following = reply.get("nextCursor")
     if (not isinstance(records, list) or len(records) > 16_384
             or (following is not None and (not isinstance(following, str) or len(following) > 2048))):
-        raise ValueError("invalid ACP session page")
+        raise ValueError("invalid native session page")
     rows = {}
     foreign = set()
     for item in records:
         if not isinstance(item, dict):
             continue
-        native = item.get("sessionId")
+        native = item.get("id" if backend == "codex" else "sessionId")
         if not isinstance(native, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}", native):
             continue
         # AGY can return other workspaces alongside the requested one.
-        if item.get("cwd") != cwd:
+        if item.get("cwd") != cwd or (backend == "codex" and not codex_source_in_workspace(item, cwd)):
             foreign.add(native)
             continue
-        title = item.get("title")
+        title = (item.get("name") or item.get("preview")) if backend == "codex" else item.get("title")
         updated = item.get("updatedAt")
+        if backend == "codex":
+            updated = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(updated))
+                       if type(updated) is int and 0 <= updated <= 253402300799 else "")
         title = " ".join(title[:300].split()) if isinstance(title, str) else ""
         rows[native] = {"native_session": native,
                         "title": "".join(char for char in title if char.isprintable()),
@@ -2889,14 +2994,14 @@ def native_list_page(connection, cwd, cursor):
     return rows, following or ""
 
 
-def native_pages(connection, cwd, start="", earlier=()):
+def native_pages(connection, backend, cwd, start="", earlier=()):
     seen = set(earlier)
     cursor = start
     for _ in range(32):
         if cursor in seen or len(seen) >= 32:
             break
         seen.add(cursor)
-        rows, following = native_list_page(connection, cwd, cursor)
+        rows, following = native_list_page(connection, backend, cwd, cursor)
         if following and following in seen:
             break
         yield cursor, rows, following
@@ -2906,15 +3011,15 @@ def native_pages(connection, cwd, start="", earlier=()):
     raise SessionOperationError(422, "native_list_limit", "the CLI returned too many or repeated pages")
 
 
-def find_native_row(connection, cwd, native):
-    for _, rows, _ in native_pages(connection, cwd):
+def find_native_row(connection, backend, cwd, native):
+    for _, rows, _ in native_pages(connection, backend, cwd):
         if native in rows:
             return rows[native]
     raise SessionOperationError(409, "native_selection_changed", "this session is no longer listed in this workspace")
 
 
 class NativeWorkspaceHandles:
-    """Keep ACP cursors and the workspace that issued each selection on the Host."""
+    """Keep native cursors and the workspace that issued each selection on the Host."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -2943,7 +3048,7 @@ class NativeWorkspaceHandles:
         start, previous, earlier = self.get(handle, "page", backend, cwd) if handle else ("", "", ())
         sessions = []
         seen = set()
-        for cursor, rows, following in native_pages(connection, cwd, start, earlier):
+        for cursor, rows, following in native_pages(connection, backend, cwd, start, earlier):
             if previous and previous not in rows:
                 raise SessionOperationError(409, "native_selection_changed", "the list changed, refresh it")
             for native, row in rows.items():
@@ -2971,6 +3076,61 @@ def native_current_model(opened):
         model = next((option.get("currentValue") for option in (opened.get("configOptions") or [])
                       if isinstance(option, dict) and option.get("category") == "model"), "")
     return model if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:-]{0,199}", model) else ""
+
+
+def codex_model_id(model):
+    if not isinstance(model, str) or len(model) > 200 or ":/" in model:
+        return ""
+    return model if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:-]*(?:/[A-Za-z0-9][A-Za-z0-9._+:-]*)*", model) else ""
+
+
+def codex_history(connection, cwd, row, *, adopting):
+    native = row["native_session"]
+    codex_read_source(connection, cwd, native, turns=False)
+    thread = codex_read_source(connection, cwd, native, turns=True)
+    turns = thread.get("turns")
+    if not isinstance(turns, list):
+        raise ValueError("invalid Codex history")
+    messages = []
+    total = 0
+    for turn in turns:
+        if not isinstance(turn, dict) or not isinstance(turn.get("items"), list):
+            raise ValueError("invalid Codex turn")
+        view = turn.get("itemsView", "full" if thread.get("historyMode") != "paginated" else None)
+        if view != "full":
+            raise SessionOperationError(422, "native_history_limit", "Codex returned an incomplete history view")
+        for item in turn["items"]:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "userMessage":
+                content = item.get("content")
+                if not isinstance(content, list):
+                    continue
+                parts = [block["text"] for block in content if isinstance(block, dict)
+                         and block.get("type") == "text" and isinstance(block.get("text"), str)]
+                role, text = "user", "\n".join(parts)
+            elif item.get("type") == "agentMessage" and item.get("phase") in (None, "commentary", "partial_answer", "final_answer"):
+                moderation = item.get("moderation")
+                if moderation is not None:
+                    if not isinstance(moderation, dict):
+                        continue
+                    display = moderation.get("display")
+                    if (display is not None and (not isinstance(display, dict) or display.get("mode") != "show")
+                            or display is None and moderation.get("moderated") is not False):
+                        continue
+                role, text = "assistant", item.get("text")
+            else:
+                continue
+            if not isinstance(text, str) or not text:
+                continue
+            total += len(text.encode("utf-8"))
+            if total > 1024 * 1024 or len(messages) >= 512:
+                raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
+            messages.append({"role": role, "text": text})
+    model = codex_model_id(thread.get("model"))
+    if adopting and (not model or not isinstance(thread.get("modelProvider"), str) or not thread["modelProvider"]):
+        raise SessionOperationError(409, "native_settings_changed", "Codex did not report the original model and provider")
+    return native_preview("codex", cwd, row, model, messages, settings=[thread.get("modelProvider"), thread.get("reasoningEffort")])
 
 
 def native_history(connection, backend, cwd, row):
@@ -3031,13 +3191,18 @@ def native_history(connection, backend, cwd, row):
         parts.append(text)
         last_key = key
     messages = [{"role": role, "text": "".join(parts)} for role, parts in chunks]
+    return native_preview(backend, cwd, row, native_current_model(opened), messages)
+
+
+def native_preview(backend, cwd, row, model, messages, *, settings=None):
     if not any(message["text"].strip() for message in messages):
         raise SessionOperationError(422, "native_history_empty", "the CLI returned no visible conversation text")
-    public = {"backend": backend, "cwd": cwd, "native_session": native, "title": row["title"],
-              "model": native_current_model(opened), "messages": messages}
+    public = {"backend": backend, "cwd": cwd, "native_session": row["native_session"], "title": row["title"],
+              "model": model, "messages": messages}
     if len(json.dumps(public, ensure_ascii=False).encode()) > 2 * 1024 * 1024 - 256:
         raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
-    public["receipt"] = hashlib.sha256(json.dumps(public, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    signed = public if settings is None else [public, settings]
+    public["receipt"] = hashlib.sha256(json.dumps(signed, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     return public
 
 
@@ -3780,6 +3945,25 @@ class Bridge:
                 raise SessionOperationError(409, "native_selection_changed", "the Host conversation was removed")
             raise
 
+    @contextmanager
+    def native_workspace_connection(self, binary, backend, cwd):
+        if backend == "codex":
+            capability = codex_workspace_capabilities(binary)
+            if capability["state"] != "available":
+                yield None, capability
+                return
+            connection = CodexConnection(binary, cwd, 25)
+        else:
+            connection = AcpConnection(binary, backend, cwd, 25)
+        with closing(connection):
+            connection.frame_limit = 8 * 1024 * 1024
+            if backend == "codex":
+                connection.initialize()
+            else:
+                hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+                capability = native_capabilities(backend, hello)
+            yield connection, capability
+
     def native_workspace_request(self, backend, action, body):
         fields = {"capabilities": (), "list": ("cursor",), "preview": ("selection",),
                   "adopt": ("selection", "receipt")}
@@ -3790,7 +3974,7 @@ class Bridge:
         public = {"ok": True, "backend": backend, "cwd": cwd}
         state = "unsupported"
         binary = None
-        if backend in ACP_COMMANDS:
+        if backend in ACP_COMMANDS or backend == "codex":
             binary = shutil.which(backend)
             state = "not_installed"
         if not binary:
@@ -3807,26 +3991,26 @@ class Bridge:
             raise SessionOperationError(429, "native_busy", "native history lookup is busy")
         capabilities = {"list": False, "load": False}
         try:
-            with closing(AcpConnection(binary, backend, cwd, 25)) as connection:
-                connection.frame_limit = 8 * 1024 * 1024
-                hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-                capabilities = native_capabilities(backend, hello)
+            with self.native_workspace_connection(binary, backend, cwd) as (connection, capabilities):
                 if action == "capabilities":
                     if capabilities["state"] == "available":
-                        native_list_page(connection, cwd, "")
+                        native_list_page(connection, backend, cwd, "")
                     return {**public, **capabilities}
-                require_native_capabilities(backend, hello)
+                require_workspace_capability(capabilities)
                 if action == "list":
                     page = self.native_handles.list_sessions(connection, backend, cwd, body.get("cursor"))
                     return {**public, **page}
                 cursor, native = selection
-                rows, _ = native_list_page(connection, cwd, cursor)
+                rows, _ = native_list_page(connection, backend, cwd, cursor)
                 row = rows.get(native)
                 if row is None:
                     raise SessionOperationError(409, "native_selection_changed", "this session is no longer listed in this workspace")
                 existing = self.registry.native_binding(backend, cwd, native)
                 with self.native_preview_operation(existing):
-                    preview = native_history(connection, backend, cwd, row)
+                    if backend == "codex":
+                        preview = codex_history(connection, cwd, row, adopting=action == "adopt")
+                    else:
+                        preview = native_history(connection, backend, cwd, row)
                     if action == "preview":
                         return {"ok": True, **preview}
                     if preview["receipt"] != receipt:
@@ -3839,6 +4023,8 @@ class Bridge:
             raise SessionOperationError(409, "native_login_required", "sign in with the CLI on the Host")
         except TimeoutError:
             raise SessionOperationError(504, "native_timeout", "native history lookup timed out")
+        except RpcFrameLimit:
+            raise SessionOperationError(422, "native_history_limit", "the CLI response exceeds the preview limit")
         except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError):
             raise SessionOperationError(502, "native_cli_error", "the CLI could not provide native session history")
         finally:
@@ -3911,7 +4097,7 @@ class Bridge:
             raise SessionOperationError(409, "terminal_session_changed", "terminal session or settings changed")
 
     def verify_native_turn(self, sess, body):
-        if (sess.harness != "agy" or not sess.native_ready or not isinstance(sess.native, str)
+        if (sess.harness not in ("agy", "codex") or not sess.native_ready or not isinstance(sess.native, str)
                 or not NATIVE_ID_RE.fullmatch(sess.native)):
             raise SessionOperationError(409, "native_selection_changed", "the Host binding has lost its native session")
         if self.native_workspace(sess.cwd) != sess.cwd:

@@ -197,7 +197,10 @@ const Map<String, String> oxHarnessLabels = <String, String>{
 
 const String oxContainerHarnessEndpoint = 'ox-container://local';
 
-/// 取后端显示名；未知标识原样返回。
+/// 可按工作目录浏览已有会话的原生 CLI。
+const oxBrowsableNativeClis = <String, String>{'agy': 'AGY', 'codex': 'Codex'};
+
+/// 取后端显示名，未知标识原样返回。
 String oxHarnessLabel(String? harness) {
   if (harness == null || harness.isEmpty) return 'API 直连';
   return oxHarnessLabels[harness] ?? harness;

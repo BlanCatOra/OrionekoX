@@ -35,7 +35,7 @@ class OxHarnessTerminalSettings {
     final stamp = OxHarnessDigest.sha256Hex(jsonEncode([
       info.sessionId, info.harness, info.cwd, info.nativeSession,
     ]));
-    return OxHarnessTerminalSettings._(info, 'acp', true, stamp);
+    return OxHarnessTerminalSettings._(info, info.harness == 'codex' ? 'app-server' : 'acp', true, stamp);
   }
 
   factory OxHarnessTerminalSettings.fromSession(

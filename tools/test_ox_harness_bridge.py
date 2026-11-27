@@ -273,6 +273,65 @@ for line in sys.stdin:
 """
 
 
+CODEX_WORKSPACE_FIXTURE = r"""
+import json
+import os
+import sys
+from pathlib import Path
+
+if sys.argv[1:3] == ["app-server", "generate-json-schema"]:
+    schemas = json.loads(Path(sys.argv[0]).with_suffix(".schema").read_text())
+    target = Path(sys.argv[sys.argv.index("--out") + 1]) / "v2"
+    target.mkdir()
+    for name, fields in schemas.items():
+        schema = {"properties": {k: {} for k in fields}}
+        if name.endswith("Response"):
+            schema = {"definitions": {"Thread": schema}}
+        (target / (name + ".json")).write_text(json.dumps(schema))
+    sys.exit(0)
+assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+def send(**msg):
+    print(json.dumps(msg), flush=True)
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, params = msg["method"], msg["params"]
+    data = json.loads(Path("codex-thread.json").read_text())
+    with Path("codex-rpc.log").open("a") as trace:
+        print(json.dumps([method, params]), file=trace)
+    if method == "initialize":
+        result = {}
+    elif method == "initialized":
+        continue
+    elif method == "thread/list":
+        assert {k: v for k, v in params.items() if k != "cursor"} == {
+            "cwd": os.getcwd(), "sourceKinds": ["cli", "exec"], "currentAccountOnly": True,
+            "archived": False, "modelProviders": [], "limit": 25}
+        result = data["pages"][params.get("cursor", "")]
+    elif method == "thread/read":
+        assert params["threadId"] == data["thread"]["id"]
+        thread = dict(data["thread"])
+        if not params["includeTurns"]:
+            thread.update(turns=[], **data.get("metadata_override", {}))
+        result = {"thread": thread}
+    elif method == "thread/resume":
+        assert params == {"threadId": data["thread"]["id"], "excludeTurns": True}
+        thread = dict(data["thread"], turns=[])
+        result = {"thread": thread, "cwd": thread["cwd"], "model": thread["model"],
+                  "modelProvider": thread["modelProvider"], **data.get("resume_override", {})}
+    elif method == "turn/start":
+        assert params == {"threadId": data["thread"]["id"], "input": [{"type": "text", "text": "Continue the map"}]}
+        thread_id = params["threadId"]
+        send(id=msg["id"], result={"turn": {"id": "current-turn"}})
+        send(method="item/agentMessage/delta", params={"threadId": thread_id, "turnId": "current-turn",
+                                                       "itemId": "answer", "delta": "The same map."})
+        send(method="turn/completed", params={"threadId": thread_id, "turn": {"id": "current-turn", "status": "completed"}})
+        continue
+    else:
+        raise AssertionError(method)
+    send(id=msg["id"], result=result)
+"""
+
+
 class DevicePairingTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -2142,6 +2201,115 @@ print('  - sample-fast')"""
                 code, body = error.code, json.load(error)
         self.assertEqual(code, status, body)
         return body
+
+    def codex_native_fixture(self, *, account_filter=True):
+        temp = tempfile.TemporaryDirectory(dir=self.tmp.name)
+        self.addCleanup(temp.cleanup)
+        cwd = Path(temp.name)
+        name = "codex-workspace-" + cwd.name
+        binary = self.executable_fixture(name, CODEX_WORKSPACE_FIXTURE)
+        binary.start()
+        self.addCleanup(binary.stop)
+        listing = ["cwd", "sourceKinds", "archived", "modelProviders", "limit", "cursor"]
+        if account_filter:
+            listing.append("currentAccountOnly")
+        (Path(self.tmp.name) / name).with_suffix(".schema").write_text(json.dumps({
+            "ThreadListParams": listing, "ThreadReadParams": ["threadId", "includeTurns"],
+            "ThreadResumeParams": ["threadId", "excludeTurns"], "ThreadReadResponse": ["id", "cwd", "source", "ephemeral"],
+            "ThreadListResponse": ["id", "cwd", "source", "ephemeral"]}))
+        native = "thread-" + cwd.name
+        thread = {"id": native, "cwd": str(cwd), "source": "exec", "ephemeral": False,
+                  "model": "original", "modelProvider": "local", "status": {"type": "notLoaded"},
+                  "preview": "Map?", "updatedAt": 1700000000, "path": "private-rollout",
+                  "historyMode": "paginated", "turns": [{"itemsView": "full", "items": [
+                    {"type": "userMessage", "content": [{"type": "text", "text": "Map?"},
+                        {"type": "localImage", "path": "private-image"}, {"type": "skill", "path": "private-skill"}]},
+                    {"type": "reasoning", "summary": ["private-reasoning"]},
+                    {"type": "commandExecution", "aggregatedOutput": "private-command"},
+                    {"type": "agentMessage", "text": "private-hidden", "moderation": {
+                        "moderated": True, "display": {"mode": "hide", "replacement": {"type": "unknown"}}}},
+                    {"type": "agentMessage", "text": "It is blue.", "phase": "final_answer",
+                     "memoryCitation": {"path": "private-citation"}}]}]}
+        pages = {"": {"data": [dict(thread, turns=[]), dict(thread, id="other", cwd=str(cwd.parent)),
+                               dict(thread, id="child", source={"subAgent": "review"}),
+                               dict(thread, id="volatile", ephemeral=True),
+                               dict(thread, id="attached", attachedToThreadId=native)],
+                      "nextCursor": "private-next"},
+                 "private-next": {"data": [], "nextCursor": None}}
+        data = {"thread": thread, "pages": pages}
+        (cwd / "codex-thread.json").write_text(json.dumps(data))
+        return cwd, data
+
+    def test_native_codex_requires_scoped_schema_before_listing_threads(self):
+        cwd, _ = self.codex_native_fixture(account_filter=False)
+        caps = self.native_request(cwd, "capabilities", backend="codex")
+        self.assertEqual((caps["state"], caps["list"], caps["load"]), ("unverified_scope", True, True))
+        error = self.native_request(cwd, "list", backend="codex", status=409)
+        self.assertEqual(error["code"], "native_unverified_scope")
+        self.assertFalse((cwd / "codex-rpc.log").exists())
+
+    def test_native_codex_reads_only_visible_items_and_resumes_without_overrides(self):
+        cwd, data = self.codex_native_fixture()
+        current = data["thread"]
+        count = self.bridge.registry.count()
+        caps = self.native_request(cwd, "capabilities", backend="codex")
+        self.assertEqual(caps["state"], "available")
+        listed = self.native_request(cwd, "list", backend="codex")
+        self.assertEqual([row["native_session"] for row in listed["sessions"]], [current["id"]])
+        row = listed["sessions"][0]
+        self.assertEqual((row["title"], row["updated_at"]), ("Map?", "2023-11-14T22:13:20Z"))
+        self.assertNotIn("private-", json.dumps(listed))
+        details = {"selection": row["selection"], "backend": "codex"}
+        preview = self.native_request(cwd, "preview", **details)
+        self.assertEqual(preview["messages"], [{"role": "user", "text": "Map?"},
+                                             {"role": "assistant", "text": "It is blue."}])
+        self.assertNotIn("private-", json.dumps(preview))
+        self.assertEqual(self.bridge.registry.count(), count)
+        record = cwd / "codex-thread.json"
+        current["modelProvider"] = "new-local"
+        record.write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "adopt", receipt=preview["receipt"], status=409,
+                                            **details)["code"], "native_preview_changed")
+        current["modelProvider"] = "local"
+        record.write_text(json.dumps(data))
+        session = self.native_request(cwd, "adopt", receipt=preview["receipt"], **details)["session"]
+        sid = session["session_id"]
+        self.assertTrue(session["native_adopted"])
+        self.assertFalse(session["terminal_sync"])
+        self.assertEqual(session["native_session"], current["id"])
+        read_methods = [json.loads(line)[0] for line in (cwd / "codex-rpc.log").read_text().splitlines()]
+        self.assertNotIn("thread/resume", read_methods)
+        self.assertNotIn("thread/start", read_methods)
+        self.assertNotIn("turn/start", read_methods)
+        self.assertEqual(self.turn(sid, "Continue the map")[-1]["text"], "The same map.")
+        restored = bridge.Registry(self.bridge.registry.path).get(sid)
+        self.assertTrue(restored.native_adopted)
+        self.assertEqual(restored.native, current["id"])
+        data["resume_override"] = {"model": "different-model"}
+        record.write_text(json.dumps(data))
+        self.assertEqual(self.turn(sid, "Continue the map")[-1]["code"], "native_settings_changed")
+        methods = [json.loads(line)[0] for line in (cwd / "codex-rpc.log").read_text().splitlines()]
+        self.assertEqual(methods.count("turn/start"), 1)
+        self.assertNotIn("thread/start", methods)
+
+    def test_native_codex_rechecks_metadata_before_loading_private_turns(self):
+        cwd, data = self.codex_native_fixture()
+        selection = self.native_request(cwd, "list", backend="codex")["sessions"][0]["selection"]
+        record = cwd / "codex-thread.json"
+        for override, code in [({"cwd": str(cwd.parent)}, "native_selection_changed"),
+                               ({"source": "appServer"}, "native_selection_changed"),
+                               ({"status": {"type": "active"}}, "native_busy")]:
+            data["metadata_override"] = override
+            record.write_text(json.dumps(data))
+            self.assertEqual(self.native_request(cwd, "preview", selection=selection, backend="codex",
+                                                status=409)["code"], code)
+        calls = [json.loads(line) for line in (cwd / "codex-rpc.log").read_text().splitlines()]
+        self.assertTrue(all(not args["includeTurns"] for method, args in calls if method == "thread/read"))
+        data.pop("metadata_override")
+        data["thread"]["turns"][0]["itemsView"] = "summary"
+        record.write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "preview", selection=selection, backend="codex",
+                                            status=422)["code"], "native_history_limit")
 
     def test_native_workspace_handshake_scope_and_login(self):
         cwd, data, _ = self.native_fixture()

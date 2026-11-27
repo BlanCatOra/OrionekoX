@@ -9,9 +9,9 @@ extension OxNativeSessionTransport on OxHarnessTransport {
   }) async {
     if (config.usesContainer ||
         !config.isConfigured ||
-        config.harness != 'agy' ||
+        !oxBrowsableNativeClis.containsKey(config.harness) ||
         config.authHeaders().values.every((value) => value.trim().isEmpty)) {
-      throw OxHarnessException('请选择已配置鉴权的 AGY 远端主机。');
+      throw OxHarnessException('请选择已配置鉴权的远端 CLI。');
     }
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
@@ -45,7 +45,10 @@ extension OxNativeSessionTransport on OxHarnessTransport {
         return data;
       }
       throw OxHarnessException(
-        oxNativeSessionNotice(data is Map ? data['code'] : null),
+        oxNativeSessionNotice(
+          data is Map ? data['code'] : null,
+          config.harness,
+        ),
       );
     } on FormatException {
       throw OxHarnessException('主机返回的 CLI 会话数据无效。');
@@ -60,9 +63,11 @@ extension OxNativeSessionTransport on OxHarnessTransport {
   }
 }
 
-String oxNativeSessionNotice(Object? code) => switch (code) {
-  'native_login_required' || 'login_required' => '请先在电脑登录 AGY。',
-  'native_not_installed' || 'not_installed' => '电脑尚未安装 AGY。',
+String oxNativeSessionNotice(Object? code, String harness) => switch (code) {
+  'native_login_required' ||
+  'login_required' => '请先在电脑登录 ${oxBrowsableNativeClis[harness] ?? harness}。',
+  'native_not_installed' ||
+  'not_installed' => '电脑尚未安装 ${oxBrowsableNativeClis[harness] ?? harness}。',
   'native_workspace_denied' || 'native_workspace_invalid' => '主机未允许访问这个工作目录。',
   'native_selection_expired' ||
   'native_selection_changed' ||

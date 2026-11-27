@@ -203,7 +203,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
         : _completedTurns(preview.page);
     final busy = _call != null;
     if (_browseNative && agent != null) {
-      return OxNativeConversationBrowser(key: ValueKey((agent.id, _binding)), agentId: agent.id, chat: widget.chat,
+      return OxNativeConversationBrowser(key: ValueKey((agent.id, _binding)), agentId: agent.id, cliName: oxBrowsableNativeClis[agent.harness]!, chat: widget.chat,
           onBack: () => setState(() => _browseNative = false));
     }
     return PopScope<String>(
@@ -234,8 +234,8 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
                 onTap: () => _choose(choice),
               ),
             SizedBox(height: t.spacing.md),
-            if (agent?.harness == 'agy') ...[
-              OxButton(label: '浏览 AGY 会话', icon: Icons.forum_outlined,
+            if (agent != null && oxBrowsableNativeClis.containsKey(agent.harness)) ...[
+              OxButton(label: '浏览 ${oxBrowsableNativeClis[agent.harness]} 会话', icon: Icons.forum_outlined,
                   onPressed: busy ? null : () => setState(() => _browseNative = true)),
               SizedBox(height: t.spacing.md),
             ],

@@ -3,8 +3,8 @@ part of 'chat_runtime_state.dart';
 extension OxChatNativeAdoption on OxChatRuntimeController {
   OxHarnessConnectionConfig _nativeConfig(String agentId) {
     final cfg = _terminalConfig(agentId);
-    if (cfg == null || cfg.harness != 'agy') {
-      throw OxHarnessException('请选择电脑上的 AGY Agent。');
+    if (cfg == null || !oxBrowsableNativeClis.containsKey(cfg.harness)) {
+      throw OxHarnessException('请选择已连接电脑 CLI 的 Agent。');
     }
     return cfg;
   }
@@ -137,7 +137,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       final session =
           OxChatSessionMeta(
               id: owner,
-              title: title.isEmpty ? 'AGY 会话' : title,
+              title: title.isEmpty ? '${oxBrowsableNativeClis[cfg.harness]} 会话' : title,
               agentId: agentId,
               updatedAt: '刚刚',
             )

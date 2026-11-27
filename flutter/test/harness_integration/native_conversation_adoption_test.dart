@@ -75,10 +75,14 @@ void main() {
         await res.close();
         return;
       }
-      final prefix = '/v1/backends/agy/native-sessions/';
+      final prefix = '/v1/backends/${session['harness']}/native-sessions/';
       final raw = await utf8.decoder.bind(req).join();
       final body = raw.isEmpty ? {} : jsonDecode(raw) as Map;
-      var reply = <String, dynamic>{'ok': true, 'backend': 'agy', 'cwd': cwd};
+      var reply = <String, dynamic>{
+        'ok': true,
+        'backend': session['harness'],
+        'cwd': cwd,
+      };
       if (path.startsWith(prefix) && body['cwd'] != cwd) {
         res.statusCode = 403;
       } else if (path == '${prefix}capabilities') {
@@ -282,6 +286,29 @@ void main() {
       isEmpty,
     );
   });
+  test('Codex 从所选工作目录接入原 thread 并沿用 CLI 模型', () async {
+    session['harness'] = 'codex';
+    providers.upsertAgent(
+      providers.activeAgentById('desk')!.copyWith(harness: 'codex'),
+    );
+    final owner = await chat.acceptNativeConversation(
+      'desk',
+      await browse(),
+      call: OxHarnessCall(),
+    );
+    chat.switchSession(owner);
+    expect(chat.activeEffectiveModel, 'cli-native-model');
+    await chat.sendMessageWithActiveConfig('续问同一个 thread');
+    await waitForTurn(owner);
+    expect(turns.single['text'], '续问同一个 thread');
+    expect(
+      paths
+          .where((p) => p.startsWith('/v1/backends/'))
+          .every((p) => p.startsWith('/v1/backends/codex/')),
+      isTrue,
+    );
+  });
+
   test('预览更新和接入后原生 ID 改变，各自保留原对话', () async {
     final preview = await browse();
     previewChanged = true;
