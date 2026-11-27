@@ -168,15 +168,22 @@ class OxWaifuStore {
     }
   }
 
-  void inherit(String id, {required String? previous}) {
+  void inherit(
+    String id, {
+    required String? previous,
+    bool compareDocument = false,
+  }) {
     beforeEdit?.call(id);
-    if (read(id) == null) return;
+    if (readDocument(id) == null) return;
     _locked(id, (file) {
-      final current = read(id);
-      if (current == null) return;
-      if (current != previous) throw const FormatException('文件已更改，请重新打开后确认。');
+      final document = readDocument(id);
+      if (document == null) return;
+      final text = withoutBom(document);
+      if ((compareDocument ? document : text) != previous) {
+        throw const FormatException('文件已更改，请重新打开后确认。');
+      }
       try {
-        OxReplyRules.parse(current);
+        OxReplyRules.parse(text);
       } on FormatException {
         _preserve(id, file);
         return;

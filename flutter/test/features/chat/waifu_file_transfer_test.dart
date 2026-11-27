@@ -90,6 +90,10 @@ void main() {
       ),
       throwsA(isA<FormatException>()),
     );
+    expect(
+      () => store.inherit('one', previous: previous, compareDocument: true),
+      throwsFormatException,
+    );
     expect(changed.readAsBytesSync(), utf8.encode(document.substring(1)));
   });
 

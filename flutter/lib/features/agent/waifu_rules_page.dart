@@ -268,12 +268,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
       if (_unreadable) {
         store.preserveInvalid(widget.agent.id);
       } else {
-        store.inherit(
-          widget.agent.id,
-          previous: _previous == null
-              ? null
-              : OxWaifuStore.withoutBom(_previous!),
-        );
+        store.inherit(owner, previous: _previous, compareDocument: true);
       }
       setState(() {
         _previous = null;
