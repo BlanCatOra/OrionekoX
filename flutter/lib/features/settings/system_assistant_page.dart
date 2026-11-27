@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/voice_profile_sheet.dart';
 
 class SystemAssistantPage extends StatefulWidget {
   const SystemAssistantPage({
@@ -261,10 +262,18 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                       title: '绑定会话',
                       subtitle: sessionLabel,
                       showChevron: agent != null,
-                      showDivider: false,
                       onTap: agent == null
                           ? null
                           : () => _chooseSession(agent.id),
+                    ),
+                    OxListTile(
+                      title: '语音档案',
+                      subtitle: agent?.name,
+                      showChevron: agent != null,
+                      showDivider: false,
+                      onTap: agent == null
+                          ? null
+                          : () => showOxVoiceProfile(context, providers, agent.id),
                     ),
                   ],
                 ),

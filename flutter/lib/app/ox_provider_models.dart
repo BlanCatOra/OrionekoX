@@ -3,6 +3,63 @@ import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 
 typedef OxSystemAssistantBinding = ({String agent, String? session});
 
+@immutable
+class OxAgentVoiceProfile {
+  const OxAgentVoiceProfile({
+    required this.providerId,
+    this.sttModel = defaultSttModel,
+    this.ttsModel = defaultTtsModel,
+    this.voice = defaultVoice,
+  });
+
+  static const defaultSttModel = 'whisper-1';
+  static const defaultTtsModel = 'gpt-4o-mini-tts';
+  static const defaultVoice = 'alloy';
+
+  final String providerId;
+  final String sttModel;
+  final String ttsModel;
+  final String voice;
+
+  bool get isComplete =>
+      [providerId, sttModel, ttsModel, voice].every((value) => value.trim().isNotEmpty);
+
+  Map<String, String> toJson() => {
+    'providerId': providerId,
+    'sttModel': sttModel,
+    'ttsModel': ttsModel,
+    'voice': voice,
+  };
+
+  static OxAgentVoiceProfile? restore(Object? value) {
+    if (value is! Map || value['providerId'] is! String) return null;
+    final id = (value['providerId'] as String).trim();
+    if (id.isEmpty) return null;
+    String field(String key, String fallback) {
+      final text = value[key];
+      return text is String && text.trim().isNotEmpty ? text.trim() : fallback;
+    }
+
+    return OxAgentVoiceProfile(
+      providerId: id,
+      sttModel: field('sttModel', defaultSttModel),
+      ttsModel: field('ttsModel', defaultTtsModel),
+      voice: field('voice', defaultVoice),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is OxAgentVoiceProfile &&
+      providerId == other.providerId &&
+      sttModel == other.sttModel &&
+      ttsModel == other.ttsModel &&
+      voice == other.voice;
+
+  @override
+  int get hashCode => Object.hash(providerId, sttModel, ttsModel, voice);
+}
+
 /// 单个模型的能力配置（与具体模型 ID 绑定，而非粗粒度绑在 Provider 上）。
 @immutable
 class OxModelCapabilities {

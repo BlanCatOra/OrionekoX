@@ -748,6 +748,9 @@ class OxBackupService {
       if (!incoming.containsKey('avatar') && existing['avatar'] is String) {
         merged['avatar'] = existing['avatar'];
       }
+      if (!incoming.containsKey('voiceProfile') && existing['voiceProfile'] is Map) {
+        merged['voiceProfile'] = existing['voiceProfile'];
+      }
       for (final key in const ['promptModules', 'disabledTools']) {
         if (!incoming.containsKey(key) && existing[key] is List) {
           merged[key] = existing[key];

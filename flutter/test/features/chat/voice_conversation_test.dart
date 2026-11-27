@@ -189,6 +189,62 @@ class _Room {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('已保存档案使用指定的语音 Provider 和模型，移除后等待重新配置', () async {
+    final room = _Room('http://127.0.0.1:8020/v1');
+    addTearDown(room.dispose);
+    room.providers.upsertAgent(
+      const OxAgentSummary(id: 'other', name: 'Other'),
+    );
+    room.providers.upsertProvider(
+      const OxProviderConfig(
+        id: 'speech-only',
+        name: 'Speech only',
+        endpoint: 'http://127.0.0.1:8021/v1',
+        models: ['trial'],
+        selectedModel: 'trial',
+        protocol: 'openai',
+        authType: 'none',
+      ),
+    );
+    const profile = OxAgentVoiceProfile(
+      providerId: 'speech-only',
+      sttModel: 'speech-recognizer',
+      ttsModel: 'voice-synthesizer',
+      voice: 'host-voice',
+    );
+    expect(
+      await room.providers.saveAgentVoiceProfile(
+        'voice-agent',
+        profile,
+        previous: null,
+      ),
+      isTrue,
+    );
+    final speech = OxSpeechSettings.forAgent(room.providers, 'voice-agent')!;
+    expect(speech.provider.id, 'speech-only');
+    expect(speech.sttModel, 'speech-recognizer');
+    expect(speech.ttsModel, 'voice-synthesizer');
+    expect(speech.voice, 'host-voice');
+    expect(room.providers.activeAgentById('other')!.voiceProfile, isNull);
+    expect(OxSpeechSettings.forAgent(room.providers, 'other')?.voice, 'alloy');
+    final saved = room.providers.persistence!.loadSync()['agents'] as List;
+    final agent = saved.whereType<Map>().singleWhere(
+      (item) => item['id'] == 'voice-agent',
+    );
+    expect(agent['voiceProfile'], {
+      'providerId': 'speech-only',
+      'sttModel': 'speech-recognizer',
+      'ttsModel': 'voice-synthesizer',
+      'voice': 'host-voice',
+    });
+    room.providers.removeProvider('speech-only');
+    expect(OxSpeechSettings.forAgent(room.providers, 'voice-agent'), isNull);
+    expect(
+      room.providers.activeAgentById('voice-agent')!.voiceProfile,
+      profile,
+    );
+  });
+
   test('speech keeps sentence boundaries and limits long unpunctuated Unicode input', () {
     expect(splitForSpeech('Hello, listener. 第二句。'), [
       'Hello, listener.',

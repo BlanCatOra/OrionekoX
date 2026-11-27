@@ -205,6 +205,92 @@ void main() {
     });
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('无凭据时从助手设置保存语音档案，重开后磁贴和聊天沿用同一 Agent 的档案', (tester) async {
+    storage.saveSync(
+      storage.loadSync()
+        ..['systemAssistantBinding'] = {
+          'agent': 'research',
+          'session': 'review',
+        }
+        ..['providers'] = [
+          const OxProviderConfig(
+            id: 'speech',
+            name: '语音服务',
+            endpoint: 'https://speech.example.test/v1',
+            models: ['chat'],
+            selectedModel: 'chat',
+            protocol: 'openai',
+          ).toJson(),
+        ],
+    );
+    await launch(tester);
+    router.pushSubRoute(
+      OxSubRouteId.systemAssistant,
+      onTab: OxMainTab.settings,
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> openProfile() async {
+      final row = label('语音档案');
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+
+    List<String> profileFields() => tester
+        .widgetList<EditableText>(find.byType(EditableText))
+        .map((field) => field.controller.text)
+        .toList();
+
+    await openProfile();
+    expect(profileFields(), ['whisper-1', 'gpt-4o-mini-tts', 'alloy']);
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('语音服务 · 待配置').last);
+    await tester.pumpAndSettle();
+    const values = ['transcribe-custom', 'speak-custom', 'studio'];
+    for (final (index, value) in values.indexed) {
+      await tester.enterText(find.byType(EditableText).at(index), value);
+    }
+    final save = find.text('保存语音档案');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(save, findsNothing);
+    expect(providers.activeAgentById('writer')?.voiceProfile, isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    router.dispose();
+    providers.dispose();
+    storage = OxPersistenceService(filePath: storage.filePath);
+    providers = OxAppProviders(persistence: storage);
+    router = OxRouter();
+    native.enqueue(id: 'profile-tile', mode: 'voice', source: 'quickSettings');
+    await launch(tester);
+    expect(find.byType(VoiceCallPage), findsOneWidget);
+    expect(find.text('等待配置'), findsOneWidget);
+    await openProfile();
+    expect(profileFields(), values);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    final chat = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    chat.switchSession('reading');
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('添加附件'));
+    await tester.pumpAndSettle();
+    await tester.tap(label('语音对话'));
+    await tester.pumpAndSettle();
+    expect(find.text('检索对话'), findsOneWidget);
+    await openProfile();
+    expect(profileFields(), values);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 class _AssistantChannel {

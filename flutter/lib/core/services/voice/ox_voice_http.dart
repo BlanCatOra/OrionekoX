@@ -12,16 +12,47 @@ import 'ox_voice_pcm.dart';
 class OxSpeechSettings {
   const OxSpeechSettings(
     this.provider, {
-    this.sttModel = 'whisper-1',
-    this.ttsModel = 'gpt-4o-mini-tts',
-    this.voice = 'alloy',
+    this.sttModel = OxAgentVoiceProfile.defaultSttModel,
+    this.ttsModel = OxAgentVoiceProfile.defaultTtsModel,
+    this.voice = OxAgentVoiceProfile.defaultVoice,
   });
   final OxProviderConfig provider;
   final String sttModel, ttsModel, voice;
 
+  static bool acceptsProvider(OxProviderConfig p) =>
+      p.protocol == 'openai' || p.protocol == 'openai-responses';
+
   static bool supports(OxProviderConfig p) =>
-      p.isConfigured &&
-      (p.protocol == 'openai' || p.protocol == 'openai-responses');
+      p.isConfigured && acceptsProvider(p);
+
+  static OxAgentVoiceProfile profileForAgent(
+    OxAppProviders providers,
+    OxAgentSummary agent,
+  ) {
+    if (agent.voiceProfile case final profile?) return profile;
+    final chatProvider = providers.resolveProviderForAgent(agent);
+    final provider = chatProvider != null && supports(chatProvider)
+        ? chatProvider
+        : providers.providers.where(supports).firstOrNull;
+    return OxAgentVoiceProfile(providerId: provider?.id ?? '');
+  }
+
+  static OxSpeechSettings? forAgent(OxAppProviders providers, String agentId) {
+    final agent = providers.activeAgentById(agentId);
+    if (agent == null) return null;
+    final profile = profileForAgent(providers, agent);
+    if (!profile.isComplete) return null;
+    final provider = providers.providers
+        .where((provider) => provider.id == profile.providerId)
+        .firstOrNull;
+    if (provider == null || !supports(provider)) return null;
+    return OxSpeechSettings(
+      provider,
+      sttModel: profile.sttModel,
+      ttsModel: profile.ttsModel,
+      voice: profile.voice,
+    );
+  }
 
   Uri endpoint(String action) {
     final base = Uri.tryParse(provider.endpoint.trim());

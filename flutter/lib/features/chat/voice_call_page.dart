@@ -13,6 +13,7 @@ import '../../core/services/voice/ox_voice_pcm.dart';
 import '../../core/widgets/ox_widgets.dart';
 import 'chat_runtime_state.dart';
 import 'ox_voice_conversation.dart';
+import 'voice_profile_sheet.dart';
 
 class VoiceCallPage extends StatefulWidget {
   const VoiceCallPage({
@@ -35,31 +36,17 @@ class VoiceCallPage extends StatefulWidget {
 class _VoiceCallPageState extends State<VoiceCallPage>
     with WidgetsBindingObserver {
   late final OxVoiceConversation call;
-  final _stt = TextEditingController(text: 'whisper-1'),
-      _tts = TextEditingController(text: 'gpt-4o-mini-tts');
-  final _voice = TextEditingController(text: 'alloy');
-  String? _provider;
-  bool _edit = false;
   bool _startPending = false;
   bool _startScheduled = false;
   bool _leaving = false;
   Animation<double>? _routeAnimation;
   ({String? unavailable, String? busy})? _chatStatus;
-  List<OxProviderConfig> get available =>
-      widget.providers.providers.where(OxSpeechSettings.supports).toList();
   @override
   void initState() {
     super.initState();
     call =
         widget.conversation ??
         OxVoiceConversation(widget.chat, widget.providers);
-    final agent = widget.providers.activeAgentById(call.agent);
-    final chatProvider = agent == null
-        ? null
-        : widget.providers.resolveProviderForAgent(agent);
-    _provider = available.any((p) => p.id == chatProvider?.id)
-        ? chatProvider?.id
-        : available.firstOrNull?.id;
     _startPending = widget.startOnFocus;
     _chatStatus = (unavailable: call.chatUnavailable, busy: call.chatBusy);
     call.addListener(_refresh);
@@ -137,21 +124,8 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     widget.providers.removeListener(_refresh);
     call.removeListener(_refresh);
     call.dispose();
-    _stt.dispose();
-    _tts.dispose();
-    _voice.dispose();
     super.dispose();
   }
-
-  OxSpeechSettings? _speechSettings(OxProviderConfig? provider) =>
-      provider == null
-      ? null
-      : OxSpeechSettings(
-          provider,
-          sttModel: _stt.text.trim(),
-          ttsModel: _tts.text.trim(),
-          voice: _voice.text.trim(),
-        );
 
   String? _speechDestination(OxSpeechSettings? config) {
     try {
@@ -161,24 +135,15 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     }
   }
 
-  bool _speechReady(OxSpeechSettings config, String? destination) =>
-      destination != null &&
-      config.sttModel.isNotEmpty &&
-      config.ttsModel.isNotEmpty &&
-      config.voice.isNotEmpty;
-
   Future<void> _start() async {
-    final config = _speechSettings(
-      available.where((p) => p.id == _provider).firstOrNull,
-    );
+    final config = OxSpeechSettings.forAgent(widget.providers, call.agent);
     if (_leaving ||
         call.chatUnavailable != null ||
         call.chatBusy != null ||
         config == null ||
-        !_speechReady(config, _speechDestination(config))) {
+        _speechDestination(config) == null) {
       return;
     }
-    if (_edit) setState(() => _edit = false);
     await call.start(config);
   }
 
@@ -194,25 +159,20 @@ class _VoiceCallPageState extends State<VoiceCallPage>
   @override
   Widget build(BuildContext context) {
     final theme = OxThemeScope.of(context);
-    final candidates = available;
-    final provider = candidates.where((p) => p.id == _provider).firstOrNull;
-    final config = _speechSettings(provider);
+    final config = OxSpeechSettings.forAgent(widget.providers, call.agent);
     final destination = _speechDestination(config);
     final unavailable = call.chatUnavailable;
     final busy = call.active ? null : call.chatBusy;
     final ready =
-        !_leaving &&
-        unavailable == null &&
-        busy == null &&
-        config != null &&
-        _speechReady(config, destination);
+        !_leaving && unavailable == null && busy == null && destination != null;
 
     final recording = !call.opening && call.phase == OxVoicePhase.recording;
     final assistant = widget.chat.agentLabelOf(call.agent);
     final session = widget.chat.sessions
         .where((s) => s.id == call.session)
         .firstOrNull;
-    final avatar = widget.providers.activeAgentById(call.agent)?.avatar ?? '';
+    final agent = widget.providers.activeAgentById(call.agent);
+    final avatar = agent?.avatar ?? '';
     final color = theme.colors;
     final space = theme.spacing;
     final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
@@ -237,7 +197,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
         unavailable ??
         busy ??
         (config == null
-            ? '请先选择支持语音的 OpenAI 兼容服务商。'
+            ? '请在「语音档案」中选择已配置的语音服务商。'
             : destination == null
             ? '请检查语音服务商的接口地址。'
             : null);
@@ -424,72 +384,35 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                         _Transcript(speaker: assistant, text: call.spoken),
                       SizedBox(height: space.md),
                     ],
-                    if (candidates.isNotEmpty) ...[
-                      Divider(height: 1, color: color.border),
-                      OxListTile(
-                        title: provider?.name ?? '选择语音服务商',
-                        showDivider: false,
-                        horizontalPadding: 0,
-                        subtitle: destination == null
-                            ? null
-                            : '转写与朗读 · $destination',
-                        trailing: Icon(
-                          Icons.tune_rounded,
-                          color: color.inkSecondary,
-                        ),
-                        onTap: call.active
-                            ? null
-                            : () => setState(() => _edit = !_edit),
+                    Divider(height: 1, color: color.border),
+                    OxListTile(
+                      title: '语音档案',
+                      showDivider: false,
+                      horizontalPadding: 0,
+                      subtitle: destination == null
+                          ? null
+                          : '${config!.provider.name} · $destination',
+                      trailing: Icon(
+                        Icons.tune_rounded,
+                        color: color.inkSecondary,
                       ),
-                      if (!call.active &&
-                          !call.opening &&
-                          !_edit &&
-                          destination != null)
-                        Text(
-                          '录音停顿约一秒后，转写文字会发到此会话。',
-                          style: theme.typography.bodyMuted,
-                        ),
-                      if (_edit)
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (candidates.length > 1 || provider == null)
-                              DropdownButton<String>(
-                                value: provider?.id,
-                                isExpanded: true,
-                                hint: const Text('选择语音服务商'),
-                                items: [
-                                  for (final p in candidates)
-                                    DropdownMenuItem(
-                                      value: p.id,
-                                      child: Text(p.name),
-                                    ),
-                                ],
-                                onChanged: call.active
-                                    ? null
-                                    : (id) => setState(() => _provider = id),
-                              ),
-                            for (final row in [
-                              ('转写模型', _stt),
-                              ('合成模型', _tts),
-                              ('音色', _voice),
-                            ])
-                              Padding(
-                                padding: EdgeInsets.only(bottom: space.sm),
-                                child: OxTextField(
-                                  label: row.$1,
-                                  controller: row.$2,
-                                  enabled: !call.active,
-                                  onChanged: (_) => _refresh(),
-                                ),
-                              ),
-                            if (call.audio.inputDescription != null)
-                              Text(
-                                call.audio.inputDescription!,
-                                style: theme.typography.bodyMuted,
-                              ),
-                          ],
-                        ),
+                      onTap: call.active || _leaving || agent == null
+                          ? null
+                          : () => showOxVoiceProfile(
+                              context,
+                              widget.providers,
+                              call.agent,
+                            ),
+                    ),
+                    if (!call.active &&
+                        !call.opening &&
+                        destination != null) ...[
+                      Text(
+                        '录音停顿约一秒后，转写文字会发到此会话。',
+                        style: theme.typography.bodyMuted,
+                      ),
+                      if (call.audio.inputDescription case final description?)
+                        Text(description, style: theme.typography.bodyMuted),
                     ],
                   ],
                 ),

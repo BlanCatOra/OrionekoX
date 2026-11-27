@@ -557,6 +557,7 @@ class OxAgentSummary {
     this.avatar = '',
     this.providerId = '',
     this.model = '',
+    this.voiceProfile,
     this.systemPrompt = '',
     this.characterCardJson = '',
     this.characterBookEnabled = false,
@@ -596,6 +597,7 @@ class OxAgentSummary {
   final String avatar;
   final String providerId;
   final String model;
+  final OxAgentVoiceProfile? voiceProfile;
   final String systemPrompt;
 
   /// 原卡的声明式资料，用于再次导出。
@@ -699,6 +701,7 @@ class OxAgentSummary {
     String? avatar,
     String? providerId,
     String? model,
+    OxAgentVoiceProfile? voiceProfile,
     String? systemPrompt,
     bool? characterBookEnabled,
     Set<int>? pausedCharacterBookEntries,
@@ -739,6 +742,7 @@ class OxAgentSummary {
       avatar: avatar ?? this.avatar,
       providerId: providerId ?? this.providerId,
       model: model ?? this.model,
+      voiceProfile: voiceProfile ?? this.voiceProfile,
       systemPrompt: systemPrompt ?? this.systemPrompt,
       promptModules: promptModules ?? this.promptModules,
       promptProfiles: promptProfiles ?? this.promptProfiles,
@@ -779,6 +783,7 @@ class OxAgentSummary {
     if (avatar.isNotEmpty) 'avatar': avatar,
     'providerId': providerId,
     'model': model,
+    if (voiceProfile case final profile?) 'voiceProfile': profile.toJson(),
     'systemPrompt': systemPrompt,
     if (characterCardJson.isNotEmpty) 'characterCardJson': characterCardJson,
     if (characterBookEnabled) 'characterBookEnabled': true,
@@ -837,6 +842,7 @@ class OxAgentSummary {
       avatar: _readString(json, 'avatar'),
       providerId: _readString(json, 'providerId'),
       model: _readString(json, 'model'),
+      voiceProfile: OxAgentVoiceProfile.restore(json['voiceProfile']),
       systemPrompt: _readString(json, 'systemPrompt'),
       promptProfiles: OxPromptProfiles.restore(json['promptProfiles']),
       characterBookEnabled: json['characterBookEnabled'] == true,
@@ -3697,6 +3703,20 @@ class OxAppProviders extends ChangeNotifier {
       (_) => agent,
       deletedCredentials: _deletedAgentSlots,
     ),
+  );
+
+  Future<bool> saveAgentVoiceProfile(
+    String agentId,
+    OxAgentVoiceProfile profile, {
+    required OxAgentVoiceProfile? previous,
+  }) => _enqueueConfirmedMutation(
+    () => _saveAgentLocked(agentId, (agent) {
+      if (agent == null || agent.archived || agent.voiceProfile != previous ||
+          !profile.isComplete || !_providers.any((p) => p.id == profile.providerId)) {
+        return null;
+      }
+      return agent.copyWith(voiceProfile: profile);
+    }),
   );
 
   static String? harnessEndpointOrigin(String raw) => _harnessEndpointUri(raw)?.origin;

@@ -5,4 +5,5 @@
     <string name="ox_assistant_close">关闭</string>
     <string name="ox_assistant_open_failed">无法打开聊天，请重试。</string>
     <string name="ox_assistant_tile_label">OrionekoX 语音</string>
+    <string name="ox_assistant_process_text">问 OrionekoX</string>
 </resources>

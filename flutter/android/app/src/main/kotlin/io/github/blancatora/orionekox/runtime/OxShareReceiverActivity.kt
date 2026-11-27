@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
 import io.github.blancatora.orionekox.MainActivity
+import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
@@ -26,10 +27,18 @@ class OxShareReceiverActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (intent.action != Intent.ACTION_SEND ||
+        val fromSelection = intent.action == Intent.ACTION_PROCESS_TEXT
+        if ((!fromSelection && intent.action != Intent.ACTION_SEND) ||
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 && state == null) {
             finish()
             return
+        }
+        if (fromSelection) {
+            setResult(RESULT_CANCELED)
+            if (OxSystemAssistant.isLocked(this)) {
+                finish()
+                return
+            }
         }
         delivery = state?.getString("delivery") ?: UUID.randomUUID().toString()
         window.decorView.postDelayed({
@@ -48,23 +57,34 @@ class OxShareReceiverActivity : Activity() {
         reader = Thread({
             val item = JSONObject().put("id", delivery)
             try {
-                readShare(item)
+                if (fromSelection) readSelection(item) else readShare(item)
             } catch (_: OxPickedAttachment.TooLarge) {
                 item.put("error", "分享的文件超过 16 MB 上限。")
             } catch (_: Exception) {
-                item.put("error", "无法读取分享的文件，请从来源应用重新分享。")
+                val message = if (fromSelection) {
+                    "无法读取选中的文字，请重新选择。"
+                } else {
+                    "无法读取分享的文件，请从来源应用重新分享。"
+                }
+                item.put("error", message)
             }
             if (Thread.currentThread().isInterrupted || isFinishing || isDestroyed) {
                 OxIncomingShares.discardFile(this, item)
                 return@Thread
             }
+            if (fromSelection && OxSystemAssistant.isLocked(this)) {
+                runOnUiThread { finish() }
+                return@Thread
+            }
             val saved = try { OxIncomingShares.add(this, item) } catch (_: Exception) { false }
             if (!saved) OxIncomingShares.discardFile(this, item)
             runOnUiThread {
-                if (isFinishing || isDestroyed) {
-                    if (saved && isFinishing) {
+                val lockedSelection = fromSelection && OxSystemAssistant.isLocked(this)
+                if (isFinishing || isDestroyed || lockedSelection) {
+                    if (saved && (isFinishing || lockedSelection)) {
                         Thread({ runCatching { OxIncomingShares.cancel(applicationContext, delivery) } }, "ox-share-cancel").start()
                     }
+                    if (lockedSelection && !isFinishing && !isDestroyed) finish()
                     return@runOnUiThread
                 }
                 if (!saved) {
@@ -90,13 +110,24 @@ class OxShareReceiverActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun readSelection(item: JSONObject) {
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+        when {
+            (text?.length ?: 0) > MAX_DRAFT_CHARS -> item.put(
+                "error", "选中的文字超过草稿的 ${MAX_DRAFT_CHARS} 字符上限，请缩短选区后重试。",
+            )
+            text.isNullOrBlank() -> item.put("error", "请选择要加入草稿的文字。")
+            else -> item.put("text", text.toString())
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun readShare(item: JSONObject) {
         val clip = intent.clipData
         val first = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: first?.text
-        if ((text?.length ?: 0) > 8000) {
-            item.put("error", "分享的文字超过草稿的 8000 字符上限，请缩短后重新分享。")
+        if ((text?.length ?: 0) > MAX_DRAFT_CHARS) {
+            item.put("error", "分享的文字超过草稿的 ${MAX_DRAFT_CHARS} 字符上限，请缩短后重新分享。")
             return
         }
         if (text != null && text.isNotBlank()) item.put("text", text.toString())
@@ -120,10 +151,10 @@ class OxShareReceiverActivity : Activity() {
             val link = uri.toString()
             val caption = item.optString("text")
             val body = if (caption.isEmpty()) link else if (link in caption) caption else "$caption\n$link"
-            if (body.length <= 8000) item.put("text", body)
+            if (body.length <= MAX_DRAFT_CHARS) item.put("text", body)
             else {
                 item.remove("text")
-                item.put("error", "分享的文字和链接超过 8000 字符，请缩短后重新分享。")
+                item.put("error", "分享的文字和链接超过 ${MAX_DRAFT_CHARS} 字符，请缩短后重新分享。")
             }
             return
         }
@@ -139,5 +170,9 @@ class OxShareReceiverActivity : Activity() {
         val file = OxPickedAttachment.copy(this, uri, sha, cancel)
         item.put("path", file.path).put("name", file.name).put("bytes", file.length())
             .put("mime", mime ?: intent.type.orEmpty()).put("sha256", sha.digest().joinToString("") { "%02x".format(it) })
+    }
+
+    companion object {
+        private const val MAX_DRAFT_CHARS = 8_000
     }
 }
