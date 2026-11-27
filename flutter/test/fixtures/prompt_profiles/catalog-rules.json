@@ -1,0 +1,9 @@
+[{
+  "reasoning_level": "xhigh",
+  "provider": "local",
+  "profile_id": "catalog",
+  "source": "chat",
+  "priority": 7,
+  "provider_default": false,
+  "model_pattern": "catalog-*"
+}]

@@ -1,0 +1,80 @@
+{
+  "guard_binding": "library",
+  "memory_binding": "query",
+  "format_version": 1,
+  "tool_binding": "memory_search",
+  "blocks": [
+    {
+      "token_budget": 0,
+      "key": "system",
+      "content": "块 system {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "persona",
+      "content": "块 persona {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "world",
+      "content": "块 world {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "memory_core",
+      "content": "块 memory_core {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "memory_top",
+      "content": "块 memory_top {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "tools",
+      "content": "块 tools {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 18,
+      "key": "examples",
+      "content": "块 examples {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "style",
+      "content": "块 style {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "guard",
+      "content": "块 guard {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "post_world",
+      "content": "块 post_world {{char}}",
+      "enabled": true
+    },
+    {
+      "token_budget": 0,
+      "key": "user",
+      "content": "块 user {{char}}",
+      "enabled": true
+    }
+  ],
+  "plugins": ["deai"],
+  "name": "馆藏编目",
+  "id": "catalog",
+  "injection_position": "after_system",
+  "params": {"temperature": "0.19"},
+  "version": 3
+}

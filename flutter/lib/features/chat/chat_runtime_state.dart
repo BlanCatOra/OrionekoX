@@ -245,6 +245,7 @@ class _RoundToolCall {
 typedef _SseConversation = ({
   List<Map<String, dynamic>> messages,
   String Function(OxAgentSummary)? systemPrompt,
+  OxTurnPromptBuilder? turnPrompt,
 });
 
 /// 等待用户审批的工具链挂起上下文，用于审批后精确续跑当前轮次。
@@ -1913,8 +1914,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       retryUser: retry,
       model: model,
       historyMessages: history,
-      systemPrompt: providersState.captureSystemPrompt(
-        agent, sourceAvailable: memorySourceAvailable,
+      turnPrompt: providersState.captureTurnPrompt(
+        agent,
+        model: model,
+        recallQuery: trimmed,
+        sourceAvailable: memorySourceAvailable,
       ),
       protocol: protocol,
       requestOptions: requestOptions,
@@ -3199,6 +3203,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     String? model,
     List<Map<String, Object?>>? historyMessages,
     String Function(OxAgentSummary)? systemPrompt,
+    OxTurnPromptBuilder? turnPrompt,
     OxProviderProtocol protocol = OxProviderRegistry.openAi,
     OxProviderRequestOptions? requestOptions,
     int? timeoutSec,
@@ -3356,7 +3361,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       protocol: protocol,
       requestOptions: requestOptions,
       timeoutSec: timeoutSec,
-      conversation: (messages: initialMessages, systemPrompt: systemPrompt),
+      conversation: (
+        messages: initialMessages,
+        systemPrompt: systemPrompt,
+        turnPrompt: turnPrompt,
+      ),
       toolContext: toolContext,
       operation: operation,
       reqToken: reqToken,
@@ -3539,7 +3548,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         final renderPrompt = conversation.systemPrompt;
         final agent = providers?.activeAgentById(toolContext.agentId);
-        if (renderPrompt != null &&
+        if ((renderPrompt != null || conversation.turnPrompt != null) &&
             (agent == null ||
                 !sessions.any((s) => s.id == sessionId && s.agentId == agent.id))) {
           _finishSseError(
@@ -3551,11 +3560,20 @@ class OxChatRuntimeController extends ChangeNotifier {
           );
           return;
         }
-        final prompt = agent == null ? null : renderPrompt?.call(agent);
-        final declarations = _toolDeclarations(toolContext.agentId);
+        final prepared = agent == null
+            ? null
+            : conversation.turnPrompt?.call(agent, depth == 0 ? 'chat' : 'tool', messages);
+        final prompt = agent == null || prepared != null
+            ? null
+            : renderPrompt?.call(agent);
+        final supportsToolCalls = prepared?.supportsToolCalls ?? true;
+        final declarations = supportsToolCalls
+            ? _toolDeclarations(toolContext.agentId)
+            : const <Map<String, dynamic>>[];
+        var unsupportedToolCall = false;
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
-          messages: [
+          messages: prepared?.messages ?? [
             if (prompt != null && prompt.isNotEmpty) {'role': 'system', 'content': prompt},
             ...messages,
           ],
@@ -3619,6 +3637,10 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (!accepts(targetSid)) {
               return;
             }
+            if (!supportsToolCalls) {
+              unsupportedToolCall = true;
+              return;
+            }
             _applyToolCallDelta(reply, delta, roundDepth: depth);
             _notifySafely();
           },
@@ -3679,6 +3701,16 @@ class OxChatRuntimeController extends ChangeNotifier {
           return;
         }
 
+        if (unsupportedToolCall) {
+          _finishSseError(
+            operation: operation,
+            reqToken: reqToken,
+            sessionId: sessionId,
+            reply: reply,
+            error: '当前配置与模型不支持工具调用，已停止此轮。',
+          );
+          return;
+        }
         roundCalls = <_RoundToolCall>[
           for (var i = roundStartTraceIndex; i < reply.toolChain.length; i++)
             _RoundToolCall(traceIndex: i, trace: reply.toolChain[i]),

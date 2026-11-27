@@ -1,6 +1,7 @@
 import 'dart:async' show unawaited;
 
 import 'package:orionekox/features/agent/writing_style_sheet.dart';
+import 'package:orionekox/features/agent/prompt_profiles_page.dart';
 import 'package:orionekox/features/agent/prompt_preview_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -502,6 +503,19 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
               onPressed: () => _openModuleEditor(agentId: owner?.id),
             ),
           ),
+          if (owner != null && widget.providers != null)
+            OxListTile(
+              title: '高级提示词配置',
+              onTap: () => Navigator.of(context).push(
+                OxPageRoute<void>(
+                  builder: (_) => OxPromptProfilesPage(
+                    providers: widget.providers!,
+                    agentId: owner.id,
+                    sourceAvailable: widget.sourceAvailable,
+                  ),
+                ),
+              ),
+            ),
           if (widget.providers case final providers?)
             OxListTile(
               title: owner == null ? '全局写作风格' : '此 Agent 的写作风格',

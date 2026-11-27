@@ -1,4 +1,6 @@
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/agents/ox_profile_delivery.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_block.dart';
 import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
@@ -480,6 +482,7 @@ class OxAgentSummary {
     this.model = '',
     this.systemPrompt = '',
     this.promptModules = const <OxPromptModule>[],
+    this.promptProfiles = const OxPromptProfiles(),
     this.disabledTools = const <String>{},
     this.pinned = false,
     this.builtIn = false,
@@ -510,6 +513,7 @@ class OxAgentSummary {
   final String model;
   final String systemPrompt;
   final List<OxPromptModule> promptModules;
+  final OxPromptProfiles promptProfiles;
 
   /// 在全局工具策略之外，由此 Agent 单独停用的工具名。
   final Set<String> disabledTools;
@@ -575,6 +579,7 @@ class OxAgentSummary {
     String? model,
     String? systemPrompt,
     List<OxPromptModule>? promptModules,
+    OxPromptProfiles? promptProfiles,
     Set<String>? disabledTools,
     bool? pinned,
     bool? builtIn,
@@ -603,6 +608,7 @@ class OxAgentSummary {
       model: model ?? this.model,
       systemPrompt: systemPrompt ?? this.systemPrompt,
       promptModules: promptModules ?? this.promptModules,
+      promptProfiles: promptProfiles ?? this.promptProfiles,
       disabledTools: disabledTools ?? this.disabledTools,
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
@@ -633,6 +639,8 @@ class OxAgentSummary {
     'providerId': providerId,
     'model': model,
     'systemPrompt': systemPrompt,
+    if (!promptProfiles.isEmpty || promptProfiles.unreadable != null)
+      'promptProfiles': promptProfiles.stored,
     if (promptModules.isNotEmpty)
       'promptModules': promptModules.map((module) => module.toJson()).toList(),
     if (disabledTools.isNotEmpty) 'disabledTools': (disabledTools.toList()..sort()),
@@ -672,6 +680,7 @@ class OxAgentSummary {
       providerId: _readString(json, 'providerId'),
       model: _readString(json, 'model'),
       systemPrompt: _readString(json, 'systemPrompt'),
+      promptProfiles: OxPromptProfiles.restore(json['promptProfiles']),
       promptModules: modules is List
           ? List<OxPromptModule>.unmodifiable(
               modules.whereType<Map<String, dynamic>>().map(OxPromptModule.fromJson),
@@ -768,6 +777,12 @@ class OxAgentSummary {
     }
   }
 }
+
+typedef OxTurnPromptBuilder = OxProfileDelivery Function(
+  OxAgentSummary current,
+  String source,
+  List<Map<String, dynamic>> messages,
+);
 
 class OxAppProviders extends ChangeNotifier {
   static const maxNicknameLength = 24;
@@ -1354,24 +1369,35 @@ class OxAppProviders extends ChangeNotifier {
     bool keepDateVariable = false,
     bool Function(OxMemoryRecord)? sourceAvailable,
   }) {
-    final prepare = _capturePromptPreview(
+    final prepare = captureTurnPrompt(
       agent,
       keepDateVariable: keepDateVariable,
       sourceAvailable: sourceAvailable,
     );
-    return (current) => prepare(current).text;
+    return (current) => prepare(current, 'chat', const []).hostText;
   }
 
   OxPromptPreview previewSystemPrompt(
     OxAgentSummary agent, {
     bool Function(OxMemoryRecord)? sourceAvailable,
-  }) => _capturePromptPreview(agent, sourceAvailable: sourceAvailable)(agent);
+    String source = 'chat',
+    List<Map<String, dynamic>> history = const [],
+    String? model,
+  }) => captureTurnPrompt(
+    agent,
+    sourceAvailable: sourceAvailable,
+    model: model,
+  )(agent, source, history).preview;
 
-  OxPromptPreview Function(OxAgentSummary) _capturePromptPreview(
+  OxTurnPromptBuilder captureTurnPrompt(
     OxAgentSummary agent, {
     bool keepDateVariable = false,
     bool Function(OxMemoryRecord)? sourceAvailable,
+    String? model,
+    String? recallQuery,
   }) {
+    final startContext = promptProfileContext(agent, model: model);
+    final activeProfiles = agent.promptProfiles;
     final variables = promptVariablesForAgent(agent);
     variables.addAll({
       '{{char}}': agent.name.isEmpty ? '助手' : agent.name,
@@ -1380,7 +1406,9 @@ class OxAppProviders extends ChangeNotifier {
     });
     final modules = <({String text, List<String> notes, bool desktop})>[];
     for (final mod in [..._promptModules, ...agent.promptModules]) {
-      if (mod.writingStyle != null || !mod.enabled || mod.content.trim().isEmpty) {
+      if (mod.writingStyle != null ||
+          !mod.enabled ||
+          mod.content.trim().isEmpty) {
         continue;
       }
       final block = OxPromptBlock.expand(
@@ -1389,7 +1417,8 @@ class OxAppProviders extends ChangeNotifier {
         values: variables,
         keepDate: keepDateVariable,
         syntax: OxOperitRoleImporter.isImportedModule(mod.id)
-            ? OxPromptSyntax.roleCard : OxPromptSyntax.module,
+            ? OxPromptSyntax.roleCard
+            : OxPromptSyntax.module,
         tokenBudget: mod.tokenBudget,
       );
       modules.add((
@@ -1408,7 +1437,8 @@ class OxAppProviders extends ChangeNotifier {
       values: variables,
       keepDate: keepDateVariable,
       syntax: OxOperitRoleImporter.isImportedCard(agent.id)
-          ? OxPromptSyntax.roleCard : OxPromptSyntax.persona,
+          ? OxPromptSyntax.roleCard
+          : OxPromptSyntax.persona,
     );
     final usesLocalTools = !agentUsesHarness(agent);
     bool memoryModuleEnabled() => _promptModules.any(
@@ -1443,7 +1473,14 @@ class OxAppProviders extends ChangeNotifier {
           mapEquals(initialProvider.customHeaders, destination.customHeaders);
     }
 
-    return (current) {
+    return (current, source, history) {
+      final match = activeProfiles.select((
+        provider: startContext.provider,
+        model: startContext.model,
+        reasoning: startContext.reasoning,
+        source: source,
+      ));
+
       if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
       final tools =
           _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
@@ -1472,16 +1509,85 @@ class OxAppProviders extends ChangeNotifier {
       final visible = modules
           .where((m) => !m.desktop || hasDesktopTools)
           .toList();
-      return (
-        text: [
-          for (final module in visible)
-            if (module.text.isNotEmpty) module.text,
-          if (agentPrompt.text.isNotEmpty) agentPrompt.text,
-          if (writing.text.isNotEmpty) writing.text,
-          if (core.isNotEmpty) core,
-          if (tools.isNotEmpty) buildAgentOxMdContext(current),
-        ].join('\n\n'),
-        notes: [for (final module in visible) ...module.notes, ...agentPrompt.notes, ...writing.notes],
+      final base = [
+        for (final module in visible)
+          if (module.text.isNotEmpty) module.text,
+        if (agentPrompt.text.isNotEmpty) agentPrompt.text,
+        if (writing.text.isNotEmpty) writing.text,
+      ].join('\n\n');
+      String recall() {
+        if (!activeProfiles.includeRecall ||
+            !current.promptProfiles.includeRecall ||
+            !current.promptProfiles.enabled ||
+            match?.profile.memoryBinding != 'query' ||
+            !includeCore ||
+            !memoryModuleEnabled() ||
+            !canReadMemory(current) ||
+            !sameDestination(current)) {
+          return '';
+        }
+        final query =
+            recallQuery ??
+            history.where((m) => m['role'] == 'user').lastOrNull?['content'];
+        if (query is! String || query.trim().isEmpty) return '';
+        try {
+          final hits = memoryStore.search(current.id, query, limit: 8);
+          final records = {
+            for (final r in memoryStore.recordsForSharing(current.id))
+              (r.layer.key, r.id): r,
+          };
+          final rows = <String>[];
+          for (final hit in hits) {
+            final record = records[(hit.layer, hit.id)];
+            if (record == null ||
+                record.layer == OxMemoryLayer.l0 ||
+                record.layer == OxMemoryLayer.l3 ||
+                record.javaSource?.sourceDeleted == true ||
+                (record.javaSource != null && record.sourceTurnId.isNotEmpty) ||
+                record.content.trim().isEmpty) {
+              continue;
+            }
+            final available =
+                sourceAvailable?.call(record) ??
+                (record.sourceTurnId.isEmpty &&
+                    !record.sourceSession.startsWith('s_'));
+            if (!available) continue;
+            rows.add('- ${record.content.trim()}');
+            if (rows.length == 3) break;
+          }
+          return rows.join('\n');
+        } on OxMemoryStorageException {
+          return '';
+        }
+      }
+
+      bool modelAllowsTools(OxProviderConfig? provider) =>
+          provider?.capabilitiesForModel(startContext.model).supportsTools ?? true;
+      final supportsTools = match == null ||
+          (modelAllowsTools(initialProvider) && modelAllowsTools(resolveProviderForAgent(current)));
+      return OxProfileDelivery.compose(
+        match: match,
+        protocol: usesLocalTools
+            ? initialProvider?.protocol ?? 'openai'
+            : 'harness',
+        base: base,
+        core: core,
+        toolText: tools.isEmpty ? '' : buildAgentOxMdContext(current),
+        toolsAvailable: tools.isNotEmpty,
+        endpointSupportsTools: supportsTools,
+        memoryTop: recall,
+        values: variables,
+        keepDate: keepDateVariable,
+        history: history,
+        notes: [
+          for (final module in visible) ...module.notes,
+          ...agentPrompt.notes,
+          ...writing.notes,
+          if (activeProfiles.enabled &&
+              !activeProfiles.isEmpty &&
+              match == null)
+            '当前服务商、模型、思考等级和来源没有匹配配置，沿用此 Agent 的人设。',
+        ],
       );
     };
   }
@@ -3224,6 +3330,49 @@ class OxAppProviders extends ChangeNotifier {
       if (!_disposed) notifyListeners();
       return true;
     }
+  }
+
+  Future<bool> savePromptProfiles(
+    String agentId,
+    OxPromptProfiles initial,
+    OxPromptProfiles edited,
+  ) => _enqueueConfirmedMutation(
+    () => _saveAgentLocked(agentId, (agent) {
+      if (agent == null ||
+          agent.archived ||
+          jsonEncode(agent.promptProfiles.stored) !=
+              jsonEncode(initial.stored)) {
+        return null;
+      }
+      return agent.copyWith(promptProfiles: edited);
+    }),
+  );
+
+  OxProfileContext promptProfileContext(
+    OxAgentSummary agent, {
+    String source = 'chat',
+    String? model,
+  }) {
+    if (agentUsesHarness(agent)) {
+      final config = resolveHarnessConfig(agent);
+      return (
+        provider: agent.harness,
+        model: model ?? config.model,
+        reasoning: '',
+        source: source,
+      );
+    }
+    final provider = resolveProviderForAgent(agent);
+    return (
+      provider: provider?.id ?? '',
+      model:
+          model ??
+          (agent.model.trim().isNotEmpty
+              ? agent.model.trim()
+              : provider?.selectedModel ?? ''),
+      reasoning: provider?.effectiveReasoningEffort ?? '',
+      source: source,
+    );
   }
 
   Future<bool> saveAgentPromptModule(

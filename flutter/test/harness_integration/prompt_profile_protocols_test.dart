@@ -1,0 +1,466 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+Future<void> _send(OxChatRuntimeController chat, String text) async {
+  final done = Completer<void>();
+  void finish() {
+    if (!done.isCompleted &&
+        chat.messages.lastOrNull?.text == '已归档' &&
+        chat.messages.last.deliveryState == 'sent') {
+      done.complete();
+    }
+  }
+
+  chat.addListener(finish);
+  try {
+    expect(await chat.sendMessageWithActiveConfig(text), isTrue);
+    await done.future.timeout(const Duration(seconds: 8));
+  } finally {
+    chat.removeListener(finish);
+  }
+}
+
+List<({String role, String text})> _wire(
+  String protocol,
+  Map<String, dynamic> req,
+) {
+  final system = switch (protocol) {
+    'anthropic' => req['system'],
+    'openai-responses' => req['instructions'],
+    'gemini' when req['systemInstruction'] is Map =>
+      req['systemInstruction']['parts'][0]['text'],
+    _ => null,
+  };
+  final rows =
+      req[switch (protocol) {
+            'gemini' => 'contents',
+            'openai-responses' => 'input',
+            _ => 'messages',
+          }]
+          as List;
+  return [
+    if (system is String) (role: 'system', text: system),
+    for (final row in rows)
+      (
+        role: row['role'] == 'model' ? 'assistant' : row['role'] as String,
+        text: switch (row['content'] ?? row['parts']) {
+          String v => v,
+          List parts => parts.map((p) => p['text'] ?? '').join(),
+          _ => '',
+        },
+      ),
+  ];
+}
+
+void main() {
+  test('同一轮实际调用本机工具后按 tool 来源重新匹配', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <Map<String, dynamic>>[];
+    server.listen((req) async {
+      requests.add(
+        jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>,
+      );
+      req.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      final delta = requests.length == 1
+          ? {
+              'tool_calls': [
+                {
+                  'index': 0,
+                  'id': 'read-catalog',
+                  'type': 'function',
+                  'function': {
+                    'name': 'memory_search',
+                    'arguments': '{"query":"","limit":1}',
+                  },
+                },
+              ],
+            }
+          : {'content': '已归档'};
+      req.response.write(
+        'data: ${jsonEncode({
+          'choices': [
+            {'delta': delta, 'finish_reason': requests.length == 1 ? 'tool_calls' : 'stop'},
+          ],
+        })}\n\ndata: [DONE]\n\n',
+      );
+      await req.response.close();
+    });
+    final app = OxAppProviders()..ensureBuiltinTools();
+    addTearDown(app.dispose);
+    app.upsertProvider(
+      OxProviderConfig(
+        id: 'local',
+        name: '本机',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['catalog'],
+        selectedModel: 'catalog',
+      ),
+    );
+    final lib = OxPromptProfiles.fromJson({
+      'enabled': true,
+      'profiles': [
+        for (final source in ['chat', 'tool'])
+          {
+            'id': source,
+            'name': source,
+            'blocks': [
+              {'key': 'persona', 'content': '来源指令-$source'},
+            ],
+          },
+      ],
+      'rules': [
+        for (final source in ['chat', 'tool'])
+          {'profile_id': source, 'source': source},
+      ],
+    });
+    app.upsertAgent(
+      OxAgentSummary(
+        id: 'a',
+        name: '编目员',
+        providerId: 'local',
+        promptProfiles: lib,
+      ),
+    );
+    app.memoryStore.upsert(
+      OxMemoryRecord(
+        id: 'known',
+        agentId: 'a',
+        layer: OxMemoryLayer.l2,
+        content: '馆藏铅印本',
+      ),
+    );
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    );
+    addTearDown(chat.dispose);
+    chat.createSession('校对', agentId: 'a');
+    await _send(chat, '核对本地书目。');
+    expect(requests, hasLength(2));
+    final first = _wire('openai', requests.first).map((r) => r.text).join();
+    final second = _wire('openai', requests.last).map((r) => r.text).join();
+    expect(first, contains('来源指令-chat'));
+    expect(first, isNot(contains('来源指令-tool')));
+    expect(second, contains('来源指令-tool'));
+    expect(second, isNot(contains('来源指令-chat')));
+    expect(
+      (requests.last['messages'] as List)
+          .where((m) => m['role'] == 'tool')
+          .single['content'],
+      contains('馆藏铅印本'),
+    );
+    expect(chat.messages.last.toolChain.map((c) => c.toolName), [
+      'memory_search',
+    ]);
+  });
+  test('已明确关闭工具能力的模型收到未声明调用后结束，工具不会执行', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <Map<String, dynamic>>[];
+    server.listen((req) async {
+      requests.add(
+        jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>,
+      );
+      req.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      final call = {
+        'index': 0,
+        'id': 'read-book',
+        'type': 'function',
+        'function': {'name': 'memory_search', 'arguments': '{"query":"atlas"}'},
+      };
+      req.response.write(
+        'data: ${jsonEncode({
+          'choices': [
+            {
+              'delta': {
+                'tool_calls': [call],
+              },
+              'finish_reason': 'tool_calls',
+            },
+          ],
+        })}\n\ndata: [DONE]\n\n',
+      );
+      await req.response.close();
+    });
+    final app = OxAppProviders()..ensureBuiltinTools();
+    addTearDown(app.dispose);
+    app.upsertProvider(
+      OxProviderConfig(
+        id: 'local',
+        name: '本机',
+        endpoint: 'http://127.0.0.1:${server.port}',
+        models: const ['catalog'],
+        selectedModel: 'catalog',
+        modelCapabilities: const {
+          'catalog': OxModelCapabilities(supportsTools: false),
+        },
+      ),
+    );
+    final lib = const OxPromptProfiles()
+        .importText(
+          '{"id":"p","name":"编目","blocks":[{"key":"tools","content":"可用工具说明"},{"key":"system","content":"按书名整理"}]}',
+        )
+        .setFallback('p')
+        .change(enabled: true);
+    app.upsertAgent(
+      OxAgentSummary(
+        id: 'a',
+        name: '编目员',
+        providerId: 'local',
+        promptProfiles: lib,
+      ),
+    );
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    );
+    addTearDown(chat.dispose);
+    chat.createSession('目录', agentId: 'a');
+    final done = Completer<void>();
+    chat.addListener(() {
+      if (!done.isCompleted &&
+          chat.messages.lastOrNull?.deliveryState == 'failed') {
+        done.complete();
+      }
+    });
+    expect(await chat.sendMessageWithActiveConfig('查询目录'), isTrue);
+    await done.future.timeout(const Duration(seconds: 6));
+    expect(requests, hasLength(1));
+    expect(requests.single.containsKey('tools'), isFalse);
+    expect(jsonEncode(requests.single), isNot(contains('可用工具说明')));
+    expect(chat.messages.last.toolChain, isEmpty);
+    expect(chat.messages.last.text, contains('不支持工具调用'));
+  });
+  for (final protocol in [
+    'openai',
+    'anthropic',
+    'gemini',
+    'openai-responses',
+  ]) {
+    test('真实 $protocol 请求保留十一类语义顺序和来源，按协议兑现角色、位置与预算', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final posted = <Map<String, dynamic>>[];
+      server.listen((r) async {
+        posted.add(
+          jsonDecode(await utf8.decoder.bind(r).join()) as Map<String, dynamic>,
+        );
+        r.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        final frames = switch (protocol) {
+          'openai-responses' => [
+            '{"type":"response.output_text.delta","delta":"已归档"}',
+            '{"type":"response.completed","response":{"status":"completed"}}',
+          ],
+          'anthropic' => [
+            '{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"已归档"}}',
+            '{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+            '{"type":"message_stop"}',
+          ],
+          'gemini' => [
+            '{"candidates":[{"content":{"role":"model","parts":[{"text":"已归档"}]},"finishReason":"STOP"}]}',
+          ],
+          _ => [
+            '{"choices":[{"delta":{"content":"已归档"},"finish_reason":"stop"}]}',
+            '[DONE]',
+          ],
+        };
+        for (final text in frames) {
+          r.response.write('data: $text\n\n');
+        }
+        await r.response.close();
+      });
+      final app = OxAppProviders()..ensureBuiltinTools();
+      addTearDown(app.dispose);
+      app.upsertProvider(
+        OxProviderConfig(
+          id: 'local',
+          name: '本机',
+          protocol: protocol,
+          endpoint:
+              'http://127.0.0.1:${server.port}/${protocol == 'gemini' ? 'v1beta' : 'v1'}',
+          models: const ['catalog-A'],
+          selectedModel: 'catalog-A',
+          reasoningEffort: 'xhigh',
+        ),
+      );
+      const id = 'archivist';
+      final saved = const OxPromptProfiles()
+          .importText(
+            File('test/fixtures/prompt_profiles/catalog-v3.json')
+                .readAsStringSync(),
+          )
+          .setFallback('catalog')
+          .change(enabled: true, includeRecall: true);
+      final agent = OxAgentSummary(
+        id: id,
+        name: '目录员',
+        providerId: 'local',
+        systemPrompt: '保留纸本版本。',
+        promptProfiles: saved,
+      );
+      app.upsertAgent(agent);
+      void remember(
+        String rid,
+        OxMemoryLayer layer,
+        String content, {
+        String owner = id,
+        String source = '',
+      }) {
+        app.memoryStore.upsert(
+          OxMemoryRecord(
+            id: rid,
+            agentId: owner,
+            layer: layer,
+            content: content,
+            sourceSession: source,
+          ),
+        );
+      }
+
+      remember('core', OxMemoryLayer.l3, '获准的常驻偏好。');
+      remember('hit', OxMemoryLayer.l2, 'atlas 馆藏目录。');
+      remember('foreign', OxMemoryLayer.l2, 'atlas 另一位用户的记录。', owner: 'other');
+      remember('gone', OxMemoryLayer.l2, 'atlas 已移除的来源。', source: 's_removed');
+      final chat = OxChatRuntimeController(
+        appProviders: app,
+        seedInitialDemo: false,
+      );
+      addTearDown(chat.dispose);
+      chat.createSession('馆藏', agentId: id);
+      await _send(chat, 'atlas');
+      var frames = _wire(protocol, posted.single);
+      final first = frames.map((r) => r.text).join('\n');
+      final tokens = [
+        '块 system 目录员',
+        '块 persona 目录员',
+        '块 world 目录员',
+        '获准的常驻偏好。',
+        'atlas 馆藏目录。',
+        '块 tools 目录员',
+        '块 examples 目录员',
+        '块 style 目录员',
+        '块 guard 目录员',
+        '块 post_world 目录员',
+      ];
+      var pos = -1;
+      for (final t in tokens) {
+        expect(first.indexOf(t), greaterThan(pos), reason: t);
+        pos = first.indexOf(t);
+      }
+      for (final s in [
+        '另一位用户',
+        '已移除的来源',
+        '块 memory_core',
+        '块 memory_top',
+        '块 user',
+      ]) {
+        expect(first, isNot(contains(s)));
+      }
+      expect(frames.last, (role: 'user', text: 'atlas'));
+      expect('获准的常驻偏好。'.allMatches(first), hasLength(1));
+      final advanced = const OxPromptProfiles()
+          .importText(
+            jsonEncode({
+              'id': 'roles',
+              'name': '位置',
+              'version': 1,
+              'blocks': [
+                {
+                  'key': 'world',
+                  'content': '前置分册',
+                  'role': 'developer',
+                  'position': 'before_system',
+                },
+                {
+                  'key': 'examples',
+                  'content': '示例回复',
+                  'role': 'assistant',
+                  'position': 'before_user',
+                },
+                {
+                  'key': 'guard',
+                  'content': '临近输入',
+                  'role': 'system',
+                  'position': 'before_user',
+                },
+                {'key': 'style', 'content': '甲乙丙丁戊', 'token_budget': 2},
+              ],
+            }),
+          )
+          .setFallback('roles')
+          .change(enabled: true);
+      expect(await app.savePromptProfiles(id, saved, advanced), isTrue);
+      await _send(chat, '下一卷');
+      frames = _wire(protocol, posted.last);
+      expect(frames.first.role, protocol == 'openai' ? 'developer' : 'system');
+      expect(frames.first.text, contains('前置分册'));
+      if (protocol != 'openai') {
+        expect(
+          frames.first.text.indexOf('前置分册'),
+          lessThan(frames.first.text.indexOf('保留纸本版本。')),
+        );
+      }
+      expect(
+        frames.indexWhere((r) => r.text == '示例回复'),
+        greaterThan(frames.indexWhere((r) => r.text == '已归档')),
+      );
+      expect(frames[frames.length - 3], (role: 'assistant', text: '示例回复'));
+      expect(frames[frames.length - 2], (
+        role: protocol == 'openai' ? 'system' : 'user',
+        text: '临近输入',
+      ));
+      expect(frames.last, (role: 'user', text: '下一卷'));
+      expect(frames.map((r) => r.text).join(), contains('甲乙'));
+      expect(frames.map((r) => r.text).join(), isNot(contains('甲乙丙')));
+      final last = const OxPromptProfiles()
+          .importText(
+            '{"id":"minimal","name":"单角色","endpoint_mode":"user_only","blocks":[{"key":"system","content":"只有用户角色"}]}',
+          )
+          .setFallback('minimal')
+          .change(enabled: true);
+      expect(await app.savePromptProfiles(id, advanced, last), isTrue);
+      chat.createSession('单角色', agentId: id);
+      await _send(chat, '继续');
+      final reduced = _wire(protocol, posted.last);
+      expect(reduced.map((r) => r.role), everyElement('user'));
+      expect(reduced.map((r) => r.text), contains('只有用户角色'));
+      expect(reduced.last.text, '继续');
+      expect(posted.last.containsKey('tools'), isFalse);
+      expect(posted.last.containsKey('tool_choice'), isFalse);
+      final systemOnly = const OxPromptProfiles()
+          .importText(
+            '{"id":"system","name":"系统指令","endpoint_mode":"system_only","blocks":[{"key":"system","content":"卷首说明","role":"developer","position":"before_system"}]}',
+          )
+          .setFallback('system')
+          .change(enabled: true);
+      expect(await app.savePromptProfiles(id, last, systemOnly), isTrue);
+      chat.createSession('系统角色', agentId: id);
+      await _send(chat, '核对卷首');
+      frames = _wire(protocol, posted.last);
+      expect(frames.first.role, 'system');
+      expect(frames.first.text, contains('卷首说明'));
+      expect(frames.last, (role: 'user', text: '核对卷首'));
+      expect(posted, hasLength(4));
+    });
+  }
+}

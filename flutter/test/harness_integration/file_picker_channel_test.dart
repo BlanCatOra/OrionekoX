@@ -59,6 +59,21 @@ void main() {
       expect(result.files.first.sizeBytes, 128);
     });
 
+    test('选择后文件增长时按实际读取字节数限制文本导入', () async {
+      final file = await makeFile('profile.json', 0);
+      addTearDown(() => file.parent.delete(recursive: true));
+      await file.writeAsString('核对书目📚');
+      installFake((_) async => [file.path]);
+      final picked = (await service().pickFiles()).files.single;
+      expect(await picked.readUtf8(), '核对书目📚');
+      final handle = await file.open(mode: FileMode.append);
+      await handle.truncate(OxFilePickerService.maxAttachmentBytes + 1);
+      await handle.close();
+      await expectLater(picked.readUtf8(), throwsFormatException);
+      await file.writeAsBytes([0xc3, 0x28]);
+      await expectLater(picked.readUtf8(), throwsFormatException);
+    });
+
     test('多选返回多个文件', () async {
       final a = await makeFile('a.txt', 10);
       final b = await makeFile('b.txt', 20);

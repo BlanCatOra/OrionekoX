@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -20,6 +21,18 @@ class OxPickedFile {
   final String path;
   final String name;
   final int sizeBytes;
+
+  Future<String> readUtf8() async {
+    var bytesRead = 0;
+    final chunks = File(path).openRead().map((chunk) {
+      bytesRead += chunk.length;
+      if (bytesRead > OxFilePickerService.maxAttachmentBytes) {
+        throw const FormatException('所选文件超过 16 MB 上限。');
+      }
+      return chunk;
+    });
+    return utf8.decoder.bind(chunks).join();
+  }
 }
 
 class OxFilePickResult {

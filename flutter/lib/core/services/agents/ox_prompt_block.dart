@@ -141,6 +141,22 @@ class OxPromptBlock {
     return -text.length;
   }
 
+  static int _units(int total, int rune) =>
+      total + (rune >= 0x3400 && rune <= 0x9fff ? 4 : 1);
+  static int estimateTokens(String text) =>
+      (text.runes.fold<int>(0, _units) + 3) ~/ 4;
+
+  static String limitText(String text, int budget) {
+    final out = StringBuffer();
+    var units = 0;
+    for (final character in text.characters) {
+      units += character.runes.fold<int>(0, _units);
+      if (units > budget * 4) break;
+      out.write(character);
+    }
+    return out.toString().trimRight();
+  }
+
   static OxPromptBlock expand({
     required String title,
     required String source,
@@ -160,25 +176,12 @@ class OxPromptBlock {
     final notes = <String>[
       if (missing.isNotEmpty) '「$title」未提供 ${missing.join('、')}，已略去这些变量。',
     ];
-    if (tokenBudget > 0 && body.isNotEmpty) {
-      var units = 0;
-      var used = 0;
-      final prefix = StringBuffer();
-      for (final character in body.characters) {
-        final cost = character.runes.fold<int>(
-          0,
-          (sum, rune) => sum + (rune >= 0x3400 && rune <= 0x9fff ? 4 : 1),
-        );
-        units += cost;
-        if (units <= tokenBudget * 4) {
-          prefix.write(character);
-          used = units;
-        }
-      }
-      if (units > tokenBudget * 4) {
-        body = prefix.toString().trimRight();
+    if (tokenBudget > 0) {
+      final total = estimateTokens(body);
+      if (total > tokenBudget) {
+        body = limitText(body, tokenBudget);
         notes.add(
-          '「$title」正文约 ${(units + 3) ~/ 4} token，按 $tokenBudget 的预算保留了约 ${(used + 3) ~/ 4} token。',
+          '「$title」正文约 $total token，按 $tokenBudget 的预算保留了约 ${estimateTokens(body)} token。',
         );
       }
     }
