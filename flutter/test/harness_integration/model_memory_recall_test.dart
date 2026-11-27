@@ -46,8 +46,19 @@ void main() {
           'choices': [
             {'delta': delta},
           ],
-        })}\n\ndata: [DONE]\n\n',
+        })}\n\n',
       );
+      final usage = {
+        'choices': [],
+        'usage': {
+          'prompt_tokens': prompt['role'] == 'tool' ? 60 : 20,
+          'completion_tokens': prompt['role'] == 'tool' ? 6 : 5,
+        },
+      };
+      for (var i = 0; i < 2; i++) {
+        request.response.write('data: ${jsonEncode(usage)}\n\n');
+      }
+      request.response.write('data: [DONE]\n\n');
       await request.response.close();
     });
     final app = OxAppProviders(
@@ -132,6 +143,8 @@ void main() {
       expect(tool['tool_call_id'], 'read-${count + 1}');
       expect(chat.messages.last.text, '已收到检索结果 ${count + 2}');
       expect(chat.messages.last.toolChain.single.success, isTrue);
+      expect(chat.messages.last.inputTokens, 80);
+      expect(chat.messages.last.outputTokens, 11);
       expect(tool['content'], isNot(contains('orchard private')));
       final rows = jsonDecode(tool['content'] as String) as List;
       return {for (final row in rows.cast<Map>()) row['id'] as String: row};

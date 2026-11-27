@@ -603,19 +603,20 @@ class OxAnthropicProtocol extends OxProviderProtocol {
     }
 
     if (type == 'message_start') {
-      final msg = map['message'];
-      if (msg is Map && msg['content'] is List) {
-        final initialContent = msg['content'] as List<Object?>;
-        if (initialContent.isNotEmpty) {
-          return _parseContentBlocks(initialContent);
-        }
-      }
-      return null;
+      final message = map['message'];
+      if (message is! Map) return null;
+      final blocks = message['content'];
+      return OxProviderStreamEvent.withUsage(
+        blocks is List ? _parseContentBlocks(blocks) : null, _usage(message),
+      );
+    }
+    if (type == 'message_delta') {
+      return OxProviderStreamEvent.withUsage(null, _usage(map));
     }
 
     // 非流式完整 message 响应。
     if (map['content'] is List) {
-      return _parseContentBlocks(map['content'] as List<Object?>);
+      return OxProviderStreamEvent.withUsage(_parseContentBlocks(map['content'] as List<Object?>), _usage(map));
     }
 
     if (type.isEmpty && map['error'] != null) {
@@ -644,10 +645,15 @@ class OxAnthropicProtocol extends OxProviderProtocol {
     }
     final content = map['content'];
     if (content is List) {
-      return _parseContentBlocks(content);
+      return OxProviderStreamEvent.withUsage(_parseContentBlocks(content), _usage(map));
     }
     return parseStreamEvent(trimmed);
   }
+
+  OxProviderUsage? _usage(Map message) => OxProviderUsage.read(
+    message['usage'], input: 'input_tokens', output: 'output_tokens',
+    cacheRead: 'cache_read_input_tokens', cacheWrite: 'cache_creation_input_tokens',
+  );
 
   OxProviderStreamEvent? _parseContentBlocks(List<Object?> content) {
     final textBuf = StringBuffer();

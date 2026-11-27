@@ -558,9 +558,28 @@ class OxChatMessage {
   OxApprovalStatus? approvalStatus;
   List<String> branches;
   int branchIndex;
-  final int inputTokens;
-  final int outputTokens;
-  final int latencyMs;
+  int inputTokens;
+  int outputTokens;
+  int latencyMs;
+  bool _reportedInput = false;
+  bool _reportedOutput = false;
+  bool get hasInputUsage => _reportedInput || inputTokens > 0;
+  bool get hasOutputUsage => _reportedOutput || outputTokens > 0;
+
+  Stopwatch? _requestTimer;
+  void _beginRequest() {
+    _endRequest();
+    _requestTimer = Stopwatch()..start();
+  }
+
+  void _endRequest() {
+    final timer = _requestTimer;
+    if (timer == null) return;
+    timer.stop();
+    latencyMs += timer.elapsedMilliseconds;
+    _requestTimer = null;
+  }
+
   final String timestampLabel;
 
   /// 消息产生的毫秒时间戳，用于统计与排序。
@@ -622,6 +641,8 @@ class OxChatMessage {
     'branchIndex': branchIndex,
     'inputTokens': inputTokens,
     'outputTokens': outputTokens,
+    if (_reportedInput && inputTokens == 0) 'reportedInput':true,
+    if (_reportedOutput && outputTokens == 0) 'reportedOutput':true,
     'latencyMs': latencyMs,
     'timestampLabel': timestampLabel,
     if (createdAtMs > 0) 'createdAtMs': createdAtMs,
@@ -704,6 +725,8 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
+    message._reportedInput = json['reportedInput'] == true;
+    message._reportedOutput = json['reportedOutput'] == true;
     if (json['activitySource'] case [String owner, String row]
         when owner.isNotEmpty && row.isNotEmpty) {
       message._activitySource = (owner, row);
@@ -3410,6 +3433,20 @@ class OxChatRuntimeController extends ChangeNotifier {
           stream: true,
           options: requestOptions,
         );
+        final priorInput = reply.inputTokens;
+        final priorOutput = reply.outputTokens;
+        var roundUsage = const OxProviderUsage();
+        var roundOpen = true;
+        bool accepts(String owner) =>
+            roundOpen &&
+            owner == sessionId &&
+            _ownsSseOperation(
+              operation: operation,
+              reqToken: reqToken,
+              sessionId: sessionId,
+              reply: reply,
+            );
+        reply._beginRequest();
         await _streamService.streamWithProtocol(
           protocol: protocol,
           timeoutSec: timeoutSec,
@@ -3417,13 +3454,20 @@ class OxChatRuntimeController extends ChangeNotifier {
           headers: headers,
           body: requestBody,
           sessionId: sessionId,
+          onUsage: (owner, update) {
+            if (!accepts(owner)) return;
+            roundUsage = roundUsage.updated(update);
+            if (roundUsage.inputTokens case final amount?) {
+              reply.inputTokens = priorInput + amount;
+              reply._reportedInput = true;
+            }
+            if (roundUsage.outputTokens case final amount?) {
+              reply.outputTokens = priorOutput + amount;
+              reply._reportedOutput = true;
+            }
+          },
           onDelta: (targetSid, delta) {
-            if (!_ownsSseOperation(
-              operation: operation,
-              reqToken: reqToken,
-              sessionId: sessionId,
-              reply: reply,
-            )) {
+            if (!accepts(targetSid)) {
               return;
             }
             reply.text += delta;
@@ -3432,53 +3476,36 @@ class OxChatRuntimeController extends ChangeNotifier {
             _notifySafely();
           },
           onThinking: (targetSid, delta) {
-            if (!_ownsSseOperation(
-              operation: operation,
-              reqToken: reqToken,
-              sessionId: sessionId,
-              reply: reply,
-            )) {
+            if (!accepts(targetSid)) {
               return;
             }
             reply.thinkingText += delta;
             _notifySafely();
           },
           onToolCall: (targetSid, delta) {
-            if (!_ownsSseOperation(
-              operation: operation,
-              reqToken: reqToken,
-              sessionId: sessionId,
-              reply: reply,
-            )) {
+            if (!accepts(targetSid)) {
               return;
             }
             _applyToolCallDelta(reply, delta, roundDepth: depth);
             _notifySafely();
           },
           onContentBlock: (targetSid, delta) {
-            if (!_ownsSseOperation(
-              operation: operation,
-              reqToken: reqToken,
-              sessionId: sessionId,
-              reply: reply,
-            )) {
+            if (!accepts(targetSid)) {
               return;
             }
             _applyContentBlockDelta(delta);
           },
           onDone: (targetSid) {
+            if (!accepts(targetSid)) return;
+            roundOpen = false;
+            reply._endRequest();
             streamDone = true;
           },
           onError: (targetSid, err) {
+            if (!accepts(targetSid)) return;
+            roundOpen = false;
+            reply._endRequest();
             streamFailed = true;
-            if (!_ownsSseOperation(
-              operation: operation,
-              reqToken: reqToken,
-              sessionId: sessionId,
-              reply: reply,
-            )) {
-              return;
-            }
             if (reply.text.isEmpty && beforeText.isNotEmpty) {
               reply.text = beforeText;
             }
@@ -3492,6 +3519,8 @@ class OxChatRuntimeController extends ChangeNotifier {
           },
         );
 
+        roundOpen = false;
+        reply._endRequest();
         if (streamFailed) return;
         if (!_ownsSseOperation(
           operation: operation,
@@ -3681,6 +3710,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxChatMessage reply,
     required String error,
   }) {
+    reply._endRequest();
     reply.deliveryState = 'failed';
     if (reply.text.isEmpty) {
       reply.text = error;
@@ -4194,6 +4224,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 登记，因此建会话、等待响应头、正文空闲、持续正文与附件上传期间都能
   /// 立即停止。已收到的正文保留，本轮标记为中断。
   void stopStream() {
+    _streamingTarget?._endRequest();
     final wasReplay = _harnessReplay != null;
     _forgetReplay(invalidate: true);
     _streamTimer?.cancel();

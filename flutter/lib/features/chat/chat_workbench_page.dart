@@ -1500,12 +1500,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
     final versions = _runtime.versionsForReply(m);
     final metaTokens = <String>[
-      if (m.deliveryState == 'interrupted') '已停止生成',
       if (widget.providers.showChatTokenStats && m.latencyMs > 0)
         m.latencyMs >= 1000
             ? '${(m.latencyMs / 1000.0).toStringAsFixed(1)}s'
             : '${m.latencyMs}ms',
-      if (widget.providers.showChatTokenStats && m.outputTokens > 0)
+      if (widget.providers.showChatTokenStats && m.hasOutputUsage)
         '${m.outputTokens} tok',
     ].join(' · ');
 
@@ -1789,6 +1788,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 timestampLabel: showTimestamps && !showAvatars
                     ? m.timestampLabel
                     : '',
+                statusLabel: m.deliveryState == 'interrupted' ? '已停止生成' : null,
                 metaLabel: metaTokens.isNotEmpty ? metaTokens : null,
                 foregroundColor: c.contentSecondary,
                 successColor: c.statusSuccess,
@@ -3765,9 +3765,9 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (m.inputTokens > 0)
+                  if (m.hasInputUsage)
                     OxBadge(label: '输入 ${m.inputTokens} tok'),
-                  if (m.outputTokens > 0)
+                  if (m.hasOutputUsage)
                     OxBadge(
                       label: '输出 ${m.outputTokens} tok',
                       tone: OxBadgeTone.accent,
@@ -3782,8 +3782,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       label: '思考 ${m.thinkingText.trim().length} 字',
                       tone: OxBadgeTone.neutral,
                     ),
-                  if (m.inputTokens == 0 &&
-                      m.outputTokens == 0 &&
+                  if (!m.hasInputUsage &&
+                      !m.hasOutputUsage &&
                       latencyLabel.isEmpty)
                     OxBadge(label: '字数 ${m.text.length}'),
                 ],

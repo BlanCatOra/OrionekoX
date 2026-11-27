@@ -150,6 +150,17 @@ void main() {
   });
 
   group('消息详情页', () {
+    testWidgets('后端报告的零输出在详情中可见，未报告的输入保持空白', (tester) async {
+      runtime.messages.add(OxChatMessage.fromJson({
+        'id': 'zero', 'text': '本次只有工具调用', 'outputTokens': 0,
+        'reportedOutput': true, 'latencyMs': 45,
+      }));
+      await pump(tester, MessageDetailPage(runtime: runtime, messageId: 'zero'));
+      expect(find.text('输出 0 tok'), findsOneWidget);
+      expect(find.text('输入 0 tok'), findsNothing);
+      expect(find.text('耗时 45ms'), findsOneWidget);
+    });
+
     testWidgets('显示真实正文与标识', (tester) async {
       runtime.messages.add(
         OxChatMessage(

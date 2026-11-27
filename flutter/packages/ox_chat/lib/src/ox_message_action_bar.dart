@@ -32,6 +32,7 @@ class OxMessageActionBar extends StatelessWidget {
     this.copyLabel = '复制回答',
     this.copiedLabel = '已复制',
     this.metaLabel,
+    this.statusLabel,
     this.actions = const <OxMessageQuickAction>[],
   });
 
@@ -46,6 +47,7 @@ class OxMessageActionBar extends StatelessWidget {
   final String copyLabel;
   final String copiedLabel;
   final String? metaLabel;
+  final String? statusLabel;
   final List<OxMessageQuickAction> actions;
 
   @override
@@ -158,6 +160,11 @@ class OxMessageActionBar extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+        if (statusLabel case final status? when status.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Text(status, style: labelStyle.copyWith(color: foregroundColor)),
           ),
         if (timestampLabel.isNotEmpty ||
             (metaLabel != null && metaLabel!.isNotEmpty))

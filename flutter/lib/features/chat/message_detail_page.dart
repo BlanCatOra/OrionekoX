@@ -165,14 +165,14 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                         ? OxBadgeTone.danger
                         : OxBadgeTone.success,
                   ),
-                  if (msg != null && msg.inputTokens > 0)
+                  if (msg != null && msg.hasInputUsage)
                     OxBadge(
-                      label: '输入 ${msg.inputTokens} 词元',
+                      label: '输入 ${msg.inputTokens} tok',
                       tone: OxBadgeTone.neutral,
                     ),
-                  if (msg != null && msg.outputTokens > 0)
+                  if (msg != null && msg.hasOutputUsage)
                     OxBadge(
-                      label: '输出 ${msg.outputTokens} 词元',
+                      label: '输出 ${msg.outputTokens} tok',
                       tone: OxBadgeTone.accent,
                     ),
                   if (latencyLabel.isNotEmpty)

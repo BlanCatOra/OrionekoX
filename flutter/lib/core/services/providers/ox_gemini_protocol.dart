@@ -454,6 +454,8 @@ class OxGeminiProtocol extends OxProviderProtocol {
       return _parseCandidateObject(Map<String, dynamic>.from(decoded));
     }
     if (decoded is List) {
+      var usage = const OxProviderUsage();
+      var hasUsage = false;
       final textBuf = StringBuffer();
       final thinkingBuf = StringBuffer();
       final calls = <OxProviderToolCallDelta>[];
@@ -463,12 +465,17 @@ class OxGeminiProtocol extends OxProviderProtocol {
         final ev = _parseCandidateObject(Map<String, dynamic>.from(chunk));
         if (ev == null) continue;
         if (ev.error.isNotEmpty) return ev;
+        if (ev.usage case final report?) {
+          usage = usage.updated(report);
+          hasUsage = true;
+        }
         textBuf.write(ev.text);
         thinkingBuf.write(ev.thinking);
         calls.addAll(ev.toolCalls);
         blocks.addAll(ev.contentBlocks);
       }
       final merged = OxProviderStreamEvent(
+        usage: hasUsage ? usage : null,
         text: textBuf.toString(),
         thinking: thinkingBuf.toString(),
         toolCalls: calls,
@@ -480,6 +487,14 @@ class OxGeminiProtocol extends OxProviderProtocol {
   }
 
   OxProviderStreamEvent? _parseCandidateObject(Map<String, dynamic> map) {
+    return OxProviderStreamEvent.withUsage(
+      _candidateContent(map), OxProviderUsage.read(map['usageMetadata'],
+        input: 'promptTokenCount', output: 'candidatesTokenCount',
+        toolPrompt: 'toolUsePromptTokenCount', thinking: 'thoughtsTokenCount'),
+    );
+  }
+
+  OxProviderStreamEvent? _candidateContent(Map<String, dynamic> map) {
     if (map['error'] != null) {
       final detail = extractProtocolErrorDetail(jsonEncode(map));
       return OxProviderStreamEvent(

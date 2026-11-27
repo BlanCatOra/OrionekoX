@@ -6,6 +6,8 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 
 /// 单次流式请求的独立取消句柄，避免跨请求共享布尔状态产生竞态。
 class OxStreamRequestHandle {
+  OxStreamRequestHandle({this.onUsage});
+  final void Function(String sessionId, OxProviderUsage usage)? onUsage;
   HttpClient? client;
   bool cancelled = false;
 
@@ -83,6 +85,7 @@ class OxStreamEvent {
     this.toolCalls = const <OxStreamToolCallDelta>[],
     this.contentBlocks = const <OxProviderContentBlockDelta>[],
     this.error = '',
+    this.usage,
   });
 
   /// 正文增量。
@@ -99,13 +102,14 @@ class OxStreamEvent {
 
   /// 流内错误消息。
   final String error;
+  final OxProviderUsage? usage;
 
   bool get isEmpty =>
       text.isEmpty &&
       thinking.isEmpty &&
       toolCalls.isEmpty &&
       contentBlocks.isEmpty &&
-      error.isEmpty;
+      error.isEmpty && usage == null;
 
   factory OxStreamEvent.fromProtocolEvent(OxProviderStreamEvent e) {
     return OxStreamEvent(
@@ -117,6 +121,7 @@ class OxStreamEvent {
       ],
       contentBlocks: e.contentBlocks,
       error: e.error,
+      usage: e.usage,
     );
   }
 }
@@ -126,6 +131,7 @@ class OxChatStreamService {
   OxStreamRequestHandle? _activeHandle;
   OxProviderProtocol? _nextProtocol;
   int? _nextTimeoutSec;
+  void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
   void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
   _nextOnContentBlock;
 
@@ -213,6 +219,29 @@ class OxChatStreamService {
     return event;
   }
 
+  static Map<String, dynamic> _requestUsage(
+    OxProviderProtocol protocol,
+    Uri endpoint,
+    Map<String, dynamic> body,
+  ) {
+    const usageHosts = {'api.openai.com', 'api.deepseek.com'};
+    if (protocol.id != 'openai' ||
+        endpoint.scheme != 'https' ||
+        !usageHosts.contains(endpoint.host) ||
+        body['stream'] != true) {
+      return body;
+    }
+    final options = body['stream_options'];
+    if (body.containsKey('stream_options') &&
+        (options is! Map || options.containsKey('include_usage'))) {
+      return body;
+    }
+    return {
+      ...body,
+      'stream_options': {if (options is Map) ...options, 'include_usage': true},
+    };
+  }
+
   /// 绑定具体 [protocol] 与 [timeoutSec] 后发起流式补全请求。
   ///
   /// 同步绑定后立即委托给 [streamCompletion]，保持子类对 [streamCompletion]
@@ -232,15 +261,17 @@ class OxChatStreamService {
     onToolCall,
     void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
     onContentBlock,
+    void Function(String sessionId, OxProviderUsage usage)? onUsage,
   }) {
     _nextProtocol = protocol;
+    _nextOnUsage = onUsage;
     _nextTimeoutSec = timeoutSec;
     _nextOnContentBlock = onContentBlock;
     try {
       return streamCompletion(
         endpoint: endpoint,
         headers: headers,
-        body: body,
+        body: _requestUsage(protocol, endpoint, body),
         sessionId: sessionId,
         onDelta: onDelta,
         onDone: onDone,
@@ -250,6 +281,7 @@ class OxChatStreamService {
       );
     } finally {
       _nextProtocol = null;
+      _nextOnUsage = null;
       _nextTimeoutSec = null;
       _nextOnContentBlock = null;
     }
@@ -270,11 +302,13 @@ class OxChatStreamService {
     final protocol = _nextProtocol;
     final timeoutSec = _nextTimeoutSec;
     final onContentBlock = _nextOnContentBlock;
+    final onUsage = _nextOnUsage;
+    _nextOnUsage = null;
     _nextProtocol = null;
     _nextTimeoutSec = null;
     _nextOnContentBlock = null;
 
-    final handle = OxStreamRequestHandle();
+    final handle = OxStreamRequestHandle(onUsage:onUsage);
     final client = HttpClient();
     if (timeoutSec != null && timeoutSec > 0) {
       client.connectionTimeout = Duration(seconds: timeoutSec);
@@ -404,6 +438,7 @@ class OxChatStreamService {
     onContentBlock,
   }) {
     if (handle.cancelled) return true;
+    if (event.usage case final usage?) handle.onUsage?.call(sessionId, usage);
     if (event.error.isNotEmpty) {
       onError(sessionId, event.error);
       return true;

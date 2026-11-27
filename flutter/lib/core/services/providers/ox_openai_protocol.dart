@@ -247,7 +247,10 @@ class OxOpenAiProtocol extends OxProviderProtocol {
       return null;
     }
     if (decoded is! Map) return null;
-    return _parseDecodedMap(Map<String, dynamic>.from(decoded));
+    return OxProviderStreamEvent.withUsage(
+      _parseDecodedMap(Map<String, dynamic>.from(decoded)),
+      OxProviderUsage.read(decoded['usage'], input: 'prompt_tokens', output: 'completion_tokens'),
+    );
   }
 
   @override

@@ -6,6 +6,9 @@ library;
 
 import 'dart:convert';
 
+import 'ox_provider_usage.dart';
+export 'ox_provider_usage.dart';
+
 /// 一次完整工具调用。
 class OxProviderToolCall {
   const OxProviderToolCall({
@@ -126,6 +129,7 @@ class OxProviderStreamEvent {
     this.toolCalls = const <OxProviderToolCallDelta>[],
     this.contentBlocks = const <OxProviderContentBlockDelta>[],
     this.error = '',
+    this.usage,
   });
 
   /// 正文增量。
@@ -142,13 +146,30 @@ class OxProviderStreamEvent {
 
   /// 流内错误消息；非空表示服务端返回了协议级错误事件。
   final String error;
+  final OxProviderUsage? usage;
+
+  static OxProviderStreamEvent? withUsage(
+    OxProviderStreamEvent? content,
+    OxProviderUsage? usage,
+  ) {
+    if (usage == null) return content;
+    if (content == null) return OxProviderStreamEvent(usage: usage);
+    return OxProviderStreamEvent(
+      text: content.text,
+      thinking: content.thinking,
+      toolCalls: content.toolCalls,
+      contentBlocks: content.contentBlocks,
+      error: content.error,
+      usage: usage,
+    );
+  }
 
   bool get isEmpty =>
       text.isEmpty &&
       thinking.isEmpty &&
       toolCalls.isEmpty &&
       contentBlocks.isEmpty &&
-      error.isEmpty;
+      error.isEmpty && usage == null;
 }
 
 /// 一次对话结果。

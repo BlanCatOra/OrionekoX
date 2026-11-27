@@ -305,6 +305,12 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
     final map = Map<String, dynamic>.from(decoded);
     final type = map['type']?.toString() ?? '';
 
+    if (type == 'response.completed') {
+      final response = map['response'];
+      if (response is Map) {
+        return OxProviderStreamEvent.withUsage(null, _usage(response));
+      }
+    }
     if (type == 'error') {
       final detail = extractProtocolErrorDetail(trimmed);
       return OxProviderStreamEvent(
@@ -428,7 +434,7 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
 
     // 非流式完整响应（含顶层 output 数组，但不重放 response.completed 以免翻倍）。
     if (type.isEmpty && map['output'] is List) {
-      return _parseOutputArray(map['output'] as List<Object?>);
+      return OxProviderStreamEvent.withUsage(_parseOutputArray(map['output'] as List<Object?>), _usage(map));
     }
 
     if (type.isEmpty && map['error'] != null) {
@@ -457,10 +463,14 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
     }
     final output = map['output'];
     if (output is List) {
-      return _parseOutputArray(output);
+      return OxProviderStreamEvent.withUsage(_parseOutputArray(output), _usage(map));
     }
     return parseStreamEvent(trimmed);
   }
+
+  OxProviderUsage? _usage(Map response) => OxProviderUsage.read(
+    response['usage'], input: 'input_tokens', output: 'output_tokens',
+  );
 
   OxProviderStreamEvent? _parseOutputArray(List<Object?> output) {
     final textBuf = StringBuffer();
