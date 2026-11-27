@@ -1822,6 +1822,7 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
         })
         text_parts = []
         tool_names = {}
+        tool_inputs = {}
         finished_tools = set()
         final = None
         drain_until = drain_limit = None
@@ -1868,21 +1869,34 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                         tool_id = update.get("toolCallId")
                         if not isinstance(tool_id, str) or not tool_id:
                             continue
+                        if tool_id in finished_tools:
+                            continue
+                        if update.get("rawInput"):
+                            tool_inputs[tool_id] = clip(json.dumps(update["rawInput"], ensure_ascii=False), 12_000)
                         if tool_id not in tool_names:
                             name = update.get("title") or update.get("kind") or "tool"
                             tool_names[tool_id] = name
                             yield {"type": "tool_call", "id": tool_id, "name": name,
                                    "arguments": clip(json.dumps(update.get("rawInput") or {},
                                                                 ensure_ascii=False), 12_000)}
-                        if update.get("status") in ("completed", "failed") and tool_id not in finished_tools:
+                        if update.get("status") in ("completed", "failed"):
                             finished_tools.add(tool_id)
-                            content = update.get("rawOutput")
+                            blocks = update.get("content") or []
+                            texts = [block["content"]["text"] for block in blocks
+                                     if isinstance(block, dict) and block.get("type") == "content"
+                                     and isinstance(block.get("content"), dict)
+                                     and block["content"].get("type") == "text"
+                                     and isinstance(block["content"].get("text"), str)]
+                            content = "\n".join(texts) if texts else update.get("rawOutput")
                             if content is None:
-                                content = update.get("content") or []
-                            yield {"type": "tool_result", "id": tool_id, "name": tool_names[tool_id],
-                                   "content": clip(content if isinstance(content, str) else
-                                                   json.dumps(content, ensure_ascii=False), 12_000),
-                                   "is_error": update.get("status") == "failed"}
+                                content = blocks
+                            result = {"type": "tool_result", "id": tool_id, "name": tool_names[tool_id],
+                                      "content": clip(content if isinstance(content, str) else
+                                                      json.dumps(content, ensure_ascii=False), 12_000),
+                                      "is_error": update.get("status") == "failed"}
+                            if tool_id in tool_inputs:
+                                result["arguments"] = tool_inputs.pop(tool_id)
+                            yield result
                 continue
             if message.get("id") != request_id:
                 continue

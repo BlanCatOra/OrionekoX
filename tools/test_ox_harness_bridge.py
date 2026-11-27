@@ -108,8 +108,11 @@ for line in sys.stdin:
         for tool_id in ("call-a", "call-b"):
             update(session, "tool_call", toolCallId=tool_id, title="read", status="pending")
         for tool_id in ("call-b", "call-a", "call-b"):
+            update(session, "tool_call_update", toolCallId=tool_id, status="in_progress",
+                   rawInput={"path": tool_id})
             update(session, "tool_call_update", toolCallId=tool_id, status="completed",
-                   rawOutput=tool_id)
+                   rawOutput={"metadata": {}},
+                   content=[{"type": "content", "content": {"type": "text", "text": tool_id}}])
         if prompt == "exit without done":
             sys.stdout.flush()
             sys.exit(0)
@@ -285,8 +288,9 @@ class BridgeHttpTest(unittest.TestCase):
                              ["核对"])
             self.assertEqual([event["id"] for event in events if event["type"] == "tool_call"],
                              ["call-a", "call-b"])
-            self.assertEqual([event["id"] for event in events if event["type"] == "tool_result"],
-                             ["call-b", "call-a"])
+            results = [event for event in events if event["type"] == "tool_result"]
+            self.assertEqual([(e["id"], e["content"], json.loads(e["arguments"])["path"]) for e in results],
+                             [("call-b", "call-b", "call-b"), ("call-a", "call-a", "call-a")])
             self.assertEqual([event["state"] for event in events if event["type"] == "status"],
                              ["permission_denied"])
             self.assertEqual([event["text"] for event in events if event["type"] == "done"],

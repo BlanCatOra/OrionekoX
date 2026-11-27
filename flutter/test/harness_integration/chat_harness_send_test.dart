@@ -112,7 +112,7 @@ class _Bridge {
           'session_id': sessionId,
           'id': 'call-1',
           'name': 'echo',
-          'arguments': '{"text":"hi"}',
+          'arguments': '{}',
         })}\n',
       );
       await request.response.flush();
@@ -122,6 +122,7 @@ class _Bridge {
           'session_id': sessionId,
           'id': 'call-1',
           'name': 'echo',
+          'arguments': '{"text":"hi"}',
           'content': 'echo:hi',
           'is_error': false,
         })}\n',
@@ -445,6 +446,7 @@ void main() {
       expect(reply.toolChain, hasLength(1));
       expect(reply.toolChain.first.toolName, 'echo');
       expect(reply.toolChain.first.callId, 'call-1');
+      expect(reply.toolChain.first.argsSummary, '{"text":"hi"}');
       expect(reply.toolChain.first.outputSummary, 'echo:hi');
       expect(reply.toolChain.first.isError, isFalse);
       // 原始事件原样保留。

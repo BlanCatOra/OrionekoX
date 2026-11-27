@@ -355,6 +355,7 @@ class OxToolCallTrace {
   String get pairingKey => callId.isNotEmpty ? callId : id;
 
   OxToolCallTrace copyWith({
+    String? argsSummary,
     String? outputSummary,
     int? durationMs,
     bool? success,
@@ -365,7 +366,7 @@ class OxToolCallTrace {
       id: id,
       toolName: toolName,
       mcpLabel: mcpLabel,
-      argsSummary: argsSummary,
+      argsSummary: argsSummary ?? this.argsSummary,
       outputSummary: outputSummary ?? this.outputSummary,
       durationMs: durationMs ?? this.durationMs,
       success: success ?? this.success,
@@ -3060,7 +3061,9 @@ class OxChatRuntimeController extends ChangeNotifier {
             : OxToolCallOutcome.fromKey(outcome);
         // 结果只按它自己的调用标识配对。带明确标识的未知或重复结果
         // 不退回同名配对，避免污染其他调用。
-        final callId = _currentToolResultId(reply, name);
+        final result = _currentToolResult(reply, name);
+        final callId = result?['id']?.toString() ?? '';
+        final args = result?['arguments'];
         var index = callId.isEmpty
             ? -1
             : reply.toolChain.lastIndexWhere(
@@ -3078,6 +3081,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         if (index >= 0) {
           reply.toolChain[index] = reply.toolChain[index].copyWith(
+            argsSummary: args is String && args.isNotEmpty ? args : null,
             outputSummary: content,
             success: resolved == OxToolCallOutcome.success,
             isError: resolved.isFailure,
@@ -3090,7 +3094,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             OxToolCallTrace(
               id: traceId(),
               toolName: name,
-              argsSummary: '',
+              argsSummary: args is String ? args : '',
               outputSummary: content,
               durationMs: 0,
               success: resolved == OxToolCallOutcome.success,
@@ -3650,19 +3654,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     return '';
   }
 
-  /// 取当前这条工具结果事件自己的标识。
-  ///
-  /// 同样只读最后一条 `tool_result` 的 `id`，避免把上一次的结果标识
-  /// 用到这一次上。
-  String _currentToolResultId(OxChatMessage reply, String name) {
-    final events = reply.harnessEvents;
-    for (var i = events.length - 1; i >= 0; i--) {
-      final event = events[i];
-      if (event['type'] != 'tool_result') continue;
-      if (event['name']?.toString() != name) continue;
-      return event['id']?.toString() ?? '';
-    }
-    return '';
+  Map<String, dynamic>? _currentToolResult(OxChatMessage reply, String name) {
+    final event = reply.harnessEvents.lastOrNull;
+    return event?['type'] == 'tool_result' && event?['name'] == name ? event : null;
   }
 
   /// 把本轮标记为失败，保留已收到的内容。
