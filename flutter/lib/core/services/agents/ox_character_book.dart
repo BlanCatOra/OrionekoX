@@ -20,17 +20,44 @@ int _integer(Object? value, int fallback) =>
 String _label(String text) =>
     text.characters.take(80).toString().replaceAll(RegExp(r'\s+'), ' ');
 
+/// SillyTavern 原生 World Info 中的辅助词模式。
+enum OxWorldInfoFilter {
+  andAny('AND ANY', '至少命中一个'),
+  notAll('NOT ALL', '至少有一个未命中'),
+  notAny('NOT ANY', '全部未命中'),
+  andAll('AND ALL', '全部命中');
+
+  const OxWorldInfoFilter(this.code, this.description);
+  final String code, description;
+
+  static OxWorldInfoFilter? fromNative(Object? value) => switch (value) {
+    null || 0 => andAny,
+    1 => notAll,
+    2 => notAny,
+    3 => andAll,
+    _ => null,
+  };
+
+  static String displayKey(String key) =>
+      key.isEmpty ? '空字符串' : (key.trim().isEmpty ? '空白字符' : key.trim());
+}
+
 class OxCharacterBookEntry {
   OxCharacterBookEntry(
     this.index,
     Map row, {
     this.retainedReason,
+    this.worldInfoFilter,
     this.standalone = false,
   }) : name = _text(row['name']),
        comment = _text(row['comment']),
        body = _text(row['content']),
        keys = _keys(row['keys']),
-       secondaryKeys = _keys(row['secondary_keys']),
+       secondaryKeys = worldInfoFilter == null
+           ? _keys(row['secondary_keys'])
+           : List<String>.unmodifiable(
+               (row['secondary_keys'] as List).cast<String>(),
+             ),
        enabled = row['enabled'] == true,
        constant = row['constant'] == true,
        selective = row['selective'] == true,
@@ -42,6 +69,7 @@ class OxCharacterBookEntry {
 
   final int index, order, priority;
   final String? retainedReason;
+  final OxWorldInfoFilter? worldInfoFilter;
   final bool standalone;
   final String name, comment, body, position;
   final List<String> keys, secondaryKeys;
@@ -103,6 +131,7 @@ class OxCharacterBook {
     Object? data, {
     String fallbackName = '角色书',
     Map<int, String> retainedReasons = const {},
+    Map<int, OxWorldInfoFilter> worldInfoFilters = const {},
     bool standalone = false,
   }) {
     if (data is! Map || data['entries'] is! List) return null;
@@ -118,6 +147,7 @@ class OxCharacterBook {
               index,
               row,
               retainedReason: retainedReasons[index],
+              worldInfoFilter: worldInfoFilters[index],
               standalone: standalone,
             ),
       ],
@@ -151,16 +181,43 @@ class OxCharacterBook {
   }) {
     final texts = recent.take(scanDepth).toList();
     final folded = texts.map((value) => value.toLowerCase()).toList();
-    String? findKey(List<String> keys, bool sensitive) {
+    String? findKey(List<String> keys, bool sensitive, {bool present = true}) {
       for (final key in keys) {
-        final pattern = sensitive ? key : key.toLowerCase();
-        if ((sensitive ? texts : folded).any(
-          (text) => text.contains(pattern),
-        )) {
-          return key;
-        }
+        final word = key.trim();
+        final pattern = sensitive ? word : word.toLowerCase();
+        final matches =
+            key.isNotEmpty &&
+            (sensitive ? texts : folded).any((text) => text.contains(pattern));
+        if (matches == present) return key;
       }
       return null;
+    }
+
+    String? secondaryReason(OxCharacterBookEntry entry) {
+      final keys = entry.secondaryKeys;
+      final mode = entry.worldInfoFilter;
+      if (mode == null) {
+        final hit = findKey(keys, entry.caseSensitive);
+        return hit == null ? null : '辅助词「${_label(hit)}」';
+      }
+      final lookForMatch =
+          mode == OxWorldInfoFilter.andAny || mode == OxWorldInfoFilter.notAny;
+      final key = findKey(keys, entry.caseSensitive, present: lookForMatch);
+      final detail = switch (mode) {
+        OxWorldInfoFilter.andAny =>
+          key == null
+              ? null
+              : '命中「${_label(OxWorldInfoFilter.displayKey(key))}」',
+        OxWorldInfoFilter.andAll =>
+          key == null ? '${keys.length} 个辅助词全部命中' : null,
+        OxWorldInfoFilter.notAny =>
+          key == null ? '${keys.length} 个辅助词全部未命中' : null,
+        OxWorldInfoFilter.notAll =>
+          key == null
+              ? null
+              : '未命中「${_label(OxWorldInfoFilter.displayKey(key))}」',
+      };
+      return detail == null ? null : '${mode.code} · $detail';
     }
 
     final hits = <OxCharacterBookHit>[];
@@ -174,9 +231,9 @@ class OxCharacterBook {
         if (key == null) continue;
         reason = '关键词「${_label(key)}」';
         if (entry.selective) {
-          final secondary = findKey(entry.secondaryKeys, entry.caseSensitive);
-          if (secondary == null) continue;
-          reason += '、辅助词「${_label(secondary)}」';
+          final detail = secondaryReason(entry);
+          if (detail == null) continue;
+          reason += '、$detail';
         }
       }
       final body = OxPromptBlock.expand(

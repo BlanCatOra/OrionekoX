@@ -50,6 +50,7 @@ class OxStandaloneBookSource {
       }
       final normalized = <Map>[];
       final retained = <int, String>{};
+      final modes = <int, OxWorldInfoFilter>{};
       void add(Object? input, {bool native = false}) {
         final n = normalized.length;
         final keysField = native ? 'key' : 'keys';
@@ -60,9 +61,10 @@ class OxStandaloneBookSource {
           throw FormatException('第 ${n + 1} 条的正文、关键词或启用状态格式有误');
         }
         if (native) {
-          final r = _worldInfoEntry(input);
+          final r = _worldInfoEntry(input, native: true);
           normalized.add(r.fields);
           if (r.reason case final reason?) retained[n] = reason;
+          if (r.mode case final mode?) modes[n] = mode;
         } else {
           final secondary = input['secondary_keys'];
           if (secondary != null && !_stringList(secondary)) {
@@ -141,6 +143,7 @@ class OxStandaloneBookSource {
         },
         fallbackName: name.isEmpty ? '角色书' : name,
         retainedReasons: retained,
+        worldInfoFilters: modes,
         standalone: true,
       )!;
       return (
@@ -167,11 +170,19 @@ final _worldRegexKey = RegExp(r'^/[\s\S]+/[gimsuy]*$');
 bool _stringList(Object? value) =>
     value is List && value.every((key) => key is String);
 
-({Map fields, String? reason}) _worldInfoEntry(Map row) {
+({Map fields, String? reason, OxWorldInfoFilter? mode}) _worldInfoEntry(
+  Map row, {
+  bool native = false,
+}) {
   final secondary = row['keysecondary'] ?? const [];
   final position = row['position'] ?? 0;
+  final needsKeys = !native || row['constant'] != true;
   final hasSecondary =
-      row['selective'] != false && secondary is List && secondary.isNotEmpty;
+      needsKeys &&
+      row['selective'] != false &&
+      secondary is List &&
+      secondary.isNotEmpty;
+  final filter = OxWorldInfoFilter.fromNative(row['selectiveLogic']);
   final keys = (row['key'] as List).cast<String>();
   final sourceFilter = row['characterFilter'];
   bool set(Object? value) =>
@@ -224,13 +235,14 @@ bool _stringList(Object? value) =>
     unsupported = true;
   }
   final words = <String>[
-    ...keys,
+    if (needsKeys) ...keys,
     if (hasSecondary) ...secondary.whereType<String>(),
   ];
   final regex = words.any(_worldRegexKey.hasMatch);
   final reason = unsupported
       ? '带有未支持的 World Info 条件，仅随书保存'
-      : hasSecondary && (row['selectiveLogic'] ?? 0) != 0
+      : hasSecondary &&
+            (filter == null || (!native && filter != OxWorldInfoFilter.andAny))
       ? '辅助关键词模式未支持，仅随书保存'
       : words.any((s) => s.contains('{{'))
       ? '关键词含有模板，仅随书保存'
@@ -255,6 +267,7 @@ bool _stringList(Object? value) =>
       'priority': row['order'] ?? 100,
     },
     reason: reason,
+    mode: native && hasSecondary && _stringList(secondary) ? filter : null,
   );
 }
 

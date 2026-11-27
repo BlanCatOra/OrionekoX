@@ -209,7 +209,10 @@ class _BookEntriesState extends State<_BookEntries> {
                         ),
                       if (e.selective && e.secondaryKeys.isNotEmpty)
                         Text(
-                          '辅助关键词 · ${e.secondaryKeys.join('、')}',
+                          e.worldInfoFilter == null
+                              ? '辅助关键词 · ${e.secondaryKeys.join('、')}'
+                              : '辅助关键词 · ${e.worldInfoFilter!.code}（${e.worldInfoFilter!.description}）'
+                                    '\n${e.secondaryKeys.map(OxWorldInfoFilter.displayKey).join('、')}',
                           style: t.typography.bodyMuted,
                         ),
                       if (e.caseSensitive)

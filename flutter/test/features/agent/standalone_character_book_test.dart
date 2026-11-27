@@ -143,7 +143,12 @@ void main() {
     final book = source.book!;
     expect(source.format, 'SillyTavern World Info');
     expect(book.name, '溪岸');
-    expect(book.entries.where((e) => e.inactiveReason == null), hasLength(3));
+    expect(book.entries.where((e) => e.inactiveReason == null), hasLength(4));
+    expect(book.match(['Reed'], {}).hits.map((h) => h.text), [
+      '首段',
+      '反向条件',
+      '固定正文',
+    ]);
     expect(book.entries[1].afterCharacter, true);
     expect(book.match(['reed 谷'], {}).hits.map((e) => e.text), ['首段', '固定正文']);
     expect(book.match(['Reed 谷'], {}).hits.map((e) => e.text), [
