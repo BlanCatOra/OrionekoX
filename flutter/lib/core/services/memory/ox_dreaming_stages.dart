@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'ox_dreaming_background.dart';
 import 'ox_memory_dreaming.dart';
 import 'ox_memory_record.dart';
@@ -22,9 +20,10 @@ class OxDreamingStages {
   static OxDreamingBatch? select(
     OxDreamingChatSnapshot chat,
     OxBackgroundDreaming policy,
-    String tier,
-  ) {
-    final keys = chat.pendingKeys(policy).toList();
+    String tier, {
+    required Set<String> paused,
+  }) {
+    final keys = chat.pendingKeys(policy, paused: paused).toList();
     if (keys.length < 50) return null;
     return OxDreamingBatch(
       tier: tier,
@@ -36,10 +35,11 @@ class OxDreamingStages {
   Set<String> _conflicts() {
     final conflicts = <String>{};
     for (final row in records) {
-      if (row.layer != OxMemoryLayer.l0 && row.layer != OxMemoryLayer.l1) {
+      if (row.recallPaused ||
+          (row.layer != OxMemoryLayer.l0 && row.layer != OxMemoryLayer.l1)) {
         continue;
       }
-      final key = jsonEncode([row.sourceSession, row.sourceTurnId]);
+      final key = OxDreamingInput.keyOf(row.sourceSession, row.sourceTurnId);
       if (verified[key] case final original? when original != row.content) {
         conflicts.add(key);
       }
@@ -123,10 +123,13 @@ class OxDreamingStages {
     final policy = saved.background;
     final blocked = {...batch.excluded, ..._conflicts()};
     final groups = _groups(blocked);
-    final existing = records
-        .where((r) => r.isLongTerm)
-        .map((r) => r.content)
-        .toSet();
+    final existing = <String>{};
+    final pausedDuplicates = <String>{};
+    for (final record in records) {
+      if (record.isLongTerm) {
+        (record.recallPaused ? pausedDuplicates : existing).add(record.content);
+      }
+    }
     final drafts = [...policy.drafts];
     final known = {
       ...saved.confirmed.map((s) => s.digest),
@@ -138,6 +141,7 @@ class OxDreamingStages {
       if (refs == null ||
           refs.length < 3 ||
           existing.contains(verified[refs.first.key]) ||
+          pausedDuplicates.contains(verified[refs.first.key]) ||
           known.contains(digest)) {
         continue;
       }

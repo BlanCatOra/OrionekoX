@@ -137,7 +137,8 @@ extension OxDreamingStore on OxMemoryStore {
         records,
         chatSource,
       ).verifiedText(item, owner: agent);
-      if (original == null) {
+      if (original == null ||
+          background && _usesPausedBackgroundInput(saved, records, item)) {
         throw const OxMemoryStorageException('来源已更改、删除或暂停召回。请重新查找。');
       }
       final content = item.editedText ?? original;

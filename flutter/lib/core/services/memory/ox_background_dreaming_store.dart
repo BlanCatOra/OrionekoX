@@ -68,16 +68,30 @@ extension OxBackgroundDreamingStore on OxMemoryStore {
     final saved = dreamingReview(owner);
     final policy = saved.background;
     if (!policy.enabled) return false;
-    final chat = OxDreamingChatSnapshot(readChat(), owner, policy.epoch, restoredEpochs: policy.restoredEpochs);
+    final records = _byAgent[owner] ?? const <OxMemoryRecord>[];
+    final chat = OxDreamingChatSnapshot(
+      readChat(),
+      owner,
+      policy.epoch,
+      restoredEpochs: policy.restoredEpochs,
+    );
     if (!chat.activeOwner) return false;
+    final paused = chat.pausedInputKeys(records, saved.confirmed);
     final current = policy.batch;
     late OxBackgroundDreaming next;
-    if (current == null) {
-      final batch = OxDreamingStages.select(chat, policy, tier);
-      if (batch == null) return false;
-      next = policy.next(batch: batch);
+    if (current == null ||
+        current.inputs.any((ref) => paused.contains(ref.key))) {
+      // 检查点可能已按暂停的来源生成分组，重新选满一批后再继续。
+      final batch = OxDreamingStages.select(
+        chat,
+        policy,
+        current?.tier ?? tier,
+        paused: paused,
+      );
+      if (current == null && batch == null) return false;
+      next = policy.next(batch: batch, finish: batch == null);
     } else {
-      final stages = OxDreamingStages(current, chat, recordsOf(owner), tier);
+      final stages = OxDreamingStages(current, chat, records, tier);
       next = switch (current.stage) {
         1 => policy.next(batch: stages.checkSources()),
         2 => policy.next(batch: stages.cluster()),
@@ -89,8 +103,35 @@ extension OxBackgroundDreamingStore on OxMemoryStore {
     }
     if (!await allowed()) return false;
     _checkReview(owner, saved);
+    final latest = _byAgent[owner] ?? const <OxMemoryRecord>[];
+    if (!identical(records, latest) &&
+        (records.length != latest.length ||
+            latest.indexed.any(
+              (entry) =>
+                  !OxMemoryStore._sameRecord(records[entry.$1], entry.$2),
+            ))) {
+      throw const OxMemoryFileChanged();
+    }
     _saveReview(owner, saved.next(background: next));
     return true;
+  }
+
+  bool _usesPausedBackgroundInput(
+    OxDreamingReview review,
+    List<OxMemoryRecord> records,
+    OxDreamingSuggestion item,
+  ) {
+    if (!records.any((r) => r.recallPaused)) return false;
+    final chat = OxDreamingChatSnapshot(
+      _readState?.call() ?? const {},
+      review.owner,
+      review.background.epoch,
+      restoredEpochs: review.background.restoredEpochs,
+    );
+    final paused = chat.pausedInputKeys(records, review.confirmed);
+    return item.sources.any(
+      (ref) => paused.contains(OxDreamingInput.keyOf(ref.session, ref.turn)),
+    );
   }
 
   void editBackgroundDraft(

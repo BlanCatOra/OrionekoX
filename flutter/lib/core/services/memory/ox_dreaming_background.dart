@@ -11,7 +11,9 @@ class OxDreamingInput {
   final String session;
   final String turn;
   final String digest;
-  String get key => jsonEncode([session, turn]);
+  static String keyOf(String session, String turn) =>
+      jsonEncode([session, turn]);
+  String get key => keyOf(session, turn);
   OxDreamingSource get source =>
       OxDreamingSource('', OxMemoryLayer.l0, session, turn);
   List<String> toJson() => [session, turn, digest];
@@ -275,7 +277,7 @@ class OxBackgroundDreaming {
 class OxDreamingChatSnapshot {
   OxDreamingChatSnapshot(
     Map<String, dynamic> state,
-    String agent,
+    this._agent,
     String epoch, {
     Set<String> restoredEpochs = const {},
   }) {
@@ -283,7 +285,7 @@ class OxDreamingChatSnapshot {
     activeOwner =
         agents is List &&
         agents.whereType<Map>().any(
-          (a) => a['id'] == agent && a['archived'] != true,
+          (a) => a['id'] == _agent && a['archived'] != true,
         );
     final sessions = state['chatSessions'];
     final messages = state['chatMessages'];
@@ -291,9 +293,10 @@ class OxDreamingChatSnapshot {
     for (final entry in sessions.whereType<Map>()) {
       final session = entry['id'];
       final rows = messages[session];
-      if (session is! String || entry['agentId'] != agent || rows is! List) {
+      if (session is! String || entry['agentId'] != _agent || rows is! List) {
         continue;
       }
+      _ownedMessages[session] = rows;
       for (final row in rows.whereType<Map>()) {
         final id = row['id'];
         final body = row['text'];
@@ -307,10 +310,10 @@ class OxDreamingChatSnapshot {
           continue;
         }
         if (row['dreamingCompletion'] case [final owner, final registration]
-            when owner == agent &&
+            when owner == _agent &&
                 (registration == epoch ||
                     restoredEpochs.contains(registration))) {
-          final key = jsonEncode([session, id]);
+          final key = OxDreamingInput.keyOf(session, id);
           final supplied = row['attachmentCaption'];
           final authored = oxHasAuthoredPrompt(
             body,
@@ -322,10 +325,68 @@ class OxDreamingChatSnapshot {
       }
     }
   }
+  final String _agent;
+  final _ownedMessages = <String, List>{};
   late final bool activeOwner;
   final raw = <String, OxDreamingTurn>{};
-  Iterable<String> pendingKeys(OxBackgroundDreaming policy) =>
-      raw.keys.where((key) => !policy.processed.contains(key)).take(50);
+
+  /// 用已保存的会话、消息和分支地址定位定时整理登记的原始提问。
+  Set<String> pausedInputKeys(
+    Iterable<OxMemoryRecord> records,
+    Iterable<OxDreamingSuggestion> confirmed,
+  ) {
+    final paused = records.where(
+      (r) => r.agentId == _agent && r.recallPaused && r.javaSource == null,
+    );
+    final pausedL2 = {
+      for (final r in paused)
+        if (r.layer == OxMemoryLayer.l2) r.id: r,
+    };
+    final sources = <(String, String)>{
+      for (final r in paused)
+        if (r.sourceSession.isNotEmpty && r.sourceTurnId.isNotEmpty)
+          (r.sourceSession, r.sourceTurnId),
+      for (final item in confirmed)
+        if (item.canUndo(pausedL2[item.recordId]))
+          for (final ref in item.sources) (ref.session, ref.turn),
+    };
+    final cache = <String, Map<String, Map>>{};
+    Map? message((String, String) address) => (cache[address.$1] ??= {
+      for (final row
+          in (_ownedMessages[address.$1] ?? const []).whereType<Map>())
+        if (row['id'] is String) row['id'] as String: row,
+    })[address.$2];
+    (String, String) original((String, String) address) =>
+        switch (message(address)?['activitySource']) {
+          [String session, String id] => (session, id),
+          _ => address,
+        };
+
+    String inputKey((String, String) address) {
+      final key = OxDreamingInput.keyOf(address.$1, address.$2);
+      if (raw.containsKey(key)) return key;
+      final origin = original(address);
+      final originalRow = message(origin);
+      final row = originalRow ?? message(address);
+      final turn = row?['turnId'];
+      final (
+        session,
+        question,
+      ) = row?['isUser'] == false && turn is String && turn.isNotEmpty
+          ? original((originalRow == null ? address.$1 : origin.$1, turn))
+          : origin;
+      return OxDreamingInput.keyOf(session, question);
+    }
+
+    return {for (final address in sources) inputKey(address)};
+  }
+
+  Iterable<String> pendingKeys(
+    OxBackgroundDreaming policy, {
+    Set<String> paused = const {},
+  }) => raw.keys
+      .where((key) => !policy.processed.contains(key) && !paused.contains(key))
+      .take(50);
 
   OxDreamingInput input(String key) {
     final row = raw[key]!;

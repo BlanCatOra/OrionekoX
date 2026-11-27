@@ -63,7 +63,7 @@ Future<void> oxRunDreamingWorker() async {
         owners.add(registration.key);
       }
     }
-    // 未满一批时不打开记忆正文或构建全文索引。
+    // 登记轮次不足一批时不打开记忆正文；选批时再按召回状态核对。
     if (owners.isEmpty || !await allowed()) {
       retry = false;
       return;
