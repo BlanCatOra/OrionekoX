@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Flutter 的测试时钟不驱动后台 isolate，等到页面收到真实查询结果再断言。
 Future<void> pumpMemoryRecall(WidgetTester tester) async {
+  await tester.pump();
   await tester.runAsync(() async {
     await tester.tap(find.text('检索'));
     await tester.pump();

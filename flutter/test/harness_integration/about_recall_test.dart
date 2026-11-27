@@ -92,7 +92,7 @@ void main() {
       await tester.enterText(find.byType(TextField).first, '不存在的词');
       await tester.pump(const Duration(milliseconds: 100));
       await pumpMemoryRecall(tester);
-      expect(find.textContaining('没有命中'), findsOneWidget);
+      expect(find.text('未命中相关记忆'), findsOneWidget);
       // 旧的写死示例结果不能出现。
       expect(find.textContaining('相关度 0.94'), findsNothing);
       expect(find.textContaining('360dp 窄屏布局规则'), findsNothing);

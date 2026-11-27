@@ -5,7 +5,8 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 
 /// 只展示当前页面最近一次查询的结果。
 class MemoryRecallController extends ChangeNotifier {
-  int _request = 0;
+  OxMemoryRecallJob? _job;
+  double returnOffset = 0;
   int? _revision;
   String? _model;
   String query = '';
@@ -17,11 +18,19 @@ class MemoryRecallController extends ChangeNotifier {
       query.isNotEmpty && (store?.revision != _revision || _model != model);
 
   void clear() {
-    _request++;
+    _job?.cancel();
+    _job = null;
+    returnOffset = 0;
     query = '';
     loading = false;
     error = null;
     result = null;
+  }
+
+  void edit(String draft) {
+    if (query.isEmpty || query == draft.trim()) return;
+    clear();
+    notifyListeners();
   }
 
   Future<void> search(
@@ -30,23 +39,27 @@ class MemoryRecallController extends ChangeNotifier {
     String model,
     String text,
   ) async {
-    final request = ++_request;
+    _job?.cancel();
     query = text.trim();
     _model = model;
     _revision = store?.revision;
     result = null;
     error = null;
-    loading = store != null && query.isNotEmpty;
+    final job = _job = store != null && query.isNotEmpty ? OxMemoryRecallJob() : null;
+    loading = job != null;
     notifyListeners();
-    if (store == null || query.isEmpty) return;
+    if (store == null || job == null || _job != job) return;
     try {
-      final response = await store.recall(agent, query, model: model, literalFallback: true);
-      if (request != _request) return;
+      final response = await store.recall(
+        agent, query, model: model, literalFallback: true, job: job,
+      );
+      if (_job != job) return;
       result = response;
     } on OxMemoryStorageException catch (failure) {
-      if (request != _request) return;
+      if (_job != job) return;
       error = failure.message;
     }
+    _job = null;
     _revision = store.revision;
     loading = false;
     notifyListeners();
@@ -54,7 +67,7 @@ class MemoryRecallController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _request++;
+    clear();
     super.dispose();
   }
 }

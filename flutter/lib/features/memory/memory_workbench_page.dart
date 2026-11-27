@@ -7,7 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
-import 'package:orionekox/core/services/ox_memory_fts_service.dart';
+import 'memory_recall_panel.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -31,6 +31,7 @@ class MemoryWorkbenchPage extends StatefulWidget {
     this.onOpenSource,
     this.onOpenMatch,
     this.initialQuery = '',
+    this.initialScrollOffset = 0,
     this.initialLibraryView,
     this.onLibraryViewChanged,
     this.onOpenLibraryMatch,
@@ -43,11 +44,12 @@ class MemoryWorkbenchPage extends StatefulWidget {
 
   final OxMemoryChatTitles? chatTitles;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
-  final void Function(OxMemoryRecord, String)? onOpenMatch;
+  final MemoryRecallOpenMatch? onOpenMatch;
   final OxMemoryLibraryView? initialLibraryView;
   final ValueChanged<OxMemoryLibraryView>? onLibraryViewChanged;
   final void Function(OxMemoryRecord, String)? onOpenLibraryMatch;
   final String initialQuery;
+  final double initialScrollOffset;
   final VoidCallback? onOpenTimeline;
   final bool Function(OxMemoryRecord)? sourceAvailable;
   final OxDreamingChatSource Function(String, {String? epoch})? dreamingChatSource;
@@ -109,7 +111,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   bool _bgeInstalled = false;
   final TextEditingController _recallCtrl = TextEditingController();
   final _recall = MemoryRecallController();
-  List<OxMemoryFtsHit> get _recallHits => _recall.result?.hits ?? const [];
   late String _shownAgentId;
   ({String model, int revision, String text})? _indexStatus;
   void _displayRecall() {
@@ -131,6 +132,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     if (widget.initialQuery.isNotEmpty) {
       _tab = _MemoryViewTab.recall;
       _recallCtrl.text = widget.initialQuery;
+      _recall.returnOffset = widget.initialScrollOffset;
       _runRecall(widget.initialQuery);
     }
   }
@@ -251,21 +253,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   Future<void> _runRecall(String q) =>
       _recall.search(_store, _agentId, _model, q);
 
-  void _openHit(OxMemoryFtsHit hit) {
-    try {
-      final record = _store?.resolveRecallHit(_agentId, hit);
-      if (record == null) return;
-      final openMatch = widget.onOpenMatch;
-      if (openMatch != null) {
-        openMatch(record, _recall.query);
-      } else {
-        widget.onOpenSource?.call(record);
-      }
-    } on OxMemoryStorageException catch (error) {
-      OxToast.show(context, error.message);
-    }
-  }
-
   Future<void> _rebuildIndex() async {
     final store = _store;
     if (_rebuilding || store == null) return;
@@ -366,7 +353,11 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           tabKey: _tab,
           child: switch (_tab) {
             _MemoryViewTab.library => _buildLibraryTab(t),
-            _MemoryViewTab.recall => _buildRecallTab(t),
+            _MemoryViewTab.recall => MemoryRecallPanel(
+              store: _store, agent: _agentId, model: _model,
+              recall: _recall, input: _recallCtrl, chatTitles: widget.chatTitles,
+              onOpenMatch: widget.onOpenMatch, onOpenSource: widget.onOpenSource,
+            ),
             _MemoryViewTab.embedding => _buildEmbeddingTab(t),
             _MemoryViewTab.dreaming =>
               widget.providers == null
@@ -464,83 +455,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             _rememberLibrary();
           },
         ),
-      ],
-    );
-  }
-
-  Widget _buildRecallTab(OxThemeTokens t) {
-    final titles = widget.chatTitles?.call(_agentId) ?? const <String, String>{};
-    final sp = t.spacing;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        OxCard(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: OxTextField(
-                  controller: _recallCtrl,
-                  hint: '输入关键词测试本地记忆召回',
-                ),
-              ),
-              SizedBox(width: sp.sm),
-              OxButton(
-                label: '检索',
-                tone: OxButtonTone.primary,
-                onPressed: () => _runRecall(_recallCtrl.text.trim()),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: sp.md),
-        if (_recall.result != null || _recall.error != null)
-          Text(
-            _recall.error ?? _recall.result!.description,
-            style: t.typography.bodyMuted,
-          ),
-        if (_recall.loading)
-          const Text('正在检索记忆…')
-        else if (_recallHits.isEmpty && _recall.error == null)
-          OxCard(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 18),
-              child: Center(
-                child: Text(
-                  _recall.query.isEmpty
-                      ? '输入查询词以验证当前 Agent 的 L0–L3 记忆召回结果'
-                      : '未命中相关记忆',
-                  style: t.typography.bodyMuted,
-                ),
-              ),
-            ),
-          )
-        else if (_recallHits.isNotEmpty)
-          OxCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (var i = 0; i < _recallHits.length; i++)
-                  OxListTile(
-                    title: _recallHits[i].snippet,
-                    subtitle: [
-                      _recallHits[i].layer,
-                      if (_recallHits[i].similarity case final similarity?)
-                        '语义命中 · 余弦相似度 ${similarity.toStringAsFixed(2)}'
-                      else
-                        _recallHits[i].matchLabel,
-                      if (_recallHits[i].sourceSession.isNotEmpty)
-                        memorySourceLabel(_recallHits[i].sourceSession, titles),
-                    ].join(' · '),
-                    showDivider: i < _recallHits.length - 1,
-                    showChevron: widget.onOpenMatch != null || widget.onOpenSource != null,
-                    onTap: widget.onOpenMatch == null && widget.onOpenSource == null
-                        ? null
-                        : () => _openHit(_recallHits[i]),
-                  ),
-              ],
-            ),
-          ),
       ],
     );
   }

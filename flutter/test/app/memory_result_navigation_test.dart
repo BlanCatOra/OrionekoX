@@ -142,6 +142,90 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+  for (final route in [OxSubRouteId.memoryWorkbench, OxSubRouteId.memoryRecall]) {
+    testWidgets('${route.name} 改词与清空后撤回旧结果，键盘检索与查看来源保留滚动位置', (tester) async {
+      final providers = OxAppProviders();
+      final router = OxRouter();
+      addTearDown(providers.dispose);
+      addTearDown(router.dispose);
+      tester.view.physicalSize = const Size(390, 630);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      void record(String id, String text) => providers.memoryStore.upsert(
+        OxMemoryRecord(agentId: providers.currentAgentId, id: id,
+            layer: OxMemoryLayer.l2, content: text, sourceSession: '书签'),
+      );
+      record('old', 'orchard · 苗圃记录');
+      for (var i = 0; i < 18; i++) {
+        record('harbor-$i', 'harbor · 港口记录 ${i.toString().padLeft(2, '0')}');
+      }
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      router.pushSubRoute(route);
+      await tester.pumpAndSettle();
+      if (route == OxSubRouteId.memoryWorkbench) {
+        await tester.tap(find.text('召回测试').first);
+        await tester.pumpAndSettle();
+      }
+      final field = find.byType(EditableText).first;
+      final old = find.textContaining('苗圃记录');
+      await tester.enterText(field, 'orchard');
+      await pumpMemoryRecall(tester);
+      expect(old, findsOneWidget);
+      await tester.enterText(field, 'harbor');
+      await tester.pump();
+      expect(old, findsNothing);
+      expect(find.textContaining('港口记录'), findsNothing);
+      expect(tester.widget<EditableText>(field).textInputAction, TextInputAction.search);
+      Future<void> keyboardSearch() async {
+        await tester.runAsync(() async {
+          await tester.testTextInput.receiveAction(TextInputAction.search);
+          await tester.pump();
+          final elapsed = Stopwatch()..start();
+          while (find.text('正在检索记忆…').evaluate().isNotEmpty) {
+            if (elapsed.elapsed > const Duration(seconds: 6)) fail('检索超时');
+            await Future<void>.delayed(const Duration(milliseconds: 12));
+            await tester.pump();
+          }
+        });
+        await tester.pumpAndSettle();
+      }
+      await keyboardSearch();
+      expect(find.textContaining('港口记录'), findsNWidgets(18));
+      expect(find.textContaining('书签 · L2'), findsNWidgets(18));
+      await tester.tap(find.bySemanticsLabel('清除“检索记忆”的输入内容'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('港口记录'), findsNothing);
+      expect(tester.widget<EditableText>(field).controller.text, isEmpty);
+      await tester.enterText(field, 'harbor');
+      await keyboardSearch();
+      final hit = find.textContaining('港口记录').at(14);
+      final text = tester.widget<Text>(hit).textSpan!.toPlainText();
+      await tester.ensureVisible(hit);
+      await tester.pumpAndSettle();
+      final y = tester.getTopLeft(hit).dy;
+      await tester.tap(hit);
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.memorySource);
+      expect(find.descendant(of: find.byType(OxMemoryPassage).first,
+          matching: find.textContaining(text.substring(text.indexOf('港口记录')), findRichText: true)), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        final elapsed = Stopwatch()..start();
+        while (find.text(text).evaluate().isEmpty) {
+          if (elapsed.elapsed > const Duration(seconds: 6)) fail('返回检索超时');
+          await Future<void>.delayed(const Duration(milliseconds: 12));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, route);
+      expect(tester.getTopLeft(find.text(text)).dy, closeTo(y, 1));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
   testWidgets('从时间线查看较早的记忆，返回原来的日期位置', (tester) async {
     final router = OxRouter();
     final providers = OxAppProviders();

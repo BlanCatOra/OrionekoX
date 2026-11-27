@@ -158,7 +158,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   Widget? _cachedOverlayWidget;
   final _searchHistory = Expando<PageStorageBucket>();
   final _memoryQuery = Expando<String>();
-  final _memoryResults = Expando<({String agent, String query})>();
+  final _memoryResults = Expando<({String agent, String query, double offset})>();
   final _memoryLibraryViews =
       Expando<({String agent, OxMemoryLibraryView view})>();
   final _memoryTabOrigin = Object();
@@ -2807,14 +2807,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   Future<void> _openUserProfileSheet(BuildContext context) =>
       OxUserProfileSheet.show(context, widget.providers, trigger: context);
 
-  String _recallQueryFor(Object origin) {
+  ({String agent, String query, double offset})? _recallViewFor(Object origin) {
     final saved = _memoryResults[origin];
-    return saved?.agent == widget.providers.currentAgentId ? saved!.query : '';
+    return saved?.agent == widget.providers.currentAgentId ? saved : null;
   }
 
-  void _openRecallMatch(OxMemoryRecord record, String query) {
+  void _openRecallMatch(OxMemoryRecord record, String query, double offset) {
     final origin = widget.router.activeSubEntry ?? _memoryTabOrigin;
-    _memoryResults[origin] = (agent: record.agentId, query: query);
+    _memoryResults[origin] = (agent: record.agentId, query: query, offset: offset);
     _openMemorySource(record, query: query, fromResults: true);
   }
 
@@ -2822,6 +2822,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final origin = entry ?? _memoryTabOrigin;
     final agent = widget.providers.currentAgentId;
     final saved = _memoryLibraryViews[origin];
+    final recall = _recallViewFor(origin);
     return MemoryWorkbenchPage(
       initialLibraryView: saved?.agent == agent ? saved?.view : null,
       onLibraryViewChanged: (view) {
@@ -2829,7 +2830,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _memoryResults[origin] = null;
       },
       onOpenLibraryMatch: (record, query) => _openMemorySource(record, query: query),
-      initialQuery: _recallQueryFor(origin),
+      initialQuery: recall?.query ?? '',
+      initialScrollOffset: recall?.offset ?? 0,
       onOpenMatch: _openRecallMatch,
       providers: widget.providers,
       sourceAvailable: _chatRuntime.memorySourceAvailable,
@@ -3047,9 +3049,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           agentId: entry.params['agent'], layer: entry.params['layer'],
         );
       case OxSubRouteId.memoryRecall:
+        final recall = _recallViewFor(entry);
         return RecallTestPage(
           chatTitles: _chatRuntime.memoryChatTitles,
-          initialQuery: _recallQueryFor(entry), onOpenMatch: _openRecallMatch,
+          initialQuery: recall?.query ?? '', initialScrollOffset: recall?.offset ?? 0,
+          onOpenMatch: _openRecallMatch,
           providers: widget.providers, onOpenSource: _openMemorySource,
         );
       case OxSubRouteId.memorySource:
