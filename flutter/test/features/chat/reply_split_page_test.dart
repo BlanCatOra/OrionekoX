@@ -22,7 +22,7 @@ Widget wrap(Widget page) => OxMotionScope(
 );
 
 void main() {
-  testWidgets('未来段落在聊天页隐藏，复制始终取完整回答，普通模式直接流式显示', (tester) async {
+  testWidgets('复制分句回答时读取当下可见的原文，普通模式直接流式显示', (tester) async {
     final pv = OxAppProviders();
     final chat = OxChatRuntimeController(
       appProviders: pv,
@@ -63,6 +63,13 @@ void main() {
         .widgetList<OxEditorialMarkdown>(find.byType(OxEditorialMarkdown))
         .map((w) => w.text);
     expect(visible(), ['第一句。']);
+    await tester.tap(find.text('复制回答').first);
+    await tester.pump();
+    expect(copied, '第一句。');
+    split.replySegments = [
+      OxReplySegment('第一句。', now - 10),
+      OxReplySegment('第二句。', now - 1),
+    ];
     await tester.tap(find.text('复制回答').first);
     await tester.pump();
     expect(copied, original);
