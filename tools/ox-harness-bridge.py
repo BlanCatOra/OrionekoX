@@ -2373,74 +2373,103 @@ def installed_backends() -> list[str]:
     return installed
 
 
+def codex_models(binary, cwd, timeout):
+    connection = CodexConnection(binary, cwd, timeout)
+    try:
+        connection.initialize()
+        params = {"limit": 100, "includeHidden": False}
+        seen_cursors = set()
+        while True:
+            page = connection.call("model/list", params)
+            if not isinstance(page.get("data"), list):
+                raise ValueError("invalid Codex model list")
+            for item in page["data"]:
+                if not isinstance(item, dict):
+                    raise ValueError("invalid Codex model entry")
+                if not item.get("hidden"):
+                    yield item.get("model") or item.get("id"), item.get("displayName")
+            cursor = page.get("nextCursor")
+            if cursor is None:
+                break
+            if not isinstance(cursor, str) or not cursor or cursor in seen_cursors or len(seen_cursors) >= 64:
+                raise ValueError("invalid Codex model cursor")
+            seen_cursors.add(cursor)
+            params = {**params, "cursor": cursor}
+    finally:
+        connection.close()
+
+
+def opencode_models(binary, cwd, timeout):
+    deadline = time.monotonic() + timeout
+
+    def output(arguments):
+        proc = subprocess.Popen([binary, "models", *arguments], cwd=cwd,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, start_new_session=True,
+                                env={**os.environ, "NO_COLOR": "1"})
+        data = bytearray()
+        try:
+            for stdout, chunk in process_output(proc, deadline - time.monotonic(), None):
+                if stdout:
+                    data.extend(chunk)
+                    if len(data) > 1024 * 1024:
+                        raise ValueError("OpenCode model catalog is too large")
+            if proc.wait() != 0:
+                raise ValueError("OpenCode could not list models")
+        finally:
+            close_cli_process(proc)
+        return data.decode("utf-8")
+
+    # OpenCode 2 can read the project in a private process. OpenCode 1 uses the plain command.
+    standalone = "--standalone" in output(["--help"])
+    for line in output(["--standalone"] if standalone else []).splitlines():
+        model = line.strip()
+        if re.fullmatch(r"[^/\s]+/\S+", model):
+            yield model, model
+
+
+def pi_models(binary, cwd, timeout):
+    connection = StdioRpcConnection([binary, "--mode", "rpc", "--no-session"], cwd, timeout, jsonrpc=False)
+    try:
+        connection.send({"id": "models", "type": "get_available_models"})
+        while True:
+            reply = connection.read()
+            if reply.get("type") != "response" or reply.get("id") != "models":
+                continue
+            data = reply.get("data")
+            if (reply.get("command") != "get_available_models" or reply.get("success") is not True
+                    or not isinstance(data, dict) or not isinstance(data.get("models"), list)):
+                raise ValueError("invalid Pi model list")
+            for model in data["models"]:
+                if not isinstance(model, dict):
+                    raise ValueError("invalid Pi model entry")
+                provider = model.get("provider")
+                model_id = model.get("id")
+                if not isinstance(provider, str) or not provider or not isinstance(model_id, str) or not model_id:
+                    raise ValueError("invalid Pi model identifier")
+                yield provider + "/" + model_id, model.get("name")
+            return
+    finally:
+        connection.close()
+
+
 def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
-    if harness not in ("opencode", "codex"):
+    reader = {"codex": codex_models, "opencode": opencode_models, "pi": pi_models}.get(harness)
+    if reader is None:
         raise SessionOperationError(422, "unsupported_catalog", "CLI does not expose a model catalog")
     binary = shutil.which(harness)
     if not binary:
         raise SessionOperationError(409, "missing_cli", "CLI is not installed")
     models = {}
-
-    def add(model, label):
-        if not isinstance(model, str) or not 0 < len(model) <= 200 or not model.isprintable():
-            raise ValueError("invalid CLI model identifier")
-        if not isinstance(label, str) or not label.isprintable() or len(label) > 200:
-            label = model
-        models.setdefault(model, label)
-        if len(models) > 4096:
-            raise ValueError("CLI model catalog is too large")
-
-    if harness == "codex":
-        connection = CodexConnection(binary, cwd, timeout)
-        try:
-            connection.initialize()
-            params = {"limit": 100, "includeHidden": False}
-            seen_cursors = set()
-            while True:
-                page = connection.call("model/list", params)
-                if not isinstance(page.get("data"), list):
-                    raise ValueError("invalid Codex model list")
-                for item in page["data"]:
-                    if not isinstance(item, dict):
-                        raise ValueError("invalid Codex model entry")
-                    if not item.get("hidden"):
-                        add(item.get("model") or item.get("id"), item.get("displayName"))
-                cursor = page.get("nextCursor")
-                if cursor is None:
-                    break
-                if not isinstance(cursor, str) or not cursor or cursor in seen_cursors or len(seen_cursors) >= 64:
-                    raise ValueError("invalid Codex model cursor")
-                seen_cursors.add(cursor)
-                params["cursor"] = cursor
-        finally:
-            connection.close()
-    else:
-        deadline = time.monotonic() + timeout
-
-        def output(arguments):
-            proc = subprocess.Popen([binary, "models", *arguments], cwd=cwd,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, start_new_session=True,
-                                    env={**os.environ, "NO_COLOR": "1"})
-            data = bytearray()
-            try:
-                for stdout, chunk in process_output(proc, deadline - time.monotonic(), None):
-                    if stdout:
-                        data.extend(chunk)
-                        if len(data) > 1024 * 1024:
-                            raise ValueError("OpenCode model catalog is too large")
-                if proc.wait() != 0:
-                    raise ValueError("OpenCode could not list models")
-            finally:
-                close_cli_process(proc)
-            return data.decode("utf-8")
-
-        # OpenCode 2 can read the project in a private process. OpenCode 1 uses the plain command.
-        standalone = "--standalone" in output(["--help"])
-        for line in output(["--standalone"] if standalone else []).splitlines():
-            model = line.strip()
-            if re.fullmatch(r"[^/\s]+/\S+", model):
-                add(model, model)
+    with closing(reader(binary, cwd, timeout)) as entries:
+        for model, label in entries:
+            if not isinstance(model, str) or not 0 < len(model) <= 200 or not model.isprintable():
+                raise ValueError("invalid CLI model identifier")
+            if not isinstance(label, str) or not label.isprintable() or len(label) > 200:
+                label = model
+            models.setdefault(model, label)
+            if len(models) > 4096:
+                raise ValueError("CLI model catalog is too large")
     return [{"id": model, "label": label} for model, label in models.items()]
 
 
@@ -3308,9 +3337,9 @@ def check_chat_response(response, *expected):
         raise ValueError(messages.get(response.status, f"主机返回 HTTP {response.status}"))
 
 
-def terminal_receipt(response):
-    data = response.read(64 * 1024 + 1)
-    if len(data) > 64 * 1024:
+def terminal_receipt(response, limit=64 * 1024):
+    data = response.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("主机回执超过上限")
     record = json.loads(data)
     if not isinstance(record, dict):
@@ -3415,6 +3444,26 @@ def terminal_backends(uri, token):
     if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
         raise ValueError("主机返回的 CLI 清单格式无效")
     return [name for name in HARNESSES if name not in ("fake", "generic") and name in items]
+
+
+def terminal_models(uri, token, harness, cwd):
+    with terminal_request(uri, token, "POST", f"/v1/backends/{harness}/models", {"cwd": cwd or ""}) as response:
+        if response.status in (404, 405, 501):
+            raise ValueError("此主机未提供模型清单，可用 --model 指定模型")
+        if response.status == 409:
+            raise ValueError("主机未安装所选 CLI")
+        check_chat_response(response, 200)
+        body = terminal_receipt(response, 8 * 1024 * 1024)
+    rows = body.get("models")
+    if body.get("ok") is not True or body.get("backend") != harness or not isinstance(rows, list) or len(rows) > 4096:
+        raise ValueError("主机模型清单格式无效")
+    ids = []
+    for row in rows:
+        model = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(model, str) or not 0 < len(model) <= 200 or not model.isprintable():
+            raise ValueError("主机模型标识无效")
+        ids.append(model)
+    return ids
 
 
 def select_terminal_backend(uri, token, input_stream, status):
@@ -4001,6 +4050,7 @@ def parse_args(argv=None):
                         help="attach a local file to the first submitted prompt (repeatable)")
     parser.add_argument("--model", help="model for a new terminal chat")
     mode.add_argument("--list-harnesses", metavar="URL", help="list installed CLI identifiers on the host")
+    mode.add_argument("--list-models", metavar="URL", help="list model IDs for --harness and optional --workdir")
     mode.add_argument("--watch", metavar="URL",
                         help="follow a shared turn on the specified host; enter its viewing code on stdin")
     parser.add_argument("--announce-stdio", action="store_true",
@@ -4017,13 +4067,18 @@ def parse_args(argv=None):
         if (address.is_loopback or address.is_multicast or address.is_reserved
                 or address in ipaddress.IPv4Network("0.0.0.0/8")):
             parser.error("--advertise-lan requires --host with a unicast LAN IPv4 address")
-    if args.opencode_acp and (args.chat or args.watch or args.list_harnesses):
+    if args.opencode_acp and (args.chat or args.watch or args.list_harnesses or args.list_models):
         parser.error("--opencode-acp configures the host; set it when starting the server")
     if args.chat:
         if args.harness and args.resume:
             parser.error("--harness and --resume cannot be used together")
         if args.resume and (args.workdir or args.model):
             parser.error("--resume uses the original working directory and model")
+    elif args.list_models:
+        if args.harness not in ("codex", "opencode", "pi"):
+            parser.error("--list-models requires --harness codex, opencode or pi")
+        if args.resume or args.model or args.share or args.attach:
+            parser.error("--list-models accepts a backend and an optional working directory")
     elif args.harness or args.resume or args.model or args.share or args.attach:
         parser.error("--harness, --resume, --model, --share and --attach require --chat")
     else:
@@ -4035,10 +4090,15 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    if args.watch or args.chat or args.list_harnesses:
+    if args.watch or args.chat or args.list_harnesses or args.list_models:
         try:
             token = load_token(args, create=False)
-            if args.list_harnesses:
+            if args.list_models:
+                uri = validated_endpoint(args.list_models, token)
+                for model in terminal_models(uri, token, args.harness, args.workdir):
+                    print(model)
+                return 0
+            elif args.list_harnesses:
                 uri = validated_endpoint(args.list_harnesses, token)
                 for backend in terminal_backends(uri, token):
                     print(backend)

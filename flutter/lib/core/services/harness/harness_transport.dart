@@ -168,7 +168,7 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config, {
     required OxHarnessCall call,
   }) async {
-    if (config.harness != 'opencode' && config.harness != 'codex') return null;
+    if (!oxHarnessCatalogBackends.contains(config.harness)) return null;
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
       final response = await _open(

@@ -1445,6 +1445,35 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
             rpc.open_thread.assert_not_called()
             rpc.close.assert_called_once()
 
+    def test_terminal_model_catalog_exits_without_reading_stdin_or_creating_sessions(self):
+        endpoint = f"http://127.0.0.1:{self.port}"
+        args = ["--list-models", endpoint, "--harness", "pi", "--workdir", self.tmp.name, "--token", self.token]
+        initial = self.bridge.registry.count()
+        with mock.patch.object(bridge, "backend_models", return_value=[{"id": "notes/sample", "label": "Sample"}]), \
+                mock.patch.object(sys, "stdout", new_callable=io.StringIO) as output, \
+                mock.patch.object(bridge, "watch_from_terminal") as watch:
+            self.assertEqual(bridge.main(args), 0)
+            self.assertEqual(output.getvalue(), "notes/sample\n")
+            watch.assert_not_called()
+        self.assertEqual(self.bridge.registry.count(), initial)
+
+    def test_pi_models_keep_provider_identity_and_only_publish_picker_fields(self):
+        with mock.patch.object(bridge.shutil, "which", return_value="/pi"), \
+                mock.patch.object(bridge, "StdioRpcConnection") as client:
+            rpc = client.return_value
+            rpc.read.side_effect = [{"type": "other"}, {
+                "id": "models", "type": "response", "command": "get_available_models",
+                "success": True, "data": {"models": [
+                    {"provider": "first", "id": "same", "name": "One", "headers": {"internal": "example"}},
+                    {"provider": "second", "id": "same", "name": "Two"},
+                ]},
+            }]
+            rows = bridge.backend_models("pi", self.tmp.name)
+            self.assertEqual(rows, [{"id": "first/same", "label": "One"}, {"id": "second/same", "label": "Two"}])
+            client.assert_called_once_with(["/pi", "--mode", "rpc", "--no-session"], self.tmp.name, 12, jsonrpc=False)
+            rpc.send.assert_called_once_with({"id": "models", "type": "get_available_models"})
+            rpc.close.assert_called_once()
+
     def test_installed_backends_require_auth_and_only_list_executables(self):
         with mock.patch.object(bridge, "installed_backends") as inventory:
             for auth in ("", "Bearer wrong"):

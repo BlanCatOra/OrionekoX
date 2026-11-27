@@ -4,7 +4,7 @@
 
 Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执行的受支持命令，读取时不会启动 CLI。旧主机可用「手动选择 CLI」配置后端。
 
-在 OpenCode 或 Codex 的「运行参数」中，可以填写工作目录，再点「从主机选择模型」。按名称或模型 ID 搜索，选择后点「保存」。选择「跟随默认」会清空指定模型。Host 读取该目录中 CLI 提供的清单，OpenCode 使用 `opencode models`，Codex 使用 App Server 的 `model/list`。模型的实际可用性取决于 CLI 的账号和 Provider 配置。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+在 OpenCode、Codex 或 Pi 的「运行参数」中，可以填写工作目录，再点「从主机选择模型」。按名称或模型 ID 搜索，选择后点「保存」。选择「跟随默认」会清空指定模型。Host 读取该目录中 CLI 提供的清单，OpenCode 使用 `opencode models`，Codex 使用 App Server 的 `model/list`，Pi 通过 `get_available_models` 读取包含 Provider 的模型 ID。模型的实际可用性取决于 CLI 的账号和 Provider 配置。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
 ## 本机 Ubuntu
 
@@ -210,6 +210,8 @@ python3 tools/ox-harness-bridge.py --chat http://127.0.0.1:8765 --harness claude
 ```
 
 在交互终端中省略 `--harness`，即可从主机已安装的 CLI 中按编号或名称选择。直接回车退出选择。脚本可以用 `--list-harnesses http://127.0.0.1:8765` 读取主机清单，每行一个标识。
+
+用 `--list-models http://127.0.0.1:8765 --harness pi` 可以列出模型 ID。也可以将 `pi` 换成 `codex` 或 `opencode`，并用 `--workdir` 指定主机项目。将选中的 ID 传给新对话的 `--model`。
 
 逐行输入消息即可在同一会话中继续。Ctrl+D 退出输入，Ctrl+C 在生成期间请求停止本轮。需要审批的工具会在终端显示请求详情，输入 `y` 允许本次调用。使用管道输入时，标准输入的全部内容作为一条消息发送，交互审批会被拒绝。终端正文写到标准输出，会话 ID、观看码和工具状态写到标准错误。
 

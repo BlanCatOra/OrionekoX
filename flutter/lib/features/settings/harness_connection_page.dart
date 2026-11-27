@@ -275,7 +275,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     });
     try {
       final models = await widget.providers.harnessService.modelCatalog(config, call: call);
-      if (!current()) return;
+      if (!mounted || !current()) return;
       if (models == null || models.isEmpty) {
         setState(() => _modelMessage = models == null
             ? '此版本的 Host 支持手动填写模型。'
@@ -846,7 +846,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             mono: true,
             onChanged: (_) => setState(_clearModels),
           ),
-          if (_harness == 'opencode' || _harness == 'codex')
+          if (oxHarnessCatalogBackends.contains(_harness))
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: OxButton(

@@ -205,6 +205,9 @@ const Set<String> oxHarnessBridgeBackends = <String>{
   'fake',
 };
 
+/// 支持从 CLI 查询模型目录的后端。
+const oxHarnessCatalogBackends = {'codex', 'opencode', 'pi'};
+
 /// 该后端能不能走宿主桥接。
 bool oxHarnessSupports(String? harness) =>
     harness != null && oxHarnessBridgeBackends.contains(harness);
