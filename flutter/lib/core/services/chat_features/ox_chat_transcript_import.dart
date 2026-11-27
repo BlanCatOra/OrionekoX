@@ -43,6 +43,39 @@ class OxImportedTranscript {
     this.emptyMessages = 0,
   });
 
+  factory OxImportedTranscript.fromPreview({
+    required String title,
+    required String source,
+    required String revision,
+    required List<({bool isUser, String text})> messages,
+  }) {
+    final rows = [
+      for (final m in messages)
+        (
+          user: m.isUser,
+          summary: false,
+          text: m.text,
+          greeting: null,
+          author: null,
+          timestampMs: 0,
+        ),
+    ];
+    final digest = sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              'host-preview',
+              source,
+              revision,
+              title,
+              for (final m in messages) [m.isUser, m.text],
+            ]),
+          ),
+        )
+        .toString();
+    return OxImportedTranscript._(title, List.unmodifiable(rows), digest);
+  }
+
   final String title;
   final List<OxImportedTranscriptRow> rows;
   final String digest;

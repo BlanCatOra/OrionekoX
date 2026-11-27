@@ -11,6 +11,8 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'transcript_import_sheet.dart';
+
 part 'session_history_search.dart';
 
 typedef _SessionRow = ({
@@ -318,154 +320,19 @@ class _SessionListPageState extends State<SessionListPage> {
   Future<void> _importTranscript() async {
     final runtime = widget.runtime;
     if (runtime == null || _importing) return;
-    var agentId = runtime.activeSession.agentId;
+    final agentId = runtime.activeSession.agentId;
     setState(() => _importing = true);
     try {
       final documents = await OxImportedTranscript.open();
       if (!mounted || documents == null) return;
-      var selected = documents.indexWhere((d) => d.unavailable.isEmpty);
-      if (selected < 0) selected = 0;
-      final titles = <String, String>{};
-      final agents = widget.providers?.agents ?? const <OxAgentSummary>[];
-      final theme = OxThemeScope.of(context);
-      OxChatSessionMeta? confirmedExisting;
-      final confirmed = await OxSheet.show<bool>(
+      final session = await showTranscriptImport(
         context,
-        title: '导入对话',
-        child: StatefulBuilder(
-          builder: (context, update) {
-            final doc = documents[selected];
-            final firstMessage = doc.rows.where((row) => row.user).firstOrNull ?? doc.rows.firstOrNull;
-            final existing = runtime.importedTranscriptSession(
-              agentId,
-              doc.digest,
-            );
-            final title =
-                titles[doc.digest] ??
-                (doc.title.trim().isEmpty ? '导入的对话' : doc.title);
-            final owner = '归属 Agent · ${runtime.agentLabelOf(agentId)}';
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (documents.length > 1)
-                  OxButton(
-                    label:
-                        '选择会话 · ${selected + 1}/${documents.length} · ${doc.title}',
-                    tone: OxButtonTone.secondary,
-                    onPressed: () async {
-                      final index = await _chooseTranscriptItem(
-                        context,
-                        title: '选择要导入的会话',
-                        count: documents.length,
-                        selected: selected,
-                        label: (i) => documents[i].title,
-                        detail: (i) => documents[i].unavailable.isEmpty
-                            ? '${documents[i].rows.length} 条消息'
-                            : documents[i].unavailable,
-                      );
-                      if (context.mounted && index != null) {
-                        update(() => selected = index);
-                      }
-                    },
-                  ),
-                if (agents.length > 1)
-                  OxButton(
-                    label: owner,
-                    tone: OxButtonTone.ghost,
-                    onPressed: () async {
-                      final index = await _chooseTranscriptItem(
-                        context,
-                        title: '选择归属 Agent',
-                        count: agents.length,
-                        selected: agents.indexWhere((a) => a.id == agentId),
-                        label: (i) => agents[i].name,
-                      );
-                      if (context.mounted && index != null) {
-                        update(() => agentId = agents[index].id);
-                      }
-                    },
-                  )
-                else
-                  Text(owner, style: theme.typography.body),
-                SizedBox(height: theme.spacing.xs),
-                if (doc.unavailable.isNotEmpty)
-                  Text(doc.unavailable, style: theme.typography.body)
-                else ...[
-                  Text(
-                    doc.operit
-                        ? '所选会话有 ${doc.rows.length} 条记录'
-                        : '文件中有 ${doc.rows.length} 条消息',
-                    style: theme.typography.bodyMuted,
-                  ),
-                  if (firstMessage != null && existing == null) ...[
-                    SizedBox(height: theme.spacing.xs),
-                    Text(
-                      firstMessage.text.characters.take(120).toString(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body,
-                    ),
-                  ],
-                  if (doc.previewNote.isNotEmpty)
-                    Text(doc.previewNote, style: theme.typography.bodyMuted),
-                  if (doc.alternatives > 0)
-                    Text(
-                      '仅导入当时显示的回复，另有 ${doc.alternatives} 个备选版本。',
-                      style: theme.typography.bodyMuted,
-                    ),
-                  if (doc.emptyMessages > 0)
-                    Text(
-                      '已略过 ${doc.emptyMessages} 条无可见正文的消息。',
-                      style: theme.typography.bodyMuted,
-                    ),
-                  SizedBox(height: theme.spacing.md),
-                  if (existing == null)
-                    OxTextField(
-                      key: ValueKey(doc.digest),
-                      label: '会话标题',
-                      initialValue: title,
-                      onChanged: (value) =>
-                          update(() => titles[doc.digest] = value),
-                    )
-                  else
-                    Text(
-                      '此文件已导入到「${existing.title}」。',
-                      style: theme.typography.body,
-                    ),
-                  SizedBox(height: theme.spacing.md),
-                  OxButton(
-                    label: existing == null ? '导入并打开' : '打开已有会话',
-                    onPressed: existing != null || title.trim().isNotEmpty
-                        ? () {
-                            confirmedExisting = existing;
-                            Navigator.pop(context, true);
-                          }
-                        : null,
-                  ),
-                ],
-                OxButton(
-                  label: '取消',
-                  tone: OxButtonTone.ghost,
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            );
-          },
-        ),
+        runtime: runtime,
+        providers: widget.providers,
+        documents: documents,
+        initialAgentId: agentId,
       );
-      if (!mounted || confirmed != true) return;
-      final doc = documents[selected];
-      if (confirmedExisting != null &&
-          runtime.importedTranscriptSession(agentId, doc.digest) !=
-              confirmedExisting) {
-        throw const FormatException('已有会话发生变化，请重新选择文件。');
-      }
-      final session = runtime.importTranscript(
-        doc,
-        agentId: agentId,
-        title: titles[doc.digest] ?? doc.title,
-      );
+      if (!mounted || session == null) return;
       (widget.onOpenSession ?? runtime.switchSession)(session.id);
     } on FormatException catch (error) {
       if (mounted) {
@@ -640,64 +507,4 @@ class _SessionListPageState extends State<SessionListPage> {
       onTap: () => _openRow(row, query),
     );
   }
-}
-
-Future<int?> _chooseTranscriptItem(
-  BuildContext context, {
-  required String title,
-  required int count,
-  required int selected,
-  required String Function(int) label,
-  String Function(int)? detail,
-}) {
-  final theme = OxThemeScope.of(context);
-  var shown = List<int>.generate(count, (i) => i);
-  return OxSheet.show<int>(
-    context,
-    title: title,
-    child: StatefulBuilder(
-      builder: (context, update) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (count > 8)
-            OxTextField(
-              label: '搜索',
-              onChanged: (value) => update(() {
-                final query = value.trim().toLowerCase();
-                shown = [
-                  for (var i = 0; i < count; i++)
-                    if (label(i).toLowerCase().contains(query)) i,
-                ];
-              }),
-            ),
-          if (shown.isEmpty)
-            Text('没有匹配项', style: theme.typography.bodyMuted)
-          else
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * .44,
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  itemCount: shown.length,
-                  itemBuilder: (context, pos) {
-                    final i = shown[pos];
-                    return ListTile(
-                      title: Text(label(i)),
-                      subtitle: detail == null ? null : Text(detail(i)),
-                      selected: i == selected,
-                      trailing: i == selected ? const Icon(Icons.check) : null,
-                      onTap: () => Navigator.pop(context, i),
-                    );
-                  },
-                ),
-              ),
-            ),
-        ],
-      ),
-    ),
-  );
 }

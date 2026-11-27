@@ -332,7 +332,7 @@ Ox Host 0.61.25 增加 Codex CLI。让 Host 使用电脑终端的 `CODEX_HOME`�
 
 Ox Host 0.61.26 增加 OpenCode。在 Agent 中选择 OpenCode 和原工作目录，让 Host 使用电脑终端的同一份 OpenCode 配置。Host 从 OpenCode 的目录清单读取会话，核对目录与模型，再通过 ACP 接回原生 ID。工具需要审批时，在 Ox 的聊天卡片查看请求并决定。普通文件夹也可以接入。已验证的 CLI 版本为 2.4.1。[OpenCode CLI](https://opencode.ai/docs/cli/) · [OpenCode ACP](https://opencode.ai/docs/cli/acp/)
 
-Ox Host 0.61.27 支持在同一入口点「浏览 Pi 会话」，查看这个工作目录最后写入磁盘的分支，搜索已保存的用户提问与助手正文。Host 读取 Pi 默认会话目录，沿用 `PI_CODING_AGENT_DIR`。在 Ox 聊天页可通过「导入对话」打开 Pi 的 JSONL 副本，在本地独立续聊。要在两端继续同一条对话，可从 Host 终端用 `--harness pi --sync` 新建。[Pi 会话格式](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/session-format.md)
+Ox Host 0.61.27 支持在同一入口点「浏览 Pi 会话」，查看这个工作目录最后写入磁盘的分支，搜索已保存的用户提问与助手正文。Host 读取 Pi 默认会话目录，沿用 `PI_CODING_AGENT_DIR`。在会话预览点「导入聊天副本」，选择接收的 Agent 和会话标题，确认后即可在 Ox 独立续聊。再次导入同一版本会打开该 Agent 已保存的副本。已有 Pi JSONL 文件也可以在聊天页用「导入对话」打开。要在两端继续同一条对话，可从 Host 终端用 `--harness pi --sync` 新建。[Pi 会话格式](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/session-format.md)
 
 接入原生会话后，如果又在电脑的原会话提了问题，可回到对应聊天点「更多操作 → 同步电脑消息」。Ox 按原工作目录和 CLI 会话核对两端的已有正文，追加新的可见问答。原来在 Ox 发送的消息、工具卡和草稿会保留。两端已有记录出现差异时，页面会提示核对。电脑仍未回复的末尾提问留到下一次同步。
 

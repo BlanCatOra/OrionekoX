@@ -108,6 +108,65 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     return preview;
   }
 
+  ({OxImportedTranscript document, Future<void> Function(OxHarnessCall) verify})
+  prepareNativeTranscriptCopy(String agentId, OxNativeSessionPreview preview) {
+    final config = _nativeConfig(agentId);
+    if (preview.canAdopt || !preview.belongsTo(agentId, config)) {
+      throw OxHarnessException('请选择当前连接的只读会话。');
+    }
+    final source = jsonEncode([
+      config.harness,
+      config.bindingEndpoint,
+      preview.cwd,
+      preview.entry.id,
+    ]);
+    OxImportedTranscript document(OxNativeSessionPreview value) =>
+        OxImportedTranscript.fromPreview(
+          source: source,
+          revision: value.receipt,
+          messages: value.messages,
+          title: value.title.isEmpty
+              ? '${oxBrowsableNativeClis[config.harness]} 对话'
+              : value.title,
+        );
+    final chosen = document(preview);
+    final revision = _sessionSelectionRevision;
+    final selected = _appProviders?.currentAgentId;
+    final agent = _appProviders?.activeAgentById(agentId);
+    void requireSource(OxHarnessCall call) {
+      call.throwIfCancelled();
+      final current = _terminalConfig(agentId);
+      if (_disposed ||
+          revision != _sessionSelectionRevision ||
+          current == null ||
+          _appProviders?.currentAgentId != selected ||
+          _appProviders?.activeAgentById(agentId) != agent ||
+          !preview.belongsTo(agentId, current)) {
+        throw OxHarnessException('来源会话或连接已更改，请重新预览。');
+      }
+    }
+
+    return (
+      document: chosen,
+      verify: (call) async {
+        requireSource(call);
+        if (config.harness == 'pi') {
+          // Pi 的预览直接读取 Host 已保存的分支。
+          final fresh = await previewNativeConversation(
+            agentId,
+            preview.entry,
+            cwd: preview.cwd,
+            call: call,
+          );
+          requireSource(call);
+          if (fresh.canAdopt || document(fresh).digest != chosen.digest) {
+            throw OxHarnessException('电脑上的会话已更新，请重新预览。');
+          }
+        }
+      },
+    );
+  }
+
   Future<String> acceptNativeConversation(
     String agentId,
     OxNativeSessionPreview preview, {

@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/transcript_import_sheet.dart';
 import 'package:orionekox/features/cross_platform/native_conversation_reader.dart';
 
 class OxNativeConversationBrowser extends StatefulWidget {
@@ -35,7 +36,10 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
     _load();
   }
 
-  Future<void> _request(Future<void> Function(OxHarnessCall) action) async {
+  Future<void> _request(
+    Future<void> Function(OxHarnessCall) action, {
+    String failureMessage = '读取 CLI 会话失败，请重试。',
+  }) async {
     if (_call != null) return;
     final call = OxHarnessCall();
     setState(() {
@@ -49,7 +53,7 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
         setState(
           () => _notice = error is OxHarnessException
               ? error.message
-              : '读取 CLI 会话失败，请重试。',
+              : error is FormatException ? error.message : failureMessage,
         );
       }
     } finally {
@@ -102,6 +106,25 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
       _reading = true;
     });
   }
+
+  Future<void> _copy(OxNativeSessionPreview preview) => _request((call) async {
+    final chat = widget.chat;
+    final prepared = chat.prepareNativeTranscriptCopy(widget.agentId, preview);
+    final session = await showTranscriptImport(
+      context,
+      runtime: chat,
+      providers: chat.appProviders,
+      initialAgentId: chat.activeSession.agentId,
+      documents: [prepared.document],
+      verifyCopy: () => prepared.verify(call),
+    );
+    if (mounted &&
+        !call.isCancelled &&
+        session != null &&
+        ModalRoute.isCurrentOf(context) != false) {
+      Navigator.of(context).pop(session.id);
+    }
+  }, failureMessage: '聊天副本未保存，请检查本机存储后重试。');
 
   Future<void> _adopt(OxNativeSessionPreview preview) => _request((call) async {
     final owner = await widget.chat.acceptNativeConversation(
@@ -219,6 +242,9 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
             if (p.canAdopt) ...[
               SizedBox(height: t.spacing.md),
               OxButton(label: '接入并打开', onPressed: busy ? null : () => _adopt(p)),
+            ] else ...[
+              SizedBox(height: t.spacing.md),
+              OxButton(label: '导入聊天副本', onPressed: busy ? null : () => _copy(p)),
             ],
           ],
           if (_notice.isNotEmpty)
@@ -226,7 +252,7 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
               liveRegion: true,
               child: Text(_notice, style: t.typography.body),
             ),
-          if (busy) const LinearProgressIndicator(),
+          if (busy && ModalRoute.isCurrentOf(context) != false) const LinearProgressIndicator(),
           OxButton(
             label: p == null ? '返回接入方式' : '返回会话列表',
             tone: OxButtonTone.ghost,

@@ -14,11 +14,22 @@ These steps describe the current source build. For changes in published APKs, se
 
 ## What you can do
 
-- **Work with agents.** Configure a model, prompts, and a workspace for each agent, or [import one from a character card](docs/character-cards.md). Inspect tool calls, quote messages, and save a conversation or selected messages as Markdown or JSON. Import an Ox, SillyTavern, Operit, OpenCode, Codex, or Pi chat from the session list, choose an agent, and continue the conversation. [Import SillyTavern chats](docs/sillytavern-chat-import.md) · [Import Operit chats](docs/operit-import.md#导入聊天记录) · [Import OpenCode sessions](docs/opencode-import.md) · [Import Codex sessions](docs/codex-import.md) · [Import Pi sessions](docs/pi-import.md)
+- **Work with agents.** Configure a model, prompts, and a workspace for each agent, or [import one from a character card](docs/character-cards.md). Inspect tool calls, quote messages, and save a conversation or selected messages as Markdown or JSON. Import an Ox, SillyTavern, Operit, OpenCode, Claude Code, Codex, or Pi chat from the session list, choose an agent, and continue the conversation. [Import SillyTavern chats](docs/sillytavern-chat-import.md) · [Import Operit chats](docs/operit-import.md#导入聊天记录) · [Import OpenCode sessions](docs/opencode-import.md) · [Import Claude Code sessions](docs/claude-code-import.md) · [Import Codex sessions](docs/codex-import.md) · [Import Pi sessions](docs/pi-import.md)
 - **Keep your records on-device.** Conversations, settings, and memories are stored locally. Search Markdown memories in the app. Search workspace files by name or text and open a matching passage. Edit UTF-8 files and export the current or previous version. Model requests go to your configured provider, and tools may contact services you connect.
 - **Use a terminal and tools.** Run commands and install software in Ubuntu on your phone. Use the system file picker to move files into Ubuntu and save results back to the phone. Call MCP tools in chat, or add a prompt template or a passage from an MCP resource to your draft. [MCP setup](docs/MCP.md)
-- **Continue a conversation on your computer.** Copy the terminal command from the chat menu in Ox, continue on your computer, then receive those messages in the original chat. A viewing code also lets another device on the same host follow a live reply, reasoning summaries, and tool activity. [Terminal handoff](docs/HARNESS.md#把桌面回复接回手机) · [Viewing codes](docs/HARNESS.md#在另一台设备观看当前回复)
 - **Make the workspace yours.** Adjust themes, wallpapers, and text size, and add a calendar, countdown, to-do list, or note to the apps desk. You can also bind a desktop pet to an API-backed agent. Turn on interaction sharing to see the agent’s replies in a dedicated conversation.
+
+In an API chat, open context compression from the chat menu to summarize earlier messages. You can read or restore the originals and keep later messages and drafts. A full backup includes the recoverable originals.
+
+### Continue a conversation across devices
+
+| Where you started | How to continue |
+| --- | --- |
+| A remote chat in Ox | Copy the terminal command from the chat menu. After working on your computer, refresh the chat in Ox to receive those turns. |
+| Codex, AGY, or OpenCode on your computer | Open remote conversations under Devices, select the paired agent, and browse sessions in its working directory. Open a session to continue with its original CLI and model. |
+| Pi on your computer | Browse the saved branch under Devices. Read it there or import a copy into the agent you choose. To share one live Pi session across both devices, start it with Ox Host and `--sync`. |
+
+A viewing code lets another device connected to the same host follow a live reply, reasoning summaries, and tool activity. [Terminal handoff](docs/HARNESS.md#把桌面回复接回手机) · [Native sessions](docs/HARNESS.md#接续在电脑终端直接创建的原生会话) · [Viewing codes](docs/HARNESS.md#在另一台设备观看当前回复)
 
 ## Documentation
 

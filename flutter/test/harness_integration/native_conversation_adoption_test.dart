@@ -275,57 +275,215 @@ void main() {
     expect(chat.currentDraft, '留在原对话里的草稿');
   });
 
-  testWidgets('从设备浏览 Pi 的已保存分支，读取原文后返回原草稿', (tester) async {
+  Future<void> tap(WidgetTester tester, String label) async {
+    final item = find.text(label).last;
+    await tester.ensureVisible(item);
+    await tester.tap(item);
+    await tester.pump();
+  }
+
+  Future<void> awaitLabel(WidgetTester tester, String label) async {
+    for (var i = 0; i < 60 && find.text(label).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(find.text(label), findsWidgets);
+  }
+
+  Future<void> mountPi(WidgetTester tester) async {
     session['harness'] = 'pi';
     final agent = providers.activeAgentById('desk')!;
     providers.upsertAgent(agent.copyWith(harness: 'pi'));
-    final owner = chat.activeSessionId;
     await tester.pumpWidget(
       OxThemeScope(
         tokens: OxThemes.paperInk,
         child: MaterialApp(
           home: Scaffold(
             body: OxRemoteConversations(
-              runtime: chat, providers: providers, onOpen: (_) {},
+              runtime: chat,
+              providers: providers,
+              onOpen: (_) {},
               onOpenSession: chat.switchSession,
             ),
           ),
         ),
       ),
     );
-    Future<void> tap(String label) async {
-      final item = find.text(label).last;
-      await tester.ensureVisible(item);
-      await tester.tap(item);
-      await tester.pump();
-    }
-    Future<void> awaitLabel(String label) async {
-      for (var i = 0; i < 60 && find.text(label).evaluate().isEmpty; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 30));
-      }
-      expect(find.text(label), findsWidgets);
-    }
     await tester.pumpAndSettle();
-    await tap('从电脑终端接入');
+  }
+
+  Future<void> showPiPreview(WidgetTester tester) async {
+    final agent = providers.activeAgentById('desk')!;
+    await tap(tester, '从电脑终端接入');
     await tester.pumpAndSettle();
-    await tap(agent.name);
-    await tap('浏览 Pi 会话');
-    await awaitLabel('夜间书目');
-    await tap('夜间书目');
-    await awaitLabel('浏览完整对话');
+    await tap(tester, agent.name);
+    await tap(tester, '浏览 Pi 会话');
+    await awaitLabel(tester, '夜间书目');
+    await tap(tester, '夜间书目');
+    await awaitLabel(tester, '浏览完整对话');
+  }
+
+  testWidgets('从设备浏览 Pi 的已保存分支，读取原文后返回原草稿', (tester) async {
+    final owner = chat.activeSessionId;
+    await mountPi(tester);
+    await showPiPreview(tester);
     expect(find.text('接入并打开'), findsNothing);
-    await tap('浏览完整对话');
-    await tap('用户 · 3');
+    await tap(tester, '浏览完整对话');
+    await tap(tester, '用户 · 3');
     expect(find.textContaining('另一条用户消息', findRichText: true), findsWidgets);
-    await tap('返回消息列表');
-    await tap('返回会话预览');
-    await tap('返回会话列表');
+    await tap(tester, '返回消息列表');
+    await tap(tester, '返回会话预览');
+    await tap(tester, '返回会话列表');
     expect(find.text('夜间书目'), findsOneWidget);
     expect(paths.where((p) => p.endsWith('/adopt')), isEmpty);
     expect(chat.activeSessionId, owner);
     expect(chat.currentDraft, '留在原对话里的草稿');
     expect(chat.sessions, hasLength(1));
+  });
+
+  testWidgets('从设备导入 Pi 的独立副本，取消、重复打开和冷启动保持原文及归属', (tester) async {
+    final owner = chat.activeSessionId;
+    providers.upsertAgent(const OxAgentSummary(id: 'shelf', name: '保管员'));
+    await mountPi(tester);
+    await showPiPreview(tester);
+    await tap(tester, '导入聊天副本');
+    await awaitLabel(tester, '导入独立聊天副本');
+    await tester.pumpAndSettle();
+    await tap(tester, '取消');
+    await tester.pumpAndSettle();
+    expect(chat.sessions, hasLength(1));
+    await tap(tester, '导入聊天副本');
+    await tester.pumpAndSettle();
+    await tap(
+      tester,
+      '归属 Agent · ${chat.agentLabelOf(chat.activeSession.agentId)}',
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, '保管员');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '水印目录');
+    await tap(tester, '导入并打开');
+    for (var i = 0; i < 60 && chat.activeSessionId == owner; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(chat.activeSessionId, isNot(owner));
+    final copy = chat.activeSession;
+    expect(copy.title, '水印目录');
+    expect(copy.agentId, 'shelf');
+    expect(copy.usesDesktopSettings, false);
+    expect(copy.transcriptDigest, hasLength(64));
+    expect(chat.messages.map((m) => [m.isUser, m.text]), [
+      for (final row in nativeRows) [row['role'] == 'user', row['text']],
+    ]);
+    final plain = jsonEncode([
+      copy.toJson(),
+      for (final m in chat.messages) m.toJson(),
+    ]);
+    for (final field in [
+      native,
+      bridge,
+      cwd,
+      'local-fixture',
+      '127.0.0.1',
+      'cli-native-model',
+      'terminalSession',
+    ]) {
+      expect(plain, isNot(contains(field)));
+    }
+    expect(chat.sessions.length, 2);
+    await tester.pumpAndSettle();
+    await showPiPreview(tester);
+    await tap(tester, '导入聊天副本');
+    await tester.pumpAndSettle();
+    await tap(tester, '打开已有会话');
+    await awaitLabel(tester, '从电脑终端接入');
+    await tester.pumpAndSettle();
+    expect(chat.activeSessionId, copy.id);
+    expect(chat.sessions.length, 2);
+    expect(
+      paths.every(
+        (p) => ['capabilities', 'list', 'preview'].contains(p.split('/').last),
+      ),
+      isTrue,
+    );
+    await tester.pumpWidget(const SizedBox());
+    chat.dispose();
+    providers.dispose();
+    await tester.runAsync(open);
+    expect(
+      chat.importedTranscriptSession('shelf', copy.transcriptDigest)?.id,
+      copy.id,
+    );
+    expect(
+      chat.messagesOf(copy.id).map((m) => m.text),
+      nativeRows.map((r) => r['text']),
+    );
+    chat.switchSession(owner);
+    expect(chat.currentDraft, '留在原对话里的草稿');
+  });
+
+  testWidgets('确认副本时来源正文或目标 Agent 已变化，保留当前聊天', (tester) async {
+    final owner = chat.activeSessionId;
+    await mountPi(tester);
+    await showPiPreview(tester);
+    await tap(tester, '导入聊天副本');
+    await tester.pumpAndSettle();
+    nativeRows.last['text'] = '更正后的书目';
+    await tap(tester, '导入并打开');
+    await awaitLabel(tester, '电脑上的会话已更新，请重新预览。');
+    await tester.pumpAndSettle();
+    expect(chat.sessions.length, 1);
+    await tap(tester, '返回会话列表');
+    await tester.pumpAndSettle();
+    await tap(tester, '夜间书目');
+    await awaitLabel(tester, '浏览完整对话');
+    await tap(tester, '导入聊天副本');
+    await tester.pumpAndSettle();
+    final target = providers.activeAgentById(chat.activeSession.agentId)!;
+    providers.upsertAgent(target.copyWith(name: '修订后的称呼'));
+    await tap(tester, '导入并打开');
+    await awaitLabel(tester, '所选 Agent 的配置已更改，请重新选择。');
+    expect(chat.activeSessionId, owner);
+    expect(chat.sessions.length, 1);
+    expect(chat.currentDraft, '留在原对话里的草稿');
+  });
+
+  testWidgets('只读来源的连接在保存前改变，迟到的 Host 预览保持原草稿', (tester) async {
+    final owner = chat.activeSessionId;
+    await mountPi(tester);
+    await showPiPreview(tester);
+    await tap(tester, '导入聊天副本');
+    await tester.pumpAndSettle();
+    previewEntered = Completer<void>();
+    releasePreview = Completer<void>();
+    await tap(tester, '导入并打开');
+    for (var i = 0; i < 80 && !previewEntered!.isCompleted; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(previewEntered!.isCompleted, isTrue);
+    final target = providers.activeAgentById('desk')!;
+    providers.upsertAgent(target.copyWith(harnessCwd: '/shelf'));
+    await tester.pump();
+    releasePreview!.complete();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 40)),
+    );
+    await tester.pumpAndSettle();
+    expect(chat.activeSessionId, owner);
+    expect(chat.sessions.length, 1);
+    expect(chat.currentDraft, '留在原对话里的草稿');
+    expect(
+      paths.where((p) => p.endsWith('/adopt') || p.endsWith('/turns')),
+      isEmpty,
+    );
   });
 
   testWidgets('已接入的 CLI 会话可直接从设备打开，续聊后保留唯一入口', (tester) async {
