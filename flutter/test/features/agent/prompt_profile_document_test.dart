@@ -208,6 +208,7 @@ void main() {
     expect(target.resolveAgent('b').promptProfiles.toJson(), _local.toJson());
     await _tap(tester, '预览匹配与请求');
     await _tap(tester, '生成预览');
+    await _tap(tester, '请求上下文');
     expect(
       find.byWidgetPredicate(
         (w) => w is SelectableText && (w.data ?? '').contains('块 system 新编目员'),
@@ -335,6 +336,7 @@ void main() {
     expect(app.resolveAgent('a').promptProfiles.profiles.single.version, 3);
     await _tap(tester, '预览匹配与请求');
     await _tap(tester, '生成预览');
+    await _tap(tester, '请求上下文');
     final request = tester
         .widget<SelectableText>(find.byType(SelectableText).last)
         .data!;
@@ -569,6 +571,11 @@ void main() {
       const OxAgentSummary(id: 'other', name: '编目', promptProfiles: local),
     );
     await _enter(tester, app, 'other');
+    await tester.scrollUntilVisible(
+      find.text('导入配置'),
+      160,
+      scrollable: find.byType(Scrollable).last,
+    );
     await _tap(tester, '导入配置');
     final raw = jsonEncode(incoming.toJson());
     await tester.enterText(find.byType(EditableText).last, raw);

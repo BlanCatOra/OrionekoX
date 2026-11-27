@@ -126,6 +126,15 @@ void main() {
         ?.profile
         .id;
     expect(select('LOCAL', 'catalog.one-v?', 'XHIGH', 'CHAT'), 'exact');
+    expect(
+      lib.selectRule((
+        provider: 'LOCAL',
+        model: 'catalog.one-v?',
+        reasoning: 'XHIGH',
+        source: 'CHAT',
+      ))?.rule,
+      same(spec),
+    );
     expect(select('local', 'catalogXone-v?', 'xhigh', 'chat'), 'provider');
     expect(select('local', 'catalog.one-v?', 'high', 'chat'), 'provider');
     expect(select('local', 'catalog.one-v?', 'xhigh', 'tool'), 'provider');

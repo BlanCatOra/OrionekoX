@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
+import 'package:ox_motion/ox_motion.dart';
 
 class _Store extends OxPersistenceService {
   _Store({required super.filePath});
@@ -27,6 +28,11 @@ void main() {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    final dispatcher = tester.binding.platformDispatcher;
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
     final dir = Directory.systemTemp.createTempSync('profile_editor_');
     addTearDown(() => dir.deleteSync(recursive: true));
     final store = _Store(filePath: '${dir.path}/state.json');
@@ -102,10 +108,39 @@ void main() {
     await button('对话');
     await button('应用匹配');
     expect(find.text('local / catalog-* / xhigh / chat'), findsOneWidget);
+    await button('添加匹配');
+    await field('服务商 ID', 'local');
+    await field('模型模式', 'catalog-A');
+    await field('思考等级', 'xhigh');
+    await field('优先级', '6');
+    await button('对话');
+    await button('应用匹配');
+    expect(find.text('优先级 6 · 草稿命中'), findsOneWidget);
+    expect(app.resolveAgent('a').promptProfiles.isEmpty, isTrue);
     await button('预览匹配与请求');
     await field('本轮输入', '查询一本书');
     await button('生成预览');
-    expect(find.textContaining('馆藏编目」v3（匹配规则）'), findsOneWidget);
+    expect(find.text('草稿 · 馆藏编目 · v3 · 匹配规则'), findsOneWidget);
+    expect(find.text('已保存 · 沿用已有人设'), findsOneWidget);
+    expect(find.byType(SelectableText), findsNothing);
+    await button('匹配详情');
+    expect(find.text('模型 · catalog-A'), findsOneWidget);
+    expect(find.text('思考等级 · xhigh'), findsOneWidget);
+    expect(find.text('请求来源 · 对话'), findsOneWidget);
+    expect(
+      find.text('草稿命中 · local / catalog-A / xhigh / chat · 优先级 6'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('草稿命中 · local / catalog-*'), findsNothing);
+    final disclosure = find.widgetWithText(OxElasticAccordion, '匹配详情');
+    final rotation = find.descendant(
+      of: disclosure,
+      matching: find.byType(AnimatedRotation),
+    );
+    expect(tester.widget<AnimatedRotation>(rotation).duration, Duration.zero);
+    await button('区块布局');
+    expect(find.textContaining('人设 · system ·'), findsOneWidget);
+    await button('请求上下文');
     expect(
       find.byWidgetPredicate(
         (w) =>
@@ -115,6 +150,10 @@ void main() {
       ),
       findsOneWidget,
     );
+    await button('语音');
+    expect(find.text('请求上下文'), findsNothing);
+    await button('生成预览');
+    expect(find.text('草稿 · 无匹配，沿用已有人设'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();

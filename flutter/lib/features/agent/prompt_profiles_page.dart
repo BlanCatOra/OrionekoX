@@ -5,7 +5,6 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
-import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -13,6 +12,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/prompt_preview_sheet.dart';
 import 'package:orionekox/features/agent/prompt_profile_import_sheet.dart';
 import 'package:orionekox/features/agent/prompt_profile_blocks_sheet.dart';
+import 'package:orionekox/features/agent/prompt_profile_match_preview.dart';
 
 class OxPromptProfilesPage extends StatefulWidget {
   const OxPromptProfilesPage({
@@ -404,8 +404,9 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                           return;
                         }
                         if (!sheet.mounted ||
-                            ModalRoute.of(sheet)?.isCurrent != true)
+                            ModalRoute.of(sheet)?.isCurrent != true) {
                           return;
+                        }
                         if (rules && value is! List) {
                           throw const FormatException('匹配规则需要 JSON 列表');
                         }
@@ -439,107 +440,6 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
     if (mounted && next != null) setState(() => draft = next);
   }
 
-  void _preview(OxAgentSummary agent) {
-    var source = 'chat';
-    String? wire;
-    var notes = <String>[];
-    OxSheet.show<void>(
-      context,
-      title: '预览匹配与请求',
-      child: OxModalControllers(
-        create: () => [TextEditingController(), TextEditingController()],
-        builder: (sheet, c) => StatefulBuilder(
-          builder: (ctx, refresh) {
-            final t = OxThemeScope.of(ctx);
-            void update() {
-              final owner = agent.copyWith(promptProfiles: draft);
-              final model = c[0].text.trim().isEmpty
-                  ? widget.providers.promptProfileContext(owner).model
-                  : c[0].text.trim();
-              final history = <Map<String, dynamic>>[
-                if (c[1].text.isNotEmpty)
-                  {'role': 'user', 'content': c[1].text},
-              ];
-              final plan = widget.providers.captureTurnPrompt(
-                owner,
-                model: model,
-                sourceAvailable: widget.sourceAvailable,
-              )(owner, source, history);
-              final provider = widget.providers.resolveProviderForAgent(owner);
-              final isHarness = widget.providers.agentUsesHarness(owner);
-              final payload = isHarness
-                  ? {'system': plan.hostText}
-                  : OxProviderRegistry.resolve(
-                      provider?.protocol ?? 'openai',
-                    ).buildRequestBody(model: model, messages: plan.messages);
-              wire = pretty.convert({
-                for (final key in [
-                  'system',
-                  'instructions',
-                  'messages',
-                  'input',
-                  'systemInstruction',
-                  'contents',
-                ])
-                  if (payload.containsKey(key)) key: payload[key],
-              });
-              notes = plan.notes;
-            }
-
-            void changed() => refresh(() {
-              wire = null;
-              notes = [];
-            });
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                OxTextField(
-                  label: '模型',
-                  hint: widget.providers.promptProfileContext(agent).model,
-                  controller: c[0],
-                  onChanged: (_) => changed(),
-                ),
-                SizedBox(height: t.spacing.sm),
-                OxChoiceChipGroup<String>(
-                  items: [
-                    for (final e in const {
-                      'chat': '对话',
-                      'tool': '工具轮',
-                      'voice': '语音',
-                      'workflow': '工作流',
-                    }.entries)
-                      OxSegmentItem(value: e.key, label: e.value),
-                  ],
-                  selectedValue: source,
-                  onChanged: (v) {
-                    source = v;
-                    changed();
-                  },
-                  compact: true,
-                ),
-                OxTextField(
-                  label: '本轮输入',
-                  controller: c[1],
-                  onChanged: (_) => changed(),
-                ),
-                OxButton(label: '生成预览', onPressed: () => refresh(update)),
-                for (final note in notes)
-                  Padding(
-                    padding: EdgeInsets.only(top: t.spacing.xs),
-                    child: Text(note, style: t.typography.bodyMuted),
-                  ),
-                if (wire != null) ...[
-                  SizedBox(height: t.spacing.sm),
-                  SelectableText(wire!, style: t.typography.body),
-                ],
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -551,7 +451,11 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
       );
     }
     final current = widget.providers.promptProfileContext(agent);
-    final active = draft.select(current);
+    final saved = agent.promptProfiles;
+    final savedMatch = oxProfileMatchSummary(saved, saved.select(current));
+    final draftSelection = draft.selectRule(current);
+    final draftMatch = oxProfileMatchSummary(draft, draftSelection?.match);
+    final hasDraft = !identical(draft, saved);
     return OxPageScaffold(
       title: '高级提示词配置',
       trailing: OxButton(
@@ -562,11 +466,10 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
       children: [
         OxListTile(
           title: '使用匹配规则',
-          subtitle: active == null
-              ? draft.enabled && draft.rules.isEmpty
-                    ? '添加匹配规则，或选择一份配置作为此 Agent 的后备。'
-                    : '当前对话沿用已有人设'
-              : '当前对话使用「${active.profile.name}」',
+          subtitle: [
+            '已保存 · $savedMatch',
+            if (hasDraft) '草稿 · $draftMatch',
+          ].join('\n'),
           trailing: OxSwitch(
             value: draft.enabled,
             semanticLabel: '使用匹配规则',
@@ -611,6 +514,12 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                 ))
                   OxListTile(
                     title: oxProfileRuleLabel(r),
+                    subtitle: [
+                      if (r.providerDefault || !r.globalDefault)
+                        '优先级 ${r.priority}',
+                      if (identical(r, draftSelection?.rule))
+                        hasDraft ? '草稿命中' : '已保存命中',
+                    ].join(' · '),
                     onTap: () => _rule(profile, existing: r),
                   ),
                 Wrap(
@@ -674,7 +583,13 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
             OxButton(
               label: '预览匹配与请求',
               tone: OxButtonTone.secondary,
-              onPressed: () => _preview(agent),
+              onPressed: () => showOxPromptMatchPreview(
+                context,
+                providers: widget.providers,
+                agentId: agent.id,
+                draft: draft,
+                sourceAvailable: widget.sourceAvailable,
+              ),
             ),
             if (!draft.isEmpty &&
                 draft.unreadable == null &&

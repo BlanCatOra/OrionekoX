@@ -207,6 +207,7 @@ typedef OxProfileContext = ({
   String source,
 });
 typedef OxProfileMatch = ({OxPromptProfile profile, String level});
+typedef OxProfileSelection = ({OxProfileMatch match, OxProfileRule rule});
 
 class OxProfileRule {
   const OxProfileRule({
@@ -335,7 +336,10 @@ class OxPromptProfiles {
     );
   }
 
-  OxProfileMatch? select(OxProfileContext context) {
+  OxProfileMatch? select(OxProfileContext context) =>
+      selectRule(context)?.match;
+
+  OxProfileSelection? selectRule(OxProfileContext context) {
     if (!enabled || profiles.isEmpty) return null;
     final byId = {for (final p in profiles) p.id: p};
     OxProfileRule? exact, provider, fallback;
@@ -355,12 +359,15 @@ class OxPromptProfiles {
     final selected = exact ?? provider ?? fallback;
     if (selected == null) return null;
     return (
-      profile: byId[selected.profileId]!,
-      level: exact != null
-          ? 'exact'
-          : provider != null
-          ? 'provider_default'
-          : 'global_default',
+      match: (
+        profile: byId[selected.profileId]!,
+        level: exact != null
+            ? 'exact'
+            : provider != null
+            ? 'provider_default'
+            : 'global_default',
+      ),
+      rule: selected,
     );
   }
 
