@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ox_glass/ox_glass.dart' show OxBackdropMode;
+import 'package:ox_glass/ox_glass.dart' show OxBackdropMode, OxGlassScope;
 
 import 'app/ox_providers.dart';
 import 'app/ox_router.dart';
@@ -189,22 +189,22 @@ class _OxAppState extends State<OxApp> {
             theme: materialTheme,
             builder: (appContext, navigatorChild) {
               Widget content = navigatorChild ?? const SizedBox.shrink();
-              if (Platform.isLinux) {
-                final skin = _providers.themeController.committedConfig;
-                final opaque = _providers.highContrast ||
-                    MediaQuery.highContrastOf(appContext) ||
-                    tokens.glass.blurSigma <= 0 ||
-                    skin?.glassStrength == 0 ||
-                    skin?.wallpaperBlur == 0 ||
-                    skin?.glassTier == OxGlassPerformanceTier.offFallback;
-                final reduce = !_providers.motion.physicsEnabled ||
-                    MediaQuery.disableAnimationsOf(appContext) ||
-                    skin?.glassTier == OxGlassPerformanceTier.balancedStatic;
-                final mode = opaque
-                    ? OxBackdropMode.opaque
-                    : reduce ? OxBackdropMode.blur : OxBackdropMode.refractive;
-                content = OxLinuxGlassHost(mode: mode, child: content);
-              }
+              final skin = _providers.themeController.committedConfig;
+              final opaque = _providers.highContrast ||
+                  MediaQuery.highContrastOf(appContext) ||
+                  tokens.glass.blurSigma <= 0 ||
+                  skin?.glassStrength == 0 ||
+                  skin?.wallpaperBlur == 0 ||
+                  skin?.glassTier == OxGlassPerformanceTier.offFallback;
+              final reduce = !_providers.motion.physicsEnabled ||
+                  MediaQuery.disableAnimationsOf(appContext) ||
+                  skin?.glassTier == OxGlassPerformanceTier.balancedStatic;
+              final mode = opaque
+                  ? OxBackdropMode.opaque
+                  : reduce ? OxBackdropMode.blur : OxBackdropMode.refractive;
+              content = Platform.isLinux
+                  ? OxLinuxGlassHost(mode: mode, child: content)
+                  : OxGlassScope(mode: mode, child: content);
               return AnnotatedRegion<SystemUiOverlayStyle>(
                 value: OxThemes.systemOverlayStyle(tokens),
                 child: OxThemeScope(

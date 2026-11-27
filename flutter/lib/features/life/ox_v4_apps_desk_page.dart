@@ -15,6 +15,7 @@ import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/widgets/ox_inline_svg_view.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_glass/ox_glass.dart';
 import 'package:ox_motion/ox_motion.dart';
 
 /// 应用桌面（Desk）：日期头、双列错落网格、编辑态拖拽换位、
@@ -904,13 +905,26 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
   ) {
     final motion = OxMotionScope.of(context);
     final media = MediaQuery.of(context);
+    final mode = OxGlassScope.of(context);
     return ValueListenableBuilder<_DeskCardDrag?>(
       valueListenable: _drag,
       child: MediaQuery(
         data: media,
         child: Builder(
-          builder: (context) =>
-              _buildStyledWidgetSurface(context, t, app, editing: false),
+          builder: (context) {
+            final card = _buildStyledWidgetSurface(
+              context, t, app, editing: false, liftMode: mode,
+            );
+            if (mode == OxBackdropMode.opaque) return card;
+            return OxGlassScope(
+              mode: mode,
+              child: OxRefractiveBackdrop(
+                radius: 18,
+                blurSigma: (t.glass.blurSigma * 0.5).clamp(2.0, 12.0),
+                child: card,
+              ),
+            );
+          },
         ),
       ),
       builder: (context, drag, card) {
@@ -925,18 +939,13 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
               duration: motion.scale(OxMotionSpec.microDuration),
               curve: OxMotionSpec.microCurve,
               child: card,
-              builder: (_, lift, child) => DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(18),
-                  boxShadow: [
-                    BoxShadow(
-                      color: t.colors.shadowColor.withValues(
-                        alpha: 0.05 + lift * 0.18,
-                      ),
-                      blurRadius: 8 + lift * 16,
-                      offset: Offset(0, 3 + lift * 6),
-                    ),
-                  ],
+              builder: (_, lift, child) => CustomPaint(
+                painter: _LiftShadow(
+                  BoxShadow(
+                    color: t.colors.shadowColor.withValues(alpha: 0.05 + lift * 0.18),
+                    blurRadius: 8 + lift * 16,
+                    offset: Offset(0, 3 + lift * 6),
+                  ),
                 ),
                 child: child,
               ),
@@ -952,6 +961,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     OxThemeTokens t,
     OxHomeApp app, {
     required bool editing,
+    OxBackdropMode? liftMode,
   }) {
     final c = t.colors;
     final isPaper = t.id == 'paper_ink';
@@ -981,6 +991,14 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
         borderColor = isPaper ? const Color(0xFFDDD2C4) : c.border;
     }
 
+    final Color surface;
+    if (liftMode == null) {
+      surface = bg;
+    } else if (liftMode == OxBackdropMode.opaque) {
+      surface = bg.withAlpha(255);
+    } else {
+      surface = bg.withValues(alpha: bg.computeLuminance() < 0.18 ? 0.76 : 0.66);
+    }
     final effectiveBorder = editing
         ? c.accent.withValues(alpha: 0.58)
         : borderColor;
@@ -1044,7 +1062,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                         : doneCount / todos.length;
                     return OxFillProgressCard(
                       progress: progress,
-                      backgroundColor: bg,
+                      backgroundColor: surface,
                       fillColor: isDarkCard
                           ? const Color(0xFF474233).withValues(alpha: 0.72)
                           : c.brandPrimary.withValues(alpha: 0.14),
@@ -1064,9 +1082,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                           border: Border.all(color: effectiveBorder),
                         ),
                   decoration: BoxDecoration(
-                    color: bg,
+                    color: surface,
                     borderRadius: BorderRadius.circular(18),
-                    boxShadow: [
+                    boxShadow: liftMode != null ? null : [
                       BoxShadow(
                         color: t.brightness == Brightness.dark
                             ? const Color(0x28000000)
@@ -3015,6 +3033,27 @@ class _DeskActionPill extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 阴影在卡片轮廓外绘制，半透明的内部保留底层真实颜色。
+class _LiftShadow extends CustomPainter {
+  const _LiftShadow(this.shadow);
+  final BoxShadow shadow;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final card = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(18));
+    canvas.save();
+    canvas.clipPath(Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(card.outerRect.inflate(shadow.blurSigma * 4 + shadow.offset.distance))
+      ..addRRect(card));
+    canvas.drawRRect(card.shift(shadow.offset), shadow.toPaint());
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_LiftShadow old) => shadow != old.shadow;
 }
 
 class _DashedRRectPainter extends CustomPainter {

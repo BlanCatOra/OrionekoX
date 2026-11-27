@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +11,7 @@ import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
 import 'package:orionekox/main.dart';
+import 'package:ox_glass/ox_glass.dart';
 import 'package:ox_motion/ox_motion.dart';
 
 void main() {
@@ -93,6 +97,113 @@ void main() {
     expect(order(providers), before);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final mode in [OxBackdropMode.blur, OxBackdropMode.opaque]) {
+    testWidgets('同一便笺拖过不同底色遵循 ${mode.name} 材质', (tester) async {
+      tester.view.physicalSize = const Size(640, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final providers = OxAppProviders();
+      addTearDown(providers.dispose);
+      const id = 'desk-note';
+      providers.homeAppsStore.add(
+        OxHomeApp(id: id, type: OxHomeAppType.note, title: '便笺', content: '春'),
+      );
+      final window = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: window,
+          child: MaterialApp(
+            home: Material(
+              child: Stack(
+                children: [
+                  const Positioned.fill(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: ColoredBox(
+                            color: Color(0xFFB01C14),
+                            child: SizedBox.expand(),
+                          ),
+                        ),
+                        Expanded(
+                          child: ColoredBox(
+                            color: Color(0xFF1656CE),
+                            child: SizedBox.expand(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OxGlassScope(
+                    mode: mode,
+                    child: OxV4AppsDeskPage(providers: providers),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final origin = tester.getCenter(tile(id));
+      final gesture = await tester.startGesture(origin);
+      await tester.pump(const Duration(milliseconds: 520));
+      await tester.pump();
+      final avatar = find.byKey(const ValueKey('desk_drag_avatar_desk-note'));
+      Future<Color> sample(Offset pointer, {bool below = false}) async {
+        await gesture.moveTo(pointer);
+        await tester.pump(const Duration(milliseconds: 200));
+        final rect = tester.getRect(avatar);
+        final point = below
+            ? rect.bottomCenter + const Offset(0, 2)
+            : rect.center + const Offset(14, 15);
+        final boundary =
+            window.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        return (await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 1);
+          try {
+            final data = (await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!;
+            final index =
+                (point.dy.round() * image.width + point.dx.round()) * 4;
+            return Color.fromARGB(
+              255,
+              data.getUint8(index),
+              data.getUint8(index + 1),
+              data.getUint8(index + 2),
+            );
+          } finally {
+            image.dispose();
+          }
+        }))!;
+      }
+
+      final left = await sample(const Offset(160, 472));
+      final right = await sample(const Offset(480, 472));
+      final contact = await sample(const Offset(480, 472), below: true);
+      expect(contact.b, lessThan(0xce / 255 - 0.012));
+      if (mode == OxBackdropMode.opaque) {
+        expect(left, right);
+        expect(
+          find.descendant(of: avatar, matching: find.byType(BackdropFilter)),
+          findsNothing,
+        );
+      } else {
+        expect(left.r - right.r, greaterThan(0.12));
+        expect(right.b - left.b, greaterThan(0.12));
+        expect(
+          find.descendant(of: avatar, matching: find.byType(BackdropFilter)),
+          findsOneWidget,
+        );
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(avatar, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('减少动态效果时仍能在边缘滚动和取消拖动，保存顺序可恢复', (tester) async {
     final dir = Directory.systemTemp.createTempSync('ox_desk_drag_');
