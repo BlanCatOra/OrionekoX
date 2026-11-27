@@ -100,6 +100,9 @@ install(TARGETS ox-operit-worker RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/li
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../android/app/src/main/assets/licenses/quickjs.txt"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/licenses" COMPONENT Runtime)
 
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../TMessagesProj_Terminal/src/main/cpp/libvterm/LICENSE"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/licenses" RENAME libvterm.txt COMPONENT Runtime)
+
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 

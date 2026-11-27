@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 /// 对齐 Java TerminalPty.Frame 与 OxTerminalScreen 单元格布局的终端帧快照。
@@ -174,13 +176,19 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
   final bool? platformSupportedOverride;
   Stream<OxTerminalEvent>? _cachedStream;
 
-  @override
-  bool get isPlatformSupported =>
-      platformSupportedOverride ?? Platform.isAndroid;
+  bool get _linuxShell =>
+      Platform.isLinux &&
+      defaultTargetPlatform == TargetPlatform.linux &&
+      owner == 'main';
 
   @override
-  String get unsupportedReason =>
-      '当前桌面环境未挂载原生 Android PTY 模块，请在 Android 设备上启动本地 shell 会话。';
+  bool get isPlatformSupported =>
+      platformSupportedOverride ?? (Platform.isAndroid || _linuxShell);
+
+  @override
+  String get unsupportedReason => owner == 'ubuntu'
+      ? 'Ubuntu 容器终端可在 Android 设备上打开。'
+      : '本机交互终端支持 Android 和 Linux。';
 
   @override
   Stream<OxTerminalEvent> get events {
@@ -279,7 +287,9 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
       <String, dynamic>{
         'owner': owner,
         'sessionId': sessionId,
-        'shell': shell,
+        'shell': _linuxShell && shell == '/system/bin/sh'
+            ? 'login-shell'
+            : shell,
         'cwd': ?cwd,
         'rows': rows,
         'columns': columns,

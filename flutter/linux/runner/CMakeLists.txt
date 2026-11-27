@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.13)
-project(runner LANGUAGES CXX)
+project(runner LANGUAGES C CXX)
 
 # Define the application target. To change its name, change BINARY_NAME in the
 # top-level CMakeLists.txt, not the value here, or `flutter run` will no longer
@@ -9,6 +9,8 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "ox_terminal_channel.cc"
+  "ox_pty_session.cc"
   "ox_secret_key.cc"
   "ox_vault_channel.cc"
   "ox_file_picker_channel.cc"
@@ -32,3 +34,15 @@ find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS Crypto)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK PkgConfig::SECRET OpenSSL::Crypto)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+
+set(OX_TERMINAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../TMessagesProj_Terminal/src/main/cpp")
+file(GLOB OX_VTERM_SOURCES CONFIGURE_DEPENDS "${OX_TERMINAL_DIR}/libvterm/src/*.c")
+add_library(ox_vterm STATIC ${OX_VTERM_SOURCES})
+target_include_directories(ox_vterm PUBLIC "${OX_TERMINAL_DIR}" "${OX_TERMINAL_DIR}/libvterm/include")
+target_compile_features(${BINARY_NAME} PRIVATE cxx_std_17)
+target_link_libraries(${BINARY_NAME} PRIVATE ox_vterm)
+
+add_executable(ox-linux-pty-test EXCLUDE_FROM_ALL tests/pty_session_test.cc ox_pty_session.cc)
+target_include_directories(ox-linux-pty-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ox-linux-pty-test PRIVATE ox_vterm PkgConfig::GTK)
+target_compile_features(ox-linux-pty-test PRIVATE cxx_std_17)
