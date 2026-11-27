@@ -22,6 +22,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
 
   /// 操作进行中，避免重复触发。
   bool _busy = false;
+  final _refreshScope = OxContainerRefreshScope();
 
   @override
   void initState() {
@@ -29,11 +30,17 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     _refresh();
   }
 
+  @override
+  void dispose() {
+    _refreshScope.dispose();
+    super.dispose();
+  }
+
   /// 读取真实容器状态。
   Future<void> _refresh() async {
     final service = widget.providers?.containerService;
     if (service == null) return;
-    await service.refresh();
+    await service.refresh(scope: _refreshScope);
     if (mounted) setState(() {});
   }
 
@@ -42,7 +49,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     final service = widget.providers?.containerService;
     if (service == null || _busy) return;
     setState(() => _busy = true);
-    await service.install();
+    await service.install(scope: _refreshScope);
     if (mounted) setState(() => _busy = false);
   }
 

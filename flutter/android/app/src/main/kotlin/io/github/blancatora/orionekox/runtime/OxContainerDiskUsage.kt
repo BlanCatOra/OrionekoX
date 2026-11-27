@@ -41,6 +41,7 @@ internal object OxContainerDiskUsage {
         var blocks = 0L
         var complete = true
         while (pending.isNotEmpty()) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val path = pending.removeLast()
             val entry = try {
                 inspect(path)

@@ -56,6 +56,34 @@ public class OxContainerDiskUsageTest {
         assertEquals(String.format(Locale.ROOT, "%.1f KiB", expected / 1024.0), usage.label());
     }
 
+    @Test public void distinguishesAnEmptyDirectoryFromAnUnreadableDirectory() throws Exception {
+        File empty = temp.newFolder();
+        File unreadable = new File(empty.toString()) {
+            @Override public File[] listFiles() { return null; }
+        };
+        var directory = new OxContainerDiskUsage.Entry(1, 2, 2, 8, true);
+        var complete = OxContainerDiskUsage.INSTANCE.measure(empty, ignored -> directory);
+        var partial = OxContainerDiskUsage.INSTANCE.measure(unreadable, ignored -> directory);
+        assertTrue(complete.getComplete());
+        assertEquals("4.0 KiB", complete.label());
+        assertFalse(partial.getComplete());
+        assertEquals("至少 4.0 KiB", partial.label());
+    }
+
+    @Test public void cancellationStopsBeforeReadingAnotherEntry() throws Exception {
+        Path root = temp.newFolder().toPath();
+        Files.createFile(root.resolve("file"));
+        try {
+            assertThrows(InterruptedException.class, () -> OxContainerDiskUsage.INSTANCE.measure(root.toFile(), path -> {
+                assertEquals(root.toFile(), path);
+                Thread.currentThread().interrupt();
+                return new OxContainerDiskUsage.Entry(1, 1, 1, 8, true);
+            }));
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     @Test public void omitsOtherFilesystemsAndMarksUnreadableSubtrees() throws Exception {
         Path root = temp.newFolder("rootfs").toPath();
         Path mount = Files.createDirectory(root.resolve("mount"));

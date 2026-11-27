@@ -1,3 +1,5 @@
+import 'dart:async';
+
 /// 容器状态。
 ///
 /// 与原生 `OxContainerManager` 的四态一致：未安装、安装中、就绪、错误。
@@ -45,6 +47,41 @@ abstract class OxContainerChannel {
 
   /// 诊断信息，用于展示磁盘占用与已装组件。
   Future<String> diagnostics();
+}
+
+/// 支持按页面取消的原生磁盘诊断。
+mixin OxScopedContainerDiagnostics {
+  Future<String> diagnosticsFor(int owner);
+  Future<void> cancelDiagnostics(int owner);
+}
+
+class OxContainerRefreshScope {
+  static int _next = 0;
+  final int _owner = ++_next;
+  bool _closed = false;
+  final _pending = <OxScopedContainerDiagnostics, int>{};
+
+  Future<String> _read(OxScopedContainerDiagnostics channel) async {
+    _pending[channel] = (_pending[channel] ?? 0) + 1;
+    try {
+      return await channel.diagnosticsFor(_owner);
+    } finally {
+      final remaining = _pending[channel]! - 1;
+      if (remaining == 0) {
+        _pending.remove(channel);
+      } else {
+        _pending[channel] = remaining;
+      }
+    }
+  }
+
+  void dispose() {
+    if (_closed) return;
+    _closed = true;
+    for (final channel in _pending.keys.toList()) {
+      unawaited(channel.cancelDiagnostics(_owner).catchError((Object _) {}));
+    }
+  }
 }
 
 /// 容器命令执行能力。
@@ -120,15 +157,24 @@ class OxContainerService {
   ///
   /// 通道在离线、平台通道缺失或实现抛异常时不应让调用方崩溃：
   /// 统一落到 [OxContainerState.error] 并保留原因，页面据此显示重试入口。
-  Future<void> refresh() async {
+  Future<void> refresh({OxContainerRefreshScope? scope}) async {
+    if (scope?._closed == true) return;
     try {
-      _state = await _channel.state();
-      _error = _state == OxContainerState.error
-          ? await _channel.errorText()
-          : '';
-      _running = await _channel.isRunning();
-      _diagnostics = await _channel.diagnostics();
+      final state = await _channel.state();
+      final error = state == OxContainerState.error ? await _channel.errorText() : '';
+      final running = await _channel.isRunning();
+      if (scope?._closed == true) return;
+      _state = state;
+      _error = error;
+      _running = running;
+      final channel = _channel;
+      final diagnostics = scope != null && channel is OxScopedContainerDiagnostics
+          ? await scope._read(channel as OxScopedContainerDiagnostics)
+          : await channel.diagnostics();
+      if (scope?._closed == true) return;
+      _diagnostics = diagnostics;
     } catch (e) {
+      if (scope?._closed == true) return;
       _state = OxContainerState.error;
       _error = '无法读取容器状态：$e';
       _running = false;
@@ -137,7 +183,7 @@ class OxContainerService {
   }
 
   /// 安装。已在安装中时直接返回 false，不重复触发。
-  Future<bool> install() async {
+  Future<bool> install({OxContainerRefreshScope? scope}) async {
     if (_state.busy) return false;
     _state = OxContainerState.installing;
     _error = '';
@@ -145,7 +191,7 @@ class OxContainerService {
       final ok = await _channel.install();
       if (ok) {
         _state = OxContainerState.ready;
-        await refresh();
+        await refresh(scope: scope);
       } else {
         // 失败时以通道实际状态为准：取消回到未安装，失败进入错误。
         final actual = await _channel.state();

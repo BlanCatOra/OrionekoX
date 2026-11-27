@@ -12,7 +12,7 @@ import 'ox_container_service.dart';
 /// 每次调用会抛 [MissingPluginException]，由 [OxContainerService] 统一
 /// 落到 error 状态并保留原因——不静默假装成功。
 class OxPlatformContainerChannel
-    with OxContainerCommandRunner
+    with OxContainerCommandRunner, OxScopedContainerDiagnostics
     implements OxContainerChannel {
   OxPlatformContainerChannel({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel(OxContainerRuntime.channelName);
@@ -57,6 +57,14 @@ class OxPlatformContainerChannel
   @override
   Future<String> diagnostics() async =>
       await _channel.invokeMethod<String>('diagnostics') ?? '';
+
+  @override
+  Future<String> diagnosticsFor(int owner) async =>
+      await _channel.invokeMethod<String>('diagnostics', {'owner': owner}) ?? '';
+
+  @override
+  Future<void> cancelDiagnostics(int owner) =>
+      _channel.invokeMethod<void>('cancelDiagnostics', {'owner': owner});
 
   Future<({String endpoint, String token})> ensureHarnessBridge() async {
     final result = await _channel.invokeMapMethod<String, String>(

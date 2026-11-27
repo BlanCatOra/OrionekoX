@@ -66,6 +66,9 @@ class OxContainerRuntime internal constructor(
     private val installing = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
     private val activeProcesses = HashSet<Process>()
+    private val diagnosticRequests = OxContainerDiagnostics(::diagnostics) { callback ->
+        mainHandler.post { callback() }
+    }
     private val emulateHardLinks by lazy { OxUbuntuArchive.needsLinkEmulation(rootfsDir()) }
 
     @Volatile
@@ -105,7 +108,11 @@ class OxContainerRuntime internal constructor(
             "start" -> result.success(start())
             "stop" -> result.success(stop())
             "isRunning" -> result.success(isRunning())
-            "diagnostics" -> result.success(diagnostics())
+            "diagnostics" -> diagnosticRequests.request(call.argument<Number>("owner")?.toLong(), result::success)
+            "cancelDiagnostics" -> {
+                call.argument<Number>("owner")?.toLong()?.let(diagnosticRequests::cancel)
+                result.success(null)
+            }
             "ensureHarnessBridge" -> Thread {
                 val outcome = when {
                     released.get() -> mapOf("error" to "容器运行时已释放")
@@ -742,6 +749,7 @@ class OxContainerRuntime internal constructor(
     /** 释放运行时持有的全部后台进程与安装状态。 */
     fun release() {
         released.set(true)
+        diagnosticRequests.close()
         harnessBridge.close()
         cancelInstall()
         stop()

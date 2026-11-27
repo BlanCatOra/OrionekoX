@@ -19,6 +19,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import io.github.blancatora.orionekox.runtime.OxContainerRuntime
 import io.github.blancatora.orionekox.runtime.OxDeviceDiscoveryRuntime
 import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
@@ -138,9 +139,12 @@ class MainActivity : FlutterActivity() {
         containerRuntime?.release()
         val container = OxContainerRuntime(applicationContext)
         containerRuntime = container
+        val containerMessenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
+            containerMessenger,
             OxContainerRuntime.CHANNEL,
+            StandardMethodCodec.INSTANCE,
+            containerMessenger.makeBackgroundTaskQueue(),
         ).setMethodCallHandler { call, result ->
             container.handle(call, result)
         }
