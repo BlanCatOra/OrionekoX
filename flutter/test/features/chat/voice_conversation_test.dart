@@ -520,6 +520,64 @@ void main() {
     });
   });
 
+  test('录音柱保留最近的 23 段实测电平，每段长 80 毫秒', () {
+    final capture = OxVoiceCapture();
+    capture.add(_samples(1280, amplitude: 0));
+    capture.add(_samples(1280, amplitude: 8192));
+    expect(capture.recentLevels, [0, .25]);
+    final first = capture.recentLevels;
+    for (var i = 0; i < 24; i++) {
+      capture.add(_samples(1280, amplitude: 4096));
+    }
+    expect(first, [0, .25]);
+    expect(capture.recentLevels, hasLength(OxVoiceCapture.meterBars));
+    expect(capture.recentLevels, everyElement(.125));
+  });
+
+  for (final reduced in [false, true]) {
+    testWidgets('大字号录音保留操作和时长，减弱动态为 $reduced', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 680));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final room = _Room('http://127.0.0.1:8020/v1');
+      await tester.pumpWidget(
+        OxThemeScope(
+          tokens: OxThemes.paperInk,
+          child: MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(1.65),
+                disableAnimations: reduced,
+              ),
+              child: child!,
+            ),
+            home: VoiceCallPage(
+              chat: room.chat,
+              providers: room.providers,
+              conversation: room.conversation,
+            ),
+          ),
+        ),
+      );
+      await tester.ensureVisible(find.text('开始录音'));
+      await tester.tap(find.text('开始录音'));
+      await tester.pumpAndSettle();
+      room.audio.frames.last(_samples(16000));
+      await tester.pump();
+      expect(find.text('0:01'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('voice-input-levels')),
+        reduced ? findsNothing : findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('停止语音'));
+      await tester.tap(find.text('停止语音'));
+      await tester.pumpAndSettle();
+      expect(find.text('开始录音'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      room.dispose(callDisposed: true);
+    });
+  }
+
   testWidgets(
     'front page only opens the microphone after a tap, releases it in background, and waits on return',
     (tester) async {

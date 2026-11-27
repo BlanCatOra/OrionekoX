@@ -89,6 +89,7 @@ class OxVoiceConversation extends OxVoiceChainService {
   bool get active => _ticket != null;
   int get recordedMs => _capture?.milliseconds ?? 0;
   String heard = '', spoken = '', notice = '';
+  final meter = ValueNotifier<(int, List<double>)>((0, const []));
   bool get ownsSession =>
       chat.activeSessionId == session &&
       chat.sessions.any((s) => s.id == session && s.agentId == agent) &&
@@ -193,6 +194,7 @@ class OxVoiceConversation extends OxVoiceChainService {
     _opening = true;
     _ending = false;
     _lastMeter = 0;
+    meter.value = (0, const []);
     heard = '';
     spoken = '';
     notice = '';
@@ -207,9 +209,9 @@ class OxVoiceConversation extends OxVoiceChainService {
           capture.add(pcm);
           if (!_opening && capture.finished) {
             unawaited(finish());
-          } else if (capture.milliseconds - _lastMeter >= 200) {
+          } else if (capture.milliseconds - _lastMeter >= 80) {
             _lastMeter = capture.milliseconds;
-            _update();
+            meter.value = (_lastMeter, capture.recentLevels);
           }
         },
         (reason) {
@@ -345,6 +347,7 @@ class OxVoiceConversation extends OxVoiceChainService {
     chat.removeListener(_chatChanged);
     providers.removeListener(_chatChanged);
     unawaited(cancel().whenComplete(audio.dispose));
+    meter.dispose();
     super.dispose();
   }
 }

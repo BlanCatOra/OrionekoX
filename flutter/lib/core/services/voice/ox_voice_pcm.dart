@@ -96,6 +96,11 @@ class OxVoiceCapture {
   bool get finished => _frames >= maxFrames || (hasSpeech && _quiet >= rate);
   int get milliseconds => _frames * 1000 ~/ rate;
   double level = 0;
+  static const meterBars = 23;
+  final _levels = <double>[];
+  double _peak = 0;
+  int _meterWindows = 0;
+  List<double> get recentLevels => List.unmodifiable(_levels);
 
   void add(Uint8List raw) {
     if (raw.isEmpty || finished) return;
@@ -122,6 +127,13 @@ class OxVoiceCapture {
       _energy += x * x;
       if (++_windowFrames != _window) continue;
       level = math.sqrt(_energy / _window);
+      _peak = math.max(_peak, level);
+      if (++_meterWindows == 4) {
+        if (_levels.length == meterBars) _levels.removeAt(0);
+        _levels.add(_peak);
+        _peak = 0;
+        _meterWindows = 0;
+      }
       _windowFrames = 0;
       _energy = 0;
       if (level >= .012) {
