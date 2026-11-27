@@ -10,6 +10,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 import java.util.zip.ZipFile
 import org.hjson.JsonValue
 
@@ -119,7 +120,9 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     val path = call.argument<String>("path") ?: throw IllegalArgumentException("未选择工具包")
                     val picked = File(activity.cacheDir, "picked").canonicalFile
                     File(path).canonicalFile.also { file ->
-                        require(file.parentFile == picked && file.isFile && file.length() <= 16L * 1024 * 1024) {
+                        val folder = file.parentFile
+                        val inPicker = folder == picked || (folder?.parentFile == picked && folder.name.startsWith("selection-"))
+                        require(inPicker && file.isFile && file.length() <= 16L * 1024 * 1024) {
                             "无法读取所选工具包"
                         }
                     }
@@ -500,7 +503,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     result.success(payload)
                 }
             } catch (error: Exception) {
-                files.forEach { it.delete() }
+                files.forEach { discardIncompleteCopy(it) }
                 val code = when (error) {
                     is SecurityException -> "PERMISSION_DENIED"
                     is PickedFileTooLarge -> "FILE_TOO_LARGE"
@@ -537,7 +540,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
      * 把 content:// URI 复制到应用私有目录，返回真实路径。
      *
      * 文件名优先取 SAF 提供的显示名；取不到就用 URI 末段。
-     * 同名文件加序号，不覆盖已有文件。
+     * 每个选择结果拥有独立目录，同名文件保留各自的显示名。
      */
     private class PickedFileTooLarge : Exception("所选文件超过 16 MB 上限。")
 
@@ -555,15 +558,17 @@ class OxFilePickerRuntime(private val activity: Activity) {
         val dir = File(activity.cacheDir, "picked").apply { mkdirs() }
         val raw = displayName(uri) ?: uri.lastPathSegment.orEmpty()
         val name = File(raw).name.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "picked.bin"
-        var target = File(dir, name)
-        var n = 1
-        while (!target.createNewFile()) {
-            val dot = name.lastIndexOf('.')
-            target = if (dot > 0) File(dir, "${name.substring(0, dot)}_$n${name.substring(dot)}")
-                     else File(dir, "${name}_$n")
-            n++
+        val selection = File(dir, "selection-${UUID.randomUUID()}")
+        check(selection.mkdir()) { "无法暂存所选文件" }
+        return File(selection, name)
+    }
+
+    private fun discardIncompleteCopy(file: File) {
+        file.delete()
+        val folder = file.parentFile ?: return
+        if (folder.parentFile == File(activity.cacheDir, "picked") && folder.name.startsWith("selection-")) {
+            folder.delete()
         }
-        return target
     }
 
     private fun copyToCache(uri: Uri, temporary: Boolean): File {
@@ -591,7 +596,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             complete = true
             return target
         } finally {
-            if (!complete) target.delete()
+            if (!complete) discardIncompleteCopy(target)
         }
     }
 

@@ -77,6 +77,22 @@ void main() {
       expect(result.files.map((f) => f.name), <String>['a.txt', 'b.txt']);
     });
 
+    test('Linux 使用系统窗口返回的路径列表，保留竖线与同名附件', () async {
+      final a = await makeFile('目录 | 单据.txt', 3);
+      final b = await makeFile('目录 | 单据.txt', 5);
+      final desktop = OxFilePickerService(useDesktopPicker: true);
+      installFake((call) async {
+        expect(call.method, 'pickFiles');
+        expect(call.arguments, {'allowMultiple': true});
+        return [a.path, b.path];
+      });
+      final selected = await desktop.pickFiles();
+      expect(selected.files.map((f) => f.name), ['目录 | 单据.txt', '目录 | 单据.txt']);
+      expect(selected.files.map((f) => f.sizeBytes), [3, 5]);
+      installFake((_) async => null);
+      expect((await desktop.pickFiles()).outcome, OxPickOutcome.cancelled);
+    });
+
     test('allowMultiple 透传给平台', () async {
       final f = await makeFile('x.txt', 1);
       Object? captured;

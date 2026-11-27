@@ -188,26 +188,35 @@ class OxFilePickerService {
 
   Future<OxFilePickResult> pickFiles({bool allowMultiple = true}) async {
     try {
-      if (_useDesktopPicker) {
+      List<String>? paths;
+      try {
+        paths = await _channel.invokeListMethod<String>(
+          'pickFiles',
+          <String, dynamic>{'allowMultiple': allowMultiple},
+        );
+      } on MissingPluginException {
+        if (!_useDesktopPicker) rethrow;
         final result = await Process.run('zenity', <String>[
           '--file-selection',
           if (allowMultiple) '--multiple',
-          '--separator=|',
+          if (allowMultiple) '--separator=|',
         ]);
+        if (result.exitCode == 1) {
+          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+        }
         if (result.exitCode != 0) {
-          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
+          return const OxFilePickResult(
+            outcome: OxPickOutcome.error,
+            message: '系统文件选择器无法打开。',
+          );
         }
-        final raw = (result.stdout as String).trim();
-        if (raw.isEmpty) {
-          return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
-        }
-        return _validatePaths(raw.split('|'));
+        final raw = (result.stdout as String).replaceFirst(RegExp(r'\n$'), '');
+        paths = raw.isEmpty
+            ? const []
+            : allowMultiple
+            ? raw.split('|')
+            : [raw];
       }
-
-      final paths = await _channel.invokeListMethod<String>(
-        'pickFiles',
-        <String, dynamic>{'allowMultiple': allowMultiple},
-      );
       if (paths == null || paths.isEmpty) {
         return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
       }
