@@ -23,6 +23,8 @@ String? _sessionLogType(RandomAccessFile file, int length) {
       // 普通 JSON 导出可能分行缩进。
     }
   }
+  // 较长的首条 Claude 消息可能把 type 挤到探测窗口之外。
+  if (RegExp(r'^\s*\{\s*"parentUuid"\s*:').hasMatch(prefix)) return 'user';
   return RegExp(
     r'^\s*\{\s*(?:"timestamp"\s*:\s*"[^"]+"\s*,\s*)?"type"\s*:\s*"(session_meta|session)"',
   ).firstMatch(prefix)?.group(1);

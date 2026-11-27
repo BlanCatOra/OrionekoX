@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 
 part 'ox_codex_transcript_import.dart';
+part 'ox_claude_transcript_import.dart';
 part 'ox_pi_transcript_import.dart';
 part 'ox_opencode_transcript_import.dart';
 part 'ox_operit_transcript_import.dart';
@@ -106,6 +107,7 @@ class OxImportedTranscript {
       }
       final header = _sessionLogType(file, length);
       if (header == 'session') return [_readPiSession(file, length)];
+      if (_claudeLogHeaders.contains(header)) return [_readClaudeSession(file, length)];
       if (header == 'session_meta' || path.toLowerCase().endsWith('.jsonl')) {
         return [_readCodexRollout(file, length)];
       }
