@@ -161,9 +161,8 @@ void main() {
       expect(find.text('复制思考'), findsOneWidget);
     });
 
-    testWidgets('OxToolCallCard 展示友好中文标题、JSON 美化参数输出与终端快捷入口', (tester) async {
+    testWidgets('OxToolCallCard 展示记忆的中文标题与 JSON 参数输出', (tester) async {
       var expanded = false;
-      var terminalTapped = false;
       final msg = OxChatMessage(
         id: 'm_tool',
         isUser: false,
@@ -188,7 +187,7 @@ void main() {
               expanded: expanded,
               highlighted: false,
               onToggle: () => setState(() => expanded = !expanded),
-              onOpenTerminal: () => terminalTapped = true,
+              onOpenTerminal: () {},
             ),
           ),
           dark: true,
@@ -199,15 +198,13 @@ void main() {
       expect(find.text('memory_search'), findsOneWidget);
       expect(find.text('已完成'), findsOneWidget);
       expect(find.text('28ms'), findsOneWidget);
-      expect(find.text('终端 ↗'), findsOneWidget);
+      expect(find.text('终端 ↗'), findsNothing);
 
       await tester.tap(find.text('检索记忆'));
       await tester.pumpAndSettle();
       expect(find.text('输入参数'), findsOneWidget);
       expect(find.text('执行结果'), findsOneWidget);
 
-      await tester.tap(find.text('终端 ↗'));
-      expect(terminalTapped, isTrue);
     });
 
     testWidgets('ChatWorkbenchPage 完整呈现用户/助手头像昵称、思考卡、工具卡、审批卡片与快捷操作栏',

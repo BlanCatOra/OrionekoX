@@ -154,6 +154,9 @@ enum OxToolCallOutcome {
   /// 用户拒绝执行。
   rejected('已拒绝'),
 
+  /// 执行前的工具权限检查未通过。
+  denied('未获授权'),
+
   /// 被取消。
   cancelled('已取消'),
 
@@ -180,6 +183,7 @@ enum OxToolCallOutcome {
   bool get isFailure =>
       this == OxToolCallOutcome.failed ||
       this == OxToolCallOutcome.rejected ||
+      this == OxToolCallOutcome.denied ||
       this == OxToolCallOutcome.cancelled ||
       this == OxToolCallOutcome.timeout;
 
@@ -376,20 +380,35 @@ class OxToolCallTrace {
   };
 
   factory OxToolCallTrace.fromJson(Map<String, dynamic> json) {
+    final name = json['toolName'] as String? ?? '';
+    final output = json['outputSummary'] as String? ?? '';
     final rawOutcome = json['outcome'] as String?;
+    // 旧版的 rejected 同时保存人工拒绝和权限拦截，只识别宿主当时写入的明确原因。
+    final outcome = rawOutcome == null ? null : OxToolCallOutcome.fromKey(rawOutcome);
+    final legacyDenial = outcome == OxToolCallOutcome.rejected &&
+        (output == '工具已停用：$name' ||
+            output == '工具策略为禁止：$name' ||
+            output == '此 Agent 已停用工具：$name' ||
+            const {
+              '发起调用的 Agent 已不可用',
+              'Agent 已归档，无法调用工具',
+              '此 Agent 的工具策略为「从不调用」',
+              '此工具未列入本轮请求',
+              '此 Agent 没有可用的 MCP 连接',
+              '此工具不在工作流允许使用的本地工具范围内。',
+            }.contains(output));
     return OxToolCallTrace(
       id: json['id'] as String? ?? '',
-      toolName: json['toolName'] as String? ?? '',
+      toolName: name,
       mcpLabel: json['mcpLabel'] is String ? json['mcpLabel'] as String : '',
       argsSummary: json['argsSummary'] as String? ?? '',
-      outputSummary: json['outputSummary'] as String? ?? '',
-      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      outputSummary: rawOutcome == 'rejected' && output == '用户拒绝执行：$name'
+          ? '用户拒绝执行' : output,
+      durationMs: legacyDenial ? 0 : (json['durationMs'] as num?)?.toInt() ?? 0,
       success: json['success'] as bool? ?? true,
       callId: json['callId'] as String? ?? '',
       isError: json['isError'] as bool? ?? false,
-      outcome: rawOutcome == null
-          ? null
-          : OxToolCallOutcome.fromKey(rawOutcome),
+      outcome: legacyDenial ? OxToolCallOutcome.denied : outcome,
     );
   }
 }
@@ -4490,11 +4509,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final spec = providers.toolRegistry.byName(trace.toolName);
     if (spec == null) {
+      final reason = entry.declared ? '本轮请求中的工具已移除' : '工具未登记：${trace.toolName}';
       return OxToolExecutionResult(
         callId: trace.callId,
         toolName: trace.toolName,
         ok: false,
-        error: '工具未登记：${trace.toolName}',
+        error: reason,
+        deniedReason: entry.declared ? reason : '',
       );
     }
     if (workflow && !spec.availableToWorkflow) {
@@ -4548,10 +4569,10 @@ class OxChatRuntimeController extends ChangeNotifier {
             : (r.needsConfirmation
                   ? OxToolCallOutcome.pending
                   : (r.denied
-                        ? OxToolCallOutcome.rejected
+                        ? OxToolCallOutcome.denied
                         : OxToolCallOutcome.failed)));
     reply.toolChain[traceIndex] = old.copyWith(
-      durationMs: durationMs,
+      durationMs: outcome == OxToolCallOutcome.denied ? 0 : durationMs,
       outputSummary: r.needsConfirmation ? '' : r.ok ? r.output : r.error,
       success: r.ok,
       isError: outcome.isFailure,
@@ -4715,7 +4736,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           final t = msg.toolChain[i];
           if (t.resolvedOutcome == OxToolCallOutcome.pending) {
             msg.toolChain[i] = t.copyWith(
-              outputSummary: isRejected ? '用户拒绝执行：${t.toolName}' : '审批已过期',
+              outputSummary: isRejected ? '用户拒绝执行' : '审批已过期',
               success: false,
               isError: true,
               outcome: isRejected
@@ -4759,7 +4780,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               toolName: pendingEntry.trace.toolName,
               ok: false,
               error: isRejected
-                  ? '用户拒绝执行：${pendingEntry.trace.toolName}'
+                  ? '用户拒绝执行'
                   : '审批已过期',
             ),
             explicitOutcome: isRejected
@@ -4818,7 +4839,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         callId: rejectedEntry.trace.callId,
         toolName: rejectedEntry.trace.toolName,
         ok: false,
-        error: '用户拒绝执行：${rejectedEntry.trace.toolName}',
+        error: '用户拒绝执行',
         deniedReason: 'denied by user',
       );
       _updateToolTraceOutcome(

@@ -2162,6 +2162,7 @@ def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int
                     if item_id not in started:
                         started.add(item_id)
                         yield {"type": "tool_call", "id": item_id, "name": name,
+                               "item_type": item["type"],
                                "arguments": clip(arguments if isinstance(arguments, str) else
                                                  json.dumps(arguments, ensure_ascii=False), 12_000)}
                     if method == "item/completed" and item_id not in finished:

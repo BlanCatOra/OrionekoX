@@ -23,6 +23,7 @@ class OxV4DevicesPage extends StatefulWidget {
     this.discovery,
     this.verifier,
     this.initialPairMode = false,
+    this.initialPairEndpoint,
     this.onPairModeChanged,
   });
 
@@ -31,6 +32,7 @@ class OxV4DevicesPage extends StatefulWidget {
   final OxDeviceDiscoveryService? discovery;
   final OxPairHandshakeVerifier? verifier;
   final bool initialPairMode;
+  final String? initialPairEndpoint;
   final ValueChanged<bool>? onPairModeChanged;
 
   @override
@@ -95,9 +97,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
     super.initState();
     _inPairView = widget.initialPairMode;
     _endpointCtrl = TextEditingController(
-      text: widget.providers.wirelessPairing.hasTarget
-          ? widget.providers.wirelessPairing.target
-          : '',
+      text: widget.initialPairEndpoint ?? widget.providers.wirelessPairing.target,
     );
     widget.providers.addListener(_onChanged);
   }

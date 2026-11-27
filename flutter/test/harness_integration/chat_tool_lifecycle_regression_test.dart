@@ -175,7 +175,7 @@ void main() {
       release.complete();
       expect(await firstTurn, isTrue);
       expect(executed, isEmpty);
-      expect(h.runtime.messages.last.toolChain.single.resolvedOutcome, OxToolCallOutcome.rejected);
+      expect(h.runtime.messages.last.toolChain.single.resolvedOutcome, OxToolCallOutcome.denied);
       expect((bodies.first['tools'] as List? ?? []).any((t) => t['function']['name'] == toolName), isFalse);
       expect(await h.runtime.sendMessageWithActiveConfig('现在查看目录'), isTrue);
       expect(executed, ['agent_a']);
@@ -289,7 +289,7 @@ void main() {
       expect(await h.runtime.sendMessageWithActiveConfig('查目录'), isTrue);
       expect(
         h.runtime.messages.last.toolChain.single.resolvedOutcome,
-        OxToolCallOutcome.rejected,
+        OxToolCallOutcome.denied,
       );
       h.runtime.createSession('索引查询', agentId: second.id);
       expect(await h.runtime.sendMessageWithActiveConfig('查目录'), isTrue);
@@ -333,7 +333,7 @@ void main() {
       expect(owners, isEmpty);
       expect(h.runtime.messages.last.text, '已处理');
       expect(h.runtime.messages.last.toolChain.single.resolvedOutcome,
-          OxToolCallOutcome.rejected);
+          OxToolCallOutcome.denied);
       for (final body in bodies) {
         expect(body, isNot(contains('tools')));
         expect(body['tool_choice'], isNot('required'));
@@ -375,7 +375,7 @@ void main() {
       expect(owners, isEmpty);
       expect(
         reply.toolChain.single.resolvedOutcome,
-        OxToolCallOutcome.rejected,
+        OxToolCallOutcome.denied,
       );
       expect(
         (body['messages'] as List).last['content'],

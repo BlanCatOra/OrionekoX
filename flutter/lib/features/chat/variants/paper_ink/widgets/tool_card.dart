@@ -96,6 +96,7 @@ class _PaperToolCardState extends State<PaperToolCard> {
       PaperToolStatus.late => ('晚回', _inkMuted),
       PaperToolStatus.cancelled => ('已取消', _inkMuted),
       PaperToolStatus.rejected => ('已拒绝', _cinnabar),
+      PaperToolStatus.denied => ('未获授权', _cinnabar),
       PaperToolStatus.timeout => ('已过期', _inkMuted),
     };
 

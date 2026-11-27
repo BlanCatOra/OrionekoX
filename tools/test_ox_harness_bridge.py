@@ -744,8 +744,9 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
                              ["Codex "])
             self.assertEqual([event["text"] for event in events if event["type"] == "thinking"],
                              ["整理"])
-            self.assertEqual([event["id"] for event in events if event["type"] == "tool_call"],
-                             ["cli-1"])
+            self.assertEqual([(event["id"], event["item_type"])
+                              for event in events if event["type"] == "tool_call"],
+                             [("cli-1", "commandExecution")])
             result = next(event for event in events if event["type"] == "tool_result")
             self.assertEqual(result["id"], "cli-1")
             self.assertEqual(result["outcome"], "rejected")

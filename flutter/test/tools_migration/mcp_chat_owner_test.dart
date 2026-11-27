@@ -206,7 +206,7 @@ void main() {
       final otherTool = chat.messages.last.toolChain.single;
       expect(otherTool.toolName, b.name);
       expect(otherTool.mcpLabel, isEmpty);
-      expect(otherTool.resolvedOutcome, OxToolCallOutcome.rejected);
+      expect(otherTool.resolvedOutcome, OxToolCallOutcome.denied);
       final denied = await app.toolExecutor.execute(
         callId: 'other',
         toolName: b.name,

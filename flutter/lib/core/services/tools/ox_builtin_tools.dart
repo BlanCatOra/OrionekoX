@@ -434,7 +434,7 @@ abstract final class OxBuiltinTools {
 
     executor.registerHandler('shell_exec', (args) async {
       final cmd = (args['command']?.toString() ?? '').trim();
-      if (cmd.isEmpty) return '错误：command 不能为空。';
+      if (cmd.isEmpty) throw const OxToolExecutionError('command 不能为空。');
       final shell = File('/system/bin/sh').existsSync()
           ? '/system/bin/sh'
           : '/bin/sh';
@@ -445,15 +445,17 @@ abstract final class OxBuiltinTools {
         ).timeout(const Duration(seconds: 10));
         final out = proc.stdout.toString().trim();
         final err = proc.stderr.toString().trim();
-        return jsonEncode(<String, dynamic>{
+        final result = jsonEncode(<String, dynamic>{
           'exitCode': proc.exitCode,
           if (out.isNotEmpty) 'stdout': out,
           if (err.isNotEmpty) 'stderr': err,
         });
+        if (proc.exitCode != 0) throw OxToolExecutionError(result);
+        return result;
       } on TimeoutException {
-        return '命令执行超时（10 秒）。';
-      } on Exception catch (e) {
-        return '命令执行失败：$e';
+        throw const OxToolExecutionError('命令执行超时（10 秒）。');
+      } on ProcessException catch (e) {
+        throw OxToolExecutionError('命令执行失败：${e.message}');
       }
     });
   }

@@ -164,8 +164,8 @@ void main() {
           toolChain: const <OxToolCallTrace>[
             OxToolCallTrace(
               id: 'tc_origin_1',
-              toolName: '检查节点状态',
-              argsSummary: 'stat ~/.local/share/ox',
+              toolName: 'shell_exec',
+              argsSummary: '{"command":"pwd"}',
               outputSummary: 'ok',
               durationMs: 18,
               success: true,
@@ -189,7 +189,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final scrollState = tester.state<ScrollableState>(scrollableFinder.first);
-      await tester.tap(find.text('检查节点状态'));
+      await tester.tap(find.text('执行终端命令'));
       await tester.pumpAndSettle();
       expect(find.text('执行结果'), findsOneWidget);
       scrollState.position.jumpTo(scrollState.position.maxScrollExtent);

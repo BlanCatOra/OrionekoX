@@ -18,7 +18,7 @@ enum PaperMessageKind {
   systemEvent,
 }
 
-enum PaperToolStatus { running, queued, success, failed, pendingApproval, unconfirmed, late, cancelled, rejected, timeout }
+enum PaperToolStatus { running, queued, success, failed, pendingApproval, unconfirmed, late, cancelled, rejected, denied, timeout }
 
 enum PaperApprovalState { pending, approved, rejected, timeout }
 

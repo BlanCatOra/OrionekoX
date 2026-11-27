@@ -6,6 +6,15 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 /// 发起工具调用的会话归属，由应用提供。
 typedef OxToolContext = ({String agentId, String sessionId});
 
+/// 处理器已经执行并返回诊断信息，原样保留在本次调用的错误结果中。
+class OxToolExecutionError implements Exception {
+  const OxToolExecutionError(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// 一次工具调用的结果。
 class OxToolExecutionResult {
   const OxToolExecutionResult({
@@ -178,7 +187,7 @@ class OxToolExecutor {
           callId: callId,
           toolName: toolName,
           ok: false,
-          error: '工具执行失败：$e',
+          error: e is OxToolExecutionError ? e.message : '工具执行失败：$e',
         );
       }
     }

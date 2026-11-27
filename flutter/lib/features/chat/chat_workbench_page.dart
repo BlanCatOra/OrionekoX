@@ -39,6 +39,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenTerminalFromToolCard,
     this.toolCardOriginMessageId,
     this.onOpenDevices,
+    this.onPairDevice,
     this.showTopBar = true,
     this.focusInputEpoch = 0,
   });
@@ -59,6 +60,7 @@ class ChatWorkbenchPage extends StatefulWidget {
       onOpenTerminalFromToolCard;
   final String? toolCardOriginMessageId;
   final VoidCallback? onOpenDevices;
+  final ValueChanged<String>? onPairDevice;
   final bool showTopBar;
   final int focusInputEpoch;
 
@@ -1586,6 +1588,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final toolIsBusy = m.toolChain.any(
       (step) => !step.resolvedOutcome.isTerminal,
     );
+    final permissionBlocked = m.approvalStatus == OxApprovalStatus.approved &&
+        m.toolChain.any((t) => t.resolvedOutcome == OxToolCallOutcome.denied);
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final approval = approvalPending ? _runtime.approvalFor(m.id) : null;
@@ -1856,8 +1860,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ] else if (m.approvalStatus != null && approval?.tool == null) ...[
               const SizedBox(height: 8),
               OxBadge(
-                label: approvalPending ? '正在等待审批信息' : '审批结果 · ${oxApprovalStatusLabel(m.approvalStatus!)}',
-                tone: m.approvalStatus == OxApprovalStatus.approved
+                label: approvalPending ? '正在等待审批信息'
+                    : permissionBlocked ? '你已允许，执行前权限检查未通过'
+                    : '审批结果 · ${oxApprovalStatusLabel(m.approvalStatus!)}',
+                tone: m.approvalStatus == OxApprovalStatus.approved && !permissionBlocked
                     ? OxBadgeTone.success
                     : OxBadgeTone.warning,
               ),
@@ -2704,37 +2710,29 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   ({String label, VoidCallback onTap})? _resolveFollowUpAction() {
-    final msgs = _runtime.messages;
-    if (msgs.isEmpty) return null;
-    for (var i = msgs.length - 1; i >= 0; i--) {
-      final m = msgs[i];
-      if (m.isUser || m.toolChain.isEmpty) continue;
-      final failed = m.toolChain.where((s) => s.resolvedOutcome.isFailure);
-      if (failed.isEmpty) return null;
-      final combined = <String>[
-        m.text,
-        for (final s in failed) s.toolName,
-        for (final s in failed) s.argsSummary,
-        for (final s in failed) s.outputSummary,
-      ].join(' ');
-      final needsPair = RegExp(
-        r'(配对|令牌|密钥|握手|token|auth|ssh)',
-        caseSensitive: false,
-      ).hasMatch(combined);
-      if (needsPair && widget.onOpenDevices != null) {
-        final hasNas = combined.toUpperCase().contains('NAS');
+    final message = _runtime.messages.lastOrNull;
+    if (message == null || message.isUser) return null;
+    for (final trace in message.toolChain.reversed) {
+      if (trace.resolvedOutcome != OxToolCallOutcome.failed ||
+          !OxToolPresentation.canInspectTerminal(message, trace)) {
+        continue;
+      }
+      final endpoint = message.backend.isEmpty
+          ? OxToolPresentation.wirelessPairingTarget(trace)
+          : null;
+      if (endpoint != null && widget.onPairDevice != null) {
         return (
-          label: hasNas ? '重新配对 NAS' : '重新配对设备',
-          onTap: widget.onOpenDevices!,
+          label: '重新配对设备',
+          onTap: () => widget.onPairDevice!(endpoint),
         );
       }
       if (widget.onOpenTerminalFromToolCard != null) {
         return (
           label: '在终端排查',
-          onTap: () => _openFromToolCard(m.id, widget.onOpenTerminalFromToolCard),
+          onTap: () =>
+              _openFromToolCard(message.id, widget.onOpenTerminalFromToolCard),
         );
       }
-      return null;
     }
     return null;
   }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -27,6 +28,76 @@ class OxToolPresentation {
 
   static OxToolPresentation forTrace(OxToolCallTrace trace) =>
       resolve(trace.toolName, mcpLabel: trace.mcpLabel);
+
+  static const _commandTools = {
+    'shell_exec', 'run_command', 'terminal_exec', 'shell', 'shell_command',
+    'terminal', 'bash', 'exec_command', 'functions.exec_command',
+  };
+
+  static bool canInspectTerminal(OxChatMessage message, OxToolCallTrace trace) {
+    if (trace.mcpLabel.isNotEmpty ||
+        !_commandTools.contains(trace.toolName.trim().toLowerCase()) ||
+        switch (trace.resolvedOutcome) {
+          OxToolCallOutcome.denied || OxToolCallOutcome.rejected ||
+          OxToolCallOutcome.cancelled || OxToolCallOutcome.timeout => true,
+          _ => false,
+        }) {
+      return false;
+    }
+
+    if (message.backend == 'codex') {
+      final event = message.harnessEvents.where(
+        (e) => e['type'] == 'tool_call' && e['id'] == trace.callId,
+      ).firstOrNull;
+      final kind = event?['item_type'];
+      if (kind != null) return kind == 'commandExecution';
+      // 旧桥把原生命令记为 terminal 加命令行，MCP 参数保留 JSON 对象。
+      final arguments = trace.argsSummary.trimLeft();
+      return trace.toolName == 'terminal' &&
+          arguments.isNotEmpty &&
+          !arguments.startsWith('{');
+    }
+    return true;
+  }
+
+  static final _adbCommand = RegExp(
+    r'^(?:/[a-zA-Z0-9_./+-]+/)?adb[ \t]+(pair|connect)[ \t]+([a-zA-Z0-9_.:%\[\]-]+)(?:[ \t]+(\d{6}))?$',
+  );
+  static final _adbPairError = RegExp(
+    r'failed to (?:pair|authenticate)\b|pairing failed|authentication failed|protocol fault \(couldn.t read status message',
+    caseSensitive: false,
+  );
+
+  /// adb connect 使用调试端口，重新配对时需另行填写系统显示的配对端口。
+  static String? wirelessPairingTarget(OxToolCallTrace trace) {
+    if (trace.toolName != 'shell_exec' ||
+        trace.mcpLabel.isNotEmpty ||
+        trace.resolvedOutcome != OxToolCallOutcome.failed) {
+      return null;
+    }
+    try {
+      final args = jsonDecode(trace.argsSummary);
+      final result = jsonDecode(trace.outputSummary);
+      if (args is! Map ||
+          args['command'] is! String ||
+          result is! Map ||
+          result['exitCode'] is! int ||
+          result['exitCode'] == 0) {
+        return null;
+      }
+      final command = _adbCommand.firstMatch((args['command'] as String).trim());
+      if (command == null ||
+          (command[1] == 'connect' && command[3] != null)) {
+        return null;
+      }
+      final target = parseWirelessPairingTarget(command[2]!);
+      final output = '${result['stderr'] ?? ''}\n${result['stdout'] ?? ''}';
+      if (target == null || !_adbPairError.hasMatch(output)) return null;
+      return command[1] == 'pair' ? target.authority : '';
+    } on FormatException {
+      return null;
+    }
+  }
 
   bool showIdentifier(String name) =>
       category != 'MCP' && !_operitName.hasMatch(name) && title != name;
@@ -214,7 +285,7 @@ OxBadgeTone oxToolOutcomeTone(OxToolCallOutcome outcome) => switch (outcome) {
   OxToolCallOutcome.pending => OxBadgeTone.accent,
   OxToolCallOutcome.success => OxBadgeTone.success,
   OxToolCallOutcome.late => OxBadgeTone.neutral,
-  OxToolCallOutcome.unconfirmed => OxBadgeTone.warning,
+  OxToolCallOutcome.denied || OxToolCallOutcome.unconfirmed => OxBadgeTone.warning,
   _ => OxBadgeTone.danger,
 };
 
@@ -223,7 +294,7 @@ Color oxToolOutcomeColor(OxToolCallOutcome outcome, OxColorTokens colors) =>
       OxToolCallOutcome.pending => colors.brandPrimary,
       OxToolCallOutcome.success => colors.statusSuccess,
       OxToolCallOutcome.late => colors.contentSecondary,
-      OxToolCallOutcome.unconfirmed => colors.statusWarning,
+      OxToolCallOutcome.denied || OxToolCallOutcome.unconfirmed => colors.statusWarning,
       _ => colors.statusError,
     };
 
@@ -301,8 +372,9 @@ class OxToolCallCard extends StatelessWidget {
       statusGlyph = Icons.shield_outlined;
     } else if (firstFailure != null) {
       statusLabel = firstFailure.resolvedOutcome.label;
-      statusColor = c.statusError;
-      statusGlyph = Icons.error_outline_rounded;
+      statusColor = oxToolOutcomeColor(firstFailure.resolvedOutcome, c);
+      statusGlyph = firstFailure.resolvedOutcome == OxToolCallOutcome.denied
+          ? Icons.shield_outlined : Icons.error_outline_rounded;
     } else if (allDone && hasUnconfirmed) {
       statusLabel = OxToolCallOutcome.unconfirmed.label;
       statusColor = c.statusWarning;
@@ -492,7 +564,7 @@ class OxToolCallCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (onOpenTerminal != null && steps.any((s) => OxToolPresentation.forTrace(s).category != 'MCP')) ...<Widget>[
+                if (onOpenTerminal != null && steps.any((s) => OxToolPresentation.canInspectTerminal(message, s))) ...<Widget>[
                   const SizedBox(width: 4),
                   OxSpringPress(
                     pressedScale: 0.94,
@@ -670,6 +742,7 @@ class OxToolCallCard extends StatelessWidget {
         switch (outcome) {
           OxToolCallOutcome.pending => Icons.more_horiz_rounded,
           OxToolCallOutcome.unconfirmed => Icons.question_mark_rounded,
+          OxToolCallOutcome.denied => Icons.shield_outlined,
           _ => outcome.isFailure ? Icons.close_rounded : Icons.check_rounded,
         },
         size: 12,
@@ -722,7 +795,10 @@ class OxToolCallCard extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.only(top: 6),
             child: _PayloadWell(
-              label: outcome.isFailure ? '错误输出' : '执行结果',
+              label: switch (outcome) {
+                OxToolCallOutcome.denied || OxToolCallOutcome.rejected => '未执行原因',
+                _ => outcome.isFailure ? '错误输出' : '执行结果',
+              },
               content: prettyOut,
               fontSize: codeFontSize,
               isError: outcome.isFailure,

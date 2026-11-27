@@ -209,6 +209,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _handleRouterChanged() {
     if (!mounted) return;
+    if (widget.router.activeSubEntry?.subRoute != OxSubRouteId.crossPlatform) {
+      _devicesInPairMode = false;
+    }
     if (!_isChatRoot) _chatAttachmentTrayOpen.value = false;
     final motion = _effectiveMotion;
     final reduce = !motion.enabled || motion.reduceMotion;
@@ -530,6 +533,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _devicesInPairMode;
   }
 
+  bool get _isPairingFromChat =>
+      _isDevicesPairSubView && widget.router.activeSubEntry?.params['origin'] == 'toolPair';
+
   bool get _usesV4TopBar {
     final activeSub = widget.router.activeSubEntry;
     if (activeSub == null) {
@@ -570,7 +576,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _popFromShell() {
-    if (_isDevicesPairSubView) {
+    if (_isDevicesPairSubView && !_isPairingFromChat) {
       _devicesPageKey.currentState?.exitPairView();
       return;
     }
@@ -647,13 +653,27 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       _devicesPageKey.currentState!.enterPairView();
       return;
     }
-    _devicesInPairMode = true;
     widget.router.switchTab(OxMainTab.settings);
     widget.router.popToRootOfTab();
+    _devicesInPairMode = true;
     widget.router.pushSubRoute(
       OxSubRouteId.crossPlatform,
       onTab: OxMainTab.settings,
       params: const <String, String>{'v4': 'devices', 'mode': 'pair'},
+    );
+  }
+
+  void _openToolPairing(String endpoint) {
+    _devicesInPairMode = true;
+    widget.router.pushSubRoute(
+      OxSubRouteId.crossPlatform,
+      onTab: OxMainTab.chat,
+      params: {
+        'v4': 'devices',
+        'origin': 'toolPair',
+        'mode': 'pair',
+        'pairEndpoint': endpoint,
+      },
     );
   }
 
@@ -1322,6 +1342,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                               : activeSub?.subRoute == OxSubRouteId.chatToolLogs
                                                               ? activeSub?.targetId
                                                               : null,
+                                                          onPairDevice: _openToolPairing,
                                                           onOpenDevices: () =>
                                                               widget.router
                                                                   .pushSubRoute(
@@ -1552,15 +1573,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (_isDevicesPairSubView) {
       leftControl = Semantics(
         button: true,
-        label: '返回设备页',
+        label: _isPairingFromChat ? '返回对话' : '返回设备页',
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: () => _devicesPageKey.currentState?.exitPairView(),
+          onTap: _popFromShell,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44, minWidth: 64),
             alignment: Alignment.centerLeft,
             child: Text(
-              '‹ 设备',
+              _isPairingFromChat ? '‹ 对话' : '‹ 设备',
               style: t.typography.body.copyWith(
                 fontSize: t.typography.sp(15.5, max: 19.0),
                 fontWeight: FontWeight.w500,
@@ -2637,6 +2658,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   KeyEventResult _chatReturnKey(KeyEvent event) {
     if (event is! KeyDownEvent ||
         (widget.router.memoryVisit == null &&
+            !_isPairingFromChat &&
             widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs) ||
         ModalRoute.of(context)?.isCurrent != true) {
       return KeyEventResult.ignored;
@@ -2842,6 +2864,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             terminalController: _terminalController,
             discovery: OxDeviceDiscoveryService(),
             initialPairMode: entry.params['mode'] == 'pair',
+            initialPairEndpoint: entry.params['pairEndpoint'],
             onPairModeChanged: (inPair) {
               if (mounted && _devicesInPairMode != inPair) {
                 setState(() => _devicesInPairMode = inPair);

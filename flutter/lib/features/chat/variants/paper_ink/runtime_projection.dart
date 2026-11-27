@@ -40,6 +40,7 @@ List<PaperChatMessage> projectRuntimeMessages(List<OxChatMessage> source) {
         OxToolCallOutcome.late => PaperToolStatus.late,
         OxToolCallOutcome.cancelled => PaperToolStatus.cancelled,
         OxToolCallOutcome.rejected => PaperToolStatus.rejected,
+        OxToolCallOutcome.denied => PaperToolStatus.denied,
         OxToolCallOutcome.timeout => PaperToolStatus.timeout,
       };
       final presentation = OxToolPresentation.forTrace(t);
