@@ -70,6 +70,8 @@ void main() {
       OxReplySegment('第一句。', now - 10),
       OxReplySegment('第二句。', now - 1),
     ];
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('复制回答').first);
     await tester.pump();
     expect(copied, original);

@@ -162,7 +162,12 @@ class OxProviderConfig {
     final target = (modelId ?? selectedModel).trim();
     final explicit = modelCapabilities[target];
     if (explicit != null) return explicit;
-    return OxModelCapabilities.inferForModel(target);
+    final inferred = OxModelCapabilities.inferForModel(target);
+    if (modelCapabilities.isEmpty && target.isNotEmpty && target == selectedModel.trim()) {
+      // 早期配置把当前模型的视觉开关存放在 Provider 上，自定义模型名可能无法推断。
+      return inferred.copyWith(supportsVision: supportsVision);
+    }
+    return inferred;
   }
 
   /// 更新单个模型的能力配置而不影响同 Provider 下的其他模型。
