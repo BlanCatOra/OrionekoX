@@ -42,6 +42,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.filePicker,
     this.onOpenProviders,
     this.onOpenContextGov,
+    this.onOpenAttachments,
     this.onOpenToolChain,
     this.onOpenSessionSettings,
     this.onOpenAgentProfile,
@@ -63,6 +64,7 @@ class ChatWorkbenchPage extends StatefulWidget {
   final OxFilePickerService? filePicker;
   final VoidCallback? onOpenProviders;
   final VoidCallback? onOpenContextGov;
+  final VoidCallback? onOpenAttachments;
   final void Function(String messageId, String sessionId)? onOpenToolChain;
   final VoidCallback? onOpenSessionSettings;
   final ValueChanged<String>? onOpenAgentProfile;
@@ -2507,6 +2509,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         tint: c.statusInfo,
         onTap: _pickAttachment,
       ),
+      if (widget.onOpenAttachments case final open?)
+        (
+          label: '会话附件',
+          icon: Icons.attach_file_rounded,
+          tint: c.contentSecondary,
+          onTap: () {
+            setState(() => _attachmentTrayOpen = false);
+            open();
+          },
+        ),
       (
         label: '语音对话',
         icon: Icons.mic_none_rounded,

@@ -1495,6 +1495,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                               'origin': 'chat',
                                                             },
                                                           ),
+                                                          onOpenAttachments: () => widget.router.pushSubRoute(
+                                                            OxSubRouteId.chatAttachments,
+                                                            targetId: _chatRuntime.activeSessionId,
+                                                            params: {'agent': _chatRuntime.activeSession.agentId},
+                                                          ),
                                                           onOpenContextGov: () =>
                                                               widget.router
                                                                   .pushSubRoute(
@@ -3035,7 +3040,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           },
         );
       case OxSubRouteId.chatAttachments:
-        return AttachmentsPage(runtime: _chatRuntime);
+        return AttachmentsPage(
+          runtime: _chatRuntime,
+          sessionId: entry.targetId,
+          agentId: entry.params['agent'],
+          onBack: widget.router.pop,
+          onOpenMessage: (agent, session, message) =>
+              _revealMemoryMessage(agent, session, message, '会话附件'),
+        );
       case OxSubRouteId.memoryTimeline:
         return MemoryTimelinePage(
           key: PageStorageKey((OxSubRouteId.memoryTimeline, widget.providers.currentAgentId)),

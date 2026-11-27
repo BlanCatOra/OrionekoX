@@ -101,6 +101,50 @@ Finder hit(String text) => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('从聊天附件面板查看来源，返回后可单独移除待发送附件', (tester) async {
+    final (:runtime, :router) = await history(tester);
+    router.pop();
+    await tester.pumpAndSettle();
+    const file = OxChatAttachment(
+      id: 'map', name: '地图.txt', kind: OxAttachmentKind.file, sizeLabel: '5 B',
+    );
+    runtime.messages.add(OxChatMessage(
+      id: 'map-source', isUser: true, text: '沿岸地图', attachments: [file],
+    ));
+    runtime.addPendingAttachment(file);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('添加附件'));
+    await tester.pumpAndSettle();
+    final entry = find.text('会话附件');
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    final origin = router.activeSubEntry;
+    expect(origin?.subRoute, OxSubRouteId.chatAttachments);
+    expect(find.text('地图.txt'), findsNWidgets(2));
+    expect(find.text('删除'), findsOneWidget);
+    await tester.tap(find.text('地图.txt').last);
+    await tester.pumpAndSettle();
+    expect(find.text('附件预览 · 地图.txt'), findsOneWidget);
+    expect(find.text('本机找不到可预览的文件。'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('查看原消息'));
+    await tester.pumpAndSettle();
+    expect(router.memoryVisit?.sessionId, 'home');
+    expect(runtime.highlightedMessageId, 'map-source');
+    await tester.tap(find.bySemanticsLabel('返回会话附件'));
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry, same(origin));
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('地图.txt'), findsOneWidget);
+    expect(find.text('删除'), findsNothing);
+    expect(runtime.messages.last.attachments.single.id, 'map');
+    expect(runtime.currentDraft, '北岸的草稿');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('历史正文多条命中按会话与消息定位，返回查询锚点与原草稿', (tester) async {
     final (:runtime, :router) = await history(tester);
     final historyScroll = find

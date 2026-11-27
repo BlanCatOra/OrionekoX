@@ -3,151 +3,200 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 
 class AttachmentsPage extends StatefulWidget {
-  const AttachmentsPage({super.key, this.runtime});
+  const AttachmentsPage({
+    super.key,
+    this.runtime,
+    this.sessionId,
+    this.agentId,
+    this.onOpenMessage,
+    this.onBack,
+  });
 
-  /// 聊天运行时；传入后显示当前会话的真实附件。
   final OxChatRuntimeController? runtime;
+  final String? sessionId, agentId;
+  final void Function(String agent, String session, String message)?
+  onOpenMessage;
+  final VoidCallback? onBack;
 
   @override
   State<AttachmentsPage> createState() => _AttachmentsPageState();
 }
 
 class _AttachmentsPageState extends State<AttachmentsPage> {
-  /// 演示数据：仅在没有 runtime 时使用。
-  final List<Map<String, String>> _demoItems = <Map<String, String>>[
-    <String, String>{'name': '项目资料.md', 'meta': '文本 · 2.1 KB'},
-    <String, String>{'name': 'layout_overflow_360dp.png', 'meta': '图片 · 420 KB'},
-    <String, String>{'name': 'voice_note_1712.m4a', 'meta': '录音 · 00:34'},
+  static const _pageSize = 24;
+  int _shown = _pageSize;
+  final _examples = <OxChatAttachment>[
+    const OxChatAttachment(
+      id: 'note',
+      name: '项目资料.md',
+      kind: OxAttachmentKind.file,
+      sizeLabel: '2.1 KB',
+    ),
+    const OxChatAttachment(
+      id: 'layout',
+      name: 'layout_overflow_360dp.png',
+      kind: OxAttachmentKind.image,
+      sizeLabel: '420 KB',
+    ),
+    const OxChatAttachment(
+      id: 'voice',
+      name: 'voice_note_1712.m4a',
+      kind: OxAttachmentKind.audio,
+      sizeLabel: '00:34',
+    ),
   ];
 
-  @override
-  void initState() {
-    super.initState();
-    widget.runtime?.addListener(_onRuntimeChanged);
-  }
-
-  @override
-  void dispose() {
-    widget.runtime?.removeListener(_onRuntimeChanged);
-    super.dispose();
-  }
-
-  void _onRuntimeChanged() {
-    if (mounted) setState(() {});
-  }
-
-  /// 当前会话的真实附件：待发送附件 + 已发送消息的附件。
-  List<OxChatAttachment> get _liveAttachments {
+  Widget _page() {
+    final t = OxThemeScope.of(context);
     final runtime = widget.runtime;
-    if (runtime == null) return const <OxChatAttachment>[];
-    final seen = <String>{};
-    final result = <OxChatAttachment>[];
-    for (final a in runtime.pendingAttachments) {
-      if (seen.add(a.id)) result.add(a);
-    }
-    for (final m in runtime.messages) {
-      for (final a in m.attachments) {
-        if (seen.add(a.id)) result.add(a);
+    final session = runtime?.activeSession;
+    final owner = session?.id;
+    final valid =
+        (widget.sessionId == null || owner == widget.sessionId) &&
+        (widget.agentId == null || session?.agentId == widget.agentId);
+    final pending = runtime?.pendingAttachments ?? _examples;
+    final messages = valid && runtime != null
+        ? [
+            for (final row in runtime.messages.reversed)
+              for (final file in row.attachments) (file: file, message: row.id),
+          ]
+        : <({OxChatAttachment file, String message})>[];
+    void goBack() {
+      if (widget.onBack case final back?) {
+        back();
+      } else {
+        Navigator.maybePop(context);
       }
     }
-    return result;
-  }
 
-  /// 列表项：有 runtime 时用真实附件，否则用演示数据。
-  List<Map<String, String>> get _items {
-    final runtime = widget.runtime;
-    if (runtime == null) return _demoItems;
-    return _liveAttachments
-        .map(
-          (a) => <String, String>{
-            'id': a.id,
-            'name': a.name,
-            'meta': '${a.kind.name} · ${a.sizeLabel}',
-          },
-        )
-        .toList();
-  }
-
-  /// 删除：真实附件从待发送列表移除，演示项只从本地移除。
-  void _remove(Map<String, String> item) {
-    final runtime = widget.runtime;
-    final id = item['id'];
-    if (runtime != null && id != null) {
-      runtime.removePendingAttachment(id);
-    } else {
-      setState(() => _demoItems.remove(item));
+    Widget tile(
+      OxChatAttachment file, {
+      String? message,
+      required bool divider,
+    }) {
+      final (icon, kind) = switch (file.kind) {
+        OxAttachmentKind.image => (Icons.image_outlined, '图片'),
+        OxAttachmentKind.audio => (Icons.graphic_eq_rounded, '音频'),
+        OxAttachmentKind.file => (Icons.description_outlined, '文件'),
+      };
+      return OxListTile(
+        title: file.name,
+        subtitle: [
+          kind,
+          if (file.sizeLabel.isNotEmpty) file.sizeLabel,
+        ].join(' · '),
+        leading: Icon(icon, size: 20, color: t.colors.contentSecondary),
+        showDivider: divider,
+        showChevron: false,
+        onTap: runtime == null
+            ? null
+            : () {
+                if (owner == runtime.activeSessionId)
+                  showChatAttachmentPreview(context, file);
+              },
+        trailing: message != null
+            ? widget.onOpenMessage == null
+                  ? null
+                  : IconButton(
+                      tooltip: '查看原消息',
+                      icon: const Icon(Icons.arrow_outward_rounded),
+                      onPressed: () {
+                        if (session != null &&
+                            owner == runtime?.activeSessionId) {
+                          widget.onOpenMessage!(
+                            session.agentId,
+                            session.id,
+                            message,
+                          );
+                        }
+                      },
+                    )
+            : OxButton(
+                label: '删除',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () {
+                  if (runtime == null) {
+                    setState(() => _examples.remove(file));
+                  } else if (owner == runtime.activeSessionId) {
+                    runtime.removePendingAttachment(file.id);
+                  }
+                },
+              ),
+      );
     }
-  }
-
-  IconData _iconForAttachment(String name, String meta) {
-    final lower = '${name.toLowerCase()} ${meta.toLowerCase()}';
-    if (lower.contains('.png') ||
-        lower.contains('.jpg') ||
-        lower.contains('图片') ||
-        lower.contains('image')) {
-      return Icons.image_outlined;
-    }
-    if (lower.contains('.m4a') ||
-        lower.contains('.wav') ||
-        lower.contains('录音') ||
-        lower.contains('audio')) {
-      return Icons.graphic_eq_rounded;
-    }
-    if (lower.contains('.md') ||
-        lower.contains('.dart') ||
-        lower.contains('文本')) {
-      return Icons.description_outlined;
-    }
-    return Icons.attach_file_rounded;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final items = _items;
 
     return OxPageScaffold(
       title: '会话附件',
-      subtitle: '共 ${items.length} 个文件',
       children: [
-        if (items.isEmpty)
+        if (!valid)
+          OxEmptyState(
+            title: '原会话已切换',
+            icon: Icons.forum_outlined,
+            actionHint: '返回聊天后可打开当前会话的附件。',
+            actionLabel: '返回',
+            onAction: goBack,
+          )
+        else if (pending.isEmpty && messages.isEmpty)
           OxEmptyState(
             icon: Icons.attach_file_rounded,
             title: '当前会话暂无附件',
-            actionHint: '在聊天输入框粘贴图片或文档即可附加到会话。',
+            actionHint: '在聊天输入区点加号选择图片或文件。',
             actionLabel: '返回会话',
             actionTone: OxButtonTone.secondary,
-            onAction: () => Navigator.of(context).maybePop(),
+            onAction: goBack,
           )
-        else
-          OxCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (var i = 0; i < items.length; i++)
-                  OxListTile(
-                    leading: Icon(
-                      _iconForAttachment(items[i]['name']!, items[i]['meta'] ?? ''),
-                      size: 20,
-                      color: c.contentSecondary,
-                    ),
-                    title: items[i]['name']!,
-                    subtitle: items[i]['meta'],
-                    showDivider: i < items.length - 1,
-                    trailing: OxButton(
-                      label: '删除',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () => _remove(items[i]),
-                    ),
-                  ),
-              ],
+        else ...[
+          if (pending.isNotEmpty) ...[
+            OxSectionHeader(title: '待发送', topPadding: 0),
+            OxCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  for (final (i, file) in pending.indexed)
+                    tile(file, divider: i + 1 < pending.length),
+                ],
+              ),
             ),
-          ),
+          ],
+          if (messages.isNotEmpty) ...[
+            OxSectionHeader(
+              title: '消息附件',
+              topPadding: pending.isEmpty ? 0 : t.spacing.md,
+            ),
+            OxCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  for (final (i, item) in messages.take(_shown).indexed)
+                    tile(
+                      item.file,
+                      message: item.message,
+                      divider: i + 1 < messages.length && i + 1 < _shown,
+                    ),
+                ],
+              ),
+            ),
+            if (_shown < messages.length)
+              OxButton(
+                label: '显示更多',
+                tone: OxButtonTone.ghost,
+                onPressed: () => setState(() => _shown += _pageSize),
+              ),
+          ],
+        ],
       ],
     );
   }
+
+  @override
+  Widget build(BuildContext context) => widget.runtime == null
+      ? _page()
+      : ListenableBuilder(
+          listenable: widget.runtime!,
+          builder: (_, _) => _page(),
+        );
 }
