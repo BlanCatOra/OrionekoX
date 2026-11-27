@@ -276,7 +276,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 type = "*/*"
                 val types = if (method == "openTranscript") {
                     arrayOf(
-                        "application/json", "text/plain", "text/markdown", "application/zip",
+                        "application/json", "application/jsonl", "application/x-ndjson", "text/plain", "text/markdown", "application/zip",
                         "application/x-zip-compressed", "application/vnd.sqlite3",
                         "application/x-sqlite3", "application/octet-stream"
                     )
@@ -482,7 +482,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "saveWorkspaceText" -> "无法保存文件，请检查目标位置"
                                 document == "importUbuntuFile" -> "无法传入文件，请检查存储空间及所选文件"
                                 document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
-                                document == "openTranscript" -> "无法读取对话文件，请选择聊天 JSON、Markdown 或 ZIP、SQLite 备份"
+                                document == "openTranscript" -> "无法读取对话文件，请选择聊天 JSON、JSONL、Markdown 或 ZIP、SQLite 备份"
                                 document == "saveTranscript" -> "对话文件未保存，请重新选择位置"
                                 archive -> "无法完成备份文件操作"
                                 document == "pickUbuntuArchive" -> error.message ?: "无法读取 Ubuntu 归档，请重新选择"

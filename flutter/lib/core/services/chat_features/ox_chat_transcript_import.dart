@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:archive/archive_io.dart' as zip;
 import 'package:crypto/crypto.dart';
@@ -10,6 +11,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
+part 'ox_codex_transcript_import.dart';
 part 'ox_opencode_transcript_import.dart';
 part 'ox_operit_transcript_import.dart';
 part 'ox_operit_chat_backup.dart';
@@ -60,7 +62,7 @@ class OxImportedTranscript {
     } else {
       final paths = await _channel.invokeListMethod<String>('pickFiles', {
         'allowMultiple': false,
-        'extensions': ['json', 'zip', 'sqlite', 'md'],
+        'extensions': ['json', 'jsonl', 'zip', 'sqlite', 'md'],
       });
       path = paths?.firstOrNull;
     }
@@ -100,6 +102,9 @@ class OxImportedTranscript {
               (signature[2] == 5 && signature[3] == 6));
       if (sqliteFile || zipFile) {
         return _readDatabaseBackup(file, length, zipFile);
+      }
+      if (path.toLowerCase().endsWith('.jsonl') || _looksLikeCodexRollout(file, length)) {
+        return [_readCodexRollout(file, length)];
       }
       if (length > maxBytes) {
         throw const FormatException('对话文件超过 16 MiB。');
